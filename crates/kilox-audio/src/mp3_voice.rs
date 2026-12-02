@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use nanomp3::{Channels, Reader, MAX_SAMPLES_PER_FRAME};
 
+use crate::mixer::{cubic_hermite, speed_pitch_ratio, GainRamp};
 use crate::Mp3VoiceInput;
 
 const NANOS_PER_SECOND: u128 = 1_000_000_000;
@@ -54,7 +55,7 @@ pub(crate) struct ActiveMp3 {
     have_prev: bool,
     last_vm_remaining: i32,
     remaining_passes: i32,
-    volume: i32,
+    gain: GainRamp,
     speed_milli: u32,
     pitch_milli: i32,
     last_position_nanos: u64,
@@ -91,7 +92,7 @@ impl ActiveMp3 {
             have_prev: false,
             last_vm_remaining: voice.remaining_passes,
             remaining_passes: voice.remaining_passes,
-            volume: voice.volume.clamp(0, 100),
+            gain: GainRamp::new(voice.volume.clamp(0, 100) as f32 / 100.0),
             speed_milli: if voice.speed_milli == 0 {
                 100_000
             } else {
@@ -104,7 +105,8 @@ impl ActiveMp3 {
     }
 
     pub(crate) fn update_from(&mut self, voice: &Mp3VoiceInput<'_>) {
-        self.volume = voice.volume.clamp(0, 100);
+        self.gain
+            .set_target(voice.volume.clamp(0, 100) as f32 / 100.0);
         self.speed_milli = if voice.speed_milli == 0 {
             100_000
         } else {
@@ -187,8 +189,8 @@ impl ActiveMp3 {
             return;
         }
         let step = (f64::from(self.source_rate_hz) / f64::from(output_rate_hz))
-            * crate::mixer::speed_pitch_ratio(self.speed_milli, self.pitch_milli);
-        let gain = self.volume as f32 / 100.0;
+            * speed_pitch_ratio(self.speed_milli, self.pitch_milli);
+        let slew = GainRamp::step_for_rate(output_rate_hz);
 
         for (l_slot, r_slot) in left.iter_mut().zip(right.iter_mut()) {
             while self.chunk_frames == 0 || self.chunk_cursor_fp >= self.chunk_frames as f64 {
@@ -196,19 +198,32 @@ impl ActiveMp3 {
                     return;
                 }
             }
-            let idx = self.chunk_cursor_fp.floor() as usize;
-            let frac = (self.chunk_cursor_fp - idx as f64) as f32;
-            let (l0, r0) = self.frame_at(idx);
-            let (l1, r1) = if idx + 1 < self.chunk_frames {
-                self.frame_at(idx + 1)
-            } else if idx == 0 && self.have_prev {
+            let idx1 = self.chunk_cursor_fp.floor() as usize;
+            let frac = (self.chunk_cursor_fp - idx1 as f64) as f32;
+            let f1 = self.frame_at(idx1);
+            let f0 = if idx1 > 0 {
+                self.frame_at(idx1 - 1)
+            } else if self.have_prev {
                 self.prev_frame
             } else {
-                (l0, r0)
+                f1
             };
-            if self.volume > 0 {
-                *l_slot += (l0 + (l1 - l0) * frac) * gain;
-                *r_slot += (r0 + (r1 - r0) * frac) * gain;
+            let f2 = if idx1 + 1 < self.chunk_frames {
+                self.frame_at(idx1 + 1)
+            } else {
+                f1
+            };
+            let f3 = if idx1 + 2 < self.chunk_frames {
+                self.frame_at(idx1 + 2)
+            } else {
+                f2
+            };
+            let g = self.gain.next(slew);
+            if g > 0.0 {
+                let l = cubic_hermite(f0.0, f1.0, f2.0, f3.0, frac);
+                let r = cubic_hermite(f0.1, f1.1, f2.1, f3.1, frac);
+                *l_slot += l * g;
+                *r_slot += r * g;
             }
             self.chunk_cursor_fp += step;
         }

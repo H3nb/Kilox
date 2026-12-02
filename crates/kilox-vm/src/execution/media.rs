@@ -782,6 +782,8 @@ pub struct PlayingMidi<'a> {
     pub speed_milli: u32,
     /// Pitch shift in milli-semitones (`0` = normal, `-12_000..=12_000`).
     pub pitch_milli: i32,
+    /// Real-time `MIDIControl` messages targeting this SMF synthesizer.
+    pub live_events: &'a [LiveMidiEvent],
 }
 
 /// Active compressed MPEG audio (MP3/MP2/MP1) stream and clock position on the session clock.
@@ -999,6 +1001,10 @@ impl SchedulerMachine {
                 volume: if player.muted { 0 } else { player.volume },
                 speed_milli: player.effective_speed_milli(),
                 pitch_milli: player.pitch_milli,
+                live_events: player
+                    .midi_state
+                    .as_deref()
+                    .map_or(&[], midi_device::MidiDeviceState::events),
             })
         })
     }
@@ -1036,13 +1042,10 @@ impl SchedulerMachine {
                 return None;
             };
             let (_, _, active) = player.project(now);
-            if !active {
+            if !active || !player.is_midi_device() {
                 return None;
             }
             let midi_state = player.midi_state.as_deref()?;
-            if !player.is_midi_device() && midi_state.events().is_empty() {
-                return None;
-            }
             Some(PlayingLiveMidi {
                 player: self.engine.host_handle(id),
                 events: midi_state.events(),

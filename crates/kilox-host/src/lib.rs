@@ -4,6 +4,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod audio;
 pub mod input;
 pub mod net;
 pub mod platform;
@@ -12,6 +13,7 @@ pub mod render3d;
 pub mod storage;
 pub mod surface;
 
+pub use audio::LiveMidiEvent;
 pub use input::{InputEvent, KeyInput, PointerInput, TimedInput};
 pub use net::{HttpRequest, HttpResponse, HttpTransport, HttpTransportError};
 pub use platform::{

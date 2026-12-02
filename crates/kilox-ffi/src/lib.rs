@@ -343,6 +343,7 @@ impl KiloxEngine {
                 volume: voice.volume,
                 speed_milli: voice.speed_milli,
                 pitch_milli: voice.pitch_milli,
+                live_events: voice.live_events,
             })
             .collect();
         let mp3: Vec<kilox_audio::Mp3VoiceInput<'_>> = self
@@ -363,40 +364,16 @@ impl KiloxEngine {
                 pitch_milli: voice.pitch_milli,
             })
             .collect();
-        let live_events: Vec<(u64, i32, i32, Vec<kilox_audio::LiveMidiMessage>)> = self
+        let live_midi: Vec<kilox_audio::LiveMidiVoiceInput<'_>> = self
             .runtime
             .session()
             .playing_live_midi()
-            .map(|voice| {
-                let events = voice
-                    .events
-                    .iter()
-                    .map(|e| kilox_audio::LiveMidiMessage {
-                        seq: e.seq,
-                        channel: e.channel,
-                        command: e.command,
-                        data1: e.data1,
-                        data2: e.data2,
-                    })
-                    .collect();
-                (
-                    voice.player.logical_id(),
-                    voice.volume,
-                    voice.pitch_milli,
-                    events,
-                )
+            .map(|voice| kilox_audio::LiveMidiVoiceInput {
+                handle: voice.player.logical_id(),
+                events: voice.events,
+                volume: voice.volume,
+                pitch_milli: voice.pitch_milli,
             })
-            .collect();
-        let live_midi: Vec<kilox_audio::LiveMidiVoiceInput<'_>> = live_events
-            .iter()
-            .map(
-                |(handle, volume, pitch_milli, events)| kilox_audio::LiveMidiVoiceInput {
-                    handle: *handle,
-                    events,
-                    volume: *volume,
-                    pitch_milli: *pitch_milli,
-                },
-            )
             .collect();
         let active =
             !pcm.is_empty() || !midi.is_empty() || !mp3.is_empty() || !live_midi.is_empty();

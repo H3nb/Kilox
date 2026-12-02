@@ -8,8 +8,8 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, Stream, StreamConfig};
 use kilox::session::MidletRuntime;
 use kilox_audio::{
-    AudioMixer, AudioRenderer, LiveMidiMessage, LiveMidiVoiceInput, MidiVoiceInput, Mp3VoiceInput,
-    PcmVoiceInput, SoundBank,
+    AudioMixer, AudioRenderer, LiveMidiVoiceInput, MidiVoiceInput, Mp3VoiceInput, PcmVoiceInput,
+    SoundBank,
 };
 
 use crate::config::RunConfig;
@@ -106,6 +106,7 @@ impl DesktopAudio {
                 volume: voice.volume,
                 speed_milli: voice.speed_milli,
                 pitch_milli: voice.pitch_milli,
+                live_events: voice.live_events,
             });
         let mp3_iter = runtime.session().playing_mp3().map(|voice| Mp3VoiceInput {
             handle: voice.player.logical_id(),
@@ -120,52 +121,25 @@ impl DesktopAudio {
             speed_milli: voice.speed_milli,
             pitch_milli: voice.pitch_milli,
         });
+        let live_iter = runtime
+            .session()
+            .playing_live_midi()
+            .map(|voice| LiveMidiVoiceInput {
+                handle: voice.player.logical_id(),
+                events: voice.events,
+                volume: voice.volume,
+                pitch_milli: voice.pitch_milli,
+            });
         let pcm = InlineVoices::collect(pcm_iter);
         let midi = InlineVoices::collect(midi_iter);
         let mp3 = InlineVoices::collect(mp3_iter);
-        let live_events: Vec<(u64, i32, i32, Vec<LiveMidiMessage>)> = runtime
-            .session()
-            .playing_live_midi()
-            .map(|voice| {
-                let events = voice
-                    .events
-                    .iter()
-                    .map(|e| LiveMidiMessage {
-                        seq: e.seq,
-                        channel: e.channel,
-                        command: e.command,
-                        data1: e.data1,
-                        data2: e.data2,
-                    })
-                    .collect();
-                (
-                    voice.player.logical_id(),
-                    voice.volume,
-                    voice.pitch_milli,
-                    events,
-                )
-            })
-            .collect();
-        if live_events.is_empty() {
-            self.mixer
-                .sync_voices_extended(pcm.as_slice(), midi.as_slice(), mp3.as_slice(), &[]);
-        } else {
-            let live_midi: Vec<LiveMidiVoiceInput<'_>> = live_events
-                .iter()
-                .map(|(handle, volume, pitch_milli, events)| LiveMidiVoiceInput {
-                    handle: *handle,
-                    events,
-                    volume: *volume,
-                    pitch_milli: *pitch_milli,
-                })
-                .collect();
-            self.mixer.sync_voices_extended(
-                pcm.as_slice(),
-                midi.as_slice(),
-                mp3.as_slice(),
-                &live_midi,
-            );
-        }
+        let live = InlineVoices::collect(live_iter);
+        self.mixer.sync_voices_extended(
+            pcm.as_slice(),
+            midi.as_slice(),
+            mp3.as_slice(),
+            live.as_slice(),
+        );
     }
 }
 

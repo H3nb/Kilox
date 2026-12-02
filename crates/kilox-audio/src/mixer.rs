@@ -1,20 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Real-time mixer state, linear PCM resampler, streaming MP3, and SF2 MIDI voice management.
+//! Real-time mixer state, Catmull-Rom PCM resampler with 8 kHz LPF, streaming MP3,
+//! smooth gain ramping, and unified SF2 MIDI voice management.
 
-use std::io::Cursor;
 use std::sync::{Arc, Mutex, MutexGuard};
-
-use rustysynth::{MidiFile, MidiFileSequencer, Synthesizer, SynthesizerSettings};
 
 use crate::live_midi::ActiveLiveMidi;
 use crate::mp3_voice::{ActiveMp3, Mp3Fingerprint};
+use crate::smf_sequencer::{ParsedSmf, SmfSequencer};
 use crate::{LiveMidiVoiceInput, MidiVoiceInput, Mp3VoiceInput, PcmVoiceInput, SoundBank};
 
-const MAX_SEEK_CATCHUP_BLOCKS: usize = 65_536;
-const SYNTH_BLOCK_FRAMES: usize = 64;
 const MAX_PAUSED_MIDI: usize = 4;
 const MIDI_RESUME_TOLERANCE_NANOS: u64 = 250_000_000;
 const SOFT_CLIP_KNEE: f32 = 0.85;
+const GAIN_RAMP_SECONDS: f32 = 0.004; // 4 ms smooth volume ramp
 
 #[inline]
 pub(crate) fn speed_ratio(speed_milli: u32) -> f64 {
@@ -37,6 +35,97 @@ pub(crate) fn pitch_ratio(pitch_milli: i32) -> f64 {
 #[inline]
 pub(crate) fn speed_pitch_ratio(speed_milli: u32, pitch_milli: i32) -> f64 {
     speed_ratio(speed_milli) * pitch_ratio(pitch_milli)
+}
+
+/// 4-tap Catmull-Rom cubic Hermite interpolation (`y1` at `t=0`, `y2` at `t=1`).
+#[inline]
+pub(crate) fn cubic_hermite(y0: f32, y1: f32, y2: f32, y3: f32, t: f32) -> f32 {
+    let a0 = -0.5 * y0 + 1.5 * y1 - 1.5 * y2 + 0.5 * y3;
+    let a1 = y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3;
+    let a2 = -0.5 * y0 + 0.5 * y2;
+    ((a0 * t + a1) * t + a2) * t + y1
+}
+
+/// Smooth per-sample linear gain slewing to prevent clicks and zipper noise on volume changes.
+#[derive(Clone, Copy)]
+pub(crate) struct GainRamp {
+    current: f32,
+    target: f32,
+}
+
+impl GainRamp {
+    pub(crate) fn new(initial: f32) -> Self {
+        let clamped = initial.clamp(0.0, 1.0);
+        Self {
+            current: clamped,
+            target: clamped,
+        }
+    }
+
+    pub(crate) fn set_target(&mut self, next: f32) {
+        self.target = next.clamp(0.0, 1.0);
+    }
+
+    #[inline]
+    pub(crate) fn step_for_rate(output_rate_hz: u32) -> f32 {
+        1.0 / (output_rate_hz as f32 * GAIN_RAMP_SECONDS).max(1.0)
+    }
+
+    #[inline]
+    pub(crate) fn next(&mut self, max_step: f32) -> f32 {
+        let diff = self.target - self.current;
+        if diff.abs() <= max_step {
+            self.current = self.target;
+        } else {
+            self.current += max_step.copysign(diff);
+        }
+        self.current
+    }
+
+    #[inline]
+    pub(crate) fn is_silent(&self) -> bool {
+        self.current <= 0.0 && self.target <= 0.0
+    }
+}
+
+/// Gentle 1-pole low-pass filter smoothing upsampled low-rate PCM (<= 11.025 kHz, e.g. AMR-NB).
+#[derive(Clone, Copy)]
+struct LowPass1Pole {
+    alpha: f32,
+    z_l: f32,
+    z_r: f32,
+    initialized: bool,
+}
+
+impl LowPass1Pole {
+    fn for_rates(source_rate_hz: u32, output_rate_hz: u32) -> Option<Self> {
+        if source_rate_hz > 11_025 || output_rate_hz < source_rate_hz.saturating_mul(2) {
+            return None;
+        }
+        let cutoff = (0.45 * source_rate_hz as f32).min(0.45 * output_rate_hz as f32);
+        let rc = 1.0 / (std::f32::consts::TAU * cutoff.max(100.0));
+        let dt = 1.0 / output_rate_hz as f32;
+        let alpha = (dt / (rc + dt)).clamp(0.05, 1.0);
+        Some(Self {
+            alpha,
+            z_l: 0.0,
+            z_r: 0.0,
+            initialized: false,
+        })
+    }
+
+    #[inline]
+    fn filter(&mut self, l: f32, r: f32) -> (f32, f32) {
+        if !self.initialized {
+            self.z_l = l;
+            self.z_r = r;
+            self.initialized = true;
+            return (l, r);
+        }
+        self.z_l += self.alpha * (l - self.z_l);
+        self.z_r += self.alpha * (r - self.z_r);
+        (self.z_l, self.z_r)
+    }
 }
 
 fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -116,9 +205,10 @@ struct ActivePcm {
     last_vm_frame: usize,
     last_vm_remaining: i32,
     remaining_passes: i32,
-    volume: i32,
+    gain: GainRamp,
     speed_milli: u32,
     pitch_milli: i32,
+    lpf: Option<LowPass1Pole>,
     finished: bool,
 }
 
@@ -128,7 +218,8 @@ impl ActivePcm {
     }
 
     fn update_from(&mut self, voice: &PcmVoiceInput<'_>) {
-        self.volume = voice.volume.clamp(0, 100);
+        self.gain
+            .set_target(voice.volume.clamp(0, 100) as f32 / 100.0);
         self.speed_milli = if voice.speed_milli == 0 {
             100_000
         } else {
@@ -158,8 +249,40 @@ impl ActivePcm {
         self.last_vm_remaining = voice.remaining_passes;
     }
 
+    #[inline]
+    fn sample_pair(&self, frame: usize, channels: usize) -> (f32, f32) {
+        if channels == 1 {
+            let s = f32::from(self.samples[frame]);
+            (s, s)
+        } else {
+            (
+                f32::from(self.samples[frame * 2]),
+                f32::from(self.samples[frame * 2 + 1]),
+            )
+        }
+    }
+
+    #[inline]
+    fn neighbor_index(&self, base: isize, frames: usize, loops: bool) -> usize {
+        if base < 0 {
+            if loops {
+                ((base % frames as isize) + frames as isize) as usize % frames
+            } else {
+                0
+            }
+        } else if (base as usize) >= frames {
+            if loops {
+                (base as usize) % frames
+            } else {
+                frames - 1
+            }
+        } else {
+            base as usize
+        }
+    }
+
     fn mix_into(&mut self, output_rate_hz: u32, left: &mut [f32], right: &mut [f32]) {
-        if self.finished || self.volume <= 0 || self.remaining_passes == 0 {
+        if self.finished || self.gain.is_silent() || self.remaining_passes == 0 {
             return;
         }
         let channels = usize::from(self.fingerprint.channels);
@@ -170,7 +293,9 @@ impl ActivePcm {
         }
         let step = (f64::from(self.fingerprint.sample_rate_hz) / f64::from(output_rate_hz))
             * speed_pitch_ratio(self.speed_milli, self.pitch_milli);
-        let gain = (self.volume as f32 / 100.0) * (1.0 / 32_768.0);
+        let slew = GainRamp::step_for_rate(output_rate_hz);
+        let norm = 1.0 / 32_768.0;
+
         for (l_slot, r_slot) in left.iter_mut().zip(right.iter_mut()) {
             let cur_idx = self.cursor_fp.floor() as usize;
             if cur_idx >= frames {
@@ -184,32 +309,27 @@ impl ActivePcm {
                     break;
                 }
             }
-            let idx0 = (self.cursor_fp.floor() as usize).min(frames - 1);
-            let frac = (self.cursor_fp - idx0 as f64) as f32;
-            let idx1 = if idx0 + 1 < frames {
-                idx0 + 1
-            } else if self.remaining_passes == -1 || self.remaining_passes > 1 {
-                0
-            } else {
-                idx0
-            };
-            let (l, r) = if channels == 1 {
-                let s0 = f32::from(self.samples[idx0]);
-                let s1 = f32::from(self.samples[idx1]);
-                let sample = (s0 + (s1 - s0) * frac) * gain;
-                (sample, sample)
-            } else {
-                let l0 = f32::from(self.samples[idx0 * 2]);
-                let r0 = f32::from(self.samples[idx0 * 2 + 1]);
-                let l1 = f32::from(self.samples[idx1 * 2]);
-                let r1 = f32::from(self.samples[idx1 * 2 + 1]);
-                (
-                    (l0 + (l1 - l0) * frac) * gain,
-                    (r0 + (r1 - r0) * frac) * gain,
-                )
-            };
-            *l_slot += l;
-            *r_slot += r;
+            let loops = self.remaining_passes == -1 || self.remaining_passes > 1;
+            let idx1 = (self.cursor_fp.floor() as usize).min(frames - 1);
+            let frac = (self.cursor_fp - idx1 as f64) as f32;
+            let idx0 = self.neighbor_index(idx1 as isize - 1, frames, loops);
+            let idx2 = self.neighbor_index(idx1 as isize + 1, frames, loops);
+            let idx3 = self.neighbor_index(idx1 as isize + 2, frames, loops);
+
+            let (l0, r0) = self.sample_pair(idx0, channels);
+            let (l1, r1) = self.sample_pair(idx1, channels);
+            let (l2, r2) = self.sample_pair(idx2, channels);
+            let (l3, r3) = self.sample_pair(idx3, channels);
+
+            let mut l = cubic_hermite(l0, l1, l2, l3, frac) * norm;
+            let mut r = cubic_hermite(r0, r1, r2, r3, frac) * norm;
+            if let Some(ref mut lpf) = self.lpf {
+                (l, r) = lpf.filter(l, r);
+            }
+            let g = self.gain.next(slew);
+            *l_slot += l * g;
+            *r_slot += r * g;
+
             self.cursor_fp += step;
             if self.cursor_fp >= frames as f64 {
                 if self.remaining_passes == -1 {
@@ -229,11 +349,10 @@ impl ActivePcm {
 struct ActiveMidi {
     handle: u64,
     fingerprint: MidiFingerprint,
-    midi: Arc<MidiFile>,
-    sequencer: MidiFileSequencer,
+    sequencer: SmfSequencer,
     last_vm_remaining: i32,
     remaining_passes: i32,
-    volume: i32,
+    gain: GainRamp,
     speed_milli: u32,
     pitch_milli: i32,
     last_position_nanos: u64,
@@ -248,31 +367,27 @@ impl ActiveMidi {
         bank: &SoundBank,
         output_rate_hz: u32,
     ) -> Option<Self> {
-        let mut cursor = Cursor::new(voice.smf_bytes);
-        let midi = Arc::new(MidiFile::new(&mut cursor).ok()?);
+        let smf = Arc::new(ParsedSmf::parse(voice.smf_bytes)?);
         let synth_rate = output_rate_hz.clamp(16_000, 192_000);
-        let settings = SynthesizerSettings::new(synth_rate as i32);
-        let synth = Synthesizer::new(&bank.font, &settings).ok()?;
-        let mut sequencer = MidiFileSequencer::new(synth);
         let speed_milli = if voice.speed_milli == 0 {
             100_000
         } else {
             voice.speed_milli
         };
-        sequencer.set_speed(speed_ratio(speed_milli));
         let infinite = voice.remaining_passes == -1;
-        sequencer.play(&midi, infinite);
+        let mut sequencer =
+            SmfSequencer::new(smf, bank, synth_rate, infinite, speed_ratio(speed_milli))?;
         if voice.position_nanos > 20_000_000 {
-            advance_sequencer_silently(&mut sequencer, synth_rate, voice.position_nanos);
+            sequencer.seek_nanos(voice.position_nanos);
         }
+        sequencer.push_live_events(voice.live_events);
         Some(Self {
             handle: voice.handle,
             fingerprint,
-            midi,
             sequencer,
             last_vm_remaining: voice.remaining_passes,
             remaining_passes: voice.remaining_passes,
-            volume: voice.volume.clamp(0, 100),
+            gain: GainRamp::new(voice.volume.clamp(0, 100) as f32 / 100.0),
             speed_milli,
             pitch_milli: voice.pitch_milli.clamp(-12_000, 12_000),
             last_position_nanos: voice.position_nanos,
@@ -282,24 +397,13 @@ impl ActiveMidi {
     }
 
     fn can_resume_from_pause(&self, voice: &MidiVoiceInput<'_>) -> bool {
-        let infinite_same = (voice.remaining_passes == -1) == (self.last_vm_remaining == -1);
         let pos_delta = self.last_position_nanos.abs_diff(voice.position_nanos);
-        infinite_same && !self.finished && pos_delta <= MIDI_RESUME_TOLERANCE_NANOS
-    }
-
-    fn needs_rebuild(&self, voice: &MidiVoiceInput<'_>) -> bool {
-        let infinite_changed = (voice.remaining_passes == -1) != (self.last_vm_remaining == -1);
-        let seeked_backward = voice.position_nanos + 50_000_000 < self.last_position_nanos
-            && self.last_position_nanos + 50_000_000 < voice.duration_nanos;
-        let seeked_forward = voice.position_nanos > self.last_position_nanos + 500_000_000;
-        let restarted_after_finish = self.finished
-            && (voice.position_nanos < self.last_position_nanos
-                || voice.remaining_passes != self.last_vm_remaining);
-        infinite_changed || seeked_backward || seeked_forward || restarted_after_finish
+        !self.finished && pos_delta <= MIDI_RESUME_TOLERANCE_NANOS
     }
 
     fn update_metadata(&mut self, voice: &MidiVoiceInput<'_>) {
-        self.volume = voice.volume.clamp(0, 100);
+        self.gain
+            .set_target(voice.volume.clamp(0, 100) as f32 / 100.0);
         let next_speed = if voice.speed_milli == 0 {
             100_000
         } else {
@@ -310,11 +414,28 @@ impl ActiveMidi {
             self.sequencer.set_speed(speed_ratio(next_speed));
         }
         self.pitch_milli = voice.pitch_milli.clamp(-12_000, 12_000);
+
+        let infinite_now = voice.remaining_passes == -1;
+        let infinite_prev = self.last_vm_remaining == -1;
+        if infinite_now != infinite_prev {
+            self.sequencer.set_looping(infinite_now);
+        }
+        let seeked_backward = voice.position_nanos + 50_000_000 < self.last_position_nanos
+            && self.last_position_nanos + 50_000_000 < voice.duration_nanos;
+        let seeked_forward = voice.position_nanos > self.last_position_nanos + 500_000_000;
+        let restarted = self.finished
+            && (voice.position_nanos < self.last_position_nanos
+                || voice.remaining_passes != self.last_vm_remaining);
+        if seeked_backward || seeked_forward || restarted {
+            self.sequencer.seek_nanos(voice.position_nanos);
+            self.finished = false;
+        }
         if voice.remaining_passes != self.last_vm_remaining {
             self.remaining_passes = voice.remaining_passes;
             self.last_vm_remaining = voice.remaining_passes;
         }
         self.last_position_nanos = voice.position_nanos;
+        self.sequencer.push_live_events(voice.live_events);
     }
 
     fn mix_into(
@@ -332,13 +453,14 @@ impl ActiveMidi {
         if !infinite && self.sequencer.end_of_sequence() {
             if self.remaining_passes > 1 {
                 self.remaining_passes -= 1;
-                self.sequencer.play(&self.midi, false);
+                self.sequencer.restart();
             } else {
                 self.finished = true;
                 return;
             }
         }
         let out_frames = out_left.len();
+        let slew = GainRamp::step_for_rate(output_rate_hz);
         if self.synth_sample_rate == output_rate_hz && self.pitch_milli == 0 {
             if scratch_left.len() < out_frames {
                 scratch_left.resize(out_frames, 0.0);
@@ -347,15 +469,15 @@ impl ActiveMidi {
             let sl = &mut scratch_left[..out_frames];
             let sr = &mut scratch_right[..out_frames];
             self.sequencer.render(sl, sr);
-            if self.volume > 0 {
-                let gain = self.volume as f32 / 100.0;
-                for ((dl, dr), (&l, &r)) in out_left
-                    .iter_mut()
-                    .zip(out_right.iter_mut())
-                    .zip(sl.iter().zip(sr.iter()))
-                {
-                    *dl += l * gain;
-                    *dr += r * gain;
+            for ((dl, dr), (&l, &r)) in out_left
+                .iter_mut()
+                .zip(out_right.iter_mut())
+                .zip(sl.iter().zip(sr.iter()))
+            {
+                let g = self.gain.next(slew);
+                if g > 0.0 {
+                    *dl += l * g;
+                    *dr += r * g;
                 }
             }
         } else {
@@ -369,30 +491,20 @@ impl ActiveMidi {
             let sl = &mut scratch_left[..synth_frames];
             let sr = &mut scratch_right[..synth_frames];
             self.sequencer.render(sl, sr);
-            if self.volume > 0 {
-                let gain = self.volume as f32 / 100.0;
-                for frame in 0..out_frames {
+            for frame in 0..out_frames {
+                let g = self.gain.next(slew);
+                if g > 0.0 {
                     let pos = (frame as f64) * ratio;
                     let idx0 = (pos.floor() as usize).min(synth_frames - 1);
                     let idx1 = (idx0 + 1).min(synth_frames - 1);
                     let frac = (pos - idx0 as f64) as f32;
                     let l = sl[idx0] + (sl[idx1] - sl[idx0]) * frac;
                     let r = sr[idx0] + (sr[idx1] - sr[idx0]) * frac;
-                    out_left[frame] += l * gain;
-                    out_right[frame] += r * gain;
+                    out_left[frame] += l * g;
+                    out_right[frame] += r * g;
                 }
             }
         }
-    }
-}
-
-fn advance_sequencer_silently(sequencer: &mut MidiFileSequencer, rate: u32, nanos: u64) {
-    let target_frames = (u128::from(nanos) * u128::from(rate) / 1_000_000_000u128) as usize;
-    let blocks = (target_frames / SYNTH_BLOCK_FRAMES).min(MAX_SEEK_CATCHUP_BLOCKS);
-    let mut dummy_l = [0.0f32; SYNTH_BLOCK_FRAMES];
-    let mut dummy_r = [0.0f32; SYNTH_BLOCK_FRAMES];
-    for _ in 0..blocks {
-        sequencer.render(&mut dummy_l, &mut dummy_r);
     }
 }
 
@@ -519,8 +631,9 @@ pub(crate) fn sync_voices(
         midi_inputs.iter().map(MidiFingerprint::of).collect();
     let mp3_fingerprints: Vec<Mp3Fingerprint> = mp3_inputs.iter().map(Mp3Fingerprint::of).collect();
 
-    // Identify new or seek-rebuilt voices so parsing and seek catch-up run off-lock.
-    let (new_pcm_indices, rebuild_midi_indices, new_mp3_indices, new_live_indices) = {
+    // Identify brand-new voices so parsing and synth construction run off-lock.
+    // Seeks on existing SMF voices now execute in-place in O(events) without rebuilding.
+    let (new_pcm_indices, new_midi_indices, new_mp3_indices, new_live_indices) = {
         let guard = lock_unpoisoned(state);
         let new_pcm: Vec<usize> = pcm_inputs
             .iter()
@@ -534,26 +647,20 @@ pub(crate) fn sync_voices(
                 .then_some(idx)
             })
             .collect();
-        let rebuild_midi: Vec<usize> = midi_inputs
+        let new_midi: Vec<usize> = midi_inputs
             .iter()
             .zip(&midi_fingerprints)
             .enumerate()
             .filter_map(|(idx, (v, &fp))| {
-                if let Some(active) = guard
+                let in_active = guard
                     .midi
                     .iter()
-                    .find(|active| active.handle == v.handle && active.fingerprint == fp)
-                {
-                    return active.needs_rebuild(v).then_some(idx);
-                }
-                if let Some(paused) = guard
+                    .any(|active| active.handle == v.handle && active.fingerprint == fp);
+                let in_paused = guard
                     .paused_midi
                     .iter()
-                    .find(|paused| paused.handle == v.handle && paused.fingerprint == fp)
-                {
-                    return (!paused.can_resume_from_pause(v)).then_some(idx);
-                }
-                Some(idx)
+                    .any(|paused| paused.handle == v.handle && paused.fingerprint == fp);
+                (!in_active && !in_paused).then_some(idx)
             })
             .collect();
         let new_mp3: Vec<usize> = mp3_inputs
@@ -579,7 +686,7 @@ pub(crate) fn sync_voices(
                 .then_some(idx)
             })
             .collect();
-        (new_pcm, rebuild_midi, new_mp3, new_live)
+        (new_pcm, new_midi, new_mp3, new_live)
     };
 
     let mut prepared_pcm = Vec::with_capacity(new_pcm_indices.len());
@@ -593,21 +700,22 @@ pub(crate) fn sync_voices(
             last_vm_frame: voice.frame,
             last_vm_remaining: voice.remaining_passes,
             remaining_passes: voice.remaining_passes,
-            volume: voice.volume.clamp(0, 100),
+            gain: GainRamp::new(voice.volume.clamp(0, 100) as f32 / 100.0),
             speed_milli: if voice.speed_milli == 0 {
                 100_000
             } else {
                 voice.speed_milli
             },
             pitch_milli: voice.pitch_milli.clamp(-12_000, 12_000),
+            lpf: LowPass1Pole::for_rates(voice.sample_rate_hz, output_rate_hz),
             finished: false,
         });
     }
 
-    let mut prepared_midi = Vec::with_capacity(rebuild_midi_indices.len());
+    let mut prepared_midi = Vec::with_capacity(new_midi_indices.len());
     let mut prepared_live = Vec::with_capacity(new_live_indices.len());
     if let Some(bank) = bank {
-        for idx in rebuild_midi_indices {
+        for idx in new_midi_indices {
             if let Some(active) = ActiveMidi::new(
                 &midi_inputs[idx],
                 midi_fingerprints[idx],
@@ -663,7 +771,7 @@ pub(crate) fn sync_voices(
             guard.park_midi(active);
         }
     }
-    // Restore any matching paused MIDI voices whose playback resumed near the paused position.
+    // Restore any matching paused MIDI voices (instant resume or instant in-place seek).
     for (v, &fp) in midi_inputs.iter().zip(&midi_fingerprints) {
         if guard.midi.iter().any(|a| a.handle == v.handle) {
             continue;
@@ -671,9 +779,13 @@ pub(crate) fn sync_voices(
         if let Some(pos) = guard
             .paused_midi
             .iter()
-            .position(|p| p.handle == v.handle && p.fingerprint == fp && p.can_resume_from_pause(v))
+            .position(|p| p.handle == v.handle && p.fingerprint == fp)
         {
-            let resumed = guard.paused_midi.remove(pos);
+            let mut resumed = guard.paused_midi.remove(pos);
+            if !resumed.can_resume_from_pause(v) {
+                resumed.sequencer.seek_nanos(v.position_nanos);
+                resumed.finished = false;
+            }
             guard.midi.push(resumed);
         }
     }

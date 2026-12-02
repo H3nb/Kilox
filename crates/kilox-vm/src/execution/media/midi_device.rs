@@ -1,17 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Deterministic VM-owned real-time MIDIControl / `device://midi` channel state and event log.
 
-const MAX_LIVE_EVENTS: usize = 256;
+pub use kilox_host::LiveMidiEvent;
 
-/// Single real-time MIDI channel message emitted by `MIDIControl` with a monotonic sequence ID.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LiveMidiEvent {
-    pub seq: u64,
-    pub channel: u8,
-    pub command: u8,
-    pub data1: u8,
-    pub data2: u8,
-}
+const MAX_LIVE_EVENTS: usize = 256;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::execution) struct MidiDeviceState {

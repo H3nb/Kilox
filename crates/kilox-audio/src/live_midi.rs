@@ -3,7 +3,8 @@
 
 use rustysynth::{Synthesizer, SynthesizerSettings};
 
-use crate::{LiveMidiMessage, LiveMidiVoiceInput, SoundBank};
+use crate::mixer::GainRamp;
+use crate::{LiveMidiEvent, LiveMidiVoiceInput, SoundBank};
 
 const MAX_PENDING_MESSAGES: usize = 256;
 
@@ -12,8 +13,8 @@ pub(crate) struct ActiveLiveMidi {
     synth: Synthesizer,
     synth_sample_rate: u32,
     last_seq: u64,
-    pending: Vec<LiveMidiMessage>,
-    volume: i32,
+    pending: Vec<LiveMidiEvent>,
+    gain: GainRamp,
     pitch_milli: i32,
 }
 
@@ -32,7 +33,7 @@ impl ActiveLiveMidi {
             synth_sample_rate: synth_rate,
             last_seq: 0,
             pending: Vec::with_capacity(32),
-            volume: voice.volume.clamp(0, 100),
+            gain: GainRamp::new(voice.volume.clamp(0, 100) as f32 / 100.0),
             pitch_milli: voice.pitch_milli.clamp(-12_000, 12_000),
         };
         active.update_from(voice);
@@ -40,7 +41,8 @@ impl ActiveLiveMidi {
     }
 
     pub(crate) fn update_from(&mut self, voice: &LiveMidiVoiceInput<'_>) {
-        self.volume = voice.volume.clamp(0, 100);
+        self.gain
+            .set_target(voice.volume.clamp(0, 100) as f32 / 100.0);
         self.pitch_milli = voice.pitch_milli.clamp(-12_000, 12_000);
         for &ev in voice.events {
             if ev.seq > self.last_seq {
@@ -69,6 +71,7 @@ impl ActiveLiveMidi {
             );
         }
         let out_frames = out_left.len();
+        let slew = GainRamp::step_for_rate(output_rate_hz);
         let pitch_factor = if self.pitch_milli == 0 {
             1.0
         } else {
@@ -82,15 +85,15 @@ impl ActiveLiveMidi {
             let sl = &mut scratch_left[..out_frames];
             let sr = &mut scratch_right[..out_frames];
             self.synth.render(sl, sr);
-            if self.volume > 0 {
-                let gain = self.volume as f32 / 100.0;
-                for ((dl, dr), (&l, &r)) in out_left
-                    .iter_mut()
-                    .zip(out_right.iter_mut())
-                    .zip(sl.iter().zip(sr.iter()))
-                {
-                    *dl += l * gain;
-                    *dr += r * gain;
+            for ((dl, dr), (&l, &r)) in out_left
+                .iter_mut()
+                .zip(out_right.iter_mut())
+                .zip(sl.iter().zip(sr.iter()))
+            {
+                let g = self.gain.next(slew);
+                if g > 0.0 {
+                    *dl += l * g;
+                    *dr += r * g;
                 }
             }
         } else {
@@ -104,17 +107,17 @@ impl ActiveLiveMidi {
             let sl = &mut scratch_left[..synth_frames];
             let sr = &mut scratch_right[..synth_frames];
             self.synth.render(sl, sr);
-            if self.volume > 0 {
-                let gain = self.volume as f32 / 100.0;
-                for frame in 0..out_frames {
+            for frame in 0..out_frames {
+                let g = self.gain.next(slew);
+                if g > 0.0 {
                     let pos = (frame as f64) * ratio;
                     let idx0 = (pos.floor() as usize).min(synth_frames - 1);
                     let idx1 = (idx0 + 1).min(synth_frames - 1);
                     let frac = (pos - idx0 as f64) as f32;
                     let l = sl[idx0] + (sl[idx1] - sl[idx0]) * frac;
                     let r = sr[idx0] + (sr[idx1] - sr[idx0]) * frac;
-                    out_left[frame] += l * gain;
-                    out_right[frame] += r * gain;
+                    out_left[frame] += l * g;
+                    out_right[frame] += r * g;
                 }
             }
         }
