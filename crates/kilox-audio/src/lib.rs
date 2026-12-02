@@ -261,6 +261,12 @@ impl AudioMixer {
 mod tests {
     use super::*;
 
+    fn optional_soundfont() -> Option<SoundBank> {
+        let path = std::env::var_os("KILOX_TEST_SOUNDFONT")?;
+        let bytes = std::fs::read(path).expect("read KILOX_TEST_SOUNDFONT");
+        Some(SoundBank::from_bytes(&bytes).expect("load configured SF2"))
+    }
+
     #[test]
     fn mixes_and_resamples_pcm_voice_with_volume_and_silence_after_end() {
         let mixer = AudioMixer::new(16_000, None);
@@ -361,10 +367,9 @@ mod tests {
 
     #[test]
     fn optional_sf2_synthesizes_midi_across_sample_rates() {
-        let Some(path) = std::env::var_os("KILOX_TEST_SOUNDFONT") else {
+        let Some(bank) = optional_soundfont() else {
             return;
         };
-        let bank = SoundBank::from_file(Path::new(&path)).expect("load configured SF2");
         assert!(!bank.bank_name().is_empty());
 
         let mut smf = Vec::new();
@@ -499,10 +504,9 @@ mod tests {
 
     #[test]
     fn optional_sf2_resumes_paused_midi_from_cache_without_silence_loss() {
-        let Some(path) = std::env::var_os("KILOX_TEST_SOUNDFONT") else {
+        let Some(bank) = optional_soundfont() else {
             return;
         };
-        let bank = SoundBank::from_file(Path::new(&path)).expect("load configured SF2");
         let mut smf = Vec::new();
         smf.extend_from_slice(b"MThd\x00\x00\x00\x06\x00\x00\x00\x01\x01\xe0");
         let track = [
@@ -550,10 +554,9 @@ mod tests {
 
     #[test]
     fn optional_sf2_synthesizes_live_midi_control_messages() {
-        let Some(path) = std::env::var_os("KILOX_TEST_SOUNDFONT") else {
+        let Some(bank) = optional_soundfont() else {
             return;
         };
-        let bank = SoundBank::from_file(Path::new(&path)).expect("load configured SF2");
         let mixer = AudioMixer::new(44_100, Some(bank));
         let renderer = mixer.renderer();
         let events = [
@@ -681,10 +684,9 @@ mod tests {
 
     #[test]
     fn optional_sf2_instant_deep_seek_lands_on_late_note() {
-        let Some(path) = std::env::var_os("KILOX_TEST_SOUNDFONT") else {
+        let Some(bank) = optional_soundfont() else {
             return;
         };
-        let bank = SoundBank::from_file(Path::new(&path)).expect("load configured SF2");
 
         // Build a 182-second SMF where a note starts at exactly 180.0 seconds (172,800 ticks at 480 TPQN, 120 BPM).
         let mut track = Vec::new();
@@ -729,10 +731,9 @@ mod tests {
 
     #[test]
     fn optional_sf2_midi_control_silences_active_smf_channel() {
-        let Some(path) = std::env::var_os("KILOX_TEST_SOUNDFONT") else {
+        let Some(bank) = optional_soundfont() else {
             return;
         };
-        let bank = SoundBank::from_file(Path::new(&path)).expect("load configured SF2");
 
         let mut track = Vec::new();
         track.extend_from_slice(&[0x00, 0xFF, 0x51, 0x03, 0x07, 0xA1, 0x20]);
@@ -844,7 +845,7 @@ mod tests {
         renderer.render_interleaved_f32(&mut out, 2);
         assert!(out.iter().all(|&s| s == 0.0));
 
-        #[cfg(all(feature = "aac", feature = "std-fs"))]
+        #[cfg(feature = "aac")]
         if let Some(path) = std::env::var_os("KILOX_TEST_M4A") {
             let bytes = std::fs::read(path).expect("read KILOX_TEST_M4A");
             let good = AacVoiceInput {

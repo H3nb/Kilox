@@ -4016,7 +4016,7 @@
       "sources": [
         {
           "path": "java/PngImageProof.java",
-          "sha256": "f8e6bd068ba2e92aed8697c47af891f23df64fe1bde8910ee7f0c44c6a04bbc8"
+          "sha256": "04a776ab3f6aa08c0dfc55adfaafeae8f7645a3486f9da53d96ab3deefc93707"
         },
         {
           "path": "java/PngCallbackProof.java",
@@ -4046,7 +4046,7 @@
       "classes": [
         {
           "path": "PngImageProof.class",
-          "sha256": "04cb4443d3347949871f8aeaaab5c581a94c1b62835912d9368bf8b6fd5266d0"
+          "sha256": "51a8b0a8b8da7afff00bee7ca02953710401c17d90201a8b62394bf7cee27330"
         },
         {
           "path": "PngCallbackProof.class",
@@ -4057,9 +4057,9 @@
           "sha256": "a5d930fb9d9e85ded6215c9ef0c89dca0ccca76fba3224cae3148659ad8b6394"
         }
       ],
-      "bytes": 4559,
-      "sha256": "10ca51cf878e714e88304f26f58faa9acdba0396010cac53a06488c8e7d8d4fa",
-      "expected": "whole/exactEnd/padded/errors return5 and immutable alias pixels [00ff0000,01ff0000,80ff0000,feff0000,ffff0000]; errors=[1,2,2,2,2,2,2,2,2,3,3,3]; composite returns4 and [ff0000ff,ff0100fe,ff80007f,fffe0001,ffff0000]; pressure returns1536 with 512x1024 opaque black image after payload GC while source is live; liveLimit/headerLimit fail ImageLimitExceeded before image commit. Callback load/pressure and independent producer/restorer processes exercise existing image/array records.",
+      "bytes": 4641,
+      "sha256": "bacd8c6a0b6fcf3ec6cf0fb382528d40ce4c7619c8a5010bb826850d80358907",
+      "expected": "whole/exactEnd/padded/packed/errors return5 and immutable alias pixels [00ff0000,01ff0000,80ff0000,feff0000,ffff0000]; errors=[1,2,2,2,2,2,2,2,2,3,3,3], including an invalid IEND CRC in a packed PNG; composite returns4 and [ff0000ff,ff0100fe,ff80007f,fffe0001,ffff0000]; pressure returns1536 with 512x1024 opaque black image after payload GC while source is live; liveLimit/headerLimit fail ImageLimitExceeded before image commit. Callback load/pressure and independent producer/restorer processes exercise existing image/array records.",
       "generator_sha256": "31048b598cde6a0c72eb23fbce6a4d8e4e2437e52b55ba27dccc5376beb9f125"
     },
     {

@@ -30,19 +30,21 @@ public final class PngImageProof {
         return finish();
     }
 
-    private static int range(int suffix) {
+    private static int range(int suffix, boolean includeSuffix) {
         byte[] original = PngFixtureData.alpha();
         source = new byte[original.length + 2 + suffix];
         source[0] = 12;
         source[1] = 34;
         for (int i = 0; i < original.length; i++) source[i + 2] = original[i];
-        image = decode(source, 2, original.length);
+        int length = original.length + (includeSuffix ? suffix : 0);
+        image = decode(source, 2, length);
         alias = image;
         return finish();
     }
 
-    public static int exactEnd() { return range(0); }
-    public static int padded() { return range(3); }
+    public static int exactEnd() { return range(0, false); }
+    public static int padded() { return range(3, false); }
+    public static int packed() { return range(3, true); }
 
     private static int fault(byte[] data, int offset, int length) {
         try { image = decode(data, offset, length); return 0; }
@@ -71,6 +73,8 @@ public final class PngImageProof {
         byte[] trailing = new byte[source.length + 1];
         for (int i = 0; i < source.length; i++) trailing[i] = source[i];
         trailing[50] = (byte)(trailing[50] ^ 1);
+        // The packed image has a bad IEND CRC even though the IDAT bytes are valid.
+        trailing[source.length - 1] = (byte)(trailing[source.length - 1] ^ 1);
         errors[11] = fault(trailing, 0, trailing.length);
         return image == alias ? finish() : -2;
     }

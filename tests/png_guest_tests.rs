@@ -39,8 +39,8 @@ fn check_image(vm: &IntMachine) {
 }
 
 #[test]
-fn whole_exact_end_and_padded_ranges_own_immutable_pixels() {
-    for entry in [b"whole".as_slice(), b"exactEnd", b"padded"] {
+fn whole_exact_end_padded_and_packed_ranges_own_immutable_pixels() {
+    for entry in [b"whole".as_slice(), b"exactEnd", b"padded", b"packed"] {
         let mut vm = machine(entry);
         assert_eq!(vm.run(10_000), Some(5));
         check_image(&vm);
