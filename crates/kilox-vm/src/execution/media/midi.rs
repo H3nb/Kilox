@@ -50,6 +50,13 @@ pub(super) fn decode(bytes: &[u8]) -> Result<MidiClip, MidiError> {
     if bytes.len() > MAX_WAVE_BYTES || bytes.len() < 14 || &bytes[..4] != b"MThd" {
         return Err(MidiError::Invalid);
     }
+    // Some J2ME toolchains accidentally prepended a truncated 10-byte `MThd` prefix
+    // (`MThd\0\0\0\6\0\1`) immediately before the actual SMF header.
+    let bytes = if bytes.len() >= 24 && &bytes[10..14] == b"MThd" {
+        &bytes[10..]
+    } else {
+        bytes
+    };
     let header_len = u32::from_be_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]) as usize;
     let header_end = 8usize.checked_add(header_len).ok_or(MidiError::Invalid)?;
     if header_len < 6 || header_end > bytes.len() {

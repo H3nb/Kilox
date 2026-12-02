@@ -4,11 +4,14 @@
 mod amr;
 mod controls;
 mod events;
+mod gsm;
+mod imy;
 mod midi;
 mod midi_device;
 mod mp3;
 mod ota;
 mod player;
+mod smaf;
 mod stream;
 mod tone;
 mod wave;
@@ -621,6 +624,8 @@ enum MediaFormat {
     Amr,
     Mp3,
     ToneSeq,
+    Imelody,
+    Smaf,
 }
 
 fn mime_base_units(text: &JavaString) -> &[u16] {
@@ -689,6 +694,23 @@ fn mp3_type(text: &JavaString) -> bool {
 
 fn tone_seq_type(text: &JavaString) -> bool {
     units_match_ascii_case(mime_base_units(text), TONE_SEQ)
+}
+
+fn imelody_type(text: &JavaString) -> bool {
+    let base = mime_base_units(text);
+    units_match_ascii_case(base, "audio/imelody")
+        || units_match_ascii_case(base, "audio/x-imelody")
+        || units_match_ascii_case(base, "text/x-imelody")
+}
+
+fn smaf_type(text: &JavaString) -> bool {
+    let base = mime_base_units(text);
+    units_match_ascii_case(base, "application/x-smaf")
+        || units_match_ascii_case(base, "application/vnd.smaf")
+        || units_match_ascii_case(base, "audio/mmf")
+        || units_match_ascii_case(base, "audio/x-mmf")
+        || units_match_ascii_case(base, "audio/smaf")
+        || units_match_ascii_case(base, "audio/x-smaf")
 }
 
 const INVALID: StringFault = StringFault::Guest(ClassId::IllegalArgumentException);
@@ -1219,11 +1241,16 @@ impl IntMachine {
             None if bytes.starts_with(b"RIFF") => Some(MediaFormat::Wave),
             None if bytes.starts_with(b"MThd") => Some(MediaFormat::Midi),
             None if amr::is_amr_nb(bytes) => Some(MediaFormat::Amr),
+            None if smaf::is_smaf(bytes) => Some(MediaFormat::Smaf),
+            None if imy::is_imelody(bytes) => Some(MediaFormat::Imelody),
             None if mp3::looks_like_mp3(bytes) => Some(MediaFormat::Mp3),
             None => None,
         };
         let clip = match detected {
-            Some(MediaFormat::Wave) => MediaClip::Wave(wave::decode(bytes).map_err(map_wave_err)?),
+            Some(MediaFormat::Wave) => match wave::decode_media(bytes).map_err(map_wave_err)? {
+                wave::DecodedWave::Pcm(clip) => MediaClip::Wave(clip),
+                wave::DecodedWave::Mp3(clip) => MediaClip::Mp3(clip),
+            },
             Some(MediaFormat::Midi) => MediaClip::Midi(midi::decode(bytes).map_err(map_midi_err)?),
             Some(MediaFormat::Amr) => MediaClip::Amr(amr::decode(bytes).map_err(map_wave_err)?),
             Some(MediaFormat::Mp3) => MediaClip::Mp3(mp3::decode(bytes).map_err(map_mp3_err)?),
@@ -1231,13 +1258,30 @@ impl IntMachine {
                 let signed: Vec<i8> = bytes.iter().map(|&b| b as i8).collect();
                 MediaClip::ToneSequence(tone::decode_sequence(&signed).map_err(map_wave_err)?)
             }
+            Some(MediaFormat::Imelody) => {
+                MediaClip::ToneSequence(imy::decode(bytes).map_err(map_wave_err)?)
+            }
+            Some(MediaFormat::Smaf) => match smaf::decode(bytes).map_err(map_wave_err)? {
+                smaf::DecodedSmaf::Wave(clip) => MediaClip::Wave(clip),
+                smaf::DecodedSmaf::Midi(clip) => MediaClip::Midi(clip),
+            },
             None => {
-                if let Ok(clip) = wave::decode(bytes) {
-                    MediaClip::Wave(clip)
+                if let Ok(decoded) = wave::decode_media(bytes) {
+                    match decoded {
+                        wave::DecodedWave::Pcm(clip) => MediaClip::Wave(clip),
+                        wave::DecodedWave::Mp3(clip) => MediaClip::Mp3(clip),
+                    }
                 } else if let Ok(clip) = midi::decode(bytes) {
                     MediaClip::Midi(clip)
                 } else if let Ok(clip) = amr::decode(bytes) {
                     MediaClip::Amr(clip)
+                } else if let Ok(decoded) = smaf::decode(bytes) {
+                    match decoded {
+                        smaf::DecodedSmaf::Wave(clip) => MediaClip::Wave(clip),
+                        smaf::DecodedSmaf::Midi(clip) => MediaClip::Midi(clip),
+                    }
+                } else if let Ok(clip) = imy::decode(bytes) {
+                    MediaClip::ToneSequence(clip)
                 } else if let Ok(clip) = mp3::decode(bytes) {
                     MediaClip::Mp3(clip)
                 } else {
@@ -1296,20 +1340,21 @@ impl IntMachine {
         bytes: &[u8],
         format_type: i32,
     ) -> Result<Value, StringFault> {
+        let map_err = |reason| match reason {
+            wave::WaveError::Invalid => INVALID,
+            wave::WaveError::AllocationFailed => ExecutionError::AllocationFailed.into(),
+        };
         let clip = match format_type {
             // Sound.FORMAT_TONE (1): Nokia Smart Messaging OTA ringtone
-            1 => ota::decode(bytes).map_err(|reason| match reason {
-                wave::WaveError::Invalid => INVALID,
-                wave::WaveError::AllocationFailed => ExecutionError::AllocationFailed.into(),
-            })?,
-            // Sound.FORMAT_WAV (5): RIFF/WAVE (PCM, IMA ADPCM, A-law, mu-law, float)
-            5 => wave::decode(bytes).map_err(|reason| match reason {
-                wave::WaveError::Invalid => INVALID,
-                wave::WaveError::AllocationFailed => ExecutionError::AllocationFailed.into(),
-            })?,
+            1 => MediaClip::Wave(ota::decode(bytes).map_err(map_err)?),
+            // Sound.FORMAT_WAV (5): RIFF/WAVE (PCM, IMA ADPCM, GSM 6.10, A-law, mu-law, float, MP3)
+            5 => match wave::decode_media(bytes).map_err(map_err)? {
+                wave::DecodedWave::Pcm(clip) => MediaClip::Wave(clip),
+                wave::DecodedWave::Mp3(clip) => MediaClip::Mp3(clip),
+            },
             _ => return Err(INVALID),
         };
-        self.install_clip(MediaClip::Wave(clip), None)
+        self.install_clip(clip, None)
     }
 
     pub(super) fn set_tone_sequence(
@@ -1408,7 +1453,12 @@ impl IntMachine {
             Call::Protocols if argument.is_none() => &[LOCATOR, DEVICE_LOCATOR],
             Call::Protocols
                 if argument.is_some_and(|arg| {
-                    wav_type(arg) || midi_type(arg) || amr_type(arg) || mp3_type(arg)
+                    wav_type(arg)
+                        || midi_type(arg)
+                        || amr_type(arg)
+                        || mp3_type(arg)
+                        || imelody_type(arg)
+                        || smaf_type(arg)
                 }) =>
             {
                 &[LOCATOR]
@@ -1755,6 +1805,10 @@ impl IntMachine {
             Ok(Some(MediaFormat::Mp3))
         } else if tone_seq_type(text) {
             Ok(Some(MediaFormat::ToneSeq))
+        } else if imelody_type(text) {
+            Ok(Some(MediaFormat::Imelody))
+        } else if smaf_type(text) {
+            Ok(Some(MediaFormat::Smaf))
         } else {
             Err(UNSUPPORTED)
         }

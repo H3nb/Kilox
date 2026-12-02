@@ -6,17 +6,30 @@ use amr_nb::{rfc4867, Decoder, L_FRAME};
 use super::wave::{Clip, WaveError, MAX_PCM_BYTES, MAX_WAVE_BYTES};
 
 const AMR_NB_MAGIC: &[u8] = b"#!AMR\n";
+const AMR_NB_MAGIC_CRLF: &[u8] = b"#!AMR\r\n";
 const AMR_NB_SAMPLE_RATE: u32 = 8_000;
 
 pub(super) fn is_amr_nb(bytes: &[u8]) -> bool {
-    bytes.starts_with(AMR_NB_MAGIC)
+    bytes.starts_with(AMR_NB_MAGIC) || bytes.starts_with(AMR_NB_MAGIC_CRLF)
 }
 
 pub(super) fn decode(bytes: &[u8]) -> Result<Clip, WaveError> {
     if bytes.len() > MAX_WAVE_BYTES || !is_amr_nb(bytes) {
         return Err(WaveError::Invalid);
     }
-    let reader = rfc4867::read_storage(bytes).map_err(|_| WaveError::Invalid)?;
+    let normalized;
+    let stream = if bytes.starts_with(AMR_NB_MAGIC_CRLF) {
+        let mut buf = Vec::new();
+        buf.try_reserve_exact(bytes.len() - 1)
+            .map_err(|_| WaveError::AllocationFailed)?;
+        buf.extend_from_slice(AMR_NB_MAGIC);
+        buf.extend_from_slice(&bytes[AMR_NB_MAGIC_CRLF.len()..]);
+        normalized = buf;
+        normalized.as_slice()
+    } else {
+        bytes
+    };
+    let reader = rfc4867::read_storage(stream).map_err(|_| WaveError::Invalid)?;
     let mut decoder = Decoder::new();
     let mut samples: Vec<i16> = Vec::new();
     let mut frame_buf = [0i16; L_FRAME];
@@ -86,5 +99,11 @@ mod tests {
 
         assert_eq!(decode(b"NOT_AMR"), Err(WaveError::Invalid));
         assert_eq!(decode(b"#!AMR\n"), Err(WaveError::Invalid));
+
+        // Windows CRLF `#!AMR\r\n` header variant is also accepted cleanly.
+        let mut crlf = Vec::from(&b"#!AMR\r\n"[..]);
+        crlf.extend_from_slice(&encoded[AMR_NB_MAGIC.len()..]);
+        let crlf_clip = decode(&crlf).expect("decode CRLF AMR-NB");
+        assert_eq!(crlf_clip.samples.len(), clip.samples.len());
     }
 }

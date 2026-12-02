@@ -2,6 +2,8 @@
 //! Bounded RIFF/WAVE decoding (PCM 8/16-bit, IMA ADPCM, A-law, µ-law, IEEE float).
 //! Decoded samples are interleaved signed 16-bit PCM.
 
+use super::mp3::{self, Mp3Clip, Mp3Error};
+
 pub(super) const MAX_WAVE_BYTES: usize = 4 * 1_048_576;
 pub(super) const MAX_PCM_BYTES: usize = 16 * 1_048_576;
 pub(super) const NANOS_PER_SECOND: u64 = 1_000_000_000;
@@ -11,6 +13,8 @@ const FORMAT_IEEE_FLOAT: u16 = 0x0003;
 const FORMAT_ALAW: u16 = 0x0006;
 const FORMAT_MULAW: u16 = 0x0007;
 const FORMAT_IMA_ADPCM: u16 = 0x0011;
+const FORMAT_GSM610: u16 = 0x0031;
+const FORMAT_MPEGLAYER3: u16 = 0x0055;
 
 const IMA_INDEX_TABLE: [i32; 16] = [-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8];
 
@@ -234,7 +238,20 @@ fn decode_ima_adpcm(
     Ok(samples.into_boxed_slice())
 }
 
+pub(super) enum DecodedWave {
+    Pcm(Clip),
+    Mp3(Mp3Clip),
+}
+
+#[cfg(test)]
 pub(super) fn decode(bytes: &[u8]) -> Result<Clip, WaveError> {
+    match decode_media(bytes)? {
+        DecodedWave::Pcm(clip) => Ok(clip),
+        DecodedWave::Mp3(_) => Err(WaveError::Invalid),
+    }
+}
+
+pub(super) fn decode_media(bytes: &[u8]) -> Result<DecodedWave, WaveError> {
     if bytes.len() > MAX_WAVE_BYTES
         || !bytes.starts_with(b"RIFF")
         || bytes.get(8..12) != Some(b"WAVE")
@@ -284,6 +301,14 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Clip, WaveError> {
         return Err(WaveError::Invalid);
     }
 
+    if encoding == FORMAT_MPEGLAYER3 {
+        let clip = mp3::decode(data).map_err(|err| match err {
+            Mp3Error::Invalid => WaveError::Invalid,
+            Mp3Error::AllocationFailed => WaveError::AllocationFailed,
+        })?;
+        return Ok(DecodedWave::Mp3(clip));
+    }
+
     let samples: Box<[i16]> = match encoding {
         FORMAT_PCM => {
             if !matches!(bits, 8 | 16)
@@ -322,6 +347,12 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Clip, WaveError> {
                 None
             };
             decode_ima_adpcm(data, channels, align, samples_per_block, fact_frames)?
+        }
+        FORMAT_GSM610 => {
+            if channels != 1 || usize::from(align) != super::gsm::MS_GSM_BLOCK_BYTES {
+                return Err(WaveError::Invalid);
+            }
+            super::gsm::decode_ms_gsm(data, fact_frames)?
         }
         FORMAT_ALAW | FORMAT_MULAW => {
             if bits != 8
@@ -366,11 +397,11 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Clip, WaveError> {
         _ => return Err(WaveError::Invalid),
     };
 
-    Ok(Clip {
+    Ok(DecodedWave::Pcm(Clip {
         rate,
         channels,
         samples,
-    })
+    }))
 }
 
 #[cfg(test)]
@@ -494,5 +525,69 @@ mod tests {
         let clip = decode(&flt).unwrap();
         assert_eq!(clip.samples[1], 0);
         assert!((clip.samples[0] - 16_383).abs() <= 1);
+    }
+
+    #[test]
+    fn decodes_gsm_610_and_routes_mp3_in_wav_to_streaming_mp3() {
+        // GSM 6.10 (0x0031): 1 block = 65 bytes -> 320 mono samples
+        let mut gsm = Vec::new();
+        gsm.extend_from_slice(b"RIFF");
+        gsm.extend_from_slice(&0u32.to_le_bytes());
+        gsm.extend_from_slice(b"WAVEfmt ");
+        gsm.extend_from_slice(&20u32.to_le_bytes());
+        gsm.extend_from_slice(&FORMAT_GSM610.to_le_bytes());
+        gsm.extend_from_slice(&1u16.to_le_bytes());
+        gsm.extend_from_slice(&8_000u32.to_le_bytes());
+        gsm.extend_from_slice(&1_625u32.to_le_bytes());
+        gsm.extend_from_slice(&65u16.to_le_bytes());
+        gsm.extend_from_slice(&0u16.to_le_bytes());
+        gsm.extend_from_slice(&2u16.to_le_bytes());
+        gsm.extend_from_slice(&320u16.to_le_bytes());
+        gsm.extend_from_slice(b"data");
+        gsm.extend_from_slice(&65u32.to_le_bytes());
+        gsm.extend((0..65u8).map(|i| i.wrapping_mul(29).wrapping_add(7)));
+        gsm.push(0); // odd-size chunk pad byte
+        let riff_len = (gsm.len() - 8) as u32;
+        gsm[4..8].copy_from_slice(&riff_len.to_le_bytes());
+
+        let DecodedWave::Pcm(gclip) = decode_media(&gsm).expect("decode GSM 6.10 WAV") else {
+            panic!("expected PCM clip from GSM 6.10");
+        };
+        assert_eq!(
+            (gclip.rate, gclip.channels, gclip.samples.len()),
+            (8_000, 1, 320)
+        );
+
+        // WAVE 0x0055 (MP3 inside WAV): routes directly to streaming Mp3Clip
+        let mut mp3_payload = Vec::new();
+        for _ in 0..3 {
+            let mut frame = vec![0u8; 104];
+            frame[0] = 0xFF;
+            frame[1] = 0xFB;
+            frame[2] = 0x10;
+            frame[3] = 0xC0;
+            mp3_payload.extend_from_slice(&frame);
+        }
+        let mut wmp3 = Vec::new();
+        wmp3.extend_from_slice(b"RIFF");
+        wmp3.extend_from_slice(&0u32.to_le_bytes());
+        wmp3.extend_from_slice(b"WAVEfmt ");
+        wmp3.extend_from_slice(&16u32.to_le_bytes());
+        wmp3.extend_from_slice(&FORMAT_MPEGLAYER3.to_le_bytes());
+        wmp3.extend_from_slice(&1u16.to_le_bytes());
+        wmp3.extend_from_slice(&44_100u32.to_le_bytes());
+        wmp3.extend_from_slice(&4_000u32.to_le_bytes());
+        wmp3.extend_from_slice(&1u16.to_le_bytes());
+        wmp3.extend_from_slice(&0u16.to_le_bytes());
+        wmp3.extend_from_slice(b"data");
+        wmp3.extend_from_slice(&(mp3_payload.len() as u32).to_le_bytes());
+        wmp3.extend_from_slice(&mp3_payload);
+        let riff_len = (wmp3.len() - 8) as u32;
+        wmp3[4..8].copy_from_slice(&riff_len.to_le_bytes());
+
+        let DecodedWave::Mp3(mclip) = decode_media(&wmp3).expect("decode 0x0055 WAV") else {
+            panic!("expected streaming Mp3Clip from WAVE 0x0055");
+        };
+        assert_eq!((mclip.sample_rate_hz, mclip.channels), (44_100, 1));
     }
 }
