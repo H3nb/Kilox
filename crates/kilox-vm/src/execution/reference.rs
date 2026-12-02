@@ -256,7 +256,7 @@ pub(super) fn enqueue(
     Ok(id)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-checkpoint"))]
 mod tests {
     use super::*;
 

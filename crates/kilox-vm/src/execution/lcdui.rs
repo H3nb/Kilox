@@ -3,7 +3,7 @@
 
 #[cfg(feature = "legacy-checkpoint")]
 use super::HeapDecodeBudget;
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-checkpoint"))]
 use super::LARGE_MIDLET_HEAP_OBJECT_RECORDS;
 use super::{
     heap_object, object_index, ClassEnvironment, ClassId, ExecutionError, GraphicsTarget,
@@ -1570,7 +1570,7 @@ pub(super) fn validate_body(
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-checkpoint"))]
 mod tests {
     use super::super::{
         crc32_parts, decode_object_record, decode_value, verify_program_identity, CheckpointError,

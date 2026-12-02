@@ -518,7 +518,7 @@ impl IntMachine {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-checkpoint"))]
 mod tests {
     use super::*;
     use crate::surface::Surface;

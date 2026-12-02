@@ -432,6 +432,7 @@ fn build(
 mod tests {
     use super::*;
 
+    #[cfg(feature = "legacy-checkpoint")]
     #[test]
     fn suspended_skip_checkpoint_requires_the_captured_lock_monitor() {
         let jar = include_bytes!("../../../../tests/fixtures/reader-45_3.jar");

@@ -530,6 +530,7 @@ pub(super) fn uses_sleep(program: &IntProgram) -> bool {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "legacy-checkpoint")]
     #[test]
     fn restore_rejects_a_live_thread_without_a_context_association() {
         let archive = PackageArchive::open(include_bytes!(

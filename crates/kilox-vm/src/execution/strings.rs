@@ -1136,6 +1136,7 @@ mod tests {
         assert_eq!(new.0, next);
     }
 
+    #[cfg(feature = "legacy-checkpoint")]
     #[test]
     fn string_records_require_capability_valid_metadata_and_bounded_payload() {
         let vm = machine(true);
@@ -1190,6 +1191,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "legacy-checkpoint")]
     #[test]
     fn codec_preserves_units_and_canonical_membership_and_rejects_duplicates() {
         let mut vm = machine(true);

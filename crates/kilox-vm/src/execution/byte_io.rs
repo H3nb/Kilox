@@ -1324,6 +1324,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "legacy-checkpoint")]
     #[test]
     fn checkpoint_rejects_byte_output_instance_without_intrinsic_layout() {
         let program = output_stream_program(4, false, WriteOverload::Array);

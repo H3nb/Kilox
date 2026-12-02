@@ -1130,6 +1130,7 @@ mod tests {
         panic!("HTTP response preflight site was not reached");
     }
 
+    #[cfg(feature = "legacy-checkpoint")]
     fn collected_machine() -> IntMachine {
         let mut vm = machine();
         let mut collected = false;
@@ -1146,6 +1147,7 @@ mod tests {
         panic!("no complete post-collection object");
     }
 
+    #[cfg(feature = "legacy-checkpoint")]
     fn heap_offsets(vm: &IntMachine, image: &[u8]) -> (usize, Vec<usize>) {
         let mut reader = CheckpointReader::new(&image[CHECKPOINT_HEADER_LEN..]);
         reader.explicit_ids = true;
@@ -1178,6 +1180,7 @@ mod tests {
         (counter, records)
     }
 
+    #[cfg(feature = "legacy-checkpoint")]
     fn rechecksum(image: &mut [u8]) {
         let checksum = crc32_parts(&image[..16], &image[CHECKPOINT_HEADER_LEN..]);
         image[16..20].copy_from_slice(&checksum.to_be_bytes());
@@ -1227,6 +1230,7 @@ mod tests {
         panic!("monitor fixture did not reach owner plus queued contender");
     }
 
+    #[cfg(feature = "legacy-checkpoint")]
     fn shift_value_id(value: &mut Value) {
         match value {
             Value::Object(id) | Value::UninitializedObject(id) => id.0 += 1,
@@ -1234,6 +1238,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "legacy-checkpoint")]
     fn shift_scheduler_heap_ids(machine: &mut SchedulerMachine) {
         for object in &mut machine.engine.objects {
             object.id.0 += 1;
@@ -1386,6 +1391,7 @@ mod tests {
         machine.engine.next_object_id += 1;
     }
 
+    #[cfg(feature = "legacy-checkpoint")]
     #[test]
     fn malformed_explicit_heap_ids_and_counter_are_rejected_before_restore_mutation() {
         let mut source = collected_machine();
@@ -1420,6 +1426,7 @@ mod tests {
         assert_eq!(target, source);
     }
 
+    #[cfg(feature = "legacy-checkpoint")]
     #[test]
     fn allocation_counter_survives_large_ids_and_exhaustion_without_reuse() {
         let mut vm = collected_machine();
@@ -1588,6 +1595,7 @@ mod tests {
         assert_eq!(machine.remaining_quantum(), quantum);
     }
 
+    #[cfg(feature = "legacy-checkpoint")]
     #[test]
     fn collected_monitor_graph_restores_large_ids_and_continues_the_queue() {
         let program =
@@ -1623,6 +1631,7 @@ mod tests {
         assert_eq!(restored.checkpoint().unwrap(), source.checkpoint().unwrap());
     }
 
+    #[cfg(feature = "legacy-checkpoint")]
     #[test]
     fn explicit_id_profile_does_not_admit_termination_without_a_host_call() {
         let program = IntProgram::prepare_scheduler_bundle_from_jar(
@@ -1762,6 +1771,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "legacy-checkpoint")]
     #[test]
     fn constructor_checkpoint_requires_the_launch_object_at_id_one() {
         let archive = PackageArchive::open(include_bytes!(
