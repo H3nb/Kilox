@@ -61,7 +61,7 @@ Keep documentation lean, LF-terminated (`.gitattributes`), and non-overlappingâ€
 | `docs/architecture.md` | Accurate current module map, host boundary contract, and target architecture | Crate/module boundaries or core contracts change |
 | `docs/roadmap.md` | Concise milestone bullets (max 1 line per capability, no paragraph logs) | A milestone starts or completes |
 | `docs/licensing.md` | `GPL-3.0-only`, clean-room rules, dependency license policy | Legal/licensing policy changes |
-| `docs/AUDIT_EXECUTION_PLAN.md` | Active prioritized Work Packages (`WP-1`..`WP-6`) for AI execution | A sub-task (`T*.*`) is completed or reprioritized |
+| `docs/AUDIT_EXECUTION_PLAN.md` | Active development priorities, dependencies and acceptance criteria | An audit item is completed or reprioritized |
 
 ## 6. Verification Gate (Run Before Completing Any Task)
 

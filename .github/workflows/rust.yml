@@ -1,11 +1,10 @@
-# Scaffold checks; passing does not establish Java ME conformance or snapshot correctness.
 name: Kilox Rust validation
 
 'on':
   push:
-    branches: [main]
+    branches: [dev, main]
   pull_request:
-    branches: [main]
+    branches: [dev, main]
   workflow_dispatch:
 
 permissions:
@@ -14,7 +13,9 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
     steps:
       - name: Check out source
         uses: actions/checkout@v7
@@ -26,16 +27,51 @@ jobs:
         with:
           components: rustfmt, clippy
 
+      - name: Install Java 17 for classlib reproducibility
+        uses: actions/setup-java@v5
+        with:
+          distribution: microsoft
+          java-version: '17'
+
+      - name: Install desktop audio and window build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libwayland-dev libx11-dev libxkbcommon-dev pkg-config
+
       - name: Record toolchain
         run: |
           rustc --version
           cargo --version
+          javac -version
+          python3 --version
+
+      - name: Check classlib reproducibility
+        run: python3 tools/build_classlib.py --check
 
       - name: Check formatting
         run: cargo fmt --all -- --check
 
-      - name: Lint all targets
-        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Lint all workspace targets
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
-      - name: Run unit, integration and documentation tests
-        run: cargo test --locked
+      # Each command selects one package so workspace tests cannot enable extra features.
+      - name: Check standalone facade and embedding builds
+        run: |
+          cargo check --locked -p kilox --no-default-features --lib
+          cargo check --locked -p kilox --lib
+          cargo check --locked -p kilox-ffi --lib
+          cargo test --locked -p kilox-ffi
+
+      - name: Test standalone audio with and without AAC
+        run: |
+          cargo test --locked -p kilox-audio --no-default-features
+          cargo test --locked -p kilox-audio --no-default-features --features aac
+
+      - name: Test explicit VM legacy checkpoints
+        run: cargo test --locked -p kilox-vm --features legacy-checkpoint
+
+      - name: Build workspace API documentation
+        run: cargo doc --locked --workspace --no-deps
+
+      - name: Run workspace unit, integration and documentation tests
+        run: cargo test --locked --workspace --no-fail-fast

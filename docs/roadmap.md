@@ -24,9 +24,11 @@ Development is organized around **concrete, observable milestones** rather than 
   - Durable disk RMS saves (`RecordSlot`) and host-neutral audio (`kilox-audio`: `rustysynth` SF2 MIDI + PCM mixer) wired to `cpal` in `kilox-desktop`.
   - Shared `kilox-3d` software rasterizer powering JSR-184 M3G 1.1, JSR-239 OpenGL ES 1.1/EGL + `java.nio`, and Mascot Capsule Micro3D v3 (bounded MBAC v5).
   - Clean-room `classlib/` expansion to 193 classes (Nokia UI 1.1 2D, LCDUI widgets, JSR-120 WMA, JSR-135 controls, GCF connections, and vendor shims).
-  - `WP-1` (P0 correctness & safety): `NativeCall` GC pre-flight for Nokia/Mascot, `Class.forName` resolution against `classlib/`, honest JSR/AudioClip capability reporting, unified `DeviceControl` on `NativeRegistry`, zero-clone Nokia/M3G draw paths, and 3D `q == 0` guard.
-  - `WP-2` (P1 performance): O(1) post-GC `ObjectHeap` index (removing `hot_loop` 2-slot cache), raised MIDlet quantum (`255`) with priority aging, incremental 3D triangle edge stepping, zero-`rawzip` `kilox-graphics`, and non-blocking `try_lock()` audio callbacks with zero-alloc `InlineVoices` desktop sync.
-  - `WP-3` (P1 cross-platform & FFI): `'static + Send` `HeadlessSession`/`MidletRuntime` (`OwnedPackageArchive` on `Arc<[u8]>`), `RecordStorage` host trait with feature-gated `std::fs` (`fs`/`std-fs`), `#[non_exhaustive]` public enums, workspace metadata/features, and zero-`std::fs` `kilox-ffi` embedding facade.
-  - `WP-6` (P2 modularity & cleanup): Feature-gated legacy 91-version `checkpoint/` behind `legacy-checkpoint`, migrated `Random`, `Hashtable`, `Vector`/`Stack`, and `Layer`/`Sprite` (~6.3k LOC Rust bytecode) to `classlib/src/`, and split root `kilox` into `crates/kilox-vm` + `crates/kilox-midp` (10-crate workspace).
-- **Next (tracked in [AUDIT_EXECUTION_PLAN.md](AUDIT_EXECUTION_PLAN.md)):**
-  - `WP-4` & `WP-5`: Unified `Box<dyn Renderer3d + Send>`, GLES fog/alpha-test/polygon-offset, Mascot `ActionTable` (MTRA) + broader MBAC, and staged Nokia UI 1.0–1.6 support.
+  - Owned `Send + 'static` runtime and Rust embedding facade, with a host RMS storage contract and optional filesystem adapters.
+  - Split VM and MIDP crates, feature-gated legacy checkpoints, and Java implementations of Random, Hashtable, Vector/Stack and Layer/Sprite.
+- **Next:** Verify standalone builds, resolve critical VM and audio correctness issues, and prove guest startup and host lifecycle on Android.
+
+## Phase 6 — Optional Host GPU Backend (Near Term)
+
+- Present the software framebuffer with optional WGSL effects while preserving guest pixels and input mapping.
+- Validate GPU 3D at native and HD resolutions on desktop and Android, including mixed 2D/3D, offscreen reads, and software fallback.

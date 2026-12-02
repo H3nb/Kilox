@@ -5,10 +5,10 @@ Keep documentation lean, LF-terminated, and up to date. Five active documents li
 | Document | Purpose |
 | --- | --- |
 | [AGENTS.md](../AGENTS.md) | Contributor & AI agent rules, engineering discipline, invariants, and verification gate |
-| [architecture.md](architecture.md) | Current 7-crate layout, host boundary contract, known tech debt, and target architecture |
+| [architecture.md](architecture.md) | Current workspace layout, host boundary contract, known tech debt, and target architecture |
 | [roadmap.md](roadmap.md) | Concise phased milestones from desktop vertical slice to cross-platform hosts |
 | [licensing.md](licensing.md) | `GPL-3.0-only` license terms, clean-room provenance, and crate admission rules |
-| [AUDIT_EXECUTION_PLAN.md](AUDIT_EXECUTION_PLAN.md) | Prioritized Work Packages (`WP-1`–`WP-6`) for AI coding agents |
+| [AUDIT_EXECUTION_PLAN.md](AUDIT_EXECUTION_PLAN.md) | Active audit priorities, dependencies, and acceptance criteria |
 
 ## Historical Archive
 
