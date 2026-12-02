@@ -36,12 +36,12 @@ fn fnv64_fallback(bytes: &[u8]) -> u64 {
 
 #[cfg(feature = "aac")]
 mod imp {
-    use std::io::Cursor;
+    use std::io::{Cursor, ErrorKind};
 
     use symphonia::core::audio::SampleBuffer;
     use symphonia::core::codecs::{Decoder, DecoderOptions, CODEC_TYPE_AAC};
     use symphonia::core::errors::Error as SymphoniaError;
-    use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
+    use symphonia::core::formats::{FormatOptions, FormatReader, Packet, SeekMode, SeekTo};
     use symphonia::core::io::MediaSourceStream;
     use symphonia::core::meta::MetadataOptions;
     use symphonia::core::probe::Hint;
@@ -50,6 +50,18 @@ mod imp {
     use super::AacFingerprint;
     use crate::mixer::{cubic_hermite, speed_pitch_ratio, GainRamp};
     use crate::AacVoiceInput;
+
+    // Reserve callback work for other voices when this stream cannot supply PCM yet.
+    const MAX_SKIPPED_PACKETS_PER_MIX: usize = 32;
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum AacEnd {
+        EndOfMedia,
+        PacketReadFailed,
+        DecodeFailed,
+        RewindFailed,
+        NoSamplesAfterRewind,
+    }
 
     pub(crate) struct ActiveAac {
         pub(crate) handle: u64,
@@ -65,13 +77,14 @@ mod imp {
         chunk_cursor_fp: f64,
         prev_frame: (f32, f32),
         have_prev: bool,
+        awaiting_loop_samples: bool,
         last_vm_remaining: i32,
         remaining_passes: i32,
         gain: GainRamp,
         speed_milli: u32,
         pitch_milli: i32,
         last_position_nanos: u64,
-        finished: bool,
+        end: Option<AacEnd>,
     }
 
     impl ActiveAac {
@@ -145,6 +158,7 @@ mod imp {
                 chunk_cursor_fp: 0.0,
                 prev_frame: (0.0, 0.0),
                 have_prev: false,
+                awaiting_loop_samples: false,
                 last_vm_remaining: voice.remaining_passes,
                 remaining_passes: voice.remaining_passes,
                 gain: GainRamp::new(voice.volume.clamp(0, 100) as f32 / 100.0),
@@ -155,7 +169,7 @@ mod imp {
                 },
                 pitch_milli: voice.pitch_milli.clamp(-12_000, 12_000),
                 last_position_nanos: voice.position_nanos,
-                finished: false,
+                end: None,
             })
         }
 
@@ -176,7 +190,7 @@ mod imp {
             let seeked_backward = voice.position_nanos + 50_000_000 < self.last_position_nanos
                 && self.last_position_nanos + 50_000_000 < voice.duration_nanos;
             let seeked_forward = voice.position_nanos > self.last_position_nanos + 250_000_000;
-            let restarted = self.finished
+            let restarted = self.end.is_some()
                 && (voice.position_nanos < self.last_position_nanos || remaining_changed);
             if seeked_backward || seeked_forward || restarted {
                 let secs = voice.position_nanos / 1_000_000_000;
@@ -196,15 +210,21 @@ mod imp {
                     self.chunk_frames = 0;
                     self.chunk_cursor_fp = 0.0;
                     self.have_prev = false;
-                    self.finished = false;
+                    self.awaiting_loop_samples = false;
+                    self.end = None;
                 }
             }
             self.last_position_nanos = voice.position_nanos;
         }
 
-        fn seek_start(&mut self) -> bool {
-            if self
-                .format
+        fn rewind_after_eof(&mut self) -> Result<(), AacEnd> {
+            if self.awaiting_loop_samples {
+                return Err(AacEnd::NoSamplesAfterRewind);
+            }
+            if self.remaining_passes != -1 && self.remaining_passes <= 1 {
+                return Err(AacEnd::EndOfMedia);
+            }
+            self.format
                 .seek(
                     SeekMode::Coarse,
                     SeekTo::Time {
@@ -212,106 +232,89 @@ mod imp {
                         track_id: Some(self.track_id),
                     },
                 )
-                .is_ok()
-            {
-                self.decoder.reset();
-                true
-            } else {
-                false
+                .map_err(|_| AacEnd::RewindFailed)?;
+            self.decoder.reset();
+            self.awaiting_loop_samples = true;
+            if self.remaining_passes > 1 {
+                self.remaining_passes -= 1;
             }
+            Ok(())
         }
 
-        fn refill_chunk(&mut self) -> bool {
+        fn decode_packet(&mut self, packet: &Packet) -> Result<bool, AacEnd> {
+            let decoded = match self.decoder.decode(packet) {
+                Ok(decoded) => decoded,
+                Err(SymphoniaError::DecodeError(_) | SymphoniaError::IoError(_)) => {
+                    return Ok(false);
+                }
+                Err(SymphoniaError::ResetRequired) => {
+                    self.decoder.reset();
+                    return Ok(false);
+                }
+                Err(_) => return Err(AacEnd::DecodeFailed),
+            };
+            let frames = decoded.frames();
+            if frames == 0 {
+                return Ok(false);
+            }
+            let spec = *decoded.spec();
+            let ch = spec.channels.count().max(1);
+            self.source_rate_hz = spec.rate.max(8_000);
+            let needed = frames.saturating_mul(ch);
+            let buf = self
+                .sample_buf
+                .get_or_insert_with(|| SampleBuffer::<f32>::new(decoded.capacity() as u64, spec));
+            if buf.capacity() < needed {
+                *buf = SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
+            }
+            buf.copy_interleaved_ref(decoded);
+            let samples = buf.samples();
+            self.chunk.clear();
+            if ch == 1 {
+                self.channels = 1;
+                self.chunk.extend_from_slice(samples);
+            } else {
+                self.channels = 2;
+                self.chunk.reserve(frames * 2);
+                for frame in samples.chunks_exact(ch) {
+                    self.chunk.push(frame[0]);
+                    self.chunk.push(frame[1]);
+                }
+            }
+            self.chunk_frames = frames;
+            self.awaiting_loop_samples = false;
+            Ok(true)
+        }
+
+        fn refill_chunk(&mut self, skip_budget: &mut usize) -> Result<bool, AacEnd> {
             if self.chunk_frames > 0 {
                 self.prev_frame = self.frame_at(self.chunk_frames - 1);
                 self.have_prev = true;
                 self.chunk_cursor_fp -= self.chunk_frames as f64;
-                if self.chunk_cursor_fp < 0.0 {
-                    self.chunk_cursor_fp = 0.0;
-                }
+                self.chunk_cursor_fp = self.chunk_cursor_fp.max(0.0);
+                self.chunk_frames = 0;
             }
-            let mut skipped_errors = 0u32;
-            loop {
+            while *skip_budget > 0 {
                 match self.format.next_packet() {
-                    Ok(packet) => {
-                        if packet.track_id() != self.track_id {
-                            continue;
-                        }
-                        match self.decoder.decode(&packet) {
-                            Ok(decoded) => {
-                                let spec = *decoded.spec();
-                                let frames = decoded.frames();
-                                if frames == 0 {
-                                    continue;
-                                }
-                                let ch = spec.channels.count().max(1);
-                                self.source_rate_hz = spec.rate.max(8_000);
-                                let needed = frames.saturating_mul(ch);
-                                let buf = self.sample_buf.get_or_insert_with(|| {
-                                    SampleBuffer::<f32>::new(decoded.capacity() as u64, spec)
-                                });
-                                if buf.capacity() < needed {
-                                    *buf =
-                                        SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
-                                }
-                                buf.copy_interleaved_ref(decoded);
-                                let samples = buf.samples();
-                                self.chunk.clear();
-                                if ch == 1 {
-                                    self.channels = 1;
-                                    self.chunk.extend_from_slice(samples);
-                                } else {
-                                    self.channels = 2;
-                                    self.chunk.reserve(frames * 2);
-                                    for frame in samples.chunks_exact(ch) {
-                                        self.chunk.push(frame[0]);
-                                        self.chunk.push(frame[1]);
-                                    }
-                                }
-                                self.chunk_frames = frames;
-                                return true;
-                            }
-                            Err(SymphoniaError::ResetRequired) => {
-                                self.decoder.reset();
-                                skipped_errors += 1;
-                                if skipped_errors > 8 {
-                                    self.finished = true;
-                                    return false;
-                                }
-                            }
-                            Err(SymphoniaError::DecodeError(_)) => {
-                                skipped_errors += 1;
-                                if skipped_errors > 16 {
-                                    self.finished = true;
-                                    return false;
-                                }
-                            }
-                            Err(_) => {
-                                self.finished = true;
-                                return false;
-                            }
+                    Ok(packet) if packet.track_id() == self.track_id => {
+                        if self.decode_packet(&packet)? {
+                            return Ok(true);
                         }
                     }
-                    Err(_) => {
-                        if self.remaining_passes == -1 {
-                            if !self.seek_start() {
-                                self.finished = true;
-                                return false;
-                            }
-                        } else if self.remaining_passes > 1 {
-                            self.remaining_passes -= 1;
-                            if !self.seek_start() {
-                                self.finished = true;
-                                return false;
-                            }
-                        } else {
-                            self.chunk_frames = 0;
-                            self.finished = true;
-                            return false;
-                        }
+                    Ok(_) => {}
+                    Err(SymphoniaError::IoError(error))
+                        if error.kind() == ErrorKind::UnexpectedEof =>
+                    {
+                        // The demuxers use this error at EOF and for short reads.
+                        self.rewind_after_eof()?;
+                        continue;
                     }
+                    Err(_) => return Err(AacEnd::PacketReadFailed),
                 }
+                *skip_budget -= 1;
             }
+            // Yield this voice while retaining the next packet and fractional source cursor.
+            Ok(false)
         }
 
         #[inline]
@@ -331,15 +334,21 @@ mod imp {
             left: &mut [f32],
             right: &mut [f32],
         ) {
-            if self.finished || self.remaining_passes == 0 {
+            if self.end.is_some() || self.remaining_passes == 0 {
                 return;
             }
             let slew = GainRamp::step_for_rate(output_rate_hz);
+            let mut skip_budget = MAX_SKIPPED_PACKETS_PER_MIX;
 
             for (l_slot, r_slot) in left.iter_mut().zip(right.iter_mut()) {
                 while self.chunk_frames == 0 || self.chunk_cursor_fp >= self.chunk_frames as f64 {
-                    if !self.refill_chunk() {
-                        return;
+                    match self.refill_chunk(&mut skip_budget) {
+                        Ok(true) => {}
+                        Ok(false) => return,
+                        Err(end) => {
+                            self.end = Some(end);
+                            return;
+                        }
                     }
                 }
                 let step = (f64::from(self.source_rate_hz) / f64::from(output_rate_hz))
@@ -375,6 +384,9 @@ mod imp {
             }
         }
     }
+
+    #[cfg(test)]
+    mod tests;
 }
 
 #[cfg(not(feature = "aac"))]
