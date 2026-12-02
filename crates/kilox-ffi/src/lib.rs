@@ -10,18 +10,51 @@ use std::fmt;
 
 use kilox::execution::{ExecutionError, HostObjectHandle};
 use kilox::session::{
-    DeviceProfile, MidletError, MidletLimits, MidletRuntime, MidletState, RecordSlotError,
-    RecordStorage, TimelineError,
+    DeviceProfile, MidletError, MidletHeapProfile, MidletLimits, MidletRuntime, MidletState,
+    RecordSlotError, RecordStorage, TimelineError,
 };
 use kilox_audio::{
     AudioError, AudioMixer, AudioRenderer, MidiVoiceInput, PcmVoiceInput, PlaybackFailure,
     SoundBank,
 };
-use kilox_host::{KeyInput, Point, PointerInput, Surface, SurfaceError, TimedInput};
+use kilox_host::{
+    KeyInput, PlatformRequest, PlatformRequestError, PlatformRequestPolicy, Point, PointerInput,
+    Renderer3d, Surface, SurfaceError, TimedInput,
+};
 
 const DEFAULT_BOOT_BUDGET: usize = 500_000;
 const DEFAULT_FRAME_BUDGET: usize = 250_000;
 const DEFAULT_AUDIO_SAMPLE_RATE_HZ: u32 = 44_100;
+
+/// Host configuration installed before any guest bytecode executes.
+#[non_exhaustive]
+pub struct EngineConfig {
+    /// Archive and heap ceilings. The default uses the desktop `Large` heap preset.
+    pub limits: MidletLimits,
+    /// Identity supplied to guest system property queries.
+    pub device_profile: DeviceProfile,
+    /// Mixer output rate in Hz, with a minimum of 8,000.
+    pub audio_sample_rate_hz: u32,
+    /// Optional durable storage to load before startup.
+    pub record_storage: Option<Box<dyn RecordStorage>>,
+    /// Optional in-memory SoundFont for MIDI playback.
+    pub sound_bank: Option<SoundBank>,
+    /// Optional 3D backend. The VM otherwise uses its software renderer.
+    pub renderer_3d: Option<Box<dyn Renderer3d>>,
+}
+
+impl Default for EngineConfig {
+    fn default() -> Self {
+        Self {
+            limits: MidletHeapProfile::Large.into(),
+            device_profile: DeviceProfile::default(),
+            audio_sample_rate_hz: DEFAULT_AUDIO_SAMPLE_RATE_HZ,
+            record_storage: None,
+            sound_bank: None,
+            renderer_3d: None,
+        }
+    }
+}
 
 /// Pointer transition kind forwarded from a host frontend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,8 +123,10 @@ pub enum FfiError {
     Audio(AudioError),
     /// The VM could not queue a terminal audio playback failure for the guest.
     PlaybackReport(ExecutionError),
-    /// MIDlet constructor did not finish within the startup step budget.
+    /// A startup hook did not finish.
     BootIncomplete,
+    /// The engine has been prepared and still needs to complete startup.
+    NotBooted,
 }
 
 impl fmt::Display for FfiError {
@@ -106,6 +141,7 @@ impl fmt::Display for FfiError {
                 write!(f, "could not deliver audio playback failure: {err:?}")
             }
             Self::BootIncomplete => f.write_str("MIDlet did not finish startup within budget"),
+            Self::NotBooted => f.write_str("MIDlet has not completed startup"),
         }
     }
 }
@@ -121,6 +157,14 @@ pub struct KiloxEngine {
     sample_rate_hz: u32,
     audio_players: Vec<HostObjectHandle>,
     paused_audio_failures: Vec<PlaybackFailure>,
+    boot_phase: BootPhase,
+}
+
+#[derive(PartialEq, Eq)]
+enum BootPhase {
+    Construct,
+    Start,
+    Ready,
 }
 
 impl KiloxEngine {
@@ -152,18 +196,20 @@ impl KiloxEngine {
         audio_sample_rate_hz: u32,
         device_profile: DeviceProfile,
     ) -> Result<Self, FfiError> {
-        let surface = Surface::new(width, height, 0xff00_0000).map_err(FfiError::Surface)?;
-        let limits = MidletLimits::default();
-        let mut runtime = MidletRuntime::new_from_package_with_limits(
+        let mut engine = Self::prepare_runtime(
             jar_bytes,
             jad_bytes,
             midlet_number,
-            surface,
-            limits,
-        )
-        .map_err(FfiError::Midlet)?;
-        runtime.set_device_profile(device_profile);
-        Self::boot_and_wrap(runtime, audio_sample_rate_hz)
+            width,
+            height,
+            EngineConfig {
+                device_profile,
+                audio_sample_rate_hz,
+                ..EngineConfig::default()
+            },
+        )?;
+        engine.boot(0)?;
+        Ok(engine)
     }
 
     /// Creates and boots a MIDlet directly by internal class name (e.g. `b"MyMidlet"`).
@@ -173,31 +219,66 @@ impl KiloxEngine {
         width: u32,
         height: u32,
     ) -> Result<Self, FfiError> {
-        let surface = Surface::new(width, height, 0xff00_0000).map_err(FfiError::Surface)?;
-        let limits = MidletLimits::default();
-        let runtime = MidletRuntime::new_with_limits(jar_bytes, class_name, surface, limits)
-            .map_err(FfiError::Midlet)?;
-        Self::boot_and_wrap(runtime, DEFAULT_AUDIO_SAMPLE_RATE_HZ)
+        let mut engine = Self::prepare_runtime_for_class(
+            jar_bytes,
+            class_name,
+            width,
+            height,
+            EngineConfig::default(),
+        )?;
+        engine.boot(0)?;
+        Ok(engine)
     }
 
-    fn boot_and_wrap(
-        mut runtime: MidletRuntime,
-        audio_sample_rate_hz: u32,
+    /// Prepares a numbered MIDlet from a JAR and optional JAD without running guest code.
+    pub fn prepare_runtime(
+        jar_bytes: &[u8],
+        jad_bytes: Option<&[u8]>,
+        midlet_number: u16,
+        width: u32,
+        height: u32,
+        config: EngineConfig,
     ) -> Result<Self, FfiError> {
+        let surface = Surface::new(width, height, 0xff00_0000).map_err(FfiError::Surface)?;
+        let runtime = MidletRuntime::new_from_package_with_limits(
+            jar_bytes,
+            jad_bytes,
+            midlet_number,
+            surface,
+            config.limits,
+        )
+        .map_err(FfiError::Midlet)?;
+        Self::configure(runtime, config)
+    }
+
+    /// Prepares a MIDlet by internal class name without running guest code.
+    pub fn prepare_runtime_for_class(
+        jar_bytes: &[u8],
+        class_name: &[u8],
+        width: u32,
+        height: u32,
+        config: EngineConfig,
+    ) -> Result<Self, FfiError> {
+        let surface = Surface::new(width, height, 0xff00_0000).map_err(FfiError::Surface)?;
+        let runtime = MidletRuntime::new_with_limits(jar_bytes, class_name, surface, config.limits)
+            .map_err(FfiError::Midlet)?;
+        Self::configure(runtime, config)
+    }
+
+    fn configure(mut runtime: MidletRuntime, config: EngineConfig) -> Result<Self, FfiError> {
+        runtime.set_device_profile(config.device_profile);
         runtime.set_aac_playback_supported(cfg!(feature = "aac"));
-        runtime.run(DEFAULT_BOOT_BUDGET).map_err(FfiError::Midlet)?;
-        match runtime.state() {
-            Some(MidletState::Paused) => {
-                runtime.request_start().map_err(FfiError::Midlet)?;
-                runtime.run(DEFAULT_BOOT_BUDGET).map_err(FfiError::Midlet)?;
-            }
-            Some(MidletState::Active | MidletState::Destroyed) => {}
-            None => return Err(FfiError::BootIncomplete),
-            Some(_) => {}
+        if let Some(storage) = config.record_storage {
+            runtime
+                .attach_record_storage(storage)
+                .map_err(FfiError::Storage)?;
         }
-        let mixer = AudioMixer::new(audio_sample_rate_hz, None);
+        if let Some(renderer) = config.renderer_3d {
+            runtime.set_renderer_3d(renderer);
+        }
+        let sample_rate_hz = config.audio_sample_rate_hz.max(8_000);
+        let mixer = AudioMixer::new(sample_rate_hz, config.sound_bank);
         let renderer = mixer.renderer();
-        let sample_rate_hz = audio_sample_rate_hz.max(8_000);
         Ok(Self {
             runtime,
             mixer,
@@ -206,7 +287,84 @@ impl KiloxEngine {
             sample_rate_hz,
             audio_players: Vec::new(),
             paused_audio_failures: Vec::new(),
+            boot_phase: BootPhase::Construct,
         })
+    }
+
+    /// Runs the constructor and the first AMS activation. Call this after configuring the host.
+    pub fn boot(&mut self, dt_nanos: u64) -> Result<(), FfiError> {
+        if self.boot_phase == BootPhase::Ready {
+            return Ok(());
+        }
+        self.runtime
+            .drive(dt_nanos, DEFAULT_BOOT_BUDGET)
+            .map_err(FfiError::Midlet)?;
+        if self.runtime.pending_operation().is_some() {
+            return Err(FfiError::BootIncomplete);
+        }
+        if self.boot_phase == BootPhase::Construct
+            && self.runtime.state() == Some(MidletState::Paused)
+        {
+            self.runtime.request_start().map_err(FfiError::Midlet)?;
+            self.boot_phase = BootPhase::Start;
+            self.runtime
+                .run(DEFAULT_BOOT_BUDGET)
+                .map_err(FfiError::Midlet)?;
+            if self.runtime.pending_operation().is_some() {
+                return Err(FfiError::BootIncomplete);
+            }
+        }
+        self.boot_phase = BootPhase::Ready;
+        self.sync_audio()?;
+        Ok(())
+    }
+
+    /// Installs the policy for guest `platformRequest` calls, including during startup.
+    pub fn set_platform_request_policy(&mut self, policy: impl PlatformRequestPolicy + 'static) {
+        self.runtime.set_platform_request_policy(policy);
+    }
+
+    /// Returns the latest guest platform request awaiting an after-exit decision.
+    pub fn pending_platform_request(&self) -> Option<&PlatformRequest> {
+        self.runtime.pending_platform_request()
+    }
+
+    /// Records the host decision on a request returned by [`Self::pending_platform_request`].
+    pub fn acknowledge_platform_request(
+        &mut self,
+        sequence: u64,
+        accepted: bool,
+    ) -> Result<Option<PlatformRequest>, PlatformRequestError> {
+        self.runtime
+            .acknowledge_platform_request(sequence, accepted)
+    }
+
+    /// Queues the MIDlet's AMS activation hook. Drive it with [`Self::step_frame`].
+    pub fn request_midlet_start(&mut self) -> Result<(), FfiError> {
+        self.check_booted()?;
+        self.runtime.request_start().map_err(FfiError::Midlet)
+    }
+
+    /// Queues the MIDlet's AMS pause hook while leaving emulation running.
+    pub fn request_midlet_pause(&mut self) -> Result<(), FfiError> {
+        self.check_booted()?;
+        self.runtime.request_pause().map_err(FfiError::Midlet)
+    }
+
+    /// Queues the MIDlet's AMS destruction hook. Drive it with [`Self::step_frame`].
+    pub fn request_midlet_destroy(&mut self, unconditional: bool) -> Result<(), FfiError> {
+        self.check_booted()?;
+        self.runtime
+            .request_destroy(unconditional)
+            .map_err(FfiError::Midlet)
+    }
+
+    fn check_booted(&self) -> Result<(), FfiError> {
+        if self.boot_phase == BootPhase::Ready {
+            Ok(())
+        } else {
+            Err(FfiError::NotBooted)
+        }
     }
 
     /// Configures the maximum VM instruction budget executed per [`step_frame`](Self::step_frame).
@@ -236,6 +394,7 @@ impl KiloxEngine {
     /// Advances the virtual clock by `dt_nanos`, executes one bounded frame slice,
     /// and synchronizes active audio voices into the software mixer.
     pub fn step_frame(&mut self, dt_nanos: u64) -> Result<FrameStep, FfiError> {
+        self.check_booted()?;
         self.flush_audio_failures()?;
         if self.runtime.state() != Some(MidletState::Destroyed) {
             self.runtime
@@ -469,99 +628,4 @@ impl KiloxEngine {
 }
 
 #[cfg(test)]
-mod tests {
-    use kilox::execution::Value;
-
-    use super::*;
-
-    const CANVAS_JAR: &[u8] = include_bytes!("../../../tests/fixtures/canvas-scene-45_3.jar");
-    const AUDIO_FAILURE_JAR: &[u8] =
-        include_bytes!("../../../tests/fixtures/playback-failure-48_0.jar");
-
-    #[test]
-    fn embedding_aac_feature_matches_guest_discovery_and_pcm() {
-        let aac_enabled = cfg!(feature = "aac");
-        let mut engine = KiloxEngine::create_runtime(AUDIO_FAILURE_JAR, None, 1, 1).unwrap();
-        for _ in 0..2 {
-            let frame = engine.step_frame(0).unwrap();
-            assert_eq!(frame.state, EngineState::Active);
-            assert!(frame.has_active_audio);
-        }
-        let session = engine.runtime.session();
-        assert_eq!(session.playing_mp3().count(), 1);
-        assert_eq!(session.playing_aac().count(), usize::from(aac_enabled));
-        let field = |name: &[u8]| {
-            session
-                .scheduler()
-                .static_field_for_class(b"audio/PlaybackFailureMidlet", name, b"I")
-        };
-        assert_eq!(field(b"streamOrder"), Some(Value::Int(1)));
-        assert_eq!(
-            field(b"locatorOrder"),
-            Some(Value::Int(i32::from(aac_enabled)))
-        );
-        assert_eq!(
-            field(b"aacQueries"),
-            Some(Value::Int(if aac_enabled { 7 } else { 0 }))
-        );
-        for name in [b"aacStreamUnsupported".as_slice(), b"aacLocatorUnsupported"] {
-            assert_eq!(field(name), Some(Value::Int(i32::from(!aac_enabled))));
-        }
-        assert_eq!(field(b"failures"), Some(Value::Int(0)));
-        let mpeg = session.playing_mp3().next().unwrap().player;
-        let mut pcm = [0; 4096];
-        engine.pull_audio_pcm(&mut pcm);
-        assert!(pcm.iter().any(|&sample| sample.unsigned_abs() > 1000));
-
-        // Retire MPEG and verify the next output contains PCM from AAC alone.
-        assert!(engine.runtime.report_audio_playback_failure(mpeg).unwrap());
-        assert_eq!(engine.step_frame(0).unwrap().has_active_audio, aac_enabled);
-        assert_eq!(engine.runtime.session().playing_mp3().count(), 0);
-        engine.pull_audio_pcm(&mut pcm);
-        if aac_enabled {
-            assert!(pcm.iter().any(|&sample| sample.unsigned_abs() > 1000));
-        } else {
-            assert!(pcm.iter().all(|&sample| sample == 0));
-        }
-    }
-
-    #[test]
-    fn kilox_engine_is_send_and_static() {
-        fn assert_send_static<T: Send + 'static>() {}
-        assert_send_static::<KiloxEngine>();
-    }
-
-    #[test]
-    fn end_to_end_ffi_smoke_steps_frames_input_and_audio() {
-        let mut engine =
-            KiloxEngine::create_runtime_for_class(CANVAS_JAR, b"CanvasSceneMidlet", 120, 160)
-                .expect("engine should boot CanvasSceneMidlet");
-
-        assert_eq!(engine.framebuffer_dimensions(), (120, 160));
-        assert_eq!(engine.framebuffer_argb().len(), 120 * 160);
-
-        engine.send_key(-5, true).unwrap();
-        engine.send_key(-5, false).unwrap();
-        engine.send_pointer(24, 32, PointerAction::Pressed).unwrap();
-        engine.send_pointer(30, 40, PointerAction::Dragged).unwrap();
-        engine
-            .send_pointer(30, 40, PointerAction::Released)
-            .unwrap();
-
-        let step = engine.step_frame(16_666_667).unwrap();
-        assert_eq!(step.width, 120);
-        assert_eq!(step.height, 160);
-        assert_ne!(step.state, EngineState::Booting);
-
-        let mut pcm = [0i16; 256];
-        let frames = engine.pull_audio_pcm(&mut pcm);
-        assert_eq!(frames, 128);
-
-        // Verify engine can be moved across threads cleanly.
-        let handle = std::thread::spawn(move || {
-            let next = engine.step_frame(16_666_667).unwrap();
-            next.width == 120 && next.height == 160
-        });
-        assert!(handle.join().unwrap());
-    }
-}
+mod tests;

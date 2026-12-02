@@ -1,0 +1,298 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+use kilox::execution::Value;
+use kilox_host::{
+    Clear3d, DrawBatch3d, PipelineState3d, PlatformRequestDisposition, RecordStorageError, Rect,
+    RenderTarget3d, TextureUpload, Viewport3d,
+};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use super::*;
+
+const CANVAS_JAR: &[u8] = include_bytes!("../../../tests/fixtures/canvas-scene-45_3.jar");
+const AUDIO_FAILURE_JAR: &[u8] =
+    include_bytes!("../../../tests/fixtures/playback-failure-48_0.jar");
+const CONFIG_JAR: &[u8] = include_bytes!("../../../tests/fixtures/embedding-config-48_0.jar");
+const CONFIG_CLASS: &[u8] = b"EmbeddingConfigMidlet";
+const SOUNDFONT: &[u8] = include_bytes!("../../../tests/fixtures/embedding-sine.sf2");
+
+fn int_field(runtime: &MidletRuntime, class: &[u8], name: &[u8]) -> i32 {
+    let value = runtime
+        .session()
+        .scheduler()
+        .static_field_for_class(class, name, b"I");
+    match value {
+        Some(Value::Int(value)) => value,
+        other => panic!("missing integer guest field {name:?}: {other:?}"),
+    }
+}
+
+#[derive(Clone, Default)]
+struct MemoryStorage(Arc<Mutex<Option<Vec<u8>>>>);
+
+impl RecordStorage for MemoryStorage {
+    fn load(&self) -> Result<Option<Vec<u8>>, RecordStorageError> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+
+    fn save(&mut self, data: &[u8]) -> Result<(), RecordStorageError> {
+        *self.0.lock().unwrap() = Some(data.to_vec());
+        Ok(())
+    }
+}
+
+struct StartupPolicy;
+
+impl PlatformRequestPolicy for StartupPolicy {
+    fn classify(&self, url: &[u16]) -> Option<PlatformRequestDisposition> {
+        url.iter()
+            .copied()
+            .eq("https://fixture.invalid/boot".encode_utf16())
+            .then_some(PlatformRequestDisposition::AfterMidletExit)
+    }
+    fn submit_concurrent_request(&self, _: &PlatformRequest) -> bool {
+        false
+    }
+    fn cancel_pending_requests(&self) {}
+}
+
+struct BootRenderer(Arc<AtomicUsize>);
+
+impl Renderer3d for BootRenderer {
+    fn begin_target(&mut self, target: RenderTarget3d, _: Rect, _: bool, _: Option<&Surface>) {
+        assert!(matches!(
+            target,
+            RenderTarget3d::Offscreen {
+                width: 2,
+                height: 2,
+                ..
+            }
+        ));
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+    fn clear(&mut self, _: Clear3d<'_>, _: Viewport3d, _: Option<Rect>) {}
+    fn sync_texture(&mut self, _: TextureUpload<'_>) {}
+    fn release_texture(&mut self, _: u32) {}
+    fn draw(&mut self, _: &PipelineState3d, _: &DrawBatch3d<'_>) {}
+    fn end_target(&mut self, _: Option<&mut Surface>) {}
+    fn invalidate_caches(&mut self) {}
+}
+
+#[test]
+fn host_configuration_is_installed_before_constructor_and_start() {
+    let storage = MemoryStorage::default();
+    let renders = Arc::new(AtomicUsize::new(0));
+    let config = EngineConfig {
+        device_profile: DeviceProfile::SonyEricssonK800i,
+        record_storage: Some(Box::new(storage.clone())),
+        sound_bank: Some(SoundBank::from_bytes(SOUNDFONT).unwrap()),
+        renderer_3d: Some(Box::new(BootRenderer(renders.clone()))),
+        ..EngineConfig::default()
+    };
+    assert_eq!(config.limits.heap, MidletHeapProfile::Large.into());
+    // Seed the persisted blob via the guest, then reopen it as desktop does.
+    let profile = DeviceProfile::SonyEricssonK800i;
+    let open = || {
+        MidletRuntime::new_from_package_with_limits(
+            CONFIG_JAR,
+            None,
+            1,
+            Surface::new(4, 4, 0xff00_0000).unwrap(),
+            MidletHeapProfile::Large.into(),
+        )
+        .unwrap()
+    };
+    let mut seed = open();
+    seed.set_device_profile(profile);
+    assert!(!seed
+        .attach_record_storage(Box::new(storage.clone()))
+        .unwrap());
+    seed.run(8_192).unwrap();
+    seed.request_start().unwrap();
+    seed.run(8_192).unwrap();
+    assert_eq!(int_field(&seed, CONFIG_CLASS, b"startValue"), -1);
+    let committed = storage.load().unwrap().unwrap();
+    drop(seed);
+
+    let mut engine = KiloxEngine::prepare_runtime(CONFIG_JAR, None, 1, 4, 4, config).unwrap();
+    engine.set_platform_request_policy(StartupPolicy);
+    assert!(matches!(engine.step_frame(0), Err(FfiError::NotBooted)));
+    assert_eq!(renders.load(Ordering::Relaxed), 0);
+    assert!(engine.pending_platform_request().is_none());
+    assert_eq!(
+        storage.load().unwrap().as_deref(),
+        Some(committed.as_slice())
+    );
+    engine.boot(0).unwrap();
+    let mut desktop = open();
+    desktop.set_device_profile(profile);
+    desktop.set_platform_request_policy(StartupPolicy);
+    assert!(desktop
+        .attach_record_storage(Box::new(storage.clone()))
+        .unwrap());
+    desktop.run(8_192).unwrap();
+    desktop.request_start().unwrap();
+    desktop.run(8_192).unwrap();
+    for (name, expected) in [
+        (b"constructedValue".as_slice(), 73),
+        (b"startValue", 73),
+        (b"profileMatches", 1),
+        (b"leftToHost", 1),
+        (b"startCalls", 1),
+    ] {
+        assert_eq!(int_field(&engine.runtime, CONFIG_CLASS, name), expected);
+        assert_eq!(int_field(&desktop, CONFIG_CLASS, name), expected);
+    }
+    assert_eq!(storage.load().unwrap(), Some(committed));
+    assert_eq!(renders.load(Ordering::Relaxed), 1);
+    let request = engine.pending_platform_request().unwrap().clone();
+    assert_eq!(
+        request.disposition,
+        PlatformRequestDisposition::AfterMidletExit
+    );
+    assert_eq!(desktop.pending_platform_request(), Some(&request));
+    assert_eq!(
+        engine.acknowledge_platform_request(request.sequence, true),
+        Err(PlatformRequestError::MidletNotExited)
+    );
+    let mut pcm = [0; 1024];
+    engine.pull_audio_pcm(&mut pcm);
+    assert!(pcm.iter().any(|&sample| sample != 0));
+
+    engine.pause();
+    assert_eq!(
+        engine.step_frame(1_000_000).unwrap().state,
+        EngineState::Active
+    );
+    assert_eq!(int_field(&engine.runtime, CONFIG_CLASS, b"pauseCalls"), 0);
+    engine.pull_audio_pcm(&mut pcm);
+    assert!(pcm.iter().all(|&sample| sample == 0));
+    engine.resume();
+    engine.request_midlet_pause().unwrap();
+    assert_eq!(engine.step_frame(0).unwrap().state, EngineState::Paused);
+    assert_eq!(int_field(&engine.runtime, CONFIG_CLASS, b"pauseCalls"), 1);
+    engine.request_midlet_start().unwrap();
+    assert_eq!(engine.step_frame(0).unwrap().state, EngineState::Active);
+    assert_eq!(int_field(&engine.runtime, CONFIG_CLASS, b"startCalls"), 2);
+    engine.request_midlet_destroy(true).unwrap();
+    assert_eq!(engine.step_frame(0).unwrap().state, EngineState::Destroyed);
+    assert_eq!(int_field(&engine.runtime, CONFIG_CLASS, b"destroyCalls"), 1);
+    assert_eq!(
+        engine.acknowledge_platform_request(request.sequence, true),
+        Ok(Some(request))
+    );
+}
+
+#[test]
+fn preparation_returns_host_storage_and_archive_errors() {
+    let storage = MemoryStorage::default();
+    let corrupt = b"invalid persisted blob";
+    storage.clone().save(corrupt).unwrap();
+    let config = EngineConfig {
+        record_storage: Some(Box::new(storage.clone())),
+        ..EngineConfig::default()
+    };
+    assert!(matches!(
+        KiloxEngine::prepare_runtime(CONFIG_JAR, None, 1, 4, 4, config),
+        Err(FfiError::Storage(RecordSlotError::InvalidImage))
+    ));
+    assert_eq!(storage.load().unwrap().as_deref(), Some(corrupt.as_slice()));
+
+    let mut config = EngineConfig::default();
+    config.limits.archive.archive_bytes = CONFIG_JAR.len() - 1;
+    assert!(matches!(
+        KiloxEngine::prepare_runtime_for_class(CONFIG_JAR, CONFIG_CLASS, 4, 4, config),
+        Err(FfiError::Midlet(MidletError::Session(
+            kilox::session::SessionError::Archive(kilox::archive::ArchiveError::LimitExceeded,)
+        )))
+    ));
+}
+
+#[test]
+fn embedding_aac_feature_matches_guest_discovery_and_pcm() {
+    let aac_enabled = cfg!(feature = "aac");
+    let mut engine = KiloxEngine::create_runtime(AUDIO_FAILURE_JAR, None, 1, 1).unwrap();
+    for _ in 0..2 {
+        let frame = engine.step_frame(0).unwrap();
+        assert_eq!(frame.state, EngineState::Active);
+        assert!(frame.has_active_audio);
+    }
+    let session = engine.runtime.session();
+    assert_eq!(session.playing_mp3().count(), 1);
+    assert_eq!(session.playing_aac().count(), usize::from(aac_enabled));
+    let field = |name: &[u8]| {
+        session
+            .scheduler()
+            .static_field_for_class(b"audio/PlaybackFailureMidlet", name, b"I")
+    };
+    assert_eq!(field(b"streamOrder"), Some(Value::Int(1)));
+    assert_eq!(
+        field(b"locatorOrder"),
+        Some(Value::Int(i32::from(aac_enabled)))
+    );
+    assert_eq!(
+        field(b"aacQueries"),
+        Some(Value::Int(if aac_enabled { 7 } else { 0 }))
+    );
+    for name in [b"aacStreamUnsupported".as_slice(), b"aacLocatorUnsupported"] {
+        assert_eq!(field(name), Some(Value::Int(i32::from(!aac_enabled))));
+    }
+    assert_eq!(field(b"failures"), Some(Value::Int(0)));
+    let mpeg = session.playing_mp3().next().unwrap().player;
+    let mut pcm = [0; 4096];
+    engine.pull_audio_pcm(&mut pcm);
+    assert!(pcm.iter().any(|&sample| sample.unsigned_abs() > 1000));
+
+    // Retire MPEG and verify the next output contains PCM from AAC alone.
+    assert!(engine.runtime.report_audio_playback_failure(mpeg).unwrap());
+    assert_eq!(engine.step_frame(0).unwrap().has_active_audio, aac_enabled);
+    assert_eq!(engine.runtime.session().playing_mp3().count(), 0);
+    engine.pull_audio_pcm(&mut pcm);
+    if aac_enabled {
+        assert!(pcm.iter().any(|&sample| sample.unsigned_abs() > 1000));
+    } else {
+        assert!(pcm.iter().all(|&sample| sample == 0));
+    }
+}
+
+#[test]
+fn kilox_engine_is_send_and_static() {
+    fn assert_send_static<T: Send + 'static>() {}
+    assert_send_static::<KiloxEngine>();
+    assert_send_static::<EngineConfig>();
+}
+
+#[test]
+fn end_to_end_ffi_smoke_steps_frames_input_and_audio() {
+    let mut engine =
+        KiloxEngine::create_runtime_for_class(CANVAS_JAR, b"CanvasSceneMidlet", 120, 160)
+            .expect("engine should boot CanvasSceneMidlet");
+
+    assert_eq!(engine.framebuffer_dimensions(), (120, 160));
+    assert_eq!(engine.framebuffer_argb().len(), 120 * 160);
+
+    engine.send_key(-5, true).unwrap();
+    engine.send_key(-5, false).unwrap();
+    engine.send_pointer(24, 32, PointerAction::Pressed).unwrap();
+    engine.send_pointer(30, 40, PointerAction::Dragged).unwrap();
+    engine
+        .send_pointer(30, 40, PointerAction::Released)
+        .unwrap();
+
+    let step = engine.step_frame(16_666_667).unwrap();
+    assert_eq!(step.width, 120);
+    assert_eq!(step.height, 160);
+    assert_ne!(step.state, EngineState::Booting);
+
+    let mut pcm = [0i16; 256];
+    let frames = engine.pull_audio_pcm(&mut pcm);
+    assert_eq!(frames, 128);
+
+    // Verify engine can be moved across threads cleanly.
+    let handle = std::thread::spawn(move || {
+        let next = engine.step_frame(16_666_667).unwrap();
+        next.width == 120 && next.height == 160
+    });
+    assert!(handle.join().unwrap());
+}
