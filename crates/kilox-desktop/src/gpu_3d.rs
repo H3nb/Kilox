@@ -9,7 +9,7 @@ pub(super) fn install(runtime: &mut MidletRuntime, scale: u32) -> Result<(), Str
         create_instance().map_err(|err| format!("GPU 3D initialization failed: {err}"))?;
     let (adapter, device, queue) = pollster::block_on(request_device(&instance, None))
         .map_err(|err| format!("GPU 3D initialization failed: {err}"))?;
-    let renderer = WgpuRenderer3d::with_screen_scale(device, queue, scale)
+    let mut renderer = WgpuRenderer3d::with_screen_scale(device, queue, scale)
         .map_err(|err| format!("GPU 3D renderer initialization failed: {err}"))?;
     check_scale(&renderer, runtime.session().surface().dimensions(), scale)?;
     let info = adapter.get_info();
@@ -17,6 +17,7 @@ pub(super) fn install(runtime: &mut MidletRuntime, scale: u32) -> Result<(), Str
         "GPU 3D: {} ({:?}), {scale}x internal scale",
         info.name, info.backend
     );
+    renderer.prefer_cpu_immediate_images();
     runtime.set_renderer_3d(Box::new(renderer));
     Ok(())
 }
@@ -176,34 +177,45 @@ mod tests {
     }
 
     #[test]
-    fn mascot_guest_pixels_match_software() {
-        let Some(gpu) = renderer() else { return };
+    fn mascot_guest_pixels_match_in_gpu_and_hybrid_modes() {
         let fixture = probe_package(
             include_bytes!("../../../tests/fixtures/mascot-primitives.jar"),
             "MascotPrimitiveProbe.class",
             include_bytes!("../../../tests/fixtures/compiled/MascotPrimitiveProbe.class"),
         );
         let software = run_fixture(fixture, b"MascotPrimitiveProbe", (16, 16), None);
-        let hardware = run_fixture(fixture, b"MascotPrimitiveProbe", (16, 16), Some(gpu));
-        for name in [
-            b"transparent".as_slice(),
-            b"topRight",
-            b"bottomLeft",
-            b"bottomRight",
-            b"clipped",
-            b"nearest",
-            b"commandPixel",
-            b"commandLayout",
-            b"figureLeft",
-            b"figureRight",
-            b"figureImmediate",
-            b"optionalPrimitiveTexture",
-            b"perspectiveUp",
-        ] {
-            assert_pixel(field(&hardware, name), field(&software, name), name, 0);
+        for hybrid in [false, true] {
+            let Some(mut gpu) = renderer() else { return };
+            if hybrid {
+                gpu.prefer_cpu_immediate_images();
+            }
+            let hardware = run_fixture(fixture, b"MascotPrimitiveProbe", (16, 16), Some(gpu));
+            for name in [
+                b"transparent".as_slice(),
+                b"topRight",
+                b"bottomLeft",
+                b"bottomRight",
+                b"clipped",
+                b"nearest",
+                b"commandPixel",
+                b"commandLayout",
+                b"figureLeft",
+                b"figureRight",
+                b"figureImmediate",
+                b"optionalPrimitiveTexture",
+                b"perspectiveUp",
+            ] {
+                let actual = field(&hardware, name);
+                let expected = field(&software, name);
+                if hybrid {
+                    assert_eq!(actual, expected, "{name:?}");
+                } else {
+                    assert_pixel(actual, expected, name, 0);
+                }
+            }
+            assert_eq!(field(&hardware, b"stage"), 2);
+            assert_eq!(field(&hardware, b"outsideCommand"), 1);
         }
-        assert_eq!(field(&hardware, b"stage"), 2);
-        assert_eq!(field(&hardware, b"outsideCommand"), 1);
     }
 
     fn probe_package(jar: &'static [u8], name: &str, class: &[u8]) -> &'static [u8] {

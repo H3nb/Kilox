@@ -66,6 +66,7 @@ pub struct WgpuRenderer3d {
     textures: Textures,
     stats: TransferStats3d,
     resident: Option<resident::Screen>,
+    prefer_cpu_immediate_images: bool,
 }
 
 struct Bound {
@@ -142,7 +143,14 @@ impl WgpuRenderer3d {
             transfers: Transfers::default(),
             stats: TransferStats3d::default(),
             resident: None,
+            prefer_cpu_immediate_images: false,
         })
+    }
+
+    /// Lets the VM rasterize frequent CPU-owned image batches locally when
+    /// this renderer would have to synchronize a transfer on each command.
+    pub fn prefer_cpu_immediate_images(&mut self) {
+        self.prefer_cpu_immediate_images = true;
     }
 
     /// Greatest scale allowed for a logical screen of this size and depth format.
@@ -195,6 +203,10 @@ fn upload_color(
 }
 
 impl Renderer3d for WgpuRenderer3d {
+    fn prefers_cpu_immediate_images(&self) -> bool {
+        self.prefer_cpu_immediate_images
+    }
+
     fn resident_screen(&mut self) -> Option<&mut dyn kilox_host::render3d::ResidentScreen> {
         if self.resident.is_some() {
             Some(self)

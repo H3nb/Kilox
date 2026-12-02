@@ -610,6 +610,12 @@ pub trait Renderer3d: Send {
         None
     }
 
+    /// Lets an embedding prefer CPU rasterization for image commands that
+    /// otherwise wait for a framebuffer round trip after every batch.
+    fn prefers_cpu_immediate_images(&self) -> bool {
+        false
+    }
+
     /// Begins a 3D rendering pass for `target` bounded by `clip`.
     /// `initial_color` supplies existing 2D pixels for 2D-to-3D composition.
     fn begin_target(

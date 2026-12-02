@@ -16,18 +16,49 @@ use super::lcdui::LcduiFault;
 use super::*;
 use std::ops::{Deref, DerefMut};
 
-/// Single unified 3D execution backend owned by `IntMachine` and shared across
-/// JSR-184 M3G, JSR-239 OpenGL ES 1.1, and Mascot Capsule v3.
-pub(in crate::execution) struct Renderer3dSlot(Box<dyn kilox_host::Renderer3d + Send>);
+/// Host 3D backend and an optional software renderer for CPU-owned images.
+pub(in crate::execution) struct Renderer3dSlot {
+    primary: Box<dyn kilox_host::Renderer3d + Send>,
+    immediate_images: Option<Box<dyn kilox_host::Renderer3d + Send>>,
+}
 
 impl Renderer3dSlot {
     pub(in crate::execution) fn new(renderer: Box<dyn kilox_host::Renderer3d + Send>) -> Self {
-        Self(renderer)
+        Self {
+            primary: renderer,
+            immediate_images: None,
+        }
     }
 
     /// Default CPU backend factory; the sole concrete `SoftwareRenderer3d` reference in `kilox-vm`.
     pub(in crate::execution) fn default_software() -> Self {
-        Self(Box::new(kilox_3d::SoftwareRenderer3d::new()))
+        Self::new(Self::software())
+    }
+
+    fn software() -> Box<dyn kilox_host::Renderer3d + Send> {
+        Box::new(kilox_3d::SoftwareRenderer3d::new())
+    }
+
+    fn for_mascot(&mut self, place: render_target::Place) -> &mut dyn kilox_host::Renderer3d {
+        if matches!(place, render_target::Place::Image(_))
+            && self.primary.prefers_cpu_immediate_images()
+        {
+            &mut **self.immediate_images.get_or_insert_with(Self::software)
+        } else {
+            &mut *self.primary
+        }
+    }
+
+    pub(super) fn retain_textures(&mut self, live: &mut dyn FnMut(u64) -> bool) {
+        self.primary.retain_textures(live);
+        if let Some(images) = &mut self.immediate_images {
+            images.retain_textures(live);
+        }
+    }
+
+    pub(super) fn invalidate_caches(&mut self) {
+        self.primary.invalidate_caches();
+        self.immediate_images = None;
     }
 }
 
@@ -41,13 +72,13 @@ impl Deref for Renderer3dSlot {
     type Target = dyn kilox_host::Renderer3d + Send;
 
     fn deref(&self) -> &Self::Target {
-        &*self.0
+        &*self.primary
     }
 }
 
 impl DerefMut for Renderer3dSlot {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut *self.0
+        &mut *self.primary
     }
 }
 

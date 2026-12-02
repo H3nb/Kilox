@@ -58,7 +58,7 @@ pub(super) fn invoke(
                 .renderer_3d
                 .take()
                 .unwrap_or_else(Renderer3dSlot::default_software);
-            let result = draw(machine, args, &mut *renderer, model);
+            let result = draw(machine, args, &mut renderer, model);
             machine.renderer_3d = Some(renderer);
             i32::from(result?)
         }
@@ -123,7 +123,7 @@ fn ints(machine: &IntMachine, value: Value) -> Result<&[i32], ExecutionError> {
 fn draw(
     machine: &mut IntMachine,
     args: [Value; 10],
-    renderer: &mut dyn Renderer3d,
+    renderer: &mut Renderer3dSlot,
     model: bool,
 ) -> Result<bool, ExecutionError> {
     let [graphics, depth, state, vertices, normals, coordinates, colors, texture, sphere, clear] =
@@ -131,6 +131,7 @@ fn draw(
     let Some(target) = Info::resolve(machine, graphics) else {
         return Ok(false);
     };
+    let renderer = renderer.for_mascot(target.place);
     let ObjectBody::Graphics { state: lcd, .. } = body(machine, graphics)? else {
         return Ok(false);
     };

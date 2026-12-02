@@ -98,6 +98,7 @@ impl WindowSurface {
             })?;
             crate::gpu_3d::check_scale(&renderer, options.logical, scale)
                 .map_err(SurfaceError::Renderer3d)?;
+            renderer.prefer_cpu_immediate_images();
             resident = Some(renderer.enable_resident_screen().map_err(|err| {
                 SurfaceError::Renderer3d(format!("GPU screen initialization failed: {err}"))
             })?);
