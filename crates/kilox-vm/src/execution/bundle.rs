@@ -54,6 +54,10 @@ pub(super) fn build_class_environment_with_guest_count(
 
     let mut environment = ClassEnvironment::bootstrap();
     environment.guest_class_count = guest_class_count;
+    environment.library_field_count = class_files[guest_class_count..]
+        .iter()
+        .map(|class| class.fields.len())
+        .sum();
     reference::register(&mut environment, class_files);
     let http_referenced = http_connection::referenced(class_files);
     byte_io::register_classes(&mut environment);
@@ -765,8 +769,7 @@ pub(super) fn prepare_bundle_program(
     callbacks: &[CallbackEntry<'_>],
     mode: BundleMode,
 ) -> Result<IntProgram, PrepareError> {
-    let classlib_buffers =
-        classlib::collect_needed_classes(class_files, mode == BundleMode::MidletSession)?;
+    let classlib_buffers = classlib::collect_needed_classes(class_files, mode)?;
     if classlib_buffers.is_empty() {
         return prepare_bundle_program_inner(
             class_files,
@@ -1090,6 +1093,8 @@ fn prepare_bundle_program_inner(
     let mut pointer_canvases = allow_session_services.then_some(canvas_classes);
     let mut media_listeners = media::uses_listeners(&environment);
     let mut media_cleanup = environment.class(ClassId::MediaManager).is_some();
+    let mut prepare_reflective_initializers = false;
+    let mut reflective_initializers_prepared = false;
     loop {
         let Some((owner, member_index)) = pending.pop_front() else {
             // Append these callbacks after the existing method closure to
@@ -1110,6 +1115,12 @@ fn prepare_bundle_program_inner(
                 ui::prepare_listeners(&mut queue, ClassId::PlayerListener, media::UPDATE)?;
             } else if std::mem::take(&mut media_cleanup) {
                 media::prepare_stream_cleanup(&mut queue)?;
+            } else if prepare_reflective_initializers && !reflective_initializers_prepared {
+                reflective_initializers_prepared = true;
+                for index in 0..queue.environment.users.len() {
+                    let class = queue.environment.users[index].id;
+                    class_init::enqueue(class, &mut queue)?;
+                }
             } else {
                 break;
             }
@@ -1486,6 +1497,7 @@ fn prepare_bundle_program_inner(
                         continue;
                     }
                     if let Some(call) = ClassCall::resolve_static(target_owner, name, descriptor) {
+                        prepare_reflective_initializers = true;
                         class_reflection::ensure_field(
                             &mut environment,
                             &mut fields,

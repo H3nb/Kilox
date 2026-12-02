@@ -24,7 +24,7 @@ fn machine() -> IntMachine {
 }
 
 fn assert_initializing(vm: &IntMachine) {
-    assert_eq!(vm.frame_method_signature(2), Some(INITIALIZER));
+    assert_eq!(vm.frame_method_signature(1), Some(INITIALIZER));
     assert_eq!(vm.static_field(b"initialized", b"I"), Some(Value::Int(0)));
     assert_eq!(
         vm.static_field(b"retained", b"LReflectiveProduct;"),
@@ -59,12 +59,12 @@ fn scheduler_restores_a_reflective_call_waiting_for_its_initializer() {
     .unwrap();
     let mut vm = SchedulerMachine::new(program.clone()).unwrap();
     for _ in 0..100 {
-        if vm.thread_frame_method_signature(1, 2) == Some(INITIALIZER) {
+        if vm.thread_frame_method_signature(1, 1) == Some(INITIALIZER) {
             break;
         }
         assert!(!matches!(vm.step(), SchedulerStep::Complete));
     }
-    assert_eq!(vm.thread_frame_method_signature(1, 2), Some(INITIALIZER));
+    assert_eq!(vm.thread_frame_method_signature(1, 1), Some(INITIALIZER));
     let image = vm.checkpoint().unwrap();
     let mut recovered = SchedulerMachine::new(program).unwrap();
     recovered.restore_checkpoint(&image).unwrap();
@@ -79,7 +79,7 @@ fn scheduler_restores_a_reflective_call_waiting_for_its_initializer() {
 fn reflective_constructor_runs_after_class_initialization_across_processes() {
     let mut vm = machine();
     for _ in 0..100 {
-        if vm.frame_method_signature(2).is_some() {
+        if vm.frame_method_signature(1) == Some(INITIALIZER) {
             break;
         }
         assert!(matches!(vm.step(), Step::Advanced { .. }));

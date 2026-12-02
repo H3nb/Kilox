@@ -2348,6 +2348,15 @@ impl IntMachine {
             return self.step_media(current, call, instruction.pc, owns_monitor, services);
         }
         if let Op::ClassCall(call) = instruction.op {
+            if call == ClassCall::ForName {
+                return self.step_for_name(
+                    current,
+                    instruction.pc,
+                    owns_monitor,
+                    scheduler.as_ref().map_or(0, |context| context.thread_id),
+                    reserved_frames,
+                );
+            }
             if call == ClassCall::NewInstance {
                 return self.step_reflective_new(
                     current,

@@ -128,7 +128,11 @@ impl ClassCall {
             return false;
         }
         class == ClassId::NullPointerException
-            || (self == Self::ForName && class == ClassId::ClassNotFoundException)
+            || (self == Self::ForName
+                && matches!(
+                    class,
+                    ClassId::ClassNotFoundException | ClassId::NoClassDefFoundError
+                ))
             || (self == Self::NewInstance
                 && matches!(
                     class,
@@ -471,6 +475,26 @@ fn binary_name_to_internal(units: &[u16]) -> Result<Option<Vec<u8>>, ExecutionEr
     Ok(Some(bytes))
 }
 
+fn resolve_name(environment: &ClassEnvironment, name: &JavaString) -> Result<ClassId, StringFault> {
+    binary_name_to_internal(name.as_units())?
+        .and_then(|internal| environment.id_for_name(&internal))
+        .ok_or(StringFault::Guest(ClassId::ClassNotFoundException))
+}
+
+pub(super) fn for_name_argument(
+    environment: &ClassEnvironment,
+    frame: &IntFrame,
+    objects: &[ObjectRecord],
+) -> Option<ClassId> {
+    let Value::Object(id) = *frame.stack.last()? else {
+        return None;
+    };
+    let ObjectBody::String { value, .. } = &heap_object(objects, id)?.body else {
+        return None;
+    };
+    resolve_name(environment, value).ok()
+}
+
 pub(super) fn resource_path(
     environment: &ClassEnvironment,
     mut represented: ClassId,
@@ -621,13 +645,6 @@ impl IntMachine {
         if matches!(call, ClassCall::GetClass(_)) {
             return self.class_mirror(self.reflected_object(receiver)?.class);
         }
-        if call == ClassCall::ForName {
-            let internal = binary_name_to_internal(self.string_value(receiver)?.as_units())?;
-            let class = internal
-                .and_then(|internal| environment.id_for_name(&internal))
-                .ok_or(StringFault::Guest(ClassId::ClassNotFoundException))?;
-            return self.class_mirror(class);
-        }
         let class = self.mirror_type(receiver)?;
         let info = environment.class(class).expect("validated Class type");
         let flag = match call {
@@ -735,7 +752,49 @@ impl IntMachine {
         let start = stack.len() - call.parameters().len();
         let first = stack.get(start).copied().unwrap_or(Value::Null);
         let second = stack.get(start + 1).copied().unwrap_or(Value::Null);
-        match self.class_call(call, first, second, services) {
+        let result = self.class_call(call, first, second, services);
+        self.complete_class_call(current, start, pc, owns_monitor, result)
+    }
+
+    pub(super) fn step_for_name(
+        &mut self,
+        current: usize,
+        pc: usize,
+        owns_monitor: bool,
+        thread: u64,
+        reserved_frames: usize,
+    ) -> Step {
+        let stack = &self.frames[current].stack;
+        let start = stack.len() - 1;
+        let target = self
+            .string_value(stack[start])
+            .and_then(|name| resolve_name(&self.program.class_environment, name));
+        if let Ok(class) = target {
+            if self.class_initialization.contains_key(&class) {
+                if let Some(step) = self.request_class_initialization(
+                    class,
+                    thread,
+                    pc,
+                    owns_monitor,
+                    reserved_frames,
+                ) {
+                    return step;
+                }
+            }
+        }
+        let result = target.and_then(|class| self.class_mirror(class));
+        self.complete_class_call(current, start, pc, owns_monitor, result)
+    }
+
+    fn complete_class_call(
+        &mut self,
+        current: usize,
+        start: usize,
+        pc: usize,
+        owns_monitor: bool,
+        result: Result<Value, StringFault>,
+    ) -> Step {
+        match result {
             Ok(value) => {
                 let frame = &mut self.frames[current];
                 frame.stack.truncate(start);

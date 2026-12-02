@@ -32,6 +32,7 @@ pub(super) struct ClassEnvironment {
     pub(super) bootstrap: Vec<ClassInfo>,
     pub(super) users: Vec<ClassInfo>,
     pub(super) guest_class_count: usize,
+    pub(super) library_field_count: usize,
     pub(super) typed_arrays: Vec<(ClassInfo, ClassId)>,
     pub(super) arrays_by_component: BTreeMap<ClassId, ClassId>,
     pub(super) nested_array_name_bytes: usize,
@@ -46,7 +47,9 @@ impl ClassEnvironment {
     }
 
     pub(super) fn bundle_limits(&self) -> BundleLimits {
-        BundleLimits::for_midlet(self.class(ClassId::Midlet).is_some())
+        let mut limits = BundleLimits::for_midlet(self.class(ClassId::Midlet).is_some());
+        limits.fields = limits.fields.saturating_add(self.library_field_count);
+        limits
     }
 
     pub(super) fn bootstrap() -> Self {
@@ -238,6 +241,7 @@ impl ClassEnvironment {
             bootstrap,
             users: Vec::new(),
             guest_class_count: 0,
+            library_field_count: 0,
             typed_arrays: Vec::new(),
             arrays_by_component: BTreeMap::new(),
             nested_array_name_bytes: 0,

@@ -203,7 +203,9 @@ pub(super) fn trigger_at(
             .binary_search_by_key(&pc, |instruction| instruction.pc)
             .ok()
             .is_some_and(|index| {
-                operation_class(program, method.instructions[index].op) == Some(class)
+                let op = method.instructions[index].op;
+                operation_class(program, op) == Some(class)
+                    || op == Op::ClassCall(ClassCall::ForName)
             })
 }
 
@@ -229,14 +231,22 @@ pub(super) fn validate_static_fields(
     Ok(())
 }
 
-pub(super) fn checkpoint_edge(program: &IntProgram, caller: &IntFrame, child: &IntFrame) -> bool {
+pub(super) fn checkpoint_edge(
+    program: &IntProgram,
+    caller: &IntFrame,
+    child: &IntFrame,
+    objects: &[ObjectRecord],
+) -> bool {
     let method = &program.methods[caller.method];
     let target = &program.methods[child.method];
     let instruction = &method.instructions[caller.position];
     program.class_environment.initializers.get(&target.owner) == Some(&child.method)
         && child.call_site_pc == Some(instruction.pc)
         && (entry_class(program, caller) == Some(target.owner)
-            || operation_class(program, instruction.op) == Some(target.owner))
+            || operation_class(program, instruction.op) == Some(target.owner)
+            || instruction.op == Op::ClassCall(ClassCall::ForName)
+                && class_reflection::for_name_argument(&program.class_environment, caller, objects)
+                    == Some(target.owner))
 }
 
 pub(super) fn fail_frames(program: &IntProgram, states: &mut States, frames: &[IntFrame]) {

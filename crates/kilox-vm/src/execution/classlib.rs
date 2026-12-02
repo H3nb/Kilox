@@ -1,24 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! On-demand loader for clean-room Java CLDC/MIDP classes bundled in `classlib/kilox-classlib.jar`.
 //!
-//! Only classes transitively referenced by the guest bundle (and not already
-//! supplied by the guest bundle) are loaded, preserving zero overhead and
-//! identical checkpoint identities for bundles that do not use them.
+//! Ordinary bundles admit their transitive symbolic dependencies. Package
+//! sessions that use name-based reflection also admit the bootstrap catalog.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::archive::PackageArchive;
 use crate::classfile::{parse_class, ClassFile, Constant};
 
-use super::{error, method_reference, PrepareError, PrepareErrorKind};
+use super::{error, method_reference, BundleMode, PrepareError, PrepareErrorKind};
 
 const CLASSLIB_JAR: &[u8] = include_bytes!("../../../../classlib/kilox-classlib.jar");
 
-/// Returns raw `.class` byte buffers for clean-room bootstrap library classes
-/// transitively referenced by `guest_classes`, in deterministic name order.
+/// Returns the admitted embedded class files in deterministic name order.
 pub(super) fn collect_needed_classes(
     guest_classes: &[ClassFile<'_>],
-    midlet: bool,
+    mode: BundleMode,
 ) -> Result<Vec<Vec<u8>>, PrepareError> {
     let archive = PackageArchive::open(CLASSLIB_JAR).map_err(|_| {
         error(
@@ -31,17 +29,33 @@ pub(super) fn collect_needed_classes(
     let mut worklist: VecDeque<Vec<u8>> = VecDeque::new();
     let mut seen: BTreeSet<Vec<u8>> = BTreeSet::new();
     let uses_for_name = guest_classes.iter().any(references_class_for_name);
+    let midlet = mode == BundleMode::MidletSession;
     if midlet {
         let name = super::out_of_memory::CLASS_NAME.to_vec();
         seen.insert(name.clone());
         worklist.push_back(name);
+    }
+    if uses_for_name
+        && matches!(
+            mode,
+            BundleMode::Session | BundleMode::ConstructorSession | BundleMode::MidletSession
+        )
+    {
+        for name in archive
+            .names()
+            .filter_map(|path| path.strip_suffix(".class"))
+        {
+            if (midlet || name.starts_with("java/")) && seen.insert(name.as_bytes().to_vec()) {
+                worklist.push_back(name.as_bytes().to_vec());
+            }
+        }
     }
 
     for class in guest_classes {
         if let Some(name) = class.class_name_bytes() {
             guest_names.insert(name.to_vec());
         }
-        enqueue_references(class, uses_for_name, &mut seen, &mut worklist);
+        enqueue_references(class, &mut seen, &mut worklist);
     }
 
     let mut loaded: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
@@ -69,8 +83,7 @@ pub(super) fn collect_needed_classes(
                 PrepareErrorKind::UnsupportedMethod("invalid classlib class"),
             )
         })?;
-        let classlib_uses_for_name = references_class_for_name(&parsed);
-        enqueue_references(&parsed, classlib_uses_for_name, &mut seen, &mut worklist);
+        enqueue_references(&parsed, &mut seen, &mut worklist);
         loaded.insert(name, owned);
     }
 
@@ -97,7 +110,6 @@ fn references_class_for_name(class: &ClassFile<'_>) -> bool {
 
 fn enqueue_references(
     class: &ClassFile<'_>,
-    scan_string_literals: bool,
     seen: &mut BTreeSet<Vec<u8>>,
     worklist: &mut VecDeque<Vec<u8>>,
 ) {
@@ -135,22 +147,11 @@ fn enqueue_references(
         }
     };
 
-    let mut string_literals: Vec<&[u8]> = Vec::new();
     for constant in &class.constant_pool {
         match constant {
             Constant::Class { name_index } => {
                 if let Some(name) = class.utf8_bytes(*name_index) {
                     push(name);
-                }
-            }
-            Constant::String { string_index } if scan_string_literals => {
-                if let Some(text) = class.utf8_bytes(*string_index) {
-                    if let Some(internal) = binary_string_to_internal(text) {
-                        push(&internal);
-                    }
-                    if looks_like_class_fragment(text) {
-                        string_literals.push(text);
-                    }
                 }
             }
             Constant::NameAndType {
@@ -177,26 +178,6 @@ fn enqueue_references(
         }
     }
 
-    if scan_string_literals && !string_literals.is_empty() {
-        let mut combined = Vec::new();
-        for &prefix in &string_literals {
-            if !prefix.ends_with(b".") {
-                continue;
-            }
-            for &suffix in &string_literals {
-                if suffix.ends_with(b".") || suffix.starts_with(b".") {
-                    continue;
-                }
-                combined.clear();
-                combined.extend_from_slice(prefix);
-                combined.extend_from_slice(suffix);
-                if let Some(internal) = binary_string_to_internal(&combined) {
-                    push(&internal);
-                }
-            }
-        }
-    }
-
     for field in &class.fields {
         if let Some(desc) = class.utf8_bytes(field.descriptor_index) {
             scan_descriptor_classes(desc, &mut push);
@@ -206,35 +187,6 @@ fn enqueue_references(
         if let Some(desc) = class.utf8_bytes(method.descriptor_index) {
             scan_descriptor_classes(desc, &mut push);
         }
-    }
-}
-
-fn looks_like_class_fragment(text: &[u8]) -> bool {
-    !text.is_empty()
-        && text.len() <= 256
-        && text
-            .iter()
-            .all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'$'))
-}
-
-fn binary_string_to_internal(text: &[u8]) -> Option<Vec<u8>> {
-    if text.is_empty() || text.len() > 256 || text.contains(&b'/') {
-        return None;
-    }
-    if !text
-        .iter()
-        .all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'$' | b'[' | b';'))
-    {
-        return None;
-    }
-    let internal: Vec<u8> = text
-        .iter()
-        .map(|&b| if b == b'.' { b'/' } else { b })
-        .collect();
-    if strip_array_prefix(&internal).is_empty() {
-        None
-    } else {
-        Some(internal)
     }
 }
 

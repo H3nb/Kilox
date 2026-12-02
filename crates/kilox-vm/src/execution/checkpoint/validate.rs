@@ -235,7 +235,7 @@ pub(in crate::execution) fn validate_checkpoint_state(
         let parent = &frames[parent_index];
         let child = &frames[child_index];
         if class_init::driver(&program.methods[child.method]) {
-            if !class_init::checkpoint_edge(program, parent, child) {
+            if !class_init::checkpoint_edge(program, parent, child, objects) {
                 return Err(CheckpointError::InvalidFrame);
             }
             continue;
@@ -1065,7 +1065,7 @@ pub(in crate::execution) fn validate_scheduler_checkpoint_state(
             let parent = context.frames.get(child_depth - 1).expect("parent frame");
             let child = context.frames.get(child_depth).expect("child frame");
             if class_init::driver(&program.methods[child.method]) {
-                if !class_init::checkpoint_edge(program, parent, child) {
+                if !class_init::checkpoint_edge(program, parent, child, objects) {
                     return Err(CheckpointError::InvalidFrame);
                 }
                 continue;

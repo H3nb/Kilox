@@ -2,6 +2,29 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "runtime-lookup-48_0.jar",
+      "source": "java/RuntimeLookupMidlet.java",
+      "source_sha256": "081e245c81887c2f6ff958bb79bd6c3c2ca9deeeca9a94f6f80217653e06c4e5",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "license": "GPL-3.0-only",
+      "compiler": "ECJ 3.26.0, Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/core-budget-classes tests/fixtures/java/RuntimeLookupMidlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+      "packaging": "Call pack() from tests/fixtures/generate_embedding.py with stem runtime-lookup, MIDlet RuntimeLookupMidlet, support LookupTarget and LookupBroken, and lookup.txt containing LF-terminated names java.util.Random, LookupTarget, [LLookupTarget;, LookupBroken and AbsentLookupClass in that order.",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 2872,
+      "sha256": "8064ae8a5fce26d91ab5737ed9a9a5a8c49cbb4dcc1f1ba622b61524a83a041c",
+      "classes": [
+        { "path": "RuntimeLookupMidlet.class", "sha256": "5dd92c3901f43db78045feee73e0abef3d6d35164cf4387f547b5f2129582660" },
+        { "path": "LookupTarget.class", "sha256": "95d547880856fdf2ea1d00d81c047f265fa924a6fbc583018305eed3a04574ef" },
+        { "path": "LookupBroken.class", "sha256": "b1bc07d1feed631f014e09b32eb544dc8e753146ab92c943ca915ed7747a1e76" }
+      ],
+      "resources": [
+        { "path": "lookup.txt", "sha256": "99d2a65d562ccd8b9c8f28f83ddb7b98947541a63be5491a5357e17e5d2337a7" }
+      ],
+      "expected": "Class names read from a JAR resource resolve both guest and bootstrap types. Array mirrors do not initialize their component class. Ordinary lookups initialize once and preserve mirror identity. Missing and erroneous classes throw distinct errors."
+    },
+    {
       "path": "allocation-recovery-48_0.jar",
       "source": "java/AllocationRecoveryMidlet.java",
       "source_sha256": "4748bdb2e94ce409146e1b37040ba5ed4bca5dae860f779828eaeb3744b64952",
