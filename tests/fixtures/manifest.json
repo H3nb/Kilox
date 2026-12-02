@@ -2,6 +2,26 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "canvas-size-dispatch-48_0.jar",
+      "source": "java/CanvasSizeDispatchMidlet.java",
+      "source_sha256": "2973d9827d25ed4cca4d093da835324832233a646b1371bc75bebf0d4ffb8154",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "license": "GPL-3.0-only",
+      "compiler": "Microsoft OpenJDK 17.0.20",
+      "command": "javac --release 8 -g:none -sourcepath 'tests/fixtures/api-lifecycle;tests/fixtures/api-canvas-mode;tests/fixtures/api-canvas;tests/fixtures/api-lcdui;tests/fixtures/api-command' -d target/surgical-fixture-classes tests/fixtures/java/CanvasSizeDispatchMidlet.java",
+      "packaging": "Normalize the guest classes with normalize_classfile() from tools/build_classlib.py. Use pack() from tests/fixtures/generate_embedding.py with stem canvas-size-dispatch, MIDlet CanvasSizeDispatchMidlet, and support classes CanvasSizeDispatchBase and CanvasSizeDispatchView in that order.",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 2801,
+      "sha256": "506a81f79819938d22879b05776d7dcdd4312259ac0428a8bbd4943871e66e48",
+      "classes": [
+        { "path": "CanvasSizeDispatchMidlet.class", "sha256": "ba24cbc3d4169095b0f4fbe47ce6af27a7f3d7978217352f05e78a6bc19763bc" },
+        { "path": "CanvasSizeDispatchBase.class", "sha256": "5db6658c6d7123e802df19c22a09157888db88a6fe7699fce40383431192b5cc" },
+        { "path": "CanvasSizeDispatchView.class", "sha256": "873b3be3b379ad84da4fb585d3b5fa96f152f528f5ab65a4e164f65430b0572c" }
+      ],
+      "expected": "Fullscreen mode changes deliver size callbacks serially before paint. A super call invokes the base implementation. An explicit guest virtual call can reenter its own override and exhaust VM call depth."
+    },
+    {
       "path": "siemens-tone-48_0.jar",
       "source": "java/SiemensToneMidlet.java",
       "source_sha256": "09c6f6cbf51d72f326083a3129b254296bc659ef76605c9536b5a7ad0129cc63",
