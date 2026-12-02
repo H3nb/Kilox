@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Real-time streaming MPEG audio (MP3/MP2/MP1) voice backed by `nanomp3`.
 
-use std::io::Cursor;
+use std::io::{Cursor, Read, Seek};
 use std::sync::Arc;
 
 use nanomp3::{Channels, Reader, MAX_SAMPLES_PER_FRAME};
@@ -59,8 +59,48 @@ pub(crate) struct ActiveMp3 {
     speed_milli: u32,
     pitch_milli: i32,
     last_position_nanos: u64,
-    finished: bool,
+    end: Option<Mp3End>,
 }
+
+#[derive(Debug, PartialEq, Eq)]
+enum Mp3End {
+    EndOfMedia,
+    ReadFailed,
+    RewindFailed,
+    NoSamplesAfterRewind,
+}
+
+fn read_chunk<R: Read + Seek>(
+    reader: &mut Reader<R, f32>,
+    chunk: &mut [f32],
+    channels: usize,
+    remaining_passes: &mut i32,
+) -> Result<usize, Mp3End> {
+    let samples = reader.read(chunk).map_err(|_| Mp3End::ReadFailed)?;
+    let complete_frames = |samples: usize| match samples {
+        0 => Err(Mp3End::EndOfMedia),
+        samples if samples.is_multiple_of(channels) => Ok(samples / channels),
+        _ => Err(Mp3End::ReadFailed),
+    };
+    if samples != 0 || (*remaining_passes != -1 && *remaining_passes <= 1) {
+        return complete_frames(samples);
+    }
+
+    reader.seek(0).map_err(|_| Mp3End::RewindFailed)?;
+    // A complete read from the start must yield samples before another rewind is useful.
+    let samples = reader.read(chunk).map_err(|_| Mp3End::ReadFailed)?;
+    if samples == 0 {
+        return Err(Mp3End::NoSamplesAfterRewind);
+    }
+    let frames = complete_frames(samples)?;
+    if *remaining_passes > 1 {
+        *remaining_passes -= 1;
+    }
+    Ok(frames)
+}
+
+#[cfg(test)]
+mod tests;
 
 impl ActiveMp3 {
     pub(crate) fn new(voice: &Mp3VoiceInput<'_>, fingerprint: Mp3Fingerprint) -> Option<Self> {
@@ -100,7 +140,7 @@ impl ActiveMp3 {
             },
             pitch_milli: voice.pitch_milli.clamp(-12_000, 12_000),
             last_position_nanos: voice.position_nanos,
-            finished: false,
+            end: None,
         })
     }
 
@@ -121,8 +161,8 @@ impl ActiveMp3 {
         let seeked_backward = voice.position_nanos + 50_000_000 < self.last_position_nanos
             && self.last_position_nanos + 50_000_000 < voice.duration_nanos;
         let seeked_forward = voice.position_nanos > self.last_position_nanos + 250_000_000;
-        let restarted =
-            self.finished && (voice.position_nanos < self.last_position_nanos || remaining_changed);
+        let restarted = self.end.is_some()
+            && (voice.position_nanos < self.last_position_nanos || remaining_changed);
         if seeked_backward || seeked_forward || restarted {
             let target_sample = (u128::from(voice.position_nanos) * u128::from(self.source_rate_hz)
                 / NANOS_PER_SECOND) as u64;
@@ -130,7 +170,7 @@ impl ActiveMp3 {
                 self.chunk_frames = 0;
                 self.chunk_cursor_fp = 0.0;
                 self.have_prev = false;
-                self.finished = false;
+                self.end = None;
             }
         }
         self.last_position_nanos = voice.position_nanos;
@@ -145,30 +185,20 @@ impl ActiveMp3 {
                 self.chunk_cursor_fp = 0.0;
             }
         }
-        loop {
-            match self.reader.read(&mut self.chunk) {
-                Ok(samples) if samples >= self.channels => {
-                    self.chunk_frames = samples / self.channels;
-                    return true;
-                }
-                Ok(_) | Err(_) => {
-                    if self.remaining_passes == -1 {
-                        if self.reader.seek(0).is_err() {
-                            self.finished = true;
-                            return false;
-                        }
-                    } else if self.remaining_passes > 1 {
-                        self.remaining_passes -= 1;
-                        if self.reader.seek(0).is_err() {
-                            self.finished = true;
-                            return false;
-                        }
-                    } else {
-                        self.chunk_frames = 0;
-                        self.finished = true;
-                        return false;
-                    }
-                }
+        match read_chunk(
+            &mut self.reader,
+            &mut self.chunk,
+            self.channels,
+            &mut self.remaining_passes,
+        ) {
+            Ok(frames) => {
+                self.chunk_frames = frames;
+                true
+            }
+            Err(end) => {
+                self.chunk_frames = 0;
+                self.end = Some(end);
+                false
             }
         }
     }
@@ -185,7 +215,7 @@ impl ActiveMp3 {
     }
 
     pub(crate) fn mix_into(&mut self, output_rate_hz: u32, left: &mut [f32], right: &mut [f32]) {
-        if self.finished || self.remaining_passes == 0 {
+        if self.end.is_some() || self.remaining_passes == 0 {
             return;
         }
         let step = (f64::from(self.source_rate_hz) / f64::from(output_rate_hz))
