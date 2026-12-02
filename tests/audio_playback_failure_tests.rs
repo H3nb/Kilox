@@ -30,6 +30,20 @@ fn field(runtime: &MidletRuntime, name: &[u8]) -> i32 {
 }
 
 #[test]
+fn disabling_aac_preserves_amr_in_3gpp() {
+    let mut runtime =
+        MidletRuntime::new_from_package(JAR, None, 1, Surface::new(1, 1, 0).unwrap()).unwrap();
+    runtime.set_aac_playback_supported(false);
+    runtime.run(8_192).unwrap();
+    runtime.request_start().unwrap();
+    runtime.run(65_536).unwrap();
+    assert_eq!(field(&runtime, b"amrContainer"), 1);
+    assert_eq!(field(&runtime, b"aacStreamUnsupported"), 1);
+    assert_eq!(field(&runtime, b"aacLocatorUnsupported"), 1);
+    assert_eq!(field(&runtime, b"failures"), 0);
+}
+
+#[test]
 fn terminal_audio_error_closes_player_and_runs_guest_stream_cleanup_once() {
     let mut runtime = started_runtime();
     let stream = runtime.session().playing_mp3().next().unwrap().player;

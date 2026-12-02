@@ -17,6 +17,7 @@ public final class PlaybackFailureMidlet extends MIDlet implements PlayerListene
     static int aacQueries;
     static int aacStreamUnsupported;
     static int aacLocatorUnsupported;
+    static int amrContainer;
     private Player stream;
     private Player locator;
 
@@ -30,6 +31,14 @@ public final class PlaybackFailureMidlet extends MIDlet implements PlayerListene
             stream.addPlayerListener(this);
             stream.setLoopCount(-1);
             stream.start();
+
+            InputStream amr = getClass().getResourceAsStream("/audio/amr.3gp");
+            Player amrPlayer = Manager.createPlayer(amr, "audio/3gpp");
+            amrPlayer.start();
+            if (amrPlayer.getState() == Player.STARTED
+                    && "audio/amr".equals(amrPlayer.getContentType())
+                    && Manager.getSupportedProtocols("audio/3gpp").length == 1) amrContainer = 1;
+            amrPlayer.close();
 
             InputStream aac = getClass().getResourceAsStream("/audio/tone.m4a");
             try {

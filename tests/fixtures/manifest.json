@@ -26,27 +26,28 @@
     {
       "path": "playback-failure-48_0.jar",
       "source": "java/PlaybackFailureMidlet.java",
-      "source_sha256": "9246c3b696509a67a0bb0c15d87f34ca90d33bf5a42ea9101152c6d7678df6ed",
+      "source_sha256": "5bd0a9ba9dbe1a00607f9e176ebc1919cb9360be7985b0ee3bac138da0e3827b",
       "source_sha256_normalization": "UTF-8 source normalized to LF",
       "license": "GPL-3.0-only",
-      "authoring": "Original guest classes and synthetic tones from crates/kilox-audio/tests/fixtures. Compile-only MIDlet and media declarations are excluded from the JAR.",
+      "authoring": "Original guest classes and synthetic tones. MP3 and AAC come from crates/kilox-audio/tests/fixtures. Generate AMR-NB with FFmpeg N-123778-g3b55818764: ffmpeg -f lavfi -i 'sine=frequency=440:sample_rate=8000:duration=0.08' -c:a libopencore_amrnb -b:a 12.2k -fflags +bitexact -flags:a +bitexact target/playback-failure-amr.3gp. Compile-only MIDlet and media declarations are excluded from the JAR.",
       "compiler": "ECJ 3.26.0, compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
       "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/playback-failure-classes tests/fixtures/java/PlaybackFailureMidlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java tests/fixtures/api-media/javax/microedition/media/Control.java tests/fixtures/api-media/javax/microedition/media/Controllable.java tests/fixtures/api-media/javax/microedition/media/Manager.java tests/fixtures/api-media/javax/microedition/media/MediaException.java tests/fixtures/api-media/javax/microedition/media/Player.java classlib/stubs/javax/microedition/media/PlayerListener.java",
-      "packaging": "python tests/fixtures/generate_playback_failure.py target/playback-failure-classes",
-      "generator_sha256": "0e184eec93f8559bd240701caf43cf71f39cb1d3476e275c59435a4c46f01141",
+      "packaging": "python tests/fixtures/generate_playback_failure.py target/playback-failure-classes target/playback-failure-amr.3gp",
+      "generator_sha256": "05ee056687fbe449a21d945a0c41b9855cc3975db382d79eb922a75db504d408",
       "class_file_version": "48.0",
       "preverified": false,
-      "bytes": 6992,
-      "sha256": "4846eef8257a2339382f8c3192bcca9135c02813d94234957baee66ce8026a00",
+      "bytes": 8078,
+      "sha256": "18915262593ea4340707f77635465f658669907630486407ca4a1941ff8f261c",
       "classes": [
-        { "path": "audio/PlaybackFailureMidlet.class", "sha256": "dd8da835c01d0d237b5a6d9a3ebd7f6731c2d34ff5b343fc0e82ed51e95dcf36" },
+        { "path": "audio/PlaybackFailureMidlet.class", "sha256": "170d66ac575ea71fb8913e9f3932851e58ebab4489d0349e29ec43156694cee2" },
         { "path": "audio/PlaybackFailureStream.class", "sha256": "521887467103fa0f75b9b24a0cd2bf2eaba003fa62f9d0fce03fa60bcc5fd6c6" }
       ],
       "resources": [
         { "path": "audio/tone.mp3", "sha256": "a8658cc865918d878ddc8aa9c638a9f27f2ba8190b45e4feed67d966a71021c1" },
-        { "path": "audio/tone.m4a", "sha256": "04795ec0502df6a7ce8dcd11a7aa44eb36956672045d88b984d3545d4d1e1919" }
+        { "path": "audio/tone.m4a", "sha256": "04795ec0502df6a7ce8dcd11a7aa44eb36956672045d88b984d3545d4d1e1919" },
+        { "path": "audio/amr.3gp", "sha256": "1d5cc7e8c9ab15957d73c5903ecd8f5bb9a681d7d4c51e1d59d0f019a2644c9f" }
       ],
-      "expected": "The guest observes ordered STARTED and ERROR events with correct data, sees CLOSED during ERROR, and checks that its stream is closed once despite IOException. The other player keeps running until its own failure is reported. Hosts that declare AAC unavailable omit AAC from discovery and reject AAC stream and locator creation with MediaException.",
+      "expected": "The guest observes ordered STARTED and ERROR events with correct data, sees CLOSED during ERROR, and checks that its stream is closed once despite IOException. The other player keeps running until its own failure is reported. Hosts that declare AAC unavailable omit AAC from discovery and reject AAC stream and locator creation with MediaException. AMR in 3GPP remains playable.",
       "specification": "JSR-135 MMAPI 1.2 Manager capability queries and createPlayer overloads, Player life cycle and event ordering, and PlayerListener.ERROR with String event data."
     },
     {

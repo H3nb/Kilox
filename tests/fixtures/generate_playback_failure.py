@@ -6,7 +6,7 @@ from pathlib import Path
 from zipfile import ZIP_STORED, ZipFile, ZipInfo
 
 
-def main(classes: Path) -> None:
+def main(classes: Path, amr_tone: Path) -> None:
     fixtures = Path(__file__).resolve().parent
     tones = fixtures.parents[1] / "crates/kilox-audio/tests/fixtures"
     manifest = (
@@ -26,6 +26,7 @@ def main(classes: Path) -> None:
         entries.append((name, data))
     for extension in ("mp3", "m4a"):
         entries.append((f"audio/tone.{extension}", (tones / f"sine-440.{extension}").read_bytes()))
+    entries.append(("audio/amr.3gp", amr_tone.read_bytes()))
     with ZipFile(fixtures / "playback-failure-48_0.jar", "w", allowZip64=False) as output:
         for name, data in entries:
             info = ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
@@ -34,4 +35,4 @@ def main(classes: Path) -> None:
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]))
+    main(Path(sys.argv[1]), Path(sys.argv[2]))

@@ -720,12 +720,15 @@ fn smaf_type(text: &JavaString) -> bool {
 
 fn aac_type(text: &JavaString) -> bool {
     let base = mime_base_units(text);
-    units_match_ascii_case(base, AAC)
-        || units_match_ascii_case(base, "audio/mp4")
+    units_match_ascii_case(base, AAC) || units_match_ascii_case(base, "audio/mp4a-latm")
+}
+
+fn iso_audio_container_type(text: &JavaString) -> bool {
+    let base = mime_base_units(text);
+    units_match_ascii_case(base, "audio/mp4")
         || units_match_ascii_case(base, "audio/m4a")
         || units_match_ascii_case(base, "audio/x-m4a")
         || units_match_ascii_case(base, "audio/3gpp")
-        || units_match_ascii_case(base, "audio/mp4a-latm")
         || units_match_ascii_case(base, "video/3gpp")
         || units_match_ascii_case(base, "video/mp4")
 }
@@ -1443,6 +1446,8 @@ impl IntMachine {
                         || midi_type(arg)
                         || amr_type(arg)
                         || mp3_type(arg)
+                        // A media container can still carry supported AMR without AAC.
+                        || iso_audio_container_type(arg)
                         || (aac_supported != Some(false) && aac_type(arg))
                         || imelody_type(arg)
                         || smaf_type(arg)
@@ -1784,7 +1789,7 @@ impl IntMachine {
             Ok(Some(MediaFormat::Amr))
         } else if mp3_type(text) {
             Ok(Some(MediaFormat::Mp3))
-        } else if aac_type(text) {
+        } else if aac_type(text) || iso_audio_container_type(text) {
             Ok(Some(MediaFormat::Aac))
         } else if tone_seq_type(text) {
             Ok(Some(MediaFormat::ToneSeq))
