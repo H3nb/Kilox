@@ -548,11 +548,7 @@ impl ArrayKind {
     }
 
     pub(super) fn element_limit(self, limits: MidletHeapLimits) -> usize {
-        if self == Self::Byte && limits.profile != MidletHeapProfile::Legacy {
-            limits.array_bytes
-        } else {
-            MAX_ARRAY_ELEMENTS
-        }
+        (limits.array_bytes / self.element_bytes()).min(i32::MAX as usize)
     }
 }
 

@@ -154,7 +154,6 @@ pub const DEFAULT_HEAP_OBJECT_RECORDS: usize = 64;
 pub const EXPANDED_MIDLET_HEAP_OBJECT_RECORDS: usize = 256;
 pub const LARGE_MIDLET_HEAP_OBJECT_RECORDS: usize = 32_768;
 pub const LARGE_MIDLET_HEAP_USER_INSTANCE_FIELD_SLOTS: usize = 262_144;
-const MAX_ARRAY_ELEMENTS: usize = 1_048_576;
 const MAX_ARRAY_PAYLOAD_BYTES: usize = 4 * 1024 * 1024;
 const SYSTEM_CLASS_NAME: &[u8] = b"java/lang/System";
 const SYSTEM_ARRAYCOPY_DESCRIPTOR: &[u8] = b"(Ljava/lang/Object;ILjava/lang/Object;II)V";

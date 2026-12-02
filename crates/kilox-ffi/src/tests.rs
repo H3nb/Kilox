@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use kilox::execution::Value;
+use kilox::session::MidletHeapProfile;
 use kilox_host::{
     Clear3d, DrawBatch3d, PipelineState3d, PlatformRequestDisposition, RecordStorageError, Rect,
     RenderTarget3d, TextureUpload, Viewport3d,
@@ -91,6 +92,10 @@ fn host_configuration_is_installed_before_constructor_and_start() {
         ..EngineConfig::default()
     };
     assert_eq!(config.limits.heap, MidletHeapProfile::Large.into());
+    assert_eq!(
+        config.limits.archive,
+        MidletLimits::frontend_defaults().archive
+    );
     // Seed the persisted blob via the guest, then reopen it as desktop does.
     let profile = DeviceProfile::SonyEricssonK800i;
     let open = || {

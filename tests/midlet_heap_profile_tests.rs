@@ -17,6 +17,36 @@ const LARGE_TRANSFER: &str = "KILOX_MIDLET_LARGE_HEAP_TRANSFER";
 const MIDLET_CLASS: &[u8] = b"HeapProfileMidlet";
 const OVERFLOW_CLASS: &[u8] = b"HeapProfileOverflowMidlet";
 
+#[test]
+fn host_budget_permits_int_arrays_above_the_former_element_cap() {
+    let jar = include_bytes!("fixtures/array-policy-48_0.jar");
+    let mut limits = MidletLimits::frontend_defaults();
+    limits.heap.array_bytes = 9 * 1024 * 1024;
+    let mut runtime = MidletRuntime::new_from_package_with_limits(
+        jar,
+        None,
+        1,
+        Surface::new(1, 1, 0).unwrap(),
+        limits,
+    )
+    .unwrap();
+    construct(&mut runtime);
+    start_to_completion(&mut runtime);
+    let vm = runtime.session().scheduler();
+    let class = b"ArrayPolicyMidlet";
+    let direct = vm
+        .static_object_field_for_class(class, b"values", b"[I")
+        .unwrap();
+    let nested = vm
+        .static_object_field_for_class(class, b"child", b"[I")
+        .unwrap();
+    for (id, last) in [(direct, 17), (nested, 29)] {
+        let array = vm.int_array(id).unwrap();
+        assert_eq!(array.len(), 1_048_577);
+        assert_eq!((array[0], array[1_048_576]), (0, last));
+    }
+}
+
 fn package() -> &'static [u8] {
     static PACKAGE: OnceLock<Vec<u8>> = OnceLock::new();
     PACKAGE

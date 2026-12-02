@@ -12,8 +12,8 @@ use kilox::execution::{
     ExecutionError, HostObjectHandle, SchedulerHostPrecondition, SchedulerRunStop, MAX_RUN_STEPS,
 };
 use kilox::session::{
-    DeviceProfile, MidletError, MidletFault, MidletHeapProfile, MidletLimits, MidletRuntime,
-    MidletState, RecordSlotError, RecordStorage, TimelineError,
+    DeviceProfile, MidletError, MidletFault, MidletLimits, MidletRuntime, MidletState,
+    RecordSlotError, RecordStorage, TimelineError,
 };
 use kilox_audio::{
     AudioError, AudioMixer, AudioRenderer, MidiVoiceInput, PcmVoiceInput, PlaybackFailure,
@@ -48,7 +48,7 @@ pub struct EngineConfig {
 impl Default for EngineConfig {
     fn default() -> Self {
         Self {
-            limits: MidletHeapProfile::Large.into(),
+            limits: MidletLimits::frontend_defaults(),
             device_profile: DeviceProfile::default(),
             audio_sample_rate_hz: DEFAULT_AUDIO_SAMPLE_RATE_HZ,
             record_storage: None,

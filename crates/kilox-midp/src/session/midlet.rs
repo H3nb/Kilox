@@ -27,6 +27,20 @@ pub struct MidletLimits {
     pub heap: MidletHeapLimits,
 }
 
+impl MidletLimits {
+    /// Admission policy shared by desktop and the embedding facade.
+    pub fn frontend_defaults() -> Self {
+        Self {
+            archive: ArchiveLimits {
+                archive_bytes: 64 * 1024 * 1024,
+                expanded_bytes: 256 * 1024 * 1024,
+                ..ArchiveLimits::default()
+            },
+            heap: MidletHeapProfile::Large.into(),
+        }
+    }
+}
+
 impl From<MidletHeapProfile> for MidletLimits {
     fn from(profile: MidletHeapProfile) -> Self {
         Self {

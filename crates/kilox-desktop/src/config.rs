@@ -3,7 +3,6 @@
 
 use std::path::PathBuf;
 
-use kilox::archive::ArchiveLimits;
 use kilox::session::{DeviceProfile, MidletHeapLimits, MidletHeapProfile, MidletLimits};
 
 pub const DEFAULT_WIDTH: u32 = 240;
@@ -95,16 +94,13 @@ impl RunConfig {
         let mut fps = DEFAULT_FPS;
         let mut step_budget = DEFAULT_STEP_BUDGET;
         let mut device_profile = DeviceProfile::SonyEricssonK800i;
-        let mut heap_profile = MidletHeapProfile::Large;
+        let defaults = MidletLimits::frontend_defaults();
+        let mut heap_profile = defaults.heap.profile;
         let mut heap_objects = None;
         let mut heap_arrays = None;
         let mut heap_images = None;
         let mut heap_fields = None;
-        let mut archive = ArchiveLimits {
-            archive_bytes: 64 * MIB,
-            expanded_bytes: 256 * MIB,
-            ..ArchiveLimits::default()
-        };
+        let mut archive = defaults.archive;
         let mut save_dir: Option<PathBuf> = None;
         let mut no_save = false;
         let mut soundfont: Option<PathBuf> = None;

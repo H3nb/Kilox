@@ -9,7 +9,7 @@ pub enum MidletHeapProfile {
     /// Existing 64-record behavior, including the current checkpoint identity.
     #[default]
     Legacy,
-    /// A 256-record heap that permits a byte array to use the 4 MiB array budget.
+    /// A 256-record heap.
     Expanded,
     /// Compatibility preset for larger MIDlets. Hosts can override its budgets.
     Large,

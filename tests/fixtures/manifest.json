@@ -2,6 +2,24 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "array-policy-48_0.jar",
+      "source": "java/ArrayPolicyMidlet.java",
+      "source_sha256": "3258a0bac5d815a8ccca0c270ed7172c0dfd3860024cec4f9492122bfe081337",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "license": "GPL-3.0-only",
+      "compiler": "ECJ 3.26.0, Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/core-budget-classes tests/fixtures/java/ArrayPolicyMidlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+      "packaging": "Call pack(Path('tests/fixtures'), Path('target/core-budget-classes'), 'array-policy', ['ArrayPolicyMidlet']) from tests/fixtures/generate_embedding.py.",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 902,
+      "sha256": "88da05f1cd4d2bed42d3911c4b78382a451829e667b8c596fda749ce3e2c7dcd",
+      "classes": [
+        { "path": "ArrayPolicyMidlet.class", "sha256": "0c8fba2d370022ada0e5cf6846c72582252bf3ca8f205a63938f7867b8df2376" }
+      ],
+      "expected": "With a 9 MiB array budget, the guest allocates int[1048577] and int[1][1048577], then writes to the last element of each int array."
+    },
+    {
       "path": "embedding-budget-48_0.jar",
       "source": "java/EmbeddingBudgetMidlet.java",
       "source_sha256": "907eaa0285f3479e75ab65919c60dd48f4c4a2148c02e390007bf78ed37039c0",
