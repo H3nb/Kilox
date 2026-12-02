@@ -3,6 +3,7 @@ package javax.microedition.m3g;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Hashtable;
 import javax.microedition.lcdui.Image;
 
 /**
@@ -153,13 +154,20 @@ public class Loader {
             }
         }
         int userParamCount = readIntLE(b, c);
-        for (int i = 0; i < userParamCount; i++) {
-            readIntLE(b, c); // parameterID
-            int vLen = readIntLE(b, c);
-            if (vLen < 0 || c[0] + vLen > end) {
-                throw new IOException("Truncated user parameter");
+        Hashtable userParams = null;
+        if (userParamCount > 0) {
+            userParams = new Hashtable(userParamCount);
+            for (int i = 0; i < userParamCount; i++) {
+                int paramId = readIntLE(b, c);
+                int vLen = readIntLE(b, c);
+                if (vLen < 0 || c[0] + vLen > end) {
+                    throw new IOException("Truncated user parameter");
+                }
+                byte[] value = new byte[vLen];
+                System.arraycopy(b, c[0], value, 0, vLen);
+                c[0] += vLen;
+                userParams.put(new Integer(paramId), value);
             }
-            c[0] += vLen;
         }
 
         Object3D obj;
@@ -191,6 +199,9 @@ public class Loader {
         }
 
         obj.setUserID(userID);
+        if (userParams != null) {
+            obj.setUserObject(userParams);
+        }
         if (tracks != null) {
             for (int i = 0; i < tracks.length; i++) {
                 if (tracks[i] != null) {
@@ -435,11 +446,26 @@ public class Loader {
         } else if (encoding == 128 || encoding == 129 || encoding == 130) {
             int count = readIntLE(b, c);
             explicit = new int[count];
-            for (int i = 0; i < count; i++) {
-                if (encoding == 128) explicit[i] = readIntLE(b, c);
-                else if (encoding == 129) explicit[i] = b[c[0]++] & 0xff;
-                else explicit[i] = readUShortLE(b, c);
+            int o = c[0];
+            if (encoding == 128) {
+                for (int i = 0; i < count; i++) {
+                    explicit[i] = (b[o] & 0xff)
+                        | ((b[o + 1] & 0xff) << 8)
+                        | ((b[o + 2] & 0xff) << 16)
+                        | ((b[o + 3] & 0xff) << 24);
+                    o += 4;
+                }
+            } else if (encoding == 129) {
+                for (int i = 0; i < count; i++) {
+                    explicit[i] = b[o++] & 0xff;
+                }
+            } else {
+                for (int i = 0; i < count; i++) {
+                    explicit[i] = (b[o] & 0xff) | ((b[o + 1] & 0xff) << 8);
+                    o += 2;
+                }
             }
+            c[0] = o;
         } else {
             throw new IOException("Unsupported TriangleStripArray encoding");
         }
@@ -657,31 +683,45 @@ public class Loader {
         int total = vCount * compCount;
         if (compSize == 1) {
             byte[] vals = new byte[total];
+            int o = c[0];
             if (encoding == 0) {
-                for (int i = 0; i < total; i++) vals[i] = b[c[0]++];
+                System.arraycopy(b, o, vals, 0, total);
+                o += total;
             } else {
                 int[] acc = new int[compCount];
+                int dst = 0;
                 for (int v = 0; v < vCount; v++) {
                     for (int k = 0; k < compCount; k++) {
-                        acc[k] += b[c[0]++];
-                        vals[v * compCount + k] = (byte) acc[k];
+                        int next = acc[k] + b[o++];
+                        acc[k] = next;
+                        vals[dst++] = (byte) next;
                     }
                 }
             }
+            c[0] = o;
             va.set(0, vCount, vals);
         } else {
             short[] vals = new short[total];
+            int o = c[0];
             if (encoding == 0) {
-                for (int i = 0; i < total; i++) vals[i] = (short) readUShortLE(b, c);
+                for (int i = 0; i < total; i++) {
+                    vals[i] = (short) ((b[o] & 0xff) | ((b[o + 1] & 0xff) << 8));
+                    o += 2;
+                }
             } else {
                 int[] acc = new int[compCount];
+                int dst = 0;
                 for (int v = 0; v < vCount; v++) {
                     for (int k = 0; k < compCount; k++) {
-                        acc[k] += (short) readUShortLE(b, c);
-                        vals[v * compCount + k] = (short) acc[k];
+                        int delta = (short) ((b[o] & 0xff) | ((b[o + 1] & 0xff) << 8));
+                        o += 2;
+                        int next = acc[k] + delta;
+                        acc[k] = next;
+                        vals[dst++] = (short) next;
                     }
                 }
             }
+            c[0] = o;
             va.set(0, vCount, vals);
         }
         return va;

@@ -101,3 +101,95 @@ fn guest_m3g_loader_zlib_animation_picking_skinning_morphing_and_sprite3d_work()
     assert_eq!(apx(10, 32), 0xff30_60f0); // MorphingMesh at left!
     assert_eq!(apx(54, 32), 0xfffa_dc14); // Sprite3D billboard at right!
 }
+
+#[test]
+fn m3g_loader_populates_user_parameters_hashtable() {
+    use std::io::Write;
+
+    fn adler32(data: &[u8]) -> u32 {
+        let mut s1 = 1u32;
+        let mut s2 = 0u32;
+        for &b in data {
+            s1 = (s1 + u32::from(b)) % 65_521;
+            s2 = (s2 + s1) % 65_521;
+        }
+        (s2 << 16) | s1
+    }
+
+    fn push_section(out: &mut Vec<u8>, payload: &[u8]) {
+        let start = out.len();
+        out.push(0); // uncompressed
+        let total_len = (13 + payload.len()) as u32;
+        out.extend_from_slice(&total_len.to_le_bytes());
+        out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        out.extend_from_slice(payload);
+        let checksum = adler32(&out[start..]);
+        out.extend_from_slice(&checksum.to_le_bytes());
+    }
+
+    // Section 1: Group (type 9) with 1 user parameter (134217727 -> [42, 127]).
+    let mut group_body = Vec::new();
+    group_body.extend_from_slice(&7u32.to_le_bytes()); // userID
+    group_body.extend_from_slice(&0u32.to_le_bytes()); // animationTracks
+    group_body.extend_from_slice(&1u32.to_le_bytes()); // userParameterCount
+    group_body.extend_from_slice(&134_217_727u32.to_le_bytes()); // parameterID
+    group_body.extend_from_slice(&2u32.to_le_bytes()); // parameterValue length
+    group_body.extend_from_slice(&[42u8, 127u8]);
+    group_body.extend_from_slice(&[0, 0]); // Transformable: !hasComp, !hasGen
+    group_body.extend_from_slice(&[1, 1, 255]); // Node: render, pick, alpha=255
+    group_body.extend_from_slice(&(-1i32).to_le_bytes()); // scope
+    group_body.push(0); // !hasAlignment
+    group_body.extend_from_slice(&0u32.to_le_bytes()); // Group: childCount=0
+
+    let mut sec1 = Vec::new();
+    sec1.push(9); // type 9 = Group
+    sec1.extend_from_slice(&(group_body.len() as u32).to_le_bytes());
+    sec1.extend_from_slice(&group_body);
+
+    let total_file_size = (12 + (13 + 17) + (13 + sec1.len())) as u32;
+    let mut m3g = vec![
+        0xAB, b'J', b'S', b'R', b'1', b'8', b'4', 0xBB, 0x0D, 0x0A, 0x1A, 0x0A,
+    ];
+    // Section 0: M3G header object (type 0).
+    let mut header_obj = Vec::new();
+    header_obj.push(0); // type 0
+    header_obj.extend_from_slice(&12u32.to_le_bytes());
+    header_obj.extend_from_slice(&[1, 0, 0]); // v1.0, no external refs
+    header_obj.extend_from_slice(&total_file_size.to_le_bytes()); // totalFileSize
+    header_obj.extend_from_slice(&total_file_size.to_le_bytes()); // approximateContentSize
+    header_obj.push(0); // empty authoring string
+    push_section(&mut m3g, &header_obj);
+    push_section(&mut m3g, &sec1);
+
+    let manifest = b"Manifest-Version: 1.0\n\
+MIDlet-Name: M3G UserParam Test\n\
+MIDlet-Version: 1.0\n\
+MIDlet-Vendor: Kilox Tests\n\
+MicroEdition-Configuration: CLDC-1.1\n\
+MicroEdition-Profile: MIDP-2.0\n\
+MIDlet-1: UserParam, , M3gUserParamProbe\n\n";
+    let entries: &[(&str, &[u8])] = &[
+        ("META-INF/MANIFEST.MF", manifest),
+        (
+            "M3gUserParamProbe.class",
+            include_bytes!("fixtures/compiled/M3gUserParamProbe.class"),
+        ),
+        ("userparam.m3g", &m3g),
+    ];
+    let mut zip = rawzip::ZipArchiveWriter::new(Vec::new());
+    for &(name, data) in entries {
+        let (entry, config) = zip.new_file(name).start().unwrap();
+        let mut writer = config.wrap(entry);
+        writer.write_all(data).unwrap();
+        let (entry, descriptor) = writer.finish().unwrap();
+        entry.finish(descriptor).unwrap();
+    }
+    let suite = zip.finish().unwrap();
+
+    let mut vm =
+        MidletRuntime::new_from_package(&suite, None, 1, Surface::new(1, 1, 0).unwrap()).unwrap();
+    assert_eq!(vm.run(500), Ok(SchedulerRunStop::Complete));
+    vm.request_start().unwrap();
+    assert_eq!(vm.run(20_000), Ok(SchedulerRunStop::Complete));
+    assert_eq!(static_int(&vm, b"paramOk"), 42);
+}

@@ -91,16 +91,48 @@ public class Image2D extends Object3D {
         this.width = width;
         this.height = height;
         this.mutable = false;
-        this.pixels = new byte[width * height * bpp];
-        for (int i = 0; i < width * height; i++) {
-            int idx = image[i] & 0xff;
-            if (idx >= entries) {
-                idx = 0;
+        int count = width * height;
+        byte[] dst = new byte[count * bpp];
+        this.pixels = dst;
+        if (bpp == 3) {
+            int dstOff = 0;
+            for (int i = 0; i < count; i++) {
+                int idx = image[i] & 0xff;
+                if (idx >= entries) {
+                    idx = 0;
+                }
+                int srcOff = idx * 3;
+                dst[dstOff] = palette[srcOff];
+                dst[dstOff + 1] = palette[srcOff + 1];
+                dst[dstOff + 2] = palette[srcOff + 2];
+                dstOff += 3;
             }
-            int srcOff = idx * bpp;
-            int dstOff = i * bpp;
-            for (int c = 0; c < bpp; c++) {
-                this.pixels[dstOff + c] = palette[srcOff + c];
+        } else if (bpp == 4) {
+            int dstOff = 0;
+            for (int i = 0; i < count; i++) {
+                int idx = image[i] & 0xff;
+                if (idx >= entries) {
+                    idx = 0;
+                }
+                int srcOff = idx << 2;
+                dst[dstOff] = palette[srcOff];
+                dst[dstOff + 1] = palette[srcOff + 1];
+                dst[dstOff + 2] = palette[srcOff + 2];
+                dst[dstOff + 3] = palette[srcOff + 3];
+                dstOff += 4;
+            }
+        } else {
+            int dstOff = 0;
+            for (int i = 0; i < count; i++) {
+                int idx = image[i] & 0xff;
+                if (idx >= entries) {
+                    idx = 0;
+                }
+                int srcOff = idx * bpp;
+                for (int c = 0; c < bpp; c++) {
+                    dst[dstOff + c] = palette[srcOff + c];
+                }
+                dstOff += bpp;
             }
         }
     }
