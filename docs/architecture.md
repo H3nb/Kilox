@@ -38,8 +38,7 @@ kilox/
 
 ## Remaining Technical Debt (Tracked in `docs/AUDIT_EXECUTION_PLAN.md`)
 
-1. **3D backend contract (`F.1a` / `F.1b`):** M3G, GLES, and Mascot Capsule all route through `Box<dyn Renderer3d + Send>` (`SoftwareRenderer3d` is constructed only as the default CPU backend in `natives.rs`), but cross-API texture key namespacing, persistent depth load/store in `draw_into`, and authored mipmap preservation still need tightening before GPU 3D.
-2. **Remaining legacy hardcoded classes:** `RecordEnumeration` (`rms_enumeration.rs`, coupled to `RecordStore`), `StringBuffer`, `Timer`, and `HttpConnection` remain in `kilox-vm`; `Random`, `Hashtable`, `Vector`/`Stack`, and `Layer`/`Sprite` have been migrated to `classlib/src/`.
+- **Remaining legacy hardcoded classes:** `RecordEnumeration` (`rms_enumeration.rs`, coupled to `RecordStore`), `StringBuffer`, `Timer`, and `HttpConnection` remain in `kilox-vm`; `Random`, `Hashtable`, `Vector`/`Stack`, and `Layer`/`Sprite` have been migrated to `classlib/src/`.
 
 ## Host Boundary Contract
 
@@ -58,7 +57,8 @@ kilox/
 - **Embedding execution budgets:** `boot` allows 500,000 scheduler steps per startup hook per call by default, and `step_frame` allows 250,000 per frame. Both split work at the VM's `MAX_RUN_STEPS` boundary and report budget exhaustion and quiescence separately from typed failures. The host advances virtual time once per call. Frame audio is synchronized after the final slice.
 - **Compressed audio failures:** Desktop and embedding report mixer failures using the scoped player handle from a submitted voice. The VM closes the player, schedules `InputStream.close()` where applicable, and delivers `PlayerListener.ERROR` in order through the guest scheduler. Legacy checkpoints reject this transition while cleanup or error delivery is pending.
 - **AAC capability:** Desktop and `kilox-ffi` enable AAC by default. The FFI `aac` feature enables only the audio decoder and can be disabled with `default-features = false`. The hosts declare support before guest startup so MMAPI reflects it in capability queries and rejects unsupported AAC at player creation. Low-level hosts can declare their own AAC support when consuming exported voices.
-- **3D heap ownership:** M3G 1.1, JSR-239 EGL/GLES 1.1 (`java.nio`), and Mascot Capsule Micro3D v3 (primitives, command lists, bounded MBAC v5 figures) keep all guest textures, buffers, and depth attachments on the VM heap; `kilox-3d` texture caches are derived and rebuildable on demand.
+- **3D texture ownership.** M3G, EGL/GLES and Mascot Capsule share the host-neutral `Renderer3d` contract, with `SoftwareRenderer3d` as the default backend. A `TextureKey` includes an API-specific backing object ID, representation and revision. Derived caches keep weak ownership and drop entries when VM GC collects the backing object. GLES uploads authored mip levels in order. M3G generates its mipmaps from the base image.
+- **3D target ownership.** Immediate draws load and store the supplied VM color and depth attachments. Offscreen targets identify their LCDUI image or M3G backing pixels. A bound M3G pass keeps pending color and depth across scheduler slices and resolves color on release. Backend failures surface as typed VM execution errors. Legacy checkpoints reject unresolved M3G passes because the frozen encoding has no pending-pass state.
 
 ### Device Profiles & Capability Advertising
 - Hosts select a `DeviceProfile` before launch (desktop defaults to `SonyEricssonK800i`; `--device generic` selects the generic identity).
