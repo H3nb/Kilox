@@ -6910,6 +6910,25 @@
       "sha256": "1d816eca335fceed5de864352b91d5d6f984413941d6650c13b906950c02f4e7",
       "expected": "Class-monitor contention and checkpoint restore, nested unwind preserving a caught block, uncaught scheduler-owned exceptions, and reentrant wait/notify/notifyAll.",
       "specification": "JVMS \u00a7\u00a72.10, 2.11.10 and 6.5; CLDC 1.1 Object wait, notify and notifyAll."
+    },
+    {
+      "path": "compiled/InterpreterParityProof.class",
+      "sources": [
+        {
+          "path": "java/InterpreterParityProof.java",
+          "sha256": "e3b53ee3afec06d3411087d279ec650812efc7cbfbc1282760e5a0c2a952a161"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 normalized to LF",
+      "license": "GPL-3.0-only",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.5 -g:none -warn:-unused,-serial -d target/monitor-unwind-classes tests/fixtures/java/InterpreterParityProof.java; copy target/monitor-unwind-classes/InterpreterParityProof.class tests/fixtures/compiled/",
+      "class_file_version": "49.0",
+      "preverified": false,
+      "bytes": 2097,
+      "sha256": "5833a1a92c2d380f816aafa5748825c6da9f8d785504bd9d22489d42240a0be8",
+      "expected": "Independent numeric results and differential VM state across hot bytecode, traps, garbage collection and scheduler slices.",
+      "specification": "JVMS \u00a7\u00a72.11.3, 2.11.4 and 6.5; CLDC 1.1 \u00a75.2."
     }
   ]
 }

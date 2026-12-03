@@ -97,6 +97,9 @@ mod diagnostics;
 mod heap;
 mod heap_limits;
 mod interpreter;
+#[cfg(test)]
+#[path = "../tests/unit/interpreter_parity.rs"]
+mod interpreter_parity;
 mod monitors;
 mod natives;
 mod prepare;
