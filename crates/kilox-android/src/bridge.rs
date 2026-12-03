@@ -11,6 +11,7 @@ use jni::{Env, EnvUnowned};
 use kilox_ffi::{EngineConfig, EngineState, FfiError, KiloxEngine, PointerAction, RunStatus};
 use kilox_host::RecordStorageError;
 
+use crate::soundfont;
 use crate::storage::AppStorage;
 
 #[cfg(all(target_os = "android", feature = "wgpu"))]
@@ -161,6 +162,31 @@ extern "system" fn Java_org_kilox_android_NativeEngine_archiveLimit<'local>(
     jint::try_from(EngineConfig::default().limits.archive.archive_bytes).unwrap_or(jint::MAX)
 }
 
+// SAFETY: The unique JNI symbol and ABI match org.kilox.android.NativeEngine.soundFontLimit.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_kilox_android_NativeEngine_soundFontLimit<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) -> jlong {
+    soundfont::MAX_BYTES as jlong
+}
+
+// SAFETY: The unique JNI symbol and ABI match org.kilox.android.NativeEngine.validateSoundFont.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_kilox_android_NativeEngine_validateSoundFont<'local>(
+    env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    path: JString<'local>,
+) {
+    with_env(env, |env| {
+        let path = path.try_to_string(env)?;
+        soundfont::load(Path::new(&path)).map_err(FfiError::Audio)?;
+        Ok(())
+    });
+}
+
 // SAFETY: The unique JNI symbol and ABI match org.kilox.android.NativeEngine.create.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
@@ -176,6 +202,7 @@ extern "system" fn Java_org_kilox_android_NativeEngine_create<'local>(
     surface_width: jint,
     surface_height: jint,
     scale: jint,
+    sound_font_path: JString<'local>,
 ) -> jlong {
     with_env(env, |env| {
         with_slot(|slot| {
@@ -193,6 +220,11 @@ extern "system" fn Java_org_kilox_android_NativeEngine_create<'local>(
                 u32::try_from(height).map_err(|_| BridgeError::Input("negative height"))?;
             let path = storage_path.try_to_string(env)?;
             let jar = env.convert_byte_array(&jar)?;
+            if !sound_font_path.is_null() {
+                let path = sound_font_path.try_to_string(env)?;
+                config.sound_bank =
+                    Some(soundfont::load(Path::new(&path)).map_err(FfiError::Audio)?);
+            }
             config.record_storage = Some(Box::new(
                 AppStorage::open(Path::new(&path)).map_err(BridgeError::Storage)?,
             ));

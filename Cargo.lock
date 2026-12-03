@@ -1005,6 +1005,7 @@ name = "kilox-android"
 version = "0.1.0"
 dependencies = [
  "jni",
+ "kilox-audio",
  "kilox-ffi",
  "kilox-host",
  "kilox-wgpu",

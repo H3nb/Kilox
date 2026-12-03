@@ -2,7 +2,9 @@
 package org.kilox.android
 
 import android.content.Context
+import android.view.Gravity
 import android.view.MotionEvent
+import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.Space
@@ -12,12 +14,35 @@ internal class GuestKeypad(context: Context, private val send: (Int, Boolean) ->
     private val touchKeys = mutableSetOf<Int>()
     private val hardwareKeys = mutableSetOf<Int>()
     private val buttons = mutableListOf<KeyButton>()
+    var directional = false
+        private set
 
     init {
         orientation = VERTICAL
-        row(KeyButton("L", -6, "Left Softkey"), digit('2'), KeyButton("R", -7, "Right Softkey"))
-        row(digit('4'), digit('5'), digit('6'))
-        row(null, digit('8'), null)
+        gravity = Gravity.CENTER_VERTICAL
+        showDirections(false)
+    }
+
+    fun showDirections(value: Boolean) {
+        for (button in buttons) button.release()
+        buttons.clear()
+        removeAllViews()
+        directional = value
+        val toggle = Button(context).apply {
+            text = if (directional) "Use numbers" else "Use D-pad"
+            setOnClickListener { showDirections(!directional) }
+        }
+        row(KeyButton("L", -6, "Left Softkey"), toggle, KeyButton("R", -7, "Right Softkey"))
+        if (directional) {
+            row(null, KeyButton("↑", -1, "Up"), null)
+            row(KeyButton("←", -3, "Left"), KeyButton("OK", -5, "Fire"), KeyButton("→", -4, "Right"))
+            row(null, KeyButton("↓", -2, "Down"), null)
+        } else {
+            row(digit('1'), digit('2'), digit('3'))
+            row(digit('4'), digit('5'), digit('6'))
+            row(digit('7'), digit('8'), digit('9'))
+            row(digit('*'), digit('0'), digit('#'))
+        }
     }
 
     fun releaseAll() {
@@ -35,10 +60,10 @@ internal class GuestKeypad(context: Context, private val send: (Int, Boolean) ->
 
     private fun digit(label: Char) = KeyButton(label.toString(), label.code)
 
-    private fun row(vararg keys: KeyButton?) {
+    private fun row(vararg keys: View?) {
         addView(LinearLayout(context).apply {
             for (button in keys) {
-                if (button != null) buttons.add(button)
+                if (button is KeyButton) buttons.add(button)
                 addView(button ?: Space(context), LayoutParams(0, -2, 1f))
             }
         })

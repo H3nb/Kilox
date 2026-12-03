@@ -19,6 +19,7 @@ wgpu = ["dep:kilox-wgpu", "dep:pollster", "dep:raw-window-handle"]
 
 [dependencies]
 jni = "=0.22.4"
+kilox-audio = { path = "../kilox-audio", default-features = false }
 kilox-ffi = { path = "../kilox-ffi", default-features = false }
 kilox-host = { path = "../kilox-host" }
 

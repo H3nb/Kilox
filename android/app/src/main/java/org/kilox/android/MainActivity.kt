@@ -2,9 +2,11 @@
 package org.kilox.android
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import android.util.Log
@@ -19,11 +21,13 @@ class MainActivity : Activity() {
     private val loader = Executors.newSingleThreadExecutor()
     private var emulation: Emulation? = null
     private var guestSurface: GuestSurface? = null
+    private lateinit var gameArea: LinearLayout
     private lateinit var guestContainer: FrameLayout
     private lateinit var status: TextView
     private lateinit var keypad: GuestKeypad
     private lateinit var open: Button
     private lateinit var renderer: Button
+    private lateinit var soundFont: Button
     private var source: JarSource = JarSource.Fixture(false)
     private var scale = 0
     private var mode: String? = null
@@ -45,9 +49,15 @@ class MainActivity : Activity() {
         guestContainer = FrameLayout(this)
         status = TextView(this)
         keypad = GuestKeypad(this) { key, pressed -> emulation?.key(key, pressed) }
+        if (savedInstanceState?.getBoolean("directional") == true) keypad.showDirections(true)
+        gameArea = LinearLayout(this).apply {
+            addView(guestContainer)
+            addView(keypad)
+        }
+        arrangeGameArea(resources.configuration)
         open = Button(this).apply {
             text = "Open JAR"
-            setOnClickListener { pickJar() }
+            setOnClickListener { pickDocument(OPEN_JAR) }
         }
         renderer = Button(this).apply {
             setOnClickListener {
@@ -55,9 +65,19 @@ class MainActivity : Activity() {
                 switchGuest(source, next)
             }
         }
+        soundFont = Button(this).apply {
+            text = "SoundFont"
+            setOnClickListener {
+                AlertDialog.Builder(this@MainActivity).setTitle("SoundFont")
+                    .setItems(arrayOf("Choose .sf2", "Use default")) { _, selected ->
+                        if (selected == 0) pickDocument(OPEN_SOUNDFONT) else changeSoundFont(null)
+                    }.show()
+            }
+        }
         val toolbar = LinearLayout(this).apply {
             addView(open, LinearLayout.LayoutParams(0, -2, 1f))
             addView(renderer, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(soundFont, LinearLayout.LayoutParams(0, -2, 1f))
             addView(Button(this@MainActivity).apply {
                 text = "Close"
                 setOnClickListener { finish() }
@@ -67,8 +87,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             addView(toolbar)
             addView(status)
-            addView(guestContainer, LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(keypad)
+            addView(gameArea, LinearLayout.LayoutParams(-1, 0, 1f))
             setOnApplyWindowInsetsListener { view, insets ->
                 @Suppress("DEPRECATION")
                 view.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
@@ -80,14 +99,14 @@ class MainActivity : Activity() {
     }
 
     @Suppress("DEPRECATION") // The platform result API needs no additional AndroidX dependency.
-    private fun pickJar() {
+    private fun pickDocument(request: Int) {
         val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
-            // Documents providers may classify .jar files as ZIP or generic binary data.
+            // Documents providers may classify JARs and SF2 files as generic binary data.
             type = "*/*"
         }
         try {
-            startActivityForResult(picker, OPEN_JAR)
+            startActivityForResult(picker, request)
         } catch (_: ActivityNotFoundException) {
             status.text = "No document picker is available"
         }
@@ -97,14 +116,29 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == OPEN_JAR && resultCode == RESULT_OK) {
-            data?.data?.let { switchGuest(JarSource.Document(it), scale) }
+        if (resultCode != RESULT_OK) return
+        val document = data?.data ?: return
+        when (requestCode) {
+            OPEN_JAR -> switchGuest(JarSource.Document(document), scale)
+            OPEN_SOUNDFONT -> changeSoundFont(document)
+        }
+    }
+
+    private fun changeSoundFont(document: Uri?) {
+        setControlsEnabled(false)
+        status.text = "Preparing SoundFont…"
+        val context = applicationContext
+        load({ updateSoundFont(context, document) }) { result ->
+            result.fold(onSuccess = { switchGuest(source, scale) }, onFailure = { failure ->
+                Log.e(KILOX_LOG, "SoundFont import failed", failure)
+                status.text = failure.message ?: "SoundFont could not be opened"
+                setControlsEnabled(true)
+            })
         }
     }
 
     private fun switchGuest(nextSource: JarSource, nextScale: Int) {
-        open.isEnabled = false
-        renderer.isEnabled = false
+        setControlsEnabled(false)
         renderer.text = if (nextScale == 0) "SW" else "GPU ${nextScale}x"
         status.text = "Opening JAR…"
         val context = applicationContext
@@ -113,39 +147,43 @@ class MainActivity : Activity() {
             nextSource is JarSource.Fixture || mode == "playtest" -> mode
             else -> null
         }
+        load({ nextSource.load(context, probe == "bad-jar") }) { result ->
+            result.fold(onSuccess = { jar ->
+                source = nextSource
+                scale = nextScale
+                closeGuest {
+                    if (!isFinishing && !isDestroyed) {
+                        startGuest(jar, probe)
+                        setControlsEnabled(true)
+                    }
+                }
+            }, onFailure = { failure ->
+                Log.e(KILOX_LOG, "JAR open failed", failure)
+                status.text = failure.message ?: "JAR could not be opened"
+                setControlsEnabled(true)
+            })
+        }
+    }
+
+    private fun <T> load(read: () -> T, done: (Result<T>) -> Unit) {
         loader.execute {
-            // A document provider can block. Reading it here keeps the surface owner able to detach.
+            // A document provider can block. Keep the surface owner able to detach.
             val result = try {
-                Result.success(nextSource.load(context, probe == "bad-jar"))
+                Result.success(read())
             } catch (failure: Exception) {
                 Result.failure(failure)
             } catch (failure: LinkageError) {
                 Result.failure(failure)
             }
-            runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                result.fold(onSuccess = { jar ->
-                    source = nextSource
-                    scale = nextScale
-                    closeGuest {
-                        if (!isFinishing && !isDestroyed) {
-                            startGuest(jar, probe)
-                            enableControls()
-                        }
-                    }
-                }, onFailure = { failure ->
-                    Log.e(KILOX_LOG, "JAR open failed", failure)
-                    status.text = failure.message ?: "JAR could not be opened"
-                    enableControls()
-                })
-            }
+            runOnUiThread { if (!isFinishing && !isDestroyed) done(result) }
         }
     }
 
-    private fun enableControls() {
+    private fun setControlsEnabled(enabled: Boolean) {
         renderer.text = if (scale == 0) "SW" else "GPU ${scale}x"
-        renderer.isEnabled = true
-        open.isEnabled = true
+        renderer.isEnabled = enabled
+        open.isEnabled = enabled
+        soundFont.isEnabled = enabled
     }
 
     private fun startGuest(jar: LoadedJar, probe: String?) {
@@ -155,7 +193,8 @@ class MainActivity : Activity() {
             { surface, width, height -> owner.surfaceChanged(surface, width, height) },
             { owner.surfaceDestroyed() }
         )
-        owner = Emulation(view, scale, jar, probe) { message ->
+        val selected = soundFontFile(this).takeIf { it.isFile }
+        owner = Emulation(view, scale, jar, selected?.absolutePath, probe) { message ->
             runOnUiThread { if (emulation === owner) status.text = message }
         }
         emulation = owner
@@ -183,6 +222,7 @@ class MainActivity : Activity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putInt("scale", scale)
+        outState.putBoolean("directional", keypad.directional)
         (source as? JarSource.Document)?.let { outState.putString("document", it.uri.toString()) }
     }
 
@@ -210,9 +250,31 @@ class MainActivity : Activity() {
         if (!hasFocus) releaseInput()
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        releaseInput()
+        arrangeGameArea(newConfig)
+    }
+
+    private fun arrangeGameArea(config: Configuration) {
+        val landscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
+        gameArea.orientation = if (landscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+        if (landscape) {
+            guestContainer.layoutParams = LinearLayout.LayoutParams(0, -1, 1f)
+            val keypadWidth = (280 * resources.displayMetrics.density).toInt()
+            keypad.layoutParams = LinearLayout.LayoutParams(keypadWidth, -1)
+        } else {
+            guestContainer.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+            keypad.layoutParams = LinearLayout.LayoutParams(-1, -2)
+        }
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val key = when (event.keyCode) {
             in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> '0'.code + event.keyCode - KeyEvent.KEYCODE_0
+            in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> '0'.code + event.keyCode - KeyEvent.KEYCODE_NUMPAD_0
+            KeyEvent.KEYCODE_STAR, KeyEvent.KEYCODE_NUMPAD_MULTIPLY -> '*'.code
+            KeyEvent.KEYCODE_POUND -> '#'.code
             KeyEvent.KEYCODE_DPAD_UP -> -1
             KeyEvent.KEYCODE_DPAD_DOWN -> -2
             KeyEvent.KEYCODE_DPAD_LEFT -> -3
@@ -231,5 +293,6 @@ class MainActivity : Activity() {
 
     private companion object {
         const val OPEN_JAR = 1
+        const val OPEN_SOUNDFONT = 2
     }
 }

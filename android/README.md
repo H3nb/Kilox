@@ -6,7 +6,9 @@ This app runs local JARs and bundled clean-room MIDlets at a logical resolution 
 
 Tap **Open JAR** and choose a local JAR in the Android document picker. Kilox uses the picker’s read grant and keeps RMS in app-private storage keyed by the JAR’s SHA-256. Opening the same JAR under another filename preserves its saves. The engine applies its usual archive and heap budgets.
 
-Tap or hold **2**, **4**, **5**, **6**, **8**, **L** (left softkey) and **R** (right softkey). The guest display also accepts pointer input. The renderer button cycles through **SW**, **GPU 1x**, **GPU 2x** and **GPU 4x**. Changing the renderer restarts the current MIDlet and keeps its RMS. Use **Close** to shut down the MIDlet.
+The numeric keypad provides **0–9**, **\*** and **#**. Tap **Use D-pad** for distinct arrow and fire keycodes, or **Use numbers** to return. Both layouts support press-and-hold and the **L** (left) and **R** (right) softkeys. The guest display also accepts pointer input. In landscape, the keypad sits beside the display. The renderer button cycles through **SW**, **GPU 1x**, **GPU 2x** and **GPU 4x**. Changing the renderer restarts the current MIDlet and keeps its RMS. Use **Close** to shut down the MIDlet.
+
+Tap **SoundFont → Choose .sf2** to import your MIDI bank. Kilox validates the bank before replacing its app-private copy. The selection survives app restarts. Banks can be up to 256 MiB. **SoundFont → Use default** removes the imported bank. Either change restarts the current MIDlet and leaves RMS intact.
 
 ## Build and run
 
@@ -41,7 +43,7 @@ GPU setup failures fall back to software before MIDlet startup and print the rea
 
 ## Physical device smoke test
 
-Install the debug APK and leave the device unlocked. The test opens the fixture, holds and releases the fire key and both softkeys, taps the display, sends the activity to the background and foreground, closes it, and relaunches it. It checks posted guest colors, the app-private RMS file and launch counter, the AudioTrack playback head after a nonzero sample, JNI exceptions, and native handle closure. It preserves the RMS file and increments the fixture's launch counter.
+Install the debug APK and leave the device unlocked. The test opens the fixture, checks numeric keys, symbols, D-pad and softkey transitions, taps the display, sends the activity to the background and foreground, closes it, and relaunches it. It checks posted guest colors, the app-private RMS file and launch counter, the AudioTrack playback head after a nonzero sample, JNI exceptions, and native handle closure. It preserves the RMS file and increments the fixture's launch counter.
 
 ```text
 python android/smoke.py --serial DEVICE_SERIAL --screenshot target/android-frame.png

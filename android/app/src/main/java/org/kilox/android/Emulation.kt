@@ -15,6 +15,7 @@ internal class Emulation(
     private val surface: GuestSurface,
     private val scale: Int,
     jar: LoadedJar,
+    private val soundFontPath: String?,
     private val mode: String?,
     private val reportStatus: (String) -> Unit
 ) {
@@ -194,10 +195,11 @@ internal class Emulation(
         pendingJar = null
         handle = NativeEngine.create(
             jar.bytes, jar.storagePath, LOGICAL_WIDTH, LOGICAL_HEIGHT, AUDIO_RATE,
-            initialWindow, windowWidth, windowHeight, scale
+            initialWindow, windowWidth, windowHeight, scale, soundFontPath
         )
         val info = NativeEngine.rendererInfo(handle)
         Log.i(KILOX_LOG, info)
+        if (soundFontPath != null) Log.i(KILOX_LOG, "SoundFont loaded")
         useGpu = info.startsWith("GPU ready:")
         rendererStatus = when {
             useGpu -> "Running · GPU ${scale}x"
@@ -218,7 +220,7 @@ internal class Emulation(
         if (!ready && NativeEngine.boot(handle, elapsed)) {
             ready = true
             Log.i(KILOX_LOG, "MIDlet booted")
-            reportStatus(rendererStatus)
+            reportStatus(if (soundFontPath == null) rendererStatus else "$rendererStatus · SoundFont")
         }
         if (ready) {
             if (advanceStart && guestState == NativeEngine.PAUSED) {
@@ -264,13 +266,15 @@ internal class Emulation(
                     Log.i(KILOX_LOG, "Frame benchmark: $summary ${NativeEngine.gpuStats(handle)}")
                 }
             }
-            if (posted && playtestWork != null && !playtestWork.finished) {
+            if (posted && playtestWork != null) {
                 val postedAt = System.nanoTime()
                 playtestWork.add(postedAt - now)?.let {
                     Log.i(KILOX_LOG, "Playtest frame work: $it ${NativeEngine.gpuStats(handle)}")
+                    playtestWork.reset()
                 }
                 playtestCadence?.add(if (lastPosted == 0L) 0 else postedAt - lastPosted)?.let {
                     Log.i(KILOX_LOG, "Playtest frame interval: $it")
+                    playtestCadence.reset()
                 }
                 lastPosted = postedAt
             }
@@ -325,6 +329,10 @@ private class FrameBenchmark {
     var index = 0
         private set
     val finished get() = index == samples.size + 20
+
+    fun reset() {
+        index = 0
+    }
 
     fun add(nanos: Long): String? {
         if (index >= 20) samples[index - 20] = nanos

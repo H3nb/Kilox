@@ -6,4 +6,5 @@
 mod bridge;
 #[cfg(all(target_os = "android", feature = "wgpu"))]
 mod gpu;
+mod soundfont;
 mod storage;

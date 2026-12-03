@@ -21,9 +21,11 @@ internal object NativeEngine {
     }
 
     @JvmStatic external fun archiveLimit(): Int
+    @JvmStatic external fun soundFontLimit(): Long
+    @JvmStatic external fun validateSoundFont(path: String)
     @JvmStatic external fun create(
         jar: ByteArray, storagePath: String, width: Int, height: Int, sampleRate: Int,
-        surface: Surface, surfaceWidth: Int, surfaceHeight: Int, scale: Int
+        surface: Surface, surfaceWidth: Int, surfaceHeight: Int, scale: Int, soundFontPath: String?
     ): Long
     @JvmStatic external fun rendererInfo(handle: Long): String
     @JvmStatic external fun setSurface(handle: Long, surface: Surface?, width: Int, height: Int)
