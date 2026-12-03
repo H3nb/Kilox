@@ -25,8 +25,9 @@ Development is organized around **concrete, observable milestones** rather than 
   - Shared `kilox-3d` software rasterizer powering JSR-184 M3G 1.1, JSR-239 OpenGL ES 1.1/EGL + `java.nio`, and Mascot Capsule Micro3D v3 (bounded MBAC v5).
   - Clean-room `classlib/` expansion to 193 classes (Nokia UI 1.1 2D, LCDUI widgets, JSR-120 WMA, JSR-135 controls, GCF connections, and vendor shims).
   - Owned `Send + 'static` runtime and Rust embedding facade, with a host RMS storage contract and optional filesystem adapters.
+  - ARM64 Android CPU embedding tested on hardware with a clean-room MIDlet, lifecycle, input, RMS, and streaming PCM.
   - Split VM and MIDP crates, feature-gated legacy checkpoints, and Java implementations of Random, Hashtable, Vector/Stack and Layer/Sprite.
-- **Next:** Verify standalone builds, resolve critical VM and audio correctness issues, and prove guest startup and host lifecycle on Android.
+- **Next:** Verify the workspace on Ubuntu and finish the remaining compatibility work on the active plan.
 
 ## Phase 6 — Optional Host GPU Backend (Near Term)
 

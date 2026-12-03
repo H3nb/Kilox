@@ -6,8 +6,9 @@ The goal is a clean, high-performance, modular VM core that can power **desktop,
 
 ## Project Status (on `dev`)
 
-- **Core VM & MIDP runtime (11-crate Rust workspace + `classlib/`):** `kilox-classfile`, `kilox-host`, `kilox-graphics`, `kilox-3d`, `kilox-audio`, `kilox-vm`, `kilox-midp`, `kilox-ffi`, `kilox-desktop`, `kilox-wgpu`, and thin root facade `kilox`, paired with 201 clean-room Java classes in `classlib/src/` loaded on demand via `NativeRegistry` (including CLDC `Random`/`Vector`/`Stack`/`Hashtable`, MIDP `Layer`/`Sprite`/`TiledLayer`/`LayerManager`, M3G 1.1, OpenGL ES 1.1/EGL, Mascot Capsule v3, Nokia UI 1.1, and JSR extensions).
+- **Core VM & MIDP runtime (12-crate Rust workspace + `classlib/`):** `kilox-classfile`, `kilox-host`, `kilox-graphics`, `kilox-3d`, `kilox-audio`, `kilox-vm`, `kilox-midp`, `kilox-ffi`, `kilox-desktop`, `kilox-wgpu`, `kilox-android`, and thin root facade `kilox`, paired with 201 clean-room Java classes in `classlib/src/` loaded on demand via `NativeRegistry` (including CLDC `Random`/`Vector`/`Stack`/`Hashtable`, MIDP `Layer`/`Sprite`/`TiledLayer`/`LayerManager`, M3G 1.1, OpenGL ES 1.1/EGL, Mascot Capsule v3, Nokia UI 1.1, and JSR extensions).
 - **Desktop runner (`crates/kilox-desktop`) & FFI facade (`crates/kilox-ffi`):** Desktop runner opens `.jar`/`.jad` MIDlets with scaled output, keyboard/softkey/pointer controls, disk RMS saves, `cpal` + SF2 MIDI/PCM audio, and `--smoke-ticks` diagnostics; `kilox-ffi` exposes a `'static + Send`, zero-`std::fs` `KiloxEngine` ready for Android/iOS/WASM hosts.
+- **Android embedding demo:** The bundled clean-room MIDlet exercises the JNI binding, CPU display, touch and keypad input, app-private RMS, and streaming PCM. [Build and test the Android app](android/README.md).
 - **Active priorities:** Execute the remaining roadmap packages in [docs/AUDIT_EXECUTION_PLAN.md](docs/AUDIT_EXECUTION_PLAN.md): `WP-4` (unified `Renderer3d` 3D pipeline, GLES fog/alpha-test/polygon-offset, Mascot `ActionTable` + MBAC) and `WP-5` (staged Nokia UI 1.0–1.6 support). (`WP-1`, `WP-2`, `WP-3`, and `WP-6` are complete.)
 
 ## Quick Commands
