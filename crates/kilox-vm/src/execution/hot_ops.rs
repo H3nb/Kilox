@@ -8,8 +8,8 @@
 use std::sync::Arc;
 
 use super::{
-    byte_io, class_init, http_connection, is_synchronized_instance, ui, ArrayKind, CallKind,
-    ClassId, Comparison, IntProgram, MethodProgram, Op, StringCall, ValueType,
+    byte_io, class_init, http_connection, ui, uses_implicit_monitor, ArrayKind, CallKind, ClassId,
+    Comparison, IntProgram, MethodProgram, Op, StringCall, ValueType,
 };
 
 const ACC_PROTECTED: u16 = 0x0004;
@@ -340,7 +340,7 @@ fn compile_method(program: &IntProgram, method: &MethodProgram) -> HotMethod {
         NO_INIT_CLASS
     };
     let can_fast_return =
-        !method.constructor && !is_synchronized_instance(method) && !class_init::driver(method);
+        !method.constructor && !uses_implicit_monitor(method) && !class_init::driver(method);
 
     HotMethod {
         ops: ops.into_boxed_slice(),
@@ -602,7 +602,7 @@ fn lower_op(program: &IntProgram, op: Op, wide_consts: &mut Vec<u64>) -> HotOp {
                 program.class_environment.is_assignable(cls, site.owner)
                     && !callee.is_static
                     && !callee.constructor
-                    && !is_synchronized_instance(callee)
+                    && !uses_implicit_monitor(callee)
                     && callee.native_hook.is_none()
                     && callee.name == site.name
                     && callee.descriptor == site.descriptor
@@ -621,7 +621,7 @@ fn lower_op(program: &IntProgram, op: Op, wide_consts: &mut Vec<u64>) -> HotOp {
             let callee = &program.methods[target];
             if callee.is_static
                 && callee.native_hook.is_none()
-                && !is_synchronized_instance(callee)
+                && !uses_implicit_monitor(callee)
                 && ui::builtin_call(callee).is_none()
             {
                 u32::try_from(target).map_or(HotOp::Fallback, HotOp::CallStaticFast)

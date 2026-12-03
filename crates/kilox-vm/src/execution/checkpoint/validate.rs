@@ -736,9 +736,8 @@ pub(in crate::execution) fn validate_scheduler_checkpoint_state(
                 return Err(CheckpointError::InvalidFrame);
             }
             validate_frame_invocation_receiver(frame, method, program, objects)?;
-            if is_synchronized_instance(method) {
-                let receiver = frame
-                    .invocation_receiver
+            if uses_implicit_monitor(method) {
+                let receiver = monitors::frame_monitor(program, objects, frame)
                     .ok_or(CheckpointError::InvalidFrame)?;
                 let count = implicit_monitor_counts.entry(receiver.0).or_default();
                 *count = count.checked_add(1).ok_or(CheckpointError::InvalidFrame)?;
@@ -914,6 +913,16 @@ pub(in crate::execution) fn validate_scheduler_checkpoint_state(
                 }
                 let waiting_on_entry = match method.instructions[frame.position].op {
                     Op::MonitorEnter => frame.stack.last() == Some(&Value::Object(object_id)),
+                    Op::Call(target) => program.methods.get(target).is_some_and(|callee| {
+                        callee.is_static
+                            && uses_implicit_monitor(callee)
+                            && heap_object(objects, object_id).and_then(|object| {
+                                class_reflection::represented_class(
+                                    &program.class_environment,
+                                    object,
+                                )
+                            }) == Some(callee.owner)
+                    }),
                     Op::CallInstance(site_id) => {
                         let Some(site) = program.call_sites.get(site_id) else {
                             return Err(CheckpointError::InvalidFrame);
@@ -927,7 +936,7 @@ pub(in crate::execution) fn validate_scheduler_checkpoint_state(
                         let target_is_synchronized = heap_object(objects, object_id)
                             .and_then(|object| resolve_instance_target(program, site, object.class))
                             .and_then(|target| program.methods.get(target))
-                            .is_some_and(is_synchronized_instance);
+                            .is_some_and(uses_implicit_monitor);
                         receiver_matches && target_is_synchronized
                     }
                     _ => false,

@@ -418,7 +418,10 @@ pub(super) fn ensure_field(
     Ok(())
 }
 
-fn represented_class(environment: &ClassEnvironment, object: &ObjectRecord) -> Option<ClassId> {
+pub(super) fn represented_class(
+    environment: &ClassEnvironment,
+    object: &ObjectRecord,
+) -> Option<ClassId> {
     if object.class != ClassId::Class || !object.construction_complete {
         return None;
     }
@@ -433,20 +436,30 @@ pub(super) fn validate_mirrors(
     environment: &ClassEnvironment,
     objects: &[ObjectRecord],
 ) -> Result<(), CheckpointError> {
-    let mut seen = [None; MAX_OBJECTS];
-    for (i, object) in objects
-        .iter()
-        .filter(|o| o.class == ClassId::Class)
-        .enumerate()
-    {
-        let represented =
+    let mut seen = Vec::new();
+    for object in objects.iter().filter(|o| o.class == ClassId::Class) {
+        let class =
             represented_class(environment, object).ok_or(CheckpointError::InvalidObjectGraph)?;
-        if seen[..i].contains(&Some(represented)) {
-            return Err(CheckpointError::InvalidObjectGraph);
-        }
-        seen[i] = Some(represented);
+        seen.try_reserve(1)
+            .map_err(|_| CheckpointError::AllocationFailed)?;
+        seen.push(class);
+    }
+    seen.sort_unstable();
+    if seen.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(CheckpointError::InvalidObjectGraph);
     }
     Ok(())
+}
+
+pub(super) fn find_class_mirror(
+    environment: &ClassEnvironment,
+    objects: &[ObjectRecord],
+    class: ClassId,
+) -> Option<ObjectId> {
+    objects
+        .iter()
+        .find(|object| represented_class(environment, object) == Some(class))
+        .map(|object| object.id)
 }
 
 fn binary_name_to_internal(units: &[u16]) -> Result<Option<Vec<u8>>, ExecutionError> {
@@ -615,20 +628,28 @@ impl IntMachine {
     }
 
     fn class_mirror(&mut self, class: ClassId) -> Result<Value, StringFault> {
-        let environment = &self.program.class_environment;
-        if let Some(object) = self
-            .objects
-            .iter()
-            .find(|obj| represented_class(environment, obj) == Some(class))
-        {
-            return Ok(Value::Object(object.id));
+        Ok(Value::Object(self.get_or_create_class_mirror(class)?))
+    }
+
+    pub(super) fn get_or_create_class_mirror(
+        &mut self,
+        class: ClassId,
+    ) -> Result<ObjectId, ExecutionError> {
+        if let Some(id) = find_class_mirror(&self.program.class_environment, &self.objects, class) {
+            return Ok(id);
         }
         let id = self.allocate_object(ClassId::Class)?;
-        let object = self.objects.last_mut().expect("allocated Class");
-        object.instance_fields_mut().expect("Class fields")[0] =
-            Value::Int(i32::from(class_tag(class)));
+        let object = self
+            .objects
+            .last_mut()
+            .ok_or(ExecutionError::InvalidHeapState)?;
+        let tag = object
+            .instance_fields_mut()
+            .and_then(|fields| fields.first_mut())
+            .ok_or(ExecutionError::InvalidHeapState)?;
+        *tag = Value::Int(i32::from(class_tag(class)));
         object.construction_complete = true;
-        Ok(Value::Object(id))
+        Ok(id)
     }
 
     fn class_call(

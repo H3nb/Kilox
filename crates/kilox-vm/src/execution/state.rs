@@ -508,9 +508,8 @@ pub(super) struct MonitorRecord {
 
 pub(super) const ACC_SYNCHRONIZED: u16 = 0x0020;
 
-pub(super) fn is_synchronized_instance(method: &MethodProgram) -> bool {
+pub(super) fn uses_implicit_monitor(method: &MethodProgram) -> bool {
     (matches!(method.owner, ClassId::User(_)) || string_buffer::uses_implicit_monitor(method))
-        && !method.is_static
         && method.access_flags & ACC_SYNCHRONIZED != 0
 }
 
@@ -645,8 +644,8 @@ pub struct IntMachine {
     pub(super) call_site_flags: Vec<u8>,
     pub(super) frames: Vec<IntFrame>,
     pub(super) frame_scratch: Vec<(Vec<Value>, Vec<Option<Value>>)>,
-    pub(super) has_synchronized_instance_methods: bool,
-    pub(super) exited_sync_receivers: Vec<ObjectId>,
+    pub(super) has_synchronized_methods: bool,
+    pub(super) exited_method_monitors: Vec<ObjectId>,
     pub(super) objects: super::heap::ObjectHeap,
     pub(super) string_bytes: usize,
     pub(super) string_buffer_bytes: usize,

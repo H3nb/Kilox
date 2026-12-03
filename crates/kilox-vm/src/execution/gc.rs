@@ -97,6 +97,18 @@ pub(super) fn allocation_need(
         return Some(AllocationNeed::Object);
     }
     match instruction.op {
+        Op::Call(target)
+            if program.methods[target].is_static
+                && uses_implicit_monitor(&program.methods[target]) =>
+        {
+            class_reflection::find_class_mirror(
+                &program.class_environment,
+                objects,
+                program.methods[target].owner,
+            )
+            .is_none()
+            .then_some(AllocationNeed::Object)
+        }
         Op::HttpCall(call) => http_connection::allocation_need(machine, frame, call),
         Op::GetStatic(field) => http_connection::static_string(&program.fields[field])
             .map(|text| AllocationNeed::String(text.len() * 2)),

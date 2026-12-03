@@ -1227,6 +1227,9 @@ fn prepare_bundle_program_inner(
         method.access_flags = declaration.access_flags;
         method.name = declaration.name.clone();
         method.descriptor = declaration.descriptor.clone();
+        if is_static && method.access_flags & ACC_SYNCHRONIZED != 0 {
+            class_reflection::ensure_field(&mut environment, &mut fields, 0)?;
+        }
         let initializes_interface = method.name == b"<clinit>";
         let mut active_classes = std::collections::BTreeSet::new();
         if method.exception_handlers.len() != catch_classes.len() {

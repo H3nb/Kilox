@@ -97,6 +97,7 @@ mod diagnostics;
 mod heap;
 mod heap_limits;
 mod interpreter;
+mod monitors;
 mod natives;
 mod prepare;
 mod scheduler;
@@ -151,7 +152,7 @@ const MAX_PARAMETER_SLOTS: usize = 255;
 pub const MAX_RUN_STEPS: usize = 65_536;
 const MAX_FRAMES: usize = 512;
 const MAX_METHODS: usize = 64;
-// Per-component and per-operation ceiling; live heap records use the profile below.
+#[cfg(test)]
 const MAX_OBJECTS: usize = DEFAULT_HEAP_OBJECT_RECORDS;
 pub const DEFAULT_HEAP_OBJECT_RECORDS: usize = 64;
 pub const EXPANDED_MIDLET_HEAP_OBJECT_RECORDS: usize = 256;

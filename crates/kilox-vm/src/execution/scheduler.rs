@@ -286,16 +286,10 @@ impl SchedulerMachine {
             if monitor.owner_thread != Some(thread_id) || monitor.reentry_count == 0 {
                 return false;
             }
-            let receiver = self.engine.objects.get(index).map(|object| object.id);
-            let implicit_count = receiver.map_or(0, |receiver| {
-                frames
-                    .iter()
-                    .filter(|frame| {
-                        frame.invocation_receiver == Some(receiver)
-                            && is_synchronized_instance(&self.engine.program.methods[frame.method])
-                    })
-                    .count()
-            });
+            let Some(object) = self.engine.objects.get(index) else {
+                return true;
+            };
+            let implicit_count = monitors::claim_count(&self.engine.program, frames, object);
             monitor.reentry_count as usize > implicit_count
         })
     }
@@ -579,7 +573,7 @@ impl SchedulerMachine {
             frames,
             blocked: None,
             terminal: None,
-            pending_sync_entry: is_synchronized_instance(method),
+            pending_sync_entry: uses_implicit_monitor(method),
         })
     }
 
@@ -1157,6 +1151,7 @@ impl SchedulerMachine {
 
         self.engine.frames = std::mem::take(&mut self.contexts[context_index].frames);
         debug_assert_eq!(self.engine.outcome, MachineOutcome::Running);
+        self.engine.exited_method_monitors.clear();
         use java_thread::ThreadCall::{
             ActiveCount, CurrentThread, Interrupt, Join, JoinTimeout, Sleep, Start, Yield,
         };
@@ -1196,13 +1191,22 @@ impl SchedulerMachine {
                 session_services: services,
             };
             (
-                self.engine
-                    .step_with_scheduler_context(reserved_frames, Some(&mut scheduler_context)),
+                self.engine.step_with_scheduler_context_inner(
+                    reserved_frames,
+                    Some(&mut scheduler_context),
+                ),
                 false,
                 None,
             )
         };
         let result = self.engine.allocation_exception(result, pc, owns_monitor);
+        let result = match self
+            .engine
+            .release_exited_monitors(thread_id, &mut self.monitors)
+        {
+            Ok(()) => result,
+            Err(reason) => Step::Failed(reason),
+        };
         self.contexts[context_index].frames = std::mem::take(&mut self.engine.frames);
         if let Some(block) = explicit_block {
             self.contexts[context_index].blocked = Some(block);
@@ -1795,7 +1799,7 @@ impl SchedulerMachine {
         self.engine.literal_string_ids.fill(None);
         self.engine.user_instance_field_slots_total = None;
         self.engine.frame_scratch.clear();
-        self.engine.exited_sync_receivers.clear();
+        self.engine.exited_method_monitors.clear();
         self.engine.objects = super::heap::ObjectHeap::from_vec(candidate.objects);
         self.engine.rebuild_heap_accounting();
         self.engine.next_object_id = candidate.next_object_id;

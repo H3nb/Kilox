@@ -111,20 +111,13 @@ impl IntMachine {
         Ok(())
     }
 
-    pub(super) fn step_with_allocation_exception(
-        &mut self,
-        reserved_frames: usize,
-        scheduler: Option<&mut SchedulerInstructionContext<'_, '_>>,
-    ) -> Step {
+    pub(super) fn step_with_allocation_exception(&mut self, reserved_frames: usize) -> Step {
         if self.out_of_memory.is_none() {
-            return self.step_with_scheduler_context_inner(reserved_frames, scheduler);
+            return self.step_with_scheduler_context_inner(reserved_frames, None);
         }
         let pc = self.pc();
-        let owns_monitor = scheduler
-            .as_ref()
-            .is_some_and(|context| context.owns_monitor);
-        let step = self.step_with_scheduler_context_inner(reserved_frames, scheduler);
-        self.allocation_exception(step, pc, owns_monitor)
+        let step = self.step_with_scheduler_context_inner(reserved_frames, None);
+        self.allocation_exception(step, pc, false)
     }
 
     pub(super) fn allocation_exception(
