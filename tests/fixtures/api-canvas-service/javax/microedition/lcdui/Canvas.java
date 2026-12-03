@@ -26,4 +26,5 @@ public abstract class Canvas extends Displayable {
     public final native void repaint();
     public final native void repaint(int x, int y, int width, int height);
     public final native void serviceRepaints();
+    public native void setFullScreenMode(boolean enabled);
 }

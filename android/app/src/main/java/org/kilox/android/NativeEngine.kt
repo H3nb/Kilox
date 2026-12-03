@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package org.kilox.android
+
+internal object NativeEngine {
+    const val ACTIVE = 1
+    const val PAUSED = 2
+    const val DESTROYED = 3
+
+    const val START = 0
+    const val PAUSE = 1
+    const val DESTROY = 2
+
+    const val PRESS = 0
+    const val DRAG = 1
+    const val RELEASE = 2
+
+    init {
+        System.loadLibrary("kilox_android")
+    }
+
+    @JvmStatic external fun create(jar: ByteArray, storagePath: String, width: Int, height: Int, sampleRate: Int): Long
+    @JvmStatic external fun boot(handle: Long, elapsedNs: Long): Boolean
+    @JvmStatic external fun stepFrame(handle: Long, elapsedNs: Long, pixels: IntArray?): Int
+    @JvmStatic external fun sendKey(handle: Long, key: Int, pressed: Boolean)
+    @JvmStatic external fun sendPointer(handle: Long, x: Int, y: Int, action: Int)
+    @JvmStatic external fun setPaused(handle: Long, paused: Boolean)
+    @JvmStatic external fun requestLifecycle(handle: Long, command: Int)
+    @JvmStatic external fun pullAudioPcm(handle: Long, output: ShortArray)
+    @JvmStatic external fun close(handle: Long)
+}

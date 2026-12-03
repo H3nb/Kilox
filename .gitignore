@@ -12,3 +12,11 @@ __pycache__/
 /local-corpus/
 /tests/private/
 /tests/fixtures/private/
+
+# Android local SDK setup and build outputs.
+/android/.gradle/
+/android/.kotlin/
+/android/local.properties
+/android/**/build/
+*.apk
+**/jniLibs/**/*.so
