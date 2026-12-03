@@ -37,12 +37,14 @@ impl LiveMidiQueue {
         }
     }
 
-    pub(crate) fn deliver(&mut self, synth: &mut Synthesizer, standalone: bool) {
+    pub(crate) fn deliver(&mut self, synth: &mut Synthesizer, standalone: bool) -> bool {
+        let mut reset = false;
         let count = self.pending.len().min(MAX_MESSAGES_PER_RENDER);
         for event in self.pending.drain(..count) {
             if event.is_stream_reset() {
                 if standalone {
                     synth.reset();
+                    reset = true;
                 } else {
                     synth.note_off_all(true);
                     for channel in 0..16 {
@@ -59,6 +61,7 @@ impl LiveMidiQueue {
             }
             self.delivered_seq = event.seq;
         }
+        reset
     }
 }
 
@@ -69,6 +72,7 @@ pub(crate) struct ActiveLiveMidi {
     pub(crate) messages: LiveMidiQueue,
     gain: GainRamp,
     pitch_milli: i32,
+    source: SourcePhase,
 }
 
 impl ActiveLiveMidi {
@@ -87,6 +91,7 @@ impl ActiveLiveMidi {
             messages: LiveMidiQueue::default(),
             gain: GainRamp::new(voice.volume.clamp(0, 100) as f32 / 100.0),
             pitch_milli: voice.pitch_milli.clamp(-12_000, 12_000),
+            source: SourcePhase::default(),
         };
         active.update_from(voice);
         Some(active)
@@ -102,62 +107,212 @@ impl ActiveLiveMidi {
     pub(crate) fn mix_into(
         &mut self,
         output_rate_hz: u32,
-        scratch_left: &mut Vec<f32>,
-        scratch_right: &mut Vec<f32>,
         out_left: &mut [f32],
         out_right: &mut [f32],
     ) {
-        self.messages.deliver(&mut self.synth, true);
-        let out_frames = out_left.len();
+        if out_left.is_empty() || out_right.is_empty() {
+            return;
+        }
+        if self.messages.deliver(&mut self.synth, true) {
+            self.source = SourcePhase::default();
+        }
         let slew = GainRamp::step_for_rate(output_rate_hz);
-        let pitch_factor = if self.pitch_milli == 0 {
-            1.0
-        } else {
-            2.0_f64.powf(f64::from(self.pitch_milli) / 12_000.0)
-        };
-        if self.synth_sample_rate == output_rate_hz && self.pitch_milli == 0 {
-            if scratch_left.len() < out_frames {
-                scratch_left.resize(out_frames, 0.0);
-                scratch_right.resize(out_frames, 0.0);
+        let ratio = (f64::from(self.synth_sample_rate) / f64::from(output_rate_hz))
+            * crate::mixer::pitch_ratio(self.pitch_milli);
+        let mut left = [0.0; 128];
+        let mut right = [0.0; 128];
+        let mut output = out_left.iter_mut().zip(out_right);
+        if ratio == 1.0 && self.source.position.fract() == 0.0 {
+            // Consume any retained sample first. The synth and the cursor then
+            // point at the same next source frame, so unity can render in bulk.
+            if let Some((l, r)) = output.next() {
+                let sample = self.source.next(ratio, |frames| {
+                    advance_synth(&mut self.synth, &mut left, &mut right, frames)
+                });
+                let gain = self.gain.next(slew);
+                *l += sample[0] * gain;
+                *r += sample[1] * gain;
             }
-            let sl = &mut scratch_left[..out_frames];
-            let sr = &mut scratch_right[..out_frames];
-            self.synth.render(sl, sr);
-            for ((dl, dr), (&l, &r)) in out_left
-                .iter_mut()
-                .zip(out_right.iter_mut())
-                .zip(sl.iter().zip(sr.iter()))
-            {
-                let g = self.gain.next(slew);
-                if g > 0.0 {
-                    *dl += l * g;
-                    *dr += r * g;
+            while output.len() > 0 {
+                let count = output.len().min(left.len());
+                self.synth.render(&mut left[..count], &mut right[..count]);
+                for ((l, r), (&src_l, &src_r)) in output
+                    .by_ref()
+                    .take(count)
+                    .zip(left[..count].iter().zip(&right[..count]))
+                {
+                    let gain = self.gain.next(slew);
+                    *l += src_l * gain;
+                    *r += src_r * gain;
                 }
+                self.source.current = Some([left[count - 1], right[count - 1]]);
             }
         } else {
-            let ratio =
-                (f64::from(self.synth_sample_rate) / f64::from(output_rate_hz)) * pitch_factor;
-            let synth_frames = ((out_frames as f64) * ratio).ceil().max(1.0) as usize;
-            if scratch_left.len() < synth_frames {
-                scratch_left.resize(synth_frames, 0.0);
-                scratch_right.resize(synth_frames, 0.0);
-            }
-            let sl = &mut scratch_left[..synth_frames];
-            let sr = &mut scratch_right[..synth_frames];
-            self.synth.render(sl, sr);
-            for frame in 0..out_frames {
-                let g = self.gain.next(slew);
-                if g > 0.0 {
-                    let pos = (frame as f64) * ratio;
-                    let idx0 = (pos.floor() as usize).min(synth_frames - 1);
-                    let idx1 = (idx0 + 1).min(synth_frames - 1);
-                    let frac = (pos - idx0 as f64) as f32;
-                    let l = sl[idx0] + (sl[idx1] - sl[idx0]) * frac;
-                    let r = sr[idx0] + (sr[idx1] - sr[idx0]) * frac;
-                    out_left[frame] += l * g;
-                    out_right[frame] += r * g;
-                }
+            for (l, r) in output {
+                let sample = self.source.next(ratio, |frames| {
+                    advance_synth(&mut self.synth, &mut left, &mut right, frames)
+                });
+                let gain = self.gain.next(slew);
+                *l += sample[0] * gain;
+                *r += sample[1] * gain;
             }
         }
+    }
+}
+
+fn advance_synth(
+    synth: &mut Synthesizer,
+    left: &mut [f32; 128],
+    right: &mut [f32; 128],
+    mut frames: usize,
+) -> [f32; 2] {
+    while frames > left.len() {
+        synth.render(left, right);
+        frames -= left.len();
+    }
+    synth.render(&mut left[..frames], &mut right[..frames]);
+    [left[frames - 1], right[frames - 1]]
+}
+
+/// Source cursor relative to the current whole sample, with at most one
+/// sample of lookahead. Neither rounding nor speculative rendering depends
+/// on how many output frames the caller requests at once.
+#[derive(Default)]
+struct SourcePhase {
+    position: f64,
+    current: Option<[f32; 2]>,
+    next: Option<[f32; 2]>,
+}
+
+impl SourcePhase {
+    fn next(&mut self, ratio: f64, mut advance: impl FnMut(usize) -> [f32; 2]) -> [f32; 2] {
+        let mut whole = self.position as usize;
+        self.position -= whole as f64;
+        if whole != 0 {
+            if let Some(next) = self.next.take() {
+                self.current = Some(next);
+                whole -= 1;
+            }
+            if whole != 0 {
+                self.current = Some(advance(whole));
+            }
+        }
+        let current = *self.current.get_or_insert_with(|| advance(1));
+        let fraction = self.position as f32;
+        self.position += ratio;
+        if fraction == 0.0 {
+            current
+        } else {
+            let next = *self.next.get_or_insert_with(|| advance(1));
+            [
+                current[0] + (next[0] - current[0]) * fraction,
+                current[1] + (next[1] - current[1]) * fraction,
+            ]
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fractional_cursor_retains_neighbors_and_matches_absolute_source_position() {
+        let mut cursor = SourcePhase::default();
+        let mut source = 0;
+        let mut position = 0.0_f64;
+        for (count, ratio) in [
+            (512, 0.75),
+            (513, 1.375),
+            (257, 1.0),
+            (8192, 1.2),
+            (8192, 0.7),
+        ] {
+            for _ in 0..count {
+                let [left, right] = cursor.next(ratio, |frames| {
+                    source += frames;
+                    [(source - 1) as f32, -((source - 1) as f32)]
+                });
+                assert!((f64::from(left) - position).abs() < 0.002);
+                assert_eq!(right, -left);
+                position += ratio;
+            }
+        }
+        assert_eq!(source, (position - 0.7).ceil() as usize + 1);
+    }
+
+    #[test]
+    fn rate_changes_and_reset_do_not_replay_a_cached_sample() {
+        let bank =
+            SoundBank::from_bytes(include_bytes!("../../../tests/fixtures/embedding-sine.sf2"))
+                .unwrap();
+        let events = [LiveMidiEvent {
+            seq: 1,
+            channel: 0,
+            command: 0x90,
+            data1: 60,
+            data2: 110,
+        }];
+        let input = LiveMidiVoiceInput {
+            handle: 1,
+            events: &events,
+            volume: 100,
+            pitch_milli: 7000,
+        };
+        let mut whole = ActiveLiveMidi::new(&input, &bank, 48_000).unwrap();
+        let mut split = ActiveLiveMidi::new(&input, &bank, 48_000).unwrap();
+        let reset = [
+            LiveMidiEvent::stream_reset(2),
+            LiveMidiEvent {
+                seq: 3,
+                ..events[0]
+            },
+        ];
+        for (rate, count, pitch, events) in [
+            (48_000, 731, 7000, events.as_slice()),
+            (47_000, 509, 0, &[]),
+            (48_000, 1833, 0, &[]),
+            (48_000, 301, -4000, &[]),
+            (48_000, 1001, 0, reset.as_slice()),
+        ] {
+            let input = LiveMidiVoiceInput {
+                pitch_milli: pitch,
+                events,
+                ..input
+            };
+            whole.update_from(&input);
+            split.update_from(&input);
+            let (mut a, mut b) = (vec![0.0; count], vec![0.0; count]);
+            let (mut c, mut d) = (vec![0.0; count], vec![0.0; count]);
+            whole.mix_into(rate, &mut a, &mut b);
+            split.mix_into(rate, &mut [], &mut []);
+            for (l, r) in c.chunks_mut(23).zip(d.chunks_mut(23)) {
+                split.mix_into(rate, l, r);
+            }
+            assert_eq!(a, c);
+            assert_eq!(b, d);
+        }
+        let mut fresh = ActiveLiveMidi::new(
+            &LiveMidiVoiceInput {
+                pitch_milli: 0,
+                events: &reset,
+                ..input
+            },
+            &bank,
+            48_000,
+        )
+        .unwrap();
+        let mut reset_voice = ActiveLiveMidi::new(&input, &bank, 48_000).unwrap();
+        reset_voice.mix_into(48_000, &mut [0.0; 73], &mut [0.0; 73]);
+        reset_voice.update_from(&LiveMidiVoiceInput {
+            pitch_milli: 0,
+            events: &reset,
+            ..input
+        });
+        let mut a = [0.0; 200];
+        let mut b = [0.0; 200];
+        reset_voice.mix_into(48_000, &mut a, &mut [0.0; 200]);
+        fresh.mix_into(48_000, &mut b, &mut [0.0; 200]);
+        assert_eq!(a, b);
     }
 }

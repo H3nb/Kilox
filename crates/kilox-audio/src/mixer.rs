@@ -598,8 +598,6 @@ impl MixerState {
             for voice in &mut self.live_midi {
                 voice.mix_into(
                     rate,
-                    &mut self.voice_left,
-                    &mut self.voice_right,
                     &mut self.mix_left[..frames],
                     &mut self.mix_right[..frames],
                 );
