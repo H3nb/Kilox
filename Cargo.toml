@@ -34,7 +34,7 @@ categories = ["emulators", "virtualization"]
 publish = false
 
 [features]
-default = ["fs", "software-3d"]
+default = ["software-3d"]
 fs = ["kilox-midp/fs"]
 # Compatibility flag. Software 3D is built with or without this feature.
 software-3d = ["kilox-vm/software-3d", "kilox-midp/software-3d"]
@@ -48,7 +48,7 @@ kilox-vm = { path = "crates/kilox-vm", default-features = false }
 kilox-midp = { path = "crates/kilox-midp", default-features = false }
 
 [dev-dependencies]
-kilox-midp = { path = "crates/kilox-midp", features = ["legacy-checkpoint"] }
+kilox-midp = { path = "crates/kilox-midp", features = ["fs", "legacy-checkpoint"] }
 kilox-vm = { path = "crates/kilox-vm", features = ["legacy-checkpoint"] }
 png = { version = "=0.18.1", default-features = false }
 rawzip = { version = "0.5.2", default-features = false, features = ["std"] }

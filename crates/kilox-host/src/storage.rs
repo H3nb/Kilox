@@ -3,6 +3,11 @@
 
 use std::fmt;
 
+#[cfg(feature = "std-fs")]
+mod file;
+#[cfg(feature = "std-fs")]
+pub use file::FileRecordStorage;
+
 /// Failure reported by an explicitly attached durable record storage backend.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -32,7 +37,7 @@ impl std::error::Error for RecordStorageError {}
 
 /// Explicit host-provided durable storage for MIDP RecordStore (RMS) state.
 ///
-/// The VM owns the authenticated, package-bound RMS wire envelope (header,
+/// The MIDP session owns the package-bound RMS wire envelope (header,
 /// SHA-256 package digest, CRC32) and delegates only raw byte persistence to
 /// the embedding host (local filesystem, Android SAF, iOS sandbox, Web
 /// IndexedDB/localStorage, or an in-memory test double).

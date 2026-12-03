@@ -22,7 +22,6 @@ kilox-host = { path = "../kilox-host" }
 kilox-graphics = { path = "../kilox-graphics" }
 kilox-3d = { path = "../kilox-3d" }
 miniz_oxide = { version = "0.9.1", default-features = false }
-rawzip = { version = "0.5.2", default-features = false }
 amr-nb = "0.2.2"
 nanomp3 = { version = "0.2.0", default-features = false, features = ["alloc", "layer12"] }
 

@@ -10,4 +10,7 @@ keywords = ["j2me", "midp", "emulator", "host", "traits"]
 categories = ["emulators", "graphics"]
 publish = false
 
+[features]
+std-fs = []
+
 [dependencies]

@@ -11,8 +11,8 @@ categories = ["emulators", "virtualization"]
 publish = false
 
 [features]
-default = ["fs", "software-3d"]
-fs = []
+default = ["software-3d"]
+fs = ["kilox-host/std-fs"]
 # Forward the VM's compatibility flag without gating renderer support.
 software-3d = ["kilox-vm/software-3d"]
 legacy-checkpoint = ["kilox-vm/legacy-checkpoint"]

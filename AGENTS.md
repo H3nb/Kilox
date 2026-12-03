@@ -36,7 +36,7 @@ To prevent drift across multiple AI providers/harnesses, follow these invariants
   - Justify complex hot-path optimizations with measurable impact; do not add speculative complexity without a clear bottleneck.
 - **Host-neutral & cross-platform core contract:**
   - Keep core crates strictly in **Logical Resolution** (e.g., 240×320); delegate upscaling, HD 2D/3D rasterization, windowing, audio drivers, and OS file handles to host traits in `kilox-host`.
-  - **Zero OS handles in core:** Never add `std::fs`, `std::net`, `std::thread`, or OS window/audio handles inside core VM/runtime crates (existing `std::fs` in `src/session/record_slot.rs` is slated for removal via a `RecordStorage` host trait).
+  - **Zero OS handles in core:** Never add `std::fs`, `std::net`, `std::thread`, or OS window/audio handles inside core VM/runtime crates. Filesystem RMS persistence belongs to an opt-in `RecordStorage` host adapter.
   - **One 3D backend abstraction:** Route M3G, GLES, and Mascot Capsule through `Box<dyn Renderer3d + Send>`—never hardcode concrete `SoftwareRenderer3d` in new native bindings.
   - **Public API stability:** New public runtime types must be `'static + Send` (own `Arc<[u8]>`, no borrowing lifetime `'a`), host traits must require `Send`, and public enums/errors must carry `#[non_exhaustive]`.
 - **Honest JSR & vendor capability reporting:** Never advertise a `System.getProperty(...)` version (e.g., `com.nokia.mid.ui.version`) or return `isSupported() == true` for a stubbed/no-op API. Tie device-specific versions (e.g., Nokia UI 1.2 vs 1.6 touch) to `DeviceProfile`.

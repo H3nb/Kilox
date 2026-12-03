@@ -12,7 +12,7 @@ use kilox_ffi::{EngineConfig, EngineState, FfiError, KiloxEngine, PointerAction,
 use kilox_host::RecordStorageError;
 
 use crate::soundfont;
-use crate::storage::AppStorage;
+use crate::storage;
 
 #[cfg(all(target_os = "android", feature = "wgpu"))]
 use crate::gpu::AndroidGpu;
@@ -226,7 +226,7 @@ extern "system" fn Java_org_kilox_android_NativeEngine_create<'local>(
                     Some(soundfont::load(Path::new(&path)).map_err(FfiError::Audio)?);
             }
             config.record_storage = Some(Box::new(
-                AppStorage::open(Path::new(&path)).map_err(BridgeError::Storage)?,
+                storage::open(Path::new(&path)).map_err(BridgeError::Storage)?,
             ));
             let scale =
                 u32::try_from(scale).map_err(|_| BridgeError::Input("negative GPU scale"))?;
