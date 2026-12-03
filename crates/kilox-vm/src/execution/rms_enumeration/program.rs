@@ -10,11 +10,13 @@ const REBUILD_INDEX_LOCAL: usize = 2;
 const REBUILD_COMPARISON_LOCAL: usize = 3;
 const COMPARISON_LOCAL: usize = 6;
 
+#[cfg(feature = "legacy-checkpoint")]
 pub(in crate::execution) fn generated(method: &MethodProgram) -> bool {
     (method.owner == ClassId::RecordStore && method.name == FACTORY_NAME)
         || (method.owner == ClassId::RecordEnumerationImpl && !method.constructor)
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 pub(in crate::execution) fn resumable_frame(method: &MethodProgram) -> bool {
     method.owner == ClassId::RecordStore && method.name == FACTORY_NAME
         || method.owner == ClassId::RecordEnumerationImpl

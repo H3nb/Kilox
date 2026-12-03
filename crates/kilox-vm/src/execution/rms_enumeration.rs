@@ -3,7 +3,9 @@
 
 mod program;
 
-pub(super) use program::{enqueue_builtin, enqueue_factory, generated, resumable_frame};
+pub(super) use program::{enqueue_builtin, enqueue_factory};
+#[cfg(feature = "legacy-checkpoint")]
+pub(super) use program::{generated, resumable_frame};
 
 use super::*;
 use crate::records::{RecordError, SessionRecords};
