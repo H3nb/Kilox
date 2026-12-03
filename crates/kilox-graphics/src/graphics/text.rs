@@ -7,6 +7,8 @@
 use super::{source_over, Graphics};
 use crate::surface::Point;
 
+mod dejavu;
+
 pub const MAX_TEXT_UNITS: usize = 1_048_576;
 const RECORD_BYTES: usize = 33;
 const HEADER_BYTES: usize = 16;
@@ -38,7 +40,7 @@ impl std::error::Error for TextError {}
 /// No host font lookup, glyph cache, shaping engine or saved resource is owned.
 #[derive(Clone, Copy)]
 pub struct BitmapFont {
-    data: &'static [u8; DATA_BYTES],
+    proportional: Option<dejavu::Strike>,
     height: u8,
     monospace: bool,
     style: u8,
@@ -46,7 +48,12 @@ pub struct BitmapFont {
 
 impl std::fmt::Debug for BitmapFont {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("BitmapFont(Unifont 17.0.05)")
+        f.debug_struct("BitmapFont")
+            .field("proportional", &self.proportional.is_some())
+            .field("height", &self.height)
+            .field("monospace", &self.monospace)
+            .field("style", &self.style)
+            .finish()
     }
 }
 
@@ -69,20 +76,34 @@ impl BitmapFont {
 
     pub const fn unifont() -> Self {
         Self {
-            data: UNIFONT,
+            proportional: None,
             height: 16,
             monospace: false,
             style: 0,
         }
     }
 
+    /// The plain medium system font used by LCDUI.
+    pub fn system() -> Self {
+        Self::with_appearance(16, false, 0)
+    }
+
+    /// Select a logical strike. Unrecognized heights use the medium strike.
     pub fn with_appearance(height: u8, monospace: bool, style: u8) -> Self {
-        debug_assert!(matches!(height, 12 | 16 | 24));
+        let (height, index) = match height {
+            12 => (12, 0),
+            24 => (24, 2),
+            _ => (16, 1),
+        };
         Self {
+            proportional: if monospace {
+                None
+            } else {
+                dejavu::Strike::new(index, style)
+            },
             height,
             monospace,
             style,
-            ..Self::unifont()
         }
     }
 
@@ -91,14 +112,14 @@ impl BitmapFont {
     }
 
     pub fn baseline(self) -> u32 {
-        self.scale(u32::from(word(&self.data[10..12])))
+        self.scale(u32::from(word(&UNIFONT[10..12])))
     }
 
     /// Advance of one UTF-16 unit, including the font's inter-character space.
     /// C0/C1 controls, surrogate units and absent glyphs use U+FFFD. Pairs are
     /// not combined; tabs/newlines do not move the pen to another position/line.
     pub fn char_width(self, unit: u16) -> u32 {
-        self.advance(self.glyph(unit))
+        self.glyph(unit).advance(self)
     }
 
     /// Measures literal code-unit order; no kerning, bidi, composition or shaping.
@@ -116,7 +137,7 @@ impl BitmapFont {
     }
 
     fn scale(self, native: u32) -> u32 {
-        native * self.height() / u32::from(word(&self.data[8..10]))
+        native * self.height() / u32::from(word(&UNIFONT[8..10]))
     }
 
     fn italic_shift(self, row: u32) -> u32 {
@@ -127,7 +148,7 @@ impl BitmapFont {
         }
     }
 
-    fn advance(self, glyph: Glyph) -> u32 {
+    fn unifont_advance(self, glyph: UnifontGlyph) -> u32 {
         let width = if self.monospace {
             16
         } else {
@@ -136,15 +157,12 @@ impl BitmapFont {
         self.scale(width) + u32::from(self.style & 1 != 0) + self.italic_shift(0)
     }
 
-    fn row_mask(self, glyph: Glyph, row: u32) -> u32 {
-        let native_height = u32::from(word(&self.data[8..10]));
+    fn unifont_row_mask(self, glyph: UnifontGlyph, row: u32) -> u32 {
+        let native_height = u32::from(word(&UNIFONT[8..10]));
         let r0 = row * native_height / self.height();
         let native = glyph.row_bits(r0 as usize);
         if self.height() == native_height && self.style == 0 && !self.monospace {
             return u32::from(native) << 16;
-        }
-        if self.style & 4 != 0 && row == self.baseline() {
-            return u32::MAX;
         }
         let width = self.scale(u32::from(glyph.width));
         let inset = if self.monospace {
@@ -202,29 +220,75 @@ impl BitmapFont {
     }
 
     fn glyph(self, unit: u16) -> Glyph {
-        let mut offset = HEADER_BYTES + usize::from(unit) * RECORD_BYTES;
-        if unit <= 0x1f
-            || (0x7f..=0x9f).contains(&unit)
-            || (0xd800..=0xdfff).contains(&unit)
-            || self.data[offset] == 0
-        {
-            let fallback = word(&self.data[12..14]);
-            offset = HEADER_BYTES + usize::from(fallback) * RECORD_BYTES;
+        let replacement = word(&UNIFONT[12..14]);
+        let unit =
+            if unit <= 0x1f || (0x7f..=0x9f).contains(&unit) || (0xd800..=0xdfff).contains(&unit) {
+                replacement
+            } else {
+                unit
+            };
+        if let Some(strike) = self.proportional {
+            if let Some(glyph) = strike.glyph(unit) {
+                return Glyph::Proportional(glyph);
+            }
+            let offset = HEADER_BYTES + usize::from(unit) * RECORD_BYTES;
+            if UNIFONT[offset] == 0 {
+                if let Some(glyph) = strike.glyph(replacement) {
+                    return Glyph::Proportional(glyph);
+                }
+            }
         }
-        Glyph {
-            width: self.data[offset],
-            rows: &self.data[offset + 1..offset + RECORD_BYTES],
+        Glyph::Unifont(UnifontGlyph::lookup(unit, replacement))
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Glyph {
+    Unifont(UnifontGlyph),
+    Proportional(dejavu::Glyph),
+}
+
+impl Glyph {
+    fn advance(self, font: BitmapFont) -> u32 {
+        match self {
+            Self::Unifont(glyph) => font.unifont_advance(glyph),
+            Self::Proportional(glyph) => glyph.advance,
+        }
+    }
+
+    fn ink_span(self, advance: i64) -> (i64, i64) {
+        match self {
+            Self::Unifont(_) => (0, advance),
+            Self::Proportional(glyph) => (glyph.left, glyph.left + glyph.width),
+        }
+    }
+
+    fn row_bits(self, font: BitmapFont, row: u32) -> u64 {
+        match self {
+            Self::Unifont(glyph) => u64::from(font.unifont_row_mask(glyph, row).reverse_bits()),
+            Self::Proportional(glyph) => glyph.row_bits(row as usize),
         }
     }
 }
 
 #[derive(Clone, Copy)]
-struct Glyph {
+struct UnifontGlyph {
     width: u8,
     rows: &'static [u8],
 }
 
-impl Glyph {
+impl UnifontGlyph {
+    fn lookup(unit: u16, replacement: u16) -> Self {
+        let mut offset = HEADER_BYTES + usize::from(unit) * RECORD_BYTES;
+        if UNIFONT[offset] == 0 {
+            offset = HEADER_BYTES + usize::from(replacement) * RECORD_BYTES;
+        }
+        Self {
+            width: UNIFONT[offset],
+            rows: &UNIFONT[offset + 1..offset + RECORD_BYTES],
+        }
+    }
+
     fn row_bits(self, row: usize) -> u16 {
         word(&self.rows[row * 2..])
     }
@@ -302,19 +366,30 @@ impl Graphics<'_> {
         let stride = self.target.dimensions().0 as usize;
         let color = self.state.color;
         let pixels = self.target.pixels_mut_preserving_opacity();
+        let underline = (font.style & 4 != 0).then(|| y + i64::from(font.baseline()));
         for unit in units {
             if x >= right {
                 break;
             }
             let glyph = font.glyph(*unit);
-            let end = x + i64::from(font.advance(glyph));
-            let first = x.max(left);
-            let last = end.min(right);
+            let advance = i64::from(glyph.advance(font));
+            let (ink_left, ink_right) = glyph.ink_span(advance);
+            let ink = x + ink_left..x + ink_right;
+            let end = x + advance;
+            let (start, stop) = if underline.is_some() {
+                (x, end)
+            } else {
+                (ink.start, ink.end)
+            };
+            let first = start.max(left);
+            let last = stop.min(right);
             if first < last {
                 for row in top..bottom {
-                    let mask = font.row_mask(glyph, (row - y) as u32);
+                    let mask = glyph.row_bits(font, (row - y) as u32);
                     for column in first..last {
-                        if mask & (0x8000_0000 >> (column - x)) != 0 {
+                        if (ink.contains(&column) && mask & (1 << (column - ink.start)) != 0)
+                            || (underline == Some(row) && (x..end).contains(&column))
+                        {
                             let index = row as usize * stride + column as usize;
                             pixels[index] = source_over(color, pixels[index]);
                         }
@@ -345,11 +420,16 @@ mod tests {
 
     #[test]
     fn downscaled_12px_font_preserves_thin_strokes_in_t_equals_and_w() {
-        let small = BitmapFont::with_appearance(12, false, 0);
+        let small = BitmapFont {
+            height: 12,
+            ..BitmapFont::unifont()
+        };
 
         // 't' must keep its vertical stem and crossbar across multiple rows/cols.
-        let t_glyph = small.glyph(u16::from(b't'));
-        let t_rows: Vec<u32> = (0..12).map(|r| small.row_mask(t_glyph, r)).collect();
+        let t_glyph = UnifontGlyph::lookup(u16::from(b't'), 0xfffd);
+        let t_rows: Vec<u32> = (0..12)
+            .map(|r| small.unifont_row_mask(t_glyph, r))
+            .collect();
         let lit_rows = t_rows.iter().filter(|&&m| m != 0).count();
         assert!(
             lit_rows >= 7,
@@ -361,9 +441,9 @@ mod tests {
         );
 
         // '=' must keep both horizontal bars (both fall on dropped 16->12 rows under naive scaling).
-        let eq_glyph = small.glyph(u16::from(b'='));
+        let eq_glyph = UnifontGlyph::lookup(u16::from(b'='), 0xfffd);
         let eq_lit_rows = (0..12)
-            .filter(|&r| small.row_mask(eq_glyph, r) != 0)
+            .filter(|&r| small.unifont_row_mask(eq_glyph, r) != 0)
             .count();
         assert_eq!(
             eq_lit_rows, 2,
@@ -371,7 +451,7 @@ mod tests {
         );
 
         // 'w' must preserve all three upward strokes inside its body (rows 6..=9).
-        let w_glyph = small.glyph(u16::from(b'w'));
-        assert!(small.row_mask(w_glyph, 6).count_ones() >= 3);
+        let w_glyph = UnifontGlyph::lookup(u16::from(b'w'), 0xfffd);
+        assert!(small.unifont_row_mask(w_glyph, 6).count_ones() >= 3);
     }
 }

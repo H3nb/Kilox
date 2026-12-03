@@ -33,12 +33,12 @@ const ELLIPSIS: [u16; 3] = [b'.' as u16, b'.' as u16, b'.' as u16];
 /// Height left for Form items after the optional fixed title row.
 pub(super) fn content_height(screen: &Surface, title: Option<&[u16]>) -> u32 {
     let height = screen.dimensions().1;
-    let reserved = title.map_or(0, |_| title_row_height(BitmapFont::unifont()));
+    let reserved = title.map_or(0, |_| title_row_height(BitmapFont::system()));
     height.saturating_sub(reserved)
 }
 
 pub(super) fn canvas_command_row_height() -> u32 {
-    title_row_height(BitmapFont::unifont())
+    title_row_height(BitmapFont::system())
 }
 
 pub(super) fn paint_canvas_command_row(
@@ -62,7 +62,7 @@ pub(super) fn paint_canvas_command_row(
         LcduiFault::Host(error) => error,
         LcduiFault::Guest(_) => ExecutionError::InvalidHeapState,
     };
-    let font = BitmapFont::unifont();
+    let font = BitmapFont::system();
     let parts = title_parts(label, width, row.height, side_padding(width), font)?;
     ui.draw_screen_shape(
         renderer.as_deref_mut(),
@@ -118,7 +118,7 @@ pub(super) fn reveal_row<'a>(
     row: usize,
     scroll: u32,
 ) -> u32 {
-    let font = BitmapFont::unifont();
+    let font = BitmapFont::system();
     let screen_width = screen.dimensions().0;
     let width = screen_width.saturating_sub(side_padding(screen_width).saturating_mul(2));
     let first_line = content_lines(items.take(row), width, font).count() as u32;
@@ -153,7 +153,7 @@ pub(super) fn render<'a>(
     items: impl Iterator<Item = ItemRow<'a>> + Clone,
     requested_scroll: u32,
 ) -> Result<u32, ExecutionError> {
-    let font = BitmapFont::unifont();
+    let font = BitmapFont::system();
     let (screen_width, screen_height) = screen.dimensions();
     let reserved_title = title.map_or(0, |_| title_row_height(font));
     let content_height = content_height(screen, title);
@@ -550,9 +550,9 @@ mod tests {
 
     #[test]
     fn wrapped_content_clamps_scroll_to_last_visible_line() {
-        let font = BitmapFont::unifont();
-        assert_eq!(font.char_width(b'i' as u16), 8);
-        let text = [b'i' as u16; 8];
+        let font = BitmapFont::system();
+        assert_eq!(font.char_width(b'i' as u16), 4);
+        let text = [b'i' as u16; 16];
         let items = std::iter::once(ItemRow {
             label: None,
             text: Some(&text),
@@ -573,7 +573,7 @@ mod tests {
 
         let (width, _) = screen.dimensions();
         let title_pixels = &screen.pixels()
-            [..width as usize * (title_row_height(BitmapFont::unifont()) - 1) as usize];
+            [..width as usize * (title_row_height(BitmapFont::system()) - 1) as usize];
         assert!(title_pixels.iter().any(|pixel| *pixel != WHITE));
     }
 }

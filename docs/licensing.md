@@ -48,9 +48,11 @@ Desktop and default FFI select six `MPL-2.0` packages at `0.5.5`: `symphonia`, `
 
 The reviewed sources carry Exhibit A headers. The audit found no applied Exhibit B notice or evidence of MPL-1.1-only provenance. MPL §§1.5, 1.12 and 3.3 therefore provide the Secondary License path for GPLv3 distribution of the combined work. Include both license texts and keep the MPL headers, copyright and permission notices intact. Give recipients access to the exact MPL-covered source, including any changes, under §§3.1–3.2 and retain the notices under §3.4. The unmodified files can keep their original headers in the combined work. [Mozilla MPL-2.0](https://www.mozilla.org/en-US/MPL/2.0/), [Mozilla guidance for combining MPL and GPL](https://www.mozilla.org/en-US/MPL/2.0/combining-mpl-and-gpl/).
 
-### Bundled font
+### Bundled fonts
 
 GNU Unifont 17.0.05 is integrated under its upstream GPLv2-or-later grant using the GPLv3 option. Keep `COPYRIGHT.font` and the entire pinned `upstream/` notice set, including `COPYING`, the GNU Font Embedding Exception, the BDF's OFL-1.1 option, Wen Quan Yi permissions and the Hangul provenance. Retain the exact HEX and BDF inputs, the manifest and the bitmap converter as the editable inputs and regeneration path for the packed bitmap. [Pinned font source and notices](../assets/fonts/unifont-17.0.05/README.md).
+
+DejaVu Sans Condensed 2.37 and its derived bitmap strikes retain the upstream Bitstream Vera and Arev permission terms, including their attribution, naming and standalone-sale conditions. Distribute the upstream `LICENSE` with the bitmap or TTFs and retain the pinned TTFs and generator for regeneration. The Pillow, FreeType and fontTools tooling runs only when regenerating the strikes. [Pinned font source and notices](../assets/fonts/dejavu-sans-condensed-2.37/README.md), [DejaVu license](https://dejavu-fonts.github.io/License.html).
 
 ## Public Release Checklist
 

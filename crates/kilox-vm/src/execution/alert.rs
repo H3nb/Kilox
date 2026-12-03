@@ -117,7 +117,7 @@ struct Layout {
 }
 
 fn layout(objects: &[ObjectRecord], alert: &AlertState, screen: &Surface) -> Layout {
-    let font = BitmapFont::unifont();
+    let font = BitmapFont::system();
     let (screen_width, screen_height) = screen.dimensions();
     let title = form::string(objects, alert.title);
     let viewport_height = form_render::content_height(screen, title);
@@ -480,12 +480,12 @@ pub(super) fn valid(
     let text_lines = text_line_count(
         alert.text.and_then(|id| form::string(objects, Some(id))),
         0,
-        BitmapFont::unifont(),
+        BitmapFont::system(),
     );
     let image_slots =
         image_field(objects, alert.image_snapshot.or(alert.image)).map_or(0, |image| {
             (image.surface().dimensions().1 as usize)
-                .div_ceil(BitmapFont::unifont().height().saturating_add(LINE_GAP) as usize)
+                .div_ceil(BitmapFont::system().height().saturating_add(LINE_GAP) as usize)
         });
     let max_scroll = image_slots
         .saturating_add(if image_slots != 0 && text_lines != 0 {
@@ -520,7 +520,7 @@ pub(super) fn paint(
     let layout = layout(objects, alert, screen);
     let scroll = requested_scroll.min(layout.max_scroll);
     let scroll_pixels = scroll.saturating_mul(layout.line_step);
-    let font = BitmapFont::unifont();
+    let font = BitmapFont::system();
     let (screen_width, _) = screen.dimensions();
     let padding = form_render::side_padding(screen_width);
     let text_width = screen_width.saturating_sub(padding.saturating_mul(2));

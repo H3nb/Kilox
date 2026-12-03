@@ -28,7 +28,9 @@ public final class FontMidlet extends MIDlet {
         Font normal = Font.getDefaultFont();
         if (graphics.getFont() != normal || Font.getFont(Font.FONT_INPUT_TEXT) != normal
             || normal.getHeight() != 16 || normal.getBaselinePosition() != 14 || !normal.isPlain()
-            || normal.charWidth('A') != 8 || normal.stringWidth("A\u4e00") != 24) return false;
+            || normal.charWidth('A') != 9 || normal.stringWidth("A\u4e00") != 25) return false;
+        if (normal.charWidth('i') != 4 || normal.charWidth('W') != 12
+            || normal.charWidth('\n') != normal.charWidth('\ufffd')) return false;
         Font font = Font.getFont(Font.FACE_MONOSPACE,
             Font.STYLE_BOLD | Font.STYLE_ITALIC | Font.STYLE_UNDERLINED, Font.SIZE_SMALL);
         if (font.getFace() != Font.FACE_MONOSPACE || font.getSize() != Font.SIZE_SMALL

@@ -473,7 +473,7 @@ fn borrowed_text_submission_preserves_font_metrics_and_leaves_image_text_on_the_
         text,
         [
             &Event::Text(vec![65, 66], Point { x: 10, y: 4 }, spec, 0xff24_68ac),
-            &Event::Text(vec![88], Point { x: 30, y: 20 }, spec, 0xff24_68ac),
+            &Event::Text(vec![88], Point { x: 29, y: 20 }, spec, 0xff24_68ac),
             &Event::Text(vec![65], Point { x: 1, y: 19 }, spec, 0xff24_68ac),
         ]
     );

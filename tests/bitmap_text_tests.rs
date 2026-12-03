@@ -5,13 +5,121 @@ use kilox::graphics::{Graphics, GraphicsState, Region};
 use kilox::surface::{Point, Surface};
 
 fn render(units: &[u16], point: Point, anchor: i32) -> Surface {
+    render_with(BitmapFont::unifont(), units, point, anchor)
+}
+
+fn render_with(font: BitmapFont, units: &[u16], point: Point, anchor: i32) -> Surface {
     let mut target = Surface::new(64, 48, 0xffff_ffff).unwrap();
     let mut state = GraphicsState::new(&target);
     Graphics::bind(&mut target, &mut state)
         .unwrap()
-        .draw_text(BitmapFont::unifont(), units, point, anchor)
+        .draw_text(font, units, point, anchor)
         .unwrap();
     target
+}
+
+#[test]
+fn bundled_sizes_use_proportional_advances_and_share_them_with_drawing() {
+    let units = [u16::from(b'i'), u16::from(b'W'), 0x4e2d];
+    for (height, baseline, widths, mono_advance) in [
+        (12, 10, [3, 9, 12], 12),
+        (16, 14, [4, 12, 16], 16),
+        (24, 21, [5, 19, 24], 24),
+    ] {
+        let plain = BitmapFont::with_appearance(height, false, 0);
+        let underlined = BitmapFont::with_appearance(height, false, 4);
+        let total = widths.iter().sum::<u32>();
+        assert_eq!(
+            (plain.height(), plain.baseline()),
+            (u32::from(height), baseline)
+        );
+        assert_eq!(units.map(|unit| plain.char_width(unit)), widths);
+        assert_eq!(plain.measure(&units), Ok(total));
+        assert_eq!(plain.measure_range(&units, 1, 2), Ok(widths[1] + widths[2]));
+        assert_eq!(underlined.measure(&units), Ok(total));
+        let baseline_row = render_with(underlined, &units, Point { x: 61, y: 29 }, 8 | 64);
+        let row = &baseline_row.pixels()[29 * 64..30 * 64];
+        assert!(row[(61 - total as usize)..61]
+            .iter()
+            .all(|&p| p == 0xff00_0000));
+        assert_eq!(row[60 - total as usize], 0xffff_ffff);
+        assert_eq!(row[61], 0xffff_ffff);
+
+        let mono = BitmapFont::with_appearance(height, true, 0);
+        assert_eq!(units.map(|unit| mono.char_width(unit)), [mono_advance; 3]);
+    }
+}
+
+#[test]
+fn dejavu_styles_controls_and_unifont_fallback_render_distinct_expected_pixels() {
+    let point = Point { x: 4, y: 4 };
+    let regular = BitmapFont::system();
+    for unit in [0x4e2d, 0xd55c] {
+        assert_eq!(
+            render_with(regular, &[unit], point, 0),
+            render(&[unit], point, 0)
+        );
+    }
+    for style in [0, 1, 2, 3] {
+        let font = BitmapFont::with_appearance(16, false, style);
+        let replacement = render_with(font, &[0xfffd, 0xfffd], point, 0);
+        for units in [
+            [0, 0x1f],
+            [b'\n'.into(), b'\t'.into()],
+            [0x7f, 0x9f],
+            [0xd800, 0xdfff],
+            [0xe000, 0xfffe],
+        ] {
+            assert_eq!(font.measure(&units), Ok(2 * font.char_width(0xfffd)));
+            assert_eq!(render_with(font, &units, point, 0), replacement);
+        }
+    }
+
+    let style_text: Vec<_> = "Wj".encode_utf16().collect();
+    let bold = BitmapFont::with_appearance(16, false, 1);
+    let oblique = BitmapFont::with_appearance(16, false, 2);
+    let bold_oblique = BitmapFont::with_appearance(16, false, 3);
+    assert_eq!(regular.char_width(u16::from(b'W')), 12);
+    assert_eq!(bold.char_width(u16::from(b'W')), 14);
+    assert_ne!(
+        render_with(regular, &style_text, point, 0),
+        render_with(oblique, &style_text, point, 0)
+    );
+    assert_ne!(
+        render_with(bold, &style_text, point, 0),
+        render_with(bold_oblique, &style_text, point, 0)
+    );
+}
+
+#[test]
+fn oblique_ink_stays_inside_midp_advance_and_line_bounds() {
+    let font = BitmapFont::with_appearance(16, false, 2);
+    let units = [u16::from(b'j'), u16::from(b'f')];
+    let top_left = Point { x: 20, y: 12 };
+    let width = font.measure(&units).unwrap() as i32;
+    assert_eq!(width, 10);
+    let image = render_with(font, &units, top_left, 0);
+    let mut ink = 0;
+    for (index, &pixel) in image.pixels().iter().enumerate() {
+        if pixel == 0xff00_0000 {
+            ink += 1;
+            assert!((20..20 + width).contains(&((index % 64) as i32)));
+            assert!((12..28).contains(&(index / 64)));
+        }
+    }
+    assert!(ink > 0);
+    assert_eq!(
+        image,
+        render_with(
+            font,
+            &units,
+            Point {
+                x: 20 + width,
+                y: 26
+            },
+            8 | 64
+        )
+    );
 }
 
 #[test]

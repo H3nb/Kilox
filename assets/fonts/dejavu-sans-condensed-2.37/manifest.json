@@ -1,0 +1,108 @@
+{
+  "source_archive": "https://github.com/dejavu-fonts/dejavu-fonts/releases/download/version_2_37/dejavu-fonts-ttf-2.37.zip",
+  "source_archive_sha256": "7576310b219e04159d35ff61dd4a4ec4cdba4f35c00e002a136f00e96a908b0a",
+  "inputs": {
+    "DejaVuSansCondensed.ttf": "8550cd5ca1acb65a8fc7877c46939cd0b4d909f8e7bc1e24716873d918c5e549",
+    "DejaVuSansCondensed-Bold.ttf": "38098d0b8edd8430a0f53fb2831b5d36037563a998a620d3c87a4d7591766d20",
+    "DejaVuSansCondensed-Oblique.ttf": "dc3526fa25fae4278c4e34b47d4c049b6923421c70921032a0db11bfe9c1b0cf",
+    "DejaVuSansCondensed-BoldOblique.ttf": "43f9fd6b77edf174553cf94857c77c63de7ddb0c6751fd1390e73223518e128f",
+    "LICENSE": "7a083b136e64d064794c3419751e5c7dd10d2f64c108fe5ba161eae5e5958a93"
+  },
+  "generator_versions": {
+    "Pillow": "12.2.0",
+    "FreeType": "2.14.3",
+    "fonttools": "4.62.1"
+  },
+  "generator_sha256_lf": "5f0c831f224d8b897df713b6594e1fbc2e7a1c6ad99eb32b8017863684a6c4c3",
+  "strikes": [
+    {
+      "face": "DejaVuSansCondensed.ttf",
+      "height": 12,
+      "baseline": 10,
+      "ppem": 10,
+      "glyphs": 5370
+    },
+    {
+      "face": "DejaVuSansCondensed.ttf",
+      "height": 16,
+      "baseline": 14,
+      "ppem": 14,
+      "glyphs": 5370
+    },
+    {
+      "face": "DejaVuSansCondensed.ttf",
+      "height": 24,
+      "baseline": 21,
+      "ppem": 21,
+      "glyphs": 5370
+    },
+    {
+      "face": "DejaVuSansCondensed-Bold.ttf",
+      "height": 12,
+      "baseline": 10,
+      "ppem": 10,
+      "glyphs": 5366
+    },
+    {
+      "face": "DejaVuSansCondensed-Bold.ttf",
+      "height": 16,
+      "baseline": 14,
+      "ppem": 14,
+      "glyphs": 5366
+    },
+    {
+      "face": "DejaVuSansCondensed-Bold.ttf",
+      "height": 24,
+      "baseline": 21,
+      "ppem": 21,
+      "glyphs": 5366
+    },
+    {
+      "face": "DejaVuSansCondensed-Oblique.ttf",
+      "height": 12,
+      "baseline": 10,
+      "ppem": 10,
+      "glyphs": 4819
+    },
+    {
+      "face": "DejaVuSansCondensed-Oblique.ttf",
+      "height": 16,
+      "baseline": 14,
+      "ppem": 14,
+      "glyphs": 4819
+    },
+    {
+      "face": "DejaVuSansCondensed-Oblique.ttf",
+      "height": 24,
+      "baseline": 21,
+      "ppem": 21,
+      "glyphs": 4819
+    },
+    {
+      "face": "DejaVuSansCondensed-BoldOblique.ttf",
+      "height": 12,
+      "baseline": 10,
+      "ppem": 10,
+      "glyphs": 4819
+    },
+    {
+      "face": "DejaVuSansCondensed-BoldOblique.ttf",
+      "height": 16,
+      "baseline": 14,
+      "ppem": 14,
+      "glyphs": 4819
+    },
+    {
+      "face": "DejaVuSansCondensed-BoldOblique.ttf",
+      "height": 24,
+      "baseline": 21,
+      "ppem": 21,
+      "glyphs": 4819
+    }
+  ],
+  "output": {
+    "path": "bitmap.bin",
+    "bytes": 1643818,
+    "sha256": "b92fae1b8a3128ae42e6e562754ba6d397d1a11243403a803b60b87f941ec714"
+  }
+}
