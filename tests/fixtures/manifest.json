@@ -6929,6 +6929,60 @@
       "sha256": "5833a1a92c2d380f816aafa5748825c6da9f8d785504bd9d22489d42240a0be8",
       "expected": "Independent numeric results and differential VM state across hot bytecode, traps, garbage collection and scheduler slices.",
       "specification": "JVMS \u00a7\u00a72.11.3, 2.11.4 and 6.5; CLDC 1.1 \u00a75.2."
+    },
+    {
+      "path": "compiled/PriorityFloorMidlet.class",
+      "sources": [
+        {
+          "path": "java/PriorityFloorMidlet.java",
+          "sha256": "fa09ffa4491ddb07068d30079feece64ef7c5c2b73b232199287f7aea9f1b3af"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDlet.java",
+          "sha256": "166f2f2638543cd269d0d9c9d08b4fd6e03cf06ea08349eec61159431c87f011"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+          "sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 normalized to LF",
+      "license": "GPL-3.0-only",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.4 -g:none -warn:-unused,-serial -d target/monitor-unwind-classes tests/fixtures/java/PriorityFloorMidlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java; copy target/monitor-unwind-classes/PriorityFloorMidlet.class tests/fixtures/compiled/",
+      "class_file_version": "46.0",
+      "preverified": false,
+      "bytes": 737,
+      "sha256": "92c9ddc59520913110596633c13d1c4edfaac429f64febc0f29f17737d8421b5",
+      "expected": "A MIN_PRIORITY worker progresses across four turns while a MAX_PRIORITY worker keeps running. Only guest classes are packaged.",
+      "specification": "CLDC 1.1 Thread.setPriority and Thread.yield; aging is Kilox policy."
+    },
+    {
+      "path": "compiled/PriorityFloorMidlet$Worker.class",
+      "sources": [
+        {
+          "path": "java/PriorityFloorMidlet.java",
+          "sha256": "fa09ffa4491ddb07068d30079feece64ef7c5c2b73b232199287f7aea9f1b3af"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDlet.java",
+          "sha256": "166f2f2638543cd269d0d9c9d08b4fd6e03cf06ea08349eec61159431c87f011"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+          "sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 normalized to LF",
+      "license": "GPL-3.0-only",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.4 -g:none -warn:-unused,-serial -d target/monitor-unwind-classes tests/fixtures/java/PriorityFloorMidlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java; copy 'target/monitor-unwind-classes/PriorityFloorMidlet$Worker.class' tests/fixtures/compiled/",
+      "class_file_version": "46.0",
+      "preverified": false,
+      "bytes": 571,
+      "sha256": "c0146810631a2adf7e61bc1b41b3120cb2ac642d07e91babd5f398041aea9019",
+      "expected": "A MIN_PRIORITY worker progresses across four turns while a MAX_PRIORITY worker keeps running. Only guest classes are packaged.",
+      "specification": "CLDC 1.1 Thread.setPriority and Thread.yield; aging is Kilox policy."
     }
   ]
 }

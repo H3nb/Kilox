@@ -189,6 +189,69 @@ MIDlet-1: Starvation Test, , PriorityStarvationMidlet\n\n";
 }
 
 #[test]
+fn minimum_priority_guest_makes_four_turns_while_maximum_priority_stays_busy() {
+    let mut archive = rawzip::ZipArchiveWriter::new(Vec::new());
+    for (name, bytes) in [
+        (
+            "PriorityFloorMidlet.class",
+            include_bytes!("fixtures/compiled/PriorityFloorMidlet.class").as_slice(),
+        ),
+        (
+            "PriorityFloorMidlet$Worker.class",
+            include_bytes!("fixtures/compiled/PriorityFloorMidlet$Worker.class").as_slice(),
+        ),
+    ] {
+        let (entry, config) = archive.new_file(name).start().unwrap();
+        let mut writer = config.wrap(entry);
+        writer.write_all(bytes).unwrap();
+        let (entry, descriptor) = writer.finish().unwrap();
+        entry.finish(descriptor).unwrap();
+    }
+    let mut vm = MidletRuntime::new(
+        &archive.finish().unwrap(),
+        b"PriorityFloorMidlet",
+        Surface::new(1, 1, 0).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(vm.run(256).unwrap(), SchedulerRunStop::Complete);
+    vm.request_start().unwrap();
+    let steps_per_slice = 1_000;
+    let mut slices = 0;
+    let mut first_low_slice = None;
+    loop {
+        assert!(slices < 128, "min-priority worker was starved");
+        slices += 1;
+        let stop = vm.run(steps_per_slice).unwrap();
+        let scheduler = vm.session().scheduler();
+        if first_low_slice.is_none()
+            && matches!(
+                scheduler.static_field(b"lowTurns", b"I"),
+                Some(Value::Int(1..=4))
+            )
+        {
+            first_low_slice = Some(slices);
+        }
+        if stop == SchedulerRunStop::Complete {
+            break;
+        }
+        assert_eq!(stop, SchedulerRunStop::BudgetExhausted);
+    }
+    assert_field(&vm, b"lowTurns", 4);
+    let scheduler = vm.session().scheduler();
+    let Some(Value::Int(first)) = scheduler.static_field(b"firstHigh", b"I") else {
+        panic!("missing count at first low-priority turn");
+    };
+    let Some(Value::Int(last)) = scheduler.static_field(b"lastHigh", b"I") else {
+        panic!("missing count at final low-priority turn");
+    };
+    assert!(first > 0 && last > first);
+    println!(
+        "min-priority worker: first progress in slice {}, four turns completed in {} slices ({} steps each); max-priority loop counts at first/last low turn: {first}/{last}",
+        first_low_slice.unwrap(), slices, steps_per_slice
+    );
+}
+
+#[test]
 fn canvas_worker_thread_observes_is_shown_after_show_notify() {
     let manifest = b"Manifest-Version: 1.0\n\
 MIDlet-Name: Canvas Shown Worker Test\n\
