@@ -8,7 +8,13 @@ use kilox::{
     session::{CallbackEntry, HeadlessSession},
     surface::Surface,
 };
-use std::{io::Write, sync::OnceLock};
+use std::{
+    io::{ErrorKind, Write},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        OnceLock,
+    },
+};
 
 const JAR: &[u8] = include_bytes!("fixtures/gc-proof-45_3.jar");
 const SESSION_JAR: &[u8] = include_bytes!("fixtures/gc-session-45_3.jar");
@@ -291,15 +297,17 @@ fn gc_timer_process_probe() {
 }
 
 fn run_gc_process_probe(worker: &str) {
-    let directory = std::env::temp_dir().join(format!(
-        "j2me-gc-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir(&directory).unwrap();
+    static NEXT_DIRECTORY: AtomicUsize = AtomicUsize::new(0);
+    let directory = loop {
+        let sequence = NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("j2me-gc-{}-{sequence}", std::process::id()));
+        match std::fs::create_dir(&path) {
+            Ok(()) => break path,
+            // A previous test process with a reused PID may have left a directory.
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+            Err(error) => panic!("could not create {}: {error}", path.display()),
+        }
+    };
     let image = directory.join("checkpoint");
     for mode in ["produce", "restore"] {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
