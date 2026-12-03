@@ -20,6 +20,7 @@ internal object NativeEngine {
         System.loadLibrary("kilox_android")
     }
 
+    @JvmStatic external fun archiveLimit(): Int
     @JvmStatic external fun create(
         jar: ByteArray, storagePath: String, width: Int, height: Int, sampleRate: Int,
         surface: Surface, surfaceWidth: Int, surfaceHeight: Int, scale: Int

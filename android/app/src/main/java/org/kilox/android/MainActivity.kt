@@ -2,48 +2,73 @@
 package org.kilox.android
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.net.Uri
 import android.os.Bundle
+import android.util.Log
 import android.view.KeyEvent
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
-    private lateinit var emulation: Emulation
-    private lateinit var guestSurface: GuestSurface
+    private val loader = Executors.newSingleThreadExecutor()
+    private var emulation: Emulation? = null
+    private var guestSurface: GuestSurface? = null
+    private lateinit var guestContainer: FrameLayout
     private lateinit var status: TextView
+    private lateinit var keypad: GuestKeypad
+    private lateinit var open: Button
+    private lateinit var renderer: Button
+    private var source: JarSource = JarSource.Fixture(false)
+    private var scale = 0
+    private var mode: String? = null
+    private var resumed = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val debug = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
-        val mode = if (debug) intent.getStringExtra("kilox_probe") else null
-        val scale = intent.getIntExtra("kilox_scale", 0)
-        val mixed = intent.getStringExtra("kilox_fixture") == "mixed"
-        guestSurface = GuestSurface(
-            this, { x, y, action -> emulation.pointer(x, y, action) },
-            { surface, width, height -> emulation.surfaceChanged(surface, width, height) },
-            { emulation.surfaceDestroyed() }
-        )
-        status = TextView(this).apply { text = "Kilox MIDlet" }
-        val buttons = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            keypad("2", '2'.code)
-            keypad("4", '4'.code)
-            keypad("5", '5'.code)
-            keypad("6", '6'.code)
-            keypad("8", '8'.code)
+        mode = if (debug) intent.getStringExtra("kilox_probe") else null
+        scale = savedInstanceState?.getInt("scale") ?: intent.getIntExtra("kilox_scale", 0)
+        val privateJar = if (debug) intent.getStringExtra("kilox_jar") else null
+        val document = savedInstanceState?.getString("document")
+        source = when {
+            document != null -> JarSource.Document(Uri.parse(document))
+            privateJar != null -> JarSource.PrivateFile(privateJar)
+            else -> JarSource.Fixture(intent.getStringExtra("kilox_fixture") == "mixed")
+        }
+
+        guestContainer = FrameLayout(this)
+        status = TextView(this)
+        keypad = GuestKeypad(this) { key, pressed -> emulation?.key(key, pressed) }
+        open = Button(this).apply {
+            text = "Open JAR"
+            setOnClickListener { pickJar() }
+        }
+        renderer = Button(this).apply {
+            setOnClickListener {
+                val next = when (scale) { 0 -> 1; 1 -> 2; 2 -> 4; else -> 0 }
+                switchGuest(source, next)
+            }
+        }
+        val toolbar = LinearLayout(this).apply {
+            addView(open, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(renderer, LinearLayout.LayoutParams(0, -2, 1f))
             addView(Button(this@MainActivity).apply {
                 text = "Close"
                 setOnClickListener { finish() }
-            })
+            }, LinearLayout.LayoutParams(0, -2, 1f))
         }
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            addView(toolbar)
             addView(status)
-            addView(guestSurface, LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(buttons)
-            // Target 36 opts into edge-to-edge. Keep controls clear of system bars.
+            addView(guestContainer, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(keypad)
             setOnApplyWindowInsetsListener { view, insets ->
                 @Suppress("DEPRECATION")
                 view.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
@@ -51,37 +76,138 @@ class MainActivity : Activity() {
                 insets
             }
         })
-        emulation = Emulation(applicationContext, guestSurface, scale, mixed, mode) { message ->
-            runOnUiThread { status.text = message }
+        switchGuest(source, scale)
+    }
+
+    @Suppress("DEPRECATION") // The platform result API needs no additional AndroidX dependency.
+    private fun pickJar() {
+        val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            // Documents providers may classify .jar files as ZIP or generic binary data.
+            type = "*/*"
+        }
+        try {
+            startActivityForResult(picker, OPEN_JAR)
+        } catch (_: ActivityNotFoundException) {
+            status.text = "No document picker is available"
         }
     }
 
-    private fun LinearLayout.keypad(label: String, key: Int) {
-        addView(Button(this@MainActivity).apply {
-            text = label
-            minWidth = 0
-            minimumWidth = 0
-            setOnClickListener {
-                emulation.key(key, true)
-                emulation.key(key, false)
+    @Deprecated("Platform result callback for the document picker")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == OPEN_JAR && resultCode == RESULT_OK) {
+            data?.data?.let { switchGuest(JarSource.Document(it), scale) }
+        }
+    }
+
+    private fun switchGuest(nextSource: JarSource, nextScale: Int) {
+        open.isEnabled = false
+        renderer.isEnabled = false
+        renderer.text = if (nextScale == 0) "SW" else "GPU ${nextScale}x"
+        status.text = "Opening JAR…"
+        val context = applicationContext
+        val probe = when {
+            mode == "benchmark" && (nextSource as? JarSource.Fixture)?.mixed != true -> null
+            nextSource is JarSource.Fixture || mode == "playtest" -> mode
+            else -> null
+        }
+        loader.execute {
+            // A document provider can block. Reading it here keeps the surface owner able to detach.
+            val result = try {
+                Result.success(nextSource.load(context, probe == "bad-jar"))
+            } catch (failure: Exception) {
+                Result.failure(failure)
+            } catch (failure: LinkageError) {
+                Result.failure(failure)
             }
-        }, LinearLayout.LayoutParams(0, -2, 1f))
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.fold(onSuccess = { jar ->
+                    source = nextSource
+                    scale = nextScale
+                    closeGuest {
+                        if (!isFinishing && !isDestroyed) {
+                            startGuest(jar, probe)
+                            enableControls()
+                        }
+                    }
+                }, onFailure = { failure ->
+                    Log.e(KILOX_LOG, "JAR open failed", failure)
+                    status.text = failure.message ?: "JAR could not be opened"
+                    enableControls()
+                })
+            }
+        }
+    }
+
+    private fun enableControls() {
+        renderer.text = if (scale == 0) "SW" else "GPU ${scale}x"
+        renderer.isEnabled = true
+        open.isEnabled = true
+    }
+
+    private fun startGuest(jar: LoadedJar, probe: String?) {
+        lateinit var owner: Emulation
+        val view = GuestSurface(
+            this, { x, y, action -> owner.pointer(x, y, action) },
+            { surface, width, height -> owner.surfaceChanged(surface, width, height) },
+            { owner.surfaceDestroyed() }
+        )
+        owner = Emulation(view, scale, jar, probe) { message ->
+            runOnUiThread { if (emulation === owner) status.text = message }
+        }
+        emulation = owner
+        guestSurface = view
+        guestContainer.addView(view, FrameLayout.LayoutParams(-1, -1))
+        if (resumed) owner.resume()
+    }
+
+    private fun releaseInput() {
+        keypad.releaseAll()
+        guestSurface?.cancelTouch()
+    }
+
+    private fun closeGuest(afterClose: () -> Unit = {}) {
+        releaseInput()
+        val previous = emulation
+        emulation = null
+        guestSurface = null
+        // Recreate the producer surface when switching between Canvas and Vulkan.
+        guestContainer.removeAllViews()
+        if (previous == null) afterClose()
+        else previous.shutdown { runOnUiThread { afterClose() } }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt("scale", scale)
+        (source as? JarSource.Document)?.let { outState.putString("document", it.uri.toString()) }
     }
 
     override fun onResume() {
         super.onResume()
-        emulation.resume()
+        resumed = true
+        emulation?.resume()
     }
 
     override fun onPause() {
-        guestSurface.cancelTouch()
-        emulation.pause()
+        resumed = false
+        releaseInput()
+        emulation?.pause()
         super.onPause()
     }
 
     override fun onDestroy() {
-        emulation.shutdown()
+        loader.shutdownNow()
+        closeGuest()
         super.onDestroy()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) releaseInput()
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -92,12 +218,18 @@ class MainActivity : Activity() {
             KeyEvent.KEYCODE_DPAD_LEFT -> -3
             KeyEvent.KEYCODE_DPAD_RIGHT -> -4
             KeyEvent.KEYCODE_DPAD_CENTER -> -5
+            KeyEvent.KEYCODE_SOFT_LEFT, KeyEvent.KEYCODE_F1 -> -6
+            KeyEvent.KEYCODE_SOFT_RIGHT, KeyEvent.KEYCODE_F2 -> -7
             else -> return super.dispatchKeyEvent(event)
         }
         when (event.action) {
-            KeyEvent.ACTION_DOWN -> if (event.repeatCount == 0) emulation.key(key, true)
-            KeyEvent.ACTION_UP -> emulation.key(key, false)
+            KeyEvent.ACTION_DOWN -> if (event.repeatCount == 0) keypad.hardware(key, true)
+            KeyEvent.ACTION_UP -> keypad.hardware(key, false)
         }
         return true
+    }
+
+    private companion object {
+        const val OPEN_JAR = 1
     }
 }

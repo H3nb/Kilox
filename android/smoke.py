@@ -4,7 +4,7 @@ from argparse import ArgumentParser
 from pathlib import Path
 import re
 from struct import unpack_from
-from subprocess import check_output
+from subprocess import Popen, check_output
 from time import monotonic, sleep
 from uuid import uuid4
 from xml.etree import ElementTree
@@ -50,8 +50,14 @@ def smoke(adb, evidence, gpu=False):
 
     def bounds(control, value):
         remote = f"/data/local/tmp/kilox-{uuid4().hex}.xml"
-        shell("uiautomator", "dump", remote)
         try:
+            # UI Automator can see a transiently missing root during a surface transition.
+            for _ in range(3):
+                if remote in shell("uiautomator", "dump", remote):
+                    break
+                sleep(0.25)
+            else:
+                raise RuntimeError("UI Automator could not capture the Android view hierarchy")
             window = ElementTree.fromstring(shell("cat", remote))
         finally:
             shell("rm", "-f", remote)
@@ -63,6 +69,21 @@ def smoke(adb, evidence, gpu=False):
     def tap(control, value):
         x1, y1, x2, y2 = bounds(control, value)
         shell("input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+
+    def hold(control, value, key):
+        x1, y1, x2, y2 = bounds(control, value)
+        point = (str((x1 + x2) // 2), str((y1 + y2) // 2))
+        marker = mark("hold")
+        down = f"Key dispatched: code={key} pressed=true"
+        up = f"Key dispatched: code={key} pressed=false"
+        with Popen([*adb, "shell", "input", "swipe", *point, *point, "2000"]) as gesture:
+            wait_for(marker, down)
+            sleep(0.3)
+            if up in log().split(marker, 1)[1]:
+                raise RuntimeError(f"Key {key} was released while the finger was still down")
+            if gesture.wait(timeout=5) != 0:
+                raise RuntimeError(f"Touch gesture for key {key} failed")
+        wait_for(marker, up)
 
     def close_guest():
         marker = mark("close")
@@ -135,7 +156,7 @@ def smoke(adb, evidence, gpu=False):
                     wait_for(rotated, r"GPU frame posted: raster=960x1280")
                     verify_pixels(mixed)
                     left, top, ratio = logical_viewport()
-                    shell("input", "tap", str(int(left + 180.5 * ratio)), str(int(top + 180.5 * ratio)))
+                    shell("input", "tap", str(round(left + 180.5 * ratio)), str(round(top + 180.5 * ratio)))
                     verify_pixels({(180, 180): (128, 224, 48)})
                 finally:
                     shell("wm", "user-rotation", *rotation)
@@ -187,8 +208,10 @@ def smoke(adb, evidence, gpu=False):
     process = shell("pidof", PACKAGE).strip()
     before = records()
     wait_for(marker, r"AudioTrack PCM played: head=\d+ nonzeroFrame=\d+ rate=48000")
-    tap("text", "5")
+    hold("text", "5", ord("5"))
     wait_for(marker, rf"rms={initial_launches} keypad=true touch=false")
+    hold("content-desc", "Left Softkey", -6)
+    hold("content-desc", "Right Softkey", -7)
     tap("content-desc", "MIDlet display")
     wait_for(marker, rf"rms={initial_launches} keypad=true touch=true")
     lifecycle = mark("lifecycle")

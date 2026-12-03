@@ -151,6 +151,16 @@ fn resize_staging<T: Copy>(out: &mut Vec<T>, length: usize, fill: T) -> Result<(
     Ok(())
 }
 
+// SAFETY: The unique JNI symbol and ABI match org.kilox.android.NativeEngine.archiveLimit.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_kilox_android_NativeEngine_archiveLimit<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) -> jint {
+    jint::try_from(EngineConfig::default().limits.archive.archive_bytes).unwrap_or(jint::MAX)
+}
+
 // SAFETY: The unique JNI symbol and ABI match org.kilox.android.NativeEngine.create.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]

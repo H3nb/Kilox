@@ -1,31 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package org.kilox.android
 
-import android.content.Context
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
 import android.view.Surface
-import java.io.File
 import java.util.concurrent.CountDownLatch
 
 internal const val KILOX_LOG = "KiloxAndroid"
 private const val FRAME_NS = 1_000_000_000L / FRAME_HZ
 
 internal class Emulation(
-    private val context: Context,
     private val surface: GuestSurface,
     private val scale: Int,
-    private val mixed: Boolean,
+    jar: LoadedJar,
     private val mode: String?,
-    private val reportError: (String) -> Unit
+    private val reportStatus: (String) -> Unit
 ) {
     private val thread = HandlerThread("Kilox VM").apply { start() }
     private val worker = Handler(thread.looper)
 
     // Everything from here down, including the token and staging buffers, is
     // accessed on the owner thread. Activity callbacks only post work.
+    private var pendingJar: LoadedJar? = jar
     private var handle = 0L
     private var ready = false
     private var guestState = 0
@@ -43,7 +41,11 @@ internal class Emulation(
     private val pixels = IntArray(LOGICAL_WIDTH * LOGICAL_HEIGHT)
     private var audio: PcmOutput? = null
     private var lastProof = -1
-    private val benchmark = if (mode == "benchmark" && mixed) FrameBenchmark() else null
+    private var rendererStatus = ""
+    private val benchmark = if (mode == "benchmark") FrameBenchmark() else null
+    private val playtestWork = if (mode == "playtest") FrameBenchmark() else null
+    private val playtestCadence = if (mode == "playtest") FrameBenchmark() else null
+    private var lastPosted = 0L
     private val tick = Runnable { guarded { frame() } }
 
     fun resume() = dispatch {
@@ -62,6 +64,7 @@ internal class Emulation(
         audio?.resume()
         previous = System.nanoTime()
         deadline = previous
+        lastPosted = 0L
         worker.post(tick)
     }
 
@@ -123,15 +126,25 @@ internal class Emulation(
     }
 
     fun key(code: Int, pressed: Boolean) = dispatch {
-        if (foreground && ready) NativeEngine.sendKey(handle, code, pressed)
+        if (foreground && ready) {
+            NativeEngine.sendKey(handle, code, pressed)
+            if (mode == "proof" || mode == "playtest") {
+                Log.i(KILOX_LOG, "Key dispatched: code=$code pressed=$pressed")
+            }
+        }
     }
 
     fun pointer(x: Int, y: Int, action: Int) = dispatch {
-        if (foreground && ready) NativeEngine.sendPointer(handle, x, y, action)
+        if (foreground && ready) {
+            NativeEngine.sendPointer(handle, x, y, action)
+            if (mode == "playtest" && action != NativeEngine.DRAG) {
+                Log.i(KILOX_LOG, "Pointer dispatched: x=$x y=$y action=$action")
+            }
+        }
     }
 
-    fun shutdown() {
-        worker.post {
+    fun shutdown(afterClose: () -> Unit) {
+        if (!worker.post {
             try {
                 if (ready && handle != 0L && guestState != NativeEngine.DESTROYED) {
                     NativeEngine.setPaused(handle, false)
@@ -146,9 +159,13 @@ internal class Emulation(
             } catch (failure: RuntimeException) {
                 Log.e(KILOX_LOG, "MIDlet shutdown failed", failure)
             } finally {
-                release()
+                try {
+                    release()
+                } finally {
+                    afterClose()
+                }
             }
-        }
+        }) afterClose()
     }
 
     private fun dispatch(action: () -> Unit) {
@@ -161,11 +178,11 @@ internal class Emulation(
             action()
         } catch (failure: Exception) {
             Log.e(KILOX_LOG, "Host error", failure)
-            reportError(failure.message ?: failure.javaClass.simpleName)
+            reportStatus(failure.message ?: failure.javaClass.simpleName)
             release()
         } catch (failure: LinkageError) {
             Log.e(KILOX_LOG, "Native library unavailable", failure)
-            reportError(failure.message ?: failure.javaClass.simpleName)
+            reportStatus(failure.message ?: failure.javaClass.simpleName)
             release()
         }
     }
@@ -173,21 +190,23 @@ internal class Emulation(
     private fun openIfReady() {
         val initialWindow = window ?: return
         if (!foreground || windowWidth <= 0 || windowHeight <= 0 || !initialWindow.isValid) return
-        val fixture = if (mixed) "m3g-mixed-screen.jar" else "android-embedding.jar"
-        val jar = if (mode == "bad-jar") byteArrayOf(1, 2, 3) else
-            context.assets.open(fixture).use { it.readBytes() }
-        val directory = File(context.filesDir, if (mixed) "mixed-rms" else "embedding-rms")
+        val jar = checkNotNull(pendingJar)
+        pendingJar = null
         handle = NativeEngine.create(
-            jar, directory.absolutePath, LOGICAL_WIDTH, LOGICAL_HEIGHT, AUDIO_RATE,
+            jar.bytes, jar.storagePath, LOGICAL_WIDTH, LOGICAL_HEIGHT, AUDIO_RATE,
             initialWindow, windowWidth, windowHeight, scale
         )
         val info = NativeEngine.rendererInfo(handle)
         Log.i(KILOX_LOG, info)
         useGpu = info.startsWith("GPU ready:")
-        if (info.startsWith("Software fallback:")) reportError(info)
+        rendererStatus = when {
+            useGpu -> "Running · GPU ${scale}x"
+            info.startsWith("Software fallback:") -> info
+            else -> "Running · SW"
+        }
         if (mode == "bad-input") NativeEngine.sendPointer(handle, 0, 0, -1)
         if (!useGpu) bitmap = Bitmap.createBitmap(LOGICAL_WIDTH, LOGICAL_HEIGHT, Bitmap.Config.ARGB_8888)
-        audio = PcmOutput(mode == "proof")
+        audio = PcmOutput(mode == "proof" || mode == "playtest")
         startTicks()
     }
 
@@ -199,6 +218,7 @@ internal class Emulation(
         if (!ready && NativeEngine.boot(handle, elapsed)) {
             ready = true
             Log.i(KILOX_LOG, "MIDlet booted")
+            reportStatus(rendererStatus)
         }
         if (ready) {
             if (advanceStart && guestState == NativeEngine.PAUSED) {
@@ -219,6 +239,7 @@ internal class Emulation(
             guestState = NativeEngine.stepFrame(handle, frameElapsed, if (useGpu) null else pixels)
             if (guestState == NativeEngine.DESTROYED) {
                 Log.i(KILOX_LOG, "MIDlet exited")
+                reportStatus("MIDlet exited")
                 release()
                 return
             }
@@ -242,6 +263,16 @@ internal class Emulation(
                 benchmark?.add(System.nanoTime() - now)?.let { summary ->
                     Log.i(KILOX_LOG, "Frame benchmark: $summary ${NativeEngine.gpuStats(handle)}")
                 }
+            }
+            if (posted && playtestWork != null && !playtestWork.finished) {
+                val postedAt = System.nanoTime()
+                playtestWork.add(postedAt - now)?.let {
+                    Log.i(KILOX_LOG, "Playtest frame work: $it ${NativeEngine.gpuStats(handle)}")
+                }
+                playtestCadence?.add(if (lastPosted == 0L) 0 else postedAt - lastPosted)?.let {
+                    Log.i(KILOX_LOG, "Playtest frame interval: $it")
+                }
+                lastPosted = postedAt
             }
         }
         val after = System.nanoTime()
@@ -269,6 +300,7 @@ internal class Emulation(
         if (closed) return
         closed = true
         foreground = false
+        pendingJar = null
         worker.removeCallbacks(tick)
         try {
             audio?.close()
