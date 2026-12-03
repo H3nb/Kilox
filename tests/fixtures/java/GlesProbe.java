@@ -179,6 +179,7 @@ public final class GlesProbe extends MIDlet {
         if (egl.eglGetCurrentContext() != context || !egl.eglQuerySurface(display, surface, EGL11.EGL_WIDTH, count)
                 || count[0] != 16) return;
         GL11 gl = (GL11) context.getGL();
+        if (!"Kilox fixed-function renderer".equals(gl.glGetString(GL11.GL_RENDERER))) return;
         gl.glClearColor(1, 0, 0, 1);
         gl.glClear(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT);
         gl.glEnable(GL11.GL_DEPTH_TEST);

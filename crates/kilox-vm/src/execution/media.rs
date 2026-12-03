@@ -46,6 +46,24 @@ const AMR: &str = "audio/amr";
 const MP3: &str = "audio/mpeg";
 const AAC: &str = "audio/aac";
 const TONE_SEQ: &str = "audio/x-tone-seq";
+const IMELODY: &str = "audio/imelody";
+const SMAF: &str = "application/vnd.smaf";
+const MP4_AUDIO: &str = "audio/mp4";
+const THREE_GPP_AUDIO: &str = "audio/3gpp";
+// The device-only tone sequence is first and the host-gated AAC type is last,
+// so discovery can share the list without allocating a second collection.
+const CONTENT_TYPES: &[&str] = &[
+    TONE_SEQ,
+    WAV,
+    MIDI,
+    AMR,
+    MP3,
+    IMELODY,
+    SMAF,
+    MP4_AUDIO,
+    THREE_GPP_AUDIO,
+    AAC,
+];
 pub(super) const AUDIO_HEAP_BUDGET: usize = wave::MAX_PCM_BYTES;
 const LOCATOR: &str = "resource";
 const DEVICE_LOCATOR: &str = "device";
@@ -704,7 +722,7 @@ fn tone_seq_type(text: &JavaString) -> bool {
 
 fn imelody_type(text: &JavaString) -> bool {
     let base = mime_base_units(text);
-    units_match_ascii_case(base, "audio/imelody")
+    units_match_ascii_case(base, IMELODY)
         || units_match_ascii_case(base, "audio/x-imelody")
         || units_match_ascii_case(base, "text/x-imelody")
 }
@@ -712,7 +730,7 @@ fn imelody_type(text: &JavaString) -> bool {
 fn smaf_type(text: &JavaString) -> bool {
     let base = mime_base_units(text);
     units_match_ascii_case(base, "application/x-smaf")
-        || units_match_ascii_case(base, "application/vnd.smaf")
+        || units_match_ascii_case(base, SMAF)
         || units_match_ascii_case(base, "audio/mmf")
         || units_match_ascii_case(base, "audio/x-mmf")
         || units_match_ascii_case(base, "audio/smaf")
@@ -726,12 +744,10 @@ fn aac_type(text: &JavaString) -> bool {
 
 fn iso_audio_container_type(text: &JavaString) -> bool {
     let base = mime_base_units(text);
-    units_match_ascii_case(base, "audio/mp4")
+    units_match_ascii_case(base, MP4_AUDIO)
         || units_match_ascii_case(base, "audio/m4a")
         || units_match_ascii_case(base, "audio/x-m4a")
-        || units_match_ascii_case(base, "audio/3gpp")
-        || units_match_ascii_case(base, "video/3gpp")
-        || units_match_ascii_case(base, "video/mp4")
+        || units_match_ascii_case(base, THREE_GPP_AUDIO)
 }
 
 const INVALID: StringFault = StringFault::Guest(ClassId::IllegalArgumentException);
@@ -1148,8 +1164,8 @@ pub(super) fn allocation_need(
         }
         Call::ContentType => gc::AllocationNeed::String(TONE_SEQ.len() * 2),
         Call::ContentTypes => gc::AllocationNeed::ArrayBatch {
-            objects: 7,
-            bytes: ArrayKind::Reference.element_bytes() * 6,
+            objects: CONTENT_TYPES.len() + 1,
+            bytes: ArrayKind::Reference.element_bytes() * CONTENT_TYPES.len(),
         },
         Call::Protocols => gc::AllocationNeed::ArrayBatch {
             objects: 3,
@@ -1444,38 +1460,33 @@ impl IntMachine {
         } else {
             Some(self.string_value(value)?)
         };
+        let aac_discoverable = aac_supported == Some(true);
+        let formats = &CONTENT_TYPES[..CONTENT_TYPES.len() - usize::from(!aac_discoverable)];
         let results: &[&str] = match call {
-            Call::ContentTypes if argument.is_none() && aac_supported == Some(true) => {
-                &[WAV, MIDI, AMR, MP3, TONE_SEQ, AAC]
-            }
-            Call::ContentTypes if argument.is_none() => &[WAV, MIDI, AMR, MP3, TONE_SEQ],
+            Call::ContentTypes if argument.is_none() => formats,
             Call::ContentTypes if argument.is_some_and(|arg| text_matches(arg, LOCATOR)) => {
-                if aac_supported == Some(true) {
-                    &[WAV, MIDI, AAC]
-                } else {
-                    &[WAV, MIDI]
-                }
+                &formats[1..]
             }
             Call::ContentTypes if argument.is_some_and(|arg| text_matches(arg, DEVICE_LOCATOR)) => {
                 &[TONE_SEQ, MIDI]
             }
             Call::Protocols if argument.is_none() => &[LOCATOR, DEVICE_LOCATOR],
+            Call::Protocols if argument.is_some_and(midi_type) => &[LOCATOR, DEVICE_LOCATOR],
+            Call::Protocols if argument.is_some_and(tone_seq_type) => &[DEVICE_LOCATOR],
             Call::Protocols
                 if argument.is_some_and(|arg| {
                     wav_type(arg)
-                        || midi_type(arg)
                         || amr_type(arg)
                         || mp3_type(arg)
                         // A media container can still carry supported AMR without AAC.
                         || iso_audio_container_type(arg)
-                        || (aac_supported != Some(false) && aac_type(arg))
+                        || (aac_discoverable && units_match_ascii_case(mime_base_units(arg), AAC))
                         || imelody_type(arg)
                         || smaf_type(arg)
                 }) =>
             {
                 &[LOCATOR]
             }
-            Call::Protocols if argument.is_some_and(tone_seq_type) => &[DEVICE_LOCATOR, LOCATOR],
             Call::ContentTypes | Call::Protocols => &[],
             _ => unreachable!("capability query"),
         };
@@ -1798,7 +1809,8 @@ impl IntMachine {
             return Ok(None);
         }
         let text = self.string_value(value)?;
-        if mime_base_units(text).is_empty() {
+        let base = mime_base_units(text);
+        if base.is_empty() {
             return Ok(None);
         }
         if wav_type(text) {
@@ -1809,7 +1821,12 @@ impl IntMachine {
             Ok(Some(MediaFormat::Amr))
         } else if mp3_type(text) {
             Ok(Some(MediaFormat::Mp3))
-        } else if aac_type(text) || iso_audio_container_type(text) {
+        // Accept audio tracks from containers labeled with a video MIME type.
+        } else if aac_type(text)
+            || iso_audio_container_type(text)
+            || units_match_ascii_case(base, "video/3gpp")
+            || units_match_ascii_case(base, "video/mp4")
+        {
             Ok(Some(MediaFormat::Aac))
         } else if tone_seq_type(text) {
             Ok(Some(MediaFormat::ToneSeq))

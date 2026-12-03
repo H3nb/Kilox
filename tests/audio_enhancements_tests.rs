@@ -223,7 +223,7 @@ fn end_to_end_nokia_sound_amr_mp3_adpcm_ota_tone_control_and_alert_sound() {
     assert_eq!(vm.run(200_000).unwrap(), SchedulerRunStop::Quiescent);
     assert_eq!(vm.state(), Some(MidletState::Active));
 
-    assert_eq!(field(&vm, b"supportedTypesCount"), 5);
+    assert_eq!(field(&vm, b"supportedTypesCount"), 9);
     assert_eq!(field(&vm, b"nokiaFreqOk"), 1);
     assert_eq!(field(&vm, b"nokiaOtaOk"), 1);
     assert_eq!(field(&vm, b"nokiaAdpcmOk"), 1);

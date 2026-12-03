@@ -54,10 +54,24 @@ public final class WaveMidlet extends MIDlet {
             if (player.getState() != Player.REALIZED) return;
 
             Player direct = Manager.createPlayer("resource:/audio/wave.wav");
+            String[] resource = Manager.getSupportedContentTypes("resource");
+            String[] device = Manager.getSupportedContentTypes("device");
+            String[] midi = Manager.getSupportedProtocols("audio/midi");
+            String[] tones = Manager.getSupportedProtocols("audio/x-tone-seq");
             if (direct.getDuration() != 10000L ||
-                Manager.getSupportedContentTypes("resource").length != 2 ||
+                resource.length != 8 || !has(resource, "audio/x-wav") ||
+                !has(resource, "audio/midi") || !has(resource, "audio/amr") ||
+                !has(resource, "audio/mpeg") || !has(resource, "audio/imelody") ||
+                !has(resource, "application/vnd.smaf") || !has(resource, "audio/mp4") ||
+                !has(resource, "audio/3gpp") ||
+                device.length != 2 || !has(device, "audio/midi") ||
+                !has(device, "audio/x-tone-seq") ||
                 Manager.getSupportedProtocols("audio/x-wav").length != 1 ||
-                Manager.getSupportedProtocols("audio/midi").length != 1 ||
+                midi.length != 2 || !has(midi, "device") || !has(midi, "resource") ||
+                tones.length != 1 || !"device".equals(tones[0]) ||
+                Manager.getSupportedProtocols("audio/aac").length != 0 ||
+                Manager.getSupportedProtocols("video/mp4").length != 0 ||
+                Manager.getSupportedProtocols("video/3gpp").length != 0 ||
                 Manager.getSupportedContentTypes("http").length != 0) return;
             direct.close();
 
@@ -82,6 +96,13 @@ public final class WaveMidlet extends MIDlet {
         } catch (MediaException error) {
             verified = -2;
         }
+    }
+
+    private static boolean has(String[] values, String value) {
+        for (int i = 0; i < values.length; i++) {
+            if (value.equals(values[i])) return true;
+        }
+        return false;
     }
 
     protected void destroyApp(boolean unconditional) {}

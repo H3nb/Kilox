@@ -25,6 +25,7 @@ public final class PlaybackFailureMidlet extends MIDlet implements PlayerListene
         if (hasAac(Manager.getSupportedContentTypes(null))) aacQueries |= 1;
         if (hasAac(Manager.getSupportedContentTypes("resource"))) aacQueries |= 2;
         if (Manager.getSupportedProtocols("audio/aac").length == 1) aacQueries |= 4;
+        if (Manager.getSupportedProtocols("audio/mp4a-latm").length != 0) failures++;
         try {
             InputStream source = getClass().getResourceAsStream("/audio/tone.mp3");
             stream = Manager.createPlayer(new PlaybackFailureStream(source), "audio/mpeg");

@@ -66,7 +66,7 @@ abstract class GlesState implements GL11 {
     public final String glGetString(int name) {
         switch (name) {
             case GL_VENDOR: return "Kilox";
-            case GL_RENDERER: return "Kilox software renderer";
+            case GL_RENDERER: return "Kilox fixed-function renderer";
             case GL_VERSION: return "OpenGL ES-CM 1.1 Kilox";
             case GL_EXTENSIONS: return "";
             default: fail(GL_INVALID_ENUM); return null;
