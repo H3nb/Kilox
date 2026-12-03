@@ -4,4 +4,6 @@
 #![deny(unsafe_code)]
 
 mod bridge;
+#[cfg(all(target_os = "android", feature = "wgpu"))]
+mod gpu;
 mod storage;

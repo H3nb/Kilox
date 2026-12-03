@@ -5,19 +5,25 @@ use std::path::Path;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use jni::errors::{Error as JniError, ThrowRuntimeExAndDefault};
-use jni::objects::{JByteArray, JClass, JIntArray, JShortArray, JString};
-use jni::sys::{jboolean, jint, jlong};
+use jni::objects::{JByteArray, JClass, JIntArray, JObject, JShortArray, JString};
+use jni::sys::{jboolean, jint, jlong, jstring};
 use jni::{Env, EnvUnowned};
 use kilox_ffi::{EngineConfig, EngineState, FfiError, KiloxEngine, PointerAction, RunStatus};
 use kilox_host::RecordStorageError;
 
 use crate::storage::AppStorage;
 
+#[cfg(all(target_os = "android", feature = "wgpu"))]
+use crate::gpu::AndroidGpu;
+
 struct Session {
     token: jlong,
     engine: KiloxEngine,
     pixels: Vec<i32>,
     audio: Vec<i16>,
+    renderer_info: String,
+    #[cfg(all(target_os = "android", feature = "wgpu"))]
+    gpu: Option<AndroidGpu>,
 }
 
 thread_local! {
@@ -35,6 +41,8 @@ enum BridgeError {
     Storage(RecordStorageError),
     Engine(FfiError),
     Jni(JniError),
+    #[cfg(all(target_os = "android", feature = "wgpu"))]
+    Gpu(String),
 }
 
 impl fmt::Display for BridgeError {
@@ -46,6 +54,8 @@ impl fmt::Display for BridgeError {
             Self::Storage(error) => write!(f, "Storage: {error}"),
             Self::Engine(error) => write!(f, "Engine: {error}"),
             Self::Jni(error) => write!(f, "JNI: {error}"),
+            #[cfg(all(target_os = "android", feature = "wgpu"))]
+            Self::Gpu(error) => write!(f, "GPU: {error}"),
         }
     }
 }
@@ -97,7 +107,12 @@ fn with_session<T>(
     })
 }
 
-fn install(slot: &mut Option<Session>, engine: KiloxEngine) -> Result<jlong, BridgeError> {
+fn install(
+    slot: &mut Option<Session>,
+    engine: KiloxEngine,
+    renderer_info: String,
+    #[cfg(all(target_os = "android", feature = "wgpu"))] gpu: Option<AndroidGpu>,
+) -> Result<jlong, BridgeError> {
     let token = NEXT_TOKEN
         .try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
             next.checked_add(1)
@@ -108,6 +123,9 @@ fn install(slot: &mut Option<Session>, engine: KiloxEngine) -> Result<jlong, Bri
         engine,
         pixels: Vec::new(),
         audio: Vec::new(),
+        renderer_info,
+        #[cfg(all(target_os = "android", feature = "wgpu"))]
+        gpu,
     });
     Ok(token)
 }
@@ -144,6 +162,10 @@ extern "system" fn Java_org_kilox_android_NativeEngine_create<'local>(
     width: jint,
     height: jint,
     sample_rate: jint,
+    surface: JObject<'local>,
+    surface_width: jint,
+    surface_height: jint,
+    scale: jint,
 ) -> jlong {
     with_env(env, |env| {
         with_slot(|slot| {
@@ -164,10 +186,156 @@ extern "system" fn Java_org_kilox_android_NativeEngine_create<'local>(
             config.record_storage = Some(Box::new(
                 AppStorage::open(Path::new(&path)).map_err(BridgeError::Storage)?,
             ));
+            let scale =
+                u32::try_from(scale).map_err(|_| BridgeError::Input("negative GPU scale"))?;
+            let extent = surface_size(surface_width, surface_height)?;
+            #[cfg(all(target_os = "android", feature = "wgpu"))]
+            let (gpu, renderer_info) = if scale > 0 {
+                match AndroidGpu::new(env, &surface, (width, height), extent, scale) {
+                    Ok((gpu, renderer)) => {
+                        let info = gpu.info();
+                        config.renderer_3d = Some(Box::new(renderer));
+                        (Some(gpu), info)
+                    }
+                    Err(reason) => (None, format!("Software fallback: {reason}")),
+                }
+            } else {
+                (None, "Software selected".into())
+            };
+            #[cfg(not(all(target_os = "android", feature = "wgpu")))]
+            let renderer_info = {
+                let _ = (surface, extent);
+                if scale > 0 {
+                    "Software fallback: Android wgpu feature is unavailable".into()
+                } else {
+                    "Software selected".into()
+                }
+            };
             let engine = KiloxEngine::prepare_runtime(&jar, None, 1, width, height, config)?;
-            install(slot, engine)
+            install(
+                slot,
+                engine,
+                renderer_info,
+                #[cfg(all(target_os = "android", feature = "wgpu"))]
+                gpu,
+            )
         })
     })
+}
+
+fn surface_size(width: jint, height: jint) -> Result<(u32, u32), BridgeError> {
+    let width = u32::try_from(width).map_err(|_| BridgeError::Input("negative surface width"))?;
+    let height =
+        u32::try_from(height).map_err(|_| BridgeError::Input("negative surface height"))?;
+    Ok((width, height))
+}
+
+// SAFETY: The JNI symbol and ABI match org.kilox.android.NativeEngine.rendererInfo.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_kilox_android_NativeEngine_rendererInfo<'local>(
+    env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    token: jlong,
+) -> jstring {
+    with_env(env, |env| {
+        with_session(token, |session| {
+            Ok(env.new_string(&session.renderer_info)?.into_raw())
+        })
+    })
+}
+
+// SAFETY: The JNI symbol and ABI match org.kilox.android.NativeEngine.setSurface.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_kilox_android_NativeEngine_setSurface<'local>(
+    env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    token: jlong,
+    surface: JObject<'local>,
+    width: jint,
+    height: jint,
+) {
+    with_env(env, |env| {
+        with_session(token, |session| {
+            let extent = surface_size(width, height)?;
+            #[cfg(all(target_os = "android", feature = "wgpu"))]
+            if let Some(gpu) = &mut session.gpu {
+                if surface.is_null() {
+                    gpu.detach();
+                } else {
+                    gpu.attach(env, &surface, extent)
+                        .map_err(BridgeError::Gpu)?;
+                }
+            }
+            #[cfg(not(all(target_os = "android", feature = "wgpu")))]
+            let _ = (env, session, surface, extent);
+            Ok(())
+        })
+    });
+}
+
+// SAFETY: The JNI symbol and ABI match org.kilox.android.NativeEngine.drawGpu.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_kilox_android_NativeEngine_drawGpu<'local>(
+    env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    token: jlong,
+) -> jboolean {
+    with_env(env, |_| {
+        with_session(token, |session| {
+            #[cfg(all(target_os = "android", feature = "wgpu"))]
+            if let Some(gpu) = &mut session.gpu {
+                return gpu
+                    .draw(session.engine.framebuffer_surface())
+                    .map_err(BridgeError::Gpu);
+            }
+            let _ = session;
+            Ok(false)
+        })
+    })
+}
+
+// SAFETY: The JNI symbol and ABI match org.kilox.android.NativeEngine.gpuStats.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_kilox_android_NativeEngine_gpuStats<'local>(
+    env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    token: jlong,
+) -> jstring {
+    with_env(env, |env| {
+        with_session(token, |session| {
+            #[cfg(all(target_os = "android", feature = "wgpu"))]
+            if let Some(gpu) = &session.gpu {
+                let stats = gpu.stats().map_err(BridgeError::Gpu)?;
+                return Ok(env.new_string(stats)?.into_raw());
+            }
+            let _ = session;
+            Ok(env.new_string("attachmentBytes=0")?.into_raw())
+        })
+    })
+}
+
+// SAFETY: The JNI symbol and ABI match org.kilox.android.NativeEngine.destroyGpuForTest.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_kilox_android_NativeEngine_destroyGpuForTest<'local>(
+    env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    token: jlong,
+) {
+    with_env(env, |_| {
+        with_session(token, |session| {
+            #[cfg(all(target_os = "android", feature = "wgpu"))]
+            if let Some(gpu) = &session.gpu {
+                gpu.destroy_device();
+            }
+            let _ = session;
+            Ok(())
+        })
+    });
 }
 
 // SAFETY: The unique JNI symbol and ABI match org.kilox.android.NativeEngine.boot.
@@ -200,7 +368,23 @@ extern "system" fn Java_org_kilox_android_NativeEngine_stepFrame<'local>(
 ) -> jint {
     with_env(env, |env| {
         with_session(token, |session| {
-            let step = session.engine.step_frame(elapsed(nanos)?)?;
+            #[cfg(all(target_os = "android", feature = "wgpu"))]
+            if let Some(gpu) = &session.gpu {
+                gpu.check_device().map_err(BridgeError::Gpu)?;
+            }
+            let step =
+                session
+                    .engine
+                    .step_frame(elapsed(nanos)?)
+                    .map_err(|error| {
+                        #[cfg(all(target_os = "android", feature = "wgpu"))]
+                        if let Some(gpu) = &session.gpu {
+                            return BridgeError::Gpu(gpu.check_device().err().unwrap_or_else(|| {
+                        format!("guest/GPU frame failed ({error}); reopen the MIDlet to restart")
+                    }));
+                        }
+                        BridgeError::Engine(error)
+                    })?;
             if !output.is_null() {
                 let pixels = session.engine.framebuffer_argb();
                 if !pixels.is_empty() {
@@ -353,7 +537,16 @@ mod tests {
             let engine =
                 KiloxEngine::prepare_runtime(JAR, None, 1, 16, 16, EngineConfig::default())
                     .unwrap();
-            with_slot(|slot| install(slot, engine)).unwrap()
+            with_slot(|slot| {
+                install(
+                    slot,
+                    engine,
+                    "Software selected".into(),
+                    #[cfg(all(target_os = "android", feature = "wgpu"))]
+                    None,
+                )
+            })
+            .unwrap()
         };
         let first = open();
         std::thread::spawn(move || {

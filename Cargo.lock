@@ -1007,6 +1007,9 @@ dependencies = [
  "jni",
  "kilox-ffi",
  "kilox-host",
+ "kilox-wgpu",
+ "pollster",
+ "raw-window-handle",
 ]
 
 [[package]]

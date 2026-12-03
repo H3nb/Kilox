@@ -77,6 +77,12 @@ fn resident_compositing_preserves_hd_edges_integer_alpha_and_published_frame() {
 
         let frame = published.texture().unwrap().unwrap();
         let physical = 4 * scale;
+        // Working, published, reusable pass, and source-over snapshot are
+        // physical RGBA8. The CPU overlay upload remains logical RGBA8.
+        assert_eq!(
+            published.attachment_bytes().unwrap(),
+            Some(4 * 4 * u64::from(physical).pow(2) + 4 * 4 * 4)
+        );
         let before = crate::tests::readback(&device, &queue, &frame);
         let at = |x, y| (y * physical + x) as usize;
         assert_eq!(before[at(edge - 1, 0)], [16, 32, 48, 255]);

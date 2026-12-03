@@ -525,11 +525,14 @@ impl KiloxEngine {
 
     /// Returns the current logical framebuffer pixels in row-major `0xAARRGGBB` format.
     pub fn framebuffer_argb(&self) -> &[u32] {
-        self.runtime
-            .session()
-            .presented_surface()
+        self.framebuffer_surface()
             .map(Surface::pixels)
             .unwrap_or(&[])
+    }
+
+    /// Borrows the last completed CPU frame when available without a readback.
+    pub fn framebuffer_surface(&self) -> Option<&Surface> {
+        self.runtime.session().presented_surface()
     }
 
     /// Returns the logical framebuffer `(width, height)` in pixels.

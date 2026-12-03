@@ -18,21 +18,36 @@ use super::{
 /// Presentation handle for the last completed frame on the renderer's device.
 /// The frontend submits presentation on the same queue as the VM.
 #[derive(Clone, Default)]
-pub struct PublishedScreen(Arc<Mutex<Option<(wgpu::Texture, TransferStats3d)>>>);
+pub struct PublishedScreen(Arc<Mutex<Option<PublishedFrame>>>);
+
+struct PublishedFrame {
+    color: wgpu::Texture,
+    transfers: TransferStats3d,
+    attachment_bytes: u64,
+}
 
 impl PublishedScreen {
     pub fn transfer_stats(&self) -> Result<Option<TransferStats3d>, RenderError3d> {
         self.0
             .lock()
             .map_err(|_| RenderError3d::BackendFailure)
-            .map(|frame| frame.as_ref().map(|(_, stats)| *stats))
+            .map(|frame| frame.as_ref().map(|frame| frame.transfers))
     }
 
     pub fn texture(&self) -> Result<Option<wgpu::Texture>, RenderError3d> {
         self.0
             .lock()
             .map_err(|_| RenderError3d::BackendFailure)
-            .map(|frame| frame.as_ref().map(|(texture, _)| texture.clone()))
+            .map(|frame| frame.as_ref().map(|frame| frame.color.clone()))
+    }
+
+    /// Logical bytes of live 3D targets and resident compositor textures at
+    /// publication. Excludes driver padding, swapchain and transfer staging.
+    pub fn attachment_bytes(&self) -> Result<Option<u64>, RenderError3d> {
+        self.0
+            .lock()
+            .map_err(|_| RenderError3d::BackendFailure)
+            .map(|frame| frame.as_ref().map(|frame| frame.attachment_bytes))
     }
 }
 
@@ -71,6 +86,14 @@ struct Scratch {
     overlay: wgpu::Texture,
     previous: wgpu::Texture,
     binding: wgpu::BindGroup,
+}
+
+fn rgba_material_bytes(texture: &wgpu::Texture) -> u64 {
+    u64::from(texture.width()) * u64::from(texture.height()) * 4
+}
+
+fn attachment_bytes(target: &Attachments) -> u64 {
+    rgba_material_bytes(&target.color) + target.depth.as_ref().map_or(0, rgba_material_bytes)
 }
 
 impl Composite {
@@ -558,12 +581,30 @@ impl ResidentScreen for WgpuRenderer3d {
             .ok_or(RenderError3d::BackendFailure)?;
         copy_color(&self.gpu, working, published)?;
         screen.published_center = screen.center_read;
+        let bytes = [
+            screen.working.as_ref(),
+            Some(published),
+            screen.immediate.as_ref(),
+            self.active.as_ref().map(|pass| &pass.attachments),
+            self.reusable.as_ref().map(|(_, attachments)| attachments),
+            self.immediate.as_ref().map(|(_, attachments)| attachments),
+        ]
+        .into_iter()
+        .flatten()
+        .map(attachment_bytes)
+        .sum::<u64>()
+            + screen.composite.scratch.as_ref().map_or(0, |scratch| {
+                rgba_material_bytes(&scratch.overlay) + rgba_material_bytes(&scratch.previous)
+            });
         *screen
             .frame
             .0
             .lock()
-            .map_err(|_| RenderError3d::BackendFailure)? =
-            Some((published.color.clone(), self.stats));
+            .map_err(|_| RenderError3d::BackendFailure)? = Some(PublishedFrame {
+            color: published.color.clone(),
+            transfers: self.stats,
+            attachment_bytes: bytes,
+        });
         Ok(())
     }
 
