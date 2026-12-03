@@ -1096,6 +1096,8 @@ dependencies = [
 name = "kilox-wgpu"
 version = "0.1.0"
 dependencies = [
+ "ab_glyph",
+ "kilox-graphics",
  "kilox-host",
  "wgpu",
 ]

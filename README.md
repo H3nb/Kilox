@@ -21,7 +21,7 @@ cargo run -p kilox-desktop -- path/to/game.jar
 cargo run -p kilox-desktop --features wgpu -- path/to/game.jar --renderer gpu --shader crt
 
 # Try 4x internal screen rendering in a release build
-cargo run --locked --release -p kilox-desktop --features wgpu -- tests/fixtures/m3g-hd-screen.jar --3d gpu --3d-scale 4
+cargo run --locked --release -p kilox-desktop --features wgpu -- tests/fixtures/m3g-hd-screen.jar --renderer gpu --3d gpu --3d-scale 4
 
 # Run with a diagnostic log (press F12 in the window for a thread snapshot)
 cargo run -p kilox-desktop -- path/to/game.jar --log kilox-session.log
@@ -42,7 +42,7 @@ cargo test --locked -p kilox-host -p kilox-graphics -p kilox-3d -p kilox-audio -
 cargo test --locked --test classlib_runtime_tests --test surface_tests --test presentation_tests --test session_tests
 ```
 
-Desktop defaults to `--renderer software` and `--3d software`. `--renderer gpu` selects GPU presentation and supports `--filter nearest|linear` and `--shader none|crt`. GPU presentation letterboxes completed frames and maps mouse and touch input to guest coordinates. Combining `--renderer gpu --3d gpu` presents the composited HD frame directly, with logical CPU pixels resolved on demand. `--3d gpu` independently selects GPU 3D and works with either window renderer or `--smoke-ticks`. With that backend, `--3d-scale N` sets the integer screen raster scale (default 1). The adapter's dimension limit and 64 MiB per color/depth attachment set determine the maximum. Offscreen images, guest input and `--dump-ppm` use logical pixels. Desktop uses software for immediate Mascot Capsule draws into CPU-owned images to avoid a synchronous GPU transfer per draw.
+Desktop defaults to `--renderer software` and `--3d software`. `--renderer gpu` selects GPU presentation and supports `--filter nearest|linear` and `--shader none|crt`. GPU presentation letterboxes completed frames and maps mouse and touch input to guest coordinates. Combining `--renderer gpu --3d gpu` presents the composited HD frame directly, with logical CPU pixels resolved on demand. With both GPU options active, `--3d-scale N` above 1 also enables native HD shapes and text on the resident screen. `--3d gpu` independently selects GPU 3D and works with either window renderer or `--smoke-ticks`. The integer scale defaults to 1. The adapter's dimension limit and 64 MiB per color/depth attachment set determine the maximum. Offscreen images, guest input and `--dump-ppm` use logical pixels. Desktop uses software for immediate Mascot Capsule draws into CPU-owned images to avoid a synchronous GPU transfer per draw.
 
 ## Documentation
 

@@ -122,6 +122,16 @@ impl BitmapFont {
         self.glyph(unit).advance(self)
     }
 
+    /// Resolves one code unit for renderers that share the CPU layout.
+    pub fn glyph_layout(self, unit: u16) -> GlyphLayout {
+        let (unit, glyph) = self.resolve_glyph(unit);
+        GlyphLayout {
+            font: self,
+            unit,
+            glyph,
+        }
+    }
+
     /// Measures literal code-unit order; no kerning, bidi, composition or shaping.
     pub fn measure(self, units: &[u16]) -> Result<u32, TextError> {
         if units.len() > MAX_TEXT_UNITS {
@@ -220,6 +230,10 @@ impl BitmapFont {
     }
 
     fn glyph(self, unit: u16) -> Glyph {
+        self.resolve_glyph(unit).1
+    }
+
+    fn resolve_glyph(self, unit: u16) -> (u16, Glyph) {
         let replacement = word(&UNIFONT[12..14]);
         let unit =
             if unit <= 0x1f || (0x7f..=0x9f).contains(&unit) || (0xd800..=0xdfff).contains(&unit) {
@@ -229,16 +243,59 @@ impl BitmapFont {
             };
         if let Some(strike) = self.proportional {
             if let Some(glyph) = strike.glyph(unit) {
-                return Glyph::Proportional(glyph);
+                return (unit, Glyph::Proportional(glyph));
             }
             let offset = HEADER_BYTES + usize::from(unit) * RECORD_BYTES;
             if UNIFONT[offset] == 0 {
                 if let Some(glyph) = strike.glyph(replacement) {
-                    return Glyph::Proportional(glyph);
+                    return (replacement, Glyph::Proportional(glyph));
                 }
             }
         }
-        Glyph::Unifont(UnifontGlyph::lookup(unit, replacement))
+        let offset = HEADER_BYTES + usize::from(unit) * RECORD_BYTES;
+        let unit = if UNIFONT[offset] == 0 {
+            replacement
+        } else {
+            unit
+        };
+        (
+            unit,
+            Glyph::Unifont(UnifontGlyph::lookup(unit, replacement)),
+        )
+    }
+}
+
+/// The resolved source and logical advance of one glyph. Row masks omit
+/// underlines and use a low bit for the glyph cell's leftmost pixel.
+#[derive(Clone, Copy)]
+pub struct GlyphLayout {
+    font: BitmapFont,
+    unit: u16,
+    glyph: Glyph,
+}
+
+impl GlyphLayout {
+    pub fn code_unit(self) -> u16 {
+        self.unit
+    }
+
+    pub fn advance(self) -> u32 {
+        self.glyph.advance(self.font)
+    }
+
+    pub fn dejavu_outline(self) -> bool {
+        matches!(self.glyph, Glyph::Proportional(_))
+    }
+
+    pub fn row_mask(self, row: u32) -> u64 {
+        if row >= self.font.height() {
+            return 0;
+        }
+        let (left, _) = self.glyph.ink_span(i64::from(self.advance()));
+        self.glyph
+            .row_bits(self.font, row)
+            .checked_shl(left as u32)
+            .unwrap_or(0)
     }
 }
 

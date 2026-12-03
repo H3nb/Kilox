@@ -9,5 +9,7 @@ description = "Host GPU presentation and logical fixed-function 3D rendering"
 publish = false
 
 [dependencies]
+ab_glyph = "=0.2.32"
+kilox-graphics = { path = "../kilox-graphics" }
 kilox-host = { path = "../kilox-host" }
 wgpu = { version = "=29.0.4", default-features = false, features = ["std", "wgsl", "dx12", "metal", "vulkan", "gles"] }

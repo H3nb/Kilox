@@ -1,18 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Working and published color for the optional native GPU screen.
 
+mod composite;
+mod draw2d;
+mod fills;
+mod text_atlas;
+
 use std::sync::{Arc, Mutex};
 
+use self::{
+    composite::Composite,
+    draw2d::{Draw2d, Prepared},
+};
+
 use kilox_host::{
-    render3d::ResidentScreen, DrawBatch3d, PipelineState3d, Rect, RenderError3d, RenderTarget3d,
-    Renderer3d, Surface, Viewport3d,
+    render3d::ResidentScreen, DrawBatch3d, DrawCommand2d, PipelineState3d, Rect, RenderError3d,
+    RenderTarget3d, Renderer3d, Surface, Viewport3d,
 };
 
 use super::{
-    geometry::{self, Area},
-    scale::RasterSize,
-    target::{self, Attachments, COLOR},
-    upload_color, Gpu, TransferStats3d, WgpuRenderer3d,
+    geometry, scale::RasterSize, target::Attachments, upload_color, Gpu, TransferStats3d,
+    WgpuRenderer3d,
 };
 
 /// Presentation handle for the last completed frame on the renderer's device.
@@ -61,10 +69,12 @@ pub(super) struct Screen {
     center_read: bool,
     published_center: bool,
     composite: Composite,
+    draw2d: Draw2d,
 }
 
 impl Screen {
     pub fn invalidate(&mut self) {
+        self.draw2d.fills.discard();
         self.seeded = false;
         self.depth_owner = None;
         self.published = None;
@@ -74,282 +84,12 @@ impl Screen {
     }
 }
 
-struct Composite {
-    pipeline: wgpu::RenderPipeline,
-    params: wgpu::Buffer,
-    scratch: Option<Scratch>,
-    bytes: Vec<u8>,
-}
-
-struct Scratch {
-    size: RasterSize,
-    overlay: wgpu::Texture,
-    previous: wgpu::Texture,
-    binding: wgpu::BindGroup,
-}
-
 fn rgba_material_bytes(texture: &wgpu::Texture) -> u64 {
     u64::from(texture.width()) * u64::from(texture.height()) * 4
 }
 
 fn attachment_bytes(target: &Attachments) -> u64 {
     rgba_material_bytes(&target.color) + target.depth.as_ref().map_or(0, rgba_material_bytes)
-}
-
-impl Composite {
-    fn new(gpu: &Gpu) -> Self {
-        let shader = gpu
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("Kilox screen compositing"),
-                source: wgpu::ShaderSource::Wgsl(include_str!("resident.wgsl").into()),
-            });
-        let pipeline = gpu
-            .device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("Kilox screen compositing"),
-                layout: None,
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some("vertex"),
-                    compilation_options: Default::default(),
-                    buffers: &[],
-                },
-                primitive: Default::default(),
-                depth_stencil: None,
-                multisample: Default::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some("fragment"),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: COLOR,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            });
-        Self {
-            pipeline,
-            params: gpu.uniform("Kilox screen composite parameters"),
-            scratch: None,
-            bytes: Vec::new(),
-        }
-    }
-
-    fn binding(
-        &self,
-        gpu: &Gpu,
-        source: &wgpu::Texture,
-        previous: &wgpu::Texture,
-    ) -> wgpu::BindGroup {
-        gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Kilox screen composite sources"),
-            layout: &self.pipeline.get_bind_group_layout(0),
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: self.params.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(
-                        &source.create_view(&Default::default()),
-                    ),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(
-                        &previous.create_view(&Default::default()),
-                    ),
-                },
-            ],
-        })
-    }
-
-    fn scratch(&mut self, gpu: &Gpu, size: RasterSize) -> Result<&Scratch, RenderError3d> {
-        if self
-            .scratch
-            .as_ref()
-            .is_none_or(|scratch| scratch.size != size)
-        {
-            self.scratch = Some(gpu.checked(|| {
-                let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
-                let overlay =
-                    target::texture(gpu, size.logical, 1, COLOR, usage, "Kilox screen overlay");
-                let previous = target::texture(
-                    gpu,
-                    size.physical,
-                    1,
-                    COLOR,
-                    usage,
-                    "Kilox screen source-over destination",
-                );
-                let binding = self.binding(gpu, &overlay, &previous);
-                Scratch {
-                    size,
-                    overlay,
-                    previous,
-                    binding,
-                }
-            })?);
-        }
-        self.scratch.as_ref().ok_or(RenderError3d::BackendFailure)
-    }
-
-    fn layer(
-        &mut self,
-        gpu: &Gpu,
-        screen: &Attachments,
-        layer: &Surface,
-        area: Area,
-        replace: bool,
-    ) -> Result<(), RenderError3d> {
-        self.scratch(gpu, screen.size)?;
-        let scratch = self.scratch.as_ref().ok_or(RenderError3d::BackendFailure)?;
-        self.bytes.clear();
-        geometry::reserve(
-            &mut self.bytes,
-            area.width as usize * area.height as usize * 4,
-        )?;
-        let mut translucent = false;
-        let stride = layer.dimensions().0 as usize;
-        for y in area.y..area.y + area.height {
-            let start = y as usize * stride + area.x as usize;
-            for &pixel in &layer.pixels()[start..start + area.width as usize] {
-                let rgba = target::rgba(pixel);
-                translucent |= rgba[3] > 0 && rgba[3] < 255;
-                self.bytes.extend_from_slice(&rgba);
-            }
-        }
-        let physical = screen.size.scissor(area);
-        gpu.checked(|| {
-            gpu.queue.write_texture(
-                image_copy(&scratch.overlay, area),
-                &self.bytes,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(area.width * 4),
-                    rows_per_image: Some(area.height),
-                },
-                target::extent((area.width, area.height)),
-            );
-            let mut encoder = gpu.encoder();
-            if translucent && !replace {
-                encoder.copy_texture_to_texture(
-                    image_copy(&screen.color, physical),
-                    image_copy(&scratch.previous, physical),
-                    target::extent((physical.width, physical.height)),
-                );
-            }
-            self.paint(
-                gpu,
-                &mut encoder,
-                screen,
-                physical,
-                &scratch.binding,
-                [screen.size.scale, u32::from(replace), 0, 0],
-            );
-            gpu.queue.submit([encoder.finish()]);
-        })?;
-        Ok(())
-    }
-
-    fn clear(
-        &mut self,
-        gpu: &Gpu,
-        screen: &Attachments,
-        area: Area,
-        color: u32,
-        mask: u32,
-    ) -> Result<(), RenderError3d> {
-        let physical = screen.size.scissor(area);
-        self.scratch(gpu, screen.size)?;
-        let scratch = self.scratch.as_ref().ok_or(RenderError3d::BackendFailure)?;
-        gpu.checked(|| {
-            let mut encoder = gpu.encoder();
-            if mask != u32::MAX {
-                encoder.copy_texture_to_texture(
-                    image_copy(&screen.color, physical),
-                    image_copy(&scratch.previous, physical),
-                    target::extent((physical.width, physical.height)),
-                );
-            }
-            self.paint(
-                gpu,
-                &mut encoder,
-                screen,
-                physical,
-                &scratch.binding,
-                [1, 3, color, mask],
-            );
-            gpu.queue.submit([encoder.finish()]);
-        })?;
-        Ok(())
-    }
-
-    fn opaque_copy(
-        &self,
-        gpu: &Gpu,
-        source: &Attachments,
-        screen: &Attachments,
-    ) -> Result<(), RenderError3d> {
-        gpu.checked(|| {
-            let binding = self.binding(gpu, &source.color, &source.color);
-            let mut encoder = gpu.encoder();
-            self.paint(
-                gpu,
-                &mut encoder,
-                screen,
-                full(screen.size.physical),
-                &binding,
-                [1, 2, 0, 0],
-            );
-            gpu.queue.submit([encoder.finish()]);
-        })?;
-        Ok(())
-    }
-
-    fn paint(
-        &self,
-        gpu: &Gpu,
-        encoder: &mut wgpu::CommandEncoder,
-        screen: &Attachments,
-        area: Area,
-        binding: &wgpu::BindGroup,
-        words: [u32; 4],
-    ) {
-        let mut params = [0; 16];
-        params[..4].copy_from_slice(&words);
-        gpu.write_words(&self.params, params);
-        let mut pass = screen.pass(encoder, wgpu::LoadOp::Load, wgpu::LoadOp::Load);
-        pass.set_scissor_rect(area.x, area.y, area.width, area.height);
-        pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, binding, &[]);
-        pass.draw(0..3, 0..1);
-    }
-}
-
-fn full((width, height): (u32, u32)) -> Area {
-    Area {
-        x: 0,
-        y: 0,
-        width,
-        height,
-    }
-}
-
-fn image_copy(texture: &wgpu::Texture, area: Area) -> wgpu::TexelCopyTextureInfo<'_> {
-    wgpu::TexelCopyTextureInfo {
-        origin: wgpu::Origin3d {
-            x: area.x,
-            y: area.y,
-            z: 0,
-        },
-        ..texture.as_image_copy()
-    }
 }
 
 fn copy_color(gpu: &Gpu, source: &Attachments, dest: &Attachments) -> Result<(), RenderError3d> {
@@ -391,6 +131,7 @@ impl WgpuRenderer3d {
             center_read: false,
             published_center: false,
             composite,
+            draw2d: Draw2d::default(),
         });
         Ok(frame)
     }
@@ -411,6 +152,7 @@ impl WgpuRenderer3d {
             .as_ref()
             .is_none_or(|raster| raster.size != size)
         {
+            resident.draw2d.fills.discard();
             resident.working = Some(
                 self.gpu
                     .checked(|| Attachments::new(&self.gpu, size, false, self.rescale.as_ref()))?,
@@ -436,9 +178,50 @@ impl WgpuRenderer3d {
         }
         Ok(())
     }
+
+    fn flush_2d(&mut self) -> Result<(), RenderError3d> {
+        if let Some(screen) = &mut self.resident {
+            if let Some(working) = &screen.working {
+                screen.draw2d.fills.flush(&self.gpu, working)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 impl ResidentScreen for WgpuRenderer3d {
+    fn supports_2d_commands(&self) -> bool {
+        self.screen_scale > 1
+    }
+
+    fn submit_2d(
+        &mut self,
+        cpu: &Surface,
+        command: &DrawCommand2d<'_>,
+    ) -> Result<bool, RenderError3d> {
+        if !self.supports_2d_commands() {
+            return Ok(false);
+        }
+        let Some(command) = Prepared::new(cpu.dimensions(), *command)? else {
+            return Ok(false);
+        };
+        if matches!(command, Prepared::Empty) {
+            return Ok(true);
+        }
+        self.ensure_screen(cpu)?;
+        let screen = self
+            .resident
+            .as_mut()
+            .ok_or(RenderError3d::BackendFailure)?;
+        let working = screen
+            .working
+            .as_ref()
+            .ok_or(RenderError3d::BackendFailure)?;
+        screen
+            .draw2d
+            .submit(&self.gpu, working, &mut screen.composite, command)
+    }
+
     fn compose(&mut self, cpu: &Surface, layer: &Surface, rect: Rect) -> Result<(), RenderError3d> {
         let size = cpu.dimensions();
         let Some(area) = geometry::area(size, rect, Viewport3d::full(size.0, size.1), None) else {
@@ -448,6 +231,7 @@ impl ResidentScreen for WgpuRenderer3d {
             return Err(RenderError3d::TargetMismatch);
         }
         self.ensure_screen(cpu)?;
+        self.flush_2d()?;
         let screen = self
             .resident
             .as_mut()
@@ -478,6 +262,7 @@ impl ResidentScreen for WgpuRenderer3d {
             return Err(RenderError3d::TargetMismatch);
         }
         self.ensure_screen(cpu)?;
+        self.flush_2d()?;
         let screen = self
             .resident
             .as_mut()
@@ -513,6 +298,7 @@ impl ResidentScreen for WgpuRenderer3d {
             return Ok(());
         };
         self.ensure_screen(cpu)?;
+        self.flush_2d()?;
         let screen = self
             .resident
             .as_mut()
@@ -558,6 +344,7 @@ impl ResidentScreen for WgpuRenderer3d {
 
     fn publish(&mut self, cpu: &Surface) -> Result<(), RenderError3d> {
         self.ensure_screen(cpu)?;
+        self.flush_2d()?;
         let screen = self
             .resident
             .as_mut()
@@ -593,9 +380,8 @@ impl ResidentScreen for WgpuRenderer3d {
         .flatten()
         .map(attachment_bytes)
         .sum::<u64>()
-            + screen.composite.scratch.as_ref().map_or(0, |scratch| {
-                rgba_material_bytes(&scratch.overlay) + rgba_material_bytes(&scratch.previous)
-            });
+            + screen.composite.attachment_bytes()
+            + screen.draw2d.attachment_bytes();
         *screen
             .frame
             .0
@@ -609,6 +395,9 @@ impl ResidentScreen for WgpuRenderer3d {
     }
 
     fn read(&mut self, output: &mut Surface, published: bool) -> Result<bool, RenderError3d> {
+        if !published {
+            self.flush_2d()?;
+        }
         let screen = self
             .resident
             .as_mut()
@@ -668,12 +457,14 @@ impl ResidentScreen for WgpuRenderer3d {
 
     fn invalidate_color(&mut self) {
         if let Some(screen) = &mut self.resident {
+            screen.draw2d.fills.discard();
             screen.seeded = false;
         }
     }
 
     fn begin_3d(&mut self, cpu: &Surface, clip: Rect, depth: bool) -> Result<(), RenderError3d> {
         self.ensure_screen(cpu)?;
+        self.flush_2d()?;
         self.begin_target(target(cpu.dimensions()), clip, depth, None)?;
         let source = self
             .resident
@@ -693,6 +484,7 @@ impl ResidentScreen for WgpuRenderer3d {
     }
 
     fn end_3d(&mut self, id: RenderTarget3d) -> Result<(), RenderError3d> {
+        self.flush_2d()?;
         let pass = self.active.as_ref().ok_or(RenderError3d::NoActiveTarget)?;
         if pass.id != id {
             return Err(RenderError3d::TargetMismatch);
@@ -733,6 +525,7 @@ impl ResidentScreen for WgpuRenderer3d {
             return Err(RenderError3d::DepthAttachmentMismatch);
         }
         self.ensure_screen(cpu)?;
+        self.flush_2d()?;
         let gpu = &self.gpu;
         let raster = RasterSize::for_target(gpu, target(size), self.screen_scale, true)?;
         let screen = self

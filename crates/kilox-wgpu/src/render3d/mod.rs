@@ -475,11 +475,14 @@ impl Gpu {
 
     fn checked<T>(&self, action: impl FnOnce() -> T) -> Result<T, RenderError3d> {
         self.check_live()?;
-        let result =
-            block_on(super::checked(&self.device, action)).map_err(|error| match error {
+        let result = block_on(super::checked(&self.device, action)).map_err(|error| {
+            #[cfg(test)]
+            eprintln!("wgpu validation: {error}");
+            match error {
                 wgpu::Error::OutOfMemory { .. } => RenderError3d::AllocationFailed,
                 _ => RenderError3d::BackendFailure,
-            })?;
+            }
+        })?;
         self.check_live()?;
         Ok(result)
     }
@@ -552,5 +555,7 @@ mod hd_tests;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+mod resident_2d_tests;
 #[cfg(test)]
 mod resident_tests;
