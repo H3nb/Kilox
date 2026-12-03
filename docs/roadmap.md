@@ -32,4 +32,4 @@ Development is organized around **concrete, observable milestones** rather than 
 ## Phase 6 — Optional Host GPU Backend (Near Term)
 
 - Present the software framebuffer with optional WGSL effects while preserving guest pixels and input mapping.
-- Validate GPU 3D at native and HD resolutions on desktop and Android, including mixed 2D/3D, offscreen reads, and software fallback.
+- Validated native and HD GPU 3D on desktop and Android, including resident mixed frames, Android Vulkan surface recreation, and startup software fallback.
