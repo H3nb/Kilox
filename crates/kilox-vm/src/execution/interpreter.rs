@@ -128,7 +128,7 @@ impl IntMachine {
     ) -> Step {
         let count = call.parameters().len() + usize::from(!call.is_static());
         let start = self.frames[current].stack.len() - count;
-        let mut arguments = [Value::Null; MAX_ARGUMENT_SLOTS];
+        let mut arguments = [Value::Null; 64];
         arguments[..count].copy_from_slice(&self.frames[current].stack[start..]);
         if call == LcduiCall::Ui(ui::UiCall::ServiceRepaints) {
             match self.service_repaints_pending(&arguments[..count], context_id) {

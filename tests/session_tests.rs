@@ -624,6 +624,14 @@ fn record_quotas_preserve_values_and_allow_reusing_space() {
     for id in 2..=5 {
         records.put("save", id, &max_record).unwrap();
     }
+    assert_eq!(records.size_available(), 0);
+    let mut image = Vec::new();
+    records.encode_into(&mut image);
+    let restored = SessionRecords::decode(&image).unwrap();
+    assert_eq!(restored, records);
+    let mut reencoded = Vec::new();
+    restored.encode_into(&mut reencoded);
+    assert_eq!(reencoded, image);
     assert_eq!(
         records.put("save", 1, b"full"),
         Err(RecordError::LimitExceeded)

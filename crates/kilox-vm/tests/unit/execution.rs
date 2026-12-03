@@ -2294,16 +2294,20 @@ fn platform_image_and_graphics_subclassing_is_an_explicit_subset_rejection() {
 }
 
 #[test]
-fn typed_descriptors_count_argument_words_against_the_frame_bound() {
+fn typed_descriptors_count_argument_words_against_the_jvm_bound() {
     let environment = ClassEnvironment::test_environment();
-    for (component, accepted, rejected) in [("I", 64, 65), ("J", 32, 33)] {
-        let signature = format!("({})I", component.repeat(accepted));
+    for (accepted, rejected) in [
+        ("I".repeat(255), "I".repeat(256)),
+        (format!("{}I", "J".repeat(127)), "J".repeat(128)),
+        (format!("{}I", "D".repeat(127)), "D".repeat(128)),
+    ] {
+        let signature = format!("({accepted})I");
         let parsed = parse_reference_descriptor_in(signature.as_bytes(), &environment).unwrap();
-        assert_eq!(parameter_local_slots(&parsed.0, false), MAX_ARGUMENT_SLOTS);
+        assert_eq!(parameter_local_slots(&parsed.0, false), 255);
         assert!(parse_reference_descriptor(signature.as_bytes(), b"TestGuest").is_some());
         let code = Code {
             max_stack: 1,
-            max_locals: MAX_ARGUMENT_SLOTS as u16,
+            max_locals: 256,
             instructions: &[0x03, 0xac],
             exceptions: Vec::new(),
             attributes: Vec::new(),
@@ -2336,9 +2340,9 @@ fn typed_descriptors_count_argument_words_against_the_frame_bound() {
             )
             .unwrap_err()
             .kind,
-            PrepareErrorKind::InvalidLocal
+            PrepareErrorKind::UnsupportedMethod("descriptor exceeds JVM parameter slots")
         );
-        let too_wide = format!("({})I", component.repeat(rejected));
+        let too_wide = format!("({rejected})I");
         assert!(parse_reference_descriptor_in(too_wide.as_bytes(), &environment).is_none());
         assert!(parse_reference_descriptor(too_wide.as_bytes(), b"TestGuest").is_none());
     }

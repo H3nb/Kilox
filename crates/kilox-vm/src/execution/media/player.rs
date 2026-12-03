@@ -468,7 +468,7 @@ pub(in crate::execution) fn decode(
     };
     let rate = u32::try_from(reader.u32()?).map_err(|_| CheckpointError::InvalidEncoding)?;
     let channels = u16::try_from(reader.u16()?).map_err(|_| CheckpointError::InvalidEncoding)?;
-    let samples = bounded_count(reader.u32()?, wave::MAX_WAVE_BYTES)?;
+    let samples = bounded_count(reader.u32()?, wave::MAX_PCM_BYTES / size_of::<i16>())?;
     *budget = budget
         .checked_add(samples * 2)
         .filter(|&bytes| bytes <= wave::MAX_PCM_BYTES)
@@ -533,6 +533,38 @@ pub(super) fn closed() -> Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "legacy-checkpoint")]
+    #[test]
+    fn checkpoint_restores_pcm_past_the_encoded_media_byte_limit() {
+        let sample_count = wave::MAX_WAVE_BYTES + 1;
+        let mut samples = vec![42; sample_count].into_boxed_slice();
+        samples[sample_count - 1] = -99;
+        let player = Player::new(
+            MediaClip::Wave(Clip {
+                rate: 8_000,
+                channels: 1,
+                samples,
+            }),
+            None,
+        );
+        let mut writer = CheckpointWriter::new(wave::MAX_PCM_BYTES);
+        encode(&mut writer, &player).unwrap();
+        let mut budget = 0;
+        let restored = decode(
+            &mut CheckpointReader::new(&writer.bytes),
+            &mut budget,
+            false,
+        )
+        .unwrap();
+        assert_eq!(budget, sample_count * size_of::<i16>());
+        let Some(MediaClip::Wave(clip)) = restored.clip else {
+            panic!("expected restored PCM");
+        };
+        assert_eq!(clip.samples.len(), sample_count);
+        assert_eq!(clip.samples.first(), Some(&42));
+        assert_eq!(clip.samples.last(), Some(&-99));
+    }
 
     #[test]
     fn stopped_player_keeps_its_offset_and_remaining_passes() {

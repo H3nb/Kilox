@@ -2,6 +2,26 @@
 
 use super::*;
 
+pub(super) fn check_exception_table_budget(
+    code: &Code<'_>,
+    large_methods: bool,
+) -> Result<(), PrepareError> {
+    let count = code.exceptions.len();
+    if count > usize::from(u16::MAX) || !large_methods && count > MAX_EXCEPTION_HANDLERS {
+        return Err(error(
+            0,
+            PrepareErrorKind::UnsupportedExceptionHandler("handler count limit"),
+        ));
+    }
+    if large_methods && count.saturating_mul(code.instructions.len()) > MAX_MIDLET_HANDLER_CHECKS {
+        return Err(error(
+            0,
+            PrepareErrorKind::UnsupportedExceptionHandler("handler verification budget exceeded"),
+        ));
+    }
+    Ok(())
+}
+
 impl MethodProgram {
     pub(super) fn decode(
         code: &Code<'_>,
@@ -83,18 +103,18 @@ impl MethodProgram {
                 PrepareErrorKind::UnsupportedMethod("resource budget exceeded"),
             ));
         }
-        let handler_limit = if large_methods {
-            MAX_MIDLET_EXCEPTION_HANDLERS
-        } else {
-            MAX_EXCEPTION_HANDLERS
-        };
-        if code.exceptions.len() > handler_limit {
-            return Err(error(
-                0,
-                PrepareErrorKind::UnsupportedExceptionHandler("handler count limit"),
-            ));
+        check_exception_table_budget(code, large_methods)?;
+        // Exception dispatch enters a handler with the thrown reference on its stack.
+        if max_stack == 0 && !code.exceptions.is_empty() {
+            return Err(error(0, PrepareErrorKind::StackOverflow));
         }
         let local_arguments = parameter_local_slots(&parameters, !is_static);
+        if local_arguments > MAX_PARAMETER_SLOTS {
+            return Err(error(
+                0,
+                PrepareErrorKind::UnsupportedMethod("descriptor exceeds JVM parameter slots"),
+            ));
+        }
         if max_locals < local_arguments {
             return Err(error(0, PrepareErrorKind::InvalidLocal));
         }

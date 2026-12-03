@@ -145,7 +145,8 @@ const MAX_STACK: usize = 64;
 const MAX_MIDLET_STACK: usize = 256;
 const MAX_LEGACY_LOCALS: usize = 64;
 const MAX_TYPED_LOCALS: usize = 512;
-const MAX_ARGUMENT_SLOTS: usize = 64;
+// JVMS §4.3.3 counts category-2 parameters twice and includes the receiver.
+const MAX_PARAMETER_SLOTS: usize = 255;
 // Host policy: one run call cannot monopolize the caller indefinitely.
 pub const MAX_RUN_STEPS: usize = 65_536;
 const MAX_FRAMES: usize = 512;
@@ -164,7 +165,9 @@ const MAX_CALLBACK_ENTRIES: usize = 64;
 const MAX_CLASSES: usize = 64;
 const MAX_FIELDS: usize = 64;
 const MAX_EXCEPTION_HANDLERS: usize = 32;
-const MAX_MIDLET_EXCEPTION_HANDLERS: usize = 256;
+// Preserve the previous worst-case per-pass verifier scan budget while
+// allowing short MIDlet methods to use larger exception tables.
+const MAX_MIDLET_HANDLER_CHECKS: usize = MAX_MIDLET_CODE * 256;
 const DOUBLE_CLASS_NAME: &[u8] = b"java/lang/Double";
 const FLOAT_CLASS_NAME: &[u8] = b"java/lang/Float";
 const MIDLET_STATE_CHANGE_EXCEPTION: &[u8] =

@@ -568,7 +568,9 @@ pub(in crate::execution) fn decode_checkpoint(
         for _ in 0..local_count {
             locals.push(decode_value(&mut reader, true)?);
         }
-        let stack_count = bounded_count(reader.u16()?, MAX_STACK)?;
+        // Preserve the legacy decoding allowance. The word-count check below
+        // reports a frame that exceeds its method's declared stack as InvalidFrame.
+        let stack_count = bounded_count(reader.u16()?, MAX_STACK.max(method.max_stack))?;
         let mut stack = Vec::new();
         stack
             .try_reserve_exact(stack_count)
@@ -1927,7 +1929,7 @@ pub(in crate::execution) fn decode_scheduler_checkpoint(
             for _ in 0..local_count {
                 locals.push(decode_value(&mut reader, true)?);
             }
-            let stack_count = bounded_count(reader.u16()?, MAX_STACK)?;
+            let stack_count = bounded_count(reader.u16()?, MAX_STACK.max(method.max_stack))?;
             let mut stack = Vec::new();
             stack
                 .try_reserve_exact(stack_count)

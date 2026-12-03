@@ -1511,14 +1511,15 @@ pub(super) fn parse_reference_descriptor(
     }
     let close = signature.iter().position(|byte| *byte == b')')?;
     let mut parameters = Vec::new();
+    let mut slots = 0;
     let mut at = 1usize;
     while at < close {
-        parameters.push(parse_reference_descriptor_type(
-            signature, &mut at, close, guest_name,
-        )?);
-        if parameter_local_slots(&parameters, false) > MAX_ARGUMENT_SLOTS {
+        let parameter = parse_reference_descriptor_type(signature, &mut at, close, guest_name)?;
+        slots += parameter.local_slots();
+        if slots > MAX_PARAMETER_SLOTS {
             return None;
         }
+        parameters.push(parameter);
     }
     if at != close {
         return None;
@@ -1553,22 +1554,15 @@ pub(super) fn parse_reference_descriptor_in(
     }
     let close = signature.iter().position(|byte| *byte == b')')?;
     let mut parameters = Vec::new();
+    let mut slots = 0;
     let mut at = 1usize;
     while at < close {
-        if signature[at] == b'Z' {
-            at += 1;
-            parameters.push(ValueType::Int);
-        } else {
-            parameters.push(parse_reference_descriptor_type_in(
-                signature,
-                &mut at,
-                close,
-                environment,
-            )?);
-        }
-        if parameter_local_slots(&parameters, false) > MAX_ARGUMENT_SLOTS {
+        let parameter = parse_reference_descriptor_type_in(signature, &mut at, close, environment)?;
+        slots += parameter.local_slots();
+        if slots > MAX_PARAMETER_SLOTS {
             return None;
         }
+        parameters.push(parameter);
     }
     if at != close {
         return None;

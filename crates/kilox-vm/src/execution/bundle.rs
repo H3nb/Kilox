@@ -445,8 +445,12 @@ pub(super) fn build_class_environment_with_guest_count(
                 }
             } else if is_constructor {
                 if owner_is_interface
-                    || parse_reference_descriptor_in(descriptor, &environment)
-                        .is_none_or(|(_, result)| result != ReturnType::Void)
+                    || parse_reference_descriptor_in(descriptor, &environment).is_none_or(
+                        |(parameters, result)| {
+                            result != ReturnType::Void
+                                || parameter_local_slots(&parameters, true) > MAX_PARAMETER_SLOTS
+                        },
+                    )
                     || !matches!(
                         member.access_flags,
                         0 | ACC_PUBLIC | ACC_PROTECTED | ACC_PRIVATE
@@ -464,7 +468,14 @@ pub(super) fn build_class_environment_with_guest_count(
                 let owner_name = environment.class_name(owner).expect("known bundle owner");
                 if owner_is_interface
                     || member.code.is_some()
-                    || parse_reference_descriptor_in(descriptor, &environment).is_none()
+                    || parse_reference_descriptor_in(descriptor, &environment).is_none_or(
+                        |(parameters, _)| {
+                            parameter_local_slots(
+                                &parameters,
+                                member.access_flags & ACC_STATIC == 0,
+                            ) > MAX_PARAMETER_SLOTS
+                        },
+                    )
                     || natives::NativeId::resolve(owner_name, name, descriptor).is_none()
                 {
                     return Err(error(
@@ -496,7 +507,16 @@ pub(super) fn build_class_environment_with_guest_count(
                             PrepareErrorKind::UnsupportedMethod("descriptor outside bundle subset"),
                         )
                     })?;
-                let _ = signature;
+                if parameter_local_slots(&signature.0, member.access_flags & ACC_STATIC == 0)
+                    > MAX_PARAMETER_SLOTS
+                {
+                    return Err(error(
+                        0,
+                        PrepareErrorKind::UnsupportedMethod(
+                            "descriptor exceeds JVM parameter slots",
+                        ),
+                    ));
+                }
                 const VISIBILITY: u16 = ACC_PUBLIC | ACC_PRIVATE | ACC_PROTECTED;
                 const ALLOWED: u16 = VISIBILITY
                     | ACC_STATIC
@@ -1186,14 +1206,8 @@ fn prepare_bundle_program_inner(
                 PrepareErrorKind::UnsupportedMethod("synchronized constructors are unsupported"),
             ));
         }
-        let (parameters, return_type, catch_classes) = bundle_method_shape(
-            class,
-            member,
-            &environment,
-            owner,
-            is_static,
-            is_constructor,
-        )?;
+        let (parameters, return_type, catch_classes) =
+            bundle_method_shape(class, member, &environment, owner, midlet, is_constructor)?;
         let code = member.code.as_ref().expect("checked Code");
         let stack_map = stack_map::attribute(class, code)?;
         let mut method = MethodProgram::decode_typed_with_admission(
@@ -2583,7 +2597,7 @@ pub(super) fn bundle_method_shape(
     member: &Member<'_>,
     environment: &ClassEnvironment,
     owner: ClassId,
-    is_static: bool,
+    large_methods: bool,
     constructor: bool,
 ) -> Result<ReferenceMethodShape, PrepareError> {
     let descriptor = class
@@ -2607,17 +2621,7 @@ pub(super) fn bundle_method_shape(
         .code
         .as_ref()
         .ok_or_else(|| error(0, PrepareErrorKind::UnsupportedMethod("missing Code")))?;
-    let max_handlers = if environment.class(ClassId::Midlet).is_some() {
-        MAX_MIDLET_EXCEPTION_HANDLERS
-    } else {
-        MAX_EXCEPTION_HANDLERS
-    };
-    if code.exceptions.len() > max_handlers {
-        return Err(error(
-            0,
-            PrepareErrorKind::UnsupportedExceptionHandler("handler count limit"),
-        ));
-    }
+    verify::check_exception_table_budget(code, large_methods)?;
     let mut catch_classes = Vec::new();
     catch_classes
         .try_reserve_exact(code.exceptions.len())
@@ -2667,7 +2671,6 @@ pub(super) fn bundle_method_shape(
         }
         catch_classes.push(Some(catch));
     }
-    let _ = (owner, is_static);
     Ok((parameters, return_type, catch_classes))
 }
 

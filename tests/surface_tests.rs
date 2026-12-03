@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use kilox::surface::{Point, Rect, Surface, SurfaceError};
+use kilox::surface::{Point, Rect, Surface, SurfaceError, MAX_PIXELS};
 
 fn point(x: i32, y: i32) -> Point {
     Point { x, y }
@@ -23,6 +23,18 @@ fn dimensions_and_payload_must_fit_owned_surface() {
     assert_eq!(
         Surface::from_pixels(2, 2, Box::new([1, 2, 3])),
         Err(SurfaceError::InvalidPixelCount)
+    );
+}
+
+#[test]
+fn logical_surface_limit_counts_pixels_without_a_secondary_axis_limit() {
+    let width = u32::try_from(MAX_PIXELS).unwrap();
+    let surface = Surface::new(width, 1, 0xff12_3456).unwrap();
+    assert_eq!(surface.dimensions(), (width, 1));
+    assert_eq!(surface.pixels().last(), Some(&0xff12_3456));
+    assert_eq!(
+        Surface::new(width + 1, 1, 0),
+        Err(SurfaceError::InvalidDimensions)
     );
 }
 
