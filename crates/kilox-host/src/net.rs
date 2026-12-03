@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Explicit host-provided HTTP transport contracts (no ambient networking in VM core).
 
-use std::time::Instant;
+use std::time::Duration;
 
 /// Bounded HTTP request issued by the VM to an explicitly attached host adapter.
 ///
-/// The host adapter must enforce both `deadline` and `max_response_bytes` while
-/// using its own transport, must release all native resources before returning,
-/// and must not re-enter the VM.
+/// The adapter must enforce the `timeout` from entry to `perform` and cap the
+/// buffered response at `max_response_bytes`. It owns the clock and transport,
+/// must release native resources before returning, and must not re-enter the VM.
 #[derive(Debug)]
 pub struct HttpRequest {
     pub method: &'static str,
     pub url: String,
     pub max_response_bytes: usize,
-    pub deadline: Instant,
+    pub timeout: Duration,
 }
 
 /// Fully buffered, native-resource-free HTTP response returned to the VM.

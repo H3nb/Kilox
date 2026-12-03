@@ -15,6 +15,6 @@ default = ["aac"]
 aac = ["kilox-audio/aac"]
 
 [dependencies]
-kilox = { path = "../..", default-features = false, features = ["software-3d"] }
+kilox = { path = "../..", default-features = false }
 kilox-audio = { path = "../kilox-audio", default-features = false }
 kilox-host = { path = "../kilox-host" }

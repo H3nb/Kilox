@@ -13,7 +13,7 @@ use std::{
         atomic::{AtomicUsize, Ordering},
         Arc,
     },
-    time::{Instant, SystemTime},
+    time::{Duration, SystemTime},
 };
 
 const CLASS: &[u8] = b"HttpGetProof";
@@ -35,7 +35,7 @@ fn session(method: &[u8]) -> HeadlessSession {
 
 struct TestTransport {
     calls: Arc<AtomicUsize>,
-    response: HttpResponse,
+    response: Result<HttpResponse, HttpTransportError>,
     expected_url: Option<&'static str>,
 }
 
@@ -43,12 +43,12 @@ impl HttpTransport for TestTransport {
     fn perform(&mut self, request: &HttpRequest) -> Result<HttpResponse, HttpTransportError> {
         assert_eq!(request.method, "GET");
         assert_eq!(request.max_response_bytes, 1024 * 1024);
-        assert!(request.deadline > Instant::now());
+        assert_eq!(request.timeout, Duration::from_secs(10));
         if let Some(expected) = self.expected_url {
             assert_eq!(request.url, expected);
         }
         self.calls.fetch_add(1, Ordering::SeqCst);
-        Ok(self.response.clone())
+        self.response.clone()
     }
 }
 
@@ -65,7 +65,7 @@ fn transport(body: &[u8], expected_url: Option<&'static str>) -> (TestTransport,
     (
         TestTransport {
             calls: Arc::clone(&calls),
-            response: response(body),
+            response: Ok(response(body)),
             expected_url,
         },
         calls,
@@ -116,8 +116,19 @@ fn absent_transport_denies_http_and_invalid_protocol_or_mode_fails_early() {
 
 #[test]
 fn response_body_over_limit_is_rejected_as_guest_io_failure() {
-    let mut vm = session(b"readBody");
     let (transport, calls) = transport(&vec![0; 1024 * 1024 + 1], None);
+    assert_guest_io_failure(transport, &calls);
+}
+
+#[test]
+fn transport_owned_timeout_surfaces_as_guest_io_failure() {
+    let (mut transport, calls) = transport(BODY, None);
+    transport.response = Err(HttpTransportError::TimedOut);
+    assert_guest_io_failure(transport, &calls);
+}
+
+fn assert_guest_io_failure(transport: TestTransport, calls: &AtomicUsize) {
+    let mut vm = session(b"readBody");
     vm.set_http_transport(transport);
     assert_eq!(vm.run(20_000), SchedulerRunStop::Complete);
     assert_eq!(calls.load(Ordering::SeqCst), 1);

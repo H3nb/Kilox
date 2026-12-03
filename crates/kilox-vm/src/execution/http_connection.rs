@@ -3,10 +3,7 @@
 
 use super::*;
 use kilox_host::{HttpRequest, HttpTransportError};
-use std::{
-    net::Ipv6Addr,
-    time::{Duration, Instant},
-};
+use std::{net::Ipv6Addr, time::Duration};
 
 const CONNECTION: ClassId = ClassId::Connection;
 const INPUT_CONNECTION: ClassId = ClassId::InputConnection;
@@ -35,7 +32,7 @@ const SECURITY_NAME: &[u8] = b"java/lang/SecurityException";
 pub(super) const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 const MAX_URL_BYTES: usize = 4096;
 const MAX_RESPONSE_MESSAGE_BYTES: usize = 8192;
-const REQUEST_DEADLINE: Duration = Duration::from_secs(10);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 const CONNECTION_FIELDS: &[(&[u8], &[u8], ValueType)] = &[
     (
@@ -1463,18 +1460,17 @@ fn ensure_connected(
     if let Err(reason) = set_connection_state(machine, id, STATE_CONNECTING) {
         return Err(fail_machine(machine, reason));
     }
-    let now = Instant::now();
     let request = HttpRequest {
         method: "GET",
         url: parsed.request_url,
         max_response_bytes: MAX_RESPONSE_BYTES,
-        deadline: now + REQUEST_DEADLINE,
+        timeout: REQUEST_TIMEOUT,
     };
     let result = services
         .ok_or(HttpTransportError::Denied)
         .and_then(|services| services.http_request(&request));
     let response = match result {
-        Ok(response) if Instant::now() <= request.deadline => response,
+        Ok(response) => response,
         Err(HttpTransportError::Denied) => {
             let _ = set_connection_state(machine, id, STATE_FAILED);
             return Err(machine.throw_implicit_exception(SECURITY, pc, owns_monitor));

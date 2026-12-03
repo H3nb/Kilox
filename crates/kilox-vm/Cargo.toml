@@ -12,6 +12,7 @@ publish = false
 
 [features]
 default = ["software-3d"]
+# Compatibility flag. The software renderer is an unconditional dependency.
 software-3d = []
 legacy-checkpoint = []
 

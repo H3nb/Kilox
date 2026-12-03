@@ -14,7 +14,7 @@ publish = false
 wgpu = ["dep:kilox-wgpu", "dep:winit", "dep:pollster"]
 
 [dependencies]
-kilox = { path = "../..", default-features = false, features = ["fs", "software-3d"] }
+kilox = { path = "../..", default-features = false, features = ["fs"] }
 kilox-audio = { path = "../kilox-audio" }
 minifb = "0.29.0"
 cpal = "0.18.2"
