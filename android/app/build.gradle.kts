@@ -17,20 +17,22 @@ android {
     }
 }
 
-val fixture = rootProject.layout.projectDirectory.file("../tests/fixtures/android-embedding.jar")
+val fixtures = rootProject.layout.projectDirectory.dir("../tests/fixtures")
 abstract class BundleFixture : DefaultTask() {
-    @get:InputFile abstract val fixtureJar: RegularFileProperty
+    @get:InputFiles abstract val fixtureJars: ConfigurableFileCollection
     @get:OutputDirectory abstract val assets: DirectoryProperty
 
     @TaskAction
     fun bundle() {
-        fixtureJar.get().asFile.copyTo(assets.file("android-embedding.jar").get().asFile, overwrite = true)
+        for (jar in fixtureJars) {
+            jar.copyTo(assets.file(jar.name).get().asFile, overwrite = true)
+        }
     }
 }
 
 androidComponents.onVariants { variant ->
     val bundleFixture = tasks.register<BundleFixture>("bundle${variant.name.replaceFirstChar { it.uppercase() }}Fixture") {
-        fixtureJar.set(fixture)
+        fixtureJars.from(fixtures.file("android-embedding.jar"), fixtures.file("m3g-mixed-screen.jar"))
         assets.set(layout.buildDirectory.dir("generated/fixture-assets/${variant.name}"))
     }
     variant.sources.assets?.addGeneratedSourceDirectory(bundleFixture, BundleFixture::assets)

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::{ffi::c_void, ptr::NonNull, sync::mpsc};
+use std::{ffi::c_void, ptr::NonNull, sync::mpsc, time::Duration};
 
 use jni::{objects::JObject, sys, Env};
 use kilox_host::Surface;
@@ -181,9 +181,7 @@ impl AndroidGpu {
 
     pub(super) fn check_device(&self) -> Result<()> {
         if let Ok(reason) = self.lost.try_recv() {
-            return Err(format!(
-                "device lost ({reason}); reopen the MIDlet to restart with a new renderer"
-            ));
+            return Err(format!("device lost ({reason})"));
         }
         Ok(())
     }
@@ -340,8 +338,17 @@ impl AndroidGpu {
         Ok(true)
     }
 
-    pub(super) fn destroy_device(&self) {
+    pub(super) fn destroy_device_for_test(&self) -> Result<()> {
         self.device.destroy();
+        // Explicit destruction reports loss after submitted work has retired.
+        // Drive that callback before the test tries another surface acquire.
+        let polled = self.device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(Duration::from_secs(2)),
+        });
+        self.check_device()?;
+        polled.map_err(|error| format!("device destroy did not deliver loss: {error}"))?;
+        Err("device destroy did not deliver a loss callback".into())
     }
 
     fn checked<T>(&self, operation: impl FnOnce() -> T) -> Result<T> {

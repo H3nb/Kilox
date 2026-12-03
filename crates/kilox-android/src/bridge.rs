@@ -55,7 +55,7 @@ impl fmt::Display for BridgeError {
             Self::Engine(error) => write!(f, "Engine: {error}"),
             Self::Jni(error) => write!(f, "JNI: {error}"),
             #[cfg(all(target_os = "android", feature = "wgpu"))]
-            Self::Gpu(error) => write!(f, "GPU: {error}"),
+            Self::Gpu(error) => write!(f, "GPU: {error}; reopen the MIDlet to restart"),
         }
     }
 }
@@ -330,7 +330,7 @@ extern "system" fn Java_org_kilox_android_NativeEngine_destroyGpuForTest<'local>
         with_session(token, |session| {
             #[cfg(all(target_os = "android", feature = "wgpu"))]
             if let Some(gpu) = &session.gpu {
-                gpu.destroy_device();
+                gpu.destroy_device_for_test().map_err(BridgeError::Gpu)?;
             }
             let _ = session;
             Ok(())
@@ -372,19 +372,20 @@ extern "system" fn Java_org_kilox_android_NativeEngine_stepFrame<'local>(
             if let Some(gpu) = &session.gpu {
                 gpu.check_device().map_err(BridgeError::Gpu)?;
             }
-            let step =
-                session
-                    .engine
-                    .step_frame(elapsed(nanos)?)
-                    .map_err(|error| {
-                        #[cfg(all(target_os = "android", feature = "wgpu"))]
-                        if let Some(gpu) = &session.gpu {
-                            return BridgeError::Gpu(gpu.check_device().err().unwrap_or_else(|| {
-                        format!("guest/GPU frame failed ({error}); reopen the MIDlet to restart")
-                    }));
-                        }
-                        BridgeError::Engine(error)
-                    })?;
+            let step = session
+                .engine
+                .step_frame(elapsed(nanos)?)
+                .map_err(|error| {
+                    #[cfg(all(target_os = "android", feature = "wgpu"))]
+                    if let Some(gpu) = &session.gpu {
+                        return BridgeError::Gpu(
+                            gpu.check_device()
+                                .err()
+                                .unwrap_or_else(|| format!("guest/GPU frame failed ({error})")),
+                        );
+                    }
+                    BridgeError::Engine(error)
+                })?;
             if !output.is_null() {
                 let pixels = session.engine.framebuffer_argb();
                 if !pixels.is_empty() {

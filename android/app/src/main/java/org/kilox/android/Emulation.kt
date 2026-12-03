@@ -6,7 +6,9 @@ import android.graphics.Bitmap
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
+import android.view.Surface
 import java.io.File
+import java.util.concurrent.CountDownLatch
 
 internal const val KILOX_LOG = "KiloxAndroid"
 private const val FRAME_NS = 1_000_000_000L / FRAME_HZ
@@ -14,7 +16,8 @@ private const val FRAME_NS = 1_000_000_000L / FRAME_HZ
 internal class Emulation(
     private val context: Context,
     private val surface: GuestSurface,
-    private val proof: Boolean,
+    private val scale: Int,
+    private val mixed: Boolean,
     private val mode: String?,
     private val reportError: (String) -> Unit
 ) {
@@ -28,21 +31,34 @@ internal class Emulation(
     private var guestState = 0
     private var advanceStart = false
     private var foreground = false
+    private var closed = false
+    private var useGpu = false
+    private var window: Surface? = null
+    private var windowWidth = 0
+    private var windowHeight = 0
+    private var gpuFrameReported = false
     private var previous = 0L
     private var deadline = 0L
     private var bitmap: Bitmap? = null
     private val pixels = IntArray(LOGICAL_WIDTH * LOGICAL_HEIGHT)
     private var audio: PcmOutput? = null
     private var lastProof = -1
+    private val benchmark = if (mode == "benchmark" && mixed) FrameBenchmark() else null
     private val tick = Runnable { guarded { frame() } }
 
     fun resume() = dispatch {
         if (foreground) return@dispatch
-        if (handle == 0L) open() else {
+        foreground = true
+        if (handle == 0L) {
+            openIfReady()
+        } else {
             NativeEngine.setPaused(handle, false)
             Log.i(KILOX_LOG, "Host resumed")
+            startTicks()
         }
-        foreground = true
+    }
+
+    private fun startTicks() {
         audio?.resume()
         previous = System.nanoTime()
         deadline = previous
@@ -61,6 +77,49 @@ internal class Emulation(
         }
         if (handle != 0L) NativeEngine.setPaused(handle, true)
         Log.i(KILOX_LOG, "Host paused (guest=$guestState)")
+    }
+
+    fun surfaceChanged(newWindow: Surface, width: Int, height: Int) = dispatch {
+        window = newWindow
+        windowWidth = width
+        windowHeight = height
+        if (handle != 0L && useGpu) {
+            NativeEngine.setSurface(handle, newWindow, width, height)
+            gpuFrameReported = false
+        } else if (handle == 0L) {
+            openIfReady()
+        }
+        Log.i(KILOX_LOG, "Surface changed: ${width}x${height}")
+    }
+
+    fun surfaceDestroyed() {
+        // Android may destroy the producer as soon as this callback returns.
+        // Detach on the owner after any in-progress presentation, with no UI
+        // drawing lock held and no dependency on a callback to the main thread.
+        val detached = CountDownLatch(1)
+        if (worker.post {
+            try {
+                guarded {
+                    window = null
+                    windowWidth = 0
+                    windowHeight = 0
+                    if (handle != 0L && useGpu) NativeEngine.setSurface(handle, null, 0, 0)
+                }
+            } finally {
+                detached.countDown()
+            }
+        }) {
+            var interrupted = false
+            while (true) {
+                try {
+                    detached.await()
+                    break
+                } catch (_: InterruptedException) {
+                    interrupted = true
+                }
+            }
+            if (interrupted) Thread.currentThread().interrupt()
+        }
     }
 
     fun key(code: Int, pressed: Boolean) = dispatch {
@@ -97,6 +156,7 @@ internal class Emulation(
     }
 
     private fun guarded(action: () -> Unit) {
+        if (closed) return
         try {
             action()
         } catch (failure: Exception) {
@@ -110,14 +170,25 @@ internal class Emulation(
         }
     }
 
-    private fun open() {
+    private fun openIfReady() {
+        val initialWindow = window ?: return
+        if (!foreground || windowWidth <= 0 || windowHeight <= 0 || !initialWindow.isValid) return
+        val fixture = if (mixed) "m3g-mixed-screen.jar" else "android-embedding.jar"
         val jar = if (mode == "bad-jar") byteArrayOf(1, 2, 3) else
-            context.assets.open("android-embedding.jar").use { it.readBytes() }
-        val directory = File(context.filesDir, "embedding-rms")
-        handle = NativeEngine.create(jar, directory.absolutePath, LOGICAL_WIDTH, LOGICAL_HEIGHT, AUDIO_RATE)
+            context.assets.open(fixture).use { it.readBytes() }
+        val directory = File(context.filesDir, if (mixed) "mixed-rms" else "embedding-rms")
+        handle = NativeEngine.create(
+            jar, directory.absolutePath, LOGICAL_WIDTH, LOGICAL_HEIGHT, AUDIO_RATE,
+            initialWindow, windowWidth, windowHeight, scale
+        )
+        val info = NativeEngine.rendererInfo(handle)
+        Log.i(KILOX_LOG, info)
+        useGpu = info.startsWith("GPU ready:")
+        if (info.startsWith("Software fallback:")) reportError(info)
         if (mode == "bad-input") NativeEngine.sendPointer(handle, 0, 0, -1)
-        bitmap = Bitmap.createBitmap(LOGICAL_WIDTH, LOGICAL_HEIGHT, Bitmap.Config.ARGB_8888)
-        audio = PcmOutput(proof)
+        if (!useGpu) bitmap = Bitmap.createBitmap(LOGICAL_WIDTH, LOGICAL_HEIGHT, Bitmap.Config.ARGB_8888)
+        audio = PcmOutput(mode == "proof")
+        startTicks()
     }
 
     private fun frame() {
@@ -137,17 +208,41 @@ internal class Emulation(
             // Boot already drove the first tick. Present and pump without
             // advancing the virtual clock twice.
             val frameElapsed = if (guestState == 0) 0 else elapsed
-            guestState = NativeEngine.stepFrame(handle, frameElapsed, pixels)
+            val measure = benchmark != null && window != null && !benchmark.finished
+            if (measure) {
+                // The mixed fixture repaints on pointer input. Never send x=120,
+                // which intentionally exercises a different guest readback path.
+                val x = 8 + benchmark.index % 12
+                NativeEngine.sendPointer(handle, x, 12, NativeEngine.PRESS)
+                NativeEngine.sendPointer(handle, x, 12, NativeEngine.RELEASE)
+            }
+            guestState = NativeEngine.stepFrame(handle, frameElapsed, if (useGpu) null else pixels)
             if (guestState == NativeEngine.DESTROYED) {
                 Log.i(KILOX_LOG, "MIDlet exited")
                 release()
                 return
             }
-            bitmap?.let {
-                it.setPixels(pixels, 0, LOGICAL_WIDTH, 0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT)
-                if (surface.present(it) && proof) frameProof()
+            val posted = if (useGpu) {
+                val presented = NativeEngine.drawGpu(handle)
+                if (presented && !gpuFrameReported) {
+                    Log.i(KILOX_LOG, "GPU frame posted: ${NativeEngine.gpuStats(handle)}")
+                    gpuFrameReported = true
+                    if (mode == "device-loss") NativeEngine.destroyGpuForTest(handle)
+                }
+                presented
+            } else {
+                val image = checkNotNull(bitmap)
+                image.setPixels(pixels, 0, LOGICAL_WIDTH, 0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT)
+                val presented = surface.present(image)
+                if (presented && mode == "proof") frameProof()
+                presented
             }
             audio?.pump(handle)
+            if (measure && posted) {
+                benchmark?.add(System.nanoTime() - now)?.let { summary ->
+                    Log.i(KILOX_LOG, "Frame benchmark: $summary ${NativeEngine.gpuStats(handle)}")
+                }
+            }
         }
         val after = System.nanoTime()
         deadline = maxOf(deadline + FRAME_NS, after)
@@ -171,8 +266,10 @@ internal class Emulation(
     }
 
     private fun release() {
+        if (closed) return
+        closed = true
         foreground = false
-        worker.removeCallbacksAndMessages(null)
+        worker.removeCallbacks(tick)
         try {
             audio?.close()
         } finally {
@@ -188,5 +285,20 @@ internal class Emulation(
                 thread.quitSafely()
             }
         }
+    }
+}
+
+private class FrameBenchmark {
+    private val samples = LongArray(90)
+    var index = 0
+        private set
+    val finished get() = index == samples.size + 20
+
+    fun add(nanos: Long): String? {
+        if (index >= 20) samples[index - 20] = nanos
+        index++
+        if (!finished) return null
+        samples.sort()
+        return "n=${samples.size} medianNs=${samples[samples.size / 2]} p95Ns=${samples[85]}"
     }
 }

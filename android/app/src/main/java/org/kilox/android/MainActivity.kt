@@ -18,7 +18,13 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         val debug = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
         val mode = if (debug) intent.getStringExtra("kilox_probe") else null
-        guestSurface = GuestSurface(this) { x, y, action -> emulation.pointer(x, y, action) }
+        val scale = intent.getIntExtra("kilox_scale", 0)
+        val mixed = intent.getStringExtra("kilox_fixture") == "mixed"
+        guestSurface = GuestSurface(
+            this, { x, y, action -> emulation.pointer(x, y, action) },
+            { surface, width, height -> emulation.surfaceChanged(surface, width, height) },
+            { emulation.surfaceDestroyed() }
+        )
         status = TextView(this).apply { text = "Kilox MIDlet" }
         val buttons = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -45,7 +51,7 @@ class MainActivity : Activity() {
                 insets
             }
         })
-        emulation = Emulation(applicationContext, guestSurface, mode == "proof", mode) { message ->
+        emulation = Emulation(applicationContext, guestSurface, scale, mixed, mode) { message ->
             runOnUiThread { status.text = message }
         }
     }

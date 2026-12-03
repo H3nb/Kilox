@@ -4,20 +4,26 @@ package org.kilox.android
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.graphics.Rect
+import android.graphics.RectF
 import android.view.MotionEvent
+import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 
 internal const val LOGICAL_WIDTH = 240
 internal const val LOGICAL_HEIGHT = 320
 
-internal class GuestSurface(context: Context, private val pointer: (Int, Int, Int) -> Unit) :
+internal class GuestSurface(
+    context: Context,
+    private val pointer: (Int, Int, Int) -> Unit,
+    private val changed: (Surface, Int, Int) -> Unit,
+    private val destroyed: () -> Unit
+) :
     SurfaceView(context), SurfaceHolder.Callback {
     private val drawing = Any()
     private var available = false
-    private val drawBounds = Rect()
-    private val touchBounds = Rect()
+    private val drawBounds = RectF()
+    private val touchBounds = RectF()
     private var pointerId = -1
     private var touchX = 0
     private var touchY = 0
@@ -29,12 +35,18 @@ internal class GuestSurface(context: Context, private val pointer: (Int, Int, In
 
     override fun surfaceCreated(holder: SurfaceHolder) {
         synchronized(drawing) { available = true }
+        android.util.Log.i(KILOX_LOG, "Surface created")
     }
 
-    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        changed(holder.surface, width, height)
+    }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         synchronized(drawing) { available = false }
+        cancelTouch()
+        destroyed()
+        android.util.Log.i(KILOX_LOG, "Surface destroyed")
     }
 
     // Only hardware-independent Canvas work here. surfaceDestroyed waits for
@@ -99,11 +111,12 @@ internal class GuestSurface(context: Context, private val pointer: (Int, Int, In
         pointer(touchX, touchY, action)
     }
 
-    private fun fit(out: Rect, width: Int, height: Int) {
-        val fittedWidth = minOf(width, height * LOGICAL_WIDTH / LOGICAL_HEIGHT)
-        val fittedHeight = minOf(height, width * LOGICAL_HEIGHT / LOGICAL_WIDTH)
-        val left = (width - fittedWidth) / 2
-        val top = (height - fittedHeight) / 2
-        out.set(left, top, left + fittedWidth, top + fittedHeight)
+    private fun fit(out: RectF, width: Int, height: Int) {
+        val scale = minOf(width.toDouble() / LOGICAL_WIDTH, height.toDouble() / LOGICAL_HEIGHT)
+        val fittedWidth = scale * LOGICAL_WIDTH
+        val fittedHeight = scale * LOGICAL_HEIGHT
+        val left = (width - fittedWidth) * 0.5
+        val top = (height - fittedHeight) * 0.5
+        out.set(left.toFloat(), top.toFloat(), (left + fittedWidth).toFloat(), (top + fittedHeight).toFloat())
     }
 }
