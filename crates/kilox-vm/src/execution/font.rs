@@ -100,6 +100,22 @@ impl FontSpec {
         BitmapFont::with_appearance(height, self.face == 32, self.style)
     }
 
+    pub(super) fn screen_font(self, bitmap: BitmapFont) -> kilox_host::FontSpec {
+        use kilox_host::FontFace2d;
+        kilox_host::FontSpec {
+            face: match self.face {
+                32 => FontFace2d::Monospace,
+                64 => FontFace2d::Proportional,
+                _ => FontFace2d::System,
+            },
+            height: bitmap.height() as u8,
+            baseline: bitmap.baseline() as u8,
+            bold: self.style & 1 != 0,
+            italic: self.style & 2 != 0,
+            underlined: self.style & 4 != 0,
+        }
+    }
+
     #[cfg(feature = "legacy-checkpoint")]
     pub(super) fn encode(self, writer: &mut CheckpointWriter) -> Result<(), CheckpointError> {
         writer.push(&[self.face, self.style, self.size])
@@ -309,7 +325,7 @@ fn int(value: Value) -> i32 {
     value
 }
 
-fn text_error(error: TextError) -> LcduiFault {
+pub(super) fn text_error(error: TextError) -> LcduiFault {
     match error {
         TextError::InvalidAnchor => LcduiFault::Guest(ClassId::IllegalArgumentException),
         _ => ExecutionError::UnsupportedClassOperation.into(),
@@ -441,13 +457,13 @@ impl IntMachine {
             _ => {}
         }
 
-        let bitmap = match font {
+        let spec = match font {
             None => FontSpec::default(),
             Some(id) => heap_object(&self.objects, *id)
                 .and_then(read_font)
                 .ok_or(ExecutionError::UnsupportedClassOperation)?,
-        }
-        .bitmap();
+        };
+        let bitmap = spec.bitmap();
         let coordinates = &args[args.len() - 3..];
         let point = Point {
             x: int(coordinates[0]),
@@ -510,9 +526,14 @@ impl IntMachine {
             self.ui
                 .as_mut()
                 .ok_or(ExecutionError::InvalidHeapState)?
-                .draw_screen(self.renderer_3d.as_deref_mut(), &mut state, |graphics| {
-                    draw(graphics, &units[selection])
-                })?;
+                .draw_screen_text(
+                    self.renderer_3d.as_deref_mut(),
+                    &mut state,
+                    (bitmap, spec.screen_font(bitmap)),
+                    &units[selection],
+                    point,
+                    anchor,
+                )?;
         }
         Ok(None)
     }

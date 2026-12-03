@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 pub mod audio;
+pub mod draw2d;
 pub mod input;
 pub mod net;
 pub mod platform;
@@ -14,6 +15,7 @@ pub mod storage;
 pub mod surface;
 
 pub use audio::{LiveMidiEvent, MAX_LIVE_MIDI_BACKLOG};
+pub use draw2d::{DrawCommand2d, FontFace2d, FontSpec, ImageTransform2d, Shape2d};
 pub use input::{InputEvent, KeyInput, PointerInput, TimedInput};
 pub use net::{HttpRequest, HttpResponse, HttpTransport, HttpTransportError};
 pub use platform::{

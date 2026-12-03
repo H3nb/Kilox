@@ -11,11 +11,14 @@ use super::{
 };
 use crate::graphics::{
     image::{ImageRegionCopyError, PngDecodeError, RasterImage, MAX_ENCODED_PNG_BYTES},
-    Graphics, GraphicsError, GraphicsState, ImageAnchor, ImageTransform, Region, RgbLayout,
-    StrokeStyle,
+    GraphicsError, GraphicsState, ImageAnchor, ImageTransform, Region, RgbLayout, StrokeStyle,
 };
 use crate::surface::{Point, SurfaceError, MAX_PIXELS};
 use std::borrow::Cow;
+
+mod draw;
+
+use draw::blit;
 
 // Graphics width is nonzero and bounded by MAX_PIXELS. Reserve its high bit
 // for dotted strokes so previously encoded widths still describe solid state.
@@ -695,78 +698,6 @@ fn region(arguments: &[Value]) -> Region {
     }
 }
 
-fn draw(call: LcduiCall, graphics: &mut Graphics<'_>, arguments: &[Value]) {
-    let point = |offset| Point {
-        x: int(arguments[offset]),
-        y: int(arguments[offset + 1]),
-    };
-    match call {
-        LcduiCall::FillRect => graphics.fill_rect(region(arguments)),
-        LcduiCall::FillRoundRect => {
-            graphics.fill_round_rect(region(arguments), int(arguments[4]), int(arguments[5]))
-        }
-        LcduiCall::DrawRoundRect => {
-            graphics.draw_round_rect(region(arguments), int(arguments[4]), int(arguments[5]))
-        }
-        LcduiCall::DrawRect => graphics.draw_rect(region(arguments)),
-        LcduiCall::DrawLine => graphics.draw_line(point(0), point(2)),
-        LcduiCall::FillTriangle => graphics.fill_triangle(point(0), point(2), point(4)),
-        LcduiCall::FillArc => {
-            graphics.fill_arc(region(arguments), int(arguments[4]), int(arguments[5]))
-        }
-        LcduiCall::DrawArc => {
-            graphics.draw_arc(region(arguments), int(arguments[4]), int(arguments[5]))
-        }
-        _ => unreachable!("verified drawing operation"),
-    }
-}
-
-fn blit(
-    call: LcduiCall,
-    graphics: &mut Graphics<'_>,
-    source: &ObjectBody,
-    arguments: &[Value],
-) -> Result<(), LcduiFault> {
-    match (call, source) {
-        (LcduiCall::DrawImage, ObjectBody::Image(image)) => graphics.draw_image(
-            image.surface(),
-            Point {
-                x: int(arguments[1]),
-                y: int(arguments[2]),
-            },
-            ImageAnchor::try_from(int(arguments[3])).map_err(graphics_error)?,
-        ),
-        (LcduiCall::DrawRegion, ObjectBody::Image(image)) => graphics.draw_region(
-            image.surface(),
-            region(&arguments[1..]),
-            ImageTransform::try_from(int(arguments[5])).map_err(graphics_error)?,
-            Point {
-                x: int(arguments[6]),
-                y: int(arguments[7]),
-            },
-            ImageAnchor::try_from(int(arguments[8])).map_err(graphics_error)?,
-        ),
-        (LcduiCall::DrawRgb, ObjectBody::IntArray(data)) => {
-            let alpha = match int(arguments[7]) {
-                0 => false,
-                1 => true,
-                _ => return Err(ExecutionError::UnsupportedClassOperation.into()),
-            };
-            graphics.draw_rgb_int(
-                data,
-                RgbLayout {
-                    offset: int(arguments[1]),
-                    scanlength: int(arguments[2]),
-                },
-                region(&arguments[3..]),
-                alpha,
-            )
-        }
-        _ => unreachable!("validated blit source"),
-    }
-    .map_err(graphics_error)
-}
-
 fn surface_error(error: SurfaceError) -> LcduiFault {
     match error {
         SurfaceError::AllocationFailed => ExecutionError::AllocationFailed.into(),
@@ -1230,12 +1161,16 @@ impl IntMachine {
                     let ObjectBody::Graphics { state, .. } = &mut graphics.body else {
                         unreachable!("validated Graphics");
                     };
-                    self.ui
-                        .as_mut()
-                        .ok_or(ExecutionError::InvalidHeapState)?
-                        .draw_screen(self.renderer_3d.as_deref_mut(), state, |mut graphics| {
+                    let ui = self.ui.as_mut().ok_or(ExecutionError::InvalidHeapState)?;
+                    let renderer = self.renderer_3d.as_deref_mut();
+                    if call == LcduiCall::DrawRgb {
+                        ui.draw_screen(renderer, state, |mut graphics| {
                             blit(call, &mut graphics, &source.body, &arguments[1..])
                         })?;
+                    } else {
+                        let image = draw::image_blit(call, &source.body, &arguments[1..])?;
+                        ui.draw_screen_blit(renderer, state, image)?;
+                    }
                 }
                 Ok(None)
             }
@@ -1281,6 +1216,7 @@ impl IntMachine {
             | LcduiCall::FillTriangle
             | LcduiCall::FillArc
             | LcduiCall::DrawArc => {
+                let shape = draw::shape(call, &arguments[1..])?;
                 let ObjectBody::Graphics { target, .. } = &self.objects[receiver].body else {
                     unreachable!("validated Graphics")
                 };
@@ -1292,10 +1228,7 @@ impl IntMachine {
                     self.ui
                         .as_mut()
                         .ok_or(ExecutionError::InvalidHeapState)?
-                        .draw_screen(self.renderer_3d.as_deref_mut(), state, |mut graphics| {
-                            draw(call, &mut graphics, &arguments[1..]);
-                            Ok::<_, LcduiFault>(())
-                        })?;
+                        .draw_screen_shape(self.renderer_3d.as_deref_mut(), state, shape, None)?;
                     return Ok(None);
                 }
                 let GraphicsTarget::Image(target) = target else {
@@ -1312,7 +1245,7 @@ impl IntMachine {
                 let mut graphics = image
                     .bind_graphics(state)
                     .map_err(|_| ExecutionError::UnsupportedClassOperation)?;
-                draw(call, &mut graphics, &arguments[1..]);
+                super::screen_raster::raster_shape(&mut graphics, shape, None)?;
                 Ok(None)
             }
             _ => unreachable!("static LCDUI calls handled above"),

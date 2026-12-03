@@ -7,6 +7,7 @@
 use crate::surface::{pixel_count, Point, Rect, Surface};
 
 mod arc;
+mod command;
 pub mod image;
 pub mod nokia;
 mod polygon;
@@ -14,14 +15,7 @@ mod rounded_rect;
 pub mod text;
 mod triangle;
 
-/// Signed extents preserve the empty-rectangle behavior of LCDUI operations.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Region {
-    pub x: i32,
-    pub y: i32,
-    pub width: i32,
-    pub height: i32,
-}
+pub use kilox_host::draw2d::Region;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RgbLayout {
@@ -580,19 +574,20 @@ impl<'a> Graphics<'a> {
         destination: Point,
         anchor: ImageAnchor,
     ) -> Result<(), GraphicsError> {
-        if region.width < 0 || region.height < 0 {
-            return Err(GraphicsError::InvalidRegion);
-        }
-        validate_region(image, region)?;
-        if region.width == 0 || region.height == 0 {
+        let command::RegionPlacement {
+            origin,
+            size: (width, height),
+        } = command::region_placement(
+            image,
+            region,
+            transform,
+            destination,
+            anchor,
+            self.state.translation,
+        )?;
+        if width == 0 || height == 0 {
             return Ok(());
         }
-        let (width, height) = transform.dimensions(region.width as u32, region.height as u32);
-        let (anchor_x, anchor_y) = anchor.offsets(width, height);
-        let origin = (
-            i64::from(destination.x) + i64::from(self.state.translation.x) - anchor_x,
-            i64::from(destination.y) + i64::from(self.state.translation.y) - anchor_y,
-        );
         let area = intersect_bounds(origin, (width, height), self.state.clip);
         if area.width == 0 || area.height == 0 {
             return Ok(());

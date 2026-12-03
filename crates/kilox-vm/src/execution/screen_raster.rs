@@ -9,6 +9,9 @@ use super::{
     ObjectId, SchedulerMachine,
 };
 
+mod draw2d;
+pub(super) use draw2d::{raster_shape, SurfaceBlit};
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(super) struct ScreenRaster {
     layer: Option<Surface>,

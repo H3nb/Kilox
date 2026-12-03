@@ -698,6 +698,23 @@ pub trait Renderer3d: Send {
 /// All coordinates and input rasters are logical. The host keeps its published
 /// frame separate from the raster modified by the guest.
 pub trait ResidentScreen: Send {
+    /// Opts in to command submission. The VM keeps CPU layers batched when
+    /// this is false, and otherwise flushes them before offering a command.
+    fn supports_2d_commands(&self) -> bool {
+        false
+    }
+
+    /// Applies a logical command to the working raster. `cpu` supplies initial
+    /// pixels if the host raster is invalid. `Ok(false)` leaves both working
+    /// and published pixels unchanged so the caller can rasterize on the CPU.
+    fn submit_2d(
+        &mut self,
+        _cpu: &Surface,
+        _command: &crate::DrawCommand2d<'_>,
+    ) -> Result<bool, RenderError3d> {
+        Ok(false)
+    }
+
     fn compose(&mut self, cpu: &Surface, layer: &Surface, area: Rect) -> Result<(), RenderError3d>;
     fn flush_game_buffer(
         &mut self,

@@ -9,10 +9,13 @@
 //! Row spacing, title height, line wrapping and scrolling remain host layout
 //! policy; this is not a complete LCDUI layout engine.
 
-use super::{choice::ChoiceGroupKind, ExecutionError};
+use super::{
+    choice::ChoiceGroupKind, font::FontSpec, lcdui::LcduiFault, ui::UiState, ExecutionError,
+};
 use crate::graphics::text::{BitmapFont, TextError};
 use crate::graphics::{Graphics, GraphicsState, ImageAnchor, ImageTransform, Region};
 use crate::surface::{Point, Rect, Surface};
+use kilox_host::{Renderer3d, Shape2d};
 
 const WHITE: u32 = 0xffff_ffff;
 const TITLE_COLOR: u32 = 0xff18_3550;
@@ -39,12 +42,12 @@ pub(super) fn canvas_command_row_height() -> u32 {
 }
 
 pub(super) fn paint_canvas_command_row(
-    screen: &mut Surface,
+    ui: &mut UiState,
+    mut renderer: Option<&mut (dyn Renderer3d + Send + 'static)>,
     top: u32,
     label: &[u16],
-    screen_layer: bool,
 ) -> Result<(), ExecutionError> {
-    let (width, height) = screen.dimensions();
+    let (width, height) = ui.screen.dimensions();
     let row = Rect {
         origin: Point {
             x: 0,
@@ -53,23 +56,42 @@ pub(super) fn paint_canvas_command_row(
         width,
         height: height - top,
     };
-    screen.fill(row, WHITE);
-    let mut state = GraphicsState::from_parts((width, height), row.origin, row, TITLE_COLOR)
+    let mut state = GraphicsState::from_parts((width, height), row.origin, row, WHITE)
         .map_err(|_| ExecutionError::InvalidHeapState)?;
-    let mut graphics = if screen_layer {
-        Graphics::bind_screen_layer(screen, &mut state)
-    } else {
-        Graphics::bind(screen, &mut state)
-    }
-    .map_err(|_| ExecutionError::InvalidHeapState)?;
-    draw_title(
-        &mut graphics,
-        label,
-        width,
-        row.height,
-        side_padding(width),
-        BitmapFont::unifont(),
+    let host_error = |error| match error {
+        LcduiFault::Host(error) => error,
+        LcduiFault::Guest(_) => ExecutionError::InvalidHeapState,
+    };
+    let font = BitmapFont::unifont();
+    let parts = title_parts(label, width, row.height, side_padding(width), font)?;
+    ui.draw_screen_shape(
+        renderer.as_deref_mut(),
+        &mut state,
+        Shape2d::FillRect(Region {
+            x: 0,
+            y: 0,
+            width: width as i32,
+            height: row.height as i32,
+        }),
+        None,
     )
+    .map_err(host_error)?;
+    state.set_color(TITLE_COLOR);
+    let spec = FontSpec::default().screen_font(font);
+    for (units, point) in parts {
+        if !units.is_empty() {
+            ui.draw_screen_text(
+                renderer.as_deref_mut(),
+                &mut state,
+                (font, spec),
+                units,
+                point,
+                0,
+            )
+            .map_err(host_error)?;
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy)]
@@ -350,6 +372,24 @@ fn draw_title(
     horizontal_padding: u32,
     font: BitmapFont,
 ) -> Result<(), ExecutionError> {
+    graphics.state_mut().set_color(TITLE_COLOR);
+    for (units, point) in title_parts(title, screen_width, row_height, horizontal_padding, font)? {
+        if !units.is_empty() {
+            graphics
+                .draw_text(font, units, point, 0)
+                .map_err(map_text_error)?;
+        }
+    }
+    Ok(())
+}
+
+fn title_parts(
+    title: &[u16],
+    screen_width: u32,
+    row_height: u32,
+    horizontal_padding: u32,
+    font: BitmapFont,
+) -> Result<[(&[u16], Point); 2], ExecutionError> {
     let available_width = screen_width.saturating_sub(horizontal_padding.saturating_mul(2));
     let (prefix_len, ellipsis_len) = title_layout(title, available_width, font);
     let y = row_height.saturating_sub(font.height()) / 2;
@@ -358,28 +398,17 @@ fn draw_title(
         y: i32::try_from(y).map_err(|_| ExecutionError::InvalidHeapState)?,
     };
 
-    graphics.state_mut().set_color(TITLE_COLOR);
-    if prefix_len != 0 {
-        graphics
-            .draw_text(font, &title[..prefix_len], point, 0)
-            .map_err(map_text_error)?;
-    }
-    if ellipsis_len != 0 {
-        let prefix_width = measure_units(&title[..prefix_len], font);
-        let marker_x = horizontal_padding.saturating_add(prefix_width);
-        graphics
-            .draw_text(
-                font,
-                &ELLIPSIS[..ellipsis_len],
-                Point {
-                    x: i32::try_from(marker_x).map_err(|_| ExecutionError::InvalidHeapState)?,
-                    y: point.y,
-                },
-                0,
-            )
-            .map_err(map_text_error)?;
-    }
-    Ok(())
+    let prefix = &title[..prefix_len];
+    let marker_x = horizontal_padding.saturating_add(if ellipsis_len == 0 {
+        0
+    } else {
+        measure_units(prefix, font)
+    });
+    let marker = Point {
+        x: i32::try_from(marker_x).map_err(|_| ExecutionError::InvalidHeapState)?,
+        y: point.y,
+    };
+    Ok([(prefix, point), (&ELLIPSIS[..ellipsis_len], marker)])
 }
 
 fn title_layout(title: &[u16], available_width: u32, font: BitmapFont) -> (usize, usize) {

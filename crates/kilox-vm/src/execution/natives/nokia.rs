@@ -3,6 +3,7 @@
 //! backed directly by `kilox-graphics::nokia`.
 
 use crate::execution::lcdui::{graphics_error, LcduiFault};
+use crate::execution::screen_raster::SurfaceBlit;
 use crate::execution::*;
 use crate::graphics::nokia::{IntPixelFormat, Manipulation, NokiaError, ShortPixelFormat};
 use crate::graphics::{Graphics, ImageAnchor, Region, RgbLayout};
@@ -82,11 +83,16 @@ pub(super) fn draw_image(
             let Some(ui) = machine.ui.as_mut() else {
                 return Err(ExecutionError::InvalidHeapState.into());
             };
-            ui.draw_screen(machine.renderer_3d.as_deref_mut(), state, |mut graphics| {
-                graphics
-                    .draw_nokia_image(source.surface(), Point { x, y }, anchor, manipulation)
-                    .map_err(graphics_error)
-            })?;
+            ui.draw_screen_blit(
+                machine.renderer_3d.as_deref_mut(),
+                state,
+                SurfaceBlit::image(
+                    source.surface(),
+                    manipulation.image_transform(),
+                    Point { x, y },
+                    anchor,
+                ),
+            )?;
         }
         GraphicsTarget::Image(target_id) => {
             let target_idx = machine.lcdui_index(Value::Object(target_id), ClassId::Image)?;
@@ -172,6 +178,24 @@ pub(super) fn draw_triangle(
     };
     let argb = local_int(machine, frame_index, 7)? as u32;
     let fill = local_int(machine, frame_index, 8)? != 0;
+    if let ObjectBody::Graphics {
+        state,
+        target: GraphicsTarget::Screen { .. },
+        ..
+    } = &mut machine.objects[g_idx].body
+    {
+        let shape = if fill {
+            kilox_host::Shape2d::FillTriangle([a, b, c])
+        } else {
+            kilox_host::Shape2d::DrawTriangle([a, b, c])
+        };
+        machine
+            .ui
+            .as_mut()
+            .ok_or(ExecutionError::InvalidHeapState)?
+            .draw_screen_shape(machine.renderer_3d.as_deref_mut(), state, shape, Some(argb))?;
+        return Ok(None);
+    }
     with_graphics(machine, g_idx, false, |graphics| {
         if fill {
             graphics.fill_nokia_triangle(a, b, c, argb);

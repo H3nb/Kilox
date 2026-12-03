@@ -120,6 +120,12 @@ impl ShortPixelFormat {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Manipulation(ImageTransform);
 
+impl Manipulation {
+    pub fn image_transform(self) -> ImageTransform {
+        self.0
+    }
+}
+
 impl TryFrom<i32> for Manipulation {
     type Error = NokiaError;
 

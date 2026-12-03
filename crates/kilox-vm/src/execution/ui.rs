@@ -2670,20 +2670,11 @@ impl SchedulerMachine {
                     ExecutionError::InvalidHeapState
                 })?
                 .short_label;
-            let (width, height) = ui.screen.dimensions();
-            ui.with_screen_layer(
+            form_render::paint_canvas_command_row(
+                ui,
                 self.engine.renderer_3d.as_deref_mut(),
-                Rect {
-                    origin: Point {
-                        x: 0,
-                        y: dimensions.1 as i32,
-                    },
-                    width,
-                    height: height - dimensions.1,
-                },
-                |surface, layer| {
-                    form_render::paint_canvas_command_row(surface, dimensions.1, label, layer)
-                },
+                dimensions.1,
+                label,
             )?;
         }
         Ok(lease)

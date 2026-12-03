@@ -51,6 +51,22 @@ impl std::fmt::Debug for BitmapFont {
 }
 
 impl BitmapFont {
+    /// Validates the text and anchor, then locates the line in logical screen coordinates.
+    pub fn text_origin(
+        self,
+        units: &[u16],
+        position: Point,
+        anchor: i32,
+        translation: Point,
+    ) -> Result<(i64, i64), TextError> {
+        let anchor = TextAnchor::try_from(anchor)?;
+        let (dx, dy) = anchor.offsets(self.measure(units)?, self);
+        Ok((
+            i64::from(position.x) + i64::from(translation.x) - dx,
+            i64::from(position.y) + i64::from(translation.y) - dy,
+        ))
+    }
+
     pub const fn unifont() -> Self {
         Self {
             data: UNIFONT,
@@ -270,15 +286,11 @@ impl Graphics<'_> {
         position: Point,
         anchor: i32,
     ) -> Result<(), TextError> {
-        let anchor = TextAnchor::try_from(anchor)?;
-        let width = font.measure(units)?;
+        let (mut x, y) = font.text_origin(units, position, anchor, self.state.translation)?;
         let clip = self.state.clip;
         if units.is_empty() || clip.width == 0 || clip.height == 0 || self.state.alpha() == 0 {
             return Ok(());
         }
-        let (dx, dy) = anchor.offsets(width, font);
-        let mut x = i64::from(position.x) + i64::from(self.state.translation.x) - dx;
-        let y = i64::from(position.y) + i64::from(self.state.translation.y) - dy;
         let top = y.max(i64::from(clip.origin.y));
         let bottom =
             (y + i64::from(font.height())).min(i64::from(clip.origin.y) + i64::from(clip.height));
