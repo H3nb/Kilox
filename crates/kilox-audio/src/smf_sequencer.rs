@@ -388,9 +388,11 @@ impl SmfSequencer {
         self.live_messages.enqueue(events);
     }
 
-    pub(crate) fn render(&mut self, left: &mut [f32], right: &mut [f32]) {
+    pub(crate) fn deliver_live_events(&mut self) {
         self.live_messages.deliver(&mut self.synth, false);
+    }
 
+    pub(crate) fn render(&mut self, left: &mut [f32], right: &mut [f32]) {
         let total = left.len().min(right.len());
         let nanos_per_frame = 1_000_000_000.0 / f64::from(self.sample_rate_hz);
         let mut offset = 0usize;

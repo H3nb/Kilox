@@ -4,17 +4,21 @@
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
+mod ready_pcm;
 mod streams;
 
-use crate::live_midi::ActiveLiveMidi;
+use crate::live_midi::{ActiveLiveMidi, SourcePhase};
 use crate::smf_sequencer::{ParsedSmf, SmfSequencer};
 use crate::{
     AacVoiceInput, LiveMidiVoiceInput, MidiVoiceInput, Mp3VoiceInput, PcmVoiceInput,
     PlaybackFailure, SoundBank,
 };
+use ready_pcm::ReadyPcm;
+pub(crate) use streams::BufferedStreams;
 use streams::{StreamBatch, Streams};
 
 const MAX_PAUSED_MIDI: usize = 4;
+const MIX_BLOCK_FRAMES: usize = 256;
 const MIDI_RESUME_TOLERANCE_NANOS: u64 = 250_000_000;
 const SOFT_CLIP_KNEE: f32 = 0.85;
 const GAIN_RAMP_SECONDS: f32 = 0.004; // 4 ms smooth volume ramp
@@ -355,6 +359,7 @@ struct ActiveMidi {
     handle: u64,
     fingerprint: MidiFingerprint,
     sequencer: SmfSequencer,
+    source: SourcePhase,
     last_vm_remaining: i32,
     remaining_passes: i32,
     gain: GainRamp,
@@ -390,6 +395,7 @@ impl ActiveMidi {
             handle: voice.handle,
             fingerprint,
             sequencer,
+            source: SourcePhase::default(),
             last_vm_remaining: voice.remaining_passes,
             remaining_passes: voice.remaining_passes,
             gain: GainRamp::new(voice.volume.clamp(0, 100) as f32 / 100.0),
@@ -432,7 +438,7 @@ impl ActiveMidi {
             && (voice.position_nanos < self.last_position_nanos
                 || voice.remaining_passes != self.last_vm_remaining);
         if seeked_backward || seeked_forward || restarted {
-            self.sequencer.seek_nanos(voice.position_nanos);
+            self.seek(voice.position_nanos);
             self.finished = false;
         }
         if voice.remaining_passes != self.last_vm_remaining {
@@ -443,14 +449,12 @@ impl ActiveMidi {
         self.sequencer.push_live_events(voice.live_events);
     }
 
-    fn mix_into(
-        &mut self,
-        output_rate_hz: u32,
-        scratch_left: &mut Vec<f32>,
-        scratch_right: &mut Vec<f32>,
-        out_left: &mut [f32],
-        out_right: &mut [f32],
-    ) {
+    fn seek(&mut self, position: u64) {
+        self.sequencer.seek_nanos(position);
+        self.source = SourcePhase::default();
+    }
+
+    fn begin_pull(&mut self) {
         if self.finished {
             return;
         }
@@ -464,51 +468,21 @@ impl ActiveMidi {
                 return;
             }
         }
-        let out_frames = out_left.len();
-        let slew = GainRamp::step_for_rate(output_rate_hz);
-        if self.synth_sample_rate == output_rate_hz && self.pitch_milli == 0 {
-            if scratch_left.len() < out_frames {
-                scratch_left.resize(out_frames, 0.0);
-                scratch_right.resize(out_frames, 0.0);
-            }
-            let sl = &mut scratch_left[..out_frames];
-            let sr = &mut scratch_right[..out_frames];
-            self.sequencer.render(sl, sr);
-            for ((dl, dr), (&l, &r)) in out_left
-                .iter_mut()
-                .zip(out_right.iter_mut())
-                .zip(sl.iter().zip(sr.iter()))
-            {
-                let g = self.gain.next(slew);
-                if g > 0.0 {
-                    *dl += l * g;
-                    *dr += r * g;
-                }
-            }
-        } else {
+        self.sequencer.deliver_live_events();
+    }
+
+    fn mix_into(&mut self, output_rate_hz: u32, left: &mut [f32], right: &mut [f32]) {
+        if !self.finished {
             let ratio = (f64::from(self.synth_sample_rate) / f64::from(output_rate_hz))
                 * pitch_ratio(self.pitch_milli);
-            let synth_frames = ((out_frames as f64) * ratio).ceil().max(1.0) as usize;
-            if scratch_left.len() < synth_frames {
-                scratch_left.resize(synth_frames, 0.0);
-                scratch_right.resize(synth_frames, 0.0);
-            }
-            let sl = &mut scratch_left[..synth_frames];
-            let sr = &mut scratch_right[..synth_frames];
-            self.sequencer.render(sl, sr);
-            for frame in 0..out_frames {
-                let g = self.gain.next(slew);
-                if g > 0.0 {
-                    let pos = (frame as f64) * ratio;
-                    let idx0 = (pos.floor() as usize).min(synth_frames - 1);
-                    let idx1 = (idx0 + 1).min(synth_frames - 1);
-                    let frac = (pos - idx0 as f64) as f32;
-                    let l = sl[idx0] + (sl[idx1] - sl[idx0]) * frac;
-                    let r = sr[idx0] + (sr[idx1] - sr[idx0]) * frac;
-                    out_left[frame] += l * g;
-                    out_right[frame] += r * g;
-                }
-            }
+            self.source.mix(
+                ratio,
+                GainRamp::step_for_rate(output_rate_hz),
+                &mut self.gain,
+                left,
+                right,
+                |left, right| self.sequencer.render(left, right),
+            );
         }
     }
 }
@@ -519,12 +493,11 @@ pub(crate) struct MixerState {
     midi: Vec<ActiveMidi>,
     paused_midi: Vec<ActiveMidi>,
     streams: Streams,
+    buffered_streams: Vec<ReadyPcm>,
     live_midi: Vec<ActiveLiveMidi>,
     live_midi_suspended: bool,
-    mix_left: Vec<f32>,
-    mix_right: Vec<f32>,
-    voice_left: Vec<f32>,
-    voice_right: Vec<f32>,
+    mix_left: [f32; MIX_BLOCK_FRAMES],
+    mix_right: [f32; MIX_BLOCK_FRAMES],
 }
 
 impl MixerState {
@@ -535,12 +508,11 @@ impl MixerState {
             midi: Vec::new(),
             paused_midi: Vec::new(),
             streams: Streams::default(),
+            buffered_streams: Vec::new(),
             live_midi: Vec::new(),
             live_midi_suspended: false,
-            mix_left: Vec::new(),
-            mix_right: Vec::new(),
-            voice_left: Vec::new(),
-            voice_right: Vec::new(),
+            mix_left: [0.0; MIX_BLOCK_FRAMES],
+            mix_right: [0.0; MIX_BLOCK_FRAMES],
         }
     }
 
@@ -562,16 +534,21 @@ impl MixerState {
         self.paused_midi.push(voice);
     }
 
-    fn render_stereo(&mut self, frames: usize) {
-        self.mix_left.clear();
-        self.mix_left.resize(frames, 0.0);
-        self.mix_right.clear();
-        self.mix_right.resize(frames, 0.0);
-        if self.voice_left.len() < frames {
-            self.voice_left.resize(frames, 0.0);
-            self.voice_right.resize(frames, 0.0);
+    fn begin_pull(&mut self) {
+        self.streams.begin_pull();
+        for voice in &mut self.midi {
+            voice.begin_pull();
         }
+        if !self.live_midi_suspended {
+            for voice in &mut self.live_midi {
+                voice.begin_pull();
+            }
+        }
+    }
 
+    fn render_stereo(&mut self, frames: usize) {
+        self.mix_left[..frames].fill(0.0);
+        self.mix_right[..frames].fill(0.0);
         let rate = self.output_sample_rate_hz;
         for voice in &mut self.pcm {
             voice.mix_into(
@@ -585,11 +562,12 @@ impl MixerState {
             &mut self.mix_left[..frames],
             &mut self.mix_right[..frames],
         );
+        for pcm in &self.buffered_streams {
+            pcm.mix(&mut self.mix_left[..frames], &mut self.mix_right[..frames]);
+        }
         for voice in &mut self.midi {
             voice.mix_into(
                 rate,
-                &mut self.voice_left,
-                &mut self.voice_right,
                 &mut self.mix_left[..frames],
                 &mut self.mix_right[..frames],
             );
@@ -613,6 +591,7 @@ pub(crate) struct SyncBatch<'a> {
     pub(crate) aac: &'a [AacVoiceInput<'a>],
     pub(crate) live_midi: &'a [LiveMidiVoiceInput<'a>],
     pub(crate) suspend_live_midi: bool,
+    pub(crate) buffered: Option<&'a Mutex<BufferedStreams>>,
 }
 
 pub(crate) fn delivered_midi_sequence(state: &Mutex<MixerState>, handle: u64) -> u64 {
@@ -650,7 +629,22 @@ pub(crate) fn sync_voices(
         aac: aac_inputs,
         live_midi: live_midi_inputs,
         suspend_live_midi,
+        buffered,
     } = batch;
+    // Compressed parsing, seeks and refill work happen before taking the
+    // mixer lock when the frontend is driving a device callback.
+    // Serialize buffered updates until their PCM handles have been published.
+    let mut producer = buffered.map(lock_unpoisoned);
+    let (buffered_pcm, mut buffered_failures) = if let Some(producer) = &mut producer {
+        producer.prepare(mp3_inputs, aac_inputs)
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    let (mp3_inputs, aac_inputs) = if buffered.is_some() {
+        (&[][..], &[][..])
+    } else {
+        (mp3_inputs, aac_inputs)
+    };
     if pcm_inputs.is_empty()
         && midi_inputs.is_empty()
         && mp3_inputs.is_empty()
@@ -659,7 +653,8 @@ pub(crate) fn sync_voices(
     {
         let mut guard = lock_unpoisoned(state);
         guard.pcm.clear();
-        let failures = guard.streams.clear();
+        buffered_failures.extend(guard.streams.clear());
+        guard.buffered_streams = buffered_pcm;
         guard.live_midi_suspended = suspend_live_midi;
         if !suspend_live_midi {
             guard.live_midi.clear();
@@ -668,7 +663,7 @@ pub(crate) fn sync_voices(
         for voice in active_midi {
             guard.park_midi(voice);
         }
-        return failures;
+        return buffered_failures;
     }
 
     let pcm_fingerprints: Vec<PcmFingerprint> = pcm_inputs.iter().map(PcmFingerprint::of).collect();
@@ -811,7 +806,7 @@ pub(crate) fn sync_voices(
         {
             let mut resumed = guard.paused_midi.remove(pos);
             if !resumed.can_resume_from_pause(v) {
-                resumed.sequencer.seek_nanos(v.position_nanos);
+                resumed.seek(v.position_nanos);
                 resumed.finished = false;
             }
             guard.midi.push(resumed);
@@ -833,7 +828,8 @@ pub(crate) fn sync_voices(
         }
     }
 
-    let failures = guard.streams.sync(&streams, prepared_streams);
+    buffered_failures.extend(guard.streams.sync(&streams, prepared_streams));
+    guard.buffered_streams = buffered_pcm;
 
     guard.live_midi_suspended = false;
     guard
@@ -849,7 +845,7 @@ pub(crate) fn sync_voices(
             guard.live_midi.push(item);
         }
     }
-    failures
+    buffered_failures
 }
 
 /// Thread-safe audio stream renderer consumed by host audio output callbacks.
@@ -863,82 +859,85 @@ impl AudioRenderer {
         Self { state }
     }
 
-    /// Renders interleaved `f32` audio samples (`-1.0..=1.0`) across `channels` (1 or 2+).
+    /// Renders interleaved `f32` audio samples across the supplied channels.
     pub fn render_interleaved_f32(&self, output: &mut [f32], channels: usize) {
-        if channels == 0 || output.is_empty() {
-            return;
-        }
-        let frames = output.len() / channels;
-        if frames == 0 {
-            output.fill(0.0);
-            return;
-        }
-        let mut guard = match self.state.try_lock() {
-            Ok(guard) => guard,
-            Err(std::sync::TryLockError::Poisoned(err)) => err.into_inner(),
-            Err(std::sync::TryLockError::WouldBlock) => {
-                output.fill(0.0);
-                return;
-            }
-        };
-        guard.render_stereo(frames);
-        write_stereo_channels(
-            &guard.mix_left[..frames],
-            &guard.mix_right[..frames],
+        self.render(
             output,
             channels,
+            0.0,
+            |left, right| (left + right) * 0.5,
+            |sample| sample,
         );
     }
 
-    /// Renders interleaved signed 16-bit PCM samples across `channels`.
+    /// Renders interleaved signed PCM samples across the supplied channels.
     pub fn render_interleaved_i16(&self, output: &mut [i16], channels: usize) {
-        if channels == 0 || output.is_empty() {
+        self.render(output, channels, 0, mono_i16, to_i16);
+    }
+
+    /// Renders interleaved unsigned PCM with 32768 as the center value.
+    pub fn render_interleaved_u16(&self, output: &mut [u16], channels: usize) {
+        let unsigned = |sample| (i32::from(sample) + 32768) as u16;
+        self.render(
+            output,
+            channels,
+            32768,
+            |l, r| unsigned(mono_i16(l, r)),
+            |s| unsigned(to_i16(s)),
+        );
+    }
+
+    fn render<T: Copy>(
+        &self,
+        output: &mut [T],
+        channels: usize,
+        silence: T,
+        mono: impl Fn(f32, f32) -> T,
+        convert: impl Fn(f32) -> T,
+    ) {
+        if channels == 0 {
             return;
         }
-        let frames = output.len() / channels;
-        if frames == 0 {
-            output.fill(0);
+        let whole_samples = output.len() / channels * channels;
+        let (output, tail) = output.split_at_mut(whole_samples);
+        tail.fill(silence);
+        if output.is_empty() {
             return;
         }
         let mut guard = match self.state.try_lock() {
             Ok(guard) => guard,
             Err(std::sync::TryLockError::Poisoned(err)) => err.into_inner(),
             Err(std::sync::TryLockError::WouldBlock) => {
-                output.fill(0);
+                output.fill(silence);
                 return;
             }
         };
-        guard.render_stereo(frames);
-        for frame in 0..frames {
-            let l = (soft_clip(guard.mix_left[frame]) * 32_767.0) as i16;
-            let r = (soft_clip(guard.mix_right[frame]) * 32_767.0) as i16;
-            let base = frame * channels;
-            if channels == 1 {
-                output[base] = ((i32::from(l) + i32::from(r)) / 2) as i16;
-            } else {
-                output[base] = l;
-                output[base + 1] = r;
-                for extra in &mut output[base + 2..base + channels] {
-                    *extra = 0;
+        guard.begin_pull();
+        let mut rest = output;
+        while !rest.is_empty() {
+            let frames = (rest.len() / channels).min(MIX_BLOCK_FRAMES);
+            let (block, next) = rest.split_at_mut(frames * channels);
+            guard.render_stereo(frames);
+            for (index, dst) in block.chunks_exact_mut(channels).enumerate() {
+                let left = soft_clip(guard.mix_left[index]);
+                let right = soft_clip(guard.mix_right[index]);
+                if channels == 1 {
+                    dst[0] = mono(left, right);
+                } else {
+                    dst[0] = convert(left);
+                    dst[1] = convert(right);
+                    dst[2..].fill(silence);
                 }
             }
+            rest = next;
         }
     }
 }
 
-fn write_stereo_channels(left: &[f32], right: &[f32], output: &mut [f32], channels: usize) {
-    for (frame, (&l, &r)) in left.iter().zip(right.iter()).enumerate() {
-        let base = frame * channels;
-        let cl = soft_clip(l);
-        let cr = soft_clip(r);
-        if channels == 1 {
-            output[base] = (cl + cr) * 0.5;
-        } else {
-            output[base] = cl;
-            output[base + 1] = cr;
-            for extra in &mut output[base + 2..base + channels] {
-                *extra = 0.0;
-            }
-        }
-    }
+fn to_i16(sample: f32) -> i16 {
+    (sample * 32767.0) as i16
+}
+
+fn mono_i16(left: f32, right: f32) -> i16 {
+    ((i32::from(to_i16(left)) + i32::from(to_i16(right))) / 2) as i16
 }

@@ -180,22 +180,34 @@ pub struct LiveMidiVoiceInput<'a> {
 /// Main-thread handle for pushing active VM audio state into a host audio sink.
 pub struct AudioMixer {
     state: Arc<Mutex<mixer::MixerState>>,
+    buffered: Option<Mutex<mixer::BufferedStreams>>,
     sound_bank: Option<SoundBank>,
     output_sample_rate_hz: u32,
 }
 
 impl AudioMixer {
-    /// Creates a new software audio mixer targeting `output_sample_rate_hz`.
+    /// Creates a synchronous mixer for offline rendering, with compressed decode on pull.
     pub fn new(output_sample_rate_hz: u32, sound_bank: Option<SoundBank>) -> Self {
         let rate = output_sample_rate_hz.max(8_000);
         Self {
             state: Arc::new(Mutex::new(mixer::MixerState::new(rate))),
+            buffered: None,
             sound_bank,
             output_sample_rate_hz: rate,
         }
     }
 
-    /// Returns a cloneable renderer handle suitable for sending to an OS audio callback thread.
+    /// Creates a device mixer. Host voice synchronization supplies up to 60 ms
+    /// of compressed PCM per voice. The callback never invokes a decoder.
+    pub fn new_buffered(output_sample_rate_hz: u32, sound_bank: Option<SoundBank>) -> Self {
+        let mut mixer = Self::new(output_sample_rate_hz, sound_bank);
+        mixer.buffered = Some(Mutex::new(mixer::BufferedStreams::new(
+            mixer.output_sample_rate_hz,
+        )));
+        mixer
+    }
+
+    /// Returns a cloneable pull handle. Use `new_buffered` for a device callback.
     pub fn renderer(&self) -> AudioRenderer {
         AudioRenderer::new(Arc::clone(&self.state))
     }
@@ -266,6 +278,7 @@ impl AudioMixer {
                 aac,
                 live_midi,
                 suspend_live_midi: false,
+                buffered: self.buffered.as_ref(),
             },
         )
     }
@@ -288,11 +301,13 @@ impl AudioMixer {
                 aac: &[],
                 live_midi: &[],
                 suspend_live_midi: true,
+                buffered: self.buffered.as_ref(),
             },
         )
     }
 
-    /// Retrieves terminal failures from the device callback without changing voices.
+    /// Retrieves pending terminal failures without changing voices.
+    /// Buffered decoder failures are reported directly by host synchronization.
     /// Poll from the host thread. Each failure is returned once, either here or
     /// by [`Self::sync_voices_report_failures`].
     pub fn take_playback_failures(&self) -> Vec<PlaybackFailure> {

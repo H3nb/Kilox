@@ -38,7 +38,7 @@ fn fnv64_fallback(bytes: &[u8]) -> u64 {
 mod imp {
     use std::io::{Cursor, ErrorKind};
 
-    use symphonia::core::audio::SampleBuffer;
+    use symphonia::core::audio::{Channels, SampleBuffer, SignalSpec};
     use symphonia::core::codecs::{Decoder, DecoderOptions, CODEC_TYPE_AAC};
     use symphonia::core::errors::Error as SymphoniaError;
     use symphonia::core::formats::{FormatOptions, FormatReader, Packet, SeekMode, SeekTo};
@@ -77,6 +77,7 @@ mod imp {
         pitch_milli: i32,
         last_position_nanos: u64,
         end: Option<StreamEnd>,
+        skip_budget: usize,
     }
 
     impl ActiveAac {
@@ -148,8 +149,12 @@ mod imp {
                 track_id,
                 source_rate_hz,
                 channels,
-                sample_buf: None,
-                chunk: Vec::new(),
+                // Symphonia 0.5.5 AAC-LC supplies at most 1024 samples per channel.
+                sample_buf: Some(SampleBuffer::new(
+                    1024,
+                    SignalSpec::new(source_rate_hz, Channels::FRONT_LEFT | Channels::FRONT_RIGHT),
+                )),
+                chunk: Vec::with_capacity(1024 * 2),
                 chunk_frames: 0,
                 chunk_cursor_fp: 0.0,
                 prev_frame: (0.0, 0.0),
@@ -166,12 +171,13 @@ mod imp {
                 pitch_milli: voice.pitch_milli.clamp(-12_000, 12_000),
                 last_position_nanos: voice.position_nanos,
                 end: None,
+                skip_budget: MAX_SKIPPED_PACKETS_PER_MIX,
             })
         }
 
-        pub(crate) fn update_from(&mut self, voice: &AacVoiceInput<'_>) {
+        pub(crate) fn update_from(&mut self, voice: &AacVoiceInput<'_>) -> bool {
             if self.end.as_ref().is_some_and(StreamEnd::is_failure) {
-                return;
+                return false;
             }
             self.gain
                 .set_target(voice.volume.clamp(0, 100) as f32 / 100.0);
@@ -181,6 +187,7 @@ mod imp {
                 voice.speed_milli
             };
             self.pitch_milli = voice.pitch_milli.clamp(-12_000, 12_000);
+            let mut repositioned = false;
             let remaining_changed = voice.remaining_passes != self.last_vm_remaining;
             if remaining_changed {
                 self.remaining_passes = voice.remaining_passes;
@@ -211,9 +218,11 @@ mod imp {
                     self.have_prev = false;
                     self.awaiting_loop_samples = false;
                     self.end = None;
+                    repositioned = true;
                 }
             }
             self.last_position_nanos = voice.position_nanos;
+            repositioned
         }
 
         fn rewind_after_eof(&mut self) -> Result<(), StreamEnd> {
@@ -327,26 +336,43 @@ mod imp {
             }
         }
 
+        pub(crate) fn begin_pull(&mut self) {
+            self.skip_budget = MAX_SKIPPED_PACKETS_PER_MIX;
+        }
+
         pub(crate) fn mix_into(
             &mut self,
             output_rate_hz: u32,
             left: &mut [f32],
             right: &mut [f32],
-        ) {
+        ) -> usize {
+            self.begin_pull();
+            self.mix_chunk(output_rate_hz, left, right)
+        }
+
+        pub(crate) fn mix_chunk(
+            &mut self,
+            output_rate_hz: u32,
+            left: &mut [f32],
+            right: &mut [f32],
+        ) -> usize {
             if self.end.is_some() || self.remaining_passes == 0 {
-                return;
+                return 0;
             }
             let slew = GainRamp::step_for_rate(output_rate_hz);
-            let mut skip_budget = MAX_SKIPPED_PACKETS_PER_MIX;
 
-            for (l_slot, r_slot) in left.iter_mut().zip(right.iter_mut()) {
+            let frames = left.len().min(right.len());
+            for (index, (l_slot, r_slot)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
                 while self.chunk_frames == 0 || self.chunk_cursor_fp >= self.chunk_frames as f64 {
-                    match self.refill_chunk(&mut skip_budget) {
+                    let mut remaining = self.skip_budget;
+                    let refill = self.refill_chunk(&mut remaining);
+                    self.skip_budget = remaining;
+                    match refill {
                         Ok(true) => {}
-                        Ok(false) => return,
+                        Ok(false) => return index,
                         Err(end) => {
                             self.end = Some(end);
-                            return;
+                            return index;
                         }
                     }
                 }
@@ -381,6 +407,7 @@ mod imp {
                 }
                 self.chunk_cursor_fp += step;
             }
+            frames
         }
     }
 
@@ -406,14 +433,28 @@ mod imp {
             None
         }
 
-        pub(crate) fn update_from(&mut self, _voice: &AacVoiceInput<'_>) {}
+        pub(crate) fn update_from(&mut self, _voice: &AacVoiceInput<'_>) -> bool {
+            false
+        }
+
+        pub(crate) fn begin_pull(&mut self) {}
+
+        pub(crate) fn mix_chunk(
+            &mut self,
+            _output_rate_hz: u32,
+            _left: &mut [f32],
+            _right: &mut [f32],
+        ) -> usize {
+            0
+        }
 
         pub(crate) fn mix_into(
             &mut self,
             _output_rate_hz: u32,
             _left: &mut [f32],
             _right: &mut [f32],
-        ) {
+        ) -> usize {
+            0
         }
     }
 }

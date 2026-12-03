@@ -302,7 +302,7 @@ impl KiloxEngine {
             runtime.set_renderer_3d(renderer);
         }
         let sample_rate_hz = config.audio_sample_rate_hz.max(8_000);
-        let mixer = AudioMixer::new(sample_rate_hz, config.sound_bank);
+        let mixer = AudioMixer::new_buffered(sample_rate_hz, config.sound_bank);
         let renderer = mixer.renderer();
         Ok(Self {
             runtime,
@@ -462,7 +462,7 @@ impl KiloxEngine {
     pub fn set_sound_bank_bytes(&mut self, sf2_bytes: &[u8]) -> Result<(), FfiError> {
         let bank = SoundBank::from_bytes(sf2_bytes).map_err(FfiError::Audio)?;
         self.flush_audio_failures()?;
-        self.mixer = AudioMixer::new(self.sample_rate_hz, Some(bank));
+        self.mixer = AudioMixer::new_buffered(self.sample_rate_hz, Some(bank));
         self.renderer = self.mixer.renderer();
         Ok(())
     }

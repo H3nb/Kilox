@@ -144,9 +144,9 @@ impl ActiveMp3 {
         })
     }
 
-    pub(crate) fn update_from(&mut self, voice: &Mp3VoiceInput<'_>) {
+    pub(crate) fn update_from(&mut self, voice: &Mp3VoiceInput<'_>) -> bool {
         if self.end.as_ref().is_some_and(StreamEnd::is_failure) {
-            return;
+            return false;
         }
         self.gain
             .set_target(voice.volume.clamp(0, 100) as f32 / 100.0);
@@ -156,6 +156,7 @@ impl ActiveMp3 {
             voice.speed_milli
         };
         self.pitch_milli = voice.pitch_milli.clamp(-12_000, 12_000);
+        let mut repositioned = false;
         let remaining_changed = voice.remaining_passes != self.last_vm_remaining;
         if remaining_changed {
             self.remaining_passes = voice.remaining_passes;
@@ -174,9 +175,11 @@ impl ActiveMp3 {
                 self.chunk_cursor_fp = 0.0;
                 self.have_prev = false;
                 self.end = None;
+                repositioned = true;
             }
         }
         self.last_position_nanos = voice.position_nanos;
+        repositioned
     }
 
     fn refill_chunk(&mut self) -> bool {
@@ -217,18 +220,24 @@ impl ActiveMp3 {
         }
     }
 
-    pub(crate) fn mix_into(&mut self, output_rate_hz: u32, left: &mut [f32], right: &mut [f32]) {
+    pub(crate) fn mix_into(
+        &mut self,
+        output_rate_hz: u32,
+        left: &mut [f32],
+        right: &mut [f32],
+    ) -> usize {
         if self.end.is_some() || self.remaining_passes == 0 {
-            return;
+            return 0;
         }
         let step = (f64::from(self.source_rate_hz) / f64::from(output_rate_hz))
             * speed_pitch_ratio(self.speed_milli, self.pitch_milli);
         let slew = GainRamp::step_for_rate(output_rate_hz);
 
-        for (l_slot, r_slot) in left.iter_mut().zip(right.iter_mut()) {
+        let frames = left.len().min(right.len());
+        for (index, (l_slot, r_slot)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
             while self.chunk_frames == 0 || self.chunk_cursor_fp >= self.chunk_frames as f64 {
                 if !self.refill_chunk() {
-                    return;
+                    return index;
                 }
             }
             let idx1 = self.chunk_cursor_fp.floor() as usize;
@@ -260,5 +269,6 @@ impl ActiveMp3 {
             }
             self.chunk_cursor_fp += step;
         }
+        frames
     }
 }

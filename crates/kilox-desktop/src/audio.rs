@@ -49,7 +49,7 @@ impl DesktopAudio {
         let format = supported.sample_format();
         let stream_config: StreamConfig = supported.into();
 
-        let mixer = AudioMixer::new(sample_rate, bank);
+        let mixer = AudioMixer::new_buffered(sample_rate, bank);
         let renderer = mixer.renderer();
         let Some(stream) = build_stream(&device, stream_config, format, renderer, channels) else {
             return Ok(None);
@@ -297,21 +297,12 @@ fn build_stream(
             err_fn,
             None,
         ),
-        SampleFormat::U16 => {
-            let mut scratch = Vec::new();
-            device.build_output_stream(
-                config,
-                move |data: &mut [u16], _| {
-                    scratch.resize(data.len(), 0);
-                    renderer.render_interleaved_i16(&mut scratch, channels);
-                    for (dst, &src) in data.iter_mut().zip(&scratch) {
-                        *dst = (i32::from(src) + 32_768) as u16;
-                    }
-                },
-                err_fn,
-                None,
-            )
-        }
+        SampleFormat::U16 => device.build_output_stream(
+            config,
+            move |data: &mut [u16], _| renderer.render_interleaved_u16(data, channels),
+            err_fn,
+            None,
+        ),
         other => {
             eprintln!("warning: unsupported audio sample format {other:?}; continuing muted");
             return None;

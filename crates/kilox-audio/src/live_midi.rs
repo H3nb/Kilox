@@ -104,73 +104,42 @@ impl ActiveLiveMidi {
         self.messages.enqueue(voice.events);
     }
 
+    pub(crate) fn begin_pull(&mut self) {
+        if self.messages.deliver(&mut self.synth, true) {
+            self.source = SourcePhase::default();
+        }
+    }
+
     pub(crate) fn mix_into(
         &mut self,
         output_rate_hz: u32,
         out_left: &mut [f32],
         out_right: &mut [f32],
     ) {
-        if out_left.is_empty() || out_right.is_empty() {
-            return;
-        }
-        if self.messages.deliver(&mut self.synth, true) {
-            self.source = SourcePhase::default();
-        }
-        let slew = GainRamp::step_for_rate(output_rate_hz);
         let ratio = (f64::from(self.synth_sample_rate) / f64::from(output_rate_hz))
             * crate::mixer::pitch_ratio(self.pitch_milli);
-        let mut left = [0.0; 128];
-        let mut right = [0.0; 128];
-        let mut output = out_left.iter_mut().zip(out_right);
-        if ratio == 1.0 && self.source.position.fract() == 0.0 {
-            // Consume any retained sample first. The synth and the cursor then
-            // point at the same next source frame, so unity can render in bulk.
-            if let Some((l, r)) = output.next() {
-                let sample = self.source.next(ratio, |frames| {
-                    advance_synth(&mut self.synth, &mut left, &mut right, frames)
-                });
-                let gain = self.gain.next(slew);
-                *l += sample[0] * gain;
-                *r += sample[1] * gain;
-            }
-            while output.len() > 0 {
-                let count = output.len().min(left.len());
-                self.synth.render(&mut left[..count], &mut right[..count]);
-                for ((l, r), (&src_l, &src_r)) in output
-                    .by_ref()
-                    .take(count)
-                    .zip(left[..count].iter().zip(&right[..count]))
-                {
-                    let gain = self.gain.next(slew);
-                    *l += src_l * gain;
-                    *r += src_r * gain;
-                }
-                self.source.current = Some([left[count - 1], right[count - 1]]);
-            }
-        } else {
-            for (l, r) in output {
-                let sample = self.source.next(ratio, |frames| {
-                    advance_synth(&mut self.synth, &mut left, &mut right, frames)
-                });
-                let gain = self.gain.next(slew);
-                *l += sample[0] * gain;
-                *r += sample[1] * gain;
-            }
-        }
+        self.source.mix(
+            ratio,
+            GainRamp::step_for_rate(output_rate_hz),
+            &mut self.gain,
+            out_left,
+            out_right,
+            |left, right| self.synth.render(left, right),
+        );
     }
 }
 
-fn advance_synth(
-    synth: &mut Synthesizer,
+fn advance_source(
+    render: &mut impl FnMut(&mut [f32], &mut [f32]),
     left: &mut [f32; 128],
     right: &mut [f32; 128],
     mut frames: usize,
 ) -> [f32; 2] {
     while frames > left.len() {
-        synth.render(left, right);
+        render(left, right);
         frames -= left.len();
     }
-    synth.render(&mut left[..frames], &mut right[..frames]);
+    render(&mut left[..frames], &mut right[..frames]);
     [left[frames - 1], right[frames - 1]]
 }
 
@@ -178,13 +147,61 @@ fn advance_synth(
 /// sample of lookahead. Neither rounding nor speculative rendering depends
 /// on how many output frames the caller requests at once.
 #[derive(Default)]
-struct SourcePhase {
+pub(crate) struct SourcePhase {
     position: f64,
     current: Option<[f32; 2]>,
     next: Option<[f32; 2]>,
 }
 
 impl SourcePhase {
+    pub(crate) fn mix(
+        &mut self,
+        ratio: f64,
+        slew: f32,
+        gain: &mut GainRamp,
+        out_left: &mut [f32],
+        out_right: &mut [f32],
+        mut render: impl FnMut(&mut [f32], &mut [f32]),
+    ) {
+        let mut left = [0.0; 128];
+        let mut right = [0.0; 128];
+        let mut output = out_left.iter_mut().zip(out_right);
+        if ratio == 1.0 && self.position.fract() == 0.0 {
+            // Consume any retained sample first. The synth and the cursor then
+            // point at the same next source frame, so unity can render in bulk.
+            if let Some((l, r)) = output.next() {
+                let sample = self.next(ratio, |frames| {
+                    advance_source(&mut render, &mut left, &mut right, frames)
+                });
+                let gain = gain.next(slew);
+                *l += sample[0] * gain;
+                *r += sample[1] * gain;
+            }
+            while output.len() > 0 {
+                let count = output.len().min(left.len());
+                render(&mut left[..count], &mut right[..count]);
+                for ((l, r), (&src_l, &src_r)) in output
+                    .by_ref()
+                    .take(count)
+                    .zip(left[..count].iter().zip(&right[..count]))
+                {
+                    let gain = gain.next(slew);
+                    *l += src_l * gain;
+                    *r += src_r * gain;
+                }
+                self.current = Some([left[count - 1], right[count - 1]]);
+            }
+        } else {
+            for (l, r) in output {
+                let sample = self.next(ratio, |frames| {
+                    advance_source(&mut render, &mut left, &mut right, frames)
+                });
+                let gain = gain.next(slew);
+                *l += sample[0] * gain;
+                *r += sample[1] * gain;
+            }
+        }
+    }
     fn next(&mut self, ratio: f64, mut advance: impl FnMut(usize) -> [f32; 2]) -> [f32; 2] {
         let mut whole = self.position as usize;
         self.position -= whole as f64;
@@ -284,9 +301,11 @@ mod tests {
             split.update_from(&input);
             let (mut a, mut b) = (vec![0.0; count], vec![0.0; count]);
             let (mut c, mut d) = (vec![0.0; count], vec![0.0; count]);
+            whole.begin_pull();
             whole.mix_into(rate, &mut a, &mut b);
             split.mix_into(rate, &mut [], &mut []);
             for (l, r) in c.chunks_mut(23).zip(d.chunks_mut(23)) {
+                split.begin_pull();
                 split.mix_into(rate, l, r);
             }
             assert_eq!(a, c);
@@ -303,6 +322,7 @@ mod tests {
         )
         .unwrap();
         let mut reset_voice = ActiveLiveMidi::new(&input, &bank, 48_000).unwrap();
+        reset_voice.begin_pull();
         reset_voice.mix_into(48_000, &mut [0.0; 73], &mut [0.0; 73]);
         reset_voice.update_from(&LiveMidiVoiceInput {
             pitch_milli: 0,
@@ -311,6 +331,8 @@ mod tests {
         });
         let mut a = [0.0; 200];
         let mut b = [0.0; 200];
+        reset_voice.begin_pull();
+        fresh.begin_pull();
         reset_voice.mix_into(48_000, &mut a, &mut [0.0; 200]);
         fresh.mix_into(48_000, &mut b, &mut [0.0; 200]);
         assert_eq!(a, b);
