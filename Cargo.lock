@@ -1001,6 +1001,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "kilox-android"
+version = "0.1.0"
+dependencies = [
+ "jni",
+ "kilox-ffi",
+ "kilox-host",
+]
+
+[[package]]
 name = "kilox-audio"
 version = "0.1.0"
 dependencies = [
