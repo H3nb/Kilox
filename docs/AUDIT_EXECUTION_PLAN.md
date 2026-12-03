@@ -46,9 +46,9 @@ This is the single active execution board based on the consolidated audit Revisi
 
 ## D — Modularity and maintainability
 
-- [ ] **D.1 · P1 · Cohesive VM modules.** Extract focused private responsibilities as fixes touch oversized files. Demonstrate clearer ownership or fewer dependencies with behavior and lint checks.
-- [ ] **D.2 · P1 · Crate boundaries.** Move concrete responsibilities only where they improve host neutrality, testing or platform support. Verify narrower coupling, an acyclic dependency graph, relevant targets and platform/GPU-free core defaults.
-- [ ] **D.3 · P2 · Legacy Java implementations.** Retire duplicates incrementally when compatibility permits, starting with classes relevant to current work. Verify each class's API, exceptions and relevant performance. Preserve existing record data and the frozen checkpoint format.
+- [x] **D.1 · P1 · Cohesive VM modules.** RMS callback program construction lives in its own private module, separate from enumeration state and mutation. Guest tests cover callback failures, reentrant writes, cursor behavior and resumed callback frames. Continue extracting private responsibilities when touching other large modules.
+- [x] **D.2 · P1 · Crate boundaries.** Desktop and Android share the opt-in host file adapter. The MIDP session retains the suite-bound RMS envelope and validation. The VM's ZIP writer dependency is test-only. The default VM, MIDP, facade and FFI graphs exclude filesystem, GPU, windowing and JNI features. The all-feature workspace normal/build graph is acyclic.
+- [ ] **D.3 · P2 · Legacy Java implementations.** `RecordEnumeration` and `RecordFilter` declarations now come from classlib under their fixed bootstrap IDs. Checkpoints taken inside initial and live filter callbacks restore byte-for-byte across the change. Keep `RecordComparator` and the concrete enumeration VM binding until constant lookup and frozen callback state can be preserved. `StringBuffer`, `Timer` and `HttpConnection` also remain VM-bound.
 
 ## E — Compatibility and performance
 

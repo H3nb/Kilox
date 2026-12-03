@@ -13,18 +13,21 @@ use super::{error, method_reference, BundleMode, PrepareError, PrepareErrorKind}
 
 const CLASSLIB_JAR: &[u8] = include_bytes!("../../../../classlib/kilox-classlib.jar");
 
-/// Returns the admitted embedded class files in deterministic name order.
-pub(super) fn collect_needed_classes(
-    guest_classes: &[ClassFile<'_>],
-    mode: BundleMode,
-) -> Result<Vec<Vec<u8>>, PrepareError> {
-    let archive = PackageArchive::open(CLASSLIB_JAR).map_err(|_| {
+pub(super) fn open() -> Result<PackageArchive<'static>, PrepareError> {
+    PackageArchive::open(CLASSLIB_JAR).map_err(|_| {
         error(
             0,
             PrepareErrorKind::UnsupportedMethod("invalid embedded classlib"),
         )
-    })?;
+    })
+}
 
+/// Returns the admitted embedded class files in deterministic name order.
+pub(super) fn collect_needed_classes(
+    archive: &PackageArchive<'_>,
+    guest_classes: &[ClassFile<'_>],
+    mode: BundleMode,
+) -> Result<Vec<Vec<u8>>, PrepareError> {
     let mut guest_names: BTreeSet<Vec<u8>> = BTreeSet::new();
     let mut worklist: VecDeque<Vec<u8>> = VecDeque::new();
     let mut seen: BTreeSet<Vec<u8>> = BTreeSet::new();
@@ -60,7 +63,10 @@ pub(super) fn collect_needed_classes(
 
     let mut loaded: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
     while let Some(name) = worklist.pop_front() {
-        if guest_names.contains(&name) || loaded.contains_key(&name) {
+        if guest_names.contains(&name)
+            || loaded.contains_key(&name)
+            || super::rms_enumeration::is_fixed_interface(&name)
+        {
             continue;
         }
         let Ok(name_str) = std::str::from_utf8(&name) else {

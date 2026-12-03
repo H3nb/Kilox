@@ -310,7 +310,8 @@ mod tests {
         ))
         .unwrap();
         let mut environment = ClassEnvironment::test_environment();
-        rms_enumeration::register_classes(&mut environment);
+        let archive = crate::execution::classlib::open().unwrap();
+        rms_enumeration::register_classes(&mut environment, &archive).unwrap();
         let code = Code {
             max_stack: 1,
             max_locals: 1,

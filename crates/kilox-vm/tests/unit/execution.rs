@@ -236,7 +236,8 @@ fn rms_scheduler_checkpoints_reject_other_midlet_heap_profiles() {
     });
     http_connection::register_classes(&mut combined_program.class_environment);
     rms_binding::register_classes(&mut combined_program.class_environment);
-    rms_enumeration::register_classes(&mut combined_program.class_environment);
+    let archive = classlib::open().unwrap();
+    rms_enumeration::register_classes(&mut combined_program.class_environment, &archive).unwrap();
     let combined_features = HeapFeatures::of(&combined_program);
     assert!(combined_features.rms_enumerations);
     assert!(combined_features.lcdui);

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! MIDP RecordEnumeration snapshots and callback-driven index refreshes.
 
+mod contracts;
 mod program;
+
+pub(super) use contracts::{is_fixed_interface, register_classes};
 
 pub(super) use program::{enqueue_builtin, enqueue_factory};
 #[cfg(feature = "legacy-checkpoint")]
@@ -10,9 +13,6 @@ pub(super) use program::{generated, resumable_frame};
 use super::*;
 use crate::records::{RecordError, SessionRecords};
 
-const FILTER_NAME: &[u8] = b"javax/microedition/rms/RecordFilter";
-const COMPARATOR_NAME: &[u8] = b"javax/microedition/rms/RecordComparator";
-const ENUMERATION_NAME: &[u8] = b"javax/microedition/rms/RecordEnumeration";
 const IMPLEMENTATION_NAME: &[u8] = b"kilox/internal/RecordEnumerationImpl";
 const FACTORY_NAME: &[u8] = b"$enumerateRecords";
 const MAX_RECORDS: usize = crate::records::MAX_RECORDS;
@@ -259,120 +259,6 @@ impl Call {
             _ => false,
         }
     }
-}
-
-pub(super) fn register_classes(environment: &mut ClassEnvironment) {
-    register_interface(
-        environment,
-        ClassId::RecordFilter,
-        FILTER_NAME,
-        &[(b"matches", b"([B)Z")],
-    );
-    register_interface(
-        environment,
-        ClassId::RecordComparator,
-        COMPARATOR_NAME,
-        &[(b"compare", b"([B[B)I")],
-    );
-    let enumeration_methods = [
-        Call::Destroy,
-        Call::HasNext,
-        Call::HasPrevious,
-        Call::IsKeptUpdated,
-        Call::KeepUpdated,
-        Call::NextRecord,
-        Call::NextRecordId,
-        Call::NumRecords,
-        Call::PreviousRecord,
-        Call::PreviousRecordId,
-        Call::Rebuild,
-        Call::Reset,
-    ];
-    let interface_methods = enumeration_methods
-        .iter()
-        .map(|call| {
-            let (name, descriptor) = call.signature().expect("public enumeration method");
-            MethodDeclaration {
-                name: name.to_vec(),
-                descriptor: descriptor.to_vec(),
-                access_flags: 0x0401,
-                program_method: None,
-            }
-        })
-        .collect();
-    environment
-        .by_name
-        .insert(ENUMERATION_NAME.to_vec(), ClassId::RecordEnumeration);
-    environment.bootstrap.push(ClassInfo {
-        id: ClassId::RecordEnumeration,
-        name: ENUMERATION_NAME.to_vec(),
-        access_flags: 0x0601,
-        superclass: Some(ClassId::Object),
-        interfaces: Vec::new(),
-        is_interface: true,
-        is_abstract: true,
-        instance_field_count: 0,
-        instance_layout: Vec::new(),
-        declared_fields: Vec::new(),
-        methods: interface_methods,
-    });
-    environment
-        .by_name
-        .insert(IMPLEMENTATION_NAME.to_vec(), ClassId::RecordEnumerationImpl);
-    environment.bootstrap.push(ClassInfo {
-        id: ClassId::RecordEnumerationImpl,
-        name: IMPLEMENTATION_NAME.to_vec(),
-        access_flags: 0x1000,
-        superclass: Some(ClassId::Object),
-        interfaces: vec![ClassId::RecordEnumeration],
-        is_interface: false,
-        is_abstract: false,
-        instance_field_count: 0,
-        instance_layout: Vec::new(),
-        declared_fields: Vec::new(),
-        methods: enumeration_methods
-            .into_iter()
-            .map(|call| {
-                let (name, descriptor) = call.signature().expect("public enumeration method");
-                MethodDeclaration {
-                    name: name.to_vec(),
-                    descriptor: descriptor.to_vec(),
-                    access_flags: 0x0001,
-                    program_method: None,
-                }
-            })
-            .collect(),
-    });
-}
-
-fn register_interface(
-    environment: &mut ClassEnvironment,
-    id: ClassId,
-    name: &[u8],
-    methods: &[(&[u8], &[u8])],
-) {
-    environment.by_name.insert(name.to_vec(), id);
-    environment.bootstrap.push(ClassInfo {
-        id,
-        name: name.to_vec(),
-        access_flags: 0x0601,
-        superclass: Some(ClassId::Object),
-        interfaces: Vec::new(),
-        is_interface: true,
-        is_abstract: true,
-        instance_field_count: 0,
-        instance_layout: Vec::new(),
-        declared_fields: Vec::new(),
-        methods: methods
-            .iter()
-            .map(|(name, descriptor)| MethodDeclaration {
-                name: name.to_vec(),
-                descriptor: descriptor.to_vec(),
-                access_flags: 0x0401,
-                program_method: None,
-            })
-            .collect(),
-    });
 }
 
 pub(super) fn is_class(class: ClassId) -> bool {

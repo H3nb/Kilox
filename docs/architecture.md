@@ -32,7 +32,7 @@ kilox/
 │   └── kilox-desktop/     # minifb or opt-in winit windowing, cpal audio, disk RMS saves
 ├── android/              # CPU SurfaceView, input, AudioTrack and Activity host
 ├── src/lib.rs             # Thin root `kilox` facade re-exporting workspace crates
-├── classlib/              # Clean-room Java libraries (201 classes in src/, compile-only stubs/)
+├── classlib/              # Clean-room Java libraries (215 classes and interfaces in src/, compile-only stubs/)
 │   └── kilox-classlib.jar # Reproducible 48.0 JAR built via `python tools/build_classlib.py`
 ├── assets/fonts/          # Bundled DejaVu and GNU Unifont inputs, bitmaps and upstream notices
 └── tests/                 # Integration tests & clean-room Java fixtures
@@ -40,7 +40,7 @@ kilox/
 
 ## Remaining Technical Debt (Tracked in `docs/AUDIT_EXECUTION_PLAN.md`)
 
-- **Remaining legacy hardcoded classes:** `RecordEnumeration` (`rms_enumeration.rs`, coupled to `RecordStore`), `StringBuffer`, `Timer`, and `HttpConnection` remain in `kilox-vm`; `Random`, `Hashtable`, `Vector`/`Stack`, and `Layer`/`Sprite` have been migrated to `classlib/src/`.
+- **Legacy Java boundaries:** `RecordEnumeration` and `RecordFilter` get their declarations from classlib under their existing bootstrap IDs. The VM keeps the concrete enumeration state and builds its callback programs in `rms_enumeration/program.rs`, including the instruction and local-slot layout used by legacy restore. `RecordComparator`, `StringBuffer`, `Timer` and `HttpConnection` retain VM bindings. `Random`, `Hashtable`, `Vector`/`Stack` and `Layer`/`Sprite` run from classlib.
 
 ## Host Boundary Contract
 
