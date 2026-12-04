@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package m3gprobe;
 
+import javax.microedition.lcdui.Canvas;
+import javax.microedition.lcdui.Display;
 import javax.microedition.lcdui.Graphics;
 import javax.microedition.lcdui.Image;
 import javax.microedition.midlet.MIDlet;
@@ -163,6 +165,32 @@ public class M3gWorldProof extends MIDlet {
 
         paintRenderRules();
         paintSprites();
+        Canvas preview = new Preview();
+        preview.setFullScreenMode(true);
+        Display.getDisplay(this).setCurrent(preview);
+    }
+
+    private static final class Preview extends Canvas {
+        private boolean touched;
+
+        Preview() {}
+
+        protected void paint(Graphics g) {
+            g.setColor(0);
+            g.fillRect(0, 0, getWidth(), getHeight());
+            g.drawRegion(worldImage, 0, 0, 64, 64, 0, 0, 0, Graphics.TOP | Graphics.LEFT);
+            if (touched) {
+                g.setColor(0xffffff);
+                g.fillRect(70, 0, 1, 1);
+            }
+        }
+
+        protected void pointerPressed(int x, int y) {
+            if (x == getWidth() / 2 && y == getHeight() / 2) {
+                touched = true;
+                repaint();
+            }
+        }
     }
 
     private static void paintRenderRules() {

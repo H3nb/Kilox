@@ -44,6 +44,7 @@ public final class FormCommandProof extends MIDlet implements CommandListener {
         phase = 2;
         if (displayable == form && command.getCommandType() == Command.OK) {
             phase = 42;
+            form.append("Applied");
         }
     }
 }

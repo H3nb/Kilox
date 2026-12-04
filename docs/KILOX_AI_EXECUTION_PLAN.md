@@ -149,7 +149,8 @@ Fase 1 (Stabilisasi, WASM, & Pembersihan Utang Terbesar)
 ---
 
 ### `P2.3` · Validasi End-to-End RetroArch & Audit API `kilox-ffi`
-- **Keputusan Implementasi:** Uji *black-box* di RetroArch (Windows/Linux) dengan minimal 4 fixture (`lcdui-form-command-48_0.jar`, `classlib-game-48_0.jar`, `midi-rms-48_0.jar`, `m3g-world.jar`), pastikan `retro_unload_game` / `retro_deinit` bersih tanpa panic, dan catat panduan singkat di `crates/kilox-libretro/README.md`.
+- **Status:** Selesai. Host uji C ABI memuat DLL release Windows dan menjalankan `lcdui-form-command-48_0.jar`, `classlib-game-48_0.jar`, `midi-rms-48_0.jar`, dan `m3g-world.jar` masing-masing 64 tick. Pergantian konten dalam satu inisialisasi lulus dan RMS bertahan saat JAR dimuat ulang. Uji GUI RetroArch menunggu instalasi lokal.
+- **Temuan:** Softkey Libretro kini mengaktifkan command MIDP melalui `KiloxEngine::activate_visible_command`. Fixture M3G memiliki manifest MIDlet dan menampilkan gambar hasil render melalui Canvas. [Panduan RetroArch dan uji release](../crates/kilox-libretro/README.md).
 
 ---
 

@@ -5664,9 +5664,9 @@
         },
         {
           "path": "java/FormCommandProof.java",
-          "bytes": 1517,
-          "sha256": "dcb5241bf9e1500b5e1b44d8abbe9ce33298a52ebabca938f296fa95b4045dc8",
-          "compiler_input_sha256": "dcb5241bf9e1500b5e1b44d8abbe9ce33298a52ebabca938f296fa95b4045dc8"
+          "bytes": 1553,
+          "sha256": "2707b3ffb7685018e3070946fe877507cf67bf89566bdafe1cde6ea816a89fbb",
+          "compiler_input_sha256": "2707b3ffb7685018e3070946fe877507cf67bf89566bdafe1cde6ea816a89fbb"
         }
       ],
       "source_sha256_normalization": "UTF-8 LF-normalized sources match staged ECJ inputs",
@@ -5680,13 +5680,13 @@
       "classes": [
         {
           "path": "FormCommandProof.class",
-          "bytes": 1500,
-          "sha256": "d2d85c3ece9e2dad242b659402cbc5ed065dd4a859e674a73eda9dfd56d121e1"
+          "bytes": 1566,
+          "sha256": "4e90dfa7ef5f4c0a2a1742c442ae02e18c14324779b694c3eead299f8f483a0d"
         }
       ],
-      "bytes": 1987,
-      "sha256": "8ea1d7780737153edc206d567cf16151439dc0179019358e8d5121932afb68f6",
-      "expected": "After 80 throwaway String allocations, Form exposes one command. The callback removes its command and listener, checks the Displayable identity and command type, and finishes with phase=42 and deliveries=1. Registered and in-flight states restore in a new process.",
+      "bytes": 2053,
+      "sha256": "650689da5b47a79fae875f58b0114aa728b232bb9a28292aca23fed47ea6332a",
+      "expected": "After 80 throwaway String allocations, Form exposes one command. The callback removes its command and listener, checks the Displayable identity and command type, and appends Applied with phase=42 and deliveries=1.",
       "specification": "MIDP 2.0 Displayable registration and CommandListener callback contracts.",
       "packaged_resources": [
         {

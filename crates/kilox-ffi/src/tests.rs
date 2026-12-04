@@ -497,6 +497,22 @@ fn kilox_engine_is_send_and_static() {
 }
 
 #[test]
+fn visible_form_command_activates_without_exposing_guest_handles() {
+    let jar = include_bytes!("../../../tests/fixtures/lcdui-form-command-48_0.jar");
+    let mut engine = KiloxEngine::create_runtime(jar, None, 240, 320).unwrap();
+    engine.step_frame(16_666_667).unwrap();
+    let before = engine.framebuffer_argb().to_vec();
+    assert!(!engine.activate_visible_command(1).unwrap());
+    assert!(engine.activate_visible_command(0).unwrap());
+    engine.step_frame(16_666_667).unwrap();
+    assert!(!engine.activate_visible_command(0).unwrap());
+    assert!(
+        engine.framebuffer_argb() != before,
+        "Form command did not display Applied"
+    );
+}
+
+#[test]
 fn end_to_end_ffi_smoke_steps_frames_input_and_audio() {
     let mut engine =
         KiloxEngine::create_runtime_for_class(CANVAS_JAR, b"CanvasSceneMidlet", 120, 160)

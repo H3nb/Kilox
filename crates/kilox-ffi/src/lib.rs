@@ -16,7 +16,8 @@ pub use kilox::session::DeviceProfile;
 pub use kilox_audio::SoundBank;
 
 use kilox::execution::{
-    ExecutionError, HostObjectHandle, SchedulerHostPrecondition, SchedulerRunStop, MAX_RUN_STEPS,
+    ExecutionError, HostObjectHandle, SchedulerActivationError, SchedulerHostPrecondition,
+    SchedulerRunStop, MAX_RUN_STEPS,
 };
 use kilox::session::{
     MidletError, MidletFault, MidletLimits, MidletRuntime, MidletState, RecordSlotError,
@@ -518,6 +519,27 @@ impl KiloxEngine {
         self.runtime
             .enqueue_input(TimedInput { at_nanos: now, key })
             .map_err(FfiError::Timeline)
+    }
+
+    /// Activates a command on the foreground screen by zero-based visible slot.
+    /// Returns `false` when there is no matching command that can be dispatched.
+    pub fn activate_visible_command(&mut self, slot: usize) -> Result<bool, FfiError> {
+        let scheduler = self.runtime.session().scheduler();
+        let Some(displayable) = scheduler.current_displayable() else {
+            return Ok(false);
+        };
+        let Some(command) = scheduler
+            .visible_commands()
+            .nth(slot)
+            .map(|command| command.handle)
+        else {
+            return Ok(false);
+        };
+        match self.runtime.activate_command(displayable, command) {
+            Ok(()) => Ok(true),
+            Err(MidletError::Activation(SchedulerActivationError::InvalidContext)) => Ok(false),
+            Err(error) => Err(FfiError::Midlet(error)),
+        }
     }
 
     /// Enqueues a logical pointer press, drag, or release at `(x, y)`.

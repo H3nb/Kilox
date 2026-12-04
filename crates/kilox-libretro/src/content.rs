@@ -99,6 +99,7 @@ pub(crate) struct Game {
     pub(crate) engine: KiloxEngine,
     pub(crate) input: InputState,
     pub(crate) audio: [i16; AUDIO_FRAMES * 2],
+    command_keys: [bool; 2],
     booting: bool,
     failed: bool,
 }
@@ -116,6 +117,7 @@ impl Game {
             engine,
             input: InputState::default(),
             audio: [0; AUDIO_FRAMES * 2],
+            command_keys: [false; 2],
             booting,
             failed: false,
         })
@@ -136,6 +138,24 @@ impl Game {
     pub(crate) fn set_frame_budget(&mut self, budget: usize) {
         self.options.frame_budget = budget;
         self.engine.set_frame_budget(budget);
+    }
+
+    pub(crate) fn keys(&mut self, buttons: u16) -> Result<(), FfiError> {
+        self.input.keys(buttons, |code, pressed| {
+            let slot = match code {
+                -6 => 0,
+                -7 => 1,
+                _ => return self.engine.send_key(code, pressed),
+            };
+            if pressed && self.engine.activate_visible_command(slot)? {
+                self.command_keys[slot] = true;
+                return Ok(());
+            }
+            if !pressed && std::mem::take(&mut self.command_keys[slot]) {
+                return Ok(());
+            }
+            self.engine.send_key(code, pressed)
+        })
     }
 
     pub(crate) fn advance(&mut self) -> Result<(), FfiError> {

@@ -75,10 +75,7 @@ impl Core {
                     ));
                 }
             }
-            if let Err(error) = game
-                .input
-                .keys(buttons, |key, pressed| game.engine.send_key(key, pressed))
-            {
+            if let Err(error) = game.keys(buttons) {
                 callbacks.error(format_args!("Kilox key input: {error}"));
             }
             if let Err(error) =
