@@ -8,6 +8,7 @@ mod mixer;
 mod mp3_voice;
 mod playback_failure;
 mod smf_sequencer;
+mod soundfont;
 
 use std::fmt;
 #[cfg(feature = "std-fs")]
@@ -49,6 +50,27 @@ impl SoundBank {
         Ok(Self {
             font: Arc::new(font),
         })
+    }
+
+    /// Checks the SoundFont's declared chunk bounds before parsing a host file.
+    pub fn from_seekable_reader(reader: &mut (impl Read + io::Seek)) -> Result<Self, AudioError> {
+        let start = reader.stream_position().map_err(AudioError::Io)?;
+        let end = reader.seek(io::SeekFrom::End(0)).map_err(AudioError::Io)?;
+        reader
+            .seek(io::SeekFrom::Start(start))
+            .map_err(AudioError::Io)?;
+        soundfont::validate(reader, end).map_err(AudioError::Io)?;
+        reader
+            .seek(io::SeekFrom::Start(start))
+            .map_err(AudioError::Io)?;
+        // The locked RustySynth parser can unwind on out-of-range SF2 table indexes.
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Self::from_reader(reader)))
+            .map_err(|_| {
+                AudioError::Io(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "SoundFont parser rejected malformed data",
+                ))
+            })?
     }
 
     /// Parses a SoundFont SF2 asset from memory.
