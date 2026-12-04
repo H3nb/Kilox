@@ -1,6 +1,6 @@
 # Documentation Index
 
-Keep documentation lean, LF-terminated, and up to date. Five active documents live here:
+Keep documentation lean, LF-terminated, and up to date.
 
 | Document | Purpose |
 | --- | --- |
@@ -8,7 +8,9 @@ Keep documentation lean, LF-terminated, and up to date. Five active documents li
 | [architecture.md](architecture.md) | Current workspace layout, host boundary contract, known tech debt, and target architecture |
 | [roadmap.md](roadmap.md) | Concise phased milestones from desktop vertical slice to cross-platform hosts |
 | [licensing.md](licensing.md) | `GPL-3.0-only` license terms, clean-room provenance, and crate admission rules |
-| [AUDIT_EXECUTION_PLAN.md](AUDIT_EXECUTION_PLAN.md) | Active audit priorities, dependencies, and acceptance criteria |
+| [KILOX_AI_EXECUTION_PLAN.md](KILOX_AI_EXECUTION_PLAN.md) | Active task sequence, dependencies, and implementation handoffs |
+| [AUDIT_EXECUTION_PLAN.md](AUDIT_EXECUTION_PLAN.md) | Audit findings, acceptance criteria, and closure evidence |
+| [KILOX_ARCHITECTURE_REVIEW.md](KILOX_ARCHITECTURE_REVIEW.md) | Repository evidence and design criteria for the profile boundary |
 
 ## Historical Archive
 

@@ -1,0 +1,340 @@
+# Kilox AI Execution Plan (Rencana Eksekusi Terstruktur untuk Agen AI)
+
+**Versi:** 2.0 (4 Desember 2026)
+
+**Berbasis pada:** Audit kode sumber `kilox` (12 crate, ~114.200 LOC Rust, 215 kelas `classlib/`), arsip referensi primer `J2ME-Documentation-References`, serta spesifikasi resmi CLDC 1.1 (JSR-139), MIDP 2.0/2.1 (JSR-118), JSR-120/205, JSR-82, JSR-135, JSR-184, JSR-239, Nokia UI 1.0–2.0, dan HI Corporation Micro3D V3.
+
+**Target Jangka Panjang:** VM Java ME lintas-platform (Desktop, Android/iOS, Konsol, Web/WASM, Libretro/RetroArch) yang efisien, akurat, dan siap berekspansi ke multi-profil (**CLDC 1.0/1.1 → MIDP 2.0/2.1**, lalu **Keitai DoJa/Star** & **WIPI-Java** setelah MIDP matang).
+
+**Posisi Dokumen:** Rencana eksekusi atomik untuk diserahkan satu per satu kepada Agen AI. Seluruh aturan wajib di `AGENTS.md` (clean-room, `GPL-3.0-only`, `#![forbid(unsafe_code)]`, tanpa regresi tes) berlaku mutlak.
+
+---
+
+## Cara Menggunakan Dokumen Ini Bersama Agen AI
+
+Jangan pernah meminta Agen AI mengerjakan satu fase penuh sekaligus. **Serahkan tepat 1 sub-task (`P1.1`, `P1.2`, dst.) per sesi** menggunakan template prompt berikut:
+
+```text
+Baca AGENTS.md dan docs/KILOX_AI_EXECUTION_PLAN.md.
+Kerjakan HANYA sub-task [KODE, misal: P1.2] secara lengkap.
+Ikuti seluruh batasan implementasi, verifikasi terhadap spesifikasi primer yang dirujuk, dan jalankan semua perintah verifikasi sebelum selesai.
+Jangan melakukan refactor di luar cakupan sub-task ini.
+Laporkan: (1) file yang diubah, (2) hasil aktual setiap perintah verifikasi, dan (3) sisa catatan teknis jika ada.
+```
+
+---
+
+## Peta Ketergantungan (Urutan Eksekusi Optimal)
+
+```text
+Fase 1 (Stabilisasi, WASM, & Pembersihan Utang Terbesar)
+  P1.1 (Sinkronisasi Dokumen)
+  P1.2 (WallClock + Host Locale + WASM CI) ──┐
+  P1.3 (MSRV + Determinisme kilox-3d)        ├──► Fase 2 (Lintas-Platform & Quick Wins)
+  P1.4a → P1.4b → P1.4c (Hapus               │      P2.1–P2.3 (kilox-libretro + RetroArch)
+        legacy-checkpoint)                 ──┤      P2.4 (Charset, DeviceProfile, keyRepeated, Shim)
+  P1.5 (Lint Anti-Panic 5 Crate Bersih)      │
+                                             └──► Fase 3 (Kempiskan kilox-vm → CLDC 1.1 Murni)
+                                                    P3.1 (StringBuffer, Timer, RecordComparator)
+                                                    P3.2 (Relokasi amr-nb & nanomp3 ke kilox-audio)
+                                                    P3.3 (java.io & RecordEnumeration + kurangi panic)
+                                                    P3.4 (Pisahkan build classlib-cldc vs classlib-midp)
+                                                    P3.5 (Migrasi LCDUI + ikat TextBox/Gauge/CustomItem)
+                                                           │
+                                                           ▼
+                                                  Fase 4 (Ekspansi JSR & API Vendor Lengkap)
+                                                    P4.1 (Host Traits: JSR-120/205 SMS & JSR-82 Bluetooth)
+                                                    P4.2 (JSR-135 MMAPI Penuh + Host Trait Video/Capture)
+                                                    P4.3 (Penyempurnaan JSR-184 M3G & Mascot Capsule V3)
+                                                    P4.4 (Nokia UI 1.0–2.0 Non-OS + Multi-Touch)
+                                                    P4.5 (Vodafone/Siemens Audio-2D & Sandboxed JSR-75)
+                                                           │
+                                                           ▼
+                                                  Fase 5 (Performa, Save State Modern, & Multi-Profil)
+                                                    P5.1 (Benchmark A.2)
+                                                    P5.2 (Evaluasi Penyatuan Dual-Interpreter)
+                                                    P5.3 (Save/Load State Modern + retro_serialize)
+                                                    P5.4 (Ekspansi Profil Baru: kilox-doja → kilox-wipi)
+```
+
+---
+
+## FASE 1 — Stabilisasi Fondasi, Kesiapan Web/WASM, & Pembersihan Utang Terbesar
+
+### `P1.1` · Sinkronisasi Dokumen Sumber Kebenaran
+- **Status:** Selesai. Checkout memiliki 12 crate dan 215 sumber Java. Semua 25 tautan lokal pada empat dokumen utama terverifikasi, termasuk panduan Android.
+- **Tujuan:** Menghilangkan *AI context drift* agar seluruh sesi AI membaca fakta arsitektur yang seragam.
+- **File Target:** `README.md`, `AGENTS.md`, `docs/README.md`, `docs/roadmap.md`, rencana ini, dan [review arsitektur](KILOX_ARCHITECTURE_REVIEW.md).
+- **Keputusan Implementasi:**
+  1. Di `README.md`: ganti referensi usang `WP-4`/`WP-5` (`WP-1`–`WP-6`) agar menunjuk ke rencana aktif, dan perbaiki tautan `android/README.md` bila direktori `android/` terpisah.
+  2. Di `docs/roadmap.md`: perbarui `193 classes` → `215 classes` sesuai `classlib/src/`.
+  3. Perbarui path modul VM di `AGENTS.md` dan dokumentasikan target inti murni **CLDC 1.0/1.1** dengan profil pluggable. MIDP menjadi profil pertama, diikuti DoJa dan WIPI-Java. CLDC 8 dan WIPI-C berada di luar cakupan.
+  4. Daftarkan rencana ini dan review arsitektur di `AGENTS.md` dan `docs/README.md`. Batasi perubahan pada dokumentasi.
+- **Verifikasi & DoD:**
+  - `grep -rn "WP-4\|WP-5\|193 classes\|layer_sprite.rs" README.md AGENTS.md docs/roadmap.md` → 0 hasil.
+  - Cocokkan jumlah crate, sumber Java, dan tautan lokal dengan checkout.
+
+---
+
+### `P1.2` · Hapus `SystemTime::now()`, Host-Injected `microedition.locale`, & CI `wasm32`
+- **Tujuan:** Mencegah panic runtime pada `wasm32-unknown-unknown` ([rust-lang/rust #48564](https://github.com/rust-lang/rust/issues/48564)), membuat `microedition.locale` disuntikkan oleh frontend sesuai spesifikasi MIDP, dan mengunci kompilasi WASM di CI.
+- **File Target:**
+  - `crates/kilox-midp/src/session/wall_clock.rs`
+  - `crates/kilox-midp/src/session.rs` (sekitar baris 286–288, 1233)
+  - `crates/kilox-midp/src/session/device.rs`
+  - `crates/kilox-midp/src/session/midlet.rs`
+  - `crates/kilox-ffi/src/lib.rs` (`EngineConfig`)
+  - `crates/kilox-desktop/src/runner.rs`
+  - `.github/workflows/rust.yml`
+- **Keputusan Implementasi:**
+  1. **Host-injected `WallClock`:** Tambahkan `pub initial_wall_clock_millis: Option<i64>` di `EngineConfig`. Hapus pemanggilan `std::time::SystemTime::now()` dari `kilox-midp` (fallback ke `WallClock::at(0)` bila host tidak memasoknya; host native seperti `kilox-desktop` yang menyuntikkan waktu OS saat startup).
+  2. **Host-injected `microedition.locale`:** Tambahkan `pub locale: Option<String>` di `EngineConfig` (dan konfigurasi sesi `kilox-midp`).
+     - Mengacu pada [Oracle WTK Customization Guide §2.4](https://docs.oracle.com/javame/dev-tools/wtk-cldc-2.5.2-01/BasicCustomizationGuide-html/skinning.html) dan MIDP 2.0, format resmi adalah `ISO-639` + tanda hubung **`-`** (bukan `_`) + `ISO-3166`, contoh **`en-US`**, `id-ID`, `ja-JP`.
+     - Normalisasi input frontend (`en_US` → `en-US`, trim spasi, validasi ASCII); jika `None` atau kosong, gunakan default **`"en-US"`** (termasuk pada `DeviceProfile::Generic`, agar game yang memanggil `.substring(0, 2)` pada `microedition.locale` tidak terkena `NullPointerException`).
+  3. **CI WASM:** Tambahkan target `wasm32-unknown-unknown` di `.github/workflows/rust.yml` dan jalankan `cargo check --locked --target wasm32-unknown-unknown -p kilox-ffi --no-default-features`.
+  4. **Batasan:** Jangan menambah dependensi crate waktu eksternal (`web-time`) ke crate inti.
+- **Verifikasi & DoD:**
+  - `grep -rn "SystemTime::now\|Instant::now" crates/kilox-vm/src crates/kilox-midp/src crates/kilox-ffi/src` → 0 hasil non-test.
+  - `cargo check --locked --target wasm32-unknown-unknown -p kilox-ffi --no-default-features` lulus.
+  - Unit test di `kilox-midp` & `kilox-ffi` memverifikasi: (a) `initial_wall_clock_millis` maju sesuai `dt_nanos`, (b) `locale: None` → `"en-US"`, dan (c) `locale: Some("id_ID")` → `"id-ID"`.
+
+---
+
+### `P1.3` · Determinisme `kilox-3d` & Evaluasi MSRV
+- **Tujuan:** Menghilangkan potensi non-determinisme `HashMap` di `kilox-3d` dan menurunkan hambatan kompilasi pada toolchain konsol/Linux.
+- **File Target:** `crates/kilox-3d/src/software.rs`, `crates/kilox-3d/src/raster.rs`, `Cargo.toml`.
+- **Keputusan Implementasi:**
+  1. Ganti `HashMap<kilox_host::TextureId, CachedTexture>` (9 lokasi di `kilox-3d`) menjadi `BTreeMap` (tambahkan `PartialOrd, Ord` pada `TextureId` bila belum ada).
+  2. Audit `rust-version = "1.95"` di `Cargo.toml`; turunkan ke MSRV terendah yang benar-benar didukung oleh kode dan `Cargo.lock`.
+- **Verifikasi & DoD:**
+  - `grep -rn "HashMap" crates/kilox-3d/src/` → 0 hasil.
+  - `cargo test --locked -p kilox-3d` dan `cargo clippy --locked --workspace --all-targets -- -D warnings` lulus.
+
+---
+
+### `P1.4` · Pemangkasan Aman `legacy-checkpoint` (5.632 Baris, 87 Gate, 125 File Tes)
+> **Peringatan Kritis:** Sebanyak **125 file tes** di `tests/` memanggil `.checkpoint()`. **DILARANG** menghapus assertion fungsional atau memangkas semuanya dalam satu commit. Pecah tepat menjadi 3 sub-task aman:
+
+- **`P1.4a` — Migrasikan Tes Fungsional yang Memakai `checkpoint()` untuk Branching:**
+  - Kerjakan bertahap (25–30 file per commit). Ganti pola `let s = vm.checkpoint(); ... vm.restore_checkpoint(&s);` yang dipakai untuk *branching* tes dengan `fork_detached()` atau konstruksi sesi baru + replay.
+  - Tandai atau pisahkan fungsi `#[test]` yang murni menguji wire-format biner checkpoint lama.
+  - *DoD:* `cargo test --locked --workspace` lulus 100% di setiap batch tanpa pengurangan assertion fungsional.
+- **`P1.4b` — Hapus Tes Khusus Wire-Format Legacy & Cabut Dev-Dependency:**
+  - Hapus `tests/checkpoint_tests.rs`, `tests/array_checkpoint_limit_tests.rs`, `tests/thread_throwable_checkpoint_tests.rs` (pindahkan dulu kasus batas non-checkpoint yang unik ke tes reguler) dan hapus `"legacy-checkpoint"` dari `[dev-dependencies]` di `Cargo.toml`.
+  - *DoD:* `grep -rl "checkpoint(" tests/` → 0 file, dan `cargo test --locked --workspace` lulus.
+- **`P1.4c` — Hapus Direktori `checkpoint/` & 87 Feature Gate di Produksi:**
+  - Hapus `crates/kilox-vm/src/execution/checkpoint/`, hapus feature `legacy-checkpoint` di `Cargo.toml`, `crates/kilox-vm/Cargo.toml`, `crates/kilox-midp/Cargo.toml`, hapus 87 blok `#[cfg(feature = "legacy-checkpoint")]`, dan hapus step terkait di `.github/workflows/rust.yml`.
+  - *DoD:* `grep -rn "legacy-checkpoint" Cargo.toml crates/ src/ tests/ .github/` → 0 hasil; seluruh CI gate lulus.
+
+---
+
+### `P1.5` · Kunci Lint Anti-Panic di 5 Crate Bersih
+- **Tujuan:** Menutup kebocoran panic produksi pada crate yang sudah hampir bersih.
+- **File Target:** `crates/{kilox-3d,kilox-host,kilox-graphics,kilox-classfile,kilox-ffi}/src/lib.rs` (serta perbaikan 5 lokasi `.unwrap()`/`.expect()` non-test di `kilox-classfile/src/classfile.rs:193,199`, `kilox-graphics/src/graphics/polygon.rs:38`, dan `kilox-host`).
+- **Keputusan Implementasi:** Ganti 5 pemanggilan tersebut dengan `Result`/early-return, lalu tambahkan `#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used, clippy::panic))]` di kelima crate.
+- **Verifikasi & DoD:** `cargo clippy --locked -p kilox-3d -p kilox-host -p kilox-graphics -p kilox-classfile -p kilox-ffi --lib -- -D warnings` lulus bersih.
+
+---
+
+## FASE 2 — Target Lintas-Platform Tercepat (`kilox-libretro`) & Quick Wins Kompatibilitas
+
+### `P2.1` · Scaffolding `crates/kilox-libretro` (Video, Audio, Input)
+- **Tujuan:** Membuka distribusi instan ke Desktop, Android, iOS, Steam Deck, konsol handheld, dan RetroArch Web lewat satu crate `cdylib` tipis di atas `kilox-ffi`.
+- **File Target:** `Cargo.toml`, `crates/kilox-libretro/{Cargo.toml,src/lib.rs}`.
+- **Keputusan Implementasi:**
+  1. Gunakan crate binding Libretro berlisensi `MIT`/`Apache-2.0` seperti [libretro-core](https://crates.io/crates/libretro-core/0.2.0) atau [libretro-rs](https://github.com/libretro-rs/libretro-rs); verifikasi seluruh lisensi transitif.
+  2. Petakan di `run()` (60 Hz, `dt_nanos = 16_666_667`): video `XRGB8888` dari `KiloxEngine::framebuffer_argb()`, audio dari `KiloxEngine::pull_audio_pcm()`, `RETRO_DEVICE_JOYPAD` → `send_key()`, dan `RETRO_DEVICE_POINTER` → `send_pointer()`.
+  3. **Batasan:** Nol logika VM/MIDP di `kilox-libretro`; semua interaksi wajib melalui `kilox-ffi::KiloxEngine`.
+- **Verifikasi & DoD:** `cargo build --locked -p kilox-libretro` menghasilkan shared library (`.dll`/`.so`/`.dylib`) dan unit test pemetaan input/koordinat lulus.
+
+---
+
+### `P2.2` · RMS Save, SoundFont, & Core Options di `kilox-libretro`
+- **File Target:** `crates/kilox-libretro/src/{storage.rs,options.rs,lib.rs}`.
+- **Keputusan Implementasi:**
+  1. Ikat `RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY` ke adapter `RecordStorage` per-MIDlet (berdasarkan `package_digest()`).
+  2. Muat SoundFont opsional dari `RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY` (mis. `kilox/soundfont.sf2`) via `set_sound_bank_bytes()`.
+  3. Ekspos Core Options: `DeviceProfile`, resolusi logis (`240x320`, `176x220`, `128x160`, `360x640`, `320x240`), `locale` (default `"en-US"`), dan `frame_budget`.
+- **Verifikasi & DoD:** Tes integrasi memverifikasi boot, 60 frame, framebuffer non-kosong, dan roundtrip RMS di direktori sementara.
+
+---
+
+### `P2.3` · Validasi End-to-End RetroArch & Audit API `kilox-ffi`
+- **Keputusan Implementasi:** Uji *black-box* di RetroArch (Windows/Linux) dengan minimal 4 fixture (`lcdui-form-command-48_0.jar`, `classlib-game-48_0.jar`, `midi-rms-48_0.jar`, `m3g-world.jar`), pastikan `retro_unload_game` / `retro_deinit` bersih tanpa panic, dan catat panduan singkat di `crates/kilox-libretro/README.md`.
+
+---
+
+### `P2.4` · Quick Wins Kompatibilitas MIDlet Nyata (Charset, Profil, `keyRepeated`, Shim)
+- **Tujuan:** Menutup celah kompatibilitas paling sering memicu crash pada katalog game komersial dengan usaha kecil.
+- **File Target:**
+  - `crates/kilox-vm/src/execution/strings.rs` & `input_stream_reader_codec.rs`
+  - `crates/kilox-midp/src/session/device.rs`
+  - `crates/kilox-vm/src/execution/ui.rs` (`HasRepeatEvents`, `keyRepeated`)
+  - `crates/kilox-vm/src/execution/midlet.rs` (atau `classlib/` untuk `MIDlet.checkPermission`)
+  - `classlib/src/com/motorola/` (safe no-op shims)
+- **Keputusan Implementasi:**
+  1. **Charset internasional:** Pisahkan pemetaan **`CP1252` / `WINDOWS-1252`** yang akurat (rentang `0x80`–`0x9F` sesuai tabel Windows-1252, bukan alias mentah `ISO-8859-1`), dan tambahkan **`Windows-1251` (`CP1251`)**, **`Shift_JIS` (`SJIS`/`MS932`)**, serta **`GBK` / `GB2312`** (gunakan `encoding_rs` yang sudah teraudit di `docs/licensing.md` bila disetujui atau tabel kompak).
+  2. **Preset `DeviceProfile` yang jujur:** Hapus `com.nokia.mid.ui.version` dari profil `SonyEricssonK800i`; tambahkan preset `NokiaS40` (keypad, `com.nokia.mid.ui.version=1.1`), `NokiaTouch` (layar sentuh 360×640, versi Nokia UI sesuai fitur aktif), dan `Siemens`.
+  3. **`Canvas.keyRepeated` & `MIDlet.checkPermission`:** Aktifkan pengantaran `keyRepeated(int)` pada `Canvas` (`HasRepeatEvents` → `true`) dan implementasikan `MIDlet.checkPermission(String)` sesuai MIDP 2.0 (mengembalikan `1` untuk izin aktif, `0` untuk ditolak, `-1` untuk tidak diketahui).
+  4. **Motorola safe shims:** Tambahkan *safe no-op shim* untuk `com.motorola.funlight.*`, `com.motorola.multimedia.Lighting`, dan `com.motorola.multimedia.Vibrator` agar game portingan Motorola tidak gagal *class loading*.
+- **Verifikasi & DoD:** Tambah tes regresi untuk keempat charset, profil `DeviceProfile`, `keyRepeated`, `checkPermission`, dan *class loading* shim Motorola; `python tools/build_classlib.py --check` dan `cargo test --locked --workspace` lulus.
+
+---
+
+## FASE 3 — Pengempisan `kilox-vm` Menuju Inti CLDC 1.1 Murni
+
+> **Rasional:** Memisahkan `kilox-vm` (saat ini 79.348 baris / ~70% total Rust) dari kode MIDP dan codec audio membuat codebase mudah dipahami Agen AI, mempercepat kompilasi, dan menjadi syarat wajib sebelum Save State modern dan ekspansi multi-profil.
+
+### `P3.1` · Migrasi Batch 1 (`RecordComparator`, `StringBuffer`, `Timer`) ke `classlib/src/`
+- **File Target:** `classlib/src/java/lang/StringBuffer.java`, `classlib/src/java/util/{Timer,TimerTask}.java`, `classlib/src/javax/microedition/rms/RecordComparator.java`, `crates/kilox-vm/src/execution/{string_buffer,timer,state,bytecode}.rs`.
+- **Keputusan Implementasi:** Kerjakan **1 kelas per commit** (`RecordComparator` → `StringBuffer` → `Timer`). Hapus `ObjectBody::StringBuffer` dan kurangi varian `ClassId`.
+- **Verifikasi & DoD:** `python tools/build_classlib.py --check` dan seluruh tes `string_buffer_*`, `midp_timer_tests`, `rms_*` lulus.
+
+---
+
+### `P3.2` · Relokasi Dekoder Media (`amr-nb`, `nanomp3`, dll.) Keluar dari `kilox-vm`
+- **File Target:** `crates/kilox-vm/Cargo.toml`, `crates/kilox-vm/src/execution/media/`, `crates/kilox-audio/`, `crates/kilox-host/src/audio.rs`.
+- **Keputusan Implementasi:** Pindahkan `amr.rs` (beserta `amr-nb`), `mp3.rs`, `wave.rs`, `gsm.rs`, `imy.rs`, `ota.rs`, dan `smaf.rs` ke `kilox-audio/src/decode/`. Inti VM hanya menyimpan handle/state `Player` dan memanggil dekoder lewat kontrak `kilox-host` / `kilox-audio`.
+- **Verifikasi & DoD:** `crates/kilox-vm/Cargo.toml` bebas dari `amr-nb` dan `nanomp3`; seluruh tes audio lulus 100%.
+
+---
+
+### `P3.3` · Migrasi Batch 2 (`java.io` Streams & `RecordEnumeration`) + Pengurangan Panic
+- **File Target:** `classlib/src/java/io/*`, `classlib/src/javax/microedition/rms/RecordEnumeration*`, `crates/kilox-vm/src/execution/{byte_io,byte_input,data_input,input_stream_reader,print_stream,rms_enumeration}.rs`.
+- **Keputusan Implementasi:** Kerjakan 1–2 kelas per sesi. Bersihkan `.unwrap()`/`.expect()` di setiap file `kilox-vm` yang disentuh (ganti dengan `Result<_, ExecutionError>`).
+- **Verifikasi & DoD:** `python tools/build_classlib.py --check` dan seluruh tes `*_guest*` I/O & RMS lulus.
+
+---
+
+### `P3.4` · Pemisahan Bundel `classlib/` (`cldc`, `midp`, `shared-3d`)
+- **File Target:** `tools/build_classlib.py`, `classlib/`, `crates/kilox-vm/src/execution/bundle.rs`.
+- **Keputusan Implementasi:** Pisahkan build deterministik menjadi bundel `cldc` (`java.*`, `org.kilox.internal`), `midp` (`javax.microedition.*`, vendor MIDP), dan `shared-3d` (`com.mascotcapsule.*`). Ubah loader di `kilox-vm` agar menerima daftar bundel profil dari `kilox-midp` (fondasi *pluggable profile*).
+- **Verifikasi & DoD:** `python tools/build_classlib.py --check` dan `cargo test --locked --workspace` lulus.
+
+---
+
+### `P3.5` · Migrasi Bertahap Widget LCDUI Keluar dari `ObjectBody` & Ikat `TextBox`/`Gauge`/`CustomItem`/`DateField`
+- **File Target:** `classlib/src/javax/microedition/lcdui/*.java`, `crates/kilox-vm/src/execution/{ui,lcdui,form,form_binding,command,state}.rs`.
+- **Keputusan Implementasi:** Pindahkan **1 widget per sesi** (`Alert` → `List` → `ChoiceGroup` → `TextField`/`StringItem` → `Form` → `Display`/`Canvas`) dan sekaligus hubungkan penuh `TextBox`, `Gauge`, `CustomItem`, dan `DateField` yang sudah ada di `classlib/` ke pipeline render & input `Display`/`Form`. Hapus varian terkait dari `ObjectBody` setiap kali satu widget selesai.
+- **Verifikasi & DoD:** Seluruh tes LCDUI lama + tes regresi baru untuk `TextBox`, `Gauge`, `CustomItem`, dan `DateField` lulus.
+
+---
+
+## FASE 4 — Ekspansi API J2ME / JSR / Vendor Berbasis Host Trait & Black-Box
+
+> **Prinsip Utama Fase 4:** Semua kemampuan yang menyentuh perangkat keras/OS eksternal (SMS, Bluetooth, Video, Kamera, Haptic, Clipboard, File) **wajib** melalui trait opsional di `kilox-host` (`Send`, zero `unsafe`) sehingga core tetap aman di WASM/Libretro, sementara frontend Android/Desktop dapat memasang implementasi nyata atau virtual.
+
+### `P4.1` · JSR-120/205 (SMS/WMA) & JSR-82 (Bluetooth) via `kilox-host`
+- **File Target:**
+  - `crates/kilox-host/src/{messaging.rs,bluetooth.rs,lib.rs}`
+  - `crates/kilox-ffi/src/lib.rs` (opsional setter di `EngineConfig`)
+  - `classlib/src/javax/wireless/messaging/*.java`
+  - `classlib/src/javax/bluetooth/*.java`
+  - `crates/kilox-vm/src/execution/natives/{messaging,bluetooth}.rs`
+- **Keputusan Implementasi:**
+  1. **`MessageTransport: Send` (JSR-120/205):** Kontrak untuk `Connector.open("sms://...")`, kirim/terima `TextMessage` & `BinaryMessage`, serta dukungan `MessageListener`. Jika frontend tidak memasang adapter, tolak bersih dengan `SecurityException` (frontend juga dapat memasang adapter *virtual sandbox* untuk game lama yang memicu SMS offline).
+  2. **`BluetoothTransport: Send` (JSR-82):** Kontrak untuk `LocalDevice`, `DiscoveryAgent` (inquiry/service search asinkron lewat scheduler), serta koneksi `btspp://` (RFCOMM) dan `btl2cap://` (L2CAP). Desain agar frontend Android bisa menyambungkannya ke Bluetooth OS, dan frontend Desktop/RetroArch bisa memetakannya ke LAN/WebSocket multiplayer virtual.
+  3. **Kejujuran kapabilitas:** Iklankan properti JSR-120/205 (`wireless.messaging.sms.smsc`) dan JSR-82 hanya ketika adapter host terkait terpasang.
+- **Verifikasi & DoD:** Tes integrasi menggunakan *mock transport* in-memory memverifikasi pengiriman/penerimaan `TextMessage`/`BinaryMessage` dan sesi loopback `DiscoveryAgent` + `btspp://` antar dua instance/endpoint, serta penolakan bersih saat adapter absen.
+
+---
+
+### `P4.2` · JSR-135 (MMAPI) Multimedia Penuh + Host Trait Video & Audio Capture
+- **File Target:**
+  - `crates/kilox-host/src/media.rs` (atau perluas `audio.rs`)
+  - `crates/kilox-midp/src/session/device.rs` & `crates/kilox-vm/src/execution/system.rs`
+  - `classlib/src/javax/microedition/media/control/*.java`
+  - `crates/kilox-vm/src/execution/media/`
+- **Keputusan Implementasi:**
+  1. **Properti kapabilitas & kontrol audio pelengkap:** Ekspos `supports.mixing=true`, `audio.encodings`, `supports.audio.capture`, dan `supports.video.capture` (dinamis mengikuti adapter host yang terpasang). Lengkapi `MetaDataControl` dan `StopTimeControl`.
+  2. **`AudioCapture: Send` (`RecordControl` / `capture://audio`):** Trait opsional di `kilox-host` untuk merekam aliran PCM dari mikrofon host.
+  3. **`VideoDecoder: Send` & `CameraCapture: Send` (`VideoControl` / `video/3gpp`, `video/mp4`, `capture://video`):**
+     - Mengapa lewat trait host? Dekoder H.263/MPEG-4/3GP *pure-Rust* tidak matang dan rawan masalah paten/ukuran biner WASM.
+     - Implementasikan penuh `VideoControl` (`initDisplayMode`, `setDisplayLocation`, `setDisplaySize`, `setVisible`, `getSnapshot`) di `classlib/` + kompositor layar logis VM yang menarik frame ARGB dari `VideoDecoder`.
+     - Jika frontend tidak memasang `VideoDecoder`, `Manager.createPlayer` untuk video gagal bersih dengan `MediaException` (game melewati *cutscene* tanpa crash).
+- **Verifikasi & DoD:** Tes *mock* `VideoDecoder` memverifikasi render frame video ke koordinat `VideoControl` di `Canvas` dan `getSnapshot()`, plus tes penolakan bersih saat tanpa adapter.
+
+---
+
+### `P4.3` · Penyempurnaan JSR-184 (M3G 1.1) & Mascot Capsule Micro3D V3
+- **Referensi Wajib:** Manual Jepang asli HI Corporation di `J2ME-Documentation-References/Documentation/MascotCapsule/` (jangan pakai terjemahan komunitas yang dikecualikan) dan spesifikasi JSR-184 M3G 1.1.
+- **File Target:** `classlib/src/javax/microedition/m3g/*.java`, `classlib/src/com/mascotcapsule/micro3d/v3/*.java`, `crates/kilox-3d/src/mascot/`, `crates/kilox-vm/src/execution/natives/{m3g,mascot}.rs`, `crates/kilox-wgpu/src/render3d/`.
+- **Keputusan Implementasi (Berbasis Kompas Game 3D Nyata):**
+  1. **M3G 1.1:** Verifikasi dan perbaiki kekurangan nyata pada `SkinnedMesh` (transformasi tulang & bobot), `MorphingMesh`, `RayIntersection` (picking 3D akurat), `Sprite3D` (scaled & unscaled), serta *edge case* `Loader` (kompresi, referensi silang, animasi). Pastikan paritas piksel antara `SoftwareRenderer3d` dan `WgpuRenderer3d`.
+  2. **Mascot Capsule V3 (tutup item `E.1`):** Perluas dukungan varian biner MBAC/MTRA yang ditemukan di game nyata, sempurnakan `ActionTable` (interpolasi keyframe), *sphere/environment mapping*, *toon shading*, dan *color-key transparency*.
+  3. **Disiplin clean-room:** Setiap bug dari pengujian black-box game lokal wajib direproduksi ke fixture clean-room independen di `tests/`.
+- **Verifikasi & DoD:** Suite regresi M3G & Mascot Capsule lulus identik pada backend software dan `wgpu`.
+
+---
+
+### `P4.4` · Nokia UI 1.0–2.0 (Non-OS) & Multi-Touch
+- **Referensi Wajib:** [Nokia UI API 1.0–2.0](https://nikita36078.github.io/J2ME_Docs/docs/nokiaapi2/index.html) & arsip `J2ME_Docs`.
+- **File Target:**
+  - `crates/kilox-host/src/{input.rs,platform.rs}` (tambah varian `MultiPointerInput { id: u32, ... }`, callback opsional `DeviceFeedback` untuk getar/lampu, dan `ClipboardAccess`)
+  - `crates/kilox-ffi/src/lib.rs` (tambah `send_multi_pointer(...)` tanpa merusak `send_pointer(...)`)
+  - `classlib/src/com/nokia/mid/ui/**/*.java` & `classlib/src/com/nokia/mid/sound/*.java`
+  - `crates/kilox-vm/src/execution/natives/nokia.rs`
+- **Keputusan Implementasi:**
+  1. **Nokia UI 1.0–1.1:** Audit penuh `DirectGraphics.drawPixels` & `getPixels` untuk format `TYPE_USHORT_4444_ARGB`, `TYPE_USHORT_565_RGB`, `TYPE_USHORT_1555_ARGB`, `TYPE_INT_8888_ARGB`, `TYPE_BYTE_1_GRAY`, termasuk kombinasi manipulasi (`FLIP_HORIZONTAL | ROTATE_90`, dst.); teruskan `DeviceControl.startVibra` & `setLights` ke callback host opsional.
+  2. **Nokia UI 1.2–2.0 (hanya fitur non-OS):**
+     - Implementasikan `TextEditor` (editor teks terintegrasi di atas `Canvas`/`CustomItem`), `DirectUtils.getFont`, dan `Clipboard` (melalui trait host opsional).
+     - Hidupkan `MultipointTouch` dan `GestureRegistrationManager` / `GestureInteractiveZone` (tap, drag, pinch/flick dasar) dari event multi-touch `kilox-host` pada profil `NokiaTouch`.
+  3. **Batas tegas (kecualikan fitur khas OS):** `SoftNotification` OS, `CategoryBar` native S40/Asha, dan integrasi status bar OS tetap dibiarkan sebagai *safe stub* dengan properti kapabilitas `"false"`.
+- **Verifikasi & DoD:** Tes guest memverifikasi format piksel `DirectGraphics`, `TextEditor` pada `Canvas`, event `MultipointTouch` 2 jari, dan `GestureInteractiveZone` pada profil `NokiaTouch`.
+
+---
+
+### `P4.5` · Vendor Tambahan & JSR-75 Sandboxed (Sesuai Kebutuhan Katalog Nyata)
+- **Keputusan Implementasi:**
+  1. Sambungkan `com.vodafone.v10.sound.{Sound,SoundPlayer,SoundTrack}` dan `com.siemens.mp.game.{Melody,MelodyComposer}` ke pipeline `kilox-audio` (SMAF/MIDI/tone yang sudah ada).
+  2. Tambahkan grafis Siemens (`com.siemens.mp.game.{ExtendedImage,GraphicObject,GraphicObjectManager,Sprite,TiledBackground}`) sesuai kebutuhan game Siemens klasik.
+  3. Tambahkan trait opsional `VirtualFileSystem: Send` di `kilox-host` untuk menghidupkan JSR-75 `FileConnection` (`file:///root1/`) secara *sandboxed* (nol akses di luar direktori yang diberikan host).
+
+---
+
+## FASE 5 — Benchmark Terukur, Save State Modern, & Ekspansi Multi-Profil
+
+### `P5.1` · Benchmark Performa Reproduktibel (Menutup Item `A.2`)
+- **File Target:** `examples/bench_baseline.rs` (atau `benches/`) + `docs/benchmarks.md`.
+- **Keputusan Implementasi:** Ukur `--release` pada fixture legal: throughput bytecode (instruksi/detik), jeda GC, waktu cold boot, frame time 2D (`TiledLayer`/`Sprite`), 3D software vs `wgpu`, dan latency pull audio mixer.
+
+---
+
+### `P5.2` · Evaluasi & Penyatuan Dual-Interpreter (`interpreter.rs` vs `hot_loop.rs`)
+- **Keputusan Implementasi:** Gunakan baseline `P5.1`. Evaluasi penyatuan `interpreter.rs` (4.066 baris) dan `hot_loop.rs`+`hot_ops.rs` (2.762 baris) menjadi satu loop compact bytecode dengan *slow-path helper* ([Writing Interpreters in Rust](https://rust-hosted-langs.github.io/book/chapter-interp-vm-design.html)). Syarat terima: regresi throughput $\le 5\%$ dan 100% lulus tes paritas.
+
+---
+
+### `P5.3` · Implementasi Save/Load State Modern (`retro_serialize`)
+- **Prasyarat Wajib:** `P1.4c` selesai dan struktur `ObjectBody` sudah stabil pasca-Fase 3.
+- **Keputusan Implementasi:**
+  1. Buat satu modul serialisasi biner ringkas (`crates/kilox-vm/src/snapshot.rs`) yang menyimpan: `ObjectHeap`, call frame & scheduler, virtual clock, serta state minimal surface/audio/3D target (cache GPU/tekstur dibangun ulang otomatis dari heap saat restore).
+  2. **Kebijakan Pra-1.0:** Header berisi magic bytes + 1 `SNAPSHOT_SCHEMA_VERSION: u32` + `package_digest`. Tolak bersih jika versi berbeda—**dilarang** membuat tabel migrasi multi-versi sebelum rilis 1.0.
+  3. Sambungkan ke `retro_serialize_size`, `retro_serialize`, dan `retro_unserialize` di `kilox-libretro`.
+
+---
+
+### `P5.4` · Ekspansi Profil Baru (Hanya Setelah MIDP Matang)
+- **Prasyarat Wajib:** MIDP 2.0/2.1 + 3D + Audio sudah stabil pada katalog game nyata, dan `P3.4` (`classlib-cldc` terpisah) selesai.
+- **Urutan Prioritas:**
+  1. **`crates/kilox-doja` (NTT DoCoMo DoJa 1.0–5.x / Star):** Memakai ulang **CLDC 1.0/1.1** ([NTT DoCoMo DoJa-5.x Guide](https://www.docomo.ne.jp/english/binary/pdf/service/developer/make/content/iappli/technical_data/doja/jguidefordoja5_x_en_080527.pdf)), **Mascot Capsule V3**, dan **SMAF/MIDI**. Cukup tambahkan parser `.jam`, lifecycle `IApplication`, *Scratchpad* (di atas `RecordStorage`), dan `classlib-doja` (`com.nttdocomo.ui.*`).
+  2. **`crates/kilox-wipi` (WIPI-Java saja):** Profil `org.kwis.msp.*` di atas `classlib-cldc`. **Tolak biner WIPI-C (ARM native)** dengan error terketik; jangan mencampurkan emulasi CPU ARM ke dalam Kilox.
+
+---
+
+## Gerbang Verifikasi Wajib (Setiap Commit)
+
+```sh
+# 1. Wajib jika classlib/ diubah:
+python tools/build_classlib.py --check
+
+# 2. Format & Lint:
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+
+# 3. Validasi lintas-platform WASM (mulai P1.2):
+cargo check --locked --target wasm32-unknown-unknown -p kilox-ffi --no-default-features
+
+# 4. Pengujian:
+cargo test --locked --workspace
+```

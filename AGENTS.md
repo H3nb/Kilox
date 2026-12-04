@@ -25,22 +25,23 @@ To prevent drift across multiple AI providers/harnesses, follow these invariants
 
 - **Workspace Layout (12 crates):**
   - `kilox-classfile`, `kilox-host`, `kilox-graphics`, `kilox-3d`, `kilox-audio`, `kilox-vm` (core VM engine + `classlib` loader + `NativeRegistry` + in-memory `records`), `kilox-midp` (`HeadlessSession`, `MidletRuntime`, `DeviceProfile`, `timeline`, `pacing`, optional `fs` `RecordSlot`), `kilox-ffi` (`'static + Send`, zero-`std::fs` `KiloxEngine`), `kilox-desktop`, `kilox-wgpu` (optional host-side framebuffer presentation), `kilox-android` (JNI and app-private RMS), plus thin root facade `kilox` (`src/lib.rs`).
-- **No god files (target < 600–800 lines):** Do not grow existing oversized modules (`src/execution/interpreter.rs`, `ui.rs`, `verify.rs`, `bundle.rs`, `layer_sprite.rs`, `hot_loop.rs`, `scheduler.rs`, `prepare.rs`). Split focused submodules when adding substantial logic.
-- **Standard libraries belong in `classlib/src/` + `NativeRegistry`:** Write all new pure-Java CLDC/MIDP/JSR/vendor classes in `classlib/src/` (compiled into `classlib/kilox-classlib.jar` via `python tools/build_classlib.py`). Wire low-level VM/host hooks through `src/execution/natives.rs` (`Op::NativeCall`). **Never** add new hardcoded `ClassId`, `Op`, or `ObjectBody` variants for pure-Java library classes, and never leave empty pure-Java bodies shadowing native hooks.
+- **No god files (target < 600–800 lines):** Do not grow existing oversized modules (`crates/kilox-vm/src/execution/interpreter.rs`, `crates/kilox-vm/src/execution/ui.rs`, `crates/kilox-vm/src/execution/verify.rs`, `crates/kilox-vm/src/execution/bundle.rs`, `crates/kilox-vm/src/execution/hot_loop.rs`, `crates/kilox-vm/src/execution/scheduler.rs`, `crates/kilox-vm/src/execution/prepare.rs`). Split focused submodules when adding substantial logic.
+- **Standard libraries belong in `classlib/src/` + `NativeRegistry`:** Write all new pure-Java CLDC/MIDP/JSR/vendor classes in `classlib/src/` (compiled into `classlib/kilox-classlib.jar` via `python tools/build_classlib.py`). Wire low-level VM/host hooks through `crates/kilox-vm/src/execution/natives.rs` (`Op::NativeCall`). **Never** add new hardcoded `ClassId`, `Op`, or `ObjectBody` variants for pure-Java library classes, and never leave empty pure-Java bodies shadowing native hooks.
 - **Dual-interpreter & GC pre-flight discipline:**
-  - Any semantic change to bytecode execution in `src/execution/interpreter.rs` **must** be audited against `src/execution/hot_loop.rs` and `src/execution/hot_ops.rs` so fast-path and slow-path behavior never diverge.
-  - Every `NativeId` in `src/execution/natives.rs` that allocates heap objects, arrays, strings, or images **must** declare its pre-flight budget in `src/execution/gc.rs::allocation_need()`.
+  - Any semantic change to bytecode execution in `crates/kilox-vm/src/execution/interpreter.rs` **must** be audited against `crates/kilox-vm/src/execution/hot_loop.rs` and `crates/kilox-vm/src/execution/hot_ops.rs` so fast-path and slow-path behavior never diverge.
+  - Every `NativeId` in `crates/kilox-vm/src/execution/natives.rs` that allocates heap objects, arrays, strings, or images **must** declare its pre-flight budget in `allocation_need()` in `crates/kilox-vm/src/execution/gc.rs`.
 - **Hot-path & real-time performance discipline:**
   - Avoid per-frame or per-draw heap allocations and full pixel-buffer clones (`Surface::clone()`) in 2D/3D draw paths and audio sync loops—use split borrows or reusable scratch buffers.
   - Never take blocking mutex locks or perform parsing/allocations inside real-time audio callbacks (`kilox-audio` / host audio threads); prepare state off-lock and use `try_lock()` or lock-free handoff.
   - Justify complex hot-path optimizations with measurable impact; do not add speculative complexity without a clear bottleneck.
 - **Host-neutral & cross-platform core contract:**
+  - **Profile architecture target.** Keep `kilox-vm` a pure CLDC 1.0/1.1 core with pluggable profiles. MIDP comes first, followed by DoJa and WIPI-Java after MIDP matures. CLDC 8 and native WIPI-C fall outside this target.
   - Keep core crates strictly in **Logical Resolution** (e.g., 240×320); delegate upscaling, HD 2D/3D rasterization, windowing, audio drivers, and OS file handles to host traits in `kilox-host`.
   - **Zero OS handles in core:** Never add `std::fs`, `std::net`, `std::thread`, or OS window/audio handles inside core VM/runtime crates. Filesystem RMS persistence belongs to an opt-in `RecordStorage` host adapter.
   - **One 3D backend abstraction:** Route M3G, GLES, and Mascot Capsule through `Box<dyn Renderer3d + Send>`—never hardcode concrete `SoftwareRenderer3d` in new native bindings.
   - **Public API stability:** New public runtime types must be `'static + Send` (own `Arc<[u8]>`, no borrowing lifetime `'a`), host traits must require `Send`, and public enums/errors must carry `#[non_exhaustive]`.
 - **Honest JSR & vendor capability reporting:** Never advertise a `System.getProperty(...)` version (e.g., `com.nokia.mid.ui.version`) or return `isSupported() == true` for a stubbed/no-op API. Tie device-specific versions (e.g., Nokia UI 1.2 vs 1.6 touch) to `DeviceProfile`.
-- **No checkpoint version explosion:** Legacy 91-version checkpointing in `src/execution/checkpoint/` is frozen. **Never** add new `*_RUNTIME_VERSION` constants or per-feature save-state encodings.
+- **No checkpoint version explosion:** Legacy 91-version checkpointing in `crates/kilox-vm/src/execution/checkpoint/` is frozen. **Never** add new `*_RUNTIME_VERSION` constants or per-feature save-state encodings.
 
 ## 4. Future-Feature Invariants (Do Not Break; Do Not Overbuild Yet)
 
@@ -61,7 +62,9 @@ Keep documentation lean, LF-terminated (`.gitattributes`), and non-overlapping�
 | `docs/architecture.md` | Accurate current module map, host boundary contract, and target architecture | Crate/module boundaries or core contracts change |
 | `docs/roadmap.md` | Concise milestone bullets (max 1 line per capability, no paragraph logs) | A milestone starts or completes |
 | `docs/licensing.md` | `GPL-3.0-only`, clean-room rules, dependency license policy | Legal/licensing policy changes |
-| `docs/AUDIT_EXECUTION_PLAN.md` | Active development priorities, dependencies and acceptance criteria | An audit item is completed or reprioritized |
+| [AI execution plan](docs/KILOX_AI_EXECUTION_PLAN.md) | Task sequence, dependencies, and implementation handoffs | A task is completed or the execution sequence changes |
+| [Audit execution plan](docs/AUDIT_EXECUTION_PLAN.md) | Audit findings, acceptance criteria, and closure evidence | An audit item is completed or reprioritized |
+| [Architecture review](docs/KILOX_ARCHITECTURE_REVIEW.md) | Evidence and design criteria for reaching the profile boundary | Review findings or design criteria change |
 
 ## 6. Verification Gate (Run Before Completing Any Task)
 
