@@ -8,7 +8,7 @@ use kilox_host::{
     BlendEquation, BlendFactor, BlendFunc, FogMode, FogState, PipelineState3d, Rect, Viewport3d,
     MAX_TEX_UNITS,
 };
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 /// Smallest resolvable polygon-offset unit (tuned to 16-bit J2ME depth precision).
 const DEPTH_OFFSET_UNIT: f32 = 1.0 / 65_535.0;
@@ -72,7 +72,7 @@ fn is_top_left(ax: f32, ay: f32, bx: f32, by: f32) -> bool {
 pub(crate) fn rasterize_triangle(
     target: &mut RasterTarget<'_>,
     state: &PipelineState3d,
-    textures: &HashMap<kilox_host::TextureId, CachedTexture>,
+    textures: &BTreeMap<kilox_host::TextureId, CachedTexture>,
     v0: &ScreenVertex,
     v1: &ScreenVertex,
     v2: &ScreenVertex,
@@ -301,7 +301,7 @@ impl TextureLod {
 pub(crate) fn rasterize_line(
     target: &mut RasterTarget<'_>,
     state: &PipelineState3d,
-    textures: &HashMap<kilox_host::TextureId, CachedTexture>,
+    textures: &BTreeMap<kilox_host::TextureId, CachedTexture>,
     a: &ScreenVertex,
     b: &ScreenVertex,
 ) {
@@ -402,7 +402,7 @@ pub(crate) fn rasterize_line(
 pub(crate) fn rasterize_point(
     target: &mut RasterTarget<'_>,
     state: &PipelineState3d,
-    textures: &HashMap<kilox_host::TextureId, CachedTexture>,
+    textures: &BTreeMap<kilox_host::TextureId, CachedTexture>,
     v: &ScreenVertex,
 ) {
     let px = v.x.floor() as i32;

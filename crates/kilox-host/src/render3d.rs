@@ -88,7 +88,7 @@ impl RenderTarget3d {
 }
 
 /// Stable owner and representation of a cached texture. IDs are scoped to one renderer session.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum TextureId {
     M3g { pixels: u64, mipmaps: bool },

@@ -102,14 +102,9 @@ Fase 1 (Stabilisasi, WASM, & Pembersihan Utang Terbesar)
 ---
 
 ### `P1.3` · Determinisme `kilox-3d` & Evaluasi MSRV
-- **Tujuan:** Menghilangkan potensi non-determinisme `HashMap` di `kilox-3d` dan menurunkan hambatan kompilasi pada toolchain konsol/Linux.
-- **File Target:** `crates/kilox-3d/src/software.rs`, `crates/kilox-3d/src/raster.rs`, `Cargo.toml`.
-- **Keputusan Implementasi:**
-  1. Ganti `HashMap<kilox_host::TextureId, CachedTexture>` (9 lokasi di `kilox-3d`) menjadi `BTreeMap` (tambahkan `PartialOrd, Ord` pada `TextureId` bila belum ada).
-  2. Audit `rust-version = "1.95"` di `Cargo.toml`; turunkan ke MSRV terendah yang benar-benar didukung oleh kode dan `Cargo.lock`.
-- **Verifikasi & DoD:**
-  - `grep -rn "HashMap" crates/kilox-3d/src/` → 0 hasil.
-  - `cargo test --locked -p kilox-3d` dan `cargo clippy --locked --workspace --all-targets -- -D warnings` lulus.
+- **Status:** Selesai. Regresi urutan retensi, format, lint, dan suite host/3D lulus. Rust 1.95.0 memeriksa seluruh workspace dengan semua fitur dan target Cargo pada Windows, serta FFI WASM tanpa fitur default.
+- Cache tekstur software memakai `BTreeMap<TextureId, CachedTexture>`. Retensi berjalan menurut urutan kunci yang stabil. Alokasi piksel dan mipmap tetap fallible. Alokasi node pohon mengikuti allocator standar Rust.
+- Metadata Cargo terkunci dengan semua fitur mencatat Rust **1.90** sebagai deklarasi tertinggi dependensi, dari `ordered-float 5.5.1` melalui `wgpu-hal 29.0.4`. Kode workspace menetapkan MSRV **1.95**. `kilox-vm` memakai `AtomicU64::try_update` di `next_host_object_scope`, dan JNI Android memakai `AtomicI64::try_update` untuk token sesi. Kedua metode stabil sejak [Rust 1.95](https://blog.rust-lang.org/2026/04/16/Rust-1.95.0/). Percobaan build Windows dan WASM dengan Rust 1.90 menghasilkan `E0658` pada pemanggilan di VM.
 
 ---
 

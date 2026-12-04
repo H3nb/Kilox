@@ -20,6 +20,35 @@ fn pixel(surface: &Surface, x: usize, y: usize) -> u32 {
 }
 
 #[test]
+fn texture_retention_visits_owners_in_key_order() {
+    for insertion_order in [[9, 2, 5], [5, 9, 2]] {
+        let mut renderer = SoftwareRenderer3d::new();
+        for levels in insertion_order {
+            let key = TextureKey {
+                id: TextureId::Gles { levels },
+                version: 0,
+            };
+            renderer
+                .sync_texture_levels(key, (1, 1), TextureFormat3d::Rgb24, &[&[0, 0, 0]])
+                .unwrap();
+        }
+        let mut visited = Vec::new();
+        renderer.retain_textures(&mut |owner| {
+            visited.push(owner);
+            owner != 5
+        });
+        assert_eq!(visited, [2, 5, 9]);
+        for levels in visited {
+            let key = TextureKey {
+                id: TextureId::Gles { levels },
+                version: 0,
+            };
+            assert_eq!(renderer.has_texture(key), levels != 5);
+        }
+    }
+}
+
+#[test]
 fn authored_mips_are_sampled_and_invalid_replacement_keeps_the_previous_version() {
     let mut renderer = SoftwareRenderer3d::new();
     let key = TextureKey {

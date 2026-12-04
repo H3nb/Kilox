@@ -13,7 +13,7 @@ use kilox_host::{
     PrimitiveKind, Rect, RenderError3d, RenderTarget3d, Renderer3d, ShadingMode, Surface,
     TexGenMode, TextureCoords3d, TextureUpload, Viewport3d, Winding, MAX_PIXELS, MAX_TEX_UNITS,
 };
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 #[derive(Debug)]
 struct ActivePass {
@@ -30,7 +30,7 @@ struct ActivePass {
 /// logical 1x guest resolution.
 #[derive(Debug, Default)]
 pub struct SoftwareRenderer3d {
-    textures: HashMap<kilox_host::TextureId, CachedTexture>,
+    textures: BTreeMap<kilox_host::TextureId, CachedTexture>,
     active: Option<ActivePass>,
     vertex_scratch: Vec<ClipVertex>,
 }
@@ -47,16 +47,6 @@ impl SoftwareRenderer3d {
 
     pub fn has_texture(&self, key: kilox_host::TextureKey) -> bool {
         self.textures.get(&key.id).is_some_and(|tex| tex.key == key)
-    }
-
-    fn cache_texture(&mut self, decoded: CachedTexture) -> Result<(), RenderError3d> {
-        if !self.textures.contains_key(&decoded.key.id) {
-            self.textures
-                .try_reserve(1)
-                .map_err(|_| RenderError3d::AllocationFailed)?;
-        }
-        self.textures.insert(decoded.key.id, decoded);
-        Ok(())
     }
 
     /// Encodes a `Surface` as a binary PPM (`P6`) image for headless visual inspection/testing.
@@ -188,7 +178,8 @@ impl Renderer3d for SoftwareRenderer3d {
 
     fn sync_texture(&mut self, upload: TextureUpload<'_>) -> Result<(), RenderError3d> {
         if !self.has_texture(upload.key) {
-            self.cache_texture(CachedTexture::from_upload(&upload)?)?;
+            self.textures
+                .insert(upload.key.id, CachedTexture::from_upload(&upload)?);
         }
         Ok(())
     }
@@ -226,11 +217,15 @@ impl Renderer3d for SoftwareRenderer3d {
             width = (width / 2).max(1);
             height = (height / 2).max(1);
         }
-        self.cache_texture(CachedTexture {
-            key,
-            format,
-            levels,
-        })
+        self.textures.insert(
+            key.id,
+            CachedTexture {
+                key,
+                format,
+                levels,
+            },
+        );
+        Ok(())
     }
 
     fn retain_textures(&mut self, live: &mut dyn FnMut(u64) -> bool) {
@@ -340,7 +335,7 @@ impl Renderer3d for SoftwareRenderer3d {
 
 fn draw_batch(
     mut target: RasterTarget<'_>,
-    textures: &HashMap<kilox_host::TextureId, CachedTexture>,
+    textures: &BTreeMap<kilox_host::TextureId, CachedTexture>,
     vertex_scratch: &mut Vec<ClipVertex>,
     state: &PipelineState3d,
     batch: &DrawBatch3d<'_>,
@@ -588,7 +583,7 @@ fn draw_batch(
 fn emit_line(
     target: &mut RasterTarget<'_>,
     state: &PipelineState3d,
-    textures: &HashMap<kilox_host::TextureId, CachedTexture>,
+    textures: &BTreeMap<kilox_host::TextureId, CachedTexture>,
     mut a: ClipVertex,
     b: ClipVertex,
 ) {
@@ -605,7 +600,7 @@ fn emit_line(
 fn emit_triangle(
     target: &mut RasterTarget<'_>,
     state: &PipelineState3d,
-    textures: &HashMap<kilox_host::TextureId, CachedTexture>,
+    textures: &BTreeMap<kilox_host::TextureId, CachedTexture>,
     mut v0: ClipVertex,
     mut v1: ClipVertex,
     v2: ClipVertex,
