@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#[cfg(feature = "legacy-checkpoint")]
+use kilox::execution::CheckpointError;
 use kilox::{
     archive::PackageArchive,
     classfile::parse_class,
     execution::{
-        CallbackEntry, CheckpointError, IntMachine, IntProgram, SchedulerRunStop, SchedulerStep,
-        Step, Value,
+        CallbackEntry, IntMachine, IntProgram, SchedulerRunStop, SchedulerStep, Step, Value,
     },
     session::HeadlessSession,
     surface::Surface,
@@ -68,10 +69,16 @@ fn native_returned_char_array_enables_its_heap_profile_without_other_char_operat
         if let Some(Value::Object(id)) = source.operand_stack().last().copied() {
             if source.object_class_name(id) == Some(b"[C") {
                 assert_eq!(source.char_array(id), Some([65, 66].as_slice()));
-                let image = source.checkpoint().unwrap();
-                assert_eq!(&image[8..12], &[0, 8, 0, 16]);
-                let mut restored = machine(b"arrayThroughObject");
-                restored.restore_checkpoint(&image).unwrap();
+                #[cfg(feature = "legacy-checkpoint")]
+                let mut restored = {
+                    let image = source.checkpoint().unwrap();
+                    assert_eq!(&image[8..12], &[0, 8, 0, 16]);
+                    let mut restored = machine(b"arrayThroughObject");
+                    restored.restore_checkpoint(&image).unwrap();
+                    restored
+                };
+                #[cfg(not(feature = "legacy-checkpoint"))]
+                let mut restored = source.fork_detached();
                 assert_eq!(restored.char_array(id), Some([65, 66].as_slice()));
                 assert_eq!(restored.run(1_000), Some(42));
                 assert_eq!(
@@ -144,11 +151,17 @@ fn suspended() -> IntMachine {
 #[test]
 fn literal_intern_identity_survives_core_restore_before_first_literal_load() {
     let mut source = suspended();
-    let image = source.checkpoint().unwrap();
-    assert_eq!(&image[10..12], &16u16.to_be_bytes());
-    let mut restored = machine(b"checkpointRoot");
-    restored.restore_checkpoint(&image).unwrap();
-    assert_eq!(restored.checkpoint().unwrap(), image);
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut restored = {
+        let image = source.checkpoint().unwrap();
+        assert_eq!(&image[10..12], &16u16.to_be_bytes());
+        let mut restored = machine(b"checkpointRoot");
+        restored.restore_checkpoint(&image).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), image);
+        restored
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut restored = source.fork_detached();
     assert_aliases(&restored);
     assert_eq!(source.run(10_000), Some(42));
     assert_eq!(restored.run(10_000), Some(42));
@@ -205,7 +218,12 @@ fn suspended_core(phase: &str) -> (IntMachine, u64) {
     panic!("missing completed post-GC String gate");
 }
 
-fn finish_core(vm: &mut IntMachine, phase: &str, canonical: u64) -> Vec<u8> {
+fn finish_core(
+    vm: &mut IntMachine,
+    phase: &str,
+    canonical: u64,
+    mut at_return: impl FnMut(&IntMachine),
+) {
     let archive = PackageArchive::open(JAR).unwrap();
     let bytes = archive.read("StringGuestProof.class").unwrap().unwrap();
     let class = parse_class(&bytes).unwrap();
@@ -229,9 +247,9 @@ fn finish_core(vm: &mut IntMachine, phase: &str, canonical: u64) -> Vec<u8> {
                 panic!("missing canonical alias")
             };
             assert_eq!(id.logical_id(), canonical);
-            let image = vm.checkpoint().unwrap();
+            at_return(vm);
             assert_eq!(vm.step(), Step::Returned(42));
-            return image;
+            return;
         }
         assert!(matches!(
             vm.step(),
@@ -311,7 +329,7 @@ fn suspended_session(phase: &str) -> (HeadlessSession, u64) {
     panic!("String callback did not suspend");
 }
 
-fn finish_session(vm: &mut HeadlessSession, phase: &str, canonical: u64) -> Vec<u8> {
+fn finish_session(vm: &mut HeadlessSession, phase: &str, canonical: u64) {
     assert_eq!(vm.run(10_000), SchedulerRunStop::Complete);
     let scheduler = vm.scheduler();
     let receiver = scheduler.launch_receiver().unwrap();
@@ -332,25 +350,38 @@ fn finish_session(vm: &mut HeadlessSession, phase: &str, canonical: u64) -> Vec<
             .logical_id(),
         canonical
     );
-    vm.checkpoint().unwrap()
 }
 
 #[test]
 fn string_scheduler_preserves_launch_identity_pause_and_dynamic_context_profiles() {
     for phase in ["canonical", "collected"] {
         let (mut source, canonical) = suspended_session(phase);
-        let image = source.checkpoint().unwrap();
-        let mut restored = session(phase);
-        restored.pause();
-        restored.set_speed_percent(200).unwrap();
-        restored.restore_checkpoint(&image).unwrap();
+        #[cfg(feature = "legacy-checkpoint")]
+        let mut restored = {
+            let image = source.checkpoint().unwrap();
+            let mut restored = session(phase);
+            restored.pause();
+            restored.set_speed_percent(200).unwrap();
+            restored.restore_checkpoint(&image).unwrap();
+            restored
+        };
+        #[cfg(not(feature = "legacy-checkpoint"))]
+        let mut restored = {
+            let (mut vm, replayed) = suspended_session(phase);
+            assert_eq!(replayed, canonical);
+            vm.pause();
+            vm.set_speed_percent(200).unwrap();
+            vm
+        };
         assert_eq!(restored.drive(100, 10_000), Ok(SchedulerRunStop::Paused));
-        assert_eq!(restored.checkpoint().unwrap(), image);
+        #[cfg(feature = "legacy-checkpoint")]
+        assert_eq!(restored.checkpoint().unwrap(), source.checkpoint().unwrap());
         restored.resume();
-        assert_eq!(
-            finish_session(&mut source, phase, canonical),
-            finish_session(&mut restored, phase, canonical)
-        );
+        finish_session(&mut source, phase, canonical);
+        finish_session(&mut restored, phase, canonical);
+        #[cfg(feature = "legacy-checkpoint")]
+        #[cfg(feature = "legacy-checkpoint")]
+        assert_eq!(source.checkpoint().unwrap(), restored.checkpoint().unwrap());
     }
     let mut source = session("literal");
     assert_eq!(source.run(1_000), SchedulerRunStop::Complete);
@@ -361,14 +392,20 @@ fn string_scheduler_preserves_launch_identity_pause_and_dynamic_context_profiles
             None,
         )
         .unwrap();
-    let image = source.checkpoint().unwrap();
-    let at = image
-        .windows(8)
-        .position(|bytes| bytes == b"J2MECP\0\0")
-        .unwrap();
-    assert_eq!(&image[at + 8..at + 12], &[0, 8, 0, 27]);
-    let mut restored = session("literal");
-    restored.restore_checkpoint(&image).unwrap();
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut restored = {
+        let image = source.checkpoint().unwrap();
+        let at = image
+            .windows(8)
+            .position(|bytes| bytes == b"J2MECP\0\0")
+            .unwrap();
+        assert_eq!(&image[at + 8..at + 12], &[0, 8, 0, 27]);
+        let mut restored = session("literal");
+        restored.restore_checkpoint(&image).unwrap();
+        restored
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut restored = source;
     assert_eq!(restored.run(1_000), SchedulerRunStop::Complete);
     assert_eq!(
         restored.scheduler().instance_field(
@@ -380,6 +417,7 @@ fn string_scheduler_preserves_launch_identity_pause_and_dynamic_context_profiles
     );
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn rechecksum(image: &mut [u8]) {
     let mut checksum = !0u32;
     for byte in image[..16].iter().chain(&image[20..]) {
@@ -391,6 +429,7 @@ fn rechecksum(image: &mut [u8]) {
     image[16..20].copy_from_slice(&(!checksum).to_be_bytes());
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn hostile_string_images_fail_before_replacing_the_target() {
     let source = suspended();
@@ -469,9 +508,15 @@ fn caught_constructor_failures_are_collected_before_core_and_session_restore() {
         if core.frames().len() == 1 && code.instructions[core.pc()] == 0xac {
             assert_eq!(core.operand_stack(), [Value::Int(42)]);
             assert!(collections > 0);
-            let image = core.checkpoint().unwrap();
-            let mut restored = machine(name);
-            restored.restore_checkpoint(&image).unwrap();
+            #[cfg(feature = "legacy-checkpoint")]
+            let mut restored = {
+                let image = core.checkpoint().unwrap();
+                let mut restored = machine(name);
+                restored.restore_checkpoint(&image).unwrap();
+                restored
+            };
+            #[cfg(not(feature = "legacy-checkpoint"))]
+            let mut restored = core.fork_detached();
             assert_eq!(restored.run(100), Some(42));
             core_restored = true;
             break;
@@ -499,51 +544,72 @@ fn caught_constructor_failures_are_collected_before_core_and_session_restore() {
         )
         .unwrap()
     };
-    let mut source = create();
-    let handler = usize::from(code.exceptions[0].handler_pc);
-    let mut caught = false;
-    for _ in 0..1_000 {
-        if source.scheduler().selected_thread_id() == Some(1)
-            && source.scheduler().thread_frames(1).unwrap().len() == 1
-            && source.scheduler().thread_frame_pc(1, 0) == Some(handler)
-        {
-            caught = true;
-            break;
+    let pending = || {
+        let mut source = create();
+        let handler = usize::from(code.exceptions[0].handler_pc);
+        let mut caught = false;
+        for _ in 0..1_000 {
+            if source.scheduler().selected_thread_id() == Some(1)
+                && source.scheduler().thread_frames(1).unwrap().len() == 1
+                && source.scheduler().thread_frame_pc(1, 0) == Some(handler)
+            {
+                caught = true;
+                break;
+            }
+            assert!(matches!(
+                source.step(),
+                SchedulerStep::Advanced { .. } | SchedulerStep::GarbageCollected { .. }
+            ));
         }
-        assert!(matches!(
-            source.step(),
-            SchedulerStep::Advanced { .. } | SchedulerStep::GarbageCollected { .. }
-        ));
-    }
-    assert!(caught);
-    assert_eq!(
-        source.checkpoint(),
-        Err(kilox::session::SessionError::CoreCheckpoint(
-            CheckpointError::UnsupportedState
-        ))
-    );
-    let before_count = source.scheduler().object_count();
-    let before_quantum = source.scheduler().remaining_quantum();
-    let before_time = source.timeline().now_nanos();
-    source.pause();
-    assert_eq!(source.step(), SchedulerStep::Paused);
-    assert_eq!(source.drive(100, 1_000), Ok(SchedulerRunStop::Paused));
-    assert_eq!(source.scheduler().object_count(), before_count);
-    source.resume();
-    assert!(matches!(source.step(), SchedulerStep::GarbageCollected { objects } if objects > 0));
-    assert_eq!(source.scheduler().thread_frame_pc(1, 0), Some(handler));
-    assert_eq!(source.scheduler().selected_thread_id(), Some(1));
-    assert_eq!(source.scheduler().remaining_quantum(), before_quantum);
-    assert_eq!(source.timeline().now_nanos(), before_time);
-    let caught_image = source.checkpoint().unwrap();
-    let mut caught_restore = create();
-    caught_restore.restore_checkpoint(&caught_image).unwrap();
+        assert!(caught);
+        #[cfg(feature = "legacy-checkpoint")]
+        {
+            assert_eq!(
+                source.checkpoint(),
+                Err(kilox::session::SessionError::CoreCheckpoint(
+                    CheckpointError::UnsupportedState
+                ))
+            );
+        }
+        let before_count = source.scheduler().object_count();
+        let before_quantum = source.scheduler().remaining_quantum();
+        let before_time = source.timeline().now_nanos();
+        source.pause();
+        assert_eq!(source.step(), SchedulerStep::Paused);
+        assert_eq!(source.drive(100, 1_000), Ok(SchedulerRunStop::Paused));
+        assert_eq!(source.scheduler().object_count(), before_count);
+        source.resume();
+        assert!(
+            matches!(source.step(), SchedulerStep::GarbageCollected { objects } if objects > 0)
+        );
+        assert_eq!(source.scheduler().thread_frame_pc(1, 0), Some(handler));
+        assert_eq!(source.scheduler().selected_thread_id(), Some(1));
+        assert_eq!(source.scheduler().remaining_quantum(), before_quantum);
+        assert_eq!(source.timeline().now_nanos(), before_time);
+        source
+    };
+    let mut source = pending();
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut caught_restore = {
+        let caught_image = source.checkpoint().unwrap();
+        let mut caught_restore = create();
+        caught_restore.restore_checkpoint(&caught_image).unwrap();
+        caught_restore
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut caught_restore = pending();
     assert_eq!(caught_restore.run(10_000), SchedulerRunStop::Complete);
     assert_eq!(source.run(10_000), SchedulerRunStop::Complete);
-    let image = source.checkpoint().unwrap();
-    let mut restored = create();
-    restored.restore_checkpoint(&image).unwrap();
-    assert_eq!(restored.checkpoint().unwrap(), image);
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut restored = {
+        let image = source.checkpoint().unwrap();
+        let mut restored = create();
+        restored.restore_checkpoint(&image).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), image);
+        restored
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut restored = source;
     assert_eq!(restored.run(100), SchedulerRunStop::Complete);
 }
 
@@ -587,6 +653,7 @@ fn reference_preparer_keeps_constant_values_and_clinit_outside_its_subset() {
     );
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 const STRING_CONSTANT_VALUE_TRANSFER: &str = "KILOX_STRING_CONSTANT_VALUE_TRANSFER";
 
 fn string_constant_value_machine() -> IntMachine {
@@ -608,6 +675,27 @@ fn string_constant_value_initialized(vm: &IntMachine) -> bool {
         && vm.static_field(b"initSawValue", b"I") == Some(Value::Int(42))
 }
 
+fn reach_initialized_constant(vm: &mut IntMachine) {
+    for _ in 0..1_000 {
+        if string_constant_value_initialized(vm) {
+            break;
+        }
+        assert!(matches!(
+            vm.step(),
+            Step::Advanced { .. } | Step::GarbageCollected { .. }
+        ));
+    }
+    assert!(string_constant_value_initialized(vm));
+}
+
+#[test]
+fn string_constant_value_is_interned_before_clinit() {
+    let mut vm = string_constant_value_machine();
+    reach_initialized_constant(&mut vm);
+    assert_eq!(vm.run(10_000), Some(42));
+}
+
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn string_constant_value_checkpoint_worker() {
     let Some(mode) = std::env::var_os(STRING_CONSTANT_VALUE_TRANSFER) else {
@@ -618,16 +706,7 @@ fn string_constant_value_checkpoint_worker() {
     let mut vm = string_constant_value_machine();
     match mode {
         "produce" => {
-            for _ in 0..1_000 {
-                if string_constant_value_initialized(&vm) {
-                    break;
-                }
-                assert!(matches!(
-                    vm.step(),
-                    Step::Advanced { .. } | Step::GarbageCollected { .. }
-                ));
-            }
-            assert!(string_constant_value_initialized(&vm));
+            reach_initialized_constant(&mut vm);
             let image = vm.checkpoint().unwrap();
             std::fs::write(path, image).unwrap();
             assert_eq!(vm.run(10_000), Some(42));
@@ -643,6 +722,7 @@ fn string_constant_value_checkpoint_worker() {
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn string_constant_value_is_interned_before_clinit_and_restores_after_process_exit() {
     let directory = std::env::temp_dir().join(format!(
@@ -724,10 +804,16 @@ fn maximum_guest_method_table_restores_with_all_string_constructor_wrappers() {
         source.static_field(b"retained", STRING),
         Some(Value::Object(_))
     ));
-    let image = source.checkpoint().unwrap();
-    let mut restored = create_core();
-    restored.restore_checkpoint(&image).unwrap();
-    assert_eq!(restored.checkpoint().unwrap(), image);
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut restored = {
+        let image = source.checkpoint().unwrap();
+        let mut restored = create_core();
+        restored.restore_checkpoint(&image).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), image);
+        restored
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut restored = source.fork_detached();
     assert_eq!(source.run(2_000), Some(42));
     assert_eq!(restored.run(2_000), Some(42));
 
@@ -743,10 +829,16 @@ fn maximum_guest_method_table_restores_with_all_string_constructor_wrappers() {
         .unwrap()
     };
     let mut source = create_session();
-    let image = source.checkpoint().unwrap();
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut restored = {
+        let image = source.checkpoint().unwrap();
+        let mut restored = create_session();
+        restored.restore_checkpoint(&image).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), image);
+        restored
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
     let mut restored = create_session();
-    restored.restore_checkpoint(&image).unwrap();
-    assert_eq!(restored.checkpoint().unwrap(), image);
     assert_eq!(source.run(2_000), SchedulerRunStop::Complete);
     assert_eq!(restored.run(2_000), SchedulerRunStop::Complete);
     for id in [1, 2] {
@@ -755,9 +847,21 @@ fn maximum_guest_method_table_restores_with_all_string_constructor_wrappers() {
             Some(SchedulerTerminalOutcome::Returned(42))
         );
     }
+    #[cfg(feature = "legacy-checkpoint")]
     assert_eq!(source.checkpoint().unwrap(), restored.checkpoint().unwrap());
 }
 
+#[test]
+fn string_graphs_keep_canonical_identity_after_continuing() {
+    for phase in ["canonical", "collected"] {
+        let (mut vm, canonical) = suspended_core(phase);
+        finish_core(&mut vm, phase, canonical, |_| {});
+        let (mut session, canonical) = suspended_session(phase);
+        finish_session(&mut session, phase, canonical);
+    }
+}
+
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn string_checkpoint_process_probe() {
     let Ok(mode) = std::env::var("J2ME_STRING_PROCESS_MODE") else {
@@ -808,11 +912,16 @@ fn string_checkpoint_process_probe() {
     };
     let final_image = if let Some(mut vm) = core {
         assert_eq!(vm.checkpoint().unwrap(), image);
-        finish_core(&mut vm, &phase, canonical)
+        let mut image = Vec::new();
+        finish_core(&mut vm, &phase, canonical, |vm| {
+            image = vm.checkpoint().unwrap()
+        });
+        image
     } else {
         let mut vm = headless.unwrap();
         assert_eq!(vm.checkpoint().unwrap(), image);
-        finish_session(&mut vm, &phase, canonical)
+        finish_session(&mut vm, &phase, canonical);
+        vm.checkpoint().unwrap()
     };
     if mode == "produce" {
         std::fs::write(path.with_extension("expected"), final_image).unwrap();
@@ -824,6 +933,7 @@ fn string_checkpoint_process_probe() {
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn core_and_session_string_graphs_restore_in_different_processes() {
     let directory = std::env::temp_dir().join(format!(
@@ -867,6 +977,7 @@ fn core_and_session_string_graphs_restore_in_different_processes() {
     std::fs::remove_dir(directory).unwrap();
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 const CASE_TRANSFER: &str = "KILOX_STRING_CASE_CHECKPOINT";
 
 fn case_machine() -> IntMachine {
@@ -886,6 +997,19 @@ fn in_case_verification(vm: &IntMachine) -> bool {
     vm.frame_method_signature(1) == Some((b"verify".as_slice(), b"()I".as_slice()))
 }
 
+fn assert_case_fault(vm: &IntMachine) {
+    assert!(in_case_verification(vm));
+    let Some(Value::Object(fault)) = vm.static_field(b"fault", b"Ljava/lang/NullPointerException;")
+    else {
+        panic!("caught NullPointerException is missing");
+    };
+    assert_eq!(
+        vm.exception_class_name(fault),
+        Some("java.lang.NullPointerException")
+    );
+}
+
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn case_restore_worker() {
     let Some(path) = std::env::var_os(CASE_TRANSFER) else {
@@ -895,15 +1019,7 @@ fn case_restore_worker() {
     let mut vm = case_machine();
     vm.restore_checkpoint(&image).unwrap();
     assert_eq!(vm.checkpoint().unwrap(), image);
-    assert!(in_case_verification(&vm));
-    let Some(Value::Object(fault)) = vm.static_field(b"fault", b"Ljava/lang/NullPointerException;")
-    else {
-        panic!("caught NullPointerException was not restored");
-    };
-    assert_eq!(
-        vm.exception_class_name(fault),
-        Some("java.lang.NullPointerException")
-    );
+    assert_case_fault(&vm);
     assert_eq!(vm.run(1_000), Some(42));
 }
 
@@ -916,30 +1032,35 @@ fn case_conversion_and_comparison_preserve_cldc_units_and_resume_in_a_fresh_proc
         }
         assert!(matches!(vm.step(), Step::Advanced { .. }));
     }
-    assert!(in_case_verification(&vm));
+    assert_case_fault(&vm);
+    #[cfg(feature = "legacy-checkpoint")]
     let image = vm.checkpoint().unwrap();
     assert_eq!(vm.run(1_000), Some(42));
 
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path = std::env::temp_dir().join(format!("kilox-case-{}-{nonce}", std::process::id()));
-    std::fs::write(&path, image).unwrap();
-    let child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "case_restore_worker", "--nocapture"])
-        .env(CASE_TRANSFER, &path)
-        .output();
-    std::fs::remove_file(path).unwrap();
-    let child = child.unwrap();
-    assert!(
-        child.status.success(),
-        "{} {}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
-    );
+    #[cfg(feature = "legacy-checkpoint")]
+    {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("kilox-case-{}-{nonce}", std::process::id()));
+        std::fs::write(&path, image).unwrap();
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "case_restore_worker", "--nocapture"])
+            .env(CASE_TRANSFER, &path)
+            .output();
+        std::fs::remove_file(path).unwrap();
+        let child = child.unwrap();
+        assert!(
+            child.status.success(),
+            "{} {}",
+            String::from_utf8_lossy(&child.stdout),
+            String::from_utf8_lossy(&child.stderr)
+        );
+    }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 const BYTE_TRANSFER: &str = "KILOX_STRING_BYTES_CHECKPOINT";
 
 fn byte_string_machine(entry: &[u8]) -> IntMachine {
@@ -960,6 +1081,7 @@ fn assert_encoded_bytes(vm: &IntMachine) {
     );
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn byte_string_restore_worker() {
     let Some(path) = std::env::var_os(BYTE_TRANSFER) else {
@@ -994,26 +1116,30 @@ fn string_byte_conversion_and_unit_search_preserve_guest_values_across_restore()
         assert!(matches!(encoder.step(), Step::Advanced { .. }));
     }
     assert_encoded_bytes(&encoder);
+    #[cfg(feature = "legacy-checkpoint")]
     let image = encoder.checkpoint().unwrap();
     assert_eq!(encoder.run(1_000), Some(42));
 
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path =
-        std::env::temp_dir().join(format!("kilox-string-bytes-{}-{nonce}", std::process::id()));
-    std::fs::write(&path, image).unwrap();
-    let child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "byte_string_restore_worker", "--nocapture"])
-        .env(BYTE_TRANSFER, &path)
-        .output();
-    std::fs::remove_file(path).unwrap();
-    let child = child.unwrap();
-    assert!(
-        child.status.success(),
-        "{} {}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
-    );
+    #[cfg(feature = "legacy-checkpoint")]
+    {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path =
+            std::env::temp_dir().join(format!("kilox-string-bytes-{}-{nonce}", std::process::id()));
+        std::fs::write(&path, image).unwrap();
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "byte_string_restore_worker", "--nocapture"])
+            .env(BYTE_TRANSFER, &path)
+            .output();
+        std::fs::remove_file(path).unwrap();
+        let child = child.unwrap();
+        assert!(
+            child.status.success(),
+            "{} {}",
+            String::from_utf8_lossy(&child.stdout),
+            String::from_utf8_lossy(&child.stderr)
+        );
+    }
 }

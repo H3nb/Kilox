@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#[cfg(feature = "legacy-checkpoint")]
+use kilox::execution::CheckpointError;
 use kilox::{
-    execution::{
-        CheckpointError, IntMachine, IntProgram, SchedulerRunStop, SchedulerStep, Step, Value,
-    },
+    execution::{IntMachine, IntProgram, SchedulerRunStop, SchedulerStep, Step, Value},
     session::HeadlessSession,
     surface::Surface,
 };
@@ -101,10 +101,10 @@ fn suspended_core(phase: &str) -> IntMachine {
     panic!("char fixture did not reach its suspension");
 }
 
-fn finish_core(vm: &mut IntMachine, phase: &str) -> Vec<u8> {
+fn finish_core(vm: &mut IntMachine, phase: &str, mut at_return: impl FnMut(&IntMachine)) {
     for _ in 0..3_000 {
         if vm.frames().len() == 1 && vm.operand_stack() == [Value::Int(expected(phase))] {
-            let image = vm.checkpoint().unwrap();
+            at_return(vm);
             assert_eq!(vm.step(), Step::Returned(expected(phase)));
             if phase == "copy" {
                 assert_eq!(array(vm, b"retained"), RETAINED);
@@ -118,7 +118,7 @@ fn finish_core(vm: &mut IntMachine, phase: &str) -> Vec<u8> {
                     vm.static_field(b"copied", b"[C")
                 );
             }
-            return image;
+            return;
         }
         assert!(matches!(
             vm.step(),
@@ -128,6 +128,22 @@ fn finish_core(vm: &mut IntMachine, phase: &str) -> Vec<u8> {
     panic!("char continuation did not reach its return");
 }
 
+#[test]
+fn char_arrays_continue_through_nested_calls_and_collection() {
+    for phase in ["copy", "collected"] {
+        let source = suspended_core(phase);
+        finish_core(&mut source.fork_detached(), phase, |_| {});
+    }
+}
+
+#[cfg(feature = "legacy-checkpoint")]
+fn finish_core_image(vm: &mut IntMachine, phase: &str) -> Vec<u8> {
+    let mut image = Vec::new();
+    finish_core(vm, phase, |vm| image = vm.checkpoint().unwrap());
+    image
+}
+
+#[cfg(feature = "legacy-checkpoint")]
 fn rechecksum_core(image: &mut [u8]) {
     let mut crc = !0u32;
     for byte in image[..16].iter().chain(&image[20..]) {
@@ -139,6 +155,7 @@ fn rechecksum_core(image: &mut [u8]) {
     image[16..20].copy_from_slice(&(!crc).to_be_bytes());
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn char_checkpoint_profiles_preserve_frames_and_reject_downgrades_atomically() {
     for phase in ["copy", "collected"] {
@@ -184,10 +201,11 @@ fn char_checkpoint_profiles_preserve_frames_and_reject_downgrades_atomically() {
             assert_eq!(target.checkpoint().unwrap(), before);
         }
         target.restore_checkpoint(&image).unwrap();
+        #[cfg(feature = "legacy-checkpoint")]
         assert_eq!(target.checkpoint().unwrap(), image);
         assert_eq!(
-            finish_core(&mut source, phase),
-            finish_core(&mut target, phase)
+            finish_core_image(&mut source, phase),
+            finish_core_image(&mut target, phase)
         );
     }
 }
@@ -232,28 +250,42 @@ fn suspended_session(phase: &str) -> HeadlessSession {
 fn scheduler_char_arrays_survive_pause_pacing_and_post_collection_restore() {
     for phase in ["copy", "collected"] {
         let mut source = suspended_session(phase);
-        let image = source.checkpoint().unwrap();
-        assert_eq!(
-            &image[62..66],
-            if phase == "copy" {
-                &[0, 8, 0, 26]
-            } else {
-                &[0, 11, 0, 26]
-            }
-        );
-        let mut target = session(phase);
-        target.pause();
-        target.set_speed_percent(200).unwrap();
-        target.restore_checkpoint(&image).unwrap();
+        #[cfg(feature = "legacy-checkpoint")]
+        let mut target = {
+            let image = source.checkpoint().unwrap();
+            assert_eq!(
+                &image[62..66],
+                if phase == "copy" {
+                    &[0, 8, 0, 26]
+                } else {
+                    &[0, 11, 0, 26]
+                }
+            );
+            let mut target = session(phase);
+            target.pause();
+            target.set_speed_percent(200).unwrap();
+            target.restore_checkpoint(&image).unwrap();
+            target
+        };
+        #[cfg(not(feature = "legacy-checkpoint"))]
+        let mut target = {
+            let mut vm = suspended_session(phase);
+            vm.pause();
+            vm.set_speed_percent(200).unwrap();
+            vm
+        };
         assert_eq!(target.drive(100, 3_000), Ok(SchedulerRunStop::Paused));
-        assert_eq!(target.checkpoint().unwrap(), image);
+        #[cfg(feature = "legacy-checkpoint")]
+        assert_eq!(target.checkpoint().unwrap(), source.checkpoint().unwrap());
         target.resume();
         assert_eq!(source.drive(10, 3_000), Ok(SchedulerRunStop::Complete));
         assert_eq!(target.drive(5, 3_000), Ok(SchedulerRunStop::Complete));
+        #[cfg(feature = "legacy-checkpoint")]
         assert_eq!(target.checkpoint().unwrap(), source.checkpoint().unwrap());
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn char_checkpoint_process_probe() {
     let Ok(mode) = std::env::var("J2ME_CHAR_PROCESS_MODE") else {
@@ -295,7 +327,7 @@ fn char_checkpoint_process_probe() {
     };
     let final_image = if let Some(mut vm) = core {
         assert_eq!(vm.checkpoint().unwrap(), image);
-        finish_core(&mut vm, &phase)
+        finish_core_image(&mut vm, &phase)
     } else {
         let mut vm = headless.unwrap();
         assert_eq!(vm.checkpoint().unwrap(), image);
@@ -312,6 +344,7 @@ fn char_checkpoint_process_probe() {
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn core_and_scheduler_char_checkpoints_restore_in_fresh_processes() {
     let directory = std::env::temp_dir().join(format!(

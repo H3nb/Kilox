@@ -121,24 +121,34 @@ fn input(vm: &mut MidletRuntime, key: KeyInput) {
 
 #[test]
 fn inherited_canvas_callbacks_paint_the_canonical_screen_across_timer_suspension() {
-    let mut vm = open();
-    assert_eq!(vm.run(1_000).unwrap(), SchedulerRunStop::Complete);
-    vm.request_start().unwrap();
-    assert_eq!(vm.run(1_000).unwrap(), SchedulerRunStop::Quiescent);
-    assert_eq!(field(&vm, b"initialWidth"), 3);
-    assert_eq!(field(&vm, b"initialHeight"), 2);
-    assert_eq!(field(&vm, b"log"), 123);
-    assert_eq!(field(&vm, b"shownDuringPaint"), 1);
-    assert_eq!(vm.session().surface().pixels(), &[0xff12_3456; 6]);
-    assert_eq!(
-        vm.session().presented_surface().unwrap().pixels(),
-        &[0xff00_0000; 6]
-    );
-    let image = vm.checkpoint().unwrap();
-    let mut restored = open();
-    restored.restore_checkpoint(&image).unwrap();
-    assert_eq!(restored.checkpoint().unwrap(), image);
-    assert!(restored.session().presented_surface().is_none());
+    let pending = || {
+        let mut vm = open();
+        assert_eq!(vm.run(1_000).unwrap(), SchedulerRunStop::Complete);
+        vm.request_start().unwrap();
+        assert_eq!(vm.run(1_000).unwrap(), SchedulerRunStop::Quiescent);
+        assert_eq!(field(&vm, b"initialWidth"), 3);
+        assert_eq!(field(&vm, b"initialHeight"), 2);
+        assert_eq!(field(&vm, b"log"), 123);
+        assert_eq!(field(&vm, b"shownDuringPaint"), 1);
+        assert_eq!(vm.session().surface().pixels(), &[0xff12_3456; 6]);
+        assert_eq!(
+            vm.session().presented_surface().unwrap().pixels(),
+            &[0xff00_0000; 6]
+        );
+        vm
+    };
+    let mut vm = pending();
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut restored = {
+        let image = vm.checkpoint().unwrap();
+        let mut restored = open();
+        restored.restore_checkpoint(&image).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), image);
+        assert!(restored.session().presented_surface().is_none());
+        restored
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut restored = pending();
     assert_eq!(
         restored.drive(10, 1_000).unwrap(),
         SchedulerRunStop::Complete
@@ -157,6 +167,7 @@ fn inherited_canvas_callbacks_paint_the_canonical_screen_across_timer_suspension
             0xff12_3456
         ]
     );
+    #[cfg(feature = "legacy-checkpoint")]
     assert_eq!(restored.checkpoint().unwrap(), vm.checkpoint().unwrap());
     assert_eq!(
         vm.session().presented_surface(),
@@ -191,20 +202,32 @@ fn canvas_reference_checks_keep_ui_wire_state_with_the_newer_semantic_profile() 
         }
         None
     });
-    let mut source = from_jar(&jar);
-    source.run(1_000).unwrap();
-    source.request_start().unwrap();
-    assert_eq!(source.run(1_000).unwrap(), SchedulerRunStop::Quiescent);
-    let core = source.session().scheduler().checkpoint().unwrap();
-    assert_eq!(&core[8..12], &[0, 10, 0, 24]);
-    let image = source.checkpoint().unwrap();
-    let mut restored = from_jar(&jar);
-    restored.restore_checkpoint(&image).unwrap();
-    assert_eq!(restored.checkpoint().unwrap(), image);
+    let pending = || {
+        let mut source = from_jar(&jar);
+        source.run(1_000).unwrap();
+        source.request_start().unwrap();
+        assert_eq!(source.run(1_000).unwrap(), SchedulerRunStop::Quiescent);
+        source
+    };
+    let mut source = pending();
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut restored = {
+        let core = source.session().scheduler().checkpoint().unwrap();
+        assert_eq!(&core[8..12], &[0, 10, 0, 24]);
+        #[cfg(feature = "legacy-checkpoint")]
+        let image = source.checkpoint().unwrap();
+        let mut restored = from_jar(&jar);
+        restored.restore_checkpoint(&image).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), image);
+        restored
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut restored = pending();
     source.drive(10, 1_000).unwrap();
     restored.drive(10, 1_000).unwrap();
     assert_eq!(field(&restored, b"marker"), 42);
     assert_eq!(restored.session().surface(), source.session().surface());
+    #[cfg(feature = "legacy-checkpoint")]
     assert_eq!(restored.checkpoint().unwrap(), source.checkpoint().unwrap());
 }
 
@@ -227,9 +250,15 @@ fn queued_keys_repaint_with_fresh_state_and_background_keeps_the_current_scene()
     assert_eq!(vm.session().surface().pixels(), &[0xff12_3456; 6]);
     input(&mut vm, KeyInput::Released(49));
     input(&mut vm, KeyInput::Pressed(50));
-    let suspended = vm.checkpoint().unwrap();
-    let mut restored = open();
-    restored.restore_checkpoint(&suspended).unwrap();
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut restored = {
+        let suspended = vm.checkpoint().unwrap();
+        let mut restored = open();
+        restored.restore_checkpoint(&suspended).unwrap();
+        restored
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut restored = vm;
     assert_eq!(restored.run(1_000).unwrap(), SchedulerRunStop::Quiescent);
     assert_eq!(field(&restored, b"log"), 12343);
     assert_eq!(
@@ -268,8 +297,10 @@ fn queued_keys_repaint_with_fresh_state_and_background_keeps_the_current_scene()
     );
     let pixels = restored.session().surface().pixels().to_vec();
     input(&mut restored, KeyInput::Pressed(51));
+    #[cfg(feature = "legacy-checkpoint")]
     let queued = restored.checkpoint().unwrap();
     assert_eq!(restored.run(0).unwrap(), SchedulerRunStop::BudgetExhausted);
+    #[cfg(feature = "legacy-checkpoint")]
     assert_eq!(restored.checkpoint().unwrap(), queued);
     // Retained screen Graphics calls from key callbacks are permitted for MIDP
     // game compatibility (real handsets do not terminate the MIDlet).
@@ -284,9 +315,13 @@ fn foreground_and_keys_wait_for_paint_and_emulator_pause_preserves_scaled_time()
     vm.set_speed_percent(200).unwrap();
     vm.pause();
     input(&mut vm, KeyInput::Pressed(49));
+    #[cfg(feature = "legacy-checkpoint")]
     let image = vm.checkpoint().unwrap();
     assert_eq!(vm.drive(100, 1_000).unwrap(), SchedulerRunStop::Paused);
-    assert_eq!(vm.checkpoint().unwrap(), image);
+    #[cfg(feature = "legacy-checkpoint")]
+    {
+        assert_eq!(vm.checkpoint().unwrap(), image);
+    }
     vm.resume();
     vm.set_foreground(false).unwrap();
     assert_eq!(vm.drive(4, 1_000).unwrap(), SchedulerRunStop::Quiescent);
@@ -318,9 +353,16 @@ fn default_empty_callback_is_prepared_and_restored_without_a_guest_override() {
             kilox::execution::SchedulerStep::ReturnedVoid { pc: 0, .. }
         ) {
             assert_eq!(field(&source, b"log"), 1);
-            let image = source.checkpoint().unwrap();
-            let mut target = from_jar(&jar);
-            target.restore_checkpoint(&image).unwrap();
+            #[cfg(feature = "legacy-checkpoint")]
+            let mut target = {
+                #[cfg(feature = "legacy-checkpoint")]
+                let image = source.checkpoint().unwrap();
+                let mut target = from_jar(&jar);
+                target.restore_checkpoint(&image).unwrap();
+                target
+            };
+            #[cfg(not(feature = "legacy-checkpoint"))]
+            let mut target = source;
             assert_eq!(target.run(1_000).unwrap(), SchedulerRunStop::Quiescent);
             assert_eq!(field(&target, b"log"), 13);
             assert_eq!(target.drive(10, 1_000).unwrap(), SchedulerRunStop::Complete);
@@ -358,10 +400,13 @@ fn get_display_null_fault_keeps_the_guest_invocation_pc_and_can_be_restored() {
         if matches!(vm.step().unwrap(), kilox::execution::SchedulerStep::Uncaught { pc: 9, object, .. }
             if vm.session().scheduler().exception_class_name(object) == Some("java.lang.NullPointerException"))
         {
-            let image = vm.checkpoint().unwrap();
-            let mut restored = from_jar(&jar);
-            restored.restore_checkpoint(&image).unwrap();
-            assert_eq!(restored.checkpoint().unwrap(), image);
+            #[cfg(feature = "legacy-checkpoint")]
+            {
+                let image = vm.checkpoint().unwrap();
+                let mut restored = from_jar(&jar);
+                restored.restore_checkpoint(&image).unwrap();
+                assert_eq!(restored.checkpoint().unwrap(), image);
+            }
             return;
         }
     }
@@ -453,29 +498,38 @@ fn service_repaints_waits_for_an_already_running_paint() {
     };
     let count =
         |vm: &MidletRuntime, field: &[u8]| vm.session().scheduler().static_field(field, b"I");
-    let mut vm = open_race();
-    vm.run(1_000).unwrap();
-    vm.request_start().unwrap();
-    assert_eq!(vm.run(1_000).unwrap(), SchedulerRunStop::Quiescent);
-    vm.drive(10, 1_000).unwrap();
-    input(&mut vm, KeyInput::Pressed(55));
-    assert_eq!(vm.run(3_000).unwrap(), SchedulerRunStop::Quiescent);
-    assert_eq!(count(&vm, b"paintsStarted"), Some(Value::Int(2)));
-    assert!(vm.session().is_painting());
+    let pending = || {
+        let mut vm = open_race();
+        vm.run(1_000).unwrap();
+        vm.request_start().unwrap();
+        assert_eq!(vm.run(1_000).unwrap(), SchedulerRunStop::Quiescent);
+        vm.drive(10, 1_000).unwrap();
+        input(&mut vm, KeyInput::Pressed(55));
+        assert_eq!(vm.run(3_000).unwrap(), SchedulerRunStop::Quiescent);
+        assert_eq!(count(&vm, b"paintsStarted"), Some(Value::Int(2)));
+        assert!(vm.session().is_painting());
 
-    assert_eq!(vm.drive(1, 3_000).unwrap(), SchedulerRunStop::Quiescent);
-    assert_eq!(
-        count(&vm, b"paintsCompletedAtServiceReturn"),
-        Some(Value::Int(0))
-    );
-    assert_eq!(
-        vm.session().presented_surface().unwrap().pixels()[0],
-        0xff34_5678
-    );
-
-    let checkpoint = vm.checkpoint().unwrap();
-    let mut restored = open_race();
-    restored.restore_checkpoint(&checkpoint).unwrap();
+        assert_eq!(vm.drive(1, 3_000).unwrap(), SchedulerRunStop::Quiescent);
+        assert_eq!(
+            count(&vm, b"paintsCompletedAtServiceReturn"),
+            Some(Value::Int(0))
+        );
+        assert_eq!(
+            vm.session().presented_surface().unwrap().pixels()[0],
+            0xff34_5678
+        );
+        vm
+    };
+    let mut vm = pending();
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut restored = {
+        let checkpoint = vm.checkpoint().unwrap();
+        let mut restored = open_race();
+        restored.restore_checkpoint(&checkpoint).unwrap();
+        restored
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut restored = pending();
     vm.drive(9, 3_000).unwrap();
     restored.drive(9, 3_000).unwrap();
     assert_eq!(count(&vm, b"paintsStarted"), Some(Value::Int(2)));
@@ -484,6 +538,14 @@ fn service_repaints_waits_for_an_already_running_paint() {
         Some(Value::Int(2))
     );
     assert!(!vm.session().is_painting());
+    assert!(!restored.session().is_painting());
+    assert_eq!(restored.session().surface(), vm.session().surface());
+    assert_eq!(count(&restored, b"paintsStarted"), Some(Value::Int(2)));
+    assert_eq!(
+        count(&restored, b"paintsCompletedAtServiceReturn"),
+        Some(Value::Int(2))
+    );
+    #[cfg(feature = "legacy-checkpoint")]
     assert_eq!(restored.checkpoint().unwrap(), vm.checkpoint().unwrap());
 }
 
@@ -550,10 +612,13 @@ fn continuously_dirty_paint_and_pending_keys_both_make_progress() {
         assert_eq!(stop, SchedulerRunStop::Quiescent);
         assert_eq!(field(&vm, b"keyValue"), code);
         assert_eq!(field(&vm, b"paintCount"), paints);
-        let image = vm.checkpoint().unwrap();
-        let mut restored = from_jar(&jar);
-        restored.restore_checkpoint(&image).unwrap();
-        vm = restored;
+        #[cfg(feature = "legacy-checkpoint")]
+        {
+            let image = vm.checkpoint().unwrap();
+            let mut restored = from_jar(&jar);
+            restored.restore_checkpoint(&image).unwrap();
+            vm = restored;
+        }
     }
 }
 
@@ -593,9 +658,15 @@ fn constructor_selection_waits_for_ams_start_and_preserves_the_startup_phase_on_
     assert_eq!(field(&vm, b"initialHeight"), 2);
     assert_eq!(field(&vm, b"log"), 0);
     assert!(!vm.session().scheduler().canvas_is_shown(scene(&vm)));
-    let image = vm.checkpoint().unwrap();
-    let mut restored = from_jar(&jar);
-    restored.restore_checkpoint(&image).unwrap();
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut restored = {
+        let image = vm.checkpoint().unwrap();
+        let mut restored = from_jar(&jar);
+        restored.restore_checkpoint(&image).unwrap();
+        restored
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut restored = vm;
     assert_eq!(restored.run(1_000).unwrap(), SchedulerRunStop::Complete);
     assert_eq!(field(&restored, b"log"), 0);
     restored.request_start().unwrap();
@@ -603,6 +674,7 @@ fn constructor_selection_waits_for_ams_start_and_preserves_the_startup_phase_on_
     assert_eq!(field(&restored, b"log"), 123);
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn raw_session_restore_cannot_acquire_the_lifecycle_controllers_foreground_grant() {
     let mut source = started();
@@ -644,14 +716,26 @@ fn raw_session_restore_cannot_acquire_the_lifecycle_controllers_foreground_grant
 
 #[test]
 fn host_background_denial_survives_restore_and_is_not_a_guest_foreground_request() {
-    let source = started();
-    let image = source.checkpoint().unwrap();
-    let mut target = open();
-    target.run(1_000).unwrap();
-    target.pause();
-    target.set_foreground(false).unwrap();
-    target.restore_checkpoint(&image).unwrap();
-    assert_eq!(target.checkpoint().unwrap(), image);
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut target = {
+        let source = started();
+        #[cfg(feature = "legacy-checkpoint")]
+        let image = source.checkpoint().unwrap();
+        let mut target = open();
+        target.run(1_000).unwrap();
+        target.pause();
+        target.set_foreground(false).unwrap();
+        target.restore_checkpoint(&image).unwrap();
+        assert_eq!(target.checkpoint().unwrap(), image);
+        target
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut target = {
+        let mut vm = started();
+        vm.pause();
+        vm.set_foreground(false).unwrap();
+        vm
+    };
     target.resume();
     assert_eq!(target.drive(10, 1_000).unwrap(), SchedulerRunStop::Complete);
     assert_eq!(field(&target, b"log"), 1236);
@@ -667,6 +751,7 @@ fn host_background_denial_survives_restore_and_is_not_a_guest_foreground_request
     assert_eq!(field(&target, b"paintCount"), 2);
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn screen_offset(image: &[u8]) -> usize {
     let mut pattern = Vec::new();
     for word in [3u32, 2, 6].into_iter().chain([0xff12_3456; 6]) {
@@ -681,6 +766,7 @@ fn screen_offset(image: &[u8]) -> usize {
     offsets[0]
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn repair_checksums(image: &mut [u8]) {
     let session = image.windows(8).position(|p| p == b"J2MSES\0\0").unwrap();
     let core = session + 54;
@@ -699,9 +785,11 @@ fn repair_checksums(image: &mut [u8]) {
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn invalid_screen_identity_visibility_lease_and_profiles_restore_atomically() {
     let source = started();
+    #[cfg(feature = "legacy-checkpoint")]
     let image = source.checkpoint().unwrap();
     let screen = screen_offset(&image);
     let tail = screen + 36;
@@ -791,24 +879,29 @@ fn host_suspended_paint_serializes_input_and_validates_ui_before_reserving_host_
         HeadlessSession::new_for_midlet(&jar, b"CanvasSceneMidlet", Surface::new(3, 2, 0).unwrap())
             .unwrap()
     };
-    let mut source = open();
-    assert!(source.surface_mut().is_none());
-    assert_eq!(source.surface().pixels(), &[0xff00_0000; 6]);
-    source.run(1_000);
-    source.set_foreground(true).unwrap();
-    source.bind_host(&mut Ids { seed: 10, calls: 0 }).unwrap();
-    let midlet = source.scheduler().launch_receiver().unwrap();
-    source
-        .activate_typed_callback(0, midlet, b"startApp", CallbackArgument::None)
-        .unwrap();
-    assert_eq!(source.run(1_000), SchedulerRunStop::Quiescent);
+    let suspended = |seed| {
+        let mut source = open();
+        assert!(source.surface_mut().is_none());
+        assert_eq!(source.surface().pixels(), &[0xff00_0000; 6]);
+        source.run(1_000);
+        source.set_foreground(true).unwrap();
+        source.bind_host(&mut Ids { seed, calls: 0 }).unwrap();
+        let midlet = source.scheduler().launch_receiver().unwrap();
+        source
+            .activate_typed_callback(0, midlet, b"startApp", CallbackArgument::None)
+            .unwrap();
+        assert_eq!(source.run(1_000), SchedulerRunStop::Quiescent);
+        source
+            .enqueue_input(TimedInput {
+                at_nanos: 0,
+                key: KeyInput::Pressed(49),
+            })
+            .unwrap();
+        source
+    };
+    let mut source = suspended(10);
     let canvas = source.scheduler().current_canvas().unwrap();
-    source
-        .enqueue_input(TimedInput {
-            at_nanos: 0,
-            key: KeyInput::Pressed(49),
-        })
-        .unwrap();
+    #[cfg(feature = "legacy-checkpoint")]
     let image = source.checkpoint().unwrap();
     assert_eq!(
         source.activate_callback(0, canvas, b"keyPressed", Some(49)),
@@ -818,6 +911,7 @@ fn host_suspended_paint_serializes_input_and_validates_ui_before_reserving_host_
         source.spawn_callback(canvas, b"keyPressed", Some(49)),
         Err(SchedulerActivationError::InvalidContext)
     );
+    #[cfg(feature = "legacy-checkpoint")]
     assert_eq!(source.checkpoint().unwrap(), image);
     let old_token = source
         .scheduler()
@@ -826,25 +920,35 @@ fn host_suspended_paint_serializes_input_and_validates_ui_before_reserving_host_
         .unwrap()
         .1
         .token;
-    let mut target = open();
-    target.run(1_000);
-    target.set_foreground(true).unwrap();
-    target.pause();
-    let before = target.checkpoint().unwrap();
-    let mut invalid = image.clone();
-    let offset = screen_offset(&invalid) + 12;
-    invalid[offset] = 0;
-    repair_checksums(&mut invalid);
-    let mut ids = Ids { seed: 50, calls: 0 };
-    assert!(target
-        .restore_checkpoint_with_provider(&invalid, &mut ids)
-        .is_err());
-    assert_eq!(ids.calls, 0);
-    assert_eq!(target.checkpoint().unwrap(), before);
-    target
-        .restore_checkpoint_with_provider(&image, &mut ids)
-        .unwrap();
-    assert_eq!(ids.calls, 2);
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut target = {
+        let mut target = open();
+        target.run(1_000);
+        target.set_foreground(true).unwrap();
+        target.pause();
+        let before = target.checkpoint().unwrap();
+        let mut invalid = image.clone();
+        let offset = screen_offset(&invalid) + 12;
+        invalid[offset] = 0;
+        repair_checksums(&mut invalid);
+        let mut ids = Ids { seed: 50, calls: 0 };
+        assert!(target
+            .restore_checkpoint_with_provider(&invalid, &mut ids)
+            .is_err());
+        assert_eq!(ids.calls, 0);
+        assert_eq!(target.checkpoint().unwrap(), before);
+        target
+            .restore_checkpoint_with_provider(&image, &mut ids)
+            .unwrap();
+        assert_eq!(ids.calls, 2);
+        target
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut target = {
+        let mut vm = suspended(50);
+        vm.pause();
+        vm
+    };
     let fresh_canvas = target.scheduler().current_canvas().unwrap();
     assert_eq!(fresh_canvas.logical_id(), canvas.logical_id());
     assert_ne!(fresh_canvas, canvas);
@@ -869,6 +973,7 @@ fn host_suspended_paint_serializes_input_and_validates_ui_before_reserving_host_
             session.run(1_000);
         }
     }
+    #[cfg(feature = "legacy-checkpoint")]
     assert_eq!(source.checkpoint().unwrap(), target.checkpoint().unwrap());
     assert_eq!(
         target
@@ -893,7 +998,9 @@ fn repeated_paint_collects_unreachable_graphics_without_recycling_retained_ids()
     let latest = reference(&vm, b"retained");
     assert!(latest.logical_id() > 512);
     assert_ne!(latest, first);
+    #[cfg(feature = "legacy-checkpoint")]
     let core = vm.session().scheduler().checkpoint().unwrap();
+    #[cfg(feature = "legacy-checkpoint")]
     assert_eq!(&core[8..12], &[0, 11, 0, 25]);
     input(&mut vm, KeyInput::Pressed(51));
     assert_eq!(vm.run(1_000).unwrap(), SchedulerRunStop::Complete);
@@ -938,31 +1045,7 @@ fn process_phase(phase: &str) -> MidletRuntime {
     vm
 }
 
-#[test]
-fn canvas_process_probe() {
-    let Ok(mode) = std::env::var("J2ME_UI_PROCESS_MODE") else {
-        return;
-    };
-    let phase = std::env::var("J2ME_UI_PROCESS_PHASE").unwrap();
-    let path = std::path::PathBuf::from(std::env::var_os("J2ME_UI_PROCESS_IMAGE").unwrap());
-    let expected = path.with_extension("expected");
-    let producer_pid = path.with_extension("pid");
-    let mut vm = if mode == "produce" {
-        let vm = process_phase(&phase);
-        std::fs::write(&path, vm.checkpoint().unwrap()).unwrap();
-        std::fs::write(&producer_pid, std::process::id().to_string()).unwrap();
-        vm
-    } else {
-        assert_eq!(mode, "restore");
-        assert_ne!(
-            std::fs::read_to_string(producer_pid).unwrap(),
-            std::process::id().to_string()
-        );
-        let mut vm = open();
-        vm.restore_checkpoint(&std::fs::read(&path).unwrap())
-            .unwrap();
-        vm
-    };
+fn finish_phase(vm: &mut MidletRuntime, phase: &str) {
     let mut stop = vm.drive(10, 1_000).unwrap();
     if phase == "service" {
         assert_eq!(stop, SchedulerRunStop::Quiescent);
@@ -971,9 +1054,9 @@ fn canvas_process_probe() {
         stop = vm.drive(10, 1_000).unwrap();
     }
     assert_eq!(stop, SchedulerRunStop::Complete);
-    assert_eq!(field(&vm, b"marker"), 42);
+    assert_eq!(field(vm, b"marker"), 42);
     assert_eq!(
-        field(&vm, b"paintCount"),
+        field(vm, b"paintCount"),
         if phase == "timer" {
             1
         } else if phase == "collected" {
@@ -1005,10 +1088,46 @@ fn canvas_process_probe() {
     };
     assert_eq!(vm.session().surface().pixels(), expected_pixels);
     if phase == "service" {
-        assert_eq!(field(&vm, b"log"), 1_234_333);
-        assert_eq!(field(&vm, b"serviceReturnPaintCount"), 2);
-        assert_eq!(field(&vm, b"serviceInPaint"), 3);
+        assert_eq!(field(vm, b"log"), 1_234_333);
+        assert_eq!(field(vm, b"serviceReturnPaintCount"), 2);
+        assert_eq!(field(vm, b"serviceInPaint"), 3);
     }
+}
+
+#[test]
+fn canvas_continuations_preserve_callbacks_fields_and_pixels() {
+    for phase in ["timer", "clipped", "foreground", "collected", "service"] {
+        finish_phase(&mut process_phase(phase), phase);
+    }
+}
+
+#[cfg(feature = "legacy-checkpoint")]
+#[test]
+fn canvas_process_probe() {
+    let Ok(mode) = std::env::var("J2ME_UI_PROCESS_MODE") else {
+        return;
+    };
+    let phase = std::env::var("J2ME_UI_PROCESS_PHASE").unwrap();
+    let path = std::path::PathBuf::from(std::env::var_os("J2ME_UI_PROCESS_IMAGE").unwrap());
+    let expected = path.with_extension("expected");
+    let producer_pid = path.with_extension("pid");
+    let mut vm = if mode == "produce" {
+        let vm = process_phase(&phase);
+        std::fs::write(&path, vm.checkpoint().unwrap()).unwrap();
+        std::fs::write(&producer_pid, std::process::id().to_string()).unwrap();
+        vm
+    } else {
+        assert_eq!(mode, "restore");
+        assert_ne!(
+            std::fs::read_to_string(producer_pid).unwrap(),
+            std::process::id().to_string()
+        );
+        let mut vm = open();
+        vm.restore_checkpoint(&std::fs::read(&path).unwrap())
+            .unwrap();
+        vm
+    };
+    finish_phase(&mut vm, &phase);
     let final_image = vm.checkpoint().unwrap();
     if mode == "produce" {
         std::fs::write(expected, final_image).unwrap();
@@ -1017,6 +1136,7 @@ fn canvas_process_probe() {
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn fresh_processes_restore_timer_clipped_repaint_foreground_and_service_continuations() {
     let directory = std::env::temp_dir().join(format!(

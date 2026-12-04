@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use kilox::{
-    execution::{CheckpointError, SchedulerRunStop, Value},
-    session::{MidletError, MidletOperation, MidletRuntime, MidletState, SessionError},
+    execution::{SchedulerRunStop, Value},
+    session::{MidletOperation, MidletRuntime, MidletState},
     surface::Surface,
+};
+
+#[cfg(feature = "legacy-checkpoint")]
+use kilox::{
+    execution::CheckpointError,
+    session::{MidletError, SessionError},
 };
 
 const JAR: &[u8] = include_bytes!("fixtures/midlet-refusal.jar");
@@ -27,14 +33,24 @@ fn run(vm: &mut MidletRuntime) {
 
 #[test]
 fn transient_start_refusal_restores_and_retry_uses_the_existing_receiver() {
-    let mut source = open();
-    run(&mut source);
-    source.request_start().unwrap();
-    assert_eq!(source.run(3), Ok(SchedulerRunStop::BudgetExhausted));
-    let image = source.checkpoint().unwrap();
-    assert_eq!(&image[80..82], &17u16.to_be_bytes());
-    let mut target = open();
-    target.restore_checkpoint(&image).unwrap();
+    let pending = || {
+        let mut source = open();
+        run(&mut source);
+        source.request_start().unwrap();
+        assert_eq!(source.run(3), Ok(SchedulerRunStop::BudgetExhausted));
+        source
+    };
+    let mut source = pending();
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut target = {
+        let image = source.checkpoint().unwrap();
+        assert_eq!(&image[80..82], &17u16.to_be_bytes());
+        let mut target = open();
+        target.restore_checkpoint(&image).unwrap();
+        target
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut target = pending();
     for vm in [&mut source, &mut target] {
         run(vm);
         assert_eq!(vm.state(), Some(MidletState::Paused));
@@ -51,10 +67,13 @@ fn transient_start_refusal_restores_and_retry_uses_the_existing_receiver() {
         );
         assert_eq!(vm.fault(), None);
     }
-    assert_eq!(source.checkpoint().unwrap(), target.checkpoint().unwrap());
-    target
-        .restore_checkpoint(&source.checkpoint().unwrap())
-        .unwrap();
+    #[cfg(feature = "legacy-checkpoint")]
+    {
+        assert_eq!(source.checkpoint().unwrap(), target.checkpoint().unwrap());
+        target
+            .restore_checkpoint(&source.checkpoint().unwrap())
+            .unwrap();
+    }
     target.request_start().unwrap();
     run(&mut target);
     assert_eq!(target.state(), Some(MidletState::Active));
@@ -76,26 +95,36 @@ fn transient_start_refusal_restores_and_retry_uses_the_existing_receiver() {
 #[test]
 fn conditional_destroy_refusal_retains_each_prior_state_and_unconditional_ignores_it() {
     for pause in [false, true] {
-        let mut source = open();
-        run(&mut source);
-        source.request_start().unwrap();
-        run(&mut source);
-        source.request_start().unwrap();
-        run(&mut source);
-        if pause {
-            source.request_pause().unwrap();
-            run(&mut source);
-        }
         let prior = if pause {
             MidletState::Paused
         } else {
             MidletState::Active
         };
-        source.request_destroy(false).unwrap();
-        assert_eq!(source.run(3), Ok(SchedulerRunStop::BudgetExhausted));
-        let image = source.checkpoint().unwrap();
-        let mut target = open();
-        target.restore_checkpoint(&image).unwrap();
+        let pending = || {
+            let mut source = open();
+            run(&mut source);
+            source.request_start().unwrap();
+            run(&mut source);
+            source.request_start().unwrap();
+            run(&mut source);
+            if pause {
+                source.request_pause().unwrap();
+                run(&mut source);
+            }
+            source.request_destroy(false).unwrap();
+            assert_eq!(source.run(3), Ok(SchedulerRunStop::BudgetExhausted));
+            source
+        };
+        let mut source = pending();
+        #[cfg(feature = "legacy-checkpoint")]
+        let mut target = {
+            let image = source.checkpoint().unwrap();
+            let mut target = open();
+            target.restore_checkpoint(&image).unwrap();
+            target
+        };
+        #[cfg(not(feature = "legacy-checkpoint"))]
+        let mut target = pending();
         for vm in [&mut source, &mut target] {
             run(vm);
             assert_eq!(vm.state(), Some(prior));
@@ -112,10 +141,13 @@ fn conditional_destroy_refusal_retains_each_prior_state_and_unconditional_ignore
                 Some(Value::Int(1))
             );
         }
+        #[cfg(feature = "legacy-checkpoint")]
         let refused = source.checkpoint().unwrap();
+        #[cfg(feature = "legacy-checkpoint")]
         assert_eq!(refused, target.checkpoint().unwrap());
         target.pause();
         target.set_speed_percent(200).unwrap();
+        #[cfg(feature = "legacy-checkpoint")]
         target.restore_checkpoint(&refused).unwrap();
         assert!(target.session().is_paused());
         assert_eq!(target.session().speed_percent(), 200);
@@ -129,9 +161,15 @@ fn conditional_destroy_refusal_retains_each_prior_state_and_unconditional_ignore
                 unconditional: true
             })
         );
+        #[cfg(feature = "legacy-checkpoint")]
         source
             .restore_checkpoint(&target.checkpoint().unwrap())
             .unwrap();
+        #[cfg(not(feature = "legacy-checkpoint"))]
+        {
+            source.request_destroy(true).unwrap();
+            assert_eq!(source.run(3), Ok(SchedulerRunStop::BudgetExhausted));
+        }
         run(&mut source);
         run(&mut target);
         assert_eq!(source.state(), Some(MidletState::Destroyed));
@@ -141,14 +179,18 @@ fn conditional_destroy_refusal_retains_each_prior_state_and_unconditional_ignore
             scheduler.instance_field(scheduler.launch_receiver().unwrap(), b"changedFlag", b"I"),
             Some(Value::Int(0))
         );
-        assert_eq!(source.checkpoint().unwrap(), target.checkpoint().unwrap());
-        target
-            .restore_checkpoint(&source.checkpoint().unwrap())
-            .unwrap();
+        #[cfg(feature = "legacy-checkpoint")]
+        {
+            assert_eq!(source.checkpoint().unwrap(), target.checkpoint().unwrap());
+            target
+                .restore_checkpoint(&source.checkpoint().unwrap())
+                .unwrap();
+        }
         assert_eq!(target.state(), Some(MidletState::Destroyed));
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn completed_destroy_intent_rejects_forged_refusal_outcomes_atomically() {
     let mut source = open();
@@ -159,6 +201,7 @@ fn completed_destroy_intent_rejects_forged_refusal_outcomes_atomically() {
     }
     source.request_destroy(false).unwrap();
     run(&mut source);
+    #[cfg(feature = "legacy-checkpoint")]
     let refused = source.checkpoint().unwrap();
     assert_eq!(&refused[8..14], &[0, 2, 2, 0, 2, 0]);
     let mut target = open();
@@ -191,6 +234,7 @@ fn completed_destroy_intent_rejects_forged_refusal_outcomes_atomically() {
         Err(MidletError::InvalidImage)
     );
     assert_eq!(target.checkpoint().unwrap(), before);
+    #[cfg(feature = "legacy-checkpoint")]
     target.restore_checkpoint(&refused).unwrap();
     assert_eq!(target.state(), Some(MidletState::Active));
 }
@@ -198,20 +242,30 @@ fn completed_destroy_intent_rejects_forged_refusal_outcomes_atomically() {
 #[test]
 fn forced_cleanup_can_refuse_after_immediate_destruction_but_still_finishes_destroyed() {
     let class = b"MidletCleanupRefusalProof";
-    let mut source = MidletRuntime::new(JAR, class, Surface::new(1, 1, 0).unwrap()).unwrap();
-    run(&mut source);
-    source.request_start().unwrap();
-    assert_eq!(source.run(200), Ok(SchedulerRunStop::BudgetExhausted));
-    assert_eq!(source.state(), Some(MidletState::Destroyed));
-    assert_eq!(
-        source.pending_operation(),
-        Some(MidletOperation::Destroy {
-            unconditional: true
-        })
-    );
-    let pending = source.checkpoint().unwrap();
-    let mut target = MidletRuntime::new(JAR, class, Surface::new(1, 1, 0).unwrap()).unwrap();
-    target.restore_checkpoint(&pending).unwrap();
+    let pending_cleanup = || {
+        let mut source = MidletRuntime::new(JAR, class, Surface::new(1, 1, 0).unwrap()).unwrap();
+        run(&mut source);
+        source.request_start().unwrap();
+        assert_eq!(source.run(200), Ok(SchedulerRunStop::BudgetExhausted));
+        assert_eq!(source.state(), Some(MidletState::Destroyed));
+        assert_eq!(
+            source.pending_operation(),
+            Some(MidletOperation::Destroy {
+                unconditional: true
+            })
+        );
+        source
+    };
+    let mut source = pending_cleanup();
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut target = {
+        let pending = source.checkpoint().unwrap();
+        let mut target = MidletRuntime::new(JAR, class, Surface::new(1, 1, 0).unwrap()).unwrap();
+        target.restore_checkpoint(&pending).unwrap();
+        target
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut target = pending_cleanup();
     for vm in [&mut source, &mut target] {
         run(vm);
         assert_eq!(vm.state(), Some(MidletState::Destroyed));
@@ -219,13 +273,17 @@ fn forced_cleanup_can_refuse_after_immediate_destruction_but_still_finishes_dest
         assert_eq!(vm.fault(), None);
         assert_eq!(trace(vm), 13);
     }
-    let completed = source.checkpoint().unwrap();
-    assert_eq!(&completed[8..14], &[0, 2, 3, 0, 3, 1]);
-    assert_eq!(completed, target.checkpoint().unwrap());
-    target.restore_checkpoint(&completed).unwrap();
+    #[cfg(feature = "legacy-checkpoint")]
+    {
+        let completed = source.checkpoint().unwrap();
+        assert_eq!(&completed[8..14], &[0, 2, 3, 0, 3, 1]);
+        assert_eq!(completed, target.checkpoint().unwrap());
+        target.restore_checkpoint(&completed).unwrap();
+    }
     assert_eq!(target.state(), Some(MidletState::Destroyed));
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn refusal_runtime_rejects_a_checksummed_downgrade_without_target_mutation() {
     let mut source = open();

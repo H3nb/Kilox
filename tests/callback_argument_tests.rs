@@ -81,38 +81,54 @@ fn activate(
 #[test]
 fn two_integer_callback_arguments_survive_timer_and_restore_in_both_slot_modes() {
     for independent in [false, true] {
-        let mut source = pair();
-        assert_eq!(source.run(1_000), SchedulerRunStop::Complete);
-        let context = activate(
-            &mut source,
-            b"sizeChanged",
-            CallbackArgument::IntPair(37, -9),
-            independent,
-        );
-        assert_eq!(source.run(1_000), SchedulerRunStop::Quiescent);
-        assert_eq!(field(&source, b"first", b"I"), Value::Int(37));
-        assert_eq!(field(&source, b"second", b"I"), Value::Int(-9));
-        assert_eq!(field(&source, b"total", b"I"), Value::Int(0));
-        let frames = source.scheduler().thread_frames(context).unwrap();
-        assert_eq!(
-            &frames[0].locals()[1..3],
-            &[Some(Value::Int(37)), Some(Value::Int(-9))]
-        );
-        let image = source.checkpoint().unwrap();
-        assert_eq!(
-            &image[62..66],
-            &[0, 7, 0, if independent { 15 } else { 12 }]
-        );
-        let mut target = pair();
-        target.pause();
-        target.set_speed_percent(200).unwrap();
-        target.restore_checkpoint(&image).unwrap();
-        assert_eq!(target.checkpoint().unwrap(), image);
+        let pending = || {
+            let mut source = pair();
+            assert_eq!(source.run(1_000), SchedulerRunStop::Complete);
+            let context = activate(
+                &mut source,
+                b"sizeChanged",
+                CallbackArgument::IntPair(37, -9),
+                independent,
+            );
+            assert_eq!(source.run(1_000), SchedulerRunStop::Quiescent);
+            assert_eq!(field(&source, b"first", b"I"), Value::Int(37));
+            assert_eq!(field(&source, b"second", b"I"), Value::Int(-9));
+            assert_eq!(field(&source, b"total", b"I"), Value::Int(0));
+            let frames = source.scheduler().thread_frames(context).unwrap();
+            assert_eq!(
+                &frames[0].locals()[1..3],
+                &[Some(Value::Int(37)), Some(Value::Int(-9))]
+            );
+            source
+        };
+        let mut source = pending();
+        #[cfg(feature = "legacy-checkpoint")]
+        let mut target = {
+            let image = source.checkpoint().unwrap();
+            assert_eq!(
+                &image[62..66],
+                &[0, 7, 0, if independent { 15 } else { 12 }]
+            );
+            let mut target = pair();
+            target.pause();
+            target.set_speed_percent(200).unwrap();
+            target.restore_checkpoint(&image).unwrap();
+            assert_eq!(target.checkpoint().unwrap(), image);
+            target
+        };
+        #[cfg(not(feature = "legacy-checkpoint"))]
+        let mut target = {
+            let mut vm = pending();
+            vm.pause();
+            vm.set_speed_percent(200).unwrap();
+            vm
+        };
         assert_eq!(target.drive(100, 1_000), Ok(SchedulerRunStop::Paused));
         target.resume();
         assert_eq!(target.drive(5, 1_000), Ok(SchedulerRunStop::Complete));
         assert_eq!(source.drive(10, 1_000), Ok(SchedulerRunStop::Complete));
         assert_eq!(field(&target, b"total", b"I"), Value::Int(28));
+        #[cfg(feature = "legacy-checkpoint")]
         assert_eq!(target.checkpoint().unwrap(), source.checkpoint().unwrap());
     }
 }
@@ -120,54 +136,69 @@ fn two_integer_callback_arguments_survive_timer_and_restore_in_both_slot_modes()
 #[test]
 fn inherited_graphics_callbacks_keep_reference_and_drawing_state_through_restore() {
     for independent in [false, true] {
-        let mut source = drawing();
-        assert_eq!(source.run(1_000), SchedulerRunStop::Complete);
-        let image_id = object(&source, b"image", b"Ljavax/microedition/lcdui/Image;");
-        let graphics = object(&source, b"graphics", b"Ljavax/microedition/lcdui/Graphics;");
-        let context = activate(
-            &mut source,
-            b"paint",
-            CallbackArgument::Graphics(graphics),
-            independent,
-        );
-        assert_eq!(source.run(1_000), SchedulerRunStop::Quiescent);
-        assert_eq!(field(&source, b"paintCount", b"I"), Value::Int(1));
-        let Value::Object(received) =
-            field(&source, b"received", b"Ljavax/microedition/lcdui/Graphics;")
-        else {
-            panic!("callback did not retain Graphics");
-        };
-        assert_eq!(received.logical_id(), graphics.logical_id());
-        let Some(Value::Object(frame_graphics)) =
-            source.scheduler().thread_frames(context).unwrap()[0].locals()[1]
-        else {
-            panic!("callback frame lost Graphics");
-        };
-        assert_eq!(frame_graphics.logical_id(), graphics.logical_id());
-        assert_eq!(
+        let pending = || {
+            let mut source = drawing();
+            assert_eq!(source.run(1_000), SchedulerRunStop::Complete);
+            let image_id = object(&source, b"image", b"Ljavax/microedition/lcdui/Image;");
+            let graphics = object(&source, b"graphics", b"Ljavax/microedition/lcdui/Graphics;");
+            let context = activate(
+                &mut source,
+                b"paint",
+                CallbackArgument::Graphics(graphics),
+                independent,
+            );
+            assert_eq!(source.run(1_000), SchedulerRunStop::Quiescent);
+            assert_eq!(field(&source, b"paintCount", b"I"), Value::Int(1));
+            let Value::Object(received) =
+                field(&source, b"received", b"Ljavax/microedition/lcdui/Graphics;")
+            else {
+                panic!("callback did not retain Graphics");
+            };
+            assert_eq!(received.logical_id(), graphics.logical_id());
+            let Some(Value::Object(frame_graphics)) =
+                source.scheduler().thread_frames(context).unwrap()[0].locals()[1]
+            else {
+                panic!("callback frame lost Graphics");
+            };
+            assert_eq!(frame_graphics.logical_id(), graphics.logical_id());
+            assert_eq!(
+                source
+                    .scheduler()
+                    .graphics_state(graphics)
+                    .unwrap()
+                    .translation(),
+                Point { x: 1, y: 0 }
+            );
+            assert_eq!(
+                source
+                    .scheduler()
+                    .image(image_id)
+                    .unwrap()
+                    .surface()
+                    .pixels(),
+                [0xffffffff; 6]
+            );
             source
-                .scheduler()
-                .graphics_state(graphics)
-                .unwrap()
-                .translation(),
-            Point { x: 1, y: 0 }
-        );
-        assert_eq!(
-            source
-                .scheduler()
-                .image(image_id)
-                .unwrap()
-                .surface()
-                .pixels(),
-            [0xffffffff; 6]
-        );
-        let bytes = source.checkpoint().unwrap();
-        assert_eq!(&bytes[62..66], &[0, 9, 0, 21]);
-        let mut target = drawing();
-        target.pause();
-        target.set_speed_percent(200).unwrap();
-        target.restore_checkpoint(&bytes).unwrap();
-        assert_eq!(target.checkpoint().unwrap(), bytes);
+        };
+        let mut source = pending();
+        #[cfg(feature = "legacy-checkpoint")]
+        let mut target = {
+            let bytes = source.checkpoint().unwrap();
+            assert_eq!(&bytes[62..66], &[0, 9, 0, 21]);
+            let mut target = drawing();
+            target.pause();
+            target.set_speed_percent(200).unwrap();
+            target.restore_checkpoint(&bytes).unwrap();
+            assert_eq!(target.checkpoint().unwrap(), bytes);
+            target
+        };
+        #[cfg(not(feature = "legacy-checkpoint"))]
+        let mut target = {
+            let mut vm = pending();
+            vm.pause();
+            vm.set_speed_percent(200).unwrap();
+            vm
+        };
         assert_eq!(target.drive(100, 1_000), Ok(SchedulerRunStop::Paused));
         target.resume();
         assert_eq!(target.drive(5, 1_000), Ok(SchedulerRunStop::Complete));
@@ -189,6 +220,7 @@ fn inherited_graphics_callbacks_keep_reference_and_drawing_state_through_restore
         );
         assert_eq!(field(&target, b"paintCount", b"I"), Value::Int(1));
         assert_eq!(field(&target, b"marker", b"I"), Value::Int(42));
+        #[cfg(feature = "legacy-checkpoint")]
         assert_eq!(target.checkpoint().unwrap(), source.checkpoint().unwrap());
         activate(
             &mut target,
@@ -225,6 +257,7 @@ fn invalid_graphics_arguments_and_paused_activation_preserve_scheduler_state() {
         b"graphics",
         b"Ljavax/microedition/lcdui/Graphics;",
     );
+    #[cfg(feature = "legacy-checkpoint")]
     let before = session.checkpoint().unwrap();
     for wrong in [receiver, image] {
         assert_eq!(
@@ -236,11 +269,13 @@ fn invalid_graphics_arguments_and_paused_activation_preserve_scheduler_state() {
             ),
             Err(SchedulerActivationError::InvalidArgument)
         );
+        #[cfg(feature = "legacy-checkpoint")]
         assert_eq!(session.checkpoint().unwrap(), before);
         assert_eq!(
             session.spawn_typed_callback(receiver, b"paint", CallbackArgument::Graphics(wrong)),
             Err(SchedulerActivationError::InvalidArgument)
         );
+        #[cfg(feature = "legacy-checkpoint")]
         assert_eq!(session.checkpoint().unwrap(), before);
     }
     session.pause();
@@ -257,6 +292,7 @@ fn invalid_graphics_arguments_and_paused_activation_preserve_scheduler_state() {
         session.spawn_typed_callback(receiver, b"sizeChanged", CallbackArgument::IntPair(37, -9)),
         Err(SchedulerActivationError::Paused)
     );
+    #[cfg(feature = "legacy-checkpoint")]
     assert_eq!(session.checkpoint().unwrap(), before);
     session.resume();
     activate(
@@ -279,6 +315,7 @@ fn graphics_handles_cannot_cross_vms_even_when_the_guest_ids_match() {
     let target_graphics = object(&target, b"graphics", b"Ljavax/microedition/lcdui/Graphics;");
     assert_eq!(source_graphics.logical_id(), target_graphics.logical_id());
     assert_ne!(source_graphics, target_graphics);
+    #[cfg(feature = "legacy-checkpoint")]
     let before = target.checkpoint().unwrap();
 
     for result in [
@@ -295,6 +332,7 @@ fn graphics_handles_cannot_cross_vms_even_when_the_guest_ids_match() {
         ),
     ] {
         assert_eq!(result, Err(SchedulerActivationError::InvalidArgument));
+        #[cfg(feature = "legacy-checkpoint")]
         assert_eq!(target.checkpoint().unwrap(), before);
     }
 }

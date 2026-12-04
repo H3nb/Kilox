@@ -323,6 +323,25 @@ fn reference_arraycopy_preserves_overlapping_element_identity() {
     assert_eq!(machine.run(1_000), Some(1));
 }
 
+fn reach_object_array_continuation(machine: &mut IntMachine) {
+    for _ in 0..100 {
+        if machine.pc() == 15 {
+            assert!(machine.operand_stack().is_empty());
+            assert_eq!(machine.object_count(), 2);
+            return;
+        }
+        assert!(matches!(machine.step(), Step::Advanced { .. }));
+    }
+    panic!("guest did not reach the Object[] continuation");
+}
+
+#[test]
+fn object_array_continues_with_its_stored_element() {
+    let mut machine = prepare(&object_array_load_store_class());
+    reach_object_array_continuation(&mut machine);
+    assert_eq!(machine.fork_detached().run(100), Some(1));
+}
+
 #[cfg(feature = "legacy-checkpoint")]
 struct TempDir(PathBuf);
 
@@ -401,17 +420,9 @@ fn object_array_checkpoint_process_worker() {
     let mut machine = prepare(&bytes);
     match role.as_str() {
         "producer" => {
-            for _ in 0..100 {
-                if machine.pc() == 15 {
-                    assert!(machine.operand_stack().is_empty());
-                    assert_eq!(machine.object_count(), 2);
-                    let image = machine.checkpoint().expect("Object[] graph checkpoint");
-                    fs::write(image_path, image).expect("write checkpoint for next process");
-                    return;
-                }
-                assert!(matches!(machine.step(), Step::Advanced { .. }));
-            }
-            panic!("producer did not reach the Object[] continuation");
+            reach_object_array_continuation(&mut machine);
+            let image = machine.checkpoint().expect("Object[] graph checkpoint");
+            fs::write(image_path, image).expect("write checkpoint for next process");
         }
         "restorer" => {
             machine

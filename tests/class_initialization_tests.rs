@@ -142,16 +142,7 @@ fn initializer_restore_worker() {
     restored.restore_checkpoint(&expected).unwrap();
     assert_eq!(restored.checkpoint().unwrap(), expected);
     for runtime in [&mut vm, &mut restored] {
-        runtime.request_pause().unwrap();
-        assert_eq!(runtime.run(256).unwrap(), SchedulerRunStop::Complete);
-        assert_eq!(runtime.state(), Some(MidletState::Paused));
-        assert_eq!(
-            runtime
-                .session()
-                .scheduler()
-                .static_field(b"verified", b"I"),
-            Some(Value::Int(2))
-        );
+        pause_after_initialization(runtime);
     }
     assert_eq!(vm.checkpoint().unwrap(), restored.checkpoint().unwrap());
 }
@@ -171,10 +162,24 @@ fn with_thread_waiting_on_initialization() -> MidletRuntime {
     vm
 }
 
+fn pause_after_initialization(runtime: &mut MidletRuntime) {
+    runtime.request_pause().unwrap();
+    assert_eq!(runtime.run(256).unwrap(), SchedulerRunStop::Complete);
+    assert_eq!(runtime.state(), Some(MidletState::Paused));
+    assert_eq!(
+        runtime
+            .session()
+            .scheduler()
+            .static_field(b"verified", b"I"),
+        Some(Value::Int(2))
+    );
+}
+
 #[test]
 fn recursive_initialization_releases_the_waiting_thread() {
     let mut vm = with_thread_waiting_on_initialization();
     complete(&mut vm);
+    pause_after_initialization(&mut vm);
 }
 
 #[cfg(feature = "legacy-checkpoint")]

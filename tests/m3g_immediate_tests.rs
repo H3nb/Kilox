@@ -50,26 +50,34 @@ fn guest_m3g_immediate_mode_renders_lit_textured_and_depth_occluded_quads() {
 fn guest_m3g_bound_pass_survives_scheduler_slices() {
     let mut runtime = runtime();
     #[cfg(feature = "legacy-checkpoint")]
+    let mut rejected_active_checkpoint = false;
     let mut observed_bound_slice = false;
-    let mut observed_budget_slice = false;
     for _ in 0..4_000 {
         match runtime.run(31).unwrap() {
             SchedulerRunStop::BudgetExhausted => {
-                observed_budget_slice = true;
+                let scheduler = runtime.session().scheduler();
+                let thread = scheduler.thread_id_at(0).unwrap();
+                // The first bindTarget in this fixture returns at PC 234.
+                // Its matching releaseTarget starts at PC 1022.
+                observed_bound_slice |= scheduler.thread_frame_method_signature(thread, 0)
+                    == Some((b"startApp".as_slice(), b"()V".as_slice()))
+                    && scheduler
+                        .thread_frame_pc(thread, 0)
+                        .is_some_and(|pc| (234..=1022).contains(&pc));
                 #[cfg(feature = "legacy-checkpoint")]
-                if !observed_bound_slice {
-                    observed_bound_slice = matches!(
-                        runtime.session().scheduler().checkpoint(),
+                if !rejected_active_checkpoint {
+                    rejected_active_checkpoint = matches!(
+                        scheduler.checkpoint(),
                         Err(CheckpointError::UnsupportedWhileActive)
                     );
                 }
             }
             SchedulerRunStop::Complete => {
                 #[cfg(feature = "legacy-checkpoint")]
-                assert!(observed_bound_slice);
+                assert!(rejected_active_checkpoint);
                 #[cfg(feature = "legacy-checkpoint")]
                 assert!(runtime.session().scheduler().checkpoint().is_ok());
-                assert!(observed_budget_slice);
+                assert!(observed_bound_slice);
                 assert_rendered(&runtime);
                 return;
             }

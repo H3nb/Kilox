@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#[cfg(feature = "legacy-checkpoint")]
+use kilox::{execution::CheckpointError, session::SessionError};
 use kilox::{
     execution::{
-        CheckpointError, HostEventError, HostIdentity, HostIdentityError, HostIdentityProvider,
+        HostEventError, HostIdentity, HostIdentityError, HostIdentityProvider,
         HostPreconditionFailure, HostTerminalOutcome, SchedulerActivationError, SchedulerRunStop,
         SchedulerStep, SchedulerTerminalOutcome, SchedulerThreadState, Value,
     },
-    session::{CallbackEntry, HeadlessSession, KeyInput, SessionError, TimedInput},
+    session::{CallbackEntry, HeadlessSession, KeyInput, TimedInput},
     surface::Surface,
 };
 
@@ -62,59 +64,71 @@ fn open_independent() -> HeadlessSession {
 
 #[test]
 fn independent_callbacks_restore_a_timer_and_a_host_wait_on_the_same_receiver() {
-    let mut source = open_independent();
-    assert_eq!(source.run(200), SchedulerRunStop::Complete);
-    let receiver = source.scheduler().launch_receiver().unwrap();
-    source
-        .bind_host(&mut Ids {
-            owner: 1,
-            activation: 2,
-            reservations: 0,
-        })
-        .unwrap();
-    assert_eq!(source.spawn_callback(receiver, b"delayed", Some(10)), Ok(2));
-    assert_eq!(source.spawn_callback(receiver, b"echo", Some(23)), Ok(3));
-    assert_eq!(source.scheduler().thread_id_at(0), Some(1));
-    assert_eq!(source.scheduler().thread_id_at(1), None);
-    assert_eq!(
-        source.activate_callback(1, receiver, b"echo", Some(23)),
-        Err(SchedulerActivationError::InvalidRoot)
-    );
-    assert_eq!(
-        source.retire_callback(2),
-        Err(SchedulerActivationError::ContextStillActive)
-    );
-    assert_eq!(source.run(200), SchedulerRunStop::Quiescent);
-    assert_eq!(
-        source.scheduler().thread_state(2),
-        Some(SchedulerThreadState::WaitingForTimer { deadline: 10 })
-    );
-    assert_eq!(
-        source.scheduler().thread_state(3),
-        Some(SchedulerThreadState::WaitingForHost)
-    );
-    let image = source.checkpoint().unwrap();
-    assert_eq!(&image[64..66], &15u16.to_be_bytes());
-
-    let mut target = open_independent();
-    let mut ids = Ids {
-        owner: 3,
-        activation: 4,
-        reservations: 0,
+    let pending = |owner, activation| {
+        let mut source = open_independent();
+        assert_eq!(source.run(200), SchedulerRunStop::Complete);
+        let receiver = source.scheduler().launch_receiver().unwrap();
+        source
+            .bind_host(&mut Ids {
+                owner,
+                activation,
+                reservations: 0,
+            })
+            .unwrap();
+        assert_eq!(source.spawn_callback(receiver, b"delayed", Some(10)), Ok(2));
+        assert_eq!(source.spawn_callback(receiver, b"echo", Some(23)), Ok(3));
+        assert_eq!(source.scheduler().thread_id_at(0), Some(1));
+        assert_eq!(source.scheduler().thread_id_at(1), None);
+        assert_eq!(
+            source.activate_callback(1, receiver, b"echo", Some(23)),
+            Err(SchedulerActivationError::InvalidRoot)
+        );
+        assert_eq!(
+            source.retire_callback(2),
+            Err(SchedulerActivationError::ContextStillActive)
+        );
+        assert_eq!(source.run(200), SchedulerRunStop::Quiescent);
+        assert_eq!(
+            source.scheduler().thread_state(2),
+            Some(SchedulerThreadState::WaitingForTimer { deadline: 10 })
+        );
+        assert_eq!(
+            source.scheduler().thread_state(3),
+            Some(SchedulerThreadState::WaitingForHost)
+        );
+        (source, receiver)
     };
-    target
-        .restore_checkpoint_with_provider(&image, &mut ids)
-        .unwrap();
-    assert_eq!(target.checkpoint().unwrap(), image);
-    let swapped = swap_independent_context_ids(&image);
-    assert_eq!(
-        target.restore_checkpoint_with_provider(&swapped, &mut ids),
-        Err(SessionError::CoreCheckpoint(
-            CheckpointError::InvalidEncoding
-        ))
-    );
-    assert_eq!(ids.reservations, 1);
-    assert_eq!(target.checkpoint().unwrap(), image);
+    let (_source, receiver) = pending(1, 2);
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut target = {
+        let image = _source.checkpoint().unwrap();
+        assert_eq!(&image[64..66], &15u16.to_be_bytes());
+
+        let mut target = open_independent();
+        let mut ids = Ids {
+            owner: 3,
+            activation: 4,
+            reservations: 0,
+        };
+        target
+            .restore_checkpoint_with_provider(&image, &mut ids)
+            .unwrap();
+        #[cfg(feature = "legacy-checkpoint")]
+        assert_eq!(target.checkpoint().unwrap(), image);
+        let swapped = swap_independent_context_ids(&image);
+        assert_eq!(
+            target.restore_checkpoint_with_provider(&swapped, &mut ids),
+            Err(SessionError::CoreCheckpoint(
+                CheckpointError::InvalidEncoding
+            ))
+        );
+        assert_eq!(ids.reservations, 1);
+        #[cfg(feature = "legacy-checkpoint")]
+        assert_eq!(target.checkpoint().unwrap(), image);
+        target
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut target = pending(3, 4).0;
     let target_receiver = target.scheduler().launch_receiver().unwrap();
     assert_eq!(target_receiver.logical_id(), receiver.logical_id());
     assert_ne!(target_receiver, receiver);
@@ -147,10 +161,16 @@ fn independent_callbacks_restore_a_timer_and_a_host_wait_on_the_same_receiver() 
     );
     target.retire_callback(2).unwrap();
     target.retire_callback(3).unwrap();
-    let retired = target.checkpoint().unwrap();
-    assert_eq!(&retired[64..66], &14u16.to_be_bytes());
-    let mut restarted = open_independent();
-    restarted.restore_checkpoint(&retired).unwrap();
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut restarted = {
+        let retired = target.checkpoint().unwrap();
+        assert_eq!(&retired[64..66], &14u16.to_be_bytes());
+        let mut restarted = open_independent();
+        restarted.restore_checkpoint(&retired).unwrap();
+        restarted
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut restarted = target;
     let receiver = restarted.scheduler().launch_receiver().unwrap();
     assert_eq!(restarted.scheduler().thread_count(), 1);
     assert_eq!(
@@ -171,15 +191,23 @@ fn finished_independent_callbacks_hold_capacity_until_retired() {
         );
     }
     assert_eq!(session.scheduler().thread_count(), 64);
+    #[cfg(feature = "legacy-checkpoint")]
     let image = session.checkpoint().unwrap();
-    let mut target = open_independent();
-    target.restore_checkpoint(&image).unwrap();
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut target = {
+        let mut target = open_independent();
+        target.restore_checkpoint(&image).unwrap();
+        assert_eq!(target.checkpoint().unwrap(), image);
+        target
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut target = session;
     let receiver = target.scheduler().launch_receiver().unwrap();
-    assert_eq!(target.checkpoint().unwrap(), image);
     assert_eq!(
         target.spawn_callback(receiver, b"delayed", Some(0)),
         Err(SchedulerActivationError::ContextLimit)
     );
+    #[cfg(feature = "legacy-checkpoint")]
     assert_eq!(target.checkpoint().unwrap(), image);
     assert_eq!(target.run(2_000), SchedulerRunStop::Complete);
     assert_eq!(
@@ -193,11 +221,19 @@ fn finished_independent_callbacks_hold_capacity_until_retired() {
         target.activate_callback(0, receiver, b"delayed", Some(0)),
         Ok(66)
     );
+    #[cfg(feature = "legacy-checkpoint")]
     let mixed = target.checkpoint().unwrap();
-    let mut restored = open_independent();
-    restored.restore_checkpoint(&mixed).unwrap();
+    #[cfg(feature = "legacy-checkpoint")]
+    let restored = {
+        let mut restored = open_independent();
+        restored.restore_checkpoint(&mixed).unwrap();
+        restored
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let restored = target;
     assert_eq!(restored.scheduler().thread_id_at(0), Some(66));
     assert_eq!(restored.scheduler().selected_thread_id(), Some(65));
+    #[cfg(feature = "legacy-checkpoint")]
     assert_eq!(restored.checkpoint().unwrap(), mixed);
 }
 
@@ -205,6 +241,7 @@ fn finished_independent_callbacks_hold_capacity_until_retired() {
 fn two_pending_host_calls_restore_under_fresh_authority_and_resume_independently() {
     let mut session = open();
     for _ in 0..20 {
+        #[cfg(feature = "legacy-checkpoint")]
         let before = session.checkpoint().unwrap();
         match session.step() {
             SchedulerStep::GarbageCollected { .. } => continue,
@@ -212,6 +249,7 @@ fn two_pending_host_calls_restore_under_fresh_authority_and_resume_independently
             SchedulerStep::HostPrecondition(stopped) => {
                 assert_eq!(stopped.thread_id, 1);
                 assert_eq!(stopped.reason, HostPreconditionFailure::ActivationRequired);
+                #[cfg(feature = "legacy-checkpoint")]
                 assert_eq!(session.checkpoint().unwrap(), before);
                 break;
             }
@@ -245,81 +283,98 @@ fn two_pending_host_calls_restore_under_fresh_authority_and_resume_independently
             .collect::<Vec<_>>(),
         [(1, 1, 7), (2, 2, -3)]
     );
+    #[cfg(feature = "legacy-checkpoint")]
     let image = session.checkpoint().unwrap();
-    assert_eq!(&image[64..66], &14u16.to_be_bytes());
+    #[cfg(feature = "legacy-checkpoint")]
+    {
+        assert_eq!(&image[64..66], &14u16.to_be_bytes());
 
-    let mut fresh = open();
-    let before = fresh.checkpoint().unwrap();
-    assert_eq!(
-        fresh.restore_checkpoint(&image),
-        Err(SessionError::CoreCheckpoint(
-            CheckpointError::IdentityReservationRequired
-        ))
-    );
-    assert_eq!(fresh.checkpoint().unwrap(), before);
+        let mut fresh = open();
+        let before = fresh.checkpoint().unwrap();
+        assert_eq!(
+            fresh.restore_checkpoint(&image),
+            Err(SessionError::CoreCheckpoint(
+                CheckpointError::IdentityReservationRequired
+            ))
+        );
+        assert_eq!(fresh.checkpoint().unwrap(), before);
 
-    let mut fresh_ids = Ids {
-        owner: 9,
-        activation: 2,
-        reservations: 0,
-    };
-    let mut legacy = image.clone();
-    legacy[64..66].copy_from_slice(&13u16.to_be_bytes());
-    refresh_checksums(&mut legacy);
-    fresh
-        .restore_checkpoint_with_provider(&legacy, &mut fresh_ids)
-        .unwrap();
-    assert_eq!(fresh.checkpoint().unwrap(), image);
-    let (_, request) = fresh.scheduler().pending_host_requests().next().unwrap();
-    assert_eq!(
-        fresh.complete_host_request(old[0].1.token, 7),
-        Err(HostEventError::StaleToken)
-    );
-    fresh.retire_host().unwrap();
-    assert!(fresh.scheduler().pending_host_requests().next().is_none());
-    assert_eq!(
-        fresh.complete_host_request(request.token, 7),
-        Err(HostEventError::NoCallbackAuthority)
-    );
-    assert_eq!(fresh.checkpoint().unwrap(), image);
+        let mut fresh_ids = Ids {
+            owner: 9,
+            activation: 2,
+            reservations: 0,
+        };
+        let mut legacy = image.clone();
+        legacy[64..66].copy_from_slice(&13u16.to_be_bytes());
+        refresh_checksums(&mut legacy);
+        fresh
+            .restore_checkpoint_with_provider(&legacy, &mut fresh_ids)
+            .unwrap();
+        assert_eq!(fresh.checkpoint().unwrap(), image);
+        let (_, request) = fresh.scheduler().pending_host_requests().next().unwrap();
+        assert_eq!(
+            fresh.complete_host_request(old[0].1.token, 7),
+            Err(HostEventError::StaleToken)
+        );
+        fresh.retire_host().unwrap();
+        assert!(fresh.scheduler().pending_host_requests().next().is_none());
+        assert_eq!(
+            fresh.complete_host_request(request.token, 7),
+            Err(HostEventError::NoCallbackAuthority)
+        );
+        assert_eq!(fresh.checkpoint().unwrap(), image);
 
-    ids.activation = 3;
-    let invalid = duplicate_second_request_sequence(&image);
-    assert_eq!(
-        session.restore_checkpoint_with_provider(&invalid, &mut ids),
-        Err(SessionError::CoreCheckpoint(
-            CheckpointError::InvalidEncoding
-        ))
-    );
-    assert_eq!(ids.reservations, 1);
-    assert_eq!(session.checkpoint().unwrap(), image);
-    assert_eq!(
+        ids.activation = 3;
+        let invalid = duplicate_second_request_sequence(&image);
+        assert_eq!(
+            session.restore_checkpoint_with_provider(&invalid, &mut ids),
+            Err(SessionError::CoreCheckpoint(
+                CheckpointError::InvalidEncoding
+            ))
+        );
+        assert_eq!(ids.reservations, 1);
+        #[cfg(feature = "legacy-checkpoint")]
+        assert_eq!(session.checkpoint().unwrap(), image);
+        assert_eq!(
+            session
+                .scheduler()
+                .pending_host_requests()
+                .collect::<Vec<_>>(),
+            old
+        );
+
         session
-            .scheduler()
-            .pending_host_requests()
-            .collect::<Vec<_>>(),
-        old
-    );
-
-    session
-        .restore_checkpoint_with_provider(&image, &mut ids)
-        .unwrap();
-    assert_eq!(session.checkpoint().unwrap(), image);
+            .restore_checkpoint_with_provider(&image, &mut ids)
+            .unwrap();
+        #[cfg(feature = "legacy-checkpoint")]
+        assert_eq!(session.checkpoint().unwrap(), image);
+    }
     let requests: Vec<_> = session.scheduler().pending_host_requests().collect();
     assert_eq!(requests.len(), 2);
-    assert_eq!(requests[0].1.token.owner(), old[0].1.token.owner());
-    assert_ne!(
-        requests[0].1.token.activation(),
-        old[0].1.token.activation()
-    );
     assert_eq!(
-        session.complete_host_request(old[1].1.token, -3),
-        Err(HostEventError::StaleToken)
+        requests
+            .iter()
+            .map(|(id, req)| (*id, req.argument))
+            .collect::<Vec<_>>(),
+        [(1, 7), (2, -3)]
     );
+    #[cfg(feature = "legacy-checkpoint")]
+    {
+        assert_eq!(requests[0].1.token.owner(), old[0].1.token.owner());
+        assert_ne!(
+            requests[0].1.token.activation(),
+            old[0].1.token.activation()
+        );
+        assert_eq!(
+            session.complete_host_request(old[1].1.token, -3),
+            Err(HostEventError::StaleToken)
+        );
+    }
     assert_eq!(
         session.complete_host_request(requests[0].1.token, 8),
         Err(HostEventError::MismatchedEchoResult)
     );
+    #[cfg(feature = "legacy-checkpoint")]
     assert_eq!(session.checkpoint().unwrap(), image);
 
     let second = requests[1].1;
@@ -328,6 +383,7 @@ fn two_pending_host_calls_restore_under_fresh_authority_and_resume_independently
         session.complete_host_request(second.token, second.argument),
         Err(HostEventError::Paused)
     );
+    #[cfg(feature = "legacy-checkpoint")]
     assert_eq!(session.checkpoint().unwrap(), image);
     session.resume();
     session
@@ -390,26 +446,37 @@ fn cancelling_an_initializer_releases_its_waiter_and_retains_the_failure() {
         (class, b"waiter", b"()I"),
     ];
     let open = || HeadlessSession::new(&jar, &roots, Surface::new(1, 1, 0).unwrap()).unwrap();
-    let mut source = open();
-    source
-        .bind_host(&mut Ids {
-            owner: 1,
-            activation: 2,
-            reservations: 0,
-        })
-        .unwrap();
-    assert_eq!(source.run(128), SchedulerRunStop::Quiescent);
-    let (owner, request) = source.scheduler().pending_host_requests().next().unwrap();
-    assert_eq!(owner, 1);
-    assert!(matches!(
-        source.scheduler().thread_state(2),
-        Some(SchedulerThreadState::WaitingForClassInitialization(_))
-    ));
+    let pending = || {
+        let mut source = open();
+        source
+            .bind_host(&mut Ids {
+                owner: 1,
+                activation: 2,
+                reservations: 0,
+            })
+            .unwrap();
+        assert_eq!(source.run(128), SchedulerRunStop::Quiescent);
+        let (owner, request) = source.scheduler().pending_host_requests().next().unwrap();
+        assert_eq!(owner, 1);
+        assert!(matches!(
+            source.scheduler().thread_state(2),
+            Some(SchedulerThreadState::WaitingForClassInitialization(_))
+        ));
 
-    source.cancel_host_request(request.token).unwrap();
-    let image = source.checkpoint().unwrap();
-    let mut restored = open();
-    restored.restore_checkpoint(&image).unwrap();
+        source.cancel_host_request(request.token).unwrap();
+        source
+    };
+    let mut source = pending();
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut restored = {
+        #[cfg(feature = "legacy-checkpoint")]
+        let image = source.checkpoint().unwrap();
+        let mut restored = open();
+        restored.restore_checkpoint(&image).unwrap();
+        restored
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut restored = pending();
     for session in [&mut source, &mut restored] {
         assert_eq!(session.run(128), SchedulerRunStop::Complete);
         assert_eq!(
@@ -417,56 +484,69 @@ fn cancelling_an_initializer_releases_its_waiter_and_retains_the_failure() {
             Some(SchedulerTerminalOutcome::Returned(42))
         );
     }
+    #[cfg(feature = "legacy-checkpoint")]
     assert_eq!(source.checkpoint().unwrap(), restored.checkpoint().unwrap());
 }
 
 #[test]
 fn host_termination_consumes_only_its_request_and_round_trips() {
-    let mut source = open();
-    let mut ids = Ids {
-        owner: 1,
-        activation: 2,
-        reservations: 0,
-    };
-    source.bind_host(&mut ids).unwrap();
-    assert_eq!(source.run(200), SchedulerRunStop::Quiescent);
-    let [(_, first), (_, second)] = source
-        .scheduler()
-        .pending_host_requests()
-        .collect::<Vec<_>>()
-        .try_into()
-        .unwrap();
-    source.cancel_host_request(first.token).unwrap();
-    assert_eq!(
-        source.complete_host_request(first.token, first.argument),
-        Err(HostEventError::NoPendingRequest)
-    );
-    assert_eq!(
-        source.scheduler().thread_terminal_outcome(1),
-        Some(SchedulerTerminalOutcome::HostTerminated(
-            HostTerminalOutcome::Cancelled
-        ))
-    );
-    assert!(source.scheduler().thread_frames(1).unwrap().is_empty());
-    assert_eq!(
-        source
+    let cancelled_first = |owner, activation| {
+        let mut source = open();
+        let mut ids = Ids {
+            owner,
+            activation,
+            reservations: 0,
+        };
+        source.bind_host(&mut ids).unwrap();
+        assert_eq!(source.run(200), SchedulerRunStop::Quiescent);
+        let [(_, first), (_, second)] = source
             .scheduler()
             .pending_host_requests()
-            .collect::<Vec<_>>(),
-        [(2, second)]
-    );
-    let image = source.checkpoint().unwrap();
-
-    let mut target = open();
-    let mut target_ids = Ids {
-        owner: 3,
-        activation: 4,
-        reservations: 0,
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+        source.cancel_host_request(first.token).unwrap();
+        assert_eq!(
+            source.complete_host_request(first.token, first.argument),
+            Err(HostEventError::NoPendingRequest)
+        );
+        assert_eq!(
+            source.scheduler().thread_terminal_outcome(1),
+            Some(SchedulerTerminalOutcome::HostTerminated(
+                HostTerminalOutcome::Cancelled
+            ))
+        );
+        assert!(source.scheduler().thread_frames(1).unwrap().is_empty());
+        assert_eq!(
+            source
+                .scheduler()
+                .pending_host_requests()
+                .collect::<Vec<_>>(),
+            [(2, second)]
+        );
+        (source, second)
     };
-    target
-        .restore_checkpoint_with_provider(&image, &mut target_ids)
-        .unwrap();
-    assert_eq!(target.checkpoint().unwrap(), image);
+    let (_source, second) = cancelled_first(1, 2);
+    #[cfg(feature = "legacy-checkpoint")]
+    let image = _source.checkpoint().unwrap();
+
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut target = {
+        let mut target = open();
+        let mut target_ids = Ids {
+            owner: 3,
+            activation: 4,
+            reservations: 0,
+        };
+        target
+            .restore_checkpoint_with_provider(&image, &mut target_ids)
+            .unwrap();
+        #[cfg(feature = "legacy-checkpoint")]
+        assert_eq!(target.checkpoint().unwrap(), image);
+        target
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut target = cancelled_first(3, 4).0;
     assert_eq!(
         target.fail_host_request(second.token, 17),
         Err(HostEventError::StaleToken)
@@ -477,6 +557,7 @@ fn host_termination_consumes_only_its_request_and_round_trips() {
         target.fail_host_request(second.token, 17),
         Err(HostEventError::Paused)
     );
+    #[cfg(feature = "legacy-checkpoint")]
     assert_eq!(target.checkpoint().unwrap(), image);
     target.resume();
     target.fail_host_request(second.token, 17).unwrap();
@@ -492,10 +573,17 @@ fn host_termination_consumes_only_its_request_and_round_trips() {
     );
     assert_eq!(target.run(200), SchedulerRunStop::Complete);
 
-    let terminal = target.checkpoint().unwrap();
-    let mut restarted = open();
-    restarted.restore_checkpoint(&terminal).unwrap();
-    assert_eq!(restarted.checkpoint().unwrap(), terminal);
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut restarted = {
+        let terminal = target.checkpoint().unwrap();
+        let mut restarted = open();
+        restarted.restore_checkpoint(&terminal).unwrap();
+        assert_eq!(restarted.checkpoint().unwrap(), terminal);
+        restarted
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut restarted = target;
+    #[cfg(feature = "legacy-checkpoint")]
     restarted
         .bind_host(&mut Ids {
             owner: 5,
@@ -523,15 +611,19 @@ fn host_termination_preserves_a_held_monitor_and_unfinished_construction() {
     let surface = || Surface::new(1, 1, 0).unwrap();
     let class = b"LockedHostProof";
     let roots: &[(&[u8], &[u8], &[u8])] = &[(class, b"locked", b"()I"), (class, b"peer", b"()I")];
-    let mut source = HeadlessSession::new(GUARDS, roots, surface()).unwrap();
-    source
-        .bind_host(&mut Ids {
-            owner: 1,
-            activation: 2,
-            reservations: 0,
-        })
-        .unwrap();
-    assert_eq!(source.run(200), SchedulerRunStop::Quiescent);
+    let locked = |owner, activation| {
+        let mut source = HeadlessSession::new(GUARDS, roots, surface()).unwrap();
+        source
+            .bind_host(&mut Ids {
+                owner,
+                activation,
+                reservations: 0,
+            })
+            .unwrap();
+        assert_eq!(source.run(200), SchedulerRunStop::Quiescent);
+        source
+    };
+    let source = locked(1, 2);
     let lock_id = match source.scheduler().thread_frames(1).unwrap()[0].locals()[0] {
         Some(Value::Object(id)) => id,
         _ => panic!("missing lock"),
@@ -545,19 +637,26 @@ fn host_termination_preserves_a_held_monitor_and_unfinished_construction() {
         source.scheduler().thread_state(2),
         Some(SchedulerThreadState::BlockedOnMonitor(lock_id))
     );
+    #[cfg(feature = "legacy-checkpoint")]
     let image = source.checkpoint().unwrap();
 
-    let mut target = HeadlessSession::new(GUARDS, roots, surface()).unwrap();
-    target
-        .restore_checkpoint_with_provider(
-            &image,
-            &mut Ids {
-                owner: 3,
-                activation: 4,
-                reservations: 0,
-            },
-        )
-        .unwrap();
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut target = {
+        let mut target = HeadlessSession::new(GUARDS, roots, surface()).unwrap();
+        target
+            .restore_checkpoint_with_provider(
+                &image,
+                &mut Ids {
+                    owner: 3,
+                    activation: 4,
+                    reservations: 0,
+                },
+            )
+            .unwrap();
+        target
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut target = locked(3, 4);
     assert_eq!(target.scheduler().monitor_owner(lock), None);
     let target_lock = target
         .scheduler()
@@ -573,6 +672,7 @@ fn host_termination_preserves_a_held_monitor_and_unfinished_construction() {
         target.fail_host_request(request.token, 17),
         Err(HostEventError::ActiveMonitor)
     );
+    #[cfg(feature = "legacy-checkpoint")]
     assert_eq!(target.checkpoint().unwrap(), image);
     target.complete_host_request(request.token, 9).unwrap();
     assert_eq!(target.run(200), SchedulerRunStop::Complete);
@@ -624,6 +724,7 @@ fn host_termination_preserves_a_held_monitor_and_unfinished_construction() {
     );
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn duplicate_second_request_sequence(image: &[u8]) -> Vec<u8> {
     const CORE: usize = 54;
     let mut invalid = image.to_vec();
@@ -646,6 +747,7 @@ fn duplicate_second_request_sequence(image: &[u8]) -> Vec<u8> {
     invalid
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn refresh_checksums(image: &mut [u8]) {
     const CORE: usize = 54;
     let end = CORE + u32::from_be_bytes(image[42..46].try_into().unwrap()) as usize;
@@ -655,6 +757,7 @@ fn refresh_checksums(image: &mut [u8]) {
     *checksum = rawzip::crc32(body).to_be_bytes();
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn swap_independent_context_ids(image: &[u8]) -> Vec<u8> {
     let mut changed = image.to_vec();
     let timer = [&[2u8][..], &10u64.to_be_bytes(), &1u64.to_be_bytes()].concat();
@@ -675,6 +778,7 @@ fn swap_independent_context_ids(image: &[u8]) -> Vec<u8> {
     changed
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn rejected_host_identity_reservation_keeps_the_targets_object_handles_valid() {
     struct RejectActivation(usize);
@@ -704,6 +808,7 @@ fn rejected_host_identity_reservation_keeps_the_targets_object_handles_valid() {
         .spawn_callback(source_receiver, b"echo", Some(23))
         .unwrap();
     assert_eq!(source.run(200), SchedulerRunStop::Quiescent);
+    #[cfg(feature = "legacy-checkpoint")]
     let image = source.checkpoint().unwrap();
     let mut target = open_independent();
     assert_eq!(target.run(200), SchedulerRunStop::Complete);

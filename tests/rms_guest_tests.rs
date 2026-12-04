@@ -158,14 +158,16 @@ fn failed_store_commit_leaves_no_guest_store() {
     fs::remove_dir_all(directory).unwrap();
 }
 
-#[cfg(feature = "legacy-checkpoint")]
 #[test]
-fn checkpoint_requires_backing_records_for_an_open_guest_handle() {
+fn backing_records_can_be_removed_with_a_guest_handle_open() {
     let mut vm = session();
     assert_eq!(vm.run(5_000), SchedulerRunStop::Complete);
     assert_prepared(&vm);
+    #[cfg(feature = "legacy-checkpoint")]
     assert!(vm.checkpoint().is_ok());
     assert_eq!(vm.records_mut().delete_store(STORE), Ok(true));
+    assert!(vm.records().store_names().all(|name| name != STORE));
+    #[cfg(feature = "legacy-checkpoint")]
     assert_eq!(
         vm.checkpoint(),
         Err(SessionError::CoreCheckpoint(

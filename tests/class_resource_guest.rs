@@ -1,17 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+#[cfg(feature = "legacy-checkpoint")]
 use kilox::{
-    execution::{CheckpointError, SchedulerRunStop, SchedulerTerminalOutcome, Value},
+    execution::CheckpointError,
+    session::{HeadlessSession, SessionError},
+};
+use kilox::{
+    execution::{SchedulerRunStop, SchedulerTerminalOutcome, Value},
     session::{
-        HeadlessSession, MidletError, MidletFault, MidletHeapProfile, MidletLimits, MidletRuntime,
-        MidletState, SessionError,
+        MidletError, MidletFault, MidletHeapProfile, MidletLimits, MidletRuntime, MidletState,
     },
     surface::Surface,
 };
-use std::{fs, io::Write, path::PathBuf, process::Command, sync::OnceLock, time::SystemTime};
+#[cfg(feature = "legacy-checkpoint")]
+use std::{fs, path::PathBuf, process::Command, time::SystemTime};
+use std::{io::Write, sync::OnceLock};
 
+#[cfg(feature = "legacy-checkpoint")]
 const TRANSFER: &str = "KILOX_CLASS_RESOURCES_TRANSFER";
+#[cfg(feature = "legacy-checkpoint")]
 const LARGE_TRANSFER: &str = "KILOX_LARGE_CLASS_RESOURCE_TRANSFER";
+#[cfg(feature = "legacy-checkpoint")]
 const HEAP_TRANSFER: &str = "KILOX_EXPANDED_HEAP_RESOURCE_TRANSFER";
 const LARGE_RESOURCE_LENGTH: usize = 1_738_360;
 const STREAM_MIDLET: &[u8] = b"assets/ResourceMidlet";
@@ -126,6 +135,7 @@ fn finish_expanded_array(vm: &mut MidletRuntime) {
     assert_resource_array(vm);
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn class_resource_restore_worker() {
     let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
@@ -143,6 +153,7 @@ fn class_resource_restore_worker() {
     );
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn large_class_resource_restore_worker() {
     let Some(path) = std::env::var_os(LARGE_TRANSFER).map(PathBuf::from) else {
@@ -160,6 +171,7 @@ fn large_class_resource_restore_worker() {
     );
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn expanded_heap_resource_restore_worker() {
     let Some(path) = std::env::var_os(HEAP_TRANSFER).map(PathBuf::from) else {
@@ -195,32 +207,36 @@ fn midp_suite_class_resources_resume_from_a_checkpoint_in_a_new_process() {
         "startApp result {}",
         int_field(&vm, STREAM_MIDLET, b"result")
     );
+    #[cfg(feature = "legacy-checkpoint")]
     let image = vm.checkpoint().unwrap();
     finish(&mut vm);
-    let nonce = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path = std::env::temp_dir().join(format!(
-        "kilox-class-resources-{}-{nonce}",
-        std::process::id()
-    ));
-    let expected = path.with_extension("expected");
-    fs::write(&path, image).unwrap();
-    fs::write(&expected, vm.checkpoint().unwrap()).unwrap();
-    let child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "class_resource_restore_worker", "--nocapture"])
-        .env(TRANSFER, &path)
-        .output();
-    fs::remove_file(path).unwrap();
-    fs::remove_file(expected).unwrap();
-    let child = child.unwrap();
-    assert!(
-        child.status.success(),
-        "{} {}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
-    );
+    #[cfg(feature = "legacy-checkpoint")]
+    {
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "kilox-class-resources-{}-{nonce}",
+            std::process::id()
+        ));
+        let expected = path.with_extension("expected");
+        fs::write(&path, image).unwrap();
+        fs::write(&expected, vm.checkpoint().unwrap()).unwrap();
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "class_resource_restore_worker", "--nocapture"])
+            .env(TRANSFER, &path)
+            .output();
+        fs::remove_file(path).unwrap();
+        fs::remove_file(expected).unwrap();
+        let child = child.unwrap();
+        assert!(
+            child.status.success(),
+            "{} {}",
+            String::from_utf8_lossy(&child.stdout),
+            String::from_utf8_lossy(&child.stderr)
+        );
+    }
 }
 
 #[test]
@@ -240,40 +256,45 @@ fn midp_suite_large_deflated_class_resource_restores_independent_cursors_in_a_ne
         "startApp result {}",
         int_field(&vm, STREAM_MIDLET, b"largeResult")
     );
+    #[cfg(feature = "legacy-checkpoint")]
     let image = vm.checkpoint().unwrap();
+    #[cfg(feature = "legacy-checkpoint")]
     assert!(
         image.len() < 1_738_360,
         "archive payload must stay outside the checkpoint"
     );
     finish_large(&mut vm);
-    let nonce = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path = std::env::temp_dir().join(format!(
-        "kilox-large-class-resource-{}-{nonce}",
-        std::process::id()
-    ));
-    let expected = path.with_extension("expected");
-    fs::write(&path, image).unwrap();
-    fs::write(&expected, vm.checkpoint().unwrap()).unwrap();
-    let child = Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "large_class_resource_restore_worker",
-            "--nocapture",
-        ])
-        .env(LARGE_TRANSFER, &path)
-        .output();
-    fs::remove_file(path).unwrap();
-    fs::remove_file(expected).unwrap();
-    let child = child.unwrap();
-    assert!(
-        child.status.success(),
-        "{} {}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
-    );
+    #[cfg(feature = "legacy-checkpoint")]
+    {
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "kilox-large-class-resource-{}-{nonce}",
+            std::process::id()
+        ));
+        let expected = path.with_extension("expected");
+        fs::write(&path, image).unwrap();
+        fs::write(&expected, vm.checkpoint().unwrap()).unwrap();
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "large_class_resource_restore_worker",
+                "--nocapture",
+            ])
+            .env(LARGE_TRANSFER, &path)
+            .output();
+        fs::remove_file(path).unwrap();
+        fs::remove_file(expected).unwrap();
+        let child = child.unwrap();
+        assert!(
+            child.status.success(),
+            "{} {}",
+            String::from_utf8_lossy(&child.stdout),
+            String::from_utf8_lossy(&child.stderr)
+        );
+    }
 }
 
 #[test]
@@ -289,38 +310,43 @@ fn expanded_midlet_heap_reads_large_resource_into_checkpointed_guest_array() {
     }
     assert_eq!(int_field(&vm, ARRAY_MIDLET, b"phase"), 1);
     assert_resource_array(&vm);
+    #[cfg(feature = "legacy-checkpoint")]
     let image = vm.checkpoint().unwrap();
+    #[cfg(feature = "legacy-checkpoint")]
     assert!(image.len() > LARGE_RESOURCE_LENGTH);
     finish_expanded_array(&mut vm);
 
-    let nonce = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path = std::env::temp_dir().join(format!(
-        "kilox-expanded-heap-resource-{}-{nonce}",
-        std::process::id()
-    ));
-    let expected = path.with_extension("expected");
-    fs::write(&path, image).unwrap();
-    fs::write(&expected, vm.checkpoint().unwrap()).unwrap();
-    let child = Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "expanded_heap_resource_restore_worker",
-            "--nocapture",
-        ])
-        .env(HEAP_TRANSFER, &path)
-        .output();
-    fs::remove_file(path).unwrap();
-    fs::remove_file(expected).unwrap();
-    let child = child.unwrap();
-    assert!(
-        child.status.success(),
-        "{} {}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
-    );
+    #[cfg(feature = "legacy-checkpoint")]
+    {
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "kilox-expanded-heap-resource-{}-{nonce}",
+            std::process::id()
+        ));
+        let expected = path.with_extension("expected");
+        fs::write(&path, image).unwrap();
+        fs::write(&expected, vm.checkpoint().unwrap()).unwrap();
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "expanded_heap_resource_restore_worker",
+                "--nocapture",
+            ])
+            .env(HEAP_TRANSFER, &path)
+            .output();
+        fs::remove_file(path).unwrap();
+        fs::remove_file(expected).unwrap();
+        let child = child.unwrap();
+        assert!(
+            child.status.success(),
+            "{} {}",
+            String::from_utf8_lossy(&child.stdout),
+            String::from_utf8_lossy(&child.stderr)
+        );
+    }
 }
 
 #[test]
@@ -336,7 +362,9 @@ fn large_midlet_heap_keeps_the_expanded_byte_array_budget() {
     }
     assert_eq!(int_field(&vm, ARRAY_MIDLET, b"phase"), 1);
     assert_resource_array(&vm);
+    #[cfg(feature = "legacy-checkpoint")]
     let image = vm.checkpoint().unwrap();
+    #[cfg(feature = "legacy-checkpoint")]
     assert!(image.len() > LARGE_RESOURCE_LENGTH);
     finish_expanded_array(&mut vm);
 }
@@ -381,6 +409,7 @@ fn explicit_array_budget_rejects_the_same_large_guest_array() {
     assert_eq!(int_field(&vm, ARRAY_MIDLET, b"phase"), 0);
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn invalid_package_stream_images_leave_the_target_session_unchanged() {
     let mut source = runtime();

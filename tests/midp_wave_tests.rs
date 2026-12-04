@@ -1,13 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+#[cfg(feature = "legacy-checkpoint")]
 use kilox::{
-    execution::{CheckpointError, SchedulerRunStop, Value},
-    session::{MidletError, MidletRuntime, MidletState, SessionError},
+    execution::CheckpointError,
+    session::{MidletError, SessionError},
+};
+use kilox::{
+    execution::{SchedulerRunStop, Value},
+    session::{MidletRuntime, MidletState},
     surface::Surface,
 };
-use std::{fs, io::Write, path::PathBuf, process::Command, sync::OnceLock, time::SystemTime};
+#[cfg(feature = "legacy-checkpoint")]
+use std::{fs, path::PathBuf, process::Command, time::SystemTime};
+use std::{io::Write, sync::OnceLock};
 
+#[cfg(feature = "legacy-checkpoint")]
 const TRANSFER: &str = "KILOX_WAVE_TRANSFER";
+#[cfg(feature = "legacy-checkpoint")]
 const LISTENER_TRANSFER: &str = "KILOX_PLAYER_LISTENER_TRANSFER";
 
 fn wave() -> Vec<u8> {
@@ -131,6 +140,7 @@ fn finish_listener_playback(vm: &mut MidletRuntime) {
     assert_eq!(field(vm, b"closedGuard"), 1);
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn player_listener_restore_worker() {
     let Some(path) = std::env::var_os(LISTENER_TRANSFER).map(PathBuf::from) else {
@@ -147,6 +157,7 @@ fn player_listener_restore_worker() {
     );
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn reject_orphaned_listener_callback(vm: &mut MidletRuntime, image: &[u8]) {
     let mut invalid = image.to_vec();
     let session = image
@@ -206,7 +217,7 @@ fn reject_orphaned_listener_callback(vm: &mut MidletRuntime, image: &[u8]) {
 }
 
 #[test]
-fn player_listener_order_and_active_callback_survive_in_a_fresh_process() {
+fn player_listener_order_and_active_callback_complete() {
     let mut vm = listener_runtime();
     assert_eq!(vm.run(4_096).unwrap(), SchedulerRunStop::Complete);
     vm.request_start().unwrap();
@@ -220,31 +231,37 @@ fn player_listener_order_and_active_callback_survive_in_a_fresh_process() {
         vm.drive(10_000_000, 4_096).unwrap(),
         SchedulerRunStop::Quiescent
     );
+    #[cfg(feature = "legacy-checkpoint")]
     let image = vm.checkpoint().unwrap();
+    #[cfg(feature = "legacy-checkpoint")]
     reject_orphaned_listener_callback(&mut vm, &image);
     finish_listener_playback(&mut vm);
 
-    let nonce = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path = std::env::temp_dir().join(format!("kilox-listener-{}-{nonce}", std::process::id()));
-    let expected = path.with_extension("final");
-    fs::write(&path, image).unwrap();
-    fs::write(&expected, vm.checkpoint().unwrap()).unwrap();
-    let child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "player_listener_restore_worker", "--nocapture"])
-        .env(LISTENER_TRANSFER, &path)
-        .output();
-    fs::remove_file(path).unwrap();
-    fs::remove_file(expected).unwrap();
-    let child = child.unwrap();
-    assert!(
-        child.status.success(),
-        "{} {}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
-    );
+    #[cfg(feature = "legacy-checkpoint")]
+    {
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path =
+            std::env::temp_dir().join(format!("kilox-listener-{}-{nonce}", std::process::id()));
+        let expected = path.with_extension("final");
+        fs::write(&path, image).unwrap();
+        fs::write(&expected, vm.checkpoint().unwrap()).unwrap();
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "player_listener_restore_worker", "--nocapture"])
+            .env(LISTENER_TRANSFER, &path)
+            .output();
+        fs::remove_file(path).unwrap();
+        fs::remove_file(expected).unwrap();
+        let child = child.unwrap();
+        assert!(
+            child.status.success(),
+            "{} {}",
+            String::from_utf8_lossy(&child.stdout),
+            String::from_utf8_lossy(&child.stderr)
+        );
+    }
 }
 
 fn runtime() -> MidletRuntime {
@@ -337,6 +354,7 @@ fn finish(vm: &mut MidletRuntime) {
     assert_eq!(field(vm, b"closes"), 1);
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn wave_restore_worker() {
     let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
@@ -359,7 +377,7 @@ fn wave_restore_worker() {
 }
 
 #[test]
-fn packaged_wave_short_reads_and_playback_resume_in_a_new_process() {
+fn packaged_wave_short_reads_and_playback_complete() {
     let mut vm = runtime();
     assert_eq!(vm.run(4096).unwrap(), SchedulerRunStop::Complete);
     vm.request_start().unwrap();
@@ -370,33 +388,38 @@ fn packaged_wave_short_reads_and_playback_resume_in_a_new_process() {
         vm.step().unwrap();
     }
     assert_eq!(field(&vm, b"reads"), 2);
+    #[cfg(feature = "legacy-checkpoint")]
     let loading = vm.checkpoint().unwrap();
     load_and_play(&mut vm);
+    #[cfg(feature = "legacy-checkpoint")]
     let playback = vm.checkpoint().unwrap();
     finish(&mut vm);
 
-    let nonce = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path = std::env::temp_dir().join(format!("kilox-wave-{}-{nonce}", std::process::id()));
-    let playing = path.with_extension("playing");
-    let expected = path.with_extension("final");
-    fs::write(&path, loading).unwrap();
-    fs::write(&playing, playback).unwrap();
-    fs::write(&expected, vm.checkpoint().unwrap()).unwrap();
-    let child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "wave_restore_worker", "--nocapture"])
-        .env(TRANSFER, &path)
-        .output();
-    fs::remove_file(path).unwrap();
-    fs::remove_file(playing).unwrap();
-    fs::remove_file(expected).unwrap();
-    let child = child.unwrap();
-    assert!(
-        child.status.success(),
-        "{} {}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
-    );
+    #[cfg(feature = "legacy-checkpoint")]
+    {
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("kilox-wave-{}-{nonce}", std::process::id()));
+        let playing = path.with_extension("playing");
+        let expected = path.with_extension("final");
+        fs::write(&path, loading).unwrap();
+        fs::write(&playing, playback).unwrap();
+        fs::write(&expected, vm.checkpoint().unwrap()).unwrap();
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "wave_restore_worker", "--nocapture"])
+            .env(TRANSFER, &path)
+            .output();
+        fs::remove_file(path).unwrap();
+        fs::remove_file(playing).unwrap();
+        fs::remove_file(expected).unwrap();
+        let child = child.unwrap();
+        assert!(
+            child.status.success(),
+            "{} {}",
+            String::from_utf8_lossy(&child.stdout),
+            String::from_utf8_lossy(&child.stderr)
+        );
+    }
 }

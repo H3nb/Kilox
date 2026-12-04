@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#[cfg(feature = "legacy-checkpoint")]
+use kilox::{execution::CheckpointError, surface::SurfaceError};
 use kilox::{
     execution::{
-        CheckpointError, SchedulerActivationError, SchedulerRunStop, SchedulerStep,
-        SchedulerTerminalOutcome, SchedulerThreadState, Value,
+        SchedulerActivationError, SchedulerRunStop, SchedulerStep, SchedulerTerminalOutcome,
+        SchedulerThreadState, Value,
     },
     session::{
         CallbackEntry, HeadlessSession, KeyInput, RecordError, RecordSlot, RecordSlotError,
         SessionError, SessionRecords, TimedInput, TimelineError,
     },
-    surface::{Point, Rect, Surface, SurfaceError},
+    surface::{Point, Rect, Surface},
 };
 use rawzip::ZipArchive;
 use std::fs;
@@ -32,47 +34,59 @@ fn class_launch_constructs_once_and_recovers_the_receiver_during_a_callback() {
         HeadlessSession::new_for_class(JAR, class, &[callback], Surface::new(1, 1, 0).unwrap())
     };
     assert!(matches!(open(b"BundleBase"), Err(SessionError::Program(_))));
-    let mut source = open(b"BundleLeft").unwrap();
-    assert_eq!(source.scheduler().thread_count(), 1);
-    assert_eq!(source.scheduler().launch_receiver(), None);
-    assert_eq!(
-        source.checkpoint(),
-        Err(SessionError::CoreCheckpoint(
-            CheckpointError::UnsupportedState
-        ))
-    );
-    assert_eq!(source.run(20_000), SchedulerRunStop::Complete);
-    assert_eq!(
-        source.scheduler().thread_terminal_outcome(1),
-        Some(SchedulerTerminalOutcome::ReturnedVoid)
-    );
-    let receiver = source.scheduler().launch_receiver().unwrap();
-    assert_eq!(
-        source
-            .scheduler()
-            .instance_field_for_class(receiver, b"BundleBase", b"item", b"I"),
-        Some(Value::Int(10))
-    );
-    assert_eq!(
-        source
-            .scheduler()
-            .static_field_for_class(b"BundleLeft", b"count", b"I"),
-        Some(Value::Int(1))
-    );
-    assert_eq!(
-        source.activate_callback(0, receiver, callback.name, Some(-17)),
-        Ok(2)
-    );
-    let active = source.checkpoint().unwrap();
+    let active_callback = || {
+        let mut source = open(b"BundleLeft").unwrap();
+        assert_eq!(source.scheduler().thread_count(), 1);
+        assert_eq!(source.scheduler().launch_receiver(), None);
+        #[cfg(feature = "legacy-checkpoint")]
+        assert_eq!(
+            source.checkpoint(),
+            Err(SessionError::CoreCheckpoint(
+                CheckpointError::UnsupportedState
+            ))
+        );
+        assert_eq!(source.run(20_000), SchedulerRunStop::Complete);
+        assert_eq!(
+            source.scheduler().thread_terminal_outcome(1),
+            Some(SchedulerTerminalOutcome::ReturnedVoid)
+        );
+        let receiver = source.scheduler().launch_receiver().unwrap();
+        assert_eq!(
+            source
+                .scheduler()
+                .instance_field_for_class(receiver, b"BundleBase", b"item", b"I"),
+            Some(Value::Int(10))
+        );
+        assert_eq!(
+            source
+                .scheduler()
+                .static_field_for_class(b"BundleLeft", b"count", b"I"),
+            Some(Value::Int(1))
+        );
+        assert_eq!(
+            source.activate_callback(0, receiver, callback.name, Some(-17)),
+            Ok(2)
+        );
+        (source, receiver)
+    };
+    let (_source, receiver) = active_callback();
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut target = {
+        let active = _source.checkpoint().unwrap();
 
-    let mut target = open(b"BundleLeft").unwrap();
-    assert_eq!(target.scheduler().launch_receiver(), None);
-    target.restore_checkpoint(&active).unwrap();
+        let mut target = open(b"BundleLeft").unwrap();
+        assert_eq!(target.scheduler().launch_receiver(), None);
+        target.restore_checkpoint(&active).unwrap();
+        target
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut target = active_callback().0;
     let target_receiver = target.scheduler().launch_receiver().unwrap();
     assert_eq!(target_receiver.logical_id(), receiver.logical_id());
     assert_ne!(target_receiver, receiver);
     let receiver = target_receiver;
-    assert_eq!(target.checkpoint().unwrap(), active);
+    #[cfg(feature = "legacy-checkpoint")]
+    assert_eq!(target.checkpoint().unwrap(), _source.checkpoint().unwrap());
     assert_eq!(target.run(20_000), SchedulerRunStop::Complete);
     assert_eq!(
         target.scheduler().thread_terminal_outcome(2),
@@ -99,19 +113,30 @@ fn class_launch_without_callbacks_restores_its_completed_constructor() {
     let open = || HeadlessSession::new_for_class(JAR, b"BundleLeft", &[], surface()).unwrap();
     let mut source = open();
     assert_eq!(source.run(20_000), SchedulerRunStop::Complete);
-    let image = source.checkpoint().unwrap();
+    #[cfg(feature = "legacy-checkpoint")]
+    let target = {
+        let image = source.checkpoint().unwrap();
 
-    let mut target = open();
-    let static_launch = HeadlessSession::new(JAR, ROOTS, surface()).unwrap();
-    assert_eq!(
-        target.restore_checkpoint(&static_launch.checkpoint().unwrap()),
-        Err(SessionError::CoreCheckpoint(
-            CheckpointError::ProgramMismatch
-        ))
-    );
-    assert_eq!(target.scheduler().launch_receiver(), None);
-    target.restore_checkpoint(&image).unwrap();
-    assert_eq!(target.checkpoint().unwrap(), image);
+        let mut target = open();
+        let static_launch = HeadlessSession::new(JAR, ROOTS, surface()).unwrap();
+        assert_eq!(
+            target.restore_checkpoint(&static_launch.checkpoint().unwrap()),
+            Err(SessionError::CoreCheckpoint(
+                CheckpointError::ProgramMismatch
+            ))
+        );
+        assert_eq!(target.scheduler().launch_receiver(), None);
+        target.restore_checkpoint(&image).unwrap();
+        assert_eq!(target.checkpoint().unwrap(), image);
+        target
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let target = {
+        let mut vm = open();
+        assert_eq!(vm.scheduler().launch_receiver(), None);
+        assert_eq!(vm.run(20_000), SchedulerRunStop::Complete);
+        vm
+    };
     assert_eq!(
         target
             .scheduler()
@@ -140,6 +165,7 @@ fn explicit_callbacks_prepare_an_inherited_method_and_bind_the_checkpoint() {
         name: b"mark",
         ..setter
     };
+    #[cfg(feature = "legacy-checkpoint")]
     let right = CallbackEntry {
         receiver_class: b"BundleRight",
         ..setter
@@ -183,31 +209,37 @@ fn explicit_callbacks_prepare_an_inherited_method_and_bind_the_checkpoint() {
         source.activate_callback(0, receiver, setter.name, Some(-17)),
         Ok(3)
     );
-    let image = source.checkpoint().unwrap();
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut target = {
+        let image = source.checkpoint().unwrap();
 
-    // The same inherited body can be selected from two receiver classes. The
-    // exact list still binds restore, even when both lists prepare that body.
-    for mut other in [open(&[right, mark]).unwrap(), legacy] {
-        let before = other.checkpoint().unwrap();
+        // The same inherited body can be selected from two receiver classes. The
+        // exact list still binds restore, even when both lists prepare that body.
+        for mut other in [open(&[right, mark]).unwrap(), legacy] {
+            let before = other.checkpoint().unwrap();
+            assert_eq!(
+                other.restore_checkpoint(&image),
+                Err(SessionError::CoreCheckpoint(
+                    CheckpointError::ProgramMismatch
+                ))
+            );
+            assert_eq!(other.checkpoint().unwrap(), before);
+        }
+
+        let mut target = open(&[mark, setter]).unwrap();
+        let legacy_image = open(&[]).unwrap().checkpoint().unwrap();
         assert_eq!(
-            other.restore_checkpoint(&image),
+            target.restore_checkpoint(&legacy_image),
             Err(SessionError::CoreCheckpoint(
                 CheckpointError::ProgramMismatch
             ))
         );
-        assert_eq!(other.checkpoint().unwrap(), before);
-    }
-
-    let mut target = open(&[mark, setter]).unwrap();
-    let legacy_image = open(&[]).unwrap().checkpoint().unwrap();
-    assert_eq!(
-        target.restore_checkpoint(&legacy_image),
-        Err(SessionError::CoreCheckpoint(
-            CheckpointError::ProgramMismatch
-        ))
-    );
-    target.restore_checkpoint(&image).unwrap();
-    assert_eq!(target.checkpoint().unwrap(), image);
+        target.restore_checkpoint(&image).unwrap();
+        assert_eq!(target.checkpoint().unwrap(), image);
+        target
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut target = source;
     assert_eq!(target.run(20_000), SchedulerRunStop::Complete);
     assert_eq!(
         target.scheduler().thread_terminal_outcome(3),
@@ -215,10 +247,16 @@ fn explicit_callbacks_prepare_an_inherited_method_and_bind_the_checkpoint() {
     );
     assert_eq!(base_value(&target), Some(Value::Int(-17)));
 
-    let mut completed = open(&[setter, mark]).unwrap();
-    completed
-        .restore_checkpoint(&target.checkpoint().unwrap())
-        .unwrap();
+    #[cfg(feature = "legacy-checkpoint")]
+    let completed = {
+        let mut completed = open(&[setter, mark]).unwrap();
+        completed
+            .restore_checkpoint(&target.checkpoint().unwrap())
+            .unwrap();
+        completed
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let completed = target;
     assert_eq!(
         completed.scheduler().thread_terminal_outcome(3),
         Some(SchedulerTerminalOutcome::ReturnedVoid)
@@ -244,6 +282,7 @@ fn ready_input_reactivates_guest_root_on_the_same_heap_and_survives_restore() {
     source.enqueue_input(event).unwrap();
     assert_eq!(source.dispatch_ready_input(0), Ok(None));
     source.advance_time(10).unwrap();
+    #[cfg(feature = "legacy-checkpoint")]
     let before = source.checkpoint().unwrap();
     assert_eq!(
         source.dispatch_ready_input(2),
@@ -253,6 +292,7 @@ fn ready_input_reactivates_guest_root_on_the_same_heap_and_survives_restore() {
         source.dispatch_ready_input(0),
         Err(SchedulerActivationError::RootStillActive)
     );
+    #[cfg(feature = "legacy-checkpoint")]
     assert_eq!(source.checkpoint().unwrap(), before);
     for _ in 0..2_000 {
         if source.scheduler().thread_terminal_outcome(1).is_some() {
@@ -276,10 +316,16 @@ fn ready_input_reactivates_guest_root_on_the_same_heap_and_survives_restore() {
     assert_eq!(source.scheduler().thread_state(1), None);
     assert_eq!(source.timeline().ready_input(), None);
 
-    let image = source.checkpoint().unwrap();
-    let mut target = HeadlessSession::new(JAR, &roots, Surface::new(1, 1, 0).unwrap()).unwrap();
-    target.restore_checkpoint(&image).unwrap();
-    assert_eq!(target.checkpoint().unwrap(), image);
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut target = {
+        let image = source.checkpoint().unwrap();
+        let mut target = HeadlessSession::new(JAR, &roots, Surface::new(1, 1, 0).unwrap()).unwrap();
+        target.restore_checkpoint(&image).unwrap();
+        assert_eq!(target.checkpoint().unwrap(), image);
+        target
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut target = source;
     assert_eq!(target.run(20_000), SchedulerRunStop::Complete);
     assert_eq!(
         target.scheduler().thread_terminal_outcome(2),
@@ -313,31 +359,43 @@ fn key_callback_mutates_the_restored_guest_receiver() {
         ROOTS[1],
     ];
     let surface = || Surface::new(1, 1, 0).unwrap();
-    let mut source = HeadlessSession::new(JAR, &roots, surface()).unwrap();
-    assert_eq!(source.run(20_000), SchedulerRunStop::Complete);
-    let receiver = source
-        .scheduler()
-        .static_object_field_for_class(b"BundleRoot", b"saved", b"LBundleAction;")
-        .expect("launch should publish a receiver");
     let input = TimedInput {
         at_nanos: 0,
         key: KeyInput::Pressed(-12),
     };
-    source.enqueue_input(input).unwrap();
-    let before = source.checkpoint().unwrap();
-    assert_eq!(
-        source.dispatch_ready_input_to_callback(0, receiver, b"setBaseValue", b"mark"),
-        Err(SchedulerActivationError::UnpreparedCallback)
-    );
-    assert_eq!(source.checkpoint().unwrap(), before);
-    assert_eq!(
-        source.dispatch_ready_input_to_callback(0, receiver, b"mark", b"missing"),
-        Ok(Some((input, 3)))
-    );
-    let image = source.checkpoint().unwrap();
+    let pending = || {
+        let mut source = HeadlessSession::new(JAR, &roots, surface()).unwrap();
+        assert_eq!(source.run(20_000), SchedulerRunStop::Complete);
+        let receiver = source
+            .scheduler()
+            .static_object_field_for_class(b"BundleRoot", b"saved", b"LBundleAction;")
+            .expect("launch should publish a receiver");
+        source.enqueue_input(input).unwrap();
+        #[cfg(feature = "legacy-checkpoint")]
+        let before = source.checkpoint().unwrap();
+        assert_eq!(
+            source.dispatch_ready_input_to_callback(0, receiver, b"setBaseValue", b"mark"),
+            Err(SchedulerActivationError::UnpreparedCallback)
+        );
+        #[cfg(feature = "legacy-checkpoint")]
+        assert_eq!(source.checkpoint().unwrap(), before);
+        assert_eq!(
+            source.dispatch_ready_input_to_callback(0, receiver, b"mark", b"missing"),
+            Ok(Some((input, 3)))
+        );
+        (source, receiver)
+    };
+    let (_source, receiver) = pending();
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut target = {
+        let image = _source.checkpoint().unwrap();
 
-    let mut target = HeadlessSession::new(JAR, &roots, surface()).unwrap();
-    target.restore_checkpoint(&image).unwrap();
+        let mut target = HeadlessSession::new(JAR, &roots, surface()).unwrap();
+        target.restore_checkpoint(&image).unwrap();
+        target
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut target = pending().0;
     let target_receiver = target
         .scheduler()
         .static_object_field_for_class(b"BundleRoot", b"saved", b"LBundleAction;")
@@ -360,10 +418,16 @@ fn key_callback_mutates_the_restored_guest_receiver() {
         Some(Value::Int(-12))
     );
 
-    let mut completed = HeadlessSession::new(JAR, &roots, surface()).unwrap();
-    completed
-        .restore_checkpoint(&target.checkpoint().unwrap())
-        .unwrap();
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut completed = {
+        let mut completed = HeadlessSession::new(JAR, &roots, surface()).unwrap();
+        completed
+            .restore_checkpoint(&target.checkpoint().unwrap())
+            .unwrap();
+        completed
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut completed = target;
     assert_eq!(
         completed.scheduler().thread_terminal_outcome(3),
         Some(SchedulerTerminalOutcome::ReturnedVoid)
@@ -403,15 +467,25 @@ fn package_scheduler_pixels_and_records_continue_from_one_image() {
         .unwrap();
     original.records_mut().put("save", 1, b"ready").unwrap();
     original.records_mut().put("other", 1, b"").unwrap();
-    let image = nested_checkpoint(&mut original);
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut restored = {
+        let image = nested_checkpoint(&mut original);
 
-    let mut restored = HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 99).unwrap()).unwrap();
-    restored
-        .records_mut()
-        .put("target", 1, b"old timeline")
-        .unwrap();
-    restored.restore_checkpoint(&image).unwrap();
-    assert_eq!(restored.checkpoint().unwrap(), image);
+        let mut restored =
+            HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 99).unwrap()).unwrap();
+        restored
+            .records_mut()
+            .put("target", 1, b"old timeline")
+            .unwrap();
+        restored.restore_checkpoint(&image).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), image);
+        restored
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut restored = {
+        reach_nested_frames(&mut original);
+        original
+    };
     assert_eq!(restored.surface().dimensions(), (3, 2));
     assert_eq!(
         restored.surface().pixels(),
@@ -435,6 +509,7 @@ fn package_scheduler_pixels_and_records_continue_from_one_image() {
     );
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn rejected_candidates_preserve_the_active_session() {
     let mut source = HeadlessSession::new(JAR, ROOTS, Surface::new(3, 2, 17).unwrap()).unwrap();
@@ -513,6 +588,7 @@ fn rejected_candidates_preserve_the_active_session() {
     assert_eq!(target.checkpoint().unwrap(), before);
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn legacy_images_restore_their_records_with_an_empty_timeline() {
     let mut source = HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 17).unwrap()).unwrap();
@@ -569,12 +645,21 @@ fn queued_input_and_time_continue_from_a_session_checkpoint() {
     }
     assert_eq!(source.pop_ready_input(), None);
     source.advance_time(15).unwrap();
-    let image = nested_checkpoint(&mut source);
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut target = {
+        let image = nested_checkpoint(&mut source);
 
-    let mut target = HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 0).unwrap()).unwrap();
-    target.advance_time(9).unwrap();
-    target.restore_checkpoint(&image).unwrap();
-    assert_eq!(target.checkpoint().unwrap(), image);
+        let mut target = HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 0).unwrap()).unwrap();
+        target.advance_time(9).unwrap();
+        target.restore_checkpoint(&image).unwrap();
+        assert_eq!(target.checkpoint().unwrap(), image);
+        target
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut target = {
+        reach_nested_frames(&mut source);
+        source
+    };
     assert_eq!(target.run(20_000), SchedulerRunStop::Complete);
     assert_eq!(target.timeline().now_nanos(), 15);
     assert_eq!(target.enqueue_input(earlier), Err(TimelineError::InThePast));
@@ -714,9 +799,16 @@ fn named_records_survive_checkpoint_with_empty_stores_and_nonreused_ids() {
     assert_eq!(records.next_record_id("mixed"), Ok(2));
     assert!(records.store_names().any(|name| name == "mixed"));
 
-    let image = source.checkpoint().unwrap();
-    let mut restored = HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 77).unwrap()).unwrap();
-    restored.restore_checkpoint(&image).unwrap();
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut restored = {
+        let image = source.checkpoint().unwrap();
+        let mut restored =
+            HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 77).unwrap()).unwrap();
+        restored.restore_checkpoint(&image).unwrap();
+        restored
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut restored = source;
     let records = restored.records();
     assert_eq!(records.get("scores", 1), Some(b"updated".as_slice()));
     assert_eq!(records.get("scores", 2), None);
@@ -731,24 +823,28 @@ fn named_records_survive_checkpoint_with_empty_stores_and_nonreused_ids() {
         Some(b"third".as_slice())
     );
 
-    let before = restored.checkpoint().unwrap();
-    let mut corrupt = before.clone();
-    let name_start = corrupt
-        .windows(8)
-        .rposition(|window| window == b"\0\x06scores")
-        .unwrap();
-    let next_id_offset = name_start + 2 + "scores".len();
-    corrupt[next_id_offset..next_id_offset + 4].copy_from_slice(&1u32.to_be_bytes());
-    let checksum_offset = corrupt.len() - 4;
-    let checksum = rawzip::crc32(&corrupt[..checksum_offset]);
-    corrupt[checksum_offset..].copy_from_slice(&checksum.to_be_bytes());
-    assert!(matches!(
-        restored.restore_checkpoint(&corrupt),
-        Err(SessionError::Records(RecordError::InvalidImage))
-    ));
-    assert_eq!(restored.checkpoint().unwrap(), before);
+    #[cfg(feature = "legacy-checkpoint")]
+    {
+        let before = restored.checkpoint().unwrap();
+        let mut corrupt = before.clone();
+        let name_start = corrupt
+            .windows(8)
+            .rposition(|window| window == b"\0\x06scores")
+            .unwrap();
+        let next_id_offset = name_start + 2 + "scores".len();
+        corrupt[next_id_offset..next_id_offset + 4].copy_from_slice(&1u32.to_be_bytes());
+        let checksum_offset = corrupt.len() - 4;
+        let checksum = rawzip::crc32(&corrupt[..checksum_offset]);
+        corrupt[checksum_offset..].copy_from_slice(&checksum.to_be_bytes());
+        assert!(matches!(
+            restored.restore_checkpoint(&corrupt),
+            Err(SessionError::Records(RecordError::InvalidImage))
+        ));
+        assert_eq!(restored.checkpoint().unwrap(), before);
+    }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn old_flat_record_state_migrates_deterministically_and_keeps_its_wire_image() {
     let mut source = HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 0).unwrap()).unwrap();
@@ -776,18 +872,24 @@ fn committed_records_survive_reopen_without_restoring_other_state() {
     assert!(!original.load_records_from(&slot).unwrap());
     original.records_mut().put("save", 1, b"old").unwrap();
     original.save_records_to(&mut slot).unwrap();
+    #[cfg(feature = "legacy-checkpoint")]
     let old_image = nested_checkpoint(&mut original);
     original.records_mut().put("save", 1, b"committed").unwrap();
     original.save_records_to(&mut slot).unwrap();
+    #[cfg(feature = "legacy-checkpoint")]
     let committed_path = directory.0.join("records.bin");
-    let committed = fs::read(&committed_path).unwrap();
-    original.restore_checkpoint(&old_image).unwrap();
-    assert_eq!(original.records().get("save", 1), Some(b"old".as_slice()));
-    assert_eq!(fs::read(&committed_path).unwrap(), committed);
+    #[cfg(feature = "legacy-checkpoint")]
+    {
+        let committed = fs::read(&committed_path).unwrap();
+        original.restore_checkpoint(&old_image).unwrap();
+        assert_eq!(original.records().get("save", 1), Some(b"old".as_slice()));
+        assert_eq!(fs::read(&committed_path).unwrap(), committed);
+    }
     drop(slot);
 
     let mut slot = RecordSlot::open(&directory.0).unwrap();
     let mut fresh = HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 99).unwrap()).unwrap();
+    #[cfg(feature = "legacy-checkpoint")]
     let core = fresh.scheduler().checkpoint().unwrap();
     let staged_path = directory.0.join(".records.pending");
     fs::write(&staged_path, b"incomplete preparation").unwrap();
@@ -797,6 +899,7 @@ fn committed_records_survive_reopen_without_restoring_other_state() {
         Some(b"committed".as_slice())
     );
     assert_eq!(fresh.surface().pixels(), &[99]);
+    #[cfg(feature = "legacy-checkpoint")]
     assert_eq!(fresh.scheduler().checkpoint().unwrap(), core);
     fresh.records_mut().put("save", 1, b"retried").unwrap();
     fresh.save_records_to(&mut slot).unwrap();
@@ -840,6 +943,7 @@ fn invalid_record_slot_operations_preserve_committed_and_live_data() {
     let mut corrupt = committed;
     *corrupt.last_mut().unwrap() ^= 1;
     fs::write(&committed_path, &corrupt).unwrap();
+    #[cfg(feature = "legacy-checkpoint")]
     let before = original.checkpoint().unwrap();
     assert!(matches!(
         original.load_records_from(&slot),
@@ -849,6 +953,7 @@ fn invalid_record_slot_operations_preserve_committed_and_live_data() {
         original.save_records_to(&mut slot),
         Err(RecordSlotError::ChecksumMismatch)
     ));
+    #[cfg(feature = "legacy-checkpoint")]
     assert_eq!(original.checkpoint().unwrap(), before);
     assert_eq!(fs::read(committed_path).unwrap(), corrupt);
 }
@@ -909,6 +1014,22 @@ impl Drop for RecordTestDirectory {
     }
 }
 
+#[cfg(not(feature = "legacy-checkpoint"))]
+fn reach_nested_frames(session: &mut HeadlessSession) {
+    for _ in 0..2_000 {
+        if session
+            .scheduler()
+            .thread_frames(1)
+            .is_some_and(|frames| frames.len() == 3)
+        {
+            return;
+        }
+        assert!(matches!(session.step(), SchedulerStep::Advanced { .. }));
+    }
+    panic!("fixture did not reach nested frames");
+}
+
+#[cfg(feature = "legacy-checkpoint")]
 fn nested_checkpoint(session: &mut HeadlessSession) -> Vec<u8> {
     for _ in 0..2_000 {
         if session
@@ -925,6 +1046,7 @@ fn nested_checkpoint(session: &mut HeadlessSession) -> Vec<u8> {
     panic!("expected a checkpointable nested call");
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn refresh_crc(image: &mut [u8]) {
     let (body, crc) = image.split_last_chunk_mut::<4>().unwrap();
     *crc = rawzip::crc32(body).to_be_bytes();

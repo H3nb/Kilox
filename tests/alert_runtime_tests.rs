@@ -115,6 +115,16 @@ fn show_modal(vm: &mut MidletRuntime) -> (HostObjectHandle, HostObjectHandle) {
     (alert, command)
 }
 
+fn reach_active_command(vm: &mut MidletRuntime) {
+    for _ in 0..100 {
+        vm.step().unwrap();
+        if int_field(vm, b"stage") == Some(Value::Int(1)) {
+            return;
+        }
+    }
+    panic!("alert command never reached its active stage");
+}
+
 fn finish_command(vm: &mut MidletRuntime) {
     vm.run(8_000).unwrap();
     assert_eq!(int_field(vm, b"callbackDiagnostic"), Some(Value::Int(42)));
@@ -207,6 +217,7 @@ fn virtual_timeout_dismissal_and_alert_command_use_the_visible_displayable() {
             SchedulerActivationError::ContextStillActive
         ))
     );
+    reach_active_command(&mut vm);
     finish_command(&mut vm);
 }
 
@@ -226,13 +237,7 @@ fn alert_process_worker() {
             vm.drive(TIMEOUT_NANOS - FIRST_ADVANCE, 8_000).unwrap();
             let (alert, command) = show_modal(&mut vm);
             vm.activate_command(alert, command).unwrap();
-            for _ in 0..100 {
-                vm.step().unwrap();
-                if int_field(&vm, b"stage") == Some(Value::Int(1)) {
-                    break;
-                }
-            }
-            assert_eq!(int_field(&vm, b"stage"), Some(Value::Int(1)));
+            reach_active_command(&mut vm);
             fs::write(path.join("command"), vm.checkpoint().unwrap()).unwrap();
             finish_command(&mut vm);
             fs::write(path.join("expected"), vm.checkpoint().unwrap()).unwrap();

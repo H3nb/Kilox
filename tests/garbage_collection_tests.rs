@@ -8,13 +8,12 @@ use kilox::{
     session::{CallbackEntry, HeadlessSession},
     surface::Surface,
 };
+#[cfg(feature = "legacy-checkpoint")]
 use std::{
-    io::{ErrorKind, Write},
-    sync::{
-        atomic::{AtomicUsize, Ordering},
-        OnceLock,
-    },
+    io::ErrorKind,
+    sync::atomic::{AtomicUsize, Ordering},
 };
+use std::{io::Write, sync::OnceLock};
 
 const JAR: &[u8] = include_bytes!("fixtures/gc-proof-45_3.jar");
 const SESSION_JAR: &[u8] = include_bytes!("fixtures/gc-session-45_3.jar");
@@ -42,6 +41,7 @@ fn allocation_pressure_reclaims_garbage_without_executing_the_pending_instructio
             }
             Step::Advanced { .. } => {
                 if collections > 0 && !restored_after_collection {
+                    #[cfg(feature = "legacy-checkpoint")]
                     if let Ok(image) = vm.checkpoint() {
                         assert_eq!(&image[8..12], &[0, 11, 0, 14]);
                         let mut restored = machine(b"GcProof", b"makeGarbage");
@@ -49,6 +49,13 @@ fn allocation_pressure_reclaims_garbage_without_executing_the_pending_instructio
                         assert_eq!(restored.checkpoint().unwrap(), image);
                         assert_eq!(restored, vm);
                         assert_eq!(restored.run(20_000), Some(42));
+                        restored_after_collection = true;
+                    }
+                    #[cfg(not(feature = "legacy-checkpoint"))]
+                    {
+                        let mut fork = vm.fork_detached();
+                        assert_eq!(fork, vm);
+                        assert_eq!(fork.run(20_000), Some(42));
                         restored_after_collection = true;
                     }
                 }
@@ -73,6 +80,7 @@ fn an_entirely_reachable_heap_fails_without_mutating_the_faulting_transition() {
     let mut vm = machine(b"GcProof", b"retainAll");
     for _ in 0..10_000 {
         let before_frames = vm.frames().to_vec();
+        #[cfg(feature = "legacy-checkpoint")]
         let before_image = vm.checkpoint().ok();
         match vm.step() {
             Step::Advanced { .. } => {}
@@ -95,6 +103,7 @@ fn an_entirely_reachable_heap_fails_without_mutating_the_faulting_transition() {
                     node = vm.instance_field(id, b"next", b"LGcNode;");
                 }
                 assert_eq!(node, Some(Value::Null));
+                #[cfg(feature = "legacy-checkpoint")]
                 assert!(before_image.is_some());
                 return;
             }
@@ -117,9 +126,15 @@ fn array_and_image_payload_pressure_collects_before_the_object_count_limit() {
                 Step::GarbageCollected { objects } => {
                     assert_eq!(objects, 1);
                     assert_eq!(vm.object_count(), 1);
-                    let image = vm.checkpoint().unwrap();
-                    let mut restored = machine(class, entry);
-                    restored.restore_checkpoint(&image).unwrap();
+                    #[cfg(feature = "legacy-checkpoint")]
+                    let mut restored = {
+                        let image = vm.checkpoint().unwrap();
+                        let mut restored = machine(class, entry);
+                        restored.restore_checkpoint(&image).unwrap();
+                        restored
+                    };
+                    #[cfg(not(feature = "legacy-checkpoint"))]
+                    let mut restored = vm.fork_detached();
                     assert_eq!(restored, vm);
                     assert_eq!(restored.run(2_000), Some(expected));
                     collected = true;
@@ -243,20 +258,39 @@ fn suspended_session() -> HeadlessSession {
 #[test]
 fn collected_cycles_expire_handles_while_aliases_and_paused_timer_restore_survive() {
     let mut source = suspended_session();
-    let image = source.checkpoint().unwrap();
-    assert_eq!(&image[62..66], &[0, 11, 0, 25]);
-    let mut target = session();
-    target.pause();
-    target.set_speed_percent(200).unwrap();
-    target.restore_checkpoint(&image).unwrap();
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut target = {
+        let image = source.checkpoint().unwrap();
+        assert_eq!(&image[62..66], &[0, 11, 0, 25]);
+        let mut target = session();
+        target.pause();
+        target.set_speed_percent(200).unwrap();
+        target.restore_checkpoint(&image).unwrap();
+        target
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut target = {
+        let mut vm = suspended_session();
+        vm.pause();
+        vm.set_speed_percent(200).unwrap();
+        vm
+    };
     assert_eq!(target.drive(100, 20_000), Ok(SchedulerRunStop::Paused));
-    assert_eq!(target.checkpoint().unwrap(), image);
+    #[cfg(feature = "legacy-checkpoint")]
+    assert_eq!(target.checkpoint().unwrap(), source.checkpoint().unwrap());
     target.resume();
     assert_eq!(target.drive(5, 20_000), Ok(SchedulerRunStop::Complete));
     assert_eq!(source.drive(10, 20_000), Ok(SchedulerRunStop::Complete));
+    #[cfg(feature = "legacy-checkpoint")]
     assert_eq!(target.checkpoint().unwrap(), source.checkpoint().unwrap());
+    let receiver = target.scheduler().launch_receiver().unwrap();
+    assert_eq!(
+        target.scheduler().instance_field(receiver, b"marker", b"I"),
+        Some(Value::Int(42))
+    );
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn gc_timer_process_probe() {
     let Ok(mode) = std::env::var("J2ME_GC_PROCESS_MODE") else {
@@ -296,6 +330,7 @@ fn gc_timer_process_probe() {
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn run_gc_process_probe(worker: &str) {
     static NEXT_DIRECTORY: AtomicUsize = AtomicUsize::new(0);
     let directory = loop {
@@ -333,6 +368,7 @@ fn run_gc_process_probe(worker: &str) {
     std::fs::remove_dir(directory).unwrap();
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn collected_heap_and_callback_timer_restore_in_a_different_process() {
     run_gc_process_probe("gc_timer_process_probe");
@@ -397,6 +433,38 @@ fn before_guest_gc(vm: &mut HeadlessSession) -> HostObjectHandle {
 }
 
 #[test]
+fn guest_gc_keeps_other_threads_roots() {
+    let mut vm = guest_gc_session();
+    let discarded = Some(before_guest_gc(&mut vm));
+    assert_eq!(vm.scheduler().object_count(), 2);
+    assert_eq!(
+        vm.scheduler().thread_state(2),
+        Some(SchedulerThreadState::WaitingForTimer {
+            deadline: 1_000_000
+        })
+    );
+    assert!(matches!(
+        vm.step(),
+        SchedulerStep::Advanced { thread_id: 1, .. }
+    ));
+    assert_eq!(vm.scheduler().object_count(), 1);
+    if let Some(handle) = discarded {
+        assert_eq!(vm.scheduler().object_class_name(handle), None);
+    }
+    assert_eq!(
+        vm.drive(1_000_000, 1_000).unwrap(),
+        SchedulerRunStop::Complete
+    );
+    for (thread_id, answer) in [(1, 42), (2, 73)] {
+        assert_eq!(
+            vm.scheduler().thread_terminal_outcome(thread_id),
+            Some(SchedulerTerminalOutcome::Returned(answer))
+        );
+    }
+}
+
+#[cfg(feature = "legacy-checkpoint")]
+#[test]
 fn guest_gc_process_probe() {
     let Ok(mode) = std::env::var("J2ME_GC_PROCESS_MODE") else {
         return;
@@ -455,6 +523,7 @@ fn guest_gc_process_probe() {
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn guest_gc_resumes_in_a_fresh_process_with_other_threads_roots() {
     run_gc_process_probe("guest_gc_process_probe");
