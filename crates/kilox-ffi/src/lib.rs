@@ -35,6 +35,12 @@ pub struct EngineConfig {
     pub limits: MidletLimits,
     /// Identity supplied to guest system property queries.
     pub device_profile: DeviceProfile,
+    /// Initial signed Unix epoch milliseconds. The guest defaults to epoch zero.
+    pub initial_wall_clock_millis: Option<i64>,
+    /// MIDP locale. Absent or ASCII-blank values use `en-US`. Underscores become
+    /// hyphens and language/country codes use MIDP casing. Malformed values
+    /// return [`FfiError::InvalidLocale`] during preparation.
+    pub locale: Option<String>,
     /// Mixer output rate in Hz, with a minimum of 8,000.
     pub audio_sample_rate_hz: u32,
     /// Optional durable storage to load before startup.
@@ -50,6 +56,8 @@ impl Default for EngineConfig {
         Self {
             limits: MidletLimits::frontend_defaults(),
             device_profile: DeviceProfile::default(),
+            initial_wall_clock_millis: None,
+            locale: None,
             audio_sample_rate_hz: DEFAULT_AUDIO_SAMPLE_RATE_HZ,
             record_storage: None,
             sound_bank: None,
@@ -135,6 +143,8 @@ pub enum FfiError {
     Midlet(MidletError),
     /// Guest input queue or virtual clock error.
     Timeline(TimelineError),
+    /// The requested host locale cannot be represented as an ASCII MIDP locale.
+    InvalidLocale,
     /// Durable RMS storage attachment error.
     Storage(RecordSlotError),
     /// SoundFont or software audio mixer error.
@@ -157,6 +167,7 @@ impl fmt::Display for FfiError {
             Self::Surface(err) => write!(f, "surface error: {err}"),
             Self::Midlet(err) => write!(f, "MIDlet runtime error: {err:?}"),
             Self::Timeline(err) => write!(f, "timeline/input error: {err:?}"),
+            Self::InvalidLocale => f.write_str("invalid MIDP locale"),
             Self::Storage(err) => write!(f, "record storage error: {err:?}"),
             Self::Audio(err) => write!(f, "audio error: {err}"),
             Self::PlaybackReport(err) => {
@@ -292,6 +303,12 @@ impl KiloxEngine {
 
     fn configure(mut runtime: MidletRuntime, config: EngineConfig) -> Result<Self, FfiError> {
         runtime.set_device_profile(config.device_profile);
+        runtime
+            .set_locale(config.locale.as_deref())
+            .map_err(|_| FfiError::InvalidLocale)?;
+        if let Some(millis) = config.initial_wall_clock_millis {
+            runtime.set_wall_clock_millis(millis);
+        }
         runtime.set_aac_playback_supported(cfg!(feature = "aac"));
         if let Some(storage) = config.record_storage {
             runtime

@@ -7,7 +7,7 @@ public final class SystemProfileMidlet extends MIDlet {
 
     protected void startApp() {
         result = "MIDP-2.1".equals(System.getProperty("microedition.profiles"))
-                && System.getProperty("microedition.locale") == null ? 42 : 0;
+                && "en-US".equals(System.getProperty("microedition.locale")) ? 42 : 0;
         m3gVersionOk = "1.1".equals(System.getProperty("microedition.m3g.version")) ? 1 : 0;
     }
 

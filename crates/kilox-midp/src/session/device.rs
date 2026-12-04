@@ -24,8 +24,6 @@ impl DeviceProfile {
             Some(b"SonyEricssonK800")
         } else if matches("microedition.profiles") {
             Some(b"MIDP-2.0")
-        } else if matches("microedition.locale") {
-            Some(b"en")
         } else if matches("com.sonyericsson.java.platform") {
             Some(b"JP-7.0")
         } else {
@@ -41,15 +39,6 @@ mod tests {
     fn prop(profile: DeviceProfile, key: &str) -> Option<&'static [u8]> {
         let units: Vec<u16> = key.encode_utf16().collect();
         profile.system_property(&units)
-    }
-
-    #[test]
-    fn k800i_uses_english_as_its_default_locale() {
-        assert_eq!(
-            prop(DeviceProfile::SonyEricssonK800i, "microedition.locale"),
-            Some(b"en".as_slice())
-        );
-        assert_eq!(prop(DeviceProfile::Generic, "microedition.locale"), None);
     }
 
     #[test]

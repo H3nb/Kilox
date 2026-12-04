@@ -3,6 +3,7 @@ use std::cell::RefCell;
 use std::fmt;
 use std::path::Path;
 use std::sync::atomic::{AtomicI64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use jni::errors::{Error as JniError, ThrowRuntimeExAndDefault};
 use jni::objects::{JByteArray, JClass, JIntArray, JObject, JShortArray, JString};
@@ -210,6 +211,10 @@ extern "system" fn Java_org_kilox_android_NativeEngine_create<'local>(
                 return Err(BridgeError::Handle("owner thread already has an engine"));
             }
             let mut config = EngineConfig::default();
+            config.initial_wall_clock_millis = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .ok()
+                .and_then(|duration| i64::try_from(duration.as_millis()).ok());
             if jar.len(env)? > config.limits.archive.archive_bytes {
                 return Err(BridgeError::Input("JAR exceeds the engine archive budget"));
             }

@@ -713,6 +713,11 @@ impl MidletRuntime {
         self.session.set_device_profile(profile);
     }
 
+    /// Sets the MIDP locale before running the constructor or lifecycle methods.
+    pub fn set_locale(&mut self, value: Option<&str>) -> Result<(), SessionError> {
+        self.session.set_locale(value)
+    }
+
     /// Declares whether the host can render AAC voices. Set before guest execution.
     pub fn set_aac_playback_supported(&mut self, supported: bool) {
         self.session.set_aac_playback_supported(supported);
@@ -928,6 +933,7 @@ impl MidletRuntime {
         candidate.record_storage = self.session.record_storage.take();
         candidate.http_transport = self.session.http_transport.take();
         candidate.platform_request_policy = self.session.platform_request_policy.take();
+        candidate.locale = self.session.locale.take();
         self.session = candidate;
         self.lifecycle = lifecycle;
         self.fault = None;

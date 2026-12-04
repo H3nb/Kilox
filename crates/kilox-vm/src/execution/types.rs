@@ -188,7 +188,8 @@ pub trait SessionServiceHandler {
     ) -> Result<kilox_host::HttpResponse, kilox_host::HttpTransportError> {
         Err(kilox_host::HttpTransportError::Denied)
     }
-    fn system_property(&self, _key: &[u16]) -> Option<&'static [u8]> {
+    /// The result borrows session state and uses Java modified UTF-8.
+    fn system_property(&self, _key: &[u16]) -> Option<&[u8]> {
         None
     }
     fn current_time_millis(&self) -> Option<i64> {

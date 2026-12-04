@@ -77,6 +77,7 @@ Fase 1 (Stabilisasi, WASM, & Pembersihan Utang Terbesar)
 ---
 
 ### `P1.2` · Hapus `SystemTime::now()`, Host-Injected `microedition.locale`, & CI `wasm32`
+- **Status:** Selesai. Clock dan locale diverifikasi melalui MIDlet uji di MIDP dan FFI. Build WASM tanpa fitur default lulus secara lokal dan menjadi langkah wajib di CI.
 - **Tujuan:** Mencegah panic runtime pada `wasm32-unknown-unknown` ([rust-lang/rust #48564](https://github.com/rust-lang/rust/issues/48564)), membuat `microedition.locale` disuntikkan oleh frontend sesuai spesifikasi MIDP, dan mengunci kompilasi WASM di CI.
 - **File Target:**
   - `crates/kilox-midp/src/session/wall_clock.rs`
@@ -89,14 +90,14 @@ Fase 1 (Stabilisasi, WASM, & Pembersihan Utang Terbesar)
 - **Keputusan Implementasi:**
   1. **Host-injected `WallClock`:** Tambahkan `pub initial_wall_clock_millis: Option<i64>` di `EngineConfig`. Hapus pemanggilan `std::time::SystemTime::now()` dari `kilox-midp` (fallback ke `WallClock::at(0)` bila host tidak memasoknya; host native seperti `kilox-desktop` yang menyuntikkan waktu OS saat startup).
   2. **Host-injected `microedition.locale`:** Tambahkan `pub locale: Option<String>` di `EngineConfig` (dan konfigurasi sesi `kilox-midp`).
-     - Mengacu pada [Oracle WTK Customization Guide §2.4](https://docs.oracle.com/javame/dev-tools/wtk-cldc-2.5.2-01/BasicCustomizationGuide-html/skinning.html) dan MIDP 2.0, format resmi adalah `ISO-639` + tanda hubung **`-`** (bukan `_`) + `ISO-3166`, contoh **`en-US`**, `id-ID`, `ja-JP`.
+     - [MIDP 2.0, `java.lang`, System Properties](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/java/lang/package-summary.html#package_description) menetapkan kode bahasa ISO-639 huruf kecil dengan kode negara ISO-3166 huruf besar dan varian opsional. Pemisahnya tanda hubung, misalnya `en-US` dan `id-ID`.
      - Normalisasi input frontend (`en_US` → `en-US`, trim spasi, validasi ASCII); jika `None` atau kosong, gunakan default **`"en-US"`** (termasuk pada `DeviceProfile::Generic`, agar game yang memanggil `.substring(0, 2)` pada `microedition.locale` tidak terkena `NullPointerException`).
   3. **CI WASM:** Tambahkan target `wasm32-unknown-unknown` di `.github/workflows/rust.yml` dan jalankan `cargo check --locked --target wasm32-unknown-unknown -p kilox-ffi --no-default-features`.
   4. **Batasan:** Jangan menambah dependensi crate waktu eksternal (`web-time`) ke crate inti.
 - **Verifikasi & DoD:**
   - `grep -rn "SystemTime::now\|Instant::now" crates/kilox-vm/src crates/kilox-midp/src crates/kilox-ffi/src` → 0 hasil non-test.
   - `cargo check --locked --target wasm32-unknown-unknown -p kilox-ffi --no-default-features` lulus.
-  - Unit test di `kilox-midp` & `kilox-ffi` memverifikasi: (a) `initial_wall_clock_millis` maju sesuai `dt_nanos`, (b) `locale: None` → `"en-US"`, dan (c) `locale: Some("id_ID")` → `"id-ID"`.
+  - `cargo test --locked -p kilox-midp -p kilox-ffi --test wall_clock_tests` memverifikasi waktu awal dari host atau epoch nol, akumulasi `dt_nanos`, dan locale `en-US` atau `id-ID` melalui kode guest.
 
 ---
 

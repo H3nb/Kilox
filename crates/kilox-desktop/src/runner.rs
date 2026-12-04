@@ -130,7 +130,7 @@ pub(crate) fn boot_with_log(
 }
 
 fn boot_midlet(runtime: &mut MidletRuntime, budget: usize) -> Result<(), String> {
-    update_wall_clock(runtime);
+    seed_wall_clock(runtime);
 
     // 1. Run constructor until MIDlet reaches initial Paused state.
     for _ in 0..STARTUP_TICKS_LIMIT {
@@ -276,7 +276,6 @@ fn run_window(
     let mut last_commands = String::new();
 
     let mut audio = DesktopAudio::start(config)?;
-    update_wall_clock(runtime);
     let mut last_tick = Instant::now();
 
     eprintln!(
@@ -298,7 +297,6 @@ fn run_window(
                 }
             } else {
                 runtime.resume();
-                update_wall_clock(runtime);
                 last_tick = Instant::now();
                 let down: BTreeSet<_> = window
                     .get_keys()
@@ -572,7 +570,7 @@ fn visible_command_labels(runtime: &MidletRuntime) -> Vec<String> {
         .collect()
 }
 
-pub(crate) fn update_wall_clock(runtime: &mut MidletRuntime) {
+fn seed_wall_clock(runtime: &mut MidletRuntime) {
     if let Ok(duration) = SystemTime::now().duration_since(UNIX_EPOCH) {
         if let Ok(millis) = i64::try_from(duration.as_millis()) {
             runtime.set_wall_clock_millis(millis);

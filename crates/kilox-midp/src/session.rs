@@ -2,6 +2,7 @@
 //! Experimental session state for a closed package and deterministic host boundary.
 
 mod device;
+mod locale;
 mod midlet;
 pub use crate::execution::{MidletHeapLimits, MidletHeapProfile};
 pub use device::DeviceProfile;
@@ -94,6 +95,7 @@ pub enum SessionError {
     RecordSlotUnavailable,
     DurableRecordsMismatch,
     AllocationFailed,
+    InvalidLocale,
 }
 
 /// One bounded HTTP request issued by a guest `HttpConnection`.
@@ -108,6 +110,7 @@ pub struct HeadlessSession {
     checkpoint_identity: [u8; 32],
     app_properties: AppProperties,
     device_profile: DeviceProfile,
+    locale: Option<String>,
     aac_playback_supported: Option<bool>,
     scheduler: SchedulerMachine,
     surface: Option<Surface>,
@@ -285,9 +288,7 @@ impl HeadlessSession {
         let surface = scheduler.configure_ui(surface);
         let wall_clock = scheduler
             .uses_current_time_millis()
-            .then(WallClock::sample)
-            .transpose()
-            .map_err(SessionError::Timeline)?;
+            .then(|| WallClock::at(0));
         let package_digest: [u8; 32] = Sha256::digest(archive.bytes()).into();
         let checkpoint_identity =
             if scheduler.uses_midlet_app_property() && app_properties.has_descriptor_properties() {
@@ -305,6 +306,7 @@ impl HeadlessSession {
             checkpoint_identity,
             app_properties,
             device_profile: DeviceProfile::default(),
+            locale: None,
             aac_playback_supported: None,
             scheduler,
             surface,
@@ -961,6 +963,7 @@ impl HeadlessSession {
             package_digest: &self.package_digest,
             app_properties: &self.app_properties,
             device_profile: self.device_profile,
+            locale: self.locale.as_deref().unwrap_or(locale::DEFAULT_LOCALE),
             aac_playback_supported: self.aac_playback_supported,
             archive: &archive,
             streams: &mut self.streams,
@@ -995,6 +998,7 @@ impl HeadlessSession {
             package_digest: &self.package_digest,
             app_properties: &self.app_properties,
             device_profile: self.device_profile,
+            locale: self.locale.as_deref().unwrap_or(locale::DEFAULT_LOCALE),
             aac_playback_supported: self.aac_playback_supported,
             archive: &archive,
             streams: &mut self.streams,
@@ -1013,6 +1017,13 @@ impl HeadlessSession {
     /// Call before running or restoring guest code.
     pub fn set_device_profile(&mut self, profile: DeviceProfile) {
         self.device_profile = profile;
+    }
+
+    /// Sets the MIDP locale before guest execution. Missing or blank values use `en-US`.
+    /// Locale codes use ASCII letters and optional variant segments use ASCII alphanumerics.
+    pub fn set_locale(&mut self, value: Option<&str>) -> Result<(), SessionError> {
+        self.locale = locale::normalize(value)?;
+        Ok(())
     }
 
     /// Declares whether the host can render AAC voices. Set before guest execution.
@@ -1198,6 +1209,7 @@ struct ServiceState<'a, 'jar, 'transport> {
     package_digest: &'a [u8; 32],
     app_properties: &'a AppProperties,
     device_profile: DeviceProfile,
+    locale: &'a str,
     aac_playback_supported: Option<bool>,
     archive: &'a PackageArchive<'jar>,
     streams: &'a mut ResourceStreams,
@@ -1230,9 +1242,11 @@ impl SessionServiceHandler for ServiceState<'_, '_, '_> {
         self.aac_playback_supported
     }
 
-    fn system_property(&self, key: &[u16]) -> Option<&'static [u8]> {
+    fn system_property(&self, key: &[u16]) -> Option<&[u8]> {
         let matches = |name: &str| key.iter().copied().eq(name.encode_utf16());
-        if matches("microedition.m3g.version") || matches("microedition.media.version") {
+        if matches("microedition.locale") {
+            Some(self.locale.as_bytes())
+        } else if matches("microedition.m3g.version") || matches("microedition.media.version") {
             Some(b"1.1")
         } else {
             self.device_profile.system_property(key)

@@ -66,11 +66,11 @@ pub(super) fn exit_referenced(classes: &[ClassFile<'_>]) -> bool {
     })
 }
 
-fn property(
+fn property<'a>(
     environment: &ClassEnvironment,
-    services: Option<&dyn SessionServiceHandler>,
+    services: Option<&'a dyn SessionServiceHandler>,
     key: &[u16],
-) -> Option<&'static [u8]> {
+) -> Option<&'a [u8]> {
     if let Some(value) = services.and_then(|services| services.system_property(key)) {
         return Some(value);
     }

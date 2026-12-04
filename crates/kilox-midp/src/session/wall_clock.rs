@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use super::TimelineError;
 
 const NANOS_PER_MILLI: u64 = 1_000_000;
@@ -19,20 +17,6 @@ impl WallClock {
             millis: unix_millis,
             nanos: 0,
         }
-    }
-
-    pub(super) fn sample() -> Result<Self, TimelineError> {
-        let since_epoch = SystemTime::now().duration_since(UNIX_EPOCH);
-        let nanos = match since_epoch {
-            Ok(duration) => duration.as_nanos() as i128,
-            Err(error) => -(error.duration().as_nanos() as i128),
-        };
-        let millis = i64::try_from(nanos.div_euclid(i128::from(NANOS_PER_MILLI)))
-            .map_err(|_| TimelineError::TimeLimit)?;
-        Ok(Self {
-            millis,
-            nanos: nanos.rem_euclid(i128::from(NANOS_PER_MILLI)) as u32,
-        })
     }
 
     pub(super) fn millis(self) -> i64 {

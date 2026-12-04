@@ -31,7 +31,7 @@ use crate::{
     config::{Filter, Renderer, RunConfig, Shader},
     runner::{
         boot_with_log, dispatch_keyboard, drive_window_frame, enqueue_pointer,
-        format_runtime_error, print_guest_stderr, update_wall_clock,
+        format_runtime_error, print_guest_stderr,
     },
     runtime_log::RuntimeLog,
 };
@@ -168,7 +168,6 @@ impl App<'_> {
 
             self.window = Some((window, surface));
         }
-        update_wall_clock(self.runtime);
         self.last_tick = Instant::now();
         self.next_frame = self.last_tick;
         self.suspended = false;
@@ -296,7 +295,6 @@ impl App<'_> {
             }
         } else {
             self.runtime.resume();
-            update_wall_clock(self.runtime);
             self.last_tick = Instant::now();
             let edges: Vec<_> = self
                 .physical_keys

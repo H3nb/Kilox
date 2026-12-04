@@ -26,6 +26,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
 
       - name: Install Java 17 for classlib reproducibility
         uses: actions/setup-java@v5
@@ -67,6 +68,9 @@ jobs:
         run: |
           cargo test --locked -p kilox-audio --no-default-features
           cargo test --locked -p kilox-audio --no-default-features --features aac
+
+      - name: Check the no-default-features WebAssembly embedding
+        run: cargo check --locked --target wasm32-unknown-unknown -p kilox-ffi --no-default-features
 
       - name: Test explicit VM legacy checkpoints
         run: cargo test --locked -p kilox-vm --features legacy-checkpoint

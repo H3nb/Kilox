@@ -78,7 +78,7 @@ fn system_properties_and_identity_hash_resume_across_processes() {
 }
 
 #[test]
-fn a_packaged_midlet_reads_the_emulated_profile_and_unspecified_locale() {
+fn a_packaged_midlet_reads_the_emulated_profile_and_default_locale() {
     let mut archive = rawzip::ZipArchiveWriter::new(Vec::new());
     let manifest = b"Manifest-Version: 1.0\n\
         MIDlet-Name: System Profile Proof\n\
