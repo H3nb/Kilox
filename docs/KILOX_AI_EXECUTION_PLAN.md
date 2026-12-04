@@ -108,16 +108,16 @@ Fase 1 (Stabilisasi, WASM, & Pembersihan Utang Terbesar)
 
 ---
 
-### `P1.4` · Pemangkasan Aman `legacy-checkpoint` (5.632 Baris, 87 Gate, 125 File Tes)
-> **Peringatan Kritis:** Sebanyak **125 file tes** di `tests/` memanggil `.checkpoint()`. **DILARANG** menghapus assertion fungsional atau memangkas semuanya dalam satu commit. Pecah tepat menjadi 3 sub-task aman:
+### `P1.4` · Pemangkasan Aman `legacy-checkpoint`
+Pertahankan assertion fungsional sepanjang tiga tahap penghapusan.
 
 - **`P1.4a` — Migrasikan Tes Fungsional yang Memakai `checkpoint()` untuk Branching:**
-  - Kerjakan bertahap (25–30 file per commit). Ganti pola `let s = vm.checkpoint(); ... vm.restore_checkpoint(&s);` yang dipakai untuk *branching* tes dengan `fork_detached()` atau konstruksi sesi baru + replay.
-  - Tandai atau pisahkan fungsi `#[test]` yang murni menguji wire-format biner checkpoint lama.
-  - *DoD:* `cargo test --locked --workspace` lulus 100% di setiap batch tanpa pengurangan assertion fungsional.
-- **`P1.4b` — Hapus Tes Khusus Wire-Format Legacy & Cabut Dev-Dependency:**
+  - **Selesai.** Migrasi mencakup 119 file tes di luar tiga suite checkpoint khusus. Cabang fungsional memakai `fork_detached()`, kelanjutan langsung, atau sesi baru dengan replay.
+  - Semua pemanggilan checkpoint dan restore di luar tiga suite khusus berada di bawah `#[cfg(feature = "legacy-checkpoint")]`. Suite fitur mempertahankan verifikasi format, pemulihan lintas proses, dan kontrak yang hanya berlaku saat restore, termasuk pembaruan otoritas host.
+  - Kelima batch lulus pada konfigurasi default dan dengan `--features legacy-checkpoint`. Format, Clippy workspace, dan `cargo test --locked --workspace --no-fail-fast` lulus.
+- **`P1.4b` — Hapus Tes Khusus Legacy & Cabut Dev-Dependency:**
   - Hapus `tests/checkpoint_tests.rs`, `tests/array_checkpoint_limit_tests.rs`, `tests/thread_throwable_checkpoint_tests.rs` (pindahkan dulu kasus batas non-checkpoint yang unik ke tes reguler) dan hapus `"legacy-checkpoint"` dari `[dev-dependencies]` di `Cargo.toml`.
-  - *DoD:* `grep -rl "checkpoint(" tests/` → 0 file, dan `cargo test --locked --workspace` lulus.
+  - Hapus blok tes khusus fitur legacy dari tahap sebelumnya. Pemeriksaan akhir mencakup `checkpoint`, `restore_checkpoint`, dan `restore_checkpoint_with_provider`, termasuk panggilan yang terpecah antarbaris. `cargo test --locked --workspace` harus lulus setelah dev-dependency dicabut.
 - **`P1.4c` — Hapus Direktori `checkpoint/` & 87 Feature Gate di Produksi:**
   - Hapus `crates/kilox-vm/src/execution/checkpoint/`, hapus feature `legacy-checkpoint` di `Cargo.toml`, `crates/kilox-vm/Cargo.toml`, `crates/kilox-midp/Cargo.toml`, hapus 87 blok `#[cfg(feature = "legacy-checkpoint")]`, dan hapus step terkait di `.github/workflows/rust.yml`.
   - *DoD:* `grep -rn "legacy-checkpoint" Cargo.toml crates/ src/ tests/ .github/` → 0 hasil; seluruh CI gate lulus.
