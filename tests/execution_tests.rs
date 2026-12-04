@@ -17,6 +17,7 @@ const REFERENCE_IDENTITY: &[u8] = include_bytes!("fixtures/compiled/ReferenceIde
 const THROWABLE_IDENTITY: &[u8] = include_bytes!("fixtures/compiled/ThrowableIdentity.class");
 const EXCEPTION_IDENTITY: &[u8] = include_bytes!("fixtures/compiled/ExceptionIdentity.class");
 const GUEST_STATE_GRAPH: &[u8] = include_bytes!("fixtures/compiled/GuestStateGraph.class");
+const SUSPENDED_CALL: &[u8] = include_bytes!("fixtures/compiled/CheckpointState.class");
 
 fn method_code_offset(input: &[u8], name: &[u8]) -> (usize, usize) {
     let class = parse_class(input).unwrap();
@@ -502,10 +503,57 @@ fn original_guest_state_graph_executes_and_is_inspectable_before_finish() {
         vm.instance_field(child, b"payload", b"I"),
         Some(Value::Int(15))
     );
+    assert_eq!(
+        vm.instance_field(child, b"next", b"LGuestStateGraph;"),
+        Some(Value::Null)
+    );
+    assert_eq!(vm.step(), Step::Advanced { next_pc: 1 });
+    assert_eq!(vm.operand_stack(), &[Value::Object(parent)]);
 
     assert_eq!(vm.run(100), Some(0));
     assert_eq!(vm.result(), Some(0));
     assert_eq!(vm.object_count(), 2);
+}
+
+#[test]
+fn suspended_static_call_keeps_the_caller_prefix_and_local_slots() {
+    let prepare = |entry: &[u8]| {
+        IntMachine::new(
+            IntProgram::prepare_reference_program_from_bytes(SUSPENDED_CALL, entry, b"()I")
+                .unwrap(),
+        )
+    };
+    let mut machine = prepare(b"evaluate");
+    let signature = Some((b"helper".as_slice(), b"(I)I".as_slice()));
+    for _ in 0..100 {
+        if machine.frames().len() == 2
+            && machine.frame_method_signature(1) == signature
+            && machine.frame_pc(1) == Some(2)
+        {
+            break;
+        }
+        assert!(matches!(machine.step(), Step::Advanced { .. }));
+    }
+    assert_eq!(machine.frame_method_signature(1), signature);
+    assert_eq!(machine.frame_pc(1), Some(2));
+    assert_eq!(machine.frame_pc(0), Some(33));
+    assert_eq!(machine.frames()[0].operand_stack(), &[Value::Int(5)]);
+    assert_eq!(
+        machine.frames()[0].locals(),
+        &[Some(Value::Int(2)), Some(Value::Int(99))]
+    );
+    assert_eq!(machine.frames()[1].locals(), &[Some(Value::Int(3))]);
+    assert_eq!(machine.run(100), Some(13));
+    assert_eq!(prepare(b"altEntry").run(10), Some(2));
+}
+
+#[test]
+fn byte_preparation_rejects_oversize_input_before_class_parsing() {
+    let too_large = vec![0; 512 * 1024 + 1];
+    assert_eq!(
+        IntProgram::prepare_reference_program_from_bytes(&too_large, b"evaluate", b"()I"),
+        Err(ReferenceProgramError::InputTooLarge)
+    );
 }
 
 #[test]

@@ -187,12 +187,22 @@ fn array_size_and_aggregate_caps_fail_before_heap_or_frame_commit() {
     assert_array_limit_is_atomic(b"perArrayLimit", 0, 1_048_577);
     assert_array_limit_is_atomic(b"aggregateLimit", 1, 1);
 
-    let maximum = run_entry(b"maximumArray", 1_048_576);
-    let id = saved_array(&maximum, b"savedInts", b"[I");
+    let mut maximum = prepare(b"maximumArray");
+    let id = (0..1_000)
+        .find_map(|_| {
+            if let Some(Value::Object(id)) = maximum.static_field(b"savedInts", b"[I") {
+                return Some(id);
+            }
+            assert!(matches!(maximum.step(), Step::Advanced { .. }));
+            None
+        })
+        .expect("publish the maximum array within the instruction bound");
     let values = maximum.int_array(id).expect("maximum accepted int array");
     assert_eq!(values.len(), 1_048_576);
     assert_eq!(values.first(), Some(&0));
     assert_eq!(values.last(), Some(&0));
+    assert!(values.iter().all(|value| *value == 0));
+    assert_eq!(maximum.run(100), Some(1_048_576));
 }
 
 fn assert_array_limit_is_atomic(entry: &[u8], expected_objects: usize, requested: i32) {
