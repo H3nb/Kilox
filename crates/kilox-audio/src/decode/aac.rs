@@ -1,14 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Pure-Rust ISO-BMFF (MP4/M4A/3GPP) and ADTS AAC metadata parser + 3GPP `samr` extractor.
 //!
-//! Keeps `kilox-vm` free of heavy codec crates:
-//! - 3GPP `samr` (AMR-NB) tracks are demuxed directly into `amr::decode`.
-//! - MP4/M4A/3GPP `mp4a` (AAC) and raw ADTS streams stay compact in the VM heap (`AacClip`)
-//!   and stream-decode in `kilox-audio`.
-
 use super::amr;
-use super::midi::fnv64;
-use super::wave::{Clip, WaveError, MAX_WAVE_BYTES};
+use super::{fnv64, AacClip};
+use super::{AudioDecodeError, PcmClip, MAX_ENCODED_AUDIO_BYTES};
 
 const MIN_DURATION_NANOS: u64 = 1_000_000;
 const ADTS_SAMPLE_RATES: [u32; 13] = [
@@ -16,26 +11,10 @@ const ADTS_SAMPLE_RATES: [u32; 13] = [
     7_350,
 ];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::execution) struct AacClip {
-    pub bytes: Box<[u8]>,
-    pub fnv64: u64,
-    pub sample_rate_hz: u32,
-    pub channels: u16,
-    pub duration_nanos: u64,
-    pub is_isobmff: bool,
-}
-
-impl AacClip {
-    pub fn duration(&self) -> u64 {
-        self.duration_nanos
-    }
-}
-
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum DecodedContainer {
     Aac(AacClip),
-    Amr(Clip),
+    Amr(PcmClip),
 }
 
 pub(super) fn looks_like_isobmff(bytes: &[u8]) -> bool {
@@ -73,8 +52,9 @@ pub(super) fn looks_like_adts(bytes: &[u8]) -> bool {
     sr0 == sr1 && ch0 == ch1
 }
 
-fn decode_adts(bytes: &[u8]) -> Result<AacClip, WaveError> {
-    let (len0, sample_rate_hz, channels) = parse_adts_frame(bytes, 0).ok_or(WaveError::Invalid)?;
+fn decode_adts(bytes: &[u8]) -> Result<AacClip, AudioDecodeError> {
+    let (len0, sample_rate_hz, channels) =
+        parse_adts_frame(bytes, 0).ok_or(AudioDecodeError::Invalid)?;
     let mut offset = len0;
     let mut frames = 1u64;
     while offset < bytes.len() {
@@ -88,7 +68,7 @@ fn decode_adts(bytes: &[u8]) -> Result<AacClip, WaveError> {
         frames += 1;
     }
     if frames < 2 {
-        return Err(WaveError::Invalid);
+        return Err(AudioDecodeError::Invalid);
     }
     let total_samples = u128::from(frames) * 1024;
     let duration_nanos =
@@ -98,7 +78,7 @@ fn decode_adts(bytes: &[u8]) -> Result<AacClip, WaveError> {
     let mut owned = Vec::new();
     owned
         .try_reserve_exact(bytes.len())
-        .map_err(|_| WaveError::AllocationFailed)?;
+        .map_err(|_| AudioDecodeError::AllocationFailed)?;
     owned.extend_from_slice(bytes);
     let hash = fnv64(&owned);
     Ok(AacClip {
@@ -229,7 +209,7 @@ fn parse_stsd(payload: &[u8]) -> Option<TrackCodec> {
 
 /// Extracts raw AMR-NB frames from a 3GPP `samr` track (`stsz` + `stsc` + `stco`/`co64`)
 /// and decodes them through `amr::decode`.
-fn extract_samr_track(file: &[u8], stbl: &[u8]) -> Result<Clip, WaveError> {
+fn extract_samr_track(file: &[u8], stbl: &[u8]) -> Result<PcmClip, AudioDecodeError> {
     let mut sample_sizes: Vec<usize> = Vec::new();
     let mut uniform_size = 0usize;
     let mut sample_count = 0usize;
@@ -239,62 +219,63 @@ fn extract_samr_track(file: &[u8], stbl: &[u8]) -> Result<Clip, WaveError> {
     for (tag, body) in BoxIter::new(stbl) {
         match &tag {
             b"stsz" => {
-                let sz = u32_be(body, 4).ok_or(WaveError::Invalid)? as usize;
-                let count = u32_be(body, 8).ok_or(WaveError::Invalid)? as usize;
+                let sz = u32_be(body, 4).ok_or(AudioDecodeError::Invalid)? as usize;
+                let count = u32_be(body, 8).ok_or(AudioDecodeError::Invalid)? as usize;
                 if count == 0 || count > 200_000 {
-                    return Err(WaveError::Invalid);
+                    return Err(AudioDecodeError::Invalid);
                 }
                 uniform_size = sz;
                 sample_count = count;
                 if sz == 0 {
                     sample_sizes
                         .try_reserve_exact(count)
-                        .map_err(|_| WaveError::AllocationFailed)?;
+                        .map_err(|_| AudioDecodeError::AllocationFailed)?;
                     for i in 0..count {
-                        let s = u32_be(body, 12 + i * 4).ok_or(WaveError::Invalid)? as usize;
+                        let s = u32_be(body, 12 + i * 4).ok_or(AudioDecodeError::Invalid)? as usize;
                         sample_sizes.push(s);
                     }
                 }
             }
             b"stsc" => {
-                let count = u32_be(body, 4).ok_or(WaveError::Invalid)? as usize;
+                let count = u32_be(body, 4).ok_or(AudioDecodeError::Invalid)? as usize;
                 if count > 100_000 {
-                    return Err(WaveError::Invalid);
+                    return Err(AudioDecodeError::Invalid);
                 }
                 stsc_entries
                     .try_reserve_exact(count)
-                    .map_err(|_| WaveError::AllocationFailed)?;
+                    .map_err(|_| AudioDecodeError::AllocationFailed)?;
                 for i in 0..count {
                     let base = 8 + i * 12;
-                    let first_chunk = u32_be(body, base).ok_or(WaveError::Invalid)? as usize;
-                    let spc = u32_be(body, base + 4).ok_or(WaveError::Invalid)? as usize;
+                    let first_chunk = u32_be(body, base).ok_or(AudioDecodeError::Invalid)? as usize;
+                    let spc = u32_be(body, base + 4).ok_or(AudioDecodeError::Invalid)? as usize;
                     stsc_entries.push((first_chunk, spc));
                 }
             }
             b"stco" => {
-                let count = u32_be(body, 4).ok_or(WaveError::Invalid)? as usize;
+                let count = u32_be(body, 4).ok_or(AudioDecodeError::Invalid)? as usize;
                 if count > 100_000 {
-                    return Err(WaveError::Invalid);
+                    return Err(AudioDecodeError::Invalid);
                 }
                 chunk_offsets
                     .try_reserve_exact(count)
-                    .map_err(|_| WaveError::AllocationFailed)?;
+                    .map_err(|_| AudioDecodeError::AllocationFailed)?;
                 for i in 0..count {
-                    let off = u32_be(body, 8 + i * 4).ok_or(WaveError::Invalid)? as usize;
+                    let off = u32_be(body, 8 + i * 4).ok_or(AudioDecodeError::Invalid)? as usize;
                     chunk_offsets.push(off);
                 }
             }
             b"co64" => {
-                let count = u32_be(body, 4).ok_or(WaveError::Invalid)? as usize;
+                let count = u32_be(body, 4).ok_or(AudioDecodeError::Invalid)? as usize;
                 if count > 100_000 {
-                    return Err(WaveError::Invalid);
+                    return Err(AudioDecodeError::Invalid);
                 }
                 chunk_offsets
                     .try_reserve_exact(count)
-                    .map_err(|_| WaveError::AllocationFailed)?;
+                    .map_err(|_| AudioDecodeError::AllocationFailed)?;
                 for i in 0..count {
-                    let off = usize::try_from(u64_be(body, 8 + i * 8).ok_or(WaveError::Invalid)?)
-                        .map_err(|_| WaveError::Invalid)?;
+                    let off =
+                        usize::try_from(u64_be(body, 8 + i * 8).ok_or(AudioDecodeError::Invalid)?)
+                            .map_err(|_| AudioDecodeError::Invalid)?;
                     chunk_offsets.push(off);
                 }
             }
@@ -303,7 +284,7 @@ fn extract_samr_track(file: &[u8], stbl: &[u8]) -> Result<Clip, WaveError> {
     }
 
     if sample_count == 0 || chunk_offsets.is_empty() || stsc_entries.is_empty() {
-        return Err(WaveError::Invalid);
+        return Err(AudioDecodeError::Invalid);
     }
 
     let mut amr_storage = Vec::new();
@@ -325,16 +306,18 @@ fn extract_samr_track(file: &[u8], stbl: &[u8]) -> Result<Clip, WaveError> {
             let sz = if uniform_size > 0 {
                 uniform_size
             } else {
-                *sample_sizes.get(sample_idx).ok_or(WaveError::Invalid)?
+                *sample_sizes
+                    .get(sample_idx)
+                    .ok_or(AudioDecodeError::Invalid)?
             };
-            let end = cursor.checked_add(sz).ok_or(WaveError::Invalid)?;
-            let slice = file.get(cursor..end).ok_or(WaveError::Invalid)?;
-            if amr_storage.len().saturating_add(slice.len()) > MAX_WAVE_BYTES {
-                return Err(WaveError::Invalid);
+            let end = cursor.checked_add(sz).ok_or(AudioDecodeError::Invalid)?;
+            let slice = file.get(cursor..end).ok_or(AudioDecodeError::Invalid)?;
+            if amr_storage.len().saturating_add(slice.len()) > MAX_ENCODED_AUDIO_BYTES {
+                return Err(AudioDecodeError::Invalid);
             }
             amr_storage
                 .try_reserve(slice.len())
-                .map_err(|_| WaveError::AllocationFailed)?;
+                .map_err(|_| AudioDecodeError::AllocationFailed)?;
             amr_storage.extend_from_slice(slice);
             cursor = end;
             sample_idx += 1;
@@ -344,7 +327,7 @@ fn extract_samr_track(file: &[u8], stbl: &[u8]) -> Result<Clip, WaveError> {
     amr::decode(&amr_storage)
 }
 
-fn decode_isobmff(bytes: &[u8]) -> Result<DecodedContainer, WaveError> {
+fn decode_isobmff(bytes: &[u8]) -> Result<DecodedContainer, AudioDecodeError> {
     let mut moov_payload = None;
     for (tag, payload) in BoxIter::new(bytes) {
         if &tag == b"moov" {
@@ -352,7 +335,7 @@ fn decode_isobmff(bytes: &[u8]) -> Result<DecodedContainer, WaveError> {
             break;
         }
     }
-    let moov = moov_payload.ok_or(WaveError::Invalid)?;
+    let moov = moov_payload.ok_or(AudioDecodeError::Invalid)?;
 
     let mut movie_duration_nanos = None;
     let mut found_aac: Option<(u32, u16, u64)> = None;
@@ -433,7 +416,7 @@ fn decode_isobmff(bytes: &[u8]) -> Result<DecodedContainer, WaveError> {
         let mut owned = Vec::new();
         owned
             .try_reserve_exact(bytes.len())
-            .map_err(|_| WaveError::AllocationFailed)?;
+            .map_err(|_| AudioDecodeError::AllocationFailed)?;
         owned.extend_from_slice(bytes);
         let hash = fnv64(&owned);
         return Ok(DecodedContainer::Aac(AacClip {
@@ -451,19 +434,19 @@ fn decode_isobmff(bytes: &[u8]) -> Result<DecodedContainer, WaveError> {
         return Ok(DecodedContainer::Amr(clip));
     }
 
-    Err(WaveError::Invalid)
+    Err(AudioDecodeError::Invalid)
 }
 
-pub(super) fn decode(bytes: &[u8]) -> Result<DecodedContainer, WaveError> {
-    if bytes.is_empty() || bytes.len() > MAX_WAVE_BYTES {
-        return Err(WaveError::Invalid);
+pub(super) fn decode(bytes: &[u8]) -> Result<DecodedContainer, AudioDecodeError> {
+    if bytes.is_empty() || bytes.len() > MAX_ENCODED_AUDIO_BYTES {
+        return Err(AudioDecodeError::Invalid);
     }
     if looks_like_isobmff(bytes) {
         decode_isobmff(bytes)
     } else if looks_like_adts(bytes) {
         Ok(DecodedContainer::Aac(decode_adts(bytes)?))
     } else {
-        Err(WaveError::Invalid)
+        Err(AudioDecodeError::Invalid)
     }
 }
 
@@ -524,6 +507,6 @@ mod tests {
             0x80, 0x08, 0xff, 0xf8,
         ];
         assert!(!looks_like_adts(&fake_adts));
-        assert_eq!(decode(&fake_adts), Err(WaveError::Invalid));
+        assert_eq!(decode(&fake_adts), Err(AudioDecodeError::Invalid));
     }
 }

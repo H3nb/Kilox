@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #![forbid(unsafe_code)]
-//! Host-neutral software audio mixer and SoundFont SF2 MIDI synthesizer for Kilox.
+//! Host-neutral media decoding, audio mixing, and SoundFont SF2 MIDI synthesis.
 
 mod aac_voice;
+mod decode;
 mod live_midi;
 mod mixer;
 mod mp3_voice;
@@ -26,6 +27,7 @@ use rustysynth::{MidiFileError, SoundFont, SoundFontError, SynthesizerError};
 /// Backwards-compatible alias for [`LiveMidiEvent`].
 pub type LiveMidiMessage = LiveMidiEvent;
 
+pub use decode::MediaDecoder;
 pub use mixer::AudioRenderer;
 pub use playback_failure::{PlaybackFailure, PlaybackFailureKind};
 

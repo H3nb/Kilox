@@ -177,9 +177,9 @@ Fase 1 (Stabilisasi, WASM, & Pembersihan Utang Terbesar)
 ---
 
 ### `P3.2` · Relokasi Dekoder Media (`amr-nb`, `nanomp3`, dll.) Keluar dari `kilox-vm`
-- **File Target:** `crates/kilox-vm/Cargo.toml`, `crates/kilox-vm/src/execution/media/`, `crates/kilox-audio/`, `crates/kilox-host/src/audio.rs`.
-- **Keputusan Implementasi:** Pindahkan `amr.rs` (beserta `amr-nb`), `mp3.rs`, `wave.rs`, `gsm.rs`, `imy.rs`, `ota.rs`, dan `smaf.rs` ke `kilox-audio/src/decode/`. Inti VM hanya menyimpan handle/state `Player` dan memanggil dekoder lewat kontrak `kilox-host` / `kilox-audio`.
-- **Verifikasi & DoD:** `crates/kilox-vm/Cargo.toml` bebas dari `amr-nb` dan `nanomp3`; seluruh tes audio lulus 100%.
+- **Status:** Selesai. Graf dependensi `kilox-vm` bebas dari `amr-nb`, `nanomp3`, dan `kilox-audio`. Format, Clippy, Wasm, Android ARM64, tes audio/FFI dengan dan tanpa AAC, serta Libretro lulus. Suite workspace mencatat 896 tes lulus dan 3 benchmark diabaikan.
+- `kilox-audio/src/decode/` memiliki dekoder dan probe AMR-NB, MPEG audio, WAV/GSM, iMelody, OTA, SMAF, SMF, ADTS dan ISO-BMFF. MIDP memasang `AudioDecoder` melalui layanan sesi dengan fitur default `kilox-audio` dimatikan. `kilox-vm` hanya bergantung pada kontrak `kilox-host` untuk dekode, dan tetap memiliki state `Player`, pembacaan stream guest, serta pemetaan error MMAPI.
+- Batas sumber terenkode 4 MiB dan anggaran audio 16 MiB berada di kontrak bersama. Probe 3GPP `samr` tetap tersedia saat mixer AAC nonaktif. [JSR-135 Manager.createPlayer](https://docs.oracle.com/javame/config/cldc/opt-pkgs/api/mm/jsr135/javax/microedition/media/Manager.html) · [RFC 3839 §3](https://www.rfc-editor.org/rfc/rfc3839.html#section-3) · [RFC 4867 §§5.1 dan 5.3](https://www.rfc-editor.org/rfc/rfc4867.html#section-5).
 
 ---
 

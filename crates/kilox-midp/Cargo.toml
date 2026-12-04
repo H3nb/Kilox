@@ -17,6 +17,7 @@ fs = ["kilox-host/std-fs"]
 software-3d = ["kilox-vm/software-3d"]
 
 [dependencies]
+kilox-audio = { path = "../kilox-audio", default-features = false }
 kilox-classfile = { path = "../kilox-classfile" }
 kilox-host = { path = "../kilox-host" }
 kilox-graphics = { path = "../kilox-graphics" }

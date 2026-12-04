@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Clean-room Yamaha SMAF (`.mmf`) decoder supporting:
-//! - Audio Track (`ATR` / `Awa` & `Mwa`) Yamaha 4-bit ADPCM and PCM -> `MediaClip::Wave`
-//! - Score Track (`MTR` Handyphone Standard & Mobile Standard, `MMMG` `SEQU`) -> standard SMF `MediaClip::Midi`
+//! - Audio tracks (`ATR`, `Awa`, `Mwa`) with Yamaha 4-bit ADPCM or PCM
+//! - Handyphone and Mobile Standard score tracks (`MTR`, `MMMG`, `SEQU`) converted to SMF
 
-use super::midi::{self, MidiClip, MidiError};
-use super::wave::{Clip, WaveError, MAX_PCM_BYTES, MAX_WAVE_BYTES};
+use super::midi;
+use super::MidiClip;
+use super::{AudioDecodeError, PcmClip, MAX_DECODED_AUDIO_BYTES, MAX_ENCODED_AUDIO_BYTES};
 
 const MAX_SMF_EVENTS: usize = 131_072;
 const MAX_TRACKS: usize = 32;
@@ -13,7 +14,7 @@ const MAX_TRACKS: usize = 32;
 const YAMAHA_ADPCM_SCALE: [i32; 8] = [230, 230, 230, 230, 307, 409, 512, 614];
 
 pub(super) enum DecodedSmaf {
-    Wave(Clip),
+    Wave(PcmClip),
     Midi(MidiClip),
 }
 
@@ -80,14 +81,14 @@ impl YamahaAdpcm {
     }
 }
 
-fn decode_yamaha_adpcm(data: &[u8], channels: u16) -> Result<Box<[i16]>, WaveError> {
-    let sample_count = data.len().checked_mul(2).ok_or(WaveError::Invalid)?;
-    if sample_count == 0 || sample_count.saturating_mul(2) > MAX_PCM_BYTES {
-        return Err(WaveError::Invalid);
+fn decode_yamaha_adpcm(data: &[u8], channels: u16) -> Result<Box<[i16]>, AudioDecodeError> {
+    let sample_count = data.len().checked_mul(2).ok_or(AudioDecodeError::Invalid)?;
+    if sample_count == 0 || sample_count.saturating_mul(2) > MAX_DECODED_AUDIO_BYTES {
+        return Err(AudioDecodeError::Invalid);
     }
     let mut out = Vec::new();
     out.try_reserve_exact(sample_count)
-        .map_err(|_| WaveError::AllocationFailed)?;
+        .map_err(|_| AudioDecodeError::AllocationFailed)?;
 
     if channels == 2 {
         let mut left = YamahaAdpcm::new();
@@ -106,7 +107,7 @@ fn decode_yamaha_adpcm(data: &[u8], channels: u16) -> Result<Box<[i16]>, WaveErr
     Ok(out.into_boxed_slice())
 }
 
-fn decode_atr_chunk(payload: &[u8]) -> Result<Option<Clip>, WaveError> {
+fn decode_atr_chunk(payload: &[u8]) -> Result<Option<PcmClip>, AudioDecodeError> {
     if payload.len() < 14 {
         return Ok(None);
     }
@@ -128,7 +129,7 @@ fn decode_atr_chunk(payload: &[u8]) -> Result<Option<Clip>, WaveError> {
         if cid.starts_with(b"Awa") || cid.starts_with(b"Mwa") {
             wave_data
                 .try_reserve(clen)
-                .map_err(|_| WaveError::AllocationFailed)?;
+                .map_err(|_| AudioDecodeError::AllocationFailed)?;
             wave_data.extend_from_slice(&payload[start..end]);
         }
         pos = end;
@@ -144,12 +145,12 @@ fn decode_atr_chunk(payload: &[u8]) -> Result<Option<Clip>, WaveError> {
         0 => {
             if base_bit >= 2 && wave_data.len() >= 2 {
                 let count = wave_data.len() / 2;
-                if count.saturating_mul(2) > MAX_PCM_BYTES {
-                    return Err(WaveError::Invalid);
+                if count.saturating_mul(2) > MAX_DECODED_AUDIO_BYTES {
+                    return Err(AudioDecodeError::Invalid);
                 }
                 let mut out = Vec::new();
                 out.try_reserve_exact(count)
-                    .map_err(|_| WaveError::AllocationFailed)?;
+                    .map_err(|_| AudioDecodeError::AllocationFailed)?;
                 out.extend(
                     wave_data
                         .as_chunks::<2>()
@@ -159,24 +160,24 @@ fn decode_atr_chunk(payload: &[u8]) -> Result<Option<Clip>, WaveError> {
                 );
                 out.into_boxed_slice()
             } else {
-                if wave_data.len().saturating_mul(2) > MAX_PCM_BYTES {
-                    return Err(WaveError::Invalid);
+                if wave_data.len().saturating_mul(2) > MAX_DECODED_AUDIO_BYTES {
+                    return Err(AudioDecodeError::Invalid);
                 }
                 let mut out = Vec::new();
                 out.try_reserve_exact(wave_data.len())
-                    .map_err(|_| WaveError::AllocationFailed)?;
+                    .map_err(|_| AudioDecodeError::AllocationFailed)?;
                 out.extend(wave_data.iter().map(|&b| i16::from(b as i8) * 256));
                 out.into_boxed_slice()
             }
         }
         // Offset binary (unsigned) PCM
         2 => {
-            if wave_data.len().saturating_mul(2) > MAX_PCM_BYTES {
-                return Err(WaveError::Invalid);
+            if wave_data.len().saturating_mul(2) > MAX_DECODED_AUDIO_BYTES {
+                return Err(AudioDecodeError::Invalid);
             }
             let mut out = Vec::new();
             out.try_reserve_exact(wave_data.len())
-                .map_err(|_| WaveError::AllocationFailed)?;
+                .map_err(|_| AudioDecodeError::AllocationFailed)?;
             out.extend(wave_data.iter().map(|&b| (i16::from(b) - 128) * 256));
             out.into_boxed_slice()
         }
@@ -186,7 +187,7 @@ fn decode_atr_chunk(payload: &[u8]) -> Result<Option<Clip>, WaveError> {
     if !samples.len().is_multiple_of(usize::from(channels)) {
         return Ok(None);
     }
-    Ok(Some(Clip {
+    Ok(Some(PcmClip {
         rate,
         channels,
         samples,
@@ -511,7 +512,7 @@ fn push_vlq(out: &mut Vec<u8>, mut value: u64) {
     }
 }
 
-fn build_smf_from_events(mut events: Vec<SmfEvent>) -> Result<MidiClip, WaveError> {
+fn build_smf_from_events(mut events: Vec<SmfEvent>) -> Result<MidiClip, AudioDecodeError> {
     events.sort_by_key(|ev| (ev.tick_ms, ev.order));
     let mut track = Vec::new();
     // Tempo 500,000 us/quarter with TPQN=500 -> exactly 1 ms per MIDI tick.
@@ -546,22 +547,19 @@ fn build_smf_from_events(mut events: Vec<SmfEvent>) -> Result<MidiClip, WaveErro
     smf.extend_from_slice(&(track.len() as u32).to_be_bytes());
     smf.extend_from_slice(&track);
 
-    midi::decode(&smf).map_err(|err| match err {
-        MidiError::Invalid => WaveError::Invalid,
-        MidiError::AllocationFailed => WaveError::AllocationFailed,
-    })
+    midi::decode(&smf)
 }
 
-pub(super) fn decode(bytes: &[u8]) -> Result<DecodedSmaf, WaveError> {
-    if bytes.len() > MAX_WAVE_BYTES || !is_smaf(bytes) {
-        return Err(WaveError::Invalid);
+pub(super) fn decode(bytes: &[u8]) -> Result<DecodedSmaf, AudioDecodeError> {
+    if bytes.len() > MAX_ENCODED_AUDIO_BYTES || !is_smaf(bytes) {
+        return Err(AudioDecodeError::Invalid);
     }
-    let declared_len = u32_be(bytes, 4).ok_or(WaveError::Invalid)? as usize;
+    let declared_len = u32_be(bytes, 4).ok_or(AudioDecodeError::Invalid)? as usize;
     let body_end = 8usize.saturating_add(declared_len).min(bytes.len());
 
     let mut pos = 8usize;
-    let mut atr_clip: Option<Clip> = None;
-    let mut mwa_fallback: Option<Clip> = None;
+    let mut atr_clip: Option<PcmClip> = None;
+    let mut mwa_fallback: Option<PcmClip> = None;
     let mut smf_events: Vec<SmfEvent> = Vec::new();
     let mut next_order = 0u32;
     let mut track_count = 0usize;
@@ -647,7 +645,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<DecodedSmaf, WaveError> {
                     // Mwa payload starts with 3-byte wave header (format/rate/len) followed by ADPCM.
                     let rate = smaf_sample_rate(spayload[0]);
                     if let Ok(samples) = decode_yamaha_adpcm(&spayload[3..], 1) {
-                        mwa_fallback = Some(Clip {
+                        mwa_fallback = Some(PcmClip {
                             rate,
                             channels: 1,
                             samples,
@@ -699,7 +697,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<DecodedSmaf, WaveError> {
     if let Some(clip) = mwa_fallback {
         return Ok(DecodedSmaf::Wave(clip));
     }
-    Err(WaveError::Invalid)
+    Err(AudioDecodeError::Invalid)
 }
 
 #[cfg(test)]
@@ -750,7 +748,11 @@ mod tests {
         let DecodedSmaf::Midi(midi_clip) = decode(&mmf).expect("decode MTR SMAF") else {
             panic!("expected Midi clip");
         };
-        assert!(midi_clip.valid());
+        assert!(
+            !midi_clip.bytes.is_empty()
+                && midi_clip.bytes.len() <= MAX_ENCODED_AUDIO_BYTES
+                && midi_clip.duration_nanos > 0
+        );
         assert!(midi_clip.duration_nanos >= 320_000_000); // 0x50 * 4ms = 320ms
     }
 }

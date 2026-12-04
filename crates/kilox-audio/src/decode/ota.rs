@@ -2,7 +2,7 @@
 //! Clean-room Nokia Smart Messaging 2.0/3.0 OTA ringtone bitstream decoder
 //! synthesizing monophonic 16 kHz 16-bit PCM.
 
-use super::wave::{Clip, WaveError, MAX_PCM_BYTES, MAX_WAVE_BYTES};
+use super::{AudioDecodeError, PcmClip, MAX_DECODED_AUDIO_BYTES, MAX_ENCODED_AUDIO_BYTES};
 
 const OTA_SAMPLE_RATE: u32 = 16_000;
 const MAX_OTA_SAMPLES: usize = 16_000 * 60; // Cap rendered ringtone at 60 seconds.
@@ -95,7 +95,7 @@ impl SynthState {
         }
     }
 
-    fn render_instruction(&mut self, inst: OtaInstruction) -> Result<(), WaveError> {
+    fn render_instruction(&mut self, inst: OtaInstruction) -> Result<(), AudioDecodeError> {
         match inst {
             OtaInstruction::Scale(s) => self.scale = s.min(3),
             OtaInstruction::Style(s) => self.style = s.min(2),
@@ -131,12 +131,14 @@ impl SynthState {
                     return Ok(());
                 }
                 let count = total_samples.min(remaining);
-                if self.samples.len().saturating_add(count).saturating_mul(2) > MAX_PCM_BYTES {
-                    return Err(WaveError::Invalid);
+                if self.samples.len().saturating_add(count).saturating_mul(2)
+                    > MAX_DECODED_AUDIO_BYTES
+                {
+                    return Err(AudioDecodeError::Invalid);
                 }
                 self.samples
                     .try_reserve(count)
-                    .map_err(|_| WaveError::AllocationFailed)?;
+                    .map_err(|_| AudioDecodeError::AllocationFailed)?;
 
                 if pitch == 0 || pitch > 12 || self.volume == 0 {
                     self.samples.resize(self.samples.len() + count, 0);
@@ -181,14 +183,14 @@ impl SynthState {
     }
 }
 
-pub(super) fn decode(bytes: &[u8]) -> Result<Clip, WaveError> {
-    if bytes.len() < 4 || bytes.len() > MAX_WAVE_BYTES {
-        return Err(WaveError::Invalid);
+pub(super) fn decode(bytes: &[u8]) -> Result<PcmClip, AudioDecodeError> {
+    if bytes.len() < 4 || bytes.len() > MAX_ENCODED_AUDIO_BYTES {
+        return Err(AudioDecodeError::Invalid);
     }
     let mut reader = BitReader::new(bytes);
-    let command_count = reader.read_bits(8).ok_or(WaveError::Invalid)? as usize;
+    let command_count = reader.read_bits(8).ok_or(AudioDecodeError::Invalid)? as usize;
     if command_count == 0 || command_count > 16 {
-        return Err(WaveError::Invalid);
+        return Err(AudioDecodeError::Invalid);
     }
 
     let mut unicode_title = false;
@@ -196,63 +198,63 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Clip, WaveError> {
     let mut commands_seen = 0usize;
 
     while commands_seen < command_count {
-        let cmd_id = reader.read_bits(7).ok_or(WaveError::Invalid)?;
+        let cmd_id = reader.read_bits(7).ok_or(AudioDecodeError::Invalid)?;
         commands_seen += 1;
         match cmd_id {
             0x25 => {
                 // RingingToneProgramming: 1-bit command-end/filler
-                let _ = reader.read_bits(1).ok_or(WaveError::Invalid)?;
+                let _ = reader.read_bits(1).ok_or(AudioDecodeError::Invalid)?;
             }
             0x22 => {
                 // Unicode command
                 unicode_title = true;
-                let _ = reader.read_bits(1).ok_or(WaveError::Invalid)?;
+                let _ = reader.read_bits(1).ok_or(AudioDecodeError::Invalid)?;
             }
             0x05 => {
                 // Cancel command
-                let _ = reader.read_bits(1).ok_or(WaveError::Invalid)?;
+                let _ = reader.read_bits(1).ok_or(AudioDecodeError::Invalid)?;
             }
             0x1D => {
                 // Sound command — song follows immediately without filler bit
                 found_sound = true;
                 break;
             }
-            _ => return Err(WaveError::Invalid),
+            _ => return Err(AudioDecodeError::Invalid),
         }
     }
     if !found_sound {
-        return Err(WaveError::Invalid);
+        return Err(AudioDecodeError::Invalid);
     }
 
-    let song_type = reader.read_bits(3).ok_or(WaveError::Invalid)?;
+    let song_type = reader.read_bits(3).ok_or(AudioDecodeError::Invalid)?;
     if !matches!(song_type, 1 | 2) {
-        return Err(WaveError::Invalid);
+        return Err(AudioDecodeError::Invalid);
     }
     if song_type == 1 {
         // BasicSongType includes a title string.
-        let title_len = reader.read_bits(4).ok_or(WaveError::Invalid)? as usize;
+        let title_len = reader.read_bits(4).ok_or(AudioDecodeError::Invalid)? as usize;
         let char_bits = if unicode_title { 16 } else { 8 };
         reader
             .skip_bits(title_len * char_bits)
-            .ok_or(WaveError::Invalid)?;
+            .ok_or(AudioDecodeError::Invalid)?;
     }
 
-    let pattern_seq_len = reader.read_bits(8).ok_or(WaveError::Invalid)? as usize;
+    let pattern_seq_len = reader.read_bits(8).ok_or(AudioDecodeError::Invalid)? as usize;
     if pattern_seq_len == 0 {
-        return Err(WaveError::Invalid);
+        return Err(AudioDecodeError::Invalid);
     }
 
     let mut patterns: [Vec<OtaInstruction>; MAX_PATTERNS] = Default::default();
     let mut synth = SynthState::new();
 
     for _ in 0..pattern_seq_len {
-        let header_id = reader.read_bits(3).ok_or(WaveError::Invalid)?;
+        let header_id = reader.read_bits(3).ok_or(AudioDecodeError::Invalid)?;
         if header_id != 0 {
-            return Err(WaveError::Invalid);
+            return Err(AudioDecodeError::Invalid);
         }
-        let pattern_id = reader.read_bits(2).ok_or(WaveError::Invalid)? as usize;
-        let loop_val = reader.read_bits(4).ok_or(WaveError::Invalid)? as usize;
-        let specifier = reader.read_bits(8).ok_or(WaveError::Invalid)? as usize;
+        let pattern_id = reader.read_bits(2).ok_or(AudioDecodeError::Invalid)? as usize;
+        let loop_val = reader.read_bits(4).ok_or(AudioDecodeError::Invalid)? as usize;
+        let specifier = reader.read_bits(8).ok_or(AudioDecodeError::Invalid)? as usize;
         let repeat_count = if loop_val == 15 { 1 } else { loop_val + 1 };
 
         if specifier > 0 {
@@ -260,35 +262,35 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Clip, WaveError> {
             let mut insts = Vec::new();
             insts
                 .try_reserve_exact(count)
-                .map_err(|_| WaveError::AllocationFailed)?;
+                .map_err(|_| AudioDecodeError::AllocationFailed)?;
             for _ in 0..specifier {
                 let Some(inst_id) = reader.read_bits(3) else {
                     break;
                 };
                 let parsed = match inst_id {
                     1 => {
-                        let pitch = reader.read_bits(4).ok_or(WaveError::Invalid)? as u8;
-                        let duration = reader.read_bits(3).ok_or(WaveError::Invalid)? as u8;
-                        let spec = reader.read_bits(2).ok_or(WaveError::Invalid)? as u8;
+                        let pitch = reader.read_bits(4).ok_or(AudioDecodeError::Invalid)? as u8;
+                        let duration = reader.read_bits(3).ok_or(AudioDecodeError::Invalid)? as u8;
+                        let spec = reader.read_bits(2).ok_or(AudioDecodeError::Invalid)? as u8;
                         OtaInstruction::Note {
                             pitch,
                             duration,
                             specifier: spec,
                         }
                     }
-                    2 => {
-                        OtaInstruction::Scale(reader.read_bits(2).ok_or(WaveError::Invalid)? as u8)
-                    }
-                    3 => {
-                        OtaInstruction::Style(reader.read_bits(2).ok_or(WaveError::Invalid)? as u8)
-                    }
-                    4 => {
-                        OtaInstruction::Tempo(reader.read_bits(5).ok_or(WaveError::Invalid)? as u8)
-                    }
-                    5 => {
-                        OtaInstruction::Volume(reader.read_bits(4).ok_or(WaveError::Invalid)? as u8)
-                    }
-                    _ => return Err(WaveError::Invalid),
+                    2 => OtaInstruction::Scale(
+                        reader.read_bits(2).ok_or(AudioDecodeError::Invalid)? as u8,
+                    ),
+                    3 => OtaInstruction::Style(
+                        reader.read_bits(2).ok_or(AudioDecodeError::Invalid)? as u8,
+                    ),
+                    4 => OtaInstruction::Tempo(
+                        reader.read_bits(5).ok_or(AudioDecodeError::Invalid)? as u8,
+                    ),
+                    5 => OtaInstruction::Volume(
+                        reader.read_bits(4).ok_or(AudioDecodeError::Invalid)? as u8,
+                    ),
+                    _ => return Err(AudioDecodeError::Invalid),
                 };
                 if insts.len() < MAX_INSTRUCTIONS {
                     insts.push(parsed);
@@ -308,9 +310,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Clip, WaveError> {
     }
 
     if synth.samples.is_empty() {
-        return Err(WaveError::Invalid);
+        return Err(AudioDecodeError::Invalid);
     }
-    Ok(Clip {
+    Ok(PcmClip {
         rate: OTA_SAMPLE_RATE,
         channels: 1,
         samples: synth.samples.into_boxed_slice(),
@@ -395,6 +397,6 @@ mod tests {
             .unwrap_or(0);
         assert!(peak > 2_000, "expected audible OTA PCM, got peak {peak}");
 
-        assert_eq!(decode(b"bad"), Err(WaveError::Invalid));
+        assert_eq!(decode(b"bad"), Err(AudioDecodeError::Invalid));
     }
 }

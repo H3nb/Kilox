@@ -2,11 +2,8 @@
 //! Bounded RIFF/WAVE decoding (PCM 8/16-bit, IMA ADPCM, A-law, µ-law, IEEE float).
 //! Decoded samples are interleaved signed 16-bit PCM.
 
-use super::mp3::{self, Mp3Clip, Mp3Error};
-
-pub(super) const MAX_WAVE_BYTES: usize = 4 * 1_048_576;
-pub(super) const MAX_PCM_BYTES: usize = 16 * 1_048_576;
-pub(super) const NANOS_PER_SECOND: u64 = 1_000_000_000;
+use super::mp3;
+use super::{AudioDecodeError, Mp3Clip, PcmClip, MAX_DECODED_AUDIO_BYTES, MAX_ENCODED_AUDIO_BYTES};
 
 const FORMAT_PCM: u16 = 0x0001;
 const FORMAT_IEEE_FLOAT: u16 = 0x0003;
@@ -26,40 +23,13 @@ const IMA_STEP_TABLE: [i32; 89] = [
     10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767,
 ];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Clip {
-    pub rate: u32,
-    pub channels: u16,
-    pub samples: Box<[i16]>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum WaveError {
-    Invalid,
-    AllocationFailed,
-}
-
-impl Clip {
-    pub fn frames(&self) -> usize {
-        self.samples.len() / usize::from(self.channels)
-    }
-
-    pub fn duration(&self) -> u64 {
-        (self.frames() as u64 * NANOS_PER_SECOND).div_ceil(u64::from(self.rate))
-    }
-
-    pub fn frame_at(&self, nanos: u64) -> usize {
-        (nanos.min(self.duration()) * u64::from(self.rate) / NANOS_PER_SECOND) as usize
-    }
-}
-
-fn u16_at(bytes: &[u8], at: usize) -> Result<u16, WaveError> {
-    let data = bytes.get(at..at + 2).ok_or(WaveError::Invalid)?;
+fn u16_at(bytes: &[u8], at: usize) -> Result<u16, AudioDecodeError> {
+    let data = bytes.get(at..at + 2).ok_or(AudioDecodeError::Invalid)?;
     Ok(u16::from_le_bytes([data[0], data[1]]))
 }
 
-fn u32_at(bytes: &[u8], at: usize) -> Result<u32, WaveError> {
-    let data = bytes.get(at..at + 4).ok_or(WaveError::Invalid)?;
+fn u32_at(bytes: &[u8], at: usize) -> Result<u32, AudioDecodeError> {
+    let data = bytes.get(at..at + 4).ok_or(AudioDecodeError::Invalid)?;
     Ok(u32::from_le_bytes([data[0], data[1], data[2], data[3]]))
 }
 
@@ -143,15 +113,15 @@ fn decode_ima_adpcm(
     block_align: u16,
     samples_per_block_hint: Option<usize>,
     fact_frames: Option<usize>,
-) -> Result<Box<[i16]>, WaveError> {
+) -> Result<Box<[i16]>, AudioDecodeError> {
     let ch = usize::from(channels);
     let align = usize::from(block_align);
     let header_bytes = ch * 4;
     if align < header_bytes {
-        return Err(WaveError::Invalid);
+        return Err(AudioDecodeError::Invalid);
     }
     if ch == 2 && !(align - header_bytes).is_multiple_of(8) {
-        return Err(WaveError::Invalid);
+        return Err(AudioDecodeError::Invalid);
     }
     let full_block_frames = ((align - header_bytes) * 2 / ch) + 1;
     let block_frames = samples_per_block_hint
@@ -161,14 +131,14 @@ fn decode_ima_adpcm(
     let max_samples = block_count
         .checked_mul(block_frames)
         .and_then(|frames| frames.checked_mul(ch))
-        .ok_or(WaveError::Invalid)?;
-    if max_samples.saturating_mul(2) > MAX_PCM_BYTES {
-        return Err(WaveError::Invalid);
+        .ok_or(AudioDecodeError::Invalid)?;
+    if max_samples.saturating_mul(2) > MAX_DECODED_AUDIO_BYTES {
+        return Err(AudioDecodeError::Invalid);
     }
     let mut samples = Vec::new();
     samples
         .try_reserve_exact(max_samples)
-        .map_err(|_| WaveError::AllocationFailed)?;
+        .map_err(|_| AudioDecodeError::AllocationFailed)?;
 
     for block in data.chunks(align) {
         if block.len() < header_bytes {
@@ -230,30 +200,30 @@ fn decode_ima_adpcm(
 }
 
 pub(super) enum DecodedWave {
-    Pcm(Clip),
+    Pcm(PcmClip),
     Mp3(Mp3Clip),
 }
 
 #[cfg(test)]
-pub(super) fn decode(bytes: &[u8]) -> Result<Clip, WaveError> {
+pub(super) fn decode(bytes: &[u8]) -> Result<PcmClip, AudioDecodeError> {
     match decode_media(bytes)? {
         DecodedWave::Pcm(clip) => Ok(clip),
-        DecodedWave::Mp3(_) => Err(WaveError::Invalid),
+        DecodedWave::Mp3(_) => Err(AudioDecodeError::Invalid),
     }
 }
 
-pub(super) fn decode_media(bytes: &[u8]) -> Result<DecodedWave, WaveError> {
-    if bytes.len() > MAX_WAVE_BYTES
+pub(super) fn decode_media(bytes: &[u8]) -> Result<DecodedWave, AudioDecodeError> {
+    if bytes.len() > MAX_ENCODED_AUDIO_BYTES
         || !bytes.starts_with(b"RIFF")
         || bytes.get(8..12) != Some(b"WAVE")
     {
-        return Err(WaveError::Invalid);
+        return Err(AudioDecodeError::Invalid);
     }
     let end = (u32_at(bytes, 4)? as usize)
         .checked_add(8)
-        .ok_or(WaveError::Invalid)?;
+        .ok_or(AudioDecodeError::Invalid)?;
     if !(12..=bytes.len()).contains(&end) {
-        return Err(WaveError::Invalid);
+        return Err(AudioDecodeError::Invalid);
     }
     let mut chunks = &bytes[12..end];
     let mut format = None;
@@ -261,26 +231,28 @@ pub(super) fn decode_media(bytes: &[u8]) -> Result<DecodedWave, WaveError> {
     let mut fact_frames = None;
     while !chunks.is_empty() {
         if chunks.len() < 8 {
-            return Err(WaveError::Invalid);
+            return Err(AudioDecodeError::Invalid);
         }
         let size = u32_at(chunks, 4)? as usize;
-        let chunk_end = 8usize.checked_add(size).ok_or(WaveError::Invalid)?;
-        let payload = chunks.get(8..chunk_end).ok_or(WaveError::Invalid)?;
+        let chunk_end = 8usize.checked_add(size).ok_or(AudioDecodeError::Invalid)?;
+        let payload = chunks.get(8..chunk_end).ok_or(AudioDecodeError::Invalid)?;
         match &chunks[..4] {
             b"fmt " if format.is_none() && data.is_none() => format = Some(payload),
             b"data" if data.is_none() && format.is_some() => data = Some(payload),
             b"fact" if fact_frames.is_none() && payload.len() >= 4 => {
                 fact_frames = Some(u32_at(payload, 0)? as usize);
             }
-            b"fmt " | b"data" => return Err(WaveError::Invalid),
+            b"fmt " | b"data" => return Err(AudioDecodeError::Invalid),
             _ => {}
         }
-        let padded = chunk_end.checked_add(size % 2).ok_or(WaveError::Invalid)?;
-        chunks = chunks.get(padded..).ok_or(WaveError::Invalid)?;
+        let padded = chunk_end
+            .checked_add(size % 2)
+            .ok_or(AudioDecodeError::Invalid)?;
+        chunks = chunks.get(padded..).ok_or(AudioDecodeError::Invalid)?;
     }
 
     let (Some(format), Some(data)) = (format, data) else {
-        return Err(WaveError::Invalid);
+        return Err(AudioDecodeError::Invalid);
     };
     let encoding = u16_at(format, 0)?;
     let channels = u16_at(format, 2)?;
@@ -289,14 +261,11 @@ pub(super) fn decode_media(bytes: &[u8]) -> Result<DecodedWave, WaveError> {
     let align = u16_at(format, 12)?;
     let bits = u16_at(format, 14)?;
     if !supported_format(channels, rate) {
-        return Err(WaveError::Invalid);
+        return Err(AudioDecodeError::Invalid);
     }
 
     if encoding == FORMAT_MPEGLAYER3 {
-        let clip = mp3::decode(data).map_err(|err| match err {
-            Mp3Error::Invalid => WaveError::Invalid,
-            Mp3Error::AllocationFailed => WaveError::AllocationFailed,
-        })?;
+        let clip = mp3::decode(data)?;
         return Ok(DecodedWave::Mp3(clip));
     }
 
@@ -307,15 +276,15 @@ pub(super) fn decode_media(bytes: &[u8]) -> Result<DecodedWave, WaveError> {
                 || (byte_rate != 0 && byte_rate != rate * u32::from(align))
                 || !data.len().is_multiple_of(usize::from(align))
             {
-                return Err(WaveError::Invalid);
+                return Err(AudioDecodeError::Invalid);
             }
             let sample_count = data.len() / usize::from(bits / 8);
-            if sample_count.saturating_mul(2) > MAX_PCM_BYTES {
-                return Err(WaveError::Invalid);
+            if sample_count.saturating_mul(2) > MAX_DECODED_AUDIO_BYTES {
+                return Err(AudioDecodeError::Invalid);
             }
             let mut out = Vec::new();
             out.try_reserve_exact(sample_count)
-                .map_err(|_| WaveError::AllocationFailed)?;
+                .map_err(|_| AudioDecodeError::AllocationFailed)?;
             if bits == 8 {
                 out.extend(data.iter().map(|&sample| (i16::from(sample) - 128) * 256));
             } else {
@@ -330,7 +299,7 @@ pub(super) fn decode_media(bytes: &[u8]) -> Result<DecodedWave, WaveError> {
         }
         FORMAT_IMA_ADPCM => {
             if !matches!(bits, 4 | 0) {
-                return Err(WaveError::Invalid);
+                return Err(AudioDecodeError::Invalid);
             }
             let samples_per_block = if format.len() >= 20 && u16_at(format, 16)? >= 2 {
                 Some(usize::from(u16_at(format, 18)?))
@@ -341,7 +310,7 @@ pub(super) fn decode_media(bytes: &[u8]) -> Result<DecodedWave, WaveError> {
         }
         FORMAT_GSM610 => {
             if channels != 1 || usize::from(align) != super::gsm::MS_GSM_BLOCK_BYTES {
-                return Err(WaveError::Invalid);
+                return Err(AudioDecodeError::Invalid);
             }
             super::gsm::decode_ms_gsm(data, fact_frames)?
         }
@@ -349,13 +318,13 @@ pub(super) fn decode_media(bytes: &[u8]) -> Result<DecodedWave, WaveError> {
             if bits != 8
                 || align != channels
                 || !data.len().is_multiple_of(usize::from(channels))
-                || data.len().saturating_mul(2) > MAX_PCM_BYTES
+                || data.len().saturating_mul(2) > MAX_DECODED_AUDIO_BYTES
             {
-                return Err(WaveError::Invalid);
+                return Err(AudioDecodeError::Invalid);
             }
             let mut out = Vec::new();
             out.try_reserve_exact(data.len())
-                .map_err(|_| WaveError::AllocationFailed)?;
+                .map_err(|_| AudioDecodeError::AllocationFailed)?;
             if encoding == FORMAT_ALAW {
                 out.extend(data.iter().map(|&b| decode_alaw_sample(b)));
             } else {
@@ -366,15 +335,15 @@ pub(super) fn decode_media(bytes: &[u8]) -> Result<DecodedWave, WaveError> {
         FORMAT_IEEE_FLOAT => {
             if bits != 32 || align != channels * 4 || !data.len().is_multiple_of(usize::from(align))
             {
-                return Err(WaveError::Invalid);
+                return Err(AudioDecodeError::Invalid);
             }
             let sample_count = data.len() / 4;
-            if sample_count.saturating_mul(2) > MAX_PCM_BYTES {
-                return Err(WaveError::Invalid);
+            if sample_count.saturating_mul(2) > MAX_DECODED_AUDIO_BYTES {
+                return Err(AudioDecodeError::Invalid);
             }
             let mut out = Vec::new();
             out.try_reserve_exact(sample_count)
-                .map_err(|_| WaveError::AllocationFailed)?;
+                .map_err(|_| AudioDecodeError::AllocationFailed)?;
             out.extend(data.as_chunks::<4>().0.iter().map(|&raw| {
                 let sample = f32::from_le_bytes(raw);
                 if sample.is_finite() {
@@ -385,10 +354,10 @@ pub(super) fn decode_media(bytes: &[u8]) -> Result<DecodedWave, WaveError> {
             }));
             out.into_boxed_slice()
         }
-        _ => return Err(WaveError::Invalid),
+        _ => return Err(AudioDecodeError::Invalid),
     };
 
-    Ok(DecodedWave::Pcm(Clip {
+    Ok(DecodedWave::Pcm(PcmClip {
         rate,
         channels,
         samples,
@@ -408,7 +377,10 @@ mod tests {
             (8_000, 2, 125_000)
         );
         assert_eq!(&*clip.samples, &[i16::MIN, i16::MAX]);
-        assert_eq!(decode(&bytes[..bytes.len() - 1]), Err(WaveError::Invalid));
+        assert_eq!(
+            decode(&bytes[..bytes.len() - 1]),
+            Err(AudioDecodeError::Invalid)
+        );
     }
 
     #[test]

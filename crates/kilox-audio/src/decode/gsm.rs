@@ -4,7 +4,7 @@
 //! Each 65-byte MS-GSM 6.10 block packs two 260-bit frames (520 bits total, LSB-first)
 //! decoding to 320 mono 16-bit PCM samples.
 
-use super::wave::{WaveError, MAX_PCM_BYTES};
+use super::{AudioDecodeError, MAX_DECODED_AUDIO_BYTES};
 
 pub(super) const MS_GSM_BLOCK_BYTES: usize = 65;
 const SAMPLES_PER_FRAME: usize = 160;
@@ -300,21 +300,21 @@ fn rpe_decode(mc: u16, xmaxc: u16, xmc: &[u16; 13]) -> [i16; 40] {
 pub(super) fn decode_ms_gsm(
     data: &[u8],
     fact_frames: Option<usize>,
-) -> Result<Box<[i16]>, WaveError> {
+) -> Result<Box<[i16]>, AudioDecodeError> {
     let block_count = data.len() / MS_GSM_BLOCK_BYTES;
     if block_count == 0 {
-        return Err(WaveError::Invalid);
+        return Err(AudioDecodeError::Invalid);
     }
     let total_samples = block_count
         .checked_mul(SAMPLES_PER_BLOCK)
-        .ok_or(WaveError::Invalid)?;
-    if total_samples.saturating_mul(2) > MAX_PCM_BYTES {
-        return Err(WaveError::Invalid);
+        .ok_or(AudioDecodeError::Invalid)?;
+    if total_samples.saturating_mul(2) > MAX_DECODED_AUDIO_BYTES {
+        return Err(AudioDecodeError::Invalid);
     }
     let mut samples = Vec::new();
     samples
         .try_reserve_exact(total_samples)
-        .map_err(|_| WaveError::AllocationFailed)?;
+        .map_err(|_| AudioDecodeError::AllocationFailed)?;
 
     let mut decoder = GsmDecoder::new();
     let mut frame_pcm = [0i16; SAMPLES_PER_FRAME];
@@ -356,6 +356,9 @@ mod tests {
         assert_eq!(trimmed.len(), 200);
 
         // Short data (< 65 bytes) is rejected cleanly.
-        assert_eq!(decode_ms_gsm(&block[..64], None), Err(WaveError::Invalid));
+        assert_eq!(
+            decode_ms_gsm(&block[..64], None),
+            Err(AudioDecodeError::Invalid)
+        );
     }
 }

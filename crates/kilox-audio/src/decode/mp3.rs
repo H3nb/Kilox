@@ -4,59 +4,25 @@
 
 use nanomp3::{Channels, SliceReader};
 
-use super::midi::fnv64;
-use super::wave::MAX_WAVE_BYTES;
+use super::fnv64;
+use super::{AudioDecodeError, Mp3Clip, MAX_ENCODED_AUDIO_BYTES};
 
 const MIN_DURATION_NANOS: u64 = 1_000_000;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::execution) struct Mp3Clip {
-    pub bytes: Box<[u8]>,
-    pub fnv64: u64,
-    pub sample_rate_hz: u32,
-    pub channels: u16,
-    pub duration_nanos: u64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Mp3Error {
-    Invalid,
-    AllocationFailed,
-}
-
-impl Mp3Clip {
-    pub fn duration(&self) -> u64 {
-        self.duration_nanos
-    }
-
-    #[cfg(test)]
-    pub fn valid(&self) -> bool {
-        !self.bytes.is_empty()
-            && self.bytes.len() <= MAX_WAVE_BYTES
-            && (1..=2).contains(&self.channels)
-            && (1..=192_000).contains(&self.sample_rate_hz)
-            && self.duration_nanos > 0
-    }
-}
-
-pub(super) fn looks_like_mp3(bytes: &[u8]) -> bool {
-    nanomp3::detect(bytes)
-}
-
-pub(super) fn decode(bytes: &[u8]) -> Result<Mp3Clip, Mp3Error> {
-    if bytes.is_empty() || bytes.len() > MAX_WAVE_BYTES {
-        return Err(Mp3Error::Invalid);
+pub(super) fn decode(bytes: &[u8]) -> Result<Mp3Clip, AudioDecodeError> {
+    if bytes.is_empty() || bytes.len() > MAX_ENCODED_AUDIO_BYTES {
+        return Err(AudioDecodeError::Invalid);
     }
     let reader = SliceReader::<f32>::new(bytes);
     let sample_rate_hz = reader.sample_rate();
     let channels = match reader.channels() {
         Some(Channels::Mono) => 1u16,
         Some(Channels::Stereo) => 2u16,
-        None => return Err(Mp3Error::Invalid),
+        None => return Err(AudioDecodeError::Invalid),
     };
-    let total_samples = reader.total_samples().ok_or(Mp3Error::Invalid)?;
+    let total_samples = reader.total_samples().ok_or(AudioDecodeError::Invalid)?;
     if sample_rate_hz == 0 || sample_rate_hz > 192_000 || total_samples == 0 {
-        return Err(Mp3Error::Invalid);
+        return Err(AudioDecodeError::Invalid);
     }
     let duration_nanos = u64::try_from(
         (u128::from(total_samples) * 1_000_000_000u128).div_ceil(u128::from(sample_rate_hz)),
@@ -67,7 +33,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Mp3Clip, Mp3Error> {
     let mut owned = Vec::new();
     owned
         .try_reserve_exact(bytes.len())
-        .map_err(|_| Mp3Error::AllocationFailed)?;
+        .map_err(|_| AudioDecodeError::AllocationFailed)?;
     owned.extend_from_slice(bytes);
     let hash = fnv64(&owned);
     Ok(Mp3Clip {
@@ -100,12 +66,21 @@ mod tests {
         for _ in 0..4 {
             mp3.extend_from_slice(&minimal_mp3_frame());
         }
-        assert!(looks_like_mp3(&mp3));
+        assert!(nanomp3::detect(&mp3));
         let clip = decode(&mp3).expect("valid MP3 frames");
         assert_eq!((clip.sample_rate_hz, clip.channels), (44_100, 1));
         assert!(clip.duration_nanos > 50_000_000);
-        assert!(clip.valid());
+        assert!(
+            !clip.bytes.is_empty()
+                && clip.bytes.len() <= MAX_ENCODED_AUDIO_BYTES
+                && (1..=2).contains(&clip.channels)
+                && (1..=192_000).contains(&clip.sample_rate_hz)
+                && clip.duration_nanos > 0
+        );
 
-        assert_eq!(decode(b"NOT_MP3_DATA_AT_ALL"), Err(Mp3Error::Invalid));
+        assert_eq!(
+            decode(b"NOT_MP3_DATA_AT_ALL"),
+            Err(AudioDecodeError::Invalid)
+        );
     }
 }

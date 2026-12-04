@@ -1,22 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! MIDP audio Player bindings and guest-owned playback state.
 
-mod aac;
-mod amr;
 mod controls;
 mod events;
-mod gsm;
-mod imy;
-mod midi;
 mod midi_device;
-mod mp3;
-mod ota;
 mod playback_failure;
 mod player;
-mod smaf;
 mod stream;
 mod tone;
-mod wave;
+
+use kilox_host::audio::{
+    AudioDecodeError, AudioFormat, DecodedAudio, PcmClip, MAX_DECODED_AUDIO_BYTES,
+    MAX_ENCODED_AUDIO_BYTES,
+};
 
 use super::{byte_io::integer, *};
 use events::Kind;
@@ -62,7 +58,7 @@ const CONTENT_TYPES: &[&str] = &[
     THREE_GPP_AUDIO,
     AAC,
 ];
-pub(super) const AUDIO_HEAP_BUDGET: usize = wave::MAX_PCM_BYTES;
+pub(super) const AUDIO_HEAP_BUDGET: usize = MAX_DECODED_AUDIO_BYTES;
 const LOCATOR: &str = "resource";
 const DEVICE_LOCATOR: &str = "device";
 const TONE_DEVICE_LOCATOR: &str = "device://tone";
@@ -604,16 +600,9 @@ pub(super) fn enqueue(
     Ok(method)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
 enum MediaFormat {
-    Wave,
-    Midi,
-    Amr,
-    Mp3,
-    Aac,
-    ToneSeq,
-    Imelody,
-    Smaf,
+    Encoded(AudioFormat),
+    ToneSequence,
 }
 
 fn mime_base_units(text: &JavaString) -> &[u16] {
@@ -1143,6 +1132,36 @@ enum ParsedLocator {
     MidiDevice,
 }
 
+fn media_decode_fault(error: AudioDecodeError, invalid: ClassId) -> StringFault {
+    match error {
+        AudioDecodeError::AllocationFailed => ExecutionError::AllocationFailed.into(),
+        _ => StringFault::Guest(invalid),
+    }
+}
+
+fn decode_audio(
+    services: Option<&dyn SessionServiceHandler>,
+    bytes: &[u8],
+    hint: Option<AudioFormat>,
+    invalid: ClassId,
+) -> Result<MediaClip, StringFault> {
+    let decoder = services
+        .and_then(SessionServiceHandler::audio_decoder)
+        .ok_or(StringFault::Guest(invalid))?;
+    match decoder
+        .decode(bytes, hint)
+        .map_err(|err| media_decode_fault(err, invalid))?
+    {
+        DecodedAudio::Wave(clip) => Ok(MediaClip::Wave(clip)),
+        DecodedAudio::Amr(clip) => Ok(MediaClip::Amr(clip)),
+        DecodedAudio::ToneSequence(clip) => Ok(MediaClip::ToneSequence(clip)),
+        DecodedAudio::Midi(clip) => Ok(MediaClip::Midi(clip)),
+        DecodedAudio::Mp3(clip) => Ok(MediaClip::Mp3(clip)),
+        DecodedAudio::Aac(clip) => Ok(MediaClip::Aac(clip)),
+        _ => Err(StringFault::Guest(invalid)),
+    }
+}
+
 impl IntMachine {
     fn install_clip(
         &mut self,
@@ -1154,7 +1173,7 @@ impl IntMachine {
         }
         if audio_bytes_for_players(&self.objects, &self.player_objects)
             .saturating_add(clip.audio_bytes())
-            > wave::MAX_PCM_BYTES
+            > MAX_DECODED_AUDIO_BYTES
         {
             return Err(UNSUPPORTED);
         }
@@ -1178,86 +1197,29 @@ impl IntMachine {
         bytes: &[u8],
         expected: Option<MediaFormat>,
         source: Option<ObjectId>,
-        aac_supported: Option<bool>,
+        services: Option<&dyn SessionServiceHandler>,
     ) -> Result<Value, StringFault> {
-        let map_wave_err = |reason| match reason {
-            wave::WaveError::Invalid => UNSUPPORTED,
-            wave::WaveError::AllocationFailed => ExecutionError::AllocationFailed.into(),
-        };
-        let map_midi_err = |reason| match reason {
-            midi::MidiError::Invalid => UNSUPPORTED,
-            midi::MidiError::AllocationFailed => ExecutionError::AllocationFailed.into(),
-        };
-        let map_mp3_err = |reason| match reason {
-            mp3::Mp3Error::Invalid => UNSUPPORTED,
-            mp3::Mp3Error::AllocationFailed => ExecutionError::AllocationFailed.into(),
-        };
-        let detected = match expected {
-            Some(format) => Some(format),
-            None if bytes.starts_with(b"RIFF") => Some(MediaFormat::Wave),
-            None if bytes.starts_with(b"MThd") => Some(MediaFormat::Midi),
-            None if amr::is_amr_nb(bytes) => Some(MediaFormat::Amr),
-            None if smaf::is_smaf(bytes) => Some(MediaFormat::Smaf),
-            None if imy::is_imelody(bytes) => Some(MediaFormat::Imelody),
-            None if aac::looks_like_isobmff(bytes) || aac::looks_like_adts(bytes) => {
-                Some(MediaFormat::Aac)
+        let map_error = |error| media_decode_fault(error, MEDIA_ERROR);
+        let clip = match expected {
+            Some(MediaFormat::ToneSequence) => {
+                let mut signed = Vec::new();
+                signed
+                    .try_reserve_exact(bytes.len())
+                    .map_err(|_| ExecutionError::AllocationFailed)?;
+                signed.extend(bytes.iter().map(|&byte| byte as i8));
+                MediaClip::ToneSequence(tone::decode_sequence(&signed).map_err(map_error)?)
             }
-            None if mp3::looks_like_mp3(bytes) => Some(MediaFormat::Mp3),
-            None => None,
-        };
-        let clip = match detected {
-            Some(MediaFormat::Wave) => match wave::decode_media(bytes).map_err(map_wave_err)? {
-                wave::DecodedWave::Pcm(clip) => MediaClip::Wave(clip),
-                wave::DecodedWave::Mp3(clip) => MediaClip::Mp3(clip),
-            },
-            Some(MediaFormat::Midi) => MediaClip::Midi(midi::decode(bytes).map_err(map_midi_err)?),
-            Some(MediaFormat::Amr) => MediaClip::Amr(amr::decode(bytes).map_err(map_wave_err)?),
-            Some(MediaFormat::Mp3) => MediaClip::Mp3(mp3::decode(bytes).map_err(map_mp3_err)?),
-            Some(MediaFormat::Aac) => match aac::decode(bytes).map_err(map_wave_err)? {
-                aac::DecodedContainer::Aac(clip) => MediaClip::Aac(clip),
-                aac::DecodedContainer::Amr(clip) => MediaClip::Amr(clip),
-            },
-            Some(MediaFormat::ToneSeq) => {
-                let signed: Vec<i8> = bytes.iter().map(|&b| b as i8).collect();
-                MediaClip::ToneSequence(tone::decode_sequence(&signed).map_err(map_wave_err)?)
-            }
-            Some(MediaFormat::Imelody) => {
-                MediaClip::ToneSequence(imy::decode(bytes).map_err(map_wave_err)?)
-            }
-            Some(MediaFormat::Smaf) => match smaf::decode(bytes).map_err(map_wave_err)? {
-                smaf::DecodedSmaf::Wave(clip) => MediaClip::Wave(clip),
-                smaf::DecodedSmaf::Midi(clip) => MediaClip::Midi(clip),
-            },
-            None => {
-                if let Ok(decoded) = wave::decode_media(bytes) {
-                    match decoded {
-                        wave::DecodedWave::Pcm(clip) => MediaClip::Wave(clip),
-                        wave::DecodedWave::Mp3(clip) => MediaClip::Mp3(clip),
-                    }
-                } else if let Ok(clip) = midi::decode(bytes) {
-                    MediaClip::Midi(clip)
-                } else if let Ok(clip) = amr::decode(bytes) {
-                    MediaClip::Amr(clip)
-                } else if let Ok(decoded) = smaf::decode(bytes) {
-                    match decoded {
-                        smaf::DecodedSmaf::Wave(clip) => MediaClip::Wave(clip),
-                        smaf::DecodedSmaf::Midi(clip) => MediaClip::Midi(clip),
-                    }
-                } else if let Ok(clip) = imy::decode(bytes) {
-                    MediaClip::ToneSequence(clip)
-                } else if let Ok(decoded) = aac::decode(bytes) {
-                    match decoded {
-                        aac::DecodedContainer::Aac(clip) => MediaClip::Aac(clip),
-                        aac::DecodedContainer::Amr(clip) => MediaClip::Amr(clip),
-                    }
-                } else if let Ok(clip) = mp3::decode(bytes) {
-                    MediaClip::Mp3(clip)
-                } else {
-                    return Err(UNSUPPORTED);
-                }
+            format => {
+                let hint = match format {
+                    Some(MediaFormat::Encoded(format)) => Some(format),
+                    _ => None,
+                };
+                decode_audio(services, bytes, hint, MEDIA_ERROR)?
             }
         };
-        if aac_supported == Some(false) && matches!(clip, MediaClip::Aac(_)) {
+        if services.and_then(SessionServiceHandler::aac_playback_supported) == Some(false)
+            && matches!(clip, MediaClip::Aac(_))
+        {
             return Err(UNSUPPORTED);
         }
         self.install_clip(clip, source)
@@ -1277,11 +1239,8 @@ impl IntMachine {
         if clamped_volume == 0 {
             return Ok(());
         }
-        let clip =
-            tone::synthesize_midi_note(note, duration_ms).map_err(|reason| match reason {
-                wave::WaveError::Invalid => INVALID,
-                wave::WaveError::AllocationFailed => ExecutionError::AllocationFailed.into(),
-            })?;
+        let clip = tone::synthesize_midi_note(note, duration_ms)
+            .map_err(|reason| media_decode_fault(reason, ClassId::IllegalArgumentException))?;
         let Value::Object(id) = self.install_clip(MediaClip::Wave(clip), None)? else {
             return Err(ExecutionError::InvalidHeapState.into());
         };
@@ -1296,35 +1255,39 @@ impl IntMachine {
         freq_hz: i32,
         duration_ms: i64,
     ) -> Result<Value, StringFault> {
-        let clip =
-            tone::synthesize_frequency_tone(freq_hz, duration_ms).map_err(
-                |reason| match reason {
-                    wave::WaveError::Invalid => INVALID,
-                    wave::WaveError::AllocationFailed => ExecutionError::AllocationFailed.into(),
-                },
-            )?;
+        let clip = tone::synthesize_frequency_tone(freq_hz, duration_ms)
+            .map_err(|reason| media_decode_fault(reason, ClassId::IllegalArgumentException))?;
         self.install_clip(MediaClip::Wave(clip), None)
     }
 
     pub(super) fn create_nokia_data_player(
         &mut self,
-        bytes: &[u8],
+        data: ObjectId,
         format_type: i32,
+        services: Option<&dyn SessionServiceHandler>,
     ) -> Result<Value, StringFault> {
-        let map_err = |reason| match reason {
-            wave::WaveError::Invalid => INVALID,
-            wave::WaveError::AllocationFailed => ExecutionError::AllocationFailed.into(),
-        };
-        let clip = match format_type {
-            // Sound.FORMAT_TONE (1): Nokia Smart Messaging OTA ringtone
-            1 => MediaClip::Wave(ota::decode(bytes).map_err(map_err)?),
-            // Sound.FORMAT_WAV (5): RIFF/WAVE (PCM, IMA ADPCM, GSM 6.10, A-law, mu-law, float, MP3)
-            5 => match wave::decode_media(bytes).map_err(map_err)? {
-                wave::DecodedWave::Pcm(clip) => MediaClip::Wave(clip),
-                wave::DecodedWave::Mp3(clip) => MediaClip::Mp3(clip),
-            },
+        let format = match format_type {
+            1 => AudioFormat::NokiaOta,
+            5 => AudioFormat::Wave,
             _ => return Err(INVALID),
         };
+        let bytes = self
+            .byte_array(data)
+            .ok_or(ExecutionError::InvalidHeapState)?;
+        if bytes.len() > MAX_ENCODED_AUDIO_BYTES {
+            return Err(INVALID);
+        }
+        let mut owned = Vec::new();
+        owned
+            .try_reserve_exact(bytes.len())
+            .map_err(|_| ExecutionError::AllocationFailed)?;
+        owned.extend(bytes.iter().map(|&byte| byte as u8));
+        let clip = decode_audio(
+            services,
+            &owned,
+            Some(format),
+            ClassId::IllegalArgumentException,
+        )?;
         self.install_clip(clip, None)
     }
 
@@ -1341,15 +1304,13 @@ impl IntMachine {
             return Err(WRONG_STATE);
         }
         let old_bytes = state.clip.as_ref().map_or(0, MediaClip::audio_bytes);
-        let clip = tone::decode_sequence(sequence).map_err(|reason| match reason {
-            wave::WaveError::Invalid => INVALID,
-            wave::WaveError::AllocationFailed => ExecutionError::AllocationFailed.into(),
-        })?;
+        let clip = tone::decode_sequence(sequence)
+            .map_err(|reason| media_decode_fault(reason, ClassId::IllegalArgumentException))?;
         let next_clip = MediaClip::ToneSequence(clip);
         let total_after = audio_bytes_for_players(&self.objects, &self.player_objects)
             .saturating_sub(old_bytes)
             .saturating_add(next_clip.audio_bytes());
-        if total_after > wave::MAX_PCM_BYTES {
+        if total_after > MAX_DECODED_AUDIO_BYTES {
             return Err(INVALID);
         }
         let player = player_mut(&mut self.objects, player_id);
@@ -1772,26 +1733,26 @@ impl IntMachine {
             return Ok(None);
         }
         if wav_type(text) {
-            Ok(Some(MediaFormat::Wave))
+            Ok(Some(MediaFormat::Encoded(AudioFormat::Wave)))
         } else if midi_type(text) {
-            Ok(Some(MediaFormat::Midi))
+            Ok(Some(MediaFormat::Encoded(AudioFormat::Midi)))
         } else if amr_type(text) {
-            Ok(Some(MediaFormat::Amr))
+            Ok(Some(MediaFormat::Encoded(AudioFormat::Amr)))
         } else if mp3_type(text) {
-            Ok(Some(MediaFormat::Mp3))
+            Ok(Some(MediaFormat::Encoded(AudioFormat::Mp3)))
         // Accept audio tracks from containers labeled with a video MIME type.
         } else if aac_type(text)
             || iso_audio_container_type(text)
             || units_match_ascii_case(base, "video/3gpp")
             || units_match_ascii_case(base, "video/mp4")
         {
-            Ok(Some(MediaFormat::Aac))
+            Ok(Some(MediaFormat::Encoded(AudioFormat::AacOrContainer)))
         } else if tone_seq_type(text) {
-            Ok(Some(MediaFormat::ToneSeq))
+            Ok(Some(MediaFormat::ToneSequence))
         } else if imelody_type(text) {
-            Ok(Some(MediaFormat::Imelody))
+            Ok(Some(MediaFormat::Encoded(AudioFormat::Imelody)))
         } else if smaf_type(text) {
-            Ok(Some(MediaFormat::Smaf))
+            Ok(Some(MediaFormat::Encoded(AudioFormat::Smaf)))
         } else {
             Err(UNSUPPORTED)
         }
@@ -1845,11 +1806,11 @@ impl IntMachine {
                     .try_reserve_exact(bytes.len())
                     .map_err(|_| ExecutionError::AllocationFailed)?;
                 owned.extend(bytes.iter().map(|&byte| byte as u8));
-                Some(self.install_player(&owned, expected, Some(source), aac_supported())?)
+                Some(self.install_player(&owned, expected, Some(source), services)?)
             }
             Call::CreateLocator => match self.parse_locator(args[0])? {
                 ParsedLocator::ToneDevice => {
-                    let clip = MediaClip::ToneSequence(wave::Clip {
+                    let clip = MediaClip::ToneSequence(PcmClip {
                         rate: tone::TONE_SAMPLE_RATE,
                         channels: 1,
                         samples: Box::new([0]),
@@ -1860,7 +1821,7 @@ impl IntMachine {
                 ParsedLocator::Resource(path) => {
                     let services = services.ok_or(ExecutionError::SessionServiceUnavailable)?;
                     let bytes = services
-                        .read_resource(&path, wave::MAX_WAVE_BYTES)
+                        .read_resource(&path, MAX_ENCODED_AUDIO_BYTES)
                         .map_err(|error| match error {
                             ExecutionError::ArrayLimitExceeded => UNSUPPORTED,
                             ExecutionError::SessionServiceRejected => {
@@ -1869,7 +1830,7 @@ impl IntMachine {
                             _ => error.into(),
                         })?
                         .ok_or(StringFault::Guest(ClassId::IoException))?;
-                    Some(self.install_player(&bytes, None, None, aac_supported())?)
+                    Some(self.install_player(&bytes, None, None, Some(services))?)
                 }
             },
             Call::CreateDataSource => {
@@ -1966,5 +1927,6 @@ pub(super) fn audio_under_pressure_for_players(
     player_objects: &[ObjectId],
     requested: usize,
 ) -> bool {
-    audio_bytes_for_players(objects, player_objects).saturating_add(requested) > wave::MAX_PCM_BYTES
+    audio_bytes_for_players(objects, player_objects).saturating_add(requested)
+        > MAX_DECODED_AUDIO_BYTES
 }

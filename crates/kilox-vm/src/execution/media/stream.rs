@@ -11,7 +11,7 @@ pub(super) fn factory(
 ) -> Result<Vec<Op>, PrepareError> {
     let bulk = byte_io::virtual_site(queue, INPUT, b"read", b"([BII)I", pc)?;
     let single = byte_io::virtual_site(queue, INPUT, b"read", b"()I", pc)?;
-    let limit = wave::MAX_WAVE_BYTES as i32;
+    let limit = MAX_ENCODED_AUDIO_BYTES as i32;
     const LOOP: usize = 8;
     const READ: usize = 18;
     const AT_LIMIT: usize = 37;
@@ -69,7 +69,7 @@ pub(super) fn factory(
 }
 
 pub(super) fn capacity_after_growth(previous: usize) -> usize {
-    previous.saturating_mul(2).min(wave::MAX_WAVE_BYTES)
+    previous.saturating_mul(2).min(MAX_ENCODED_AUDIO_BYTES)
 }
 
 impl IntMachine {

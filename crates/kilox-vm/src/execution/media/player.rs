@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! MIDP Player clock and recoverable PCM state.
 
-use super::{
-    aac::AacClip, events::Events, midi::MidiClip, midi_device::MidiDeviceState, mp3::Mp3Clip,
-    wave::Clip, *,
-};
+use kilox_host::audio::{AacClip, MidiClip, Mp3Clip, PcmClip};
+
+use super::{events::Events, midi_device::MidiDeviceState, *};
 
 pub(super) const DEFAULT_RATE_MILLI: i32 = 100_000;
 pub(super) const MIN_RATE_MILLI: i32 = 25_000;
@@ -17,9 +16,9 @@ pub(super) const MAX_PITCH_MILLI: i32 = 12_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::execution) enum MediaClip {
-    Wave(Clip),
-    Amr(Clip),
-    ToneSequence(Clip),
+    Wave(PcmClip),
+    Amr(PcmClip),
+    ToneSequence(PcmClip),
     Midi(MidiClip),
     Mp3(Mp3Clip),
     Aac(AacClip),
@@ -30,9 +29,9 @@ impl MediaClip {
     pub fn duration(&self) -> u64 {
         match self {
             Self::Wave(clip) | Self::Amr(clip) | Self::ToneSequence(clip) => clip.duration(),
-            Self::Midi(clip) => clip.duration(),
-            Self::Mp3(clip) => clip.duration(),
-            Self::Aac(clip) => clip.duration(),
+            Self::Midi(clip) => clip.duration_nanos,
+            Self::Mp3(clip) => clip.duration_nanos,
+            Self::Aac(clip) => clip.duration_nanos,
             Self::MidiDevice => 0,
         }
     }
@@ -58,7 +57,7 @@ impl MediaClip {
         }
     }
 
-    pub fn pcm_clip(&self) -> Option<&Clip> {
+    pub fn pcm_clip(&self) -> Option<&PcmClip> {
         match self {
             Self::Wave(clip) | Self::Amr(clip) | Self::ToneSequence(clip) => Some(clip),
             Self::Midi(_) | Self::Mp3(_) | Self::Aac(_) | Self::MidiDevice => None,
@@ -364,7 +363,7 @@ mod tests {
     #[test]
     fn stopped_player_keeps_its_offset_and_remaining_passes() {
         let mut player = Player::new(
-            MediaClip::Wave(Clip {
+            MediaClip::Wave(PcmClip {
                 rate: 1_000,
                 channels: 1,
                 samples: Box::new([123, 456]),

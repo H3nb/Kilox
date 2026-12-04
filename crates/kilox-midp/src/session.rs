@@ -1029,6 +1029,10 @@ impl SessionServiceHandler for ServiceState<'_, '_, '_> {
         self.aac_playback_supported
     }
 
+    fn audio_decoder(&self) -> Option<&dyn kilox_host::audio::AudioDecoder> {
+        Some(&kilox_audio::MediaDecoder)
+    }
+
     fn system_property(&self, key: &[u16]) -> Option<&[u8]> {
         let matches = |name: &str| key.iter().copied().eq(name.encode_utf16());
         if matches("microedition.locale") {

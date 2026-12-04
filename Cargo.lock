@@ -1017,6 +1017,7 @@ dependencies = [
 name = "kilox-audio"
 version = "0.1.0"
 dependencies = [
+ "amr-nb",
  "kilox-host",
  "nanomp3",
  "rustysynth",
@@ -1079,6 +1080,7 @@ dependencies = [
 name = "kilox-midp"
 version = "0.1.0"
 dependencies = [
+ "kilox-audio",
  "kilox-classfile",
  "kilox-graphics",
  "kilox-host",
@@ -1090,14 +1092,12 @@ dependencies = [
 name = "kilox-vm"
 version = "0.1.0"
 dependencies = [
- "amr-nb",
  "encoding_rs",
  "kilox-3d",
  "kilox-classfile",
  "kilox-graphics",
  "kilox-host",
  "miniz_oxide 0.9.1",
- "nanomp3",
  "rawzip",
 ]
 

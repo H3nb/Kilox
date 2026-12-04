@@ -648,7 +648,7 @@ pub(super) fn invoke(
             invoke_media_midi_set_channel_volume(machine, frame_index)
         }
         NativeId::NokiaSoundCreateFreq => invoke_nokia_sound_freq(machine, frame_index),
-        NativeId::NokiaSoundCreateData => invoke_nokia_sound_data(machine, frame_index),
+        NativeId::NokiaSoundCreateData => invoke_nokia_sound_data(machine, frame_index, services),
     }
 }
 
@@ -860,6 +860,7 @@ fn invoke_nokia_sound_freq(
 fn invoke_nokia_sound_data(
     machine: &mut IntMachine,
     frame_index: usize,
+    services: Option<&dyn SessionServiceHandler>,
 ) -> Result<Option<Value>, LcduiFault> {
     let locals = &machine.frames[frame_index].locals;
     let Some(Value::Object(data_id)) = locals.first().copied().flatten() else {
@@ -868,14 +869,8 @@ fn invoke_nokia_sound_data(
     let Some(Value::Int(format_type)) = locals.get(1).copied().flatten() else {
         return Err(ExecutionError::InvalidHeapState.into());
     };
-    let bytes: Vec<u8> = machine
-        .byte_array(data_id)
-        .ok_or(ExecutionError::InvalidHeapState)?
-        .iter()
-        .map(|&b| b as u8)
-        .collect();
     let player = machine
-        .create_nokia_data_player(&bytes, format_type)
+        .create_nokia_data_player(data_id, format_type, services)
         .map_err(map_media_fault)?;
     Ok(Some(player))
 }

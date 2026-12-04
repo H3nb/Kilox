@@ -3,7 +3,7 @@
 
 use amr_nb::{rfc4867, Decoder, L_FRAME};
 
-use super::wave::{Clip, WaveError, MAX_PCM_BYTES, MAX_WAVE_BYTES};
+use super::{AudioDecodeError, PcmClip, MAX_DECODED_AUDIO_BYTES, MAX_ENCODED_AUDIO_BYTES};
 
 const AMR_NB_MAGIC: &[u8] = b"#!AMR\n";
 const AMR_NB_MAGIC_CRLF: &[u8] = b"#!AMR\r\n";
@@ -13,15 +13,15 @@ pub(super) fn is_amr_nb(bytes: &[u8]) -> bool {
     bytes.starts_with(AMR_NB_MAGIC) || bytes.starts_with(AMR_NB_MAGIC_CRLF)
 }
 
-pub(super) fn decode(bytes: &[u8]) -> Result<Clip, WaveError> {
-    if bytes.len() > MAX_WAVE_BYTES || !is_amr_nb(bytes) {
-        return Err(WaveError::Invalid);
+pub(super) fn decode(bytes: &[u8]) -> Result<PcmClip, AudioDecodeError> {
+    if bytes.len() > MAX_ENCODED_AUDIO_BYTES || !is_amr_nb(bytes) {
+        return Err(AudioDecodeError::Invalid);
     }
     let normalized;
     let stream = if bytes.starts_with(AMR_NB_MAGIC_CRLF) {
         let mut buf = Vec::new();
         buf.try_reserve_exact(bytes.len() - 1)
-            .map_err(|_| WaveError::AllocationFailed)?;
+            .map_err(|_| AudioDecodeError::AllocationFailed)?;
         buf.extend_from_slice(AMR_NB_MAGIC);
         buf.extend_from_slice(&bytes[AMR_NB_MAGIC_CRLF.len()..]);
         normalized = buf;
@@ -29,7 +29,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Clip, WaveError> {
     } else {
         bytes
     };
-    let reader = rfc4867::read_storage(stream).map_err(|_| WaveError::Invalid)?;
+    let reader = rfc4867::read_storage(stream).map_err(|_| AudioDecodeError::Invalid)?;
     let mut decoder = Decoder::new();
     let mut samples: Vec<i16> = Vec::new();
     let mut frame_buf = [0i16; L_FRAME];
@@ -39,27 +39,27 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Clip, WaveError> {
         let frame = match frame_result {
             Ok(frame) => frame,
             Err(_) if decoded_frames > 0 => break,
-            Err(_) => return Err(WaveError::Invalid),
+            Err(_) => return Err(AudioDecodeError::Invalid),
         };
         let next_samples = samples
             .len()
             .checked_add(L_FRAME)
-            .ok_or(WaveError::Invalid)?;
-        if next_samples.saturating_mul(2) > MAX_PCM_BYTES {
-            return Err(WaveError::Invalid);
+            .ok_or(AudioDecodeError::Invalid)?;
+        if next_samples.saturating_mul(2) > MAX_DECODED_AUDIO_BYTES {
+            return Err(AudioDecodeError::Invalid);
         }
         samples
             .try_reserve(L_FRAME)
-            .map_err(|_| WaveError::AllocationFailed)?;
+            .map_err(|_| AudioDecodeError::AllocationFailed)?;
         decoder.decode(frame.frame_type, frame.mode, &frame.bits, &mut frame_buf);
         samples.extend_from_slice(&frame_buf);
         decoded_frames += 1;
     }
 
     if decoded_frames == 0 {
-        return Err(WaveError::Invalid);
+        return Err(AudioDecodeError::Invalid);
     }
-    Ok(Clip {
+    Ok(PcmClip {
         rate: AMR_NB_SAMPLE_RATE,
         channels: 1,
         samples: samples.into_boxed_slice(),
@@ -97,8 +97,8 @@ mod tests {
             .unwrap_or(0);
         assert!(peak > 1_000, "expected audible AMR output, got peak {peak}");
 
-        assert_eq!(decode(b"NOT_AMR"), Err(WaveError::Invalid));
-        assert_eq!(decode(b"#!AMR\n"), Err(WaveError::Invalid));
+        assert_eq!(decode(b"NOT_AMR"), Err(AudioDecodeError::Invalid));
+        assert_eq!(decode(b"#!AMR\n"), Err(AudioDecodeError::Invalid));
 
         // Windows CRLF `#!AMR\r\n` header variant is also accepted cleanly.
         let mut crlf = Vec::from(&b"#!AMR\r\n"[..]);

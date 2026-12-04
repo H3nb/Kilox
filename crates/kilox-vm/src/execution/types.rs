@@ -192,6 +192,9 @@ pub trait SessionServiceHandler {
     fn aac_playback_supported(&self) -> Option<bool> {
         None
     }
+    fn audio_decoder(&self) -> Option<&dyn kilox_host::audio::AudioDecoder> {
+        None
+    }
     fn http_request(
         &mut self,
         _request: &kilox_host::HttpRequest,

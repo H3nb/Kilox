@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Clean-room IrDA/EMS iMelody 1.0–1.2 text ringtone decoder synthesizing 16 kHz mono 16-bit PCM.
 
-use super::wave::{Clip, WaveError, MAX_PCM_BYTES, MAX_WAVE_BYTES};
+use super::{AudioDecodeError, PcmClip, MAX_DECODED_AUDIO_BYTES, MAX_ENCODED_AUDIO_BYTES};
 
 const IMY_SAMPLE_RATE: u32 = 16_000;
 const MAX_IMY_SAMPLES: usize = 16_000 * 60; // Cap rendered melody at 60 seconds.
@@ -48,7 +48,7 @@ impl ImySynth {
         midi_note: Option<i32>,
         duration_code: u8,
         modifier: Option<u8>,
-    ) -> Result<(), WaveError> {
+    ) -> Result<(), AudioDecodeError> {
         let whole_note_secs = 240.0 / f64::from(self.bpm.max(25));
         let divisor = match duration_code {
             0 => 1.0,
@@ -72,12 +72,12 @@ impl ImySynth {
             return Ok(());
         }
         let count = total.min(remaining);
-        if self.samples.len().saturating_add(count).saturating_mul(2) > MAX_PCM_BYTES {
-            return Err(WaveError::Invalid);
+        if self.samples.len().saturating_add(count).saturating_mul(2) > MAX_DECODED_AUDIO_BYTES {
+            return Err(AudioDecodeError::Invalid);
         }
         self.samples
             .try_reserve(count)
-            .map_err(|_| WaveError::AllocationFailed)?;
+            .map_err(|_| AudioDecodeError::AllocationFailed)?;
 
         let Some(note) = midi_note else {
             self.samples.resize(self.samples.len() + count, 0);
@@ -120,7 +120,7 @@ impl ImySynth {
         Ok(())
     }
 
-    fn render_sequence(&mut self, seq: &[u8], depth: u8) -> Result<(), WaveError> {
+    fn render_sequence(&mut self, seq: &[u8], depth: u8) -> Result<(), AudioDecodeError> {
         if depth > 4 {
             return Ok(());
         }
@@ -304,9 +304,9 @@ fn parse_repeat_block(block: &[u8]) -> (&[u8], usize, i8) {
     (inner, repeat_count, vol_step)
 }
 
-pub(super) fn decode(bytes: &[u8]) -> Result<Clip, WaveError> {
-    if bytes.is_empty() || bytes.len() > MAX_WAVE_BYTES || !is_imelody(bytes) {
-        return Err(WaveError::Invalid);
+pub(super) fn decode(bytes: &[u8]) -> Result<PcmClip, AudioDecodeError> {
+    if bytes.is_empty() || bytes.len() > MAX_ENCODED_AUDIO_BYTES || !is_imelody(bytes) {
+        return Err(AudioDecodeError::Invalid);
     }
     let text = String::from_utf8_lossy(bytes);
     let mut bpm = 120u16;
@@ -360,7 +360,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Clip, WaveError> {
     }
 
     if !saw_melody {
-        return Err(WaveError::Invalid);
+        return Err(AudioDecodeError::Invalid);
     }
 
     let mut synth = ImySynth::new(bpm, style, volume);
@@ -368,7 +368,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Clip, WaveError> {
     if synth.samples.is_empty() {
         synth.samples.push(0);
     }
-    Ok(Clip {
+    Ok(PcmClip {
         rate: IMY_SAMPLE_RATE,
         channels: 1,
         samples: synth.samples.into_boxed_slice(),
@@ -399,6 +399,6 @@ mod tests {
             b"BEGIN:IMELODY \r\nVERSION:1.2 \r\nMelody:(backoffr0@100)\r\nEND:IMELODY \r\n";
         let sclip = decode(silent).expect("decode rest-only iMelody");
         assert!(!sclip.samples.is_empty());
-        assert_eq!(decode(b"NOT_IMELODY"), Err(WaveError::Invalid));
+        assert_eq!(decode(b"NOT_IMELODY"), Err(AudioDecodeError::Invalid));
     }
 }
