@@ -4,7 +4,7 @@
 mod contracts;
 mod program;
 
-pub(super) use contracts::{is_fixed_interface, register_classes};
+pub(super) use contracts::{install_constants, is_fixed_interface, register_classes};
 
 use super::*;
 use crate::records::{RecordError, SessionRecords};

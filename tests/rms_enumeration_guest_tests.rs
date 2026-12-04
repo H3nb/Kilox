@@ -51,6 +51,25 @@ fn enumeration_callbacks_and_cursor_contract() {
 }
 
 #[test]
+fn comparator_constants_are_loaded_from_classlib() {
+    let vm = session(b"basic");
+    for (name, value) in [
+        (b"EQUIVALENT".as_slice(), 0),
+        (b"PRECEDES", -1),
+        (b"FOLLOWS", 1),
+    ] {
+        assert_eq!(
+            vm.scheduler().static_field_for_class(
+                b"javax/microedition/rms/RecordComparator",
+                name,
+                b"I",
+            ),
+            Some(Value::Int(value)),
+        );
+    }
+}
+
+#[test]
 fn live_refreshes_share_revision_ownership_and_isolate_store_failures() {
     for roots in [
         [

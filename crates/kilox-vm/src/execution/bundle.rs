@@ -738,6 +738,13 @@ pub(super) fn build_class_environment_with_guest_count(
     }
     ui::displayable::install_displayable_fields(&mut environment, &mut fields, class_files)?;
     form_binding::install_item_fields(&mut environment, &mut fields)?;
+    rms_enumeration::install_constants(
+        &mut environment,
+        classlib,
+        class_files,
+        &mut fields,
+        string_literals,
+    )?;
     Ok((environment, fields))
 }
 
