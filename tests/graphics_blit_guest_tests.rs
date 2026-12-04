@@ -212,10 +212,16 @@ fn retained_image_and_source_references_resume_blits_from_an_active_checkpoint()
         b"finish"
     );
     assert_eq!(pixels(&source), first_pixels());
-    let image = source.checkpoint().unwrap();
-    let mut restored = prepare(b"run");
-    restored.restore_checkpoint(&image).unwrap();
-    assert_eq!(restored.checkpoint().unwrap(), image);
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut restored = {
+        let image = source.checkpoint().unwrap();
+        let mut restored = prepare(b"run");
+        restored.restore_checkpoint(&image).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), image);
+        restored
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut restored = source.fork_detached();
     assert_eq!(source.run(10_000), Some(42));
     assert_eq!(restored.run(10_000), Some(42));
     assert_eq!(pixels(&restored), final_pixels(false));
@@ -257,20 +263,42 @@ fn finish(vm: &mut MidletRuntime) {
 #[test]
 fn screen_restore_enforces_copy_prohibition_and_expired_leases_before_argument_validation() {
     let mut source = started();
-    let image = source.checkpoint().unwrap();
-    let mut restored = open();
-    restored.pause();
-    restored.restore_checkpoint(&image).unwrap();
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut restored = {
+        let image = source.checkpoint().unwrap();
+        let mut restored = open();
+        restored.pause();
+        restored.restore_checkpoint(&image).unwrap();
+        restored
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut restored = {
+        let mut vm = started();
+        vm.pause();
+        vm
+    };
     assert_eq!(restored.drive(10, 1_000).unwrap(), SchedulerRunStop::Paused);
     assert_eq!(restored.session().surface().pixels(), first_pixels());
     restored.resume();
     finish(&mut source);
     finish(&mut restored);
+    #[cfg(feature = "legacy-checkpoint")]
     assert_eq!(restored.checkpoint().unwrap(), source.checkpoint().unwrap());
+    #[cfg(feature = "legacy-checkpoint")]
     let completed = source.checkpoint().unwrap();
     for key in [1, 2, 3, 4] {
-        let mut target = open();
-        target.restore_checkpoint(&completed).unwrap();
+        #[cfg(feature = "legacy-checkpoint")]
+        let mut target = {
+            let mut target = open();
+            target.restore_checkpoint(&completed).unwrap();
+            target
+        };
+        #[cfg(not(feature = "legacy-checkpoint"))]
+        let mut target = {
+            let mut vm = started();
+            finish(&mut vm);
+            vm
+        };
         target
             .enqueue_input(TimedInput {
                 at_nanos: 10,
@@ -282,6 +310,7 @@ fn screen_restore_enforces_copy_prohibition_and_expired_leases_before_argument_v
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn graphics_blit_process_probe() {
     let Some(mode) = std::env::var_os("J2ME_GRAPHICS_BLIT_PROCESS_MODE") else {
@@ -316,6 +345,7 @@ fn graphics_blit_process_probe() {
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn fresh_process_restore_continues_blits_to_identical_pixels_and_session_bytes() {
     let directory = std::env::temp_dir().join(format!(

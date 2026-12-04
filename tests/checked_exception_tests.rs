@@ -4,6 +4,7 @@ use kilox::execution::{
     IntMachine, IntProgram, SchedulerMachine, SchedulerRunStop, SchedulerStep,
     SchedulerTerminalOutcome, Step, Value,
 };
+#[cfg(feature = "legacy-checkpoint")]
 use std::{fs, path::PathBuf, process::Command, time::SystemTime};
 
 const CLASS: &[u8] = include_bytes!("fixtures/compiled/IoExceptionProof.class");
@@ -15,6 +16,7 @@ const ANSWER: (&[u8], &[u8], &[u8]) = (NAME, b"answer", b"()I");
 const GETTER: Option<(&[u8], &[u8])> = Some((b"getMessage", b"()Ljava/lang/String;"));
 const TO_STRING: Option<(&[u8], &[u8])> = Some((b"toString", b"()Ljava/lang/String;"));
 const DESCRIBE: (&[u8], &[u8], &[u8]) = (NAME, b"describe", b"()I");
+#[cfg(feature = "legacy-checkpoint")]
 const TRANSFER: &str = "KILOX_IO_EXCEPTION_TRANSFER";
 
 fn core() -> IntMachine {
@@ -52,6 +54,7 @@ fn assert_exception(machine: &IntMachine) {
     assert_eq!(machine.frame_method_signature(1), GETTER);
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn io_exception_worker() {
     let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
@@ -66,7 +69,7 @@ fn io_exception_worker() {
 }
 
 #[test]
-fn io_exception_identity_and_message_survive_a_fresh_process() {
+fn io_exception_identity_and_message_survive_the_catch() {
     let mut vm = core();
     for _ in 0..2_000 {
         if vm.frame_method_signature(1) == GETTER {
@@ -79,10 +82,12 @@ fn io_exception_identity_and_message_survive_a_fresh_process() {
     }
     assert_exception(&vm);
 
+    #[cfg(feature = "legacy-checkpoint")]
     resume_in_new_process(&vm, "io_exception_worker");
     assert_eq!(vm.run(2_000), Some(42));
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn resume_in_new_process(vm: &IntMachine, worker: &str) {
     let nanos = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
@@ -118,6 +123,7 @@ fn assert_description_call(vm: &IntMachine) {
     assert_eq!(vm.static_field(b"overrideCalls", b"I"), Some(Value::Int(0)));
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn throwable_description_worker() {
     let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
@@ -133,7 +139,7 @@ fn throwable_description_worker() {
 }
 
 #[test]
-fn throwable_to_string_uses_runtime_class_and_virtual_message_after_restore() {
+fn throwable_to_string_uses_runtime_class_and_virtual_message() {
     let mut vm = description_core();
     for _ in 0..4_000 {
         if vm.frame_owner_name(1) == Some(b"java/lang/Throwable".as_slice())
@@ -149,6 +155,7 @@ fn throwable_to_string_uses_runtime_class_and_virtual_message_after_restore() {
         ));
     }
     assert_description_call(&vm);
+    #[cfg(feature = "legacy-checkpoint")]
     resume_in_new_process(&vm, "throwable_description_worker");
     assert_eq!(vm.run(4_000), Some(42));
     assert_eq!(vm.static_field(b"overrideCalls", b"I"), Some(Value::Int(1)));
@@ -203,6 +210,7 @@ fn assert_reflection_exceptions(vm: &IntMachine) {
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn reflection_exception_worker() {
     let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
@@ -217,7 +225,7 @@ fn reflection_exception_worker() {
 }
 
 #[test]
-fn reflection_exceptions_preserve_checked_types_and_messages_across_processes() {
+fn reflection_exceptions_preserve_checked_types_and_messages() {
     let mut vm = reflection_machine();
     let verify = Some((b"verify".as_slice(), b"()I".as_slice()));
     for _ in 0..2_000 {
@@ -231,6 +239,7 @@ fn reflection_exceptions_preserve_checked_types_and_messages_across_processes() 
     }
     assert_eq!(vm.frame_method_signature(1), verify);
     assert_reflection_exceptions(&vm);
+    #[cfg(feature = "legacy-checkpoint")]
     resume_in_new_process(&vm, "reflection_exception_worker");
     assert_eq!(vm.run(2_000), Some(42));
 }
@@ -250,9 +259,15 @@ fn scheduler_resumes_the_shared_detail_message_accessor() {
         assert!(!matches!(vm.step(), SchedulerStep::Complete));
     }
     assert_eq!(vm.thread_frame_method_signature(1, 1), GETTER);
-    let image = vm.checkpoint().unwrap();
-    let mut recovered = SchedulerMachine::new(program).unwrap();
-    recovered.restore_checkpoint(&image).unwrap();
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut recovered = {
+        let image = vm.checkpoint().unwrap();
+        let mut recovered = SchedulerMachine::new(program).unwrap();
+        recovered.restore_checkpoint(&image).unwrap();
+        recovered
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut recovered = vm;
     assert_eq!(recovered.run(2_000), SchedulerRunStop::Complete);
     assert_eq!(
         recovered.thread_terminal_outcome(1),

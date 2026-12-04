@@ -1,13 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#[cfg(feature = "legacy-checkpoint")]
 use std::fs::{self, File};
+#[cfg(feature = "legacy-checkpoint")]
 use std::io::Write;
+#[cfg(feature = "legacy-checkpoint")]
 use std::path::{Path, PathBuf};
+#[cfg(feature = "legacy-checkpoint")]
 use std::process::{Command, Output};
+#[cfg(feature = "legacy-checkpoint")]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use kilox::classfile::{parse_class, Constant};
+#[cfg(feature = "legacy-checkpoint")]
+use kilox::execution::CheckpointError;
 use kilox::execution::{
-    CheckpointError, IntMachine, IntProgram, PrepareErrorKind, SchedulerMachine, SchedulerStep,
+    IntMachine, IntProgram, PrepareErrorKind, SchedulerMachine, SchedulerStep,
     SchedulerTerminalOutcome, Step, Value,
 };
 
@@ -19,8 +26,10 @@ const LONG_ROOTS: &[(&[u8], &[u8])] = &[
     (b"busy", b"()I"),
 ];
 
+#[cfg(feature = "legacy-checkpoint")]
 struct TempDir(PathBuf);
 
+#[cfg(feature = "legacy-checkpoint")]
 impl TempDir {
     fn new() -> Self {
         let nonce = SystemTime::now()
@@ -37,6 +46,7 @@ impl TempDir {
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
@@ -197,14 +207,20 @@ fn long_locals_fields_and_suspended_caller_prefix_survive_checkpoint() {
         Some(Value::Long(0x1122_3344_5566_7788))
     );
 
-    let image = source
-        .checkpoint()
-        .expect("encode long stack, locals and fields");
-    let mut restored = single(b"checkpointRoot");
-    restored
-        .restore_checkpoint(&image)
-        .expect("restore long values with matching v7 semantics");
-    assert_eq!(restored.checkpoint().unwrap(), image);
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut restored = {
+        let image = source
+            .checkpoint()
+            .expect("encode long stack, locals and fields");
+        let mut restored = single(b"checkpointRoot");
+        restored
+            .restore_checkpoint(&image)
+            .expect("restore long values with matching v7 semantics");
+        assert_eq!(restored.checkpoint().unwrap(), image);
+        restored
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut restored = source.fork_detached();
     let source_trace = int_continuation(&mut source);
     let restored_trace = int_continuation(&mut restored);
     assert_eq!(restored_trace, source_trace);
@@ -212,6 +228,7 @@ fn long_locals_fields_and_suspended_caller_prefix_survive_checkpoint() {
     assert_eq!(restored.result(), source.result());
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn restore_rejects_long_in_upper_local_slot_without_mutation() {
     let mut source = single(b"checkpointRoot");
@@ -240,6 +257,7 @@ fn restore_rejects_long_in_upper_local_slot_without_mutation() {
     assert_eq!(target.result(), Some(0x5566_778f));
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn restore_rejects_long_stack_word_overflow_without_mutation() {
     let mut source = single(b"checkpointRoot");
@@ -269,6 +287,16 @@ fn restore_rejects_long_stack_word_overflow_without_mutation() {
     assert_eq!(target.result(), Some(0x5566_778f));
 }
 
+#[test]
+fn scheduler_long_values_continue_with_saved_high_bits() {
+    let mut vm = new_long_scheduler();
+    wait_for_long_scheduler_witness(&mut vm);
+    let report = finish_scheduler(&mut vm);
+    assert!(report.contains("thread1=returned:"));
+    assert!(report.contains("publicationValue=1234605616436508552\n"));
+}
+
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn scheduler_long_checkpoint_continues_after_process_exit_and_uses_saved_high_bits() {
     let directory = TempDir::new();
@@ -316,6 +344,7 @@ fn scheduler_long_checkpoint_continues_after_process_exit_and_uses_saved_high_bi
     assert!(changed.contains("publicationValue=8603620506721482632\n"));
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn long_scheduler_process_worker() {
     let Ok(role) = std::env::var("KILOX_W18_ROLE") else {
@@ -436,6 +465,7 @@ fn finish_scheduler(vm: &mut SchedulerMachine) -> String {
     report
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn run_scheduler_worker(role: &str, image: &Path, report: &Path) -> Output {
     Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "long_scheduler_process_worker", "--nocapture"])
@@ -446,6 +476,7 @@ fn run_scheduler_worker(role: &str, image: &Path, report: &Path) -> Output {
         .expect("start independent scheduler worker process")
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn assert_success(output: &Output, worker: &str) {
     assert!(
         output.status.success(),
@@ -455,6 +486,7 @@ fn assert_success(output: &Output, worker: &str) {
     );
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn scheduler_static_offsets(image: &[u8]) -> Vec<usize> {
     assert_eq!(image.get(8..10), Some(&7u16.to_be_bytes()[..]));
     let mut offset = 20usize;
@@ -479,6 +511,7 @@ fn new_long_scheduler() -> SchedulerMachine {
     SchedulerMachine::new(program).unwrap()
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn scheduler_stack_count_offset(image: &[u8], wanted_thread_id: u64) -> usize {
     assert_eq!(image.get(8..10), Some(&7u16.to_be_bytes()[..]));
     let mut offset = 20usize;
@@ -552,6 +585,7 @@ fn scheduler_stack_count_offset(image: &[u8], wanted_thread_id: u64) -> usize {
     panic!("requested live scheduler thread exists")
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn alter_saved_long(image: &mut [u8], value: i64) {
     let offsets = scheduler_static_offsets(image);
     assert_eq!(offsets.len(), 2);
@@ -566,6 +600,7 @@ fn alter_saved_long(image: &mut [u8], value: i64) {
     rechecksum(image);
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn singleton_local_offset(image: &[u8], frame_index: usize, local_index: usize) -> usize {
     assert_eq!(image.get(8..10), Some(&7u16.to_be_bytes()[..]));
     let mut offset = 20usize;
@@ -627,6 +662,7 @@ fn singleton_local_offset(image: &[u8], frame_index: usize, local_index: usize) 
     unreachable!()
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn singleton_stack_count_offset(image: &[u8], wanted_frame: usize) -> usize {
     assert_eq!(image.get(8..10), Some(&7u16.to_be_bytes()[..]));
     let mut offset = 20usize;
@@ -684,14 +720,17 @@ fn singleton_stack_count_offset(image: &[u8], wanted_frame: usize) -> usize {
     unreachable!()
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn read_u16(bytes: &[u8], offset: usize) -> usize {
     u16::from_be_bytes(bytes[offset..offset + 2].try_into().unwrap()) as usize
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn read_u32(bytes: &[u8], offset: usize) -> usize {
     u32::from_be_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn skip_program_identity(bytes: &[u8], mut offset: usize) -> usize {
     offset += 1;
     let roots = read_u16(bytes, offset);
@@ -711,6 +750,7 @@ fn skip_program_identity(bytes: &[u8], mut offset: usize) -> usize {
     offset
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn skip_value(bytes: &[u8], offset: usize) -> usize {
     offset
         + match bytes[offset] {
@@ -722,6 +762,7 @@ fn skip_value(bytes: &[u8], offset: usize) -> usize {
         }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn skip_trace(bytes: &[u8], offset: usize) -> usize {
     match bytes[offset] {
         0 => offset + 1,
@@ -730,6 +771,7 @@ fn skip_trace(bytes: &[u8], offset: usize) -> usize {
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn rechecksum(image: &mut [u8]) {
     let payload_len = (image.len() - 20) as u32;
     image[12..16].copy_from_slice(&payload_len.to_be_bytes());
@@ -737,6 +779,7 @@ fn rechecksum(image: &mut [u8]) {
     image[16..20].copy_from_slice(&checksum.to_be_bytes());
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn test_crc32(first: &[u8], second: &[u8]) -> u32 {
     let mut crc = !0u32;
     for byte in first.iter().chain(second) {

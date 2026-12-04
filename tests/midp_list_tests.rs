@@ -5,8 +5,11 @@ use kilox::{
     session::{KeyInput, MidletError, MidletRuntime, MidletState, TimedInput},
     surface::Surface,
 };
-use std::{fs, io::Write, path::PathBuf, process::Command, sync::OnceLock, time::SystemTime};
+#[cfg(feature = "legacy-checkpoint")]
+use std::{fs, path::PathBuf, process::Command, time::SystemTime};
+use std::{io::Write, sync::OnceLock};
 
+#[cfg(feature = "legacy-checkpoint")]
 const TRANSFER: &str = "KILOX_MIDP_LIST_TRANSFER";
 
 fn suite() -> &'static [u8] {
@@ -131,6 +134,7 @@ fn finish(vm: &mut MidletRuntime) {
     assert_eq!(selected(vm), [false, true]);
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn list_restore_worker() {
     let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
@@ -147,8 +151,7 @@ fn list_restore_worker() {
     );
 }
 
-#[test]
-fn list_selection_and_queued_command_resume_in_a_new_process() {
+fn with_queued_list_selection() -> MidletRuntime {
     let mut vm = runtime();
     idle(&mut vm);
     vm.request_start().unwrap();
@@ -170,6 +173,19 @@ fn list_selection_and_queued_command_resume_in_a_new_process() {
             SchedulerActivationError::ContextStillActive
         ))
     );
+    vm
+}
+
+#[test]
+fn list_selection_delivers_the_queued_command() {
+    let mut vm = with_queued_list_selection();
+    finish(&mut vm);
+}
+
+#[cfg(feature = "legacy-checkpoint")]
+#[test]
+fn list_selection_and_queued_command_resume_in_a_new_process() {
+    let mut vm = with_queued_list_selection();
     let image = vm.checkpoint().unwrap();
     finish(&mut vm);
     let nonce = SystemTime::now()

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+#[cfg(feature = "legacy-checkpoint")]
 use std::{
     fs,
     path::PathBuf,
@@ -164,6 +165,30 @@ fn finish_delivery(vm: &mut MidletRuntime) {
 }
 
 #[test]
+fn text_edit_delivery_completes_exactly_once() {
+    let mut vm = runtime();
+    start(&mut vm);
+    let any = visible(&vm, "Any", "ready");
+    assert!(vm.edit_text_field(any, &units("edit")).unwrap());
+    for _ in 0..100 {
+        vm.step().unwrap();
+        if int_field(&vm, b"callbackStage") == Some(Value::Int(1)) {
+            break;
+        }
+    }
+    assert_eq!(
+        int_field(&vm, b"itemStateChangedCalls"),
+        Some(Value::Int(1))
+    );
+    assert_eq!(
+        object_field(&vm, b"lastChangedItem", b"Ljavax/microedition/lcdui/Item;"),
+        None
+    );
+    finish_delivery(&mut vm);
+}
+
+#[cfg(feature = "legacy-checkpoint")]
+#[test]
 fn text_field_process_worker() {
     let Ok(mode) = std::env::var("KILOX_TEXT_FIELD_CHECKPOINT_MODE") else {
         return;
@@ -208,6 +233,7 @@ fn text_field_process_worker() {
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn text_edit_delivery_resumes_exactly_once_in_a_separate_process() {
     let nonce = SystemTime::now()

@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use kilox::{
-    session::{MidletError, MidletRuntime, MidletState, SessionError},
+    session::{MidletRuntime, MidletState},
     surface::Surface,
 };
-use std::{fs, io::Write, path::PathBuf, process::Command, sync::OnceLock, time::SystemTime};
+#[cfg(feature = "legacy-checkpoint")]
+use std::{fs, path::PathBuf, process::Command, time::SystemTime};
+use std::{io::Write, sync::OnceLock};
 
+#[cfg(feature = "legacy-checkpoint")]
 const TRANSFER: &str = "KILOX_APP_PROPERTY_TRANSFER";
+#[cfg(feature = "legacy-checkpoint")]
+use kilox::session::{MidletError, SessionError};
+
 const MANIFEST: &[u8] = b"Manifest-Version: 1.0\n\
 MIDlet-Name: App Property Test\n\
 MIDlet-Version: 1.0\n\
@@ -85,6 +91,7 @@ fn checks(vm: &MidletRuntime) -> i32 {
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn app_property_restore_worker() {
     let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
@@ -98,39 +105,46 @@ fn app_property_restore_worker() {
 }
 
 #[test]
-fn untrusted_midlet_properties_override_fallback_match_case_and_restore() {
+fn untrusted_midlet_properties_override_fallback_and_match_case() {
     let mut source = runtime(&jad("descriptor title"));
     start(&mut source);
     assert_eq!(checks(&source), 8);
+    #[cfg(feature = "legacy-checkpoint")]
     let image = source.checkpoint().unwrap();
 
-    let nanos = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path =
-        std::env::temp_dir().join(format!("kilox-app-property-{}-{nanos}", std::process::id()));
-    fs::write(&path, &image).unwrap();
-    let result = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "app_property_restore_worker", "--nocapture"])
-        .env(TRANSFER, &path)
-        .output();
-    fs::remove_file(path).unwrap();
-    let child = result.unwrap();
-    assert!(
-        child.status.success(),
-        "{} {}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
-    );
+    #[cfg(feature = "legacy-checkpoint")]
+    {
+        let nanos = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path =
+            std::env::temp_dir().join(format!("kilox-app-property-{}-{nanos}", std::process::id()));
+        fs::write(&path, &image).unwrap();
+        let result = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "app_property_restore_worker", "--nocapture"])
+            .env(TRANSFER, &path)
+            .output();
+        fs::remove_file(path).unwrap();
+        let child = result.unwrap();
+        assert!(
+            child.status.success(),
+            "{} {}",
+            String::from_utf8_lossy(&child.stdout),
+            String::from_utf8_lossy(&child.stderr)
+        );
+    }
 
     let mut changed_descriptor = runtime(&jad("changed title"));
     start(&mut changed_descriptor);
+    #[cfg(feature = "legacy-checkpoint")]
     let before = changed_descriptor.checkpoint().unwrap();
+    #[cfg(feature = "legacy-checkpoint")]
     assert_eq!(
         changed_descriptor.restore_checkpoint(&image),
         Err(MidletError::Session(SessionError::PackageMismatch))
     );
+    #[cfg(feature = "legacy-checkpoint")]
     assert_eq!(changed_descriptor.checkpoint().unwrap(), before);
     assert_eq!(checks(&changed_descriptor), 6);
 }

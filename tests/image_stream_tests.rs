@@ -1,12 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+#[cfg(feature = "legacy-checkpoint")]
 use kilox::{
-    execution::{CheckpointError, IntMachine, IntProgram, SchedulerRunStop, Value},
-    session::{MidletError, MidletRuntime, MidletState, SessionError},
+    execution::CheckpointError,
+    session::{MidletError, SessionError},
+};
+use kilox::{
+    execution::{IntMachine, IntProgram, SchedulerRunStop, Value},
+    session::{MidletRuntime, MidletState},
     surface::Surface,
 };
-use std::{fs, io::Write, path::PathBuf, process::Command, sync::OnceLock, time::SystemTime};
+#[cfg(feature = "legacy-checkpoint")]
+use std::{fs, path::PathBuf, process::Command, time::SystemTime};
+use std::{io::Write, sync::OnceLock};
 
+#[cfg(feature = "legacy-checkpoint")]
 const TRANSFER: &str = "KILOX_IMAGE_STREAM_TRANSFER";
 const PNG: &[u8] = include_bytes!("fixtures/png/rgba16-alpha-categories.png");
 const PIXELS: [u32; 5] = [0x00ff0000, 0x01ff0000, 0x80ff0000, 0xfeff0000, 0xffff0000];
@@ -143,6 +151,7 @@ fn finish(vm: &mut MidletRuntime) {
     assert_eq!(sched.throwable_trace(fault).unwrap().len(), 3);
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn reject_missing_read_buffers(vm: &mut MidletRuntime, checkpoint: &[u8]) {
     let mut invalid = checkpoint.to_vec();
     let session = invalid.windows(8).position(|v| v == b"J2MSES\0\0").unwrap();
@@ -194,6 +203,7 @@ fn reject_missing_read_buffers(vm: &mut MidletRuntime, checkpoint: &[u8]) {
     assert_eq!(vm.checkpoint().unwrap(), checkpoint);
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn resumed_image_stream_worker() {
     let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
@@ -212,37 +222,42 @@ fn resumed_image_stream_worker() {
 }
 
 #[test]
-fn png_chunk_split_and_faults_resume_in_a_fresh_process() {
+fn png_chunk_split_and_faults_resume_after_timer_wait() {
     let mut vm = runtime();
     assert_eq!(vm.run(10_000).unwrap(), SchedulerRunStop::Complete);
     vm.request_start().unwrap();
     assert_eq!(vm.run(10_000).unwrap(), SchedulerRunStop::Quiescent);
+    #[cfg(feature = "legacy-checkpoint")]
     let suspended = vm.checkpoint().unwrap();
+    #[cfg(feature = "legacy-checkpoint")]
     reject_missing_read_buffers(&mut vm, &suspended);
     finish(&mut vm);
-    let final_image = vm.checkpoint().unwrap();
+    #[cfg(feature = "legacy-checkpoint")]
+    {
+        let final_image = vm.checkpoint().unwrap();
 
-    let nanos = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path =
-        std::env::temp_dir().join(format!("kilox-image-stream-{}-{nanos}", std::process::id()));
-    fs::write(&path, suspended).unwrap();
-    fs::write(path.with_extension("final"), final_image).unwrap();
-    let child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "resumed_image_stream_worker", "--nocapture"])
-        .env(TRANSFER, &path)
-        .output();
-    fs::remove_file(path.with_extension("final")).unwrap();
-    fs::remove_file(&path).unwrap();
-    let child = child.unwrap();
-    assert!(
-        child.status.success(),
-        "{} {}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
-    );
+        let nanos = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path =
+            std::env::temp_dir().join(format!("kilox-image-stream-{}-{nanos}", std::process::id()));
+        fs::write(&path, suspended).unwrap();
+        fs::write(path.with_extension("final"), final_image).unwrap();
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "resumed_image_stream_worker", "--nocapture"])
+            .env(TRANSFER, &path)
+            .output();
+        fs::remove_file(path.with_extension("final")).unwrap();
+        fs::remove_file(&path).unwrap();
+        let child = child.unwrap();
+        assert!(
+            child.status.success(),
+            "{} {}",
+            String::from_utf8_lossy(&child.stdout),
+            String::from_utf8_lossy(&child.stderr)
+        );
+    }
 }
 
 #[test]

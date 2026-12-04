@@ -85,11 +85,17 @@ fn state_queries_after_restore_observe_the_same_retained_color_translation_and_c
         b"finish"
     );
     assert_eq!(image_pixels(&source), &[0xffff_ffff; 12]);
-    let image = source.checkpoint().unwrap();
-    assert_eq!(&image[8..12], &[0, 9, 0, 10]);
-    let mut restored = prepare(b"run");
-    restored.restore_checkpoint(&image).unwrap();
-    assert_eq!(restored.checkpoint().unwrap(), image);
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut restored = {
+        let image = source.checkpoint().unwrap();
+        assert_eq!(&image[8..12], &[0, 9, 0, 10]);
+        let mut restored = prepare(b"run");
+        restored.restore_checkpoint(&image).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), image);
+        restored
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut restored = source.fork_detached();
     assert_eq!(source.run(10_000), Some(42));
     assert_eq!(restored.run(10_000), Some(42));
     assert_eq!(image_pixels(&restored), expected_pixels(false));
@@ -134,19 +140,41 @@ fn finish_canvas(vm: &mut MidletRuntime) {
 #[test]
 fn active_paint_state_restores_and_expired_getters_and_setters_fail_before_access() {
     let mut source = started_canvas();
-    let image = source.checkpoint().unwrap();
-    let mut restored = open_canvas();
-    restored.pause();
-    restored.restore_checkpoint(&image).unwrap();
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut restored = {
+        let image = source.checkpoint().unwrap();
+        let mut restored = open_canvas();
+        restored.pause();
+        restored.restore_checkpoint(&image).unwrap();
+        restored
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut restored = {
+        let mut vm = started_canvas();
+        vm.pause();
+        vm
+    };
     assert!(restored.session().is_paused());
     restored.resume();
     finish_canvas(&mut source);
     finish_canvas(&mut restored);
+    #[cfg(feature = "legacy-checkpoint")]
     assert_eq!(restored.checkpoint().unwrap(), source.checkpoint().unwrap());
+    #[cfg(feature = "legacy-checkpoint")]
     let completed = restored.checkpoint().unwrap();
     for key in [KeyInput::Pressed(1), KeyInput::Released(1)] {
-        let mut target = open_canvas();
-        target.restore_checkpoint(&completed).unwrap();
+        #[cfg(feature = "legacy-checkpoint")]
+        let mut target = {
+            let mut target = open_canvas();
+            target.restore_checkpoint(&completed).unwrap();
+            target
+        };
+        #[cfg(not(feature = "legacy-checkpoint"))]
+        let mut target = {
+            let mut vm = started_canvas();
+            finish_canvas(&mut vm);
+            vm
+        };
         target
             .enqueue_input(TimedInput { at_nanos: 10, key })
             .unwrap();
@@ -155,6 +183,7 @@ fn active_paint_state_restores_and_expired_getters_and_setters_fail_before_acces
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn graphics_state_process_probe() {
     let Some(mode) = std::env::var_os("J2ME_GRAPHICS_STATE_PROCESS_MODE") else {
@@ -190,6 +219,7 @@ fn graphics_state_process_probe() {
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn fresh_process_restore_runs_state_queries_in_the_suspended_paint() {
     let directory = std::env::temp_dir().join(format!(

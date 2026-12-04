@@ -179,13 +179,15 @@ fn suspended(phase: i32) -> MidletRuntime {
     vm
 }
 
-fn finish(vm: &mut MidletRuntime) -> Vec<u8> {
+fn finish(vm: &mut MidletRuntime) {
     assert!(vm.session().is_paused());
     assert_eq!(vm.session().speed_percent(), 250);
+    #[cfg(feature = "legacy-checkpoint")]
     let image = vm.checkpoint().unwrap();
     let now = vm.session().timeline().now_nanos();
     assert_eq!(vm.drive(100, 2_000).unwrap(), SchedulerRunStop::Paused);
     assert_eq!(vm.session().timeline().now_nanos(), now);
+    #[cfg(feature = "legacy-checkpoint")]
     assert_eq!(vm.checkpoint().unwrap(), image);
     vm.resume();
     assert_eq!(vm.drive(3, 2_000).unwrap(), SchedulerRunStop::Complete);
@@ -205,9 +207,18 @@ fn finish(vm: &mut MidletRuntime) -> Vec<u8> {
             0xff10_2033,
         ]
     );
-    vm.checkpoint().unwrap()
 }
 
+#[test]
+fn string_png_canvas_and_scaled_input_compose() {
+    for phase in [1, 2] {
+        let mut vm = suspended(phase);
+        assert_eq!(field(&vm, b"phase"), Some(phase));
+        finish(&mut vm);
+    }
+}
+
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn composition_process_probe() {
     let Ok(mode) = std::env::var("J2ME_COMPOSITION_MODE") else {
@@ -234,11 +245,13 @@ fn composition_process_probe() {
         vm.set_speed_percent(250).unwrap();
         let image = std::fs::read(&path).unwrap();
         vm.restore_checkpoint(&image).unwrap();
+        #[cfg(feature = "legacy-checkpoint")]
         assert_eq!(vm.checkpoint().unwrap(), image);
         assert_eq!(field(&vm, b"phase"), Some(phase));
         vm
     };
-    let image = finish(&mut vm);
+    finish(&mut vm);
+    let image = vm.checkpoint().unwrap();
     if mode == "produce" {
         std::fs::write(path.with_extension("expected"), image).unwrap();
     } else {
@@ -249,6 +262,7 @@ fn composition_process_probe() {
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn string_png_canvas_and_scaled_input_compose_across_process_restore() {
     let directory = std::env::temp_dir().join(format!(

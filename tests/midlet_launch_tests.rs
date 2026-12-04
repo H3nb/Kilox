@@ -3,13 +3,16 @@ use kilox::{
     archive::PackageArchive,
     classfile::parse_class,
     execution::{
-        CheckpointError, PackageProgramError, PrepareError, PrepareErrorKind,
-        ReferenceProgramError, SchedulerActivationError, SchedulerRunStop, Value,
+        PackageProgramError, PrepareError, PrepareErrorKind, ReferenceProgramError,
+        SchedulerActivationError, SchedulerRunStop, Value,
     },
     session::{CallbackArgument, HeadlessSession, SessionError},
     surface::Surface,
 };
 use std::io::Write;
+
+#[cfg(feature = "legacy-checkpoint")]
+use kilox::execution::CheckpointError;
 
 const JAR: &[u8] = include_bytes!("fixtures/midlet-launch.jar");
 const CLASS: &[u8] = b"MidletLaunchProof";
@@ -33,22 +36,41 @@ fn midlet_subclass_constructs_and_restores_a_lifecycle_hook() {
         let mut source = open();
         assert_eq!(source.run(100), SchedulerRunStop::Complete);
         assert_eq!(trace(&source), 0);
-        let constructed = source.checkpoint().unwrap();
-        let mut initially_restored = open();
-        initially_restored.restore_checkpoint(&constructed).unwrap();
-        assert_eq!(initially_restored.checkpoint().unwrap(), constructed);
-        let receiver = source.scheduler().launch_receiver().unwrap();
-        assert_eq!(source.spawn_callback(receiver, b"startApp", None), Ok(2));
-        assert_eq!(source.run(3), SchedulerRunStop::BudgetExhausted);
-        let image = source.checkpoint().unwrap();
-        assert_eq!(&image[64..66], &16u16.to_be_bytes());
-        let mut target = open();
-        target.restore_checkpoint(&image).unwrap();
+        #[cfg(feature = "legacy-checkpoint")]
+        {
+            let constructed = source.checkpoint().unwrap();
+            let mut initially_restored = open();
+            initially_restored.restore_checkpoint(&constructed).unwrap();
+            assert_eq!(initially_restored.checkpoint().unwrap(), constructed);
+        }
+        let reach_callback = |source: &mut HeadlessSession| {
+            let receiver = source.scheduler().launch_receiver().unwrap();
+            assert_eq!(source.spawn_callback(receiver, b"startApp", None), Ok(2));
+            assert_eq!(source.run(3), SchedulerRunStop::BudgetExhausted);
+        };
+        reach_callback(&mut source);
+        #[cfg(feature = "legacy-checkpoint")]
+        let mut target = {
+            let image = source.checkpoint().unwrap();
+            assert_eq!(&image[64..66], &16u16.to_be_bytes());
+            let mut target = open();
+            target.restore_checkpoint(&image).unwrap();
+            target
+        };
+        #[cfg(not(feature = "legacy-checkpoint"))]
+        let mut target = {
+            let mut vm = open();
+            assert_eq!(vm.run(100), SchedulerRunStop::Complete);
+            assert_eq!(trace(&vm), 0);
+            reach_callback(&mut vm);
+            vm
+        };
         let receiver = target.scheduler().launch_receiver().unwrap();
         target.pause();
         target.set_speed_percent(200).unwrap();
         assert_eq!(target.drive(100, 100), Ok(SchedulerRunStop::Paused));
-        assert_eq!(target.checkpoint().unwrap(), image);
+        #[cfg(feature = "legacy-checkpoint")]
+        assert_eq!(target.checkpoint().unwrap(), source.checkpoint().unwrap());
         target.resume();
         for (session, elapsed, budget) in [(&mut source, 10, 100), (&mut target, 5, 50)] {
             assert_eq!(
@@ -58,16 +80,19 @@ fn midlet_subclass_constructs_and_restores_a_lifecycle_hook() {
             assert_eq!(trace(session), 1);
             session.retire_callback(2).unwrap();
         }
-        assert_eq!(source.checkpoint().unwrap(), target.checkpoint().unwrap());
-        let retired = target.checkpoint().unwrap();
-        let mut restored_without_independent_context = open();
-        restored_without_independent_context
-            .restore_checkpoint(&retired)
-            .unwrap();
-        assert_eq!(
-            restored_without_independent_context.checkpoint().unwrap(),
-            retired
-        );
+        #[cfg(feature = "legacy-checkpoint")]
+        {
+            assert_eq!(source.checkpoint().unwrap(), target.checkpoint().unwrap());
+            let retired = target.checkpoint().unwrap();
+            let mut restored_without_independent_context = open();
+            restored_without_independent_context
+                .restore_checkpoint(&retired)
+                .unwrap();
+            assert_eq!(
+                restored_without_independent_context.checkpoint().unwrap(),
+                retired
+            );
+        }
         target.pause();
         assert_eq!(
             target.activate_callback(0, receiver, b"pauseApp", None),
@@ -161,6 +186,7 @@ fn application_cannot_define_platform_classes_in_midlet_mode() {
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn midlet_checkpoint_rejects_mode_and_runtime_downgrades_without_mutation() {
     let mut source = open();

@@ -4,6 +4,7 @@ use kilox::{
     session::{MidletError, MidletRuntime, MidletState},
     surface::Surface,
 };
+#[cfg(feature = "legacy-checkpoint")]
 use std::{fs, path::PathBuf, process::Command};
 
 fn runtime() -> MidletRuntime {
@@ -102,6 +103,22 @@ fn command_delivery_is_serial_and_rejects_removed_commands() {
 }
 
 #[test]
+fn queued_command_delivery_completes_exactly_once() {
+    let mut vm = started();
+    let (canvas, command) = command_handles(&vm);
+    vm.activate_command(canvas, command).unwrap();
+    assert_delivered(&vm, 0);
+    vm.run(1_000).unwrap();
+    assert_delivered(&vm, 1);
+    let (canvas, command) = command_handles(&vm);
+    vm.activate_command(canvas, command).unwrap();
+    vm.run(1_000).unwrap();
+    assert_delivered(&vm, 2);
+    assert!(vm.session().scheduler().visible_commands().next().is_none());
+}
+
+#[cfg(feature = "legacy-checkpoint")]
+#[test]
 fn command_process_worker() {
     let Ok(mode) = std::env::var("KILOX_COMMAND_MODE") else {
         return;
@@ -137,6 +154,7 @@ fn command_process_worker() {
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn command_delivery_resumes_in_a_fresh_process() {
     let path = std::env::temp_dir().join(format!(

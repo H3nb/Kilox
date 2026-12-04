@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+#[cfg(feature = "legacy-checkpoint")]
 use std::{
     fs,
     path::PathBuf,
@@ -142,6 +143,23 @@ fn user_choice_changes_share_the_foreground_item_lane() {
 }
 
 #[test]
+fn choice_group_finishes_the_queued_callback() {
+    let mut vm = runtime();
+    start(&mut vm);
+    let exclusive = group(&vm, Kind::Exclusive).handle;
+    assert!(vm.select_choice(exclusive, 1, true).unwrap());
+    for _ in 0..100 {
+        vm.step().unwrap();
+        if int_field(&vm, b"callbackStage") == Some(Value::Int(1)) {
+            break;
+        }
+    }
+    assert_eq!(int_field(&vm, b"callbackStage"), Some(Value::Int(1)));
+    finish_first_selection(&mut vm);
+}
+
+#[cfg(feature = "legacy-checkpoint")]
+#[test]
 fn choice_group_process_worker() {
     let Ok(mode) = std::env::var("KILOX_CHOICE_GROUP_CHECKPOINT_MODE") else {
         return;
@@ -179,6 +197,7 @@ fn choice_group_process_worker() {
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn choices_and_their_in_flight_callback_resume_in_a_separate_process() {
     let nonce = SystemTime::now()

@@ -8,11 +8,14 @@ use kilox::{
     session::HeadlessSession,
     surface::Surface,
 };
-use std::{fs, io::Write, path::PathBuf, process::Command, sync::OnceLock, time::SystemTime};
+#[cfg(feature = "legacy-checkpoint")]
+use std::{fs, path::PathBuf, process::Command, time::SystemTime};
+use std::{io::Write, sync::OnceLock};
 
 const CLASS: &[u8] = b"StringBufferCapacityProof";
 const CLASS_BYTES: &[u8] = include_bytes!("fixtures/compiled/StringBufferCapacityProof.class");
 const ROOTS: &[(&[u8], &[u8], &[u8])] = &[(CLASS, b"answer", b"()I"), (CLASS, b"observer", b"()I")];
+#[cfg(feature = "legacy-checkpoint")]
 const TRANSFER: &str = "KILOX_STRING_BUFFER_CAPACITY";
 const INSERT: (&[u8], &[u8]) = (b"insert", b"(ILjava/lang/String;)Ljava/lang/StringBuffer;");
 
@@ -101,6 +104,7 @@ fn finish(vm: &mut HeadlessSession) {
     );
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn string_buffer_capacity_worker() {
     let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
@@ -117,12 +121,15 @@ fn string_buffer_capacity_worker() {
     let during_insert = fs::read(path.with_extension("insert")).unwrap();
     vm.restore_checkpoint(&during_insert).unwrap();
     assert_eq!(vm.checkpoint().unwrap(), during_insert);
-    run_to_guest_checkpoint(&mut vm, false);
+    run_to_guest_checkpoint(&mut vm, |_| None);
     finish(&mut vm);
     assert_eq!(vm.checkpoint().unwrap(), final_image);
 }
 
-fn run_to_guest_checkpoint(vm: &mut HeadlessSession, capture_insert: bool) -> Option<Vec<u8>> {
+fn run_to_guest_checkpoint(
+    vm: &mut HeadlessSession,
+    mut at_insert: impl FnMut(&HeadlessSession) -> Option<Vec<u8>>,
+) -> Option<Vec<u8>> {
     let mut insert_image = None;
     for _ in 0..10_000 {
         if vm.scheduler().thread_frame_method_signature(1, 1)
@@ -130,12 +137,11 @@ fn run_to_guest_checkpoint(vm: &mut HeadlessSession, capture_insert: bool) -> Op
         {
             return insert_image;
         }
-        if capture_insert
-            && insert_image.is_none()
+        if insert_image.is_none()
             && vm.scheduler().thread_frame_method_signature(1, 1) == Some(INSERT)
             && vm.scheduler().thread_frame_pc(1, 1) == Some(5)
         {
-            insert_image = Some(vm.checkpoint().unwrap());
+            insert_image = at_insert(vm);
         }
         match vm.step() {
             SchedulerStep::Advanced { .. }
@@ -148,9 +154,23 @@ fn run_to_guest_checkpoint(vm: &mut HeadlessSession, capture_insert: bool) -> Op
 }
 
 #[test]
+fn capacities_insertions_and_faults_complete() {
+    let mut vm = session();
+    let mut saw_insert = false;
+    run_to_guest_checkpoint(&mut vm, |_| {
+        saw_insert = true;
+        None
+    });
+    assert!(saw_insert);
+    finish(&mut vm);
+}
+
+#[cfg(feature = "legacy-checkpoint")]
+#[test]
 fn capacities_insertions_and_faults_resume_in_a_fresh_process() {
     let mut vm = session();
-    let during_insert = run_to_guest_checkpoint(&mut vm, true).unwrap();
+    let during_insert =
+        run_to_guest_checkpoint(&mut vm, |vm| Some(vm.checkpoint().unwrap())).unwrap();
     let image = vm.checkpoint().unwrap();
     finish(&mut vm);
     let final_image = vm.checkpoint().unwrap();

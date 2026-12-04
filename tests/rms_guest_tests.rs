@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use kilox::{
-    execution::{CheckpointError, SchedulerRunStop, SchedulerTerminalOutcome},
-    session::{HeadlessSession, KeyInput, RecordSlot, SessionError, TimedInput},
+    execution::{SchedulerRunStop, SchedulerTerminalOutcome},
+    session::{HeadlessSession, KeyInput, RecordSlot, TimedInput},
     surface::Surface,
 };
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::Command,
 };
+
+#[cfg(feature = "legacy-checkpoint")]
+use kilox::{execution::CheckpointError, session::SessionError};
+#[cfg(feature = "legacy-checkpoint")]
+use std::process::Command;
 
 const STORE: &str = "rms-proof";
 const CLASS: &[u8] = b"RmsProof";
@@ -50,6 +54,27 @@ fn finish(vm: &mut HeadlessSession) {
 }
 
 #[test]
+fn rms_guest_handles_continue_and_durable_records_reopen() {
+    let directory = test_directory("reopen");
+    let mut vm = session();
+    attach(&mut vm, &directory);
+    assert_eq!(vm.run(5_000), SchedulerRunStop::Complete);
+    assert_eq!(
+        vm.scheduler().thread_terminal_outcome(1),
+        Some(SchedulerTerminalOutcome::Returned(15))
+    );
+    assert_prepared(&vm);
+    finish(&mut vm);
+    drop(vm);
+    let mut reopened = session();
+    attach(&mut reopened, &directory);
+    assert!(reopened.records().store_names().all(|name| name != STORE));
+    drop(reopened);
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[cfg(feature = "legacy-checkpoint")]
+#[test]
 fn rms_process_worker() {
     let Ok(mode) = std::env::var("KILOX_RMS_MODE") else {
         return;
@@ -89,6 +114,7 @@ fn rms_process_worker() {
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn records_and_open_handles_survive_distinct_processes() {
     let directory = test_directory("restore");
@@ -132,6 +158,7 @@ fn failed_store_commit_leaves_no_guest_store() {
     fs::remove_dir_all(directory).unwrap();
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn checkpoint_requires_backing_records_for_an_open_guest_handle() {
     let mut vm = session();

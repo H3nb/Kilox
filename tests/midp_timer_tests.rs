@@ -5,8 +5,11 @@ use kilox::{
     session::{MidletRuntime, MidletState},
     surface::Surface,
 };
-use std::{fs, io::Write, path::PathBuf, process::Command, sync::OnceLock, time::SystemTime};
+#[cfg(feature = "legacy-checkpoint")]
+use std::{fs, path::PathBuf, process::Command, time::SystemTime};
+use std::{io::Write, sync::OnceLock};
 
+#[cfg(feature = "legacy-checkpoint")]
 const TRANSFER: &str = "KILOX_MIDP_TIMER_TRANSFER";
 
 fn suite() -> &'static [u8] {
@@ -97,6 +100,7 @@ fn finish(vm: &mut MidletRuntime) {
     assert_eq!(vm.state(), Some(MidletState::Active));
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn timer_restore_worker() {
     let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
@@ -113,8 +117,7 @@ fn timer_restore_worker() {
     );
 }
 
-#[test]
-fn timer_serializes_callbacks_and_restores_a_sleeping_task_in_a_new_process() {
+fn with_sleeping_timer_task() -> MidletRuntime {
     let mut vm = runtime();
     assert_eq!(vm.run(4_096).unwrap(), SchedulerRunStop::Complete);
     vm.request_start().unwrap();
@@ -139,6 +142,19 @@ fn timer_serializes_callbacks_and_restores_a_sleeping_task_in_a_new_process() {
         vm.session().scheduler().next_timer_deadline(),
         Some(8_000_000)
     );
+    vm
+}
+
+#[test]
+fn timer_serializes_callbacks_and_wakes_the_sleeping_task() {
+    let mut vm = with_sleeping_timer_task();
+    finish(&mut vm);
+}
+
+#[cfg(feature = "legacy-checkpoint")]
+#[test]
+fn timer_serializes_callbacks_and_restores_a_sleeping_task_in_a_new_process() {
+    let mut vm = with_sleeping_timer_task();
     let image = vm.checkpoint().unwrap();
     finish(&mut vm);
     let nonce = SystemTime::now()

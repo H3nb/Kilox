@@ -5,6 +5,7 @@ use kilox::{
     session::{KeyInput, MidletRuntime, MidletState, TimedInput},
     surface::Surface,
 };
+#[cfg(feature = "legacy-checkpoint")]
 use std::{fs, path::PathBuf, process::Command};
 
 const WHITE: u32 = 0xffff_ffff;
@@ -77,6 +78,23 @@ fn finish(vm: &mut MidletRuntime) {
 }
 
 #[test]
+fn game_canvas_blits_buffer_and_keeps_latched_key() {
+    let mut vm = runtime();
+    vm.run(2_000).unwrap();
+    vm.request_start().unwrap();
+    vm.run(2_000).unwrap();
+    keys(
+        &mut vm,
+        &[
+            KeyInput::Pressed(i32::from(b'5')),
+            KeyInput::Released(i32::from(b'5')),
+        ],
+    );
+    finish(&mut vm);
+}
+
+#[cfg(feature = "legacy-checkpoint")]
+#[test]
 fn game_canvas_process_worker() {
     let Ok(mode) = std::env::var("KILOX_GAME_CANVAS_MODE") else {
         return;
@@ -108,6 +126,7 @@ fn game_canvas_process_worker() {
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn game_canvas_buffer_and_latched_key_survive_fresh_process_restore() {
     let path = std::env::temp_dir().join(format!(
@@ -137,7 +156,7 @@ fn game_canvas_buffer_and_latched_key_survive_fresh_process_restore() {
 }
 
 #[test]
-fn canvas_game_actions_agree_with_game_canvas_polling_after_restore() {
+fn canvas_game_actions_agree_with_game_canvas_polling() {
     use std::io::Write;
 
     let entries: &[(&str, &[u8])] = &[
@@ -167,26 +186,35 @@ fn canvas_game_actions_agree_with_game_canvas_polling_after_restore() {
         )
         .unwrap()
     };
-    let mut vm = open();
-    vm.run(2_000).unwrap();
-    vm.request_start().unwrap();
-    vm.run(2_000).unwrap();
-    assert_eq!(vm.state(), Some(MidletState::Active));
-    assert_eq!(
-        vm.session().scheduler().static_field(b"verified", b"I"),
-        Some(Value::Int(1))
-    );
-    keys(
-        &mut vm,
-        &[KeyInput::Pressed(-1), KeyInput::Pressed(i32::from(b'2'))],
-    );
-    assert_eq!(integer_field(&vm, b"action"), 1);
-    assert_eq!(integer_field(&vm, b"mask"), 1 << 1);
-
-    let image = vm.checkpoint().unwrap();
-    let mut restored = open();
-    restored.restore_checkpoint(&image).unwrap();
-    assert_eq!(restored.checkpoint().unwrap(), image);
+    let ready = || {
+        let mut vm = open();
+        vm.run(2_000).unwrap();
+        vm.request_start().unwrap();
+        vm.run(2_000).unwrap();
+        assert_eq!(vm.state(), Some(MidletState::Active));
+        assert_eq!(
+            vm.session().scheduler().static_field(b"verified", b"I"),
+            Some(Value::Int(1))
+        );
+        keys(
+            &mut vm,
+            &[KeyInput::Pressed(-1), KeyInput::Pressed(i32::from(b'2'))],
+        );
+        assert_eq!(integer_field(&vm, b"action"), 1);
+        assert_eq!(integer_field(&vm, b"mask"), 1 << 1);
+        vm
+    };
+    let mut vm = ready();
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut restored = {
+        let image = vm.checkpoint().unwrap();
+        let mut restored = open();
+        restored.restore_checkpoint(&image).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), image);
+        restored
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut restored = ready();
     let scheduler = restored.session().scheduler();
     for name in [b"badAction".as_slice(), b"badKey"] {
         let error = scheduler
@@ -209,5 +237,6 @@ fn canvas_game_actions_agree_with_game_canvas_polling_after_restore() {
         assert_eq!(integer_field(runtime, b"action"), 0);
         assert_eq!(integer_field(runtime, b"mask"), 0);
     }
+    #[cfg(feature = "legacy-checkpoint")]
     assert_eq!(vm.checkpoint().unwrap(), restored.checkpoint().unwrap());
 }

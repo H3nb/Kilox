@@ -7,6 +7,7 @@ use kilox::{
     session::{HeadlessSession, KeyInput, TimedInput},
     surface::Surface,
 };
+#[cfg(feature = "legacy-checkpoint")]
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -154,6 +155,7 @@ fn finish_contention(vm: &mut HeadlessSession) {
     assert_return(vm, observer, 17);
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn image_path(label: &str) -> PathBuf {
     std::env::temp_dir().join(format!(
         "kilox-string-buffer-{label}-{}-{}.image",
@@ -165,6 +167,7 @@ fn image_path(label: &str) -> PathBuf {
     ))
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn run_worker(test: &str, mode_key: &str, path_key: &str, mode: &str, path: &Path) {
     let result = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test, "--nocapture"])
@@ -180,6 +183,22 @@ fn run_worker(test: &str, mode_key: &str, path_key: &str, mode: &str, path: &Pat
     );
 }
 
+#[test]
+fn answer_completes_with_retained_buffer_roots() {
+    let mut vm = answer_session();
+    reach_answer_checkpoint(&mut vm);
+    assert_eq!(vm.run(10_000), SchedulerRunStop::Complete);
+    assert_return(&vm, 1, 42);
+}
+
+#[test]
+fn contended_append_releases_the_buffer_monitor() {
+    let mut vm = contention_session();
+    reach_blocked_append(&mut vm);
+    finish_contention(&mut vm);
+}
+
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn stringbuffer_answer_checkpoint_worker() {
     let Ok(mode) = std::env::var("KILOX_STRING_BUFFER_ANSWER_MODE") else {
@@ -200,6 +219,7 @@ fn stringbuffer_answer_checkpoint_worker() {
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn answer_resumes_with_retained_buffer_roots_in_a_fresh_process() {
     let path = image_path("answer");
@@ -220,6 +240,7 @@ fn answer_resumes_with_retained_buffer_roots_in_a_fresh_process() {
     fs::remove_file(path).unwrap();
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn stringbuffer_contention_checkpoint_worker() {
     let Ok(mode) = std::env::var("KILOX_STRING_BUFFER_CONTENTION_MODE") else {
@@ -246,6 +267,7 @@ fn stringbuffer_contention_checkpoint_worker() {
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn contended_append_checkpoint_restores_and_resumes_in_a_fresh_process() {
     let path = image_path("contention");

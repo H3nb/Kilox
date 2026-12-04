@@ -5,8 +5,11 @@ use kilox::{
     session::{MidletRuntime, MidletState},
     surface::Surface,
 };
-use std::{fs, io::Write, path::PathBuf, process::Command, sync::OnceLock, time::SystemTime};
+#[cfg(feature = "legacy-checkpoint")]
+use std::{fs, path::PathBuf, process::Command, time::SystemTime};
+use std::{io::Write, sync::OnceLock};
 
+#[cfg(feature = "legacy-checkpoint")]
 const TRANSFER: &str = "KILOX_MIDP_FONT_TRANSFER";
 const SCREEN_INK: u32 = 0xff24_68ac;
 const IMAGE_INK: u32 = 0xff12_3456;
@@ -84,6 +87,7 @@ fn finish(vm: &mut MidletRuntime) {
     image_ink(vm);
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn font_restore_worker() {
     let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
@@ -98,8 +102,7 @@ fn font_restore_worker() {
     assert_eq!(vm.checkpoint().unwrap(), expected);
 }
 
-#[test]
-fn selected_fonts_survive_gc_and_restore_screen_and_image_drawing() {
+fn with_selected_fonts_after_collection() -> MidletRuntime {
     let mut vm = runtime();
     vm.run(128).unwrap();
     vm.request_start().unwrap();
@@ -112,6 +115,19 @@ fn selected_fonts_survive_gc_and_restore_screen_and_image_drawing() {
     }
     assert!(collected);
     assert_eq!(stage(&vm), Value::Int(2));
+    vm
+}
+
+#[test]
+fn selected_fonts_survive_gc_and_draw_on_screen_and_image() {
+    let mut vm = with_selected_fonts_after_collection();
+    finish(&mut vm);
+}
+
+#[cfg(feature = "legacy-checkpoint")]
+#[test]
+fn selected_fonts_survive_gc_and_restore_screen_and_image_drawing() {
+    let mut vm = with_selected_fonts_after_collection();
     let checkpoint = vm.checkpoint().unwrap();
     finish(&mut vm);
 

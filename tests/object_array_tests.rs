@@ -1,15 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Independently authored bytecode probes for the exact `Object[]` subset.
+#[cfg(feature = "legacy-checkpoint")]
 use std::fs;
+#[cfg(feature = "legacy-checkpoint")]
 use std::path::{Path, PathBuf};
+#[cfg(feature = "legacy-checkpoint")]
 use std::process::{Command, Output};
+#[cfg(feature = "legacy-checkpoint")]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use kilox::classfile::{parse_class, Constant};
 use kilox::execution::{IntMachine, IntProgram, Step, Value};
 
 const REFERENCE_IDENTITY: &[u8] = include_bytes!("fixtures/compiled/ReferenceIdentity.class");
+#[cfg(feature = "legacy-checkpoint")]
 const WORKER_ROLE: &str = "KILOX_OBJECT_ARRAY_CHECKPOINT_ROLE";
+#[cfg(feature = "legacy-checkpoint")]
 const WORKER_IMAGE: &str = "KILOX_OBJECT_ARRAY_CHECKPOINT_IMAGE";
 
 fn class_constant(class: &kilox::classfile::ClassFile<'_>, name: &[u8]) -> u16 {
@@ -317,8 +323,10 @@ fn reference_arraycopy_preserves_overlapping_element_identity() {
     assert_eq!(machine.run(1_000), Some(1));
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 struct TempDir(PathBuf);
 
+#[cfg(feature = "legacy-checkpoint")]
 impl TempDir {
     fn new() -> Self {
         let nonce = SystemTime::now()
@@ -338,12 +346,14 @@ impl TempDir {
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn run_worker(role: &str, image: &Path) -> Output {
     Command::new(std::env::current_exe().expect("test executable path"))
         .arg("--exact")
@@ -355,6 +365,7 @@ fn run_worker(role: &str, image: &Path) -> Output {
         .expect("launch isolated checkpoint worker")
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn object_array_checkpoint_restores_in_a_fresh_process() {
     let directory = TempDir::new();
@@ -379,6 +390,7 @@ fn object_array_checkpoint_restores_in_a_fresh_process() {
     );
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn object_array_checkpoint_process_worker() {
     let Ok(role) = std::env::var(WORKER_ROLE) else {
@@ -411,6 +423,7 @@ fn object_array_checkpoint_process_worker() {
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn programs_without_object_arrays_keep_their_checkpoint_profile() {
     let program =
