@@ -32,10 +32,12 @@ impl Graphics<'_> {
                 edges.push((from, to, RasterLine::new(from, to)));
             }
         }
-        let Some(first_y) = edges.iter().map(|(from, _, _)| from.1).min() else {
+        let (Some(first_y), Some(last_y)) = (
+            edges.iter().map(|(from, _, _)| from.1).min(),
+            edges.iter().map(|(_, to, _)| to.1).max(),
+        ) else {
             return Ok(());
         };
-        let last_y = edges.iter().map(|(_, to, _)| to.1).max().unwrap();
         let mut crossings = Vec::new();
         crossings
             .try_reserve_exact(edges.len())

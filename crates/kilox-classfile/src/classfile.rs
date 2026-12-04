@@ -189,15 +189,19 @@ impl<'a> Reader<'a> {
     }
 
     fn u2(&mut self) -> Result<u16, ParseError> {
-        Ok(u16::from_be_bytes(
-            self.take(2)?.try_into().expect("exact width"),
-        ))
+        let bytes = self
+            .take(2)?
+            .try_into()
+            .map_err(|_| self.error(ParseErrorKind::UnexpectedEof))?;
+        Ok(u16::from_be_bytes(bytes))
     }
 
     fn u4(&mut self) -> Result<u32, ParseError> {
-        Ok(u32::from_be_bytes(
-            self.take(4)?.try_into().expect("exact width"),
-        ))
+        let bytes = self
+            .take(4)?
+            .try_into()
+            .map_err(|_| self.error(ParseErrorKind::UnexpectedEof))?;
+        Ok(u32::from_be_bytes(bytes))
     }
 
     fn finish(&self) -> Result<(), ParseError> {

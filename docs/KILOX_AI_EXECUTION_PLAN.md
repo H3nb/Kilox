@@ -61,6 +61,8 @@ Fase 1 (Stabilisasi, WASM, & Pembersihan Utang Terbesar)
 
 ## FASE 1 — Stabilisasi Fondasi, Kesiapan Web/WASM, & Pembersihan Utang Terbesar
 
+**Selesai.** Seluruh tugas P1.1 hingga P1.5 telah diverifikasi.
+
 ### `P1.1` · Sinkronisasi Dokumen Sumber Kebenaran
 - **Status:** Selesai. Checkout memiliki 12 crate dan 215 sumber Java. Semua 25 tautan lokal pada empat dokumen utama terverifikasi, termasuk panduan Android.
 - **Tujuan:** Menghilangkan *AI context drift* agar seluruh sesi AI membaca fakta arsitektur yang seragam.
@@ -126,10 +128,9 @@ Fase 1 (Stabilisasi, WASM, & Pembersihan Utang Terbesar)
 ---
 
 ### `P1.5` · Kunci Lint Anti-Panic di 5 Crate Bersih
-- **Tujuan:** Menutup kebocoran panic produksi pada crate yang sudah hampir bersih.
-- **File Target:** `crates/{kilox-3d,kilox-host,kilox-graphics,kilox-classfile,kilox-ffi}/src/lib.rs` (serta perbaikan 5 lokasi `.unwrap()`/`.expect()` non-test di `kilox-classfile/src/classfile.rs:193,199`, `kilox-graphics/src/graphics/polygon.rs:38`, dan `kilox-host`).
-- **Keputusan Implementasi:** Ganti 5 pemanggilan tersebut dengan `Result`/early-return, lalu tambahkan `#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used, clippy::panic))]` di kelima crate.
-- **Verifikasi & DoD:** `cargo clippy --locked -p kilox-3d -p kilox-host -p kilox-graphics -p kilox-classfile -p kilox-ffi --lib -- -D warnings` lulus bersih.
+- **Selesai.** Build produksi `kilox-3d`, `kilox-host`, `kilox-graphics`, `kilox-classfile`, dan `kilox-ffi` menerapkan `deny` untuk `clippy::unwrap_used`, `clippy::expect_used`, dan `clippy::panic`.
+- Empat lokasi produksi ditangani melalui error bertipe pada pembacaan u16/u32 dan atribut ukuran JAR, serta pengembalian dini jika poligon tidak memiliki sisi yang terlihat.
+- Format, Clippy produksi dengan fitur default dan semua fitur, Clippy workspace, build FFI WASM tanpa fitur default, dan tes terfokus lulus.
 
 ---
 

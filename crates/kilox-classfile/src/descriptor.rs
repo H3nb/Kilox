@@ -199,15 +199,17 @@ impl<'a> ApplicationDescriptor<'a> {
         jar: &'jar [u8],
         limits: ArchiveLimits,
     ) -> Result<(PackageArchive<'jar>, ManifestMain), PackageMatchError> {
-        for name in SUITE_IDENTITY
-            .into_iter()
-            .chain(["MIDlet-Jar-URL", "MIDlet-Jar-Size"])
-        {
+        for name in SUITE_IDENTITY.into_iter().chain(["MIDlet-Jar-URL"]) {
             if self.get(name).is_none_or(str::is_empty) {
                 return Err(PackageMatchError::MissingDescriptorAttribute(name));
             }
         }
-        let size = self.get("MIDlet-Jar-Size").expect("required attribute");
+        let size = self
+            .get("MIDlet-Jar-Size")
+            .filter(|size| !size.is_empty())
+            .ok_or(PackageMatchError::MissingDescriptorAttribute(
+                "MIDlet-Jar-Size",
+            ))?;
         if !size.bytes().all(|byte| byte.is_ascii_digit()) {
             return Err(PackageMatchError::InvalidJarSize);
         }
@@ -274,6 +276,19 @@ mod tests {
         assert_eq!(descriptor.get("midlet-name"), Some("other"));
         assert_eq!(descriptor.get("MIDLET-NAME"), None);
         assert_eq!(descriptor.get("Judul-名"), Some("dua \t tiga"));
+    }
+
+    #[test]
+    fn archive_matching_rejects_missing_or_blank_jar_size() {
+        let required = "MIDlet-Name: Proof\nMIDlet-Version: 1.0\nMIDlet-Vendor: Project\nMIDlet-Jar-URL: proof.jar\n";
+        for size in ["", "MIDlet-Jar-Size: \t\n"] {
+            let jad = format!("{required}{size}");
+            let descriptor = ApplicationDescriptor::parse(jad.as_bytes()).unwrap();
+            assert_eq!(
+                descriptor.open_matching_archive(&[]).unwrap_err(),
+                PackageMatchError::MissingDescriptorAttribute("MIDlet-Jar-Size")
+            );
+        }
     }
 
     #[test]

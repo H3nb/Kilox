@@ -5,6 +5,10 @@
 //! exposed through UniFFI (Kotlin/Swift), `wasm-bindgen`, or C-ABI shims.
 
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+)]
 
 use std::fmt;
 
