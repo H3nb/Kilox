@@ -2,14 +2,8 @@
 use std::collections::VecDeque;
 
 use crate::execution::MAX_VIRTUAL_NANOS;
-use crate::surface::Point;
 pub use kilox_host::{InputEvent, KeyInput, PointerInput, TimedInput};
 const MAX_PENDING: usize = 128;
-const HEADER_BYTES: usize = 8 + 2;
-const KEY_BYTES: usize = 8 + 1 + 4;
-const POINTER_BYTES: usize = KEY_BYTES + 4;
-pub(super) const MAX_WIRE_BYTES: usize = HEADER_BYTES + MAX_PENDING * POINTER_BYTES;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct QueuedInput {
     at_nanos: u64,
@@ -23,7 +17,6 @@ pub enum TimelineError {
     InThePast,
     QueueFull,
     AllocationFailed,
-    InvalidImage,
     Paused,
     PointerUnavailable,
 }
@@ -122,134 +115,24 @@ impl SessionTimeline {
             self.pending.pop_front();
         }
     }
-
-    pub(super) fn has_pointer(&self) -> bool {
-        self.pending
-            .iter()
-            .any(|input| matches!(input.event, InputEvent::Pointer(_)))
-    }
-
-    pub(super) fn wire_len(&self) -> usize {
-        HEADER_BYTES
-            + self
-                .pending
-                .iter()
-                .map(|input| match input.event {
-                    InputEvent::Key(_) => KEY_BYTES,
-                    InputEvent::Pointer(_) => POINTER_BYTES,
-                    _ => KEY_BYTES,
-                })
-                .sum::<usize>()
-    }
-
-    pub(super) fn encode_into(&self, image: &mut Vec<u8>) {
-        image.extend_from_slice(&self.now_nanos.to_be_bytes());
-        image.extend_from_slice(&(self.pending.len() as u16).to_be_bytes());
-        for input in &self.pending {
-            image.extend_from_slice(&input.at_nanos.to_be_bytes());
-            let (tag, first, second) = match input.event {
-                InputEvent::Key(KeyInput::Pressed(code)) => (1, code, None),
-                InputEvent::Key(KeyInput::Released(code)) => (2, code, None),
-                InputEvent::Pointer(PointerInput::Pressed(point)) => (3, point.x, Some(point.y)),
-                InputEvent::Pointer(PointerInput::Dragged(point)) => (4, point.x, Some(point.y)),
-                InputEvent::Pointer(PointerInput::Released(point)) => (5, point.x, Some(point.y)),
-                _ => (0, 0, None),
-            };
-            image.push(tag);
-            image.extend_from_slice(&first.to_be_bytes());
-            if let Some(second) = second {
-                image.extend_from_slice(&second.to_be_bytes());
-            }
-        }
-    }
-
-    pub(super) fn decode(
-        bytes: &[u8],
-        pointer_version: bool,
-    ) -> Result<(Self, &[u8]), TimelineError> {
-        let (header, bytes) = bytes
-            .split_first_chunk::<HEADER_BYTES>()
-            .ok_or(TimelineError::InvalidImage)?;
-        let (now, count) = header
-            .split_first_chunk::<8>()
-            .expect("fixed timeline header");
-        let now_nanos = u64::from_be_bytes(*now);
-        let count = usize::from(u16::from_be_bytes(
-            count.try_into().expect("fixed event count"),
-        ));
-        if now_nanos > MAX_VIRTUAL_NANOS || count > MAX_PENDING {
-            return Err(TimelineError::InvalidImage);
-        }
-        let mut rest = bytes;
-        let mut pending = VecDeque::<QueuedInput>::new();
-        pending
-            .try_reserve_exact(count)
-            .map_err(|_| TimelineError::AllocationFailed)?;
-        for _ in 0..count {
-            let (event, remaining) = rest
-                .split_first_chunk::<KEY_BYTES>()
-                .ok_or(TimelineError::InvalidImage)?;
-            rest = remaining;
-            let (at, key) = event
-                .split_first_chunk::<8>()
-                .expect("fixed event timestamp");
-            let at_nanos = u64::from_be_bytes(*at);
-            if at_nanos > MAX_VIRTUAL_NANOS
-                || pending.back().is_some_and(|last| last.at_nanos > at_nanos)
-            {
-                return Err(TimelineError::InvalidImage);
-            }
-            let code = i32::from_be_bytes(key[1..].try_into().expect("fixed key code"));
-            let event = match key[0] {
-                1 => InputEvent::Key(KeyInput::Pressed(code)),
-                2 => InputEvent::Key(KeyInput::Released(code)),
-                tag @ 3..=5 if pointer_version => {
-                    let (y, remaining) = rest
-                        .split_first_chunk::<4>()
-                        .ok_or(TimelineError::InvalidImage)?;
-                    rest = remaining;
-                    let point = Point {
-                        x: code,
-                        y: i32::from_be_bytes(*y),
-                    };
-                    InputEvent::Pointer(match tag {
-                        3 => PointerInput::Pressed(point),
-                        4 => PointerInput::Dragged(point),
-                        _ => PointerInput::Released(point),
-                    })
-                }
-                _ => return Err(TimelineError::InvalidImage),
-            };
-            pending.push_back(QueuedInput { at_nanos, event });
-        }
-        Ok((Self { now_nanos, pending }, rest))
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::surface::Point;
 
     #[test]
-    fn pointer_records_require_the_pointer_version_and_both_coordinates() {
+    fn queued_pointer_retains_both_coordinates_until_its_timestamp() {
         let mut timeline = SessionTimeline::default();
-        timeline
-            .enqueue_pointer(12, PointerInput::Dragged(Point { x: -3, y: 4 }))
-            .unwrap();
-        let mut bytes = Vec::new();
-        timeline.encode_into(&mut bytes);
-        assert_eq!(bytes.len(), timeline.wire_len());
-        assert_eq!(
-            SessionTimeline::decode(&bytes, true),
-            Ok((timeline, &[][..]))
-        );
-        assert_eq!(
-            SessionTimeline::decode(&bytes, false),
-            Err(TimelineError::InvalidImage)
-        );
-        assert_eq!(
-            SessionTimeline::decode(&bytes[..bytes.len() - 1], true),
-            Err(TimelineError::InvalidImage)
-        );
+        let pointer = PointerInput::Dragged(Point { x: -3, y: 4 });
+        timeline.enqueue_pointer(12, pointer).unwrap();
+        assert_eq!(timeline.ready_event(), None);
+        timeline.advance(11).unwrap();
+        assert_eq!(timeline.ready_event(), None);
+        timeline.advance(1).unwrap();
+        assert_eq!(timeline.ready_event(), Some(InputEvent::Pointer(pointer)));
+        timeline.consume_event();
+        assert_eq!(timeline.ready_event(), None);
     }
 }

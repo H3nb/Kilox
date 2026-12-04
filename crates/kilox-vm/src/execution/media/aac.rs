@@ -30,14 +30,6 @@ impl AacClip {
     pub fn duration(&self) -> u64 {
         self.duration_nanos
     }
-
-    pub fn valid(&self) -> bool {
-        !self.bytes.is_empty()
-            && self.bytes.len() <= MAX_WAVE_BYTES
-            && (1..=2).contains(&self.channels)
-            && (1..=192_000).contains(&self.sample_rate_hz)
-            && self.duration_nanos > 0
-    }
 }
 
 #[derive(Debug, PartialEq, Eq)]

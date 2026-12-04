@@ -253,17 +253,6 @@ impl Call {
     }
 }
 
-pub(super) fn uses_parse(program: &IntProgram) -> bool {
-    program
-        .methods
-        .iter()
-        .flat_map(|method| &method.instructions)
-        .any(|instruction| {
-            matches!(instruction.op, Op::BoxedIntegral(call)
-                if call.can_throw(ClassId::NumberFormatException))
-        })
-}
-
 pub(super) fn install_fields(
     environment: &mut ClassEnvironment,
     fields: &mut Vec<FieldProgram>,

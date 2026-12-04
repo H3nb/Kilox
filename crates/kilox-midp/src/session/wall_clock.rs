@@ -3,8 +3,6 @@
 use super::TimelineError;
 
 const NANOS_PER_MILLI: u64 = 1_000_000;
-pub(super) const WIRE_BYTES: usize = 12;
-
 #[derive(Clone, Copy)]
 pub(super) struct WallClock {
     millis: i64,
@@ -33,23 +31,5 @@ impl WallClock {
                 .ok_or(TimelineError::TimeLimit)?,
             nanos: (remainder % NANOS_PER_MILLI) as u32,
         })
-    }
-
-    pub(super) fn encode_into(self, bytes: &mut Vec<u8>) {
-        bytes.extend_from_slice(&self.millis.to_be_bytes());
-        bytes.extend_from_slice(&self.nanos.to_be_bytes());
-    }
-
-    pub(super) fn decode(bytes: &[u8]) -> Option<(Self, &[u8])> {
-        let (millis, rest) = bytes.split_first_chunk::<8>()?;
-        let (nanos, rest) = rest.split_first_chunk::<4>()?;
-        let nanos = u32::from_be_bytes(*nanos);
-        (u64::from(nanos) < NANOS_PER_MILLI).then_some((
-            Self {
-                millis: i64::from_be_bytes(*millis),
-                nanos,
-            },
-            rest,
-        ))
     }
 }

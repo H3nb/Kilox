@@ -52,10 +52,6 @@ impl Encoding {
             Self::String => ValueType::Reference(ClassId::String),
         }
     }
-
-    pub(super) fn can_throw(self, class: ClassId) -> bool {
-        self == Self::Chars && class == ClassId::NullPointerException
-    }
 }
 
 pub(super) fn has_standard(environment: &ClassEnvironment) -> bool {
@@ -653,54 +649,6 @@ pub(super) fn standard_error_field(
     environment
         .resolve_field(fields, SYSTEM, b"err", STREAM_DESCRIPTOR)
         .filter(|&field| fields[field].is_static)
-}
-
-pub(super) fn valid_instance(environment: &ClassEnvironment, object: &ObjectRecord) -> bool {
-    !environment.is_class_assignable(object.class, STREAM)
-        || object
-            .instance_fields()
-            .is_some_and(|fields| matches!(fields.first(), Some(Value::Object(_))))
-}
-
-pub(super) fn validate_standard(
-    program: &IntProgram,
-    fields: &[Value],
-    objects: &[ObjectRecord],
-) -> Result<(), CheckpointError> {
-    let Some(class) = program.class_environment.class(SYSTEM) else {
-        return Ok(());
-    };
-    let mut destinations = [(ObjectId(0), ObjectId(0)); 2];
-    for (&field, destination) in class.declared_fields.iter().zip(&mut destinations) {
-        let index = program.fields[field].slot;
-        let Some(Value::Object(stream)) = fields.get(index) else {
-            return Err(CheckpointError::InvalidObjectGraph);
-        };
-        let stream = heap_object(objects, *stream)
-            .filter(|object| object.class == STREAM)
-            .ok_or(CheckpointError::InvalidObjectGraph)?;
-        let Some(Value::Object(id)) = stream.instance_fields().and_then(|fields| fields.first())
-        else {
-            return Err(CheckpointError::InvalidObjectGraph);
-        };
-        let object = heap_object(objects, *id)
-            .filter(|object| object.class == ClassId::ByteArrayOutputStream)
-            .ok_or(CheckpointError::InvalidObjectGraph)?;
-        let Some([Value::Object(buffer), Value::Int(count), ..]) = object.instance_fields() else {
-            return Err(CheckpointError::InvalidObjectGraph);
-        };
-        let length = heap_object(objects, *buffer)
-            .and_then(ObjectRecord::array_len)
-            .ok_or(CheckpointError::InvalidObjectGraph)?;
-        if *count < 0 || *count as usize > length {
-            return Err(CheckpointError::InvalidObjectGraph);
-        }
-        *destination = (*id, *buffer);
-    }
-    if destinations[0].0 == destinations[1].0 || destinations[0].1 == destinations[1].1 {
-        return Err(CheckpointError::InvalidObjectGraph);
-    }
-    Ok(())
 }
 
 pub(super) fn is_standard_sink(vm: &IntMachine, receiver: ObjectId) -> bool {

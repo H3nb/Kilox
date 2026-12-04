@@ -55,11 +55,6 @@ impl Renderer3dSlot {
             images.retain_textures(live);
         }
     }
-
-    pub(super) fn invalidate_caches(&mut self) {
-        self.primary.invalidate_caches();
-        self.immediate_images = None;
-    }
 }
 
 impl std::fmt::Debug for Renderer3dSlot {
@@ -878,19 +873,6 @@ fn device_backlight_slot(program: &IntProgram) -> Option<usize> {
         .iter()
         .find(|field| is_device_backlight_field(program, field))
         .map(|field| field.slot)
-}
-
-pub(super) fn uses_device_lights(program: &IntProgram) -> bool {
-    device_backlight_slot(program).is_some()
-}
-
-pub(super) fn valid_device_lights_static(
-    program: &IntProgram,
-    field: &FieldProgram,
-    value: Value,
-) -> bool {
-    !is_device_backlight_field(program, field)
-        || matches!(value, Value::Int(encoded) if (0..=101).contains(&encoded))
 }
 
 pub(super) fn device_backlight_level(program: &IntProgram, statics: &[Value]) -> Option<u8> {

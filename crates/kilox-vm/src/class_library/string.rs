@@ -5,7 +5,7 @@
 //! See `docs/archive/cldc-library-coverage.md` for source and rights limitations.
 //!
 //! Guest null/type checks, exception construction, identities, interning and
-//! heap/checkpoint integration belong to the VM caller. No Rust Unicode case
+//! heap integration belong to the VM caller. No Rust Unicode case
 //! conversion or scalar-value normalization is applied to guest characters.
 
 use std::ops::Range;

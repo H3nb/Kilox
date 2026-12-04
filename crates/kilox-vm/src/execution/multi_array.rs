@@ -4,7 +4,7 @@
 use super::*;
 use std::collections::BTreeSet;
 
-// The checkpoint class-tag ranges reserve 4,096 typed array identities.
+// Class-mirror tags reserve 4,096 typed array identities.
 const MAX_TYPED_ARRAY_CLASSES: usize = 0x1000;
 
 pub(super) fn rank(descriptor: &[u8]) -> usize {

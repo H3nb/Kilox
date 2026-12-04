@@ -29,6 +29,7 @@ impl Mp3Clip {
         self.duration_nanos
     }
 
+    #[cfg(test)]
     pub fn valid(&self) -> bool {
         !self.bytes.is_empty()
             && self.bytes.len() <= MAX_WAVE_BYTES

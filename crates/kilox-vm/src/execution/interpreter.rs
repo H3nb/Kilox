@@ -73,15 +73,6 @@ impl IntMachine {
         self.next_object_id = id.0.checked_add(1).expect("reserved object identity");
     }
 
-    pub(super) fn needs_explicit_heap_ids(&self) -> bool {
-        self.next_object_id != self.objects.len() as u64 + 1
-            || self
-                .objects
-                .iter()
-                .enumerate()
-                .any(|(index, object)| object.id.0 != index as u64 + 1)
-    }
-
     pub(super) fn host_handle(&self, id: ObjectId) -> HostObjectHandle {
         HostObjectHandle::new(id, self.host_object_scope)
     }
@@ -896,146 +887,6 @@ impl IntMachine {
         Ok(())
     }
 
-    /// Encode a bounded running state. Programs prepared from mutable parsed
-    /// class models are intentionally executable but have no byte-bound image
-    /// identity and therefore cannot be checkpointed.
-    #[cfg(feature = "legacy-checkpoint")]
-    pub fn checkpoint(&self) -> Result<Vec<u8>, CheckpointError> {
-        if self
-            .m3g_runtime
-            .as_ref()
-            .is_some_and(natives::m3g::M3gRuntime::has_active_target)
-            || self
-                .pending_host_call
-                .is_some_and(|call| call.operation == HostOperation::UnsupportedResource)
-        {
-            return Err(CheckpointError::UnsupportedWhileActive);
-        }
-        let identity = self
-            .program
-            .checkpoint_identity
-            .as_ref()
-            .ok_or(CheckpointError::UnboundProgram)?;
-        validate_checkpoint_state(
-            &self.program,
-            identity,
-            CheckpointState {
-                static_fields: &self.static_fields,
-                objects: &self.objects,
-                frames: &self.frames,
-                outcome: self.outcome,
-                pending_host_call: self.pending_host_call,
-                next_request_sequence: self.next_request_sequence,
-            },
-        )?;
-        encode_checkpoint(self, identity)
-    }
-
-    /// Returns `CheckpointError::UnsupportedFormatVersion` when compiled without the
-    /// `legacy-checkpoint` feature.
-    #[cfg(not(feature = "legacy-checkpoint"))]
-    pub fn checkpoint(&self) -> Result<Vec<u8>, CheckpointError> {
-        Err(CheckpointError::UnsupportedFormatVersion)
-    }
-
-    /// Validate an image against this machine's immutable prepared program,
-    /// build a complete candidate off to the side, then replace logical state
-    /// in one commit. This convenience path restores only unbound images into
-    /// unbound targets; host-aware restores use the identity-provider method.
-    /// Every error leaves this machine unchanged.
-    pub fn restore_checkpoint(&mut self, image: &[u8]) -> Result<(), CheckpointError> {
-        self.restore_checkpoint_inner(image, None).map(|_| ())
-    }
-
-    /// Restore and reserve callback authority only after the complete candidate
-    /// image has passed validation. A pending pure call is returned for
-    /// dispatch under the new activation.
-    pub fn restore_checkpoint_with_provider<P: HostIdentityProvider>(
-        &mut self,
-        image: &[u8],
-        provider: &mut P,
-    ) -> Result<Option<HostRequest>, CheckpointError> {
-        self.restore_checkpoint_inner(image, Some(provider))
-    }
-
-    #[cfg(not(feature = "legacy-checkpoint"))]
-    pub(super) fn restore_checkpoint_inner(
-        &mut self,
-        _image: &[u8],
-        _provider: Option<&mut dyn HostIdentityProvider>,
-    ) -> Result<Option<HostRequest>, CheckpointError> {
-        Err(CheckpointError::UnsupportedFormatVersion)
-    }
-
-    #[cfg(feature = "legacy-checkpoint")]
-    pub(super) fn restore_checkpoint_inner(
-        &mut self,
-        image: &[u8],
-        provider: Option<&mut dyn HostIdentityProvider>,
-    ) -> Result<Option<HostRequest>, CheckpointError> {
-        // Target eligibility is checked before parsing or comparing the image
-        // identity, so a live request is never displaced by an image.
-        if self.outcome != MachineOutcome::Running || self.pending_host_call.is_some() {
-            return Err(CheckpointError::BusyTarget);
-        }
-        if self.host_binding == HostBindingState::Retired {
-            return Err(CheckpointError::TargetRetired);
-        }
-        let identity = self
-            .program
-            .checkpoint_identity
-            .as_ref()
-            .ok_or(CheckpointError::UnboundProgram)?;
-        let candidate = decode_checkpoint(&self.program, identity, image)?;
-        self.validate_out_of_memory_reserve(&candidate.objects)?;
-        class_init::validate(
-            &self.program,
-            &candidate.class_initialization,
-            [(0, candidate.frames.as_slice(), None)],
-        )?;
-        class_init::validate_static_fields(
-            &self.program,
-            &candidate.class_initialization,
-            &candidate.static_fields,
-        )?;
-        validate_checkpoint_state(
-            &self.program,
-            identity,
-            CheckpointState {
-                static_fields: &candidate.static_fields,
-                objects: &candidate.objects,
-                frames: &candidate.frames,
-                outcome: candidate.outcome,
-                pending_host_call: candidate.pending_host_call,
-                next_request_sequence: candidate.next_request_sequence,
-            },
-        )?;
-
-        let new_binding = self
-            .host_binding
-            .for_restore(candidate.pending_host_call.is_some(), provider)?;
-
-        self.static_fields = candidate.static_fields;
-        self.class_initialization = candidate.class_initialization;
-        self.refresh_class_init_flags();
-        self.literal_string_ids.fill(None);
-        self.user_instance_field_slots_total = None;
-        self.frame_scratch.clear();
-        self.exited_method_monitors.clear();
-        self.objects = super::heap::ObjectHeap::from_vec(candidate.objects);
-        self.rebuild_heap_accounting();
-        self.next_object_id = candidate.next_object_id;
-        self.incomplete_scan_from = 1;
-        self.incomplete_clean = false;
-        self.frames = candidate.frames;
-        self.pending_host_call = candidate.pending_host_call;
-        self.next_request_sequence = candidate.next_request_sequence;
-        self.outcome = candidate.outcome;
-        self.host_binding = new_binding;
-        self.host_object_scope = next_host_object_scope();
-        Ok(self.pending_host_request())
-    }
-
     pub(super) fn tracked_user_instance_field_slots(&self) -> Option<usize> {
         if let Some((len, total)) = self.user_instance_field_slots_total {
             if len == self.objects.len() {
@@ -1150,26 +1001,6 @@ impl IntMachine {
             stack.clear();
             locals.clear();
             self.frame_scratch.push((stack, locals));
-        }
-    }
-
-    pub(super) fn rebuild_heap_accounting(&mut self) {
-        self.string_bytes = 0;
-        self.string_buffer_bytes = 0;
-        self.image_bytes = 0;
-        self.fixed_array_bytes = 0;
-        self.record_enumeration_count = 0;
-        self.player_objects.clear();
-        for object in &self.objects {
-            self.string_bytes += object.string_bytes();
-            self.string_buffer_bytes += object.string_buffer_bytes();
-            self.image_bytes += object.image_bytes();
-            self.fixed_array_bytes += object.fixed_array_bytes();
-            match object.body {
-                ObjectBody::Player(_) => self.player_objects.push(object.id),
-                ObjectBody::RecordEnumeration(_) => self.record_enumeration_count += 1,
-                _ => {}
-            }
         }
     }
 

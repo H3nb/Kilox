@@ -4,11 +4,14 @@ use super::*;
 
 impl IntProgram {
     pub fn uses_midlet_app_property(&self) -> bool {
-        uses_midlet_app_property(self)
+        self.methods
+            .iter()
+            .flat_map(|method| &method.instructions)
+            .any(|instruction| matches!(instruction.op, Op::MidletAppProperty(..)))
     }
 
     /// Prepare one static `()I` root from a closed set of exact class files.
-    /// Class inputs are canonically ordered by internal name for image identity.
+    /// Class inputs are ordered by internal name before preparation.
     pub fn prepare_class_bundle_from_bytes(
         class_files: &[&[u8]],
         entry_class: &[u8],
@@ -40,7 +43,6 @@ impl IntProgram {
     /// Prepare an explicitly named root from the JAR's closed class bundle.
     ///
     /// Class paths must match their declared internal names byte for byte.
-    /// Execution and checkpoint identity use the class bytes and qualified root.
     pub fn prepare_class_bundle_from_jar(
         jar: &[u8],
         entry_class: &[u8],
@@ -151,7 +153,6 @@ impl IntProgram {
         mode: BundleMode,
     ) -> Result<Self, ReferenceProgramError> {
         diagnostics::clear_prepare_detail();
-        let scheduler = mode != BundleMode::Singleton;
         let limits = BundleLimits::for_midlet(mode == BundleMode::MidletSession);
         let root_count = match mode {
             BundleMode::Singleton | BundleMode::ConstructorSession | BundleMode::MidletSession => {
@@ -197,26 +198,14 @@ impl IntProgram {
                     PrepareErrorKind::InvalidClassReference,
                 )));
             }
-            parsed.push((name, bytes, class));
+            parsed.push((name, class));
         }
         parsed.sort_by(|left, right| left.0.cmp(right.0));
         let mut classes = Vec::new();
-        let mut canonical_bytes = Vec::new();
         classes
             .try_reserve_exact(parsed.len())
             .map_err(|_| ReferenceProgramError::AllocationFailed)?;
-        canonical_bytes
-            .try_reserve_exact(parsed.len())
-            .map_err(|_| ReferenceProgramError::AllocationFailed)?;
-        for (_, bytes, class) in parsed {
-            let mut owned = Vec::new();
-            owned
-                .try_reserve_exact(bytes.len())
-                .map_err(|_| ReferenceProgramError::AllocationFailed)?;
-            owned.extend_from_slice(bytes);
-            canonical_bytes.push(owned);
-            classes.push(class);
-        }
+        classes.extend(parsed.into_iter().map(|(_, class)| class));
         let mut callback_order = callbacks.to_vec();
         callback_order.sort_unstable();
         if callback_order.windows(2).any(|pair| pair[0] == pair[1]) {
@@ -225,41 +214,8 @@ impl IntProgram {
                 PrepareErrorKind::UnsupportedMethod("duplicate callback entry"),
             )));
         }
-        let mut program = prepare_bundle_program(&classes, roots, &callback_order, mode)
-            .map_err(ReferenceProgramError::Prepare)?;
-        let mut launch_entries = Vec::new();
-        launch_entries
-            .try_reserve_exact(roots.len())
-            .map_err(|_| ReferenceProgramError::AllocationFailed)?;
-        for (class, name, descriptor) in roots {
-            launch_entries.push((class.to_vec(), name.to_vec(), descriptor.to_vec()));
-        }
-        let (entry_class, entry_name, entry_descriptor) = launch_entries[0].clone();
-        program.checkpoint_identity = Some(ProgramIdentity {
-            preparation_mode: if mode == BundleMode::MidletSession {
-                CHECKPOINT_MIDLET_PREPARATION_MODE
-            } else if scheduler {
-                CHECKPOINT_SCHEDULER_PREPARATION_MODE
-            } else {
-                CHECKPOINT_REFERENCE_PREPARATION_MODE
-            },
-            entry_class,
-            entry_name,
-            entry_descriptor,
-            launch_entries,
-            callback_entries: callback_order
-                .iter()
-                .map(|callback| {
-                    (
-                        callback.receiver_class.to_vec(),
-                        callback.name.to_vec(),
-                        callback.descriptor.to_vec(),
-                    )
-                })
-                .collect(),
-            class_files: canonical_bytes,
-        });
-        Ok(program)
+        prepare_bundle_program(&classes, roots, &callback_order, mode)
+            .map_err(ReferenceProgramError::Prepare)
     }
 
     pub(super) fn launch_constructor(&self) -> Option<&MethodProgram> {
@@ -315,7 +271,6 @@ impl IntProgram {
             call_sites: Vec::new(),
             class_environment: ClassEnvironment::bootstrap(),
             string_literals: Vec::new(),
-            checkpoint_identity: None,
         })
     }
 
@@ -478,7 +433,6 @@ impl IntProgram {
             call_sites: Vec::new(),
             class_environment: ClassEnvironment::bootstrap(),
             string_literals: Vec::new(),
-            checkpoint_identity: None,
         })
     }
 
@@ -1234,66 +1188,32 @@ impl IntProgram {
             call_sites,
             class_environment,
             string_literals,
-            checkpoint_identity: None,
         })
     }
 
-    /// Parse and prepare a bounded reference program while retaining the exact
-    /// input bytes and selected entry identity required by checkpoint binding.
+    /// Parse and prepare a bounded reference program from class bytes.
     pub fn prepare_reference_program_from_bytes(
         class_bytes: &[u8],
         entry_name: &[u8],
         entry_descriptor: &[u8],
     ) -> Result<Self, ReferenceProgramError> {
-        if class_bytes.len() > MAX_CHECKPOINT_CLASS_BYTES
+        if class_bytes.len() > MAX_CLASS_INPUT_BYTES
             || entry_name.len() > usize::from(u16::MAX)
             || entry_descriptor.len() > usize::from(u16::MAX)
         {
             return Err(ReferenceProgramError::InputTooLarge);
         }
         let class = parse_class(class_bytes).map_err(ReferenceProgramError::ClassFile)?;
-        let mut program = Self::prepare_reference_program(&class, entry_name, entry_descriptor)
-            .map_err(ReferenceProgramError::Prepare)?;
-        let mut owned_name = Vec::new();
-        owned_name
-            .try_reserve_exact(entry_name.len())
-            .map_err(|_| ReferenceProgramError::AllocationFailed)?;
-        owned_name.extend_from_slice(entry_name);
-        let mut owned_descriptor = Vec::new();
-        owned_descriptor
-            .try_reserve_exact(entry_descriptor.len())
-            .map_err(|_| ReferenceProgramError::AllocationFailed)?;
-        owned_descriptor.extend_from_slice(entry_descriptor);
-        let mut owned_class = Vec::new();
-        owned_class
-            .try_reserve_exact(class_bytes.len())
-            .map_err(|_| ReferenceProgramError::AllocationFailed)?;
-        owned_class.extend_from_slice(class_bytes);
-        let entry_class = class
-            .class_name_bytes()
-            .ok_or_else(|| {
-                ReferenceProgramError::Prepare(error(0, PrepareErrorKind::InvalidClassReference))
-            })?
-            .to_vec();
-        program.checkpoint_identity = Some(ProgramIdentity {
-            preparation_mode: CHECKPOINT_REFERENCE_PREPARATION_MODE,
-            entry_class: entry_class.clone(),
-            entry_name: owned_name,
-            entry_descriptor: owned_descriptor,
-            launch_entries: vec![(entry_class, entry_name.to_vec(), entry_descriptor.to_vec())],
-            callback_entries: Vec::new(),
-            class_files: vec![owned_class],
-        });
-        Ok(program)
+        Self::prepare_reference_program(&class, entry_name, entry_descriptor)
+            .map_err(ReferenceProgramError::Prepare)
     }
 
-    /// Prepare a scheduler launch plan and bind it to the exact class bytes and
-    /// ordered roots for version-6 scheduler checkpoints.
+    /// Prepare a scheduler launch plan with ordered roots from class bytes.
     pub fn prepare_scheduler_program_from_bytes(
         class_bytes: &[u8],
         entries: &[(&[u8], &[u8])],
     ) -> Result<Self, ReferenceProgramError> {
-        if class_bytes.len() > MAX_CHECKPOINT_CLASS_BYTES
+        if class_bytes.len() > MAX_CLASS_INPUT_BYTES
             || !(2..=MAX_THREADS).contains(&entries.len())
             || entries.iter().any(|(name, descriptor)| {
                 name.len() > usize::from(u16::MAX) || descriptor.len() > usize::from(u16::MAX)
@@ -1302,47 +1222,7 @@ impl IntProgram {
             return Err(ReferenceProgramError::InputTooLarge);
         }
         let class = parse_class(class_bytes).map_err(ReferenceProgramError::ClassFile)?;
-        let mut program = Self::prepare_scheduler_program(&class, entries)
-            .map_err(ReferenceProgramError::Prepare)?;
-        let mut launch_entries = Vec::new();
-        launch_entries
-            .try_reserve_exact(entries.len())
-            .map_err(|_| ReferenceProgramError::AllocationFailed)?;
-        let class_name = class.class_name_bytes().ok_or_else(|| {
-            ReferenceProgramError::Prepare(error(0, PrepareErrorKind::InvalidClassReference))
-        })?;
-        for (name, descriptor) in entries {
-            let mut owned_name = Vec::new();
-            owned_name
-                .try_reserve_exact(name.len())
-                .map_err(|_| ReferenceProgramError::AllocationFailed)?;
-            owned_name.extend_from_slice(name);
-            let mut owned_descriptor = Vec::new();
-            owned_descriptor
-                .try_reserve_exact(descriptor.len())
-                .map_err(|_| ReferenceProgramError::AllocationFailed)?;
-            owned_descriptor.extend_from_slice(descriptor);
-            launch_entries.push((class_name.to_vec(), owned_name, owned_descriptor));
-        }
-        let (_, entry_name, entry_descriptor) = launch_entries
-            .first()
-            .expect("root count validated")
-            .clone();
-        let mut owned_class = Vec::new();
-        owned_class
-            .try_reserve_exact(class_bytes.len())
-            .map_err(|_| ReferenceProgramError::AllocationFailed)?;
-        owned_class.extend_from_slice(class_bytes);
-        program.checkpoint_identity = Some(ProgramIdentity {
-            preparation_mode: CHECKPOINT_SCHEDULER_PREPARATION_MODE,
-            entry_class: class_name.to_vec(),
-            entry_name,
-            entry_descriptor,
-            launch_entries,
-            callback_entries: Vec::new(),
-            class_files: vec![owned_class],
-        });
-        Ok(program)
+        Self::prepare_scheduler_program(&class, entries).map_err(ReferenceProgramError::Prepare)
     }
 
     pub fn code_len(&self) -> usize {

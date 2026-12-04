@@ -43,16 +43,6 @@ impl DoubleTextCall {
             Self::ToString => ValueType::Reference(ClassId::String),
         }
     }
-
-    pub(super) fn can_throw(self, class: ClassId) -> bool {
-        match self {
-            Self::ParseDouble => matches!(
-                class,
-                ClassId::NullPointerException | ClassId::NumberFormatException
-            ),
-            Self::ToString => false,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,14 +108,6 @@ impl ScalarBitsCall {
             Self::LongBitsToDouble => ValueType::Double,
         }
     }
-
-    pub(super) fn uses_float(self) -> bool {
-        matches!(self, Self::FloatToIntBits | Self::IntBitsToFloat)
-    }
-
-    pub(super) fn uses_double(self) -> bool {
-        matches!(self, Self::DoubleToLongBits | Self::LongBitsToDouble)
-    }
 }
 
 impl Comparison {
@@ -177,22 +159,6 @@ impl ObjectMonitorCall {
             Self::Wait | Self::Notify | Self::NotifyAll => &[],
             Self::WaitTimeout => &[ValueType::Long],
             Self::WaitTimeoutNanos => &[ValueType::Long, ValueType::Int],
-        }
-    }
-
-    pub(super) fn can_throw(self, class: ClassId) -> bool {
-        match class {
-            ClassId::NullPointerException | ClassId::IllegalMonitorStateException => true,
-            ClassId::InterruptedException => {
-                matches!(
-                    self,
-                    Self::Wait | Self::WaitTimeout | Self::WaitTimeoutNanos
-                )
-            }
-            ClassId::IllegalArgumentException => {
-                matches!(self, Self::WaitTimeout | Self::WaitTimeoutNanos)
-            }
-            _ => false,
         }
     }
 }
@@ -565,20 +531,6 @@ pub(super) fn is_array_class(class: ClassId) -> bool {
             | ClassId::DoubleArray
             | ClassId::ObjectArray
             | ClassId::TypedArray(_)
-    )
-}
-
-pub(super) fn is_reference_array_class(class: ClassId) -> bool {
-    matches!(class, ClassId::ObjectArray | ClassId::TypedArray(_))
-}
-
-pub(super) fn is_array_exception(class: ClassId) -> bool {
-    matches!(
-        class,
-        ClassId::IndexOutOfBoundsException
-            | ClassId::ArrayIndexOutOfBoundsException
-            | ClassId::NegativeArraySizeException
-            | ClassId::ArrayStoreException
     )
 }
 

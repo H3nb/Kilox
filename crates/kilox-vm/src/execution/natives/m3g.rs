@@ -52,13 +52,6 @@ impl Default for M3gRuntime {
     }
 }
 
-#[cfg(feature = "legacy-checkpoint")]
-impl M3gRuntime {
-    pub(in crate::execution) fn has_active_target(&self) -> bool {
-        self.bound_target.is_some()
-    }
-}
-
 fn ensure_runtime(machine: &mut IntMachine) -> (&mut M3gRuntime, &mut dyn Renderer3d) {
     let rt = machine.m3g_runtime.get_or_insert_with(M3gRuntime::default);
     let renderer = machine

@@ -6,7 +6,7 @@ use super::*;
 /// Bounded guest heap budgets for a MIDlet session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MidletHeapProfile {
-    /// Existing 64-record behavior, including the current checkpoint identity.
+    /// Compact profile with a 64-record limit.
     #[default]
     Legacy,
     /// A 256-record heap.

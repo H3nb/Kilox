@@ -39,6 +39,7 @@ impl SystemCall {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn can_throw(self, class: ClassId) -> bool {
         match self {
             Self::GetProperty => matches!(
@@ -130,7 +131,7 @@ impl IntMachine {
             SystemCall::IdentityHashCode => match argument {
                 Value::Null => Ok(Some(Value::Int(0))),
                 Value::Object(id) if heap_object(&self.objects, id).is_some() => {
-                    // Heap compaction and fresh-process restore preserve guest ObjectId.
+                    // Heap compaction preserves guest ObjectId.
                     Ok(Some(Value::Int(id.0 as i32)))
                 }
                 _ => Err(ExecutionError::InvalidHeapState.into()),

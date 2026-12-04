@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Callback programs for building RMS enumeration indexes.
-//! Their instruction positions and local slots are part of legacy restore.
 
 use super::*;
 
@@ -9,18 +8,6 @@ const INDEX_LOCAL: usize = 5;
 const REBUILD_INDEX_LOCAL: usize = 2;
 const REBUILD_COMPARISON_LOCAL: usize = 3;
 const COMPARISON_LOCAL: usize = 6;
-
-#[cfg(feature = "legacy-checkpoint")]
-pub(in crate::execution) fn generated(method: &MethodProgram) -> bool {
-    (method.owner == ClassId::RecordStore && method.name == FACTORY_NAME)
-        || (method.owner == ClassId::RecordEnumerationImpl && !method.constructor)
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-pub(in crate::execution) fn resumable_frame(method: &MethodProgram) -> bool {
-    method.owner == ClassId::RecordStore && method.name == FACTORY_NAME
-        || method.owner == ClassId::RecordEnumerationImpl
-}
 
 pub(in crate::execution) fn enqueue_factory(
     queue: &mut BundleMethodQueue<'_, '_>,

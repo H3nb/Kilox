@@ -9,7 +9,6 @@ const LONG_LABEL_SLOT: usize = 1;
 const COMMAND_TYPE_SLOT: usize = 2;
 const PRIORITY_SLOT: usize = 3;
 
-pub(super) const METHOD_ALLOWANCE: usize = 6;
 const COMMAND_NAME: &[u8] = b"javax/microedition/lcdui/Command";
 const LISTENER_NAME: &[u8] = b"javax/microedition/lcdui/CommandListener";
 pub(super) const ACTION: (&[u8], &[u8]) = (
@@ -61,10 +60,6 @@ impl CommandCall {
             Self::Label | Self::LongLabel => ValueType::Reference(ClassId::String),
         }
     }
-
-    pub(super) fn can_throw(self, class: ClassId) -> bool {
-        class == ClassId::NullPointerException
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,13 +98,6 @@ impl CommandConstructor {
             b"(Ljava/lang/String;Ljava/lang/String;II)V" => Some(Self::LongLabel),
             _ => None,
         }
-    }
-
-    pub(super) fn can_throw(self, class: ClassId) -> bool {
-        matches!(
-            class,
-            ClassId::NullPointerException | ClassId::IllegalArgumentException
-        )
     }
 }
 
@@ -330,14 +318,6 @@ pub(super) fn enqueue_builtin(
     Ok(id)
 }
 
-pub(super) fn resumable_frame(method: &MethodProgram) -> bool {
-    method.owner == ClassId::Command
-        && method
-            .instructions
-            .iter()
-            .any(|instruction| matches!(instruction.op, Op::CommandCall(_)))
-}
-
 fn native_method(call: CommandCall, access_flags: u16) -> MethodProgram {
     let (name, descriptor) = call.signature();
     let result = call.result();
@@ -427,26 +407,6 @@ fn constructor_method(constructor: CommandConstructor) -> MethodProgram {
     method.code_len = 6;
     method.name = name.to_vec();
     method
-}
-
-pub(super) fn uses(program: &IntProgram) -> bool {
-    form::uses_alerts(program)
-        || program_references_class(program, |class| {
-            matches!(class, ClassId::Command | ClassId::CommandListener)
-        })
-        || program.class_environment.users.iter().any(|class| {
-            program
-                .class_environment
-                .is_assignable(class.id, ClassId::Command)
-                || program
-                    .class_environment
-                    .is_assignable(class.id, ClassId::CommandListener)
-        })
-        || program
-            .methods
-            .iter()
-            .flat_map(|method| &method.instructions)
-            .any(|instruction| matches!(instruction.op, Op::CommandCall(_) | Op::CommandInit(_)))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -639,12 +599,4 @@ pub(super) fn constant_record(id: ObjectId, label: ObjectId, command_type: i32) 
             Value::Int(0),
         ]),
     }
-}
-
-pub(super) fn valid_object(
-    program: &IntProgram,
-    object: &ObjectRecord,
-    objects: &[ObjectRecord],
-) -> bool {
-    command_data(program, objects, object.id).is_some()
 }

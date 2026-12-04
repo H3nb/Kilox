@@ -512,63 +512,9 @@ impl SchedulerMachine {
     }
 }
 
-pub(super) fn is_sleep_continuation(program: &IntProgram, frame: &IntFrame) -> bool {
-    frame.position > 0
-        && program.methods[frame.method].instructions[frame.position - 1].op
-            == Op::JavaThread(ThreadCall::Sleep)
-}
-
-pub(super) fn uses_sleep(program: &IntProgram) -> bool {
-    program
-        .methods
-        .iter()
-        .flat_map(|method| &method.instructions)
-        .any(|instruction| instruction.op == Op::JavaThread(ThreadCall::Sleep))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[cfg(feature = "legacy-checkpoint")]
-    #[test]
-    fn restore_rejects_a_live_thread_without_a_context_association() {
-        let archive = PackageArchive::open(include_bytes!(
-            "../../../../tests/fixtures/cldc-thread-45_3.jar"
-        ))
-        .unwrap();
-        let program = IntProgram::prepare_session_bundle_from_archive(
-            &archive,
-            &[
-                (b"ThreadProof", b"start", b"()I"),
-                (b"ThreadProof", b"observe", b"()I"),
-                (b"ThreadProof", b"restart", b"()I"),
-            ],
-            &[],
-        )
-        .unwrap();
-        let mut machine = SchedulerMachine::new(program).unwrap();
-        let index = (0..200)
-            .find_map(|_| {
-                machine.step();
-                machine
-                    .contexts
-                    .iter()
-                    .position(|context| context.guest_thread.is_some())
-            })
-            .expect("first guest Thread is started");
-        let original = machine.checkpoint().unwrap();
-        let association = machine.contexts[index].guest_thread.take();
-        let identity = machine.engine.program.checkpoint_identity.as_ref().unwrap();
-        let forged = encode_scheduler_checkpoint(&machine, identity).unwrap();
-        machine.contexts[index].guest_thread = association;
-
-        assert_eq!(
-            machine.restore_checkpoint(&forged),
-            Err(CheckpointError::InvalidObjectGraph)
-        );
-        assert_eq!(machine.checkpoint().unwrap(), original);
-    }
 
     #[test]
     fn thread_interrupt_and_name_round_trip() {

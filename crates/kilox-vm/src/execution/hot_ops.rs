@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Compact 8-byte hot bytecode representation and safe peephole superinstructions.
 //!
-//! Derived deterministically from `IntProgram` at VM initialization; never
-//! serialized in checkpoints and never alters guest instruction counting,
-//! quantum boundaries, branch targets, or exception PCs.
+//! Derived deterministically from `IntProgram` at VM initialization. The compact
+//! representation preserves instruction counting, quantum boundaries, branch
+//! targets, and exception PCs.
 
 use std::sync::Arc;
 

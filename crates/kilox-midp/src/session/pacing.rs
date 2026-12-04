@@ -41,11 +41,6 @@ impl Pacing {
         Ok(())
     }
 
-    pub(super) fn reset_fraction(&mut self) {
-        self.nanos_fraction = 0;
-        self.steps_fraction = 0;
-    }
-
     pub(super) fn scale(
         &mut self,
         elapsed_nanos: u64,

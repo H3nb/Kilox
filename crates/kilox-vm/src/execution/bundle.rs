@@ -1130,8 +1130,7 @@ fn prepare_bundle_program_inner(
     let mut reflective_initializers_prepared = false;
     loop {
         let Some((owner, member_index)) = pending.pop_front() else {
-            // Append these callbacks after the existing method closure to
-            // preserve method identities used by older checkpoints.
+            // Append these callbacks after the existing method closure.
             let mut queue = BundleMethodQueue {
                 class_files,
                 environment: &mut environment,
@@ -2526,7 +2525,6 @@ fn prepare_bundle_program_inner(
         call_sites,
         class_environment: environment,
         string_literals,
-        checkpoint_identity: None,
     })
 }
 

@@ -2,6 +2,9 @@
 //! CLDC 1.1 Class and Object.getClass, with MIDP suite resource lookup.
 
 use super::{gc::AllocationNeed, *};
+mod mirror_tags;
+use mirror_tags::class_from_tag;
+pub(super) use mirror_tags::class_tag;
 
 const CLASS_NAME: &[u8] = b"java/lang/Class";
 const FACTORY: &[u8] = b"<kilox-reflective-new>";
@@ -121,23 +124,6 @@ impl ClassCall {
             Self::NewInstance => ValueType::Reference(ClassId::Object),
             _ => ValueType::Int,
         }
-    }
-
-    pub(super) fn can_throw(self, class: ClassId) -> bool {
-        if matches!(self, Self::Literal(_)) {
-            return false;
-        }
-        class == ClassId::NullPointerException
-            || (self == Self::ForName
-                && matches!(
-                    class,
-                    ClassId::ClassNotFoundException | ClassId::NoClassDefFoundError
-                ))
-            || (self == Self::NewInstance
-                && matches!(
-                    class,
-                    ClassId::InstantiationException | ClassId::IllegalAccessException
-                ))
     }
 }
 
@@ -280,10 +266,6 @@ pub(super) fn prepare_factories(
     Ok(())
 }
 
-pub(super) fn is_factory(method: &MethodProgram) -> bool {
-    method.name == FACTORY
-}
-
 fn factory_target(
     environment: &ClassEnvironment,
     class: ClassId,
@@ -295,28 +277,6 @@ fn factory_target(
         .get(&class)
         .copied()
         .ok_or(ExecutionError::UnsupportedClassOperation.into())
-}
-
-pub(super) fn checkpoint_edge(
-    program: &IntProgram,
-    caller: ClassId,
-    child: &IntFrame,
-    objects: &[ObjectRecord],
-) -> bool {
-    let [Some(Value::Object(id))] = child.locals.as_slice() else {
-        return false;
-    };
-    child.invocation_receiver.is_none()
-        && heap_object(objects, *id)
-            .and_then(|object| represented_class(&program.class_environment, object))
-            .and_then(|class| factory_target(&program.class_environment, class, caller).ok())
-            == Some(child.method)
-}
-
-pub(super) fn trace_edge(program: &IntProgram, caller: ClassId, callee: usize) -> bool {
-    program.methods.get(callee).is_some_and(|method| {
-        factory_target(&program.class_environment, method.owner, caller).ok() == Some(callee)
-    })
 }
 
 pub(super) fn is_class(id: ClassId) -> bool {
@@ -428,27 +388,8 @@ pub(super) fn represented_class(
     let [Value::Int(tag)] = object.instance_fields()? else {
         return None;
     };
-    let id = class_from_tag(usize::try_from(*tag).ok()?, environment).ok()?;
+    let id = class_from_tag(usize::try_from(*tag).ok()?, environment)?;
     environment.class(id).map(|_| id)
-}
-
-pub(super) fn validate_mirrors(
-    environment: &ClassEnvironment,
-    objects: &[ObjectRecord],
-) -> Result<(), CheckpointError> {
-    let mut seen = Vec::new();
-    for object in objects.iter().filter(|o| o.class == ClassId::Class) {
-        let class =
-            represented_class(environment, object).ok_or(CheckpointError::InvalidObjectGraph)?;
-        seen.try_reserve(1)
-            .map_err(|_| CheckpointError::AllocationFailed)?;
-        seen.push(class);
-    }
-    seen.sort_unstable();
-    if seen.windows(2).any(|pair| pair[0] == pair[1]) {
-        return Err(CheckpointError::InvalidObjectGraph);
-    }
-    Ok(())
 }
 
 pub(super) fn find_class_mirror(
@@ -492,20 +433,6 @@ fn resolve_name(environment: &ClassEnvironment, name: &JavaString) -> Result<Cla
     binary_name_to_internal(name.as_units())?
         .and_then(|internal| environment.id_for_name(&internal))
         .ok_or(StringFault::Guest(ClassId::ClassNotFoundException))
-}
-
-pub(super) fn for_name_argument(
-    environment: &ClassEnvironment,
-    frame: &IntFrame,
-    objects: &[ObjectRecord],
-) -> Option<ClassId> {
-    let Value::Object(id) = *frame.stack.last()? else {
-        return None;
-    };
-    let ObjectBody::String { value, .. } = &heap_object(objects, id)?.body else {
-        return None;
-    };
-    resolve_name(environment, value).ok()
 }
 
 pub(super) fn resource_path(
@@ -839,25 +766,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn class_mirrors_reject_unknown_types_and_duplicate_identities() {
+    fn class_mirror_resolves_only_a_registered_type() {
         let mut environment = ClassEnvironment::bootstrap();
         register_classes(&mut environment);
-        let mirror = |id, tag| ObjectRecord {
-            id: ObjectId(id),
+        let mut mirror = ObjectRecord {
+            id: ObjectId(1),
             class: ClassId::Class,
             construction_complete: true,
             throwable_trace: None,
-            body: ObjectBody::Instance(vec![Value::Int(tag)]),
+            body: ObjectBody::Instance(vec![Value::Int(i32::from(class_tag(ClassId::Runnable)))]),
         };
-        let tag = i32::from(class_tag(ClassId::Runnable));
-        assert_eq!(validate_mirrors(&environment, &[mirror(1, tag)]), Ok(()));
         assert_eq!(
-            validate_mirrors(&environment, &[mirror(1, tag), mirror(2, tag)]),
-            Err(CheckpointError::InvalidObjectGraph)
+            represented_class(&environment, &mirror),
+            Some(ClassId::Runnable)
         );
         assert_eq!(
-            validate_mirrors(&environment, &[mirror(1, i32::MAX)]),
-            Err(CheckpointError::InvalidObjectGraph)
+            find_class_mirror(
+                &environment,
+                std::slice::from_ref(&mirror),
+                ClassId::Runnable
+            ),
+            Some(mirror.id)
         );
+        mirror.instance_fields_mut().unwrap()[0] = Value::Int(i32::MAX);
+        assert_eq!(represented_class(&environment, &mirror), None);
     }
 }

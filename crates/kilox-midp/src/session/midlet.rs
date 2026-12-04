@@ -50,15 +50,6 @@ impl From<MidletHeapProfile> for MidletLimits {
     }
 }
 
-const MAGIC: &[u8; 8] = b"J2MMID\0\0";
-const VERSION: u16 = 1;
-const REFUSAL_VERSION: u16 = 2;
-const NOTIFICATION_VERSION: u16 = 3;
-const HEADER_BYTES: usize = 16;
-const REFUSAL_HEADER_BYTES: usize = 18;
-const NOTIFICATION_HEADER_BYTES: usize = 19;
-const CHECKSUM_BYTES: usize = 4;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum MidletState {
@@ -109,17 +100,12 @@ pub enum MidletError {
     InvalidState,
     TransitionPending,
     Fault(MidletFault),
-    InvalidImage,
-    UnsupportedVersion,
-    ChecksumMismatch,
-    AllocationFailed,
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct Lifecycle {
     state: Option<MidletState>,
     pending: Option<MidletOperation>,
-    destroy_refusal: Option<DestroyRefusal>,
     notified_state: Option<MidletState>,
     resume_requested: bool,
 }
@@ -137,7 +123,6 @@ impl Lifecycle {
             MidletNotification::Destroyed => {
                 self.state = Some(MidletState::Destroyed);
                 self.notified_state = Some(MidletState::Destroyed);
-                self.destroy_refusal = None;
                 self.resume_requested = false;
             }
             MidletNotification::ResumeRequested => self.resume_requested = true,
@@ -169,12 +154,6 @@ fn package_midlet_class(entry: &str) -> Option<&str> {
         .then_some(class)
 }
 
-#[derive(Clone, Copy)]
-struct DestroyRefusal {
-    prior: MidletState,
-    unconditional: bool,
-}
-
 /// Drives one MIDlet's constructor and serialized AMS lifecycle requests.
 ///
 /// Hooks execute as budgeted guest frames. `RuntimeException` from start/pause
@@ -185,8 +164,6 @@ struct DestroyRefusal {
 /// This is not a complete AMS or MIDP API.
 pub struct MidletRuntime {
     session: HeadlessSession,
-    class: Vec<u8>,
-    limits: MidletLimits,
     lifecycle: Lifecycle,
     fault: Option<MidletFault>,
 }
@@ -214,7 +191,7 @@ impl MidletRuntime {
     ) -> Result<Self, MidletError> {
         let session = HeadlessSession::new_for_midlet_with_limits(jar, class, surface, limits)
             .map_err(MidletError::Session)?;
-        Self::from_session(class, session, limits)
+        Ok(Self::from_session(session))
     }
 
     /// Prepare one numbered MIDlet from a caller-supplied JAR and optional UTF-8 JAD.
@@ -351,33 +328,21 @@ impl MidletRuntime {
             descriptor.as_ref(),
         )
         .map_err(MidletError::Session)?;
-        Self::from_session(class.as_bytes(), session, limits)
+        Ok(Self::from_session(session))
     }
 
-    fn from_session(
-        class: &[u8],
-        mut session: HeadlessSession,
-        limits: MidletLimits,
-    ) -> Result<Self, MidletError> {
+    fn from_session(mut session: HeadlessSession) -> Self {
         session.scheduler.enable_lifecycle_ui_control();
-        let mut owned_class = Vec::new();
-        owned_class
-            .try_reserve_exact(class.len())
-            .map_err(|_| MidletError::AllocationFailed)?;
-        owned_class.extend_from_slice(class);
-        Ok(Self {
+        Self {
             session,
-            class: owned_class,
-            limits,
             lifecycle: Lifecycle {
                 state: None,
                 pending: Some(MidletOperation::Construct),
-                destroy_refusal: None,
                 notified_state: None,
                 resume_requested: false,
             },
             fault: None,
-        })
+        }
     }
 
     /// Requests an AMS foreground change at the next UI event boundary.
@@ -394,7 +359,7 @@ impl MidletRuntime {
         &self.session
     }
 
-    /// Synchronizes the working raster and current depth owner before a legacy checkpoint.
+    /// Synchronizes the working raster and returns its logical pixels.
     pub fn read_surface(&mut self) -> Result<&Surface, ExecutionError> {
         self.session.read_surface()
     }
@@ -562,7 +527,6 @@ impl MidletRuntime {
             .activate_typed_callback(0, receiver, name, argument)
             .map_err(MidletError::Activation)?;
         self.lifecycle.pending = Some(operation);
-        self.lifecycle.destroy_refusal = None;
         self.lifecycle.notified_state = None;
         Ok(())
     }
@@ -768,7 +732,6 @@ impl MidletRuntime {
                 _ => return self.fail(MidletFault::InvalidCompletion),
             }
             self.lifecycle.pending = None;
-            self.lifecycle.destroy_refusal = None;
             self.session.stop_audio();
             return Ok(());
         }
@@ -789,10 +752,6 @@ impl MidletRuntime {
                     if scheduler.is_midlet_state_change_exception(object) =>
                 {
                     let prior = self.lifecycle.state.ok_or(MidletError::InvalidState)?;
-                    self.lifecycle.destroy_refusal = Some(DestroyRefusal {
-                        prior,
-                        unconditional,
-                    });
                     if unconditional {
                         MidletState::Destroyed
                     } else {
@@ -843,207 +802,6 @@ impl MidletRuntime {
         self.fault = Some(fault);
         Err(MidletError::Fault(fault))
     }
-
-    /// Saves lifecycle state with its exact session image after construction.
-    /// Faulted runtimes are checkpoint-ineligible.
-    pub fn checkpoint(&self) -> Result<Vec<u8>, MidletError> {
-        self.check_fault()?;
-        let inner = self.session.checkpoint().map_err(MidletError::Session)?;
-        validate_lifecycle(&self.session, self.lifecycle)?;
-        let state = state_tag(self.state().ok_or(MidletError::InvalidState)?);
-        let operation = match self.lifecycle.pending {
-            None => 0,
-            Some(MidletOperation::Start) => 1,
-            Some(MidletOperation::Pause) => 2,
-            Some(MidletOperation::Destroy {
-                unconditional: false,
-            }) => 3,
-            Some(MidletOperation::Destroy {
-                unconditional: true,
-            }) => 4,
-            Some(MidletOperation::Construct) => return Err(MidletError::InvalidState),
-        };
-        let mut image = Vec::new();
-        let (version, header_bytes) = if self.session.scheduler().uses_midlet_notifications() {
-            (NOTIFICATION_VERSION, NOTIFICATION_HEADER_BYTES)
-        } else if self.lifecycle.destroy_refusal.is_some() {
-            (REFUSAL_VERSION, REFUSAL_HEADER_BYTES)
-        } else {
-            (VERSION, HEADER_BYTES)
-        };
-        image
-            .try_reserve_exact(header_bytes + inner.len() + CHECKSUM_BYTES)
-            .map_err(|_| MidletError::AllocationFailed)?;
-        image.extend_from_slice(MAGIC);
-        image.extend_from_slice(&version.to_be_bytes());
-        image.extend_from_slice(&[state, operation]);
-        if version == NOTIFICATION_VERSION {
-            let notification = self.lifecycle.notified_state.map_or(0, state_tag);
-            image.push(u8::from(self.lifecycle.resume_requested) | notification << 1);
-        }
-        if let Some(refusal) = self.lifecycle.destroy_refusal {
-            image.extend_from_slice(&[state_tag(refusal.prior), u8::from(refusal.unconditional)]);
-        } else if version == NOTIFICATION_VERSION {
-            image.extend_from_slice(&[0, 0]);
-        }
-        image.extend_from_slice(&(inner.len() as u32).to_be_bytes());
-        image.extend_from_slice(&inner);
-        image.extend_from_slice(&crate::crc32_ieee(&image).to_be_bytes());
-        Ok(image)
-    }
-
-    /// Stages a fresh session and validates lifecycle/core consistency before
-    /// replacing the target. Target pause/rate controls survive; pacing credit
-    /// resets, as for ordinary session restore.
-    pub fn restore_checkpoint(&mut self, image: &[u8]) -> Result<(), MidletError> {
-        let (lifecycle, inner, version) = decode_image(image)?;
-        let surface = Surface::new(1, 1, 0)
-            .map_err(|error| MidletError::Session(SessionError::Surface(error)))?;
-        let mut candidate = HeadlessSession::new_for_midlet_with_properties(
-            self.session.archive.clone(),
-            &self.class,
-            surface,
-            self.limits,
-            self.session.app_properties.clone(),
-        )
-        .map_err(MidletError::Session)?;
-        candidate.set_device_profile(self.session.device_profile);
-        candidate
-            .restore_checkpoint(inner)
-            .map_err(MidletError::Session)?;
-        if candidate.scheduler().uses_midlet_notifications() != (version == NOTIFICATION_VERSION) {
-            return Err(MidletError::InvalidImage);
-        }
-        validate_lifecycle(&candidate, lifecycle)?;
-        candidate
-            .set_speed_percent(self.session.speed_percent())
-            .expect("existing valid host rate");
-        if self.session.is_paused() {
-            candidate.pause();
-        }
-        candidate
-            .scheduler
-            .preserve_ui_host_control(&self.session.scheduler);
-        self.session
-            .ensure_candidate_records_durable(&candidate.records)
-            .map_err(MidletError::Session)?;
-        if let Some(policy) = self.session.platform_request_policy.as_deref() {
-            policy.cancel_pending_requests();
-        }
-        candidate.record_storage = self.session.record_storage.take();
-        candidate.http_transport = self.session.http_transport.take();
-        candidate.platform_request_policy = self.session.platform_request_policy.take();
-        candidate.locale = self.session.locale.take();
-        self.session = candidate;
-        self.lifecycle = lifecycle;
-        self.fault = None;
-        Ok(())
-    }
-}
-
-fn decode_image(image: &[u8]) -> Result<(Lifecycle, &[u8], u16), MidletError> {
-    if image.len() < HEADER_BYTES + CHECKSUM_BYTES
-        || image.len() > NOTIFICATION_HEADER_BYTES + super::MAX_IMAGE_BYTES + CHECKSUM_BYTES
-    {
-        return Err(MidletError::InvalidImage);
-    }
-    let (body, checksum) = image
-        .split_last_chunk::<4>()
-        .ok_or(MidletError::InvalidImage)?;
-    if crate::crc32_ieee(body) != u32::from_be_bytes(*checksum) {
-        return Err(MidletError::ChecksumMismatch);
-    }
-    if &body[..8] != MAGIC {
-        return Err(MidletError::InvalidImage);
-    }
-    let version = u16::from_be_bytes([body[8], body[9]]);
-    let header_bytes = match version {
-        VERSION => HEADER_BYTES,
-        REFUSAL_VERSION => REFUSAL_HEADER_BYTES,
-        NOTIFICATION_VERSION => NOTIFICATION_HEADER_BYTES,
-        _ => return Err(MidletError::UnsupportedVersion),
-    };
-    if body.len() < header_bytes {
-        return Err(MidletError::InvalidImage);
-    }
-    let state = decode_state(body[10])?;
-    let pending = match body[11] {
-        0 => None,
-        1 => Some(MidletOperation::Start),
-        2 => Some(MidletOperation::Pause),
-        3 => Some(MidletOperation::Destroy {
-            unconditional: false,
-        }),
-        4 => Some(MidletOperation::Destroy {
-            unconditional: true,
-        }),
-        _ => return Err(MidletError::InvalidImage),
-    };
-    let (notified_state, resume_requested) = if version == NOTIFICATION_VERSION {
-        if body[12] & !7 != 0 {
-            return Err(MidletError::InvalidImage);
-        }
-        let state = match body[12] >> 1 {
-            0 => None,
-            1 => Some(MidletState::Paused),
-            3 => Some(MidletState::Destroyed),
-            _ => return Err(MidletError::InvalidImage),
-        };
-        (state, body[12] & 1 != 0)
-    } else {
-        (None, false)
-    };
-    let refusal_offset = if version == NOTIFICATION_VERSION {
-        13
-    } else {
-        12
-    };
-    let destroy_refusal = if version == NOTIFICATION_VERSION && body[13..15] == [0, 0] {
-        None
-    } else if version != VERSION {
-        Some(DestroyRefusal {
-            prior: decode_state(body[refusal_offset])?,
-            unconditional: match body[refusal_offset + 1] {
-                0 => false,
-                1 => true,
-                _ => return Err(MidletError::InvalidImage),
-            },
-        })
-    } else {
-        None
-    };
-    let inner = &body[header_bytes..];
-    if super::read_word(&body[header_bytes - 4..header_bytes]) as usize != inner.len() {
-        return Err(MidletError::InvalidImage);
-    }
-    Ok((
-        Lifecycle {
-            state: Some(state),
-            pending,
-            destroy_refusal,
-            notified_state,
-            resume_requested,
-        },
-        inner,
-        version,
-    ))
-}
-
-fn state_tag(state: MidletState) -> u8 {
-    match state {
-        MidletState::Paused => 1,
-        MidletState::Active => 2,
-        MidletState::Destroyed => 3,
-    }
-}
-
-fn decode_state(tag: u8) -> Result<MidletState, MidletError> {
-    match tag {
-        1 => Ok(MidletState::Paused),
-        2 => Ok(MidletState::Active),
-        3 => Ok(MidletState::Destroyed),
-        _ => Err(MidletError::InvalidImage),
-    }
 }
 
 fn notification_exception_supported(
@@ -1055,166 +813,4 @@ fn notification_exception_supported(
         || scheduler.is_runtime_exception(object)
         || matches!(name, b"startApp" | b"destroyApp")
             && scheduler.is_midlet_state_change_exception(object)
-}
-
-fn validate_lifecycle(session: &HeadlessSession, lifecycle: Lifecycle) -> Result<(), MidletError> {
-    let scheduler = session.scheduler();
-    if !scheduler.lifecycle_contexts_valid() || scheduler.midlet_instance_count() != 1 {
-        return Err(MidletError::InvalidImage);
-    }
-    let (name, descriptor) = scheduler
-        .launch_method_signature(0)
-        .ok_or(MidletError::InvalidImage)?;
-    if scheduler.ui_started().is_some_and(|started| {
-        started && name == b"<init>"
-            || !started
-                && (lifecycle.state == Some(MidletState::Active)
-                    || matches!(
-                        lifecycle.pending,
-                        Some(MidletOperation::Start | MidletOperation::Pause)
-                    )
-                    || matches!(name, b"startApp" | b"pauseApp"))
-    }) {
-        return Err(MidletError::InvalidImage);
-    }
-    let id = scheduler.thread_id_at(0).ok_or(MidletError::InvalidImage)?;
-    let terminal = scheduler.thread_terminal_outcome(id);
-    let expected_descriptor = if name == b"destroyApp" {
-        b"(Z)V".as_slice()
-    } else {
-        b"()V"
-    };
-    if descriptor != expected_descriptor
-        || name != b"<init>" && !scheduler.launch_callback_is_selected(0)
-        || terminal.is_none()
-            && scheduler
-                .thread_frames(id)
-                .and_then(|frames| frames.first())
-                .and_then(|frame| frame.invocation_receiver())
-                != scheduler.launch_receiver_id()
-    {
-        return Err(MidletError::InvalidImage);
-    }
-    let destroy_refusal = lifecycle.destroy_refusal.is_some();
-    if let Some(refusal) = lifecycle.destroy_refusal {
-        let expected = if refusal.unconditional {
-            MidletState::Destroyed
-        } else {
-            refusal.prior
-        };
-        if lifecycle.pending.is_some()
-            || name != b"destroyApp"
-            || !matches!(terminal, Some(SchedulerTerminalOutcome::Uncaught(object)) if scheduler.is_midlet_state_change_exception(object))
-            || refusal.prior == MidletState::Destroyed && !refusal.unconditional
-            || lifecycle.state != Some(expected)
-        {
-            return Err(MidletError::InvalidImage);
-        }
-    }
-    if lifecycle.state == Some(MidletState::Destroyed) && lifecycle.resume_requested {
-        return Err(MidletError::InvalidImage);
-    }
-    if lifecycle.resume_requested
-        && !scheduler.supports_midlet_notification(MidletNotification::ResumeRequested)
-    {
-        return Err(MidletError::InvalidImage);
-    }
-    if let Some(notified) = lifecycle.notified_state {
-        let notification = match notified {
-            MidletState::Paused => MidletNotification::Paused,
-            MidletState::Destroyed => MidletNotification::Destroyed,
-            MidletState::Active => return Err(MidletError::InvalidImage),
-        };
-        if !scheduler.supports_midlet_notification(notification)
-            || lifecycle.state != Some(notified)
-            || notified == MidletState::Active
-            || notified == MidletState::Destroyed && destroy_refusal
-        {
-            return Err(MidletError::InvalidImage);
-        }
-        if terminal.is_none() {
-            let valid = match lifecycle.pending {
-                Some(MidletOperation::Start) => name == b"startApp",
-                Some(MidletOperation::Pause) => name == b"pauseApp",
-                Some(MidletOperation::Destroy { .. }) => name == b"destroyApp",
-                _ => false,
-            };
-            return if valid {
-                Ok(())
-            } else {
-                Err(MidletError::InvalidImage)
-            };
-        }
-        if notified == MidletState::Destroyed && lifecycle.pending.is_none() {
-            return if matches!(name, b"<init>" | b"startApp" | b"pauseApp" | b"destroyApp")
-                && match terminal {
-                    Some(SchedulerTerminalOutcome::ReturnedVoid) => true,
-                    Some(SchedulerTerminalOutcome::Uncaught(object)) => {
-                        notification_exception_supported(scheduler, name, object)
-                    }
-                    _ => false,
-                } {
-                Ok(())
-            } else {
-                Err(MidletError::InvalidImage)
-            };
-        }
-        if notified == MidletState::Paused
-            && lifecycle.pending.is_none()
-            && name == b"startApp"
-            && terminal == Some(SchedulerTerminalOutcome::ReturnedVoid)
-        {
-            return Ok(());
-        }
-    }
-    let valid = match (lifecycle.state, lifecycle.pending, terminal) {
-        (Some(MidletState::Paused), None, Some(SchedulerTerminalOutcome::ReturnedVoid)) => {
-            name == b"<init>" || name == b"pauseApp"
-        }
-        (Some(MidletState::Active), None, Some(SchedulerTerminalOutcome::ReturnedVoid)) => {
-            name == b"startApp"
-        }
-        (Some(MidletState::Paused), None, Some(SchedulerTerminalOutcome::Uncaught(object)))
-            if scheduler.is_midlet_state_change_exception(object) =>
-        {
-            name == b"startApp" && !destroy_refusal || name == b"destroyApp" && destroy_refusal
-        }
-        (Some(MidletState::Active), None, Some(SchedulerTerminalOutcome::Uncaught(object)))
-            if scheduler.is_midlet_state_change_exception(object) =>
-        {
-            name == b"destroyApp" && destroy_refusal
-        }
-        (Some(MidletState::Destroyed), None, Some(outcome)) => {
-            (name == b"destroyApp"
-                && match outcome {
-                    SchedulerTerminalOutcome::ReturnedVoid => true,
-                    SchedulerTerminalOutcome::Uncaught(object) => {
-                        scheduler.is_runtime_exception(object)
-                            || scheduler.is_midlet_state_change_exception(object) && destroy_refusal
-                    }
-                    _ => false,
-                })
-                || (name == b"<init>" && matches!(outcome, SchedulerTerminalOutcome::Uncaught(_)))
-        }
-        (Some(MidletState::Active), Some(MidletOperation::Start), None) => name == b"startApp",
-        (Some(MidletState::Active), Some(MidletOperation::Pause), None) => name == b"pauseApp",
-        (
-            Some(MidletState::Paused | MidletState::Active),
-            Some(MidletOperation::Destroy { .. }),
-            None,
-        )
-        | (
-            Some(MidletState::Destroyed),
-            Some(MidletOperation::Destroy {
-                unconditional: true,
-            }),
-            None,
-        ) => name == b"destroyApp",
-        _ => false,
-    };
-    if valid {
-        Ok(())
-    } else {
-        Err(MidletError::InvalidImage)
-    }
 }

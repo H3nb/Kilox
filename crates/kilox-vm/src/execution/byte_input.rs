@@ -37,11 +37,6 @@ impl Constructor {
             Self::Range => RANGE,
         }
     }
-
-    pub(super) fn can_throw(self, class: ClassId) -> bool {
-        class == ClassId::NullPointerException
-            || self == Self::Range && class == ClassId::IndexOutOfBoundsException
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,13 +90,6 @@ impl Call {
             Self::Skip => Some(ValueType::Long),
             _ => None,
         }
-    }
-
-    pub(super) fn can_throw(self, class: ClassId) -> bool {
-        class == ClassId::NullPointerException
-            || class == ClassId::IndexOutOfBoundsException
-                && matches!(self, Self::ReadRange | Self::CheckRange)
-            || class == ClassId::IoException && self == Self::BaseReset
     }
 }
 
@@ -260,10 +248,6 @@ fn resolve_call(owner: ClassId, name: &[u8], descriptor: &[u8]) -> Option<IoCall
 
 pub(super) fn native_call(method: &MethodProgram) -> Option<IoCall> {
     resolve_call(method.owner, &method.name, &method.descriptor)
-}
-
-pub(super) fn resumable_frame(method: &MethodProgram) -> bool {
-    method.owner == BASE && !method.constructor && native_call(method).is_none()
 }
 
 pub(super) fn enqueue_builtin(

@@ -262,6 +262,7 @@ impl SchedulerMachine {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(super) fn rebuild_active_monitors(&mut self) {
         self.active_monitors.clear();
         for (index, slot) in self.monitors.iter().enumerate() {
@@ -530,13 +531,12 @@ impl SchedulerMachine {
                 .copied()
                 .zip(method.parameters.iter().copied())
                 .any(|(value, expected)| {
-                    validate_typed_value(
+                    !callback_resolution::argument_matches(
                         value,
                         expected,
                         &self.engine.program,
                         &self.engine.objects,
                     )
-                    .is_err()
                 })
         {
             return Err(SchedulerActivationError::InvalidArgument);
@@ -650,18 +650,6 @@ impl SchedulerMachine {
 
     pub fn is_runtime_exception(&self, id: ObjectId) -> bool {
         self.object_is_assignable(id, ClassId::RuntimeException)
-    }
-
-    pub fn uses_midlet_notifications(&self) -> bool {
-        uses_midlet_notifications(&self.engine.program)
-    }
-
-    pub fn uses_midlet_app_property(&self) -> bool {
-        uses_midlet_app_property(&self.engine.program)
-    }
-
-    pub fn uses_midlet_platform_request(&self) -> bool {
-        uses_midlet_platform_request(&self.engine.program)
     }
 
     pub fn supports_midlet_notification(&self, requested: MidletNotification) -> bool {
@@ -1625,209 +1613,6 @@ impl SchedulerMachine {
         } else {
             SchedulerRunStop::BudgetExhausted
         }
-    }
-
-    /// Encode a bounded scheduler image at the current instruction boundary.
-    #[cfg(feature = "legacy-checkpoint")]
-    pub fn checkpoint(&self) -> Result<Vec<u8>, CheckpointError> {
-        if self.failure.is_some()
-            || self.contexts.iter().any(|c| c.pending_sync_entry)
-            || self
-                .engine
-                .ui
-                .as_ref()
-                .is_some_and(|ui| ui.raster.cpu_stale || ui.raster.depth_owner.is_some())
-        {
-            return Err(CheckpointError::UnsupportedState);
-        }
-        if self
-            .engine
-            .m3g_runtime
-            .as_ref()
-            .is_some_and(natives::m3g::M3gRuntime::has_active_target)
-        {
-            return Err(CheckpointError::UnsupportedWhileActive);
-        }
-        let identity = self
-            .engine
-            .program
-            .checkpoint_identity
-            .as_ref()
-            .ok_or(CheckpointError::UnboundProgram)?;
-        validate_scheduler_checkpoint_state(
-            &self.engine.program,
-            identity,
-            self.engine.heap_limits,
-            SchedulerCheckpointState {
-                ui: self.engine.ui.as_ref(),
-                static_fields: &self.engine.static_fields,
-                objects: &self.engine.objects,
-                monitors: &self.monitors,
-                contexts: &self.contexts,
-                ready: &self.ready,
-                selected: self.selected,
-                remaining_quantum: self.remaining_quantum,
-                next_thread_id: self.next_thread_id,
-                next_timer_sequence: self.next_timer_sequence,
-                next_request_sequence: self.engine.next_request_sequence,
-            },
-        )?;
-        encode_scheduler_checkpoint(self, identity)
-    }
-
-    /// Returns `CheckpointError::UnsupportedFormatVersion` when compiled without the
-    /// `legacy-checkpoint` feature.
-    #[cfg(not(feature = "legacy-checkpoint"))]
-    pub fn checkpoint(&self) -> Result<Vec<u8>, CheckpointError> {
-        Err(CheckpointError::UnsupportedFormatVersion)
-    }
-
-    /// Decode and validate the whole candidate before replacing any scheduler
-    /// state. An invalid image leaves the target timeline unchanged.
-    pub fn restore_checkpoint(&mut self, image: &[u8]) -> Result<(), CheckpointError> {
-        self.restore_checkpoint_with_context(image, None, None, None, None)
-    }
-
-    #[cfg(not(feature = "legacy-checkpoint"))]
-    pub fn restore_checkpoint_with_context(
-        &mut self,
-        _image: &[u8],
-        _now_nanos: Option<u64>,
-        _records: Option<&crate::records::SessionRecords>,
-        _archive: Option<&PackageArchive<'_>>,
-        _provider: Option<&mut dyn HostIdentityProvider>,
-    ) -> Result<(), CheckpointError> {
-        Err(CheckpointError::UnsupportedFormatVersion)
-    }
-
-    #[cfg(feature = "legacy-checkpoint")]
-    pub fn restore_checkpoint_with_context(
-        &mut self,
-        image: &[u8],
-        now_nanos: Option<u64>,
-        records: Option<&crate::records::SessionRecords>,
-        archive: Option<&PackageArchive<'_>>,
-        provider: Option<&mut dyn HostIdentityProvider>,
-    ) -> Result<(), CheckpointError> {
-        if self.engine.host_binding == HostBindingState::Retired {
-            return Err(CheckpointError::TargetRetired);
-        }
-        let identity = self
-            .engine
-            .program
-            .checkpoint_identity
-            .as_ref()
-            .ok_or(CheckpointError::UnboundProgram)?;
-        let mut candidate = decode_scheduler_checkpoint(
-            &self.engine.program,
-            identity,
-            image,
-            self.engine.heap_limits,
-        )?;
-        self.engine
-            .validate_out_of_memory_reserve(&candidate.objects)?;
-        package_input::restore_backing(&mut candidate.objects, archive)?;
-        class_init::validate(
-            &self.engine.program,
-            &candidate.class_initialization,
-            candidate
-                .contexts
-                .iter()
-                .map(|c| (c.id, c.frames.as_slice(), c.blocked)),
-        )?;
-        rms::validate_records(&candidate.objects, records)?;
-        class_init::validate_static_fields(
-            &self.engine.program,
-            &candidate.class_initialization,
-            &candidate.static_fields,
-        )?;
-        validate_scheduler_checkpoint_state(
-            &self.engine.program,
-            identity,
-            self.engine.heap_limits,
-            SchedulerCheckpointState {
-                ui: candidate.ui.as_ref(),
-                static_fields: &candidate.static_fields,
-                objects: &candidate.objects,
-                monitors: &candidate.monitors,
-                contexts: &candidate.contexts,
-                ready: &candidate.ready,
-                selected: candidate.selected,
-                remaining_quantum: candidate.remaining_quantum,
-                next_thread_id: candidate.next_thread_id,
-                next_timer_sequence: candidate.next_timer_sequence,
-                next_request_sequence: candidate.next_request_sequence,
-            },
-        )?;
-
-        if let Some(now) = now_nanos {
-            ui::validate_alert_clock(candidate.ui.as_ref(), &candidate.objects, now)?;
-            if !media::valid_clock(&candidate.objects, now) {
-                return Err(CheckpointError::InvalidObjectGraph);
-            }
-            for context in &candidate.contexts {
-                if let Some(SchedulerBlock::Timer { deadline, .. }) = context.blocked {
-                    if deadline.saturating_sub(now) > i32::MAX as u64
-                        && !thread_scheduler::is_sleep_continuation(
-                            &self.engine.program,
-                            context.frames.last().expect("validated blocked frame"),
-                        )
-                        && !timer::is_poll(
-                            &self.engine.program,
-                            context.frames.last().expect("validated blocked frame"),
-                        )
-                    {
-                        return Err(CheckpointError::InvalidEncoding);
-                    }
-                }
-            }
-        }
-
-        let has_pending = candidate
-            .contexts
-            .iter()
-            .any(|context| matches!(context.blocked, Some(SchedulerBlock::Host(_))));
-        let binding = self
-            .engine
-            .host_binding
-            .for_restore(has_pending, provider)?;
-
-        self.engine.ui = candidate.ui;
-        self.engine.static_fields = candidate.static_fields;
-        self.engine.class_initialization = candidate.class_initialization;
-        self.engine.refresh_class_init_flags();
-        self.engine.literal_string_ids.fill(None);
-        self.engine.user_instance_field_slots_total = None;
-        self.engine.frame_scratch.clear();
-        self.engine.exited_method_monitors.clear();
-        self.engine.objects = super::heap::ObjectHeap::from_vec(candidate.objects);
-        self.engine.rebuild_heap_accounting();
-        self.engine.next_object_id = candidate.next_object_id;
-        self.engine.incomplete_scan_from = 1;
-        self.engine.incomplete_clean = false;
-        self.monitors = candidate.monitors;
-        self.rebuild_active_monitors();
-        self.contexts = candidate.contexts;
-        self.has_class_init_waiters = self.contexts.iter().any(|context| {
-            matches!(
-                context.blocked,
-                Some(SchedulerBlock::ClassInitialization(_))
-            )
-        });
-        self.ready = candidate.ready;
-        self.selected = candidate.selected;
-        self.remaining_quantum = candidate.remaining_quantum;
-        self.priority_skips.clear();
-        self.next_thread_id = candidate.next_thread_id;
-        self.next_timer_sequence = candidate.next_timer_sequence;
-        self.failure = None;
-        self.engine.frames.clear();
-        self.engine.outcome = MachineOutcome::Running;
-        self.engine.pending_host_call = None;
-        self.engine.next_request_sequence = candidate.next_request_sequence;
-        self.engine.host_binding = binding;
-        self.engine.host_object_scope = next_host_object_scope();
-        Ok(())
     }
 
     pub(super) fn context(&self, thread_id: u64) -> Option<&SchedulerContext> {

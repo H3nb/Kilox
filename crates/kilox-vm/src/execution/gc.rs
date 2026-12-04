@@ -1136,62 +1136,6 @@ mod tests {
         panic!("HTTP response preflight site was not reached");
     }
 
-    #[cfg(feature = "legacy-checkpoint")]
-    fn collected_machine() -> IntMachine {
-        let mut vm = machine();
-        let mut collected = false;
-        for _ in 0..2_000 {
-            if collected && vm.checkpoint().is_ok() {
-                return vm;
-            }
-            match vm.step() {
-                Step::GarbageCollected { .. } => collected = true,
-                Step::Advanced { .. } => {}
-                step => panic!("unexpected collection setup: {step:?}"),
-            }
-        }
-        panic!("no complete post-collection object");
-    }
-
-    #[cfg(feature = "legacy-checkpoint")]
-    fn heap_offsets(vm: &IntMachine, image: &[u8]) -> (usize, Vec<usize>) {
-        let mut reader = CheckpointReader::new(&image[CHECKPOINT_HEADER_LEN..]);
-        reader.explicit_ids = true;
-        verify_program_identity(
-            &mut reader,
-            vm.program.checkpoint_identity.as_ref().unwrap(),
-        )
-        .unwrap();
-        assert_eq!(reader.u8().unwrap(), 0);
-        reader.u64().unwrap();
-        for _ in 0..reader.u16().unwrap() {
-            decode_value(&mut reader, false).unwrap();
-        }
-        let count = reader.u16().unwrap();
-        let counter = CHECKPOINT_HEADER_LEN + reader.offset;
-        reader.u64().unwrap();
-        let mut records = Vec::new();
-        let mut budget = HeapDecodeBudget::default();
-        for index in 0..count {
-            records.push(CHECKPOINT_HEADER_LEN + reader.offset);
-            decode_object_record(
-                &mut reader,
-                index + 1,
-                &vm.program.class_environment,
-                HeapFeatures::of(&vm.program),
-                &mut budget,
-            )
-            .unwrap();
-        }
-        (counter, records)
-    }
-
-    #[cfg(feature = "legacy-checkpoint")]
-    fn rechecksum(image: &mut [u8]) {
-        let checksum = crc32_parts(&image[..16], &image[CHECKPOINT_HEADER_LEN..]);
-        image[16..20].copy_from_slice(&checksum.to_be_bytes());
-    }
-
     fn append_monitor_object(machine: &mut SchedulerMachine, class: ClassId) -> ObjectId {
         let fields = machine
             .engine
@@ -1234,240 +1178,6 @@ mod tests {
             }
         }
         panic!("monitor fixture did not reach owner plus queued contender");
-    }
-
-    #[cfg(feature = "legacy-checkpoint")]
-    fn shift_value_id(value: &mut Value) {
-        match value {
-            Value::Object(id) | Value::UninitializedObject(id) => id.0 += 1,
-            Value::Int(_) | Value::Long(_) | Value::Float(_) | Value::Double(_) | Value::Null => {}
-        }
-    }
-
-    #[cfg(feature = "legacy-checkpoint")]
-    fn shift_scheduler_heap_ids(machine: &mut SchedulerMachine) {
-        for object in &mut machine.engine.objects {
-            object.id.0 += 1;
-            if let Some(fields) = object.instance_fields_mut() {
-                for value in fields {
-                    shift_value_id(value);
-                }
-            }
-            match &mut object.body {
-                ObjectBody::ReferenceArray(values) => {
-                    for id in values.iter_mut().filter(|id| id.0 != 0) {
-                        id.0 += 1;
-                    }
-                }
-                ObjectBody::Display { midlet } => midlet.0 += 1,
-                ObjectBody::Form(form) => {
-                    for id in form
-                        .items
-                        .iter_mut()
-                        .chain(form.title.iter_mut())
-                        .chain(form.listener.iter_mut())
-                        .chain(form.commands.iter_mut())
-                        .chain(form.command_listener.iter_mut())
-                    {
-                        id.0 += 1;
-                    }
-                }
-                ObjectBody::StringItem(item)
-                | ObjectBody::TextField(form::TextFieldState { item, .. }) => {
-                    for id in [&mut item.label, &mut item.text, &mut item.owner]
-                        .into_iter()
-                        .flatten()
-                    {
-                        id.0 += 1;
-                    }
-                }
-                ObjectBody::Graphics { target, font, .. } => {
-                    match target {
-                        GraphicsTarget::Image(image) => image.0 += 1,
-                        GraphicsTarget::Screen { canvas, .. } => canvas.0 += 1,
-                    }
-                    if let Some(font) = font {
-                        font.0 += 1;
-                    }
-                }
-                ObjectBody::Alert(alert) => {
-                    for id in [
-                        &mut alert.title,
-                        &mut alert.text,
-                        &mut alert.image,
-                        &mut alert.image_snapshot,
-                        &mut alert.alert_type,
-                        &mut alert.listener,
-                    ]
-                    .into_iter()
-                    .flatten()
-                    .chain(alert.commands.iter_mut())
-                    {
-                        id.0 += 1;
-                    }
-                }
-                ObjectBody::List(state) => {
-                    for id in [&mut state.title, &mut state.listener, &mut state.select]
-                        .into_iter()
-                        .flatten()
-                        .chain(state.commands.iter_mut())
-                    {
-                        id.0 += 1;
-                    }
-                    for element in &mut state.choices.elements {
-                        element.text.0 += 1;
-                        for id in [&mut element.source, &mut element.snapshot]
-                            .into_iter()
-                            .flatten()
-                        {
-                            id.0 += 1;
-                        }
-                    }
-                }
-                ObjectBody::ChoiceGroup(group) => {
-                    for id in [&mut group.item.label, &mut group.item.owner]
-                        .into_iter()
-                        .flatten()
-                    {
-                        id.0 += 1;
-                    }
-                    for element in &mut group.choices.elements {
-                        element.text.0 += 1;
-                        for id in [&mut element.source, &mut element.snapshot]
-                            .into_iter()
-                            .flatten()
-                        {
-                            id.0 += 1;
-                        }
-                    }
-                }
-                ObjectBody::Player(player) => {
-                    if let Some(id) = &mut player.source {
-                        id.0 += 1;
-                    }
-                }
-                ObjectBody::RecordEnumeration(state) => {
-                    rms_enumeration::shift_heap_ids(state);
-                }
-                ObjectBody::Instance(_)
-                | ObjectBody::PackageInput(_)
-                | ObjectBody::String { .. }
-                | ObjectBody::StringBuffer(_)
-                | ObjectBody::IntArray(_)
-                | ObjectBody::ByteArray(_)
-                | ObjectBody::BooleanArray(_)
-                | ObjectBody::CharArray(_)
-                | ObjectBody::ShortArray(_)
-                | ObjectBody::LongArray(_)
-                | ObjectBody::FloatArray(_)
-                | ObjectBody::DoubleArray(_)
-                | ObjectBody::RecordStore { .. }
-                | ObjectBody::Font(_)
-                | ObjectBody::Image(_) => {}
-            }
-        }
-        for value in &mut machine.engine.static_fields {
-            shift_value_id(value);
-        }
-        for frame in &mut machine.engine.frames {
-            for value in frame.locals.iter_mut().flatten().chain(&mut frame.stack) {
-                shift_value_id(value);
-            }
-            if let Some(id) = &mut frame.invocation_receiver {
-                id.0 += 1;
-            }
-        }
-        for context in &mut machine.contexts {
-            for frame in &mut context.frames {
-                for value in frame.locals.iter_mut().flatten().chain(&mut frame.stack) {
-                    shift_value_id(value);
-                }
-                if let Some(id) = &mut frame.invocation_receiver {
-                    id.0 += 1;
-                }
-            }
-            if let Some(SchedulerBlock::Monitor(id)) = &mut context.blocked {
-                id.0 += 1;
-            }
-            if let Some(SchedulerTerminalOutcome::Uncaught(id)) = &mut context.terminal {
-                id.0 += 1;
-            }
-        }
-        assert!(machine.engine.ui.is_none());
-        machine.engine.next_object_id += 1;
-    }
-
-    #[cfg(feature = "legacy-checkpoint")]
-    #[test]
-    fn malformed_explicit_heap_ids_and_counter_are_rejected_before_restore_mutation() {
-        let mut source = collected_machine();
-        // Keep a second complete record so duplicate and descending IDs are meaningful.
-        while source.objects.len() < 2 || source.checkpoint().is_err() {
-            assert!(matches!(source.step(), Step::Advanced { .. }));
-        }
-        let image = source.checkpoint().unwrap();
-        let (counter, records) = heap_offsets(&source, &image);
-        let mut target = machine();
-        let before = target.checkpoint().unwrap();
-        let scope = target.host_object_scope;
-        for (offset, value) in [
-            (counter, 0),
-            (counter, source.objects.last().unwrap().id.0),
-            (records[0], 0),
-            (records[1], source.objects[0].id.0),
-            (records[1], source.objects[0].id.0 - 1),
-            (records[1], source.next_object_id),
-        ] {
-            let mut invalid = image.clone();
-            invalid[offset..offset + 8].copy_from_slice(&value.to_be_bytes());
-            rechecksum(&mut invalid);
-            assert_eq!(
-                target.restore_checkpoint(&invalid),
-                Err(CheckpointError::InvalidObjectGraph)
-            );
-            assert_eq!(target.checkpoint().unwrap(), before);
-            assert_eq!(target.host_object_scope, scope);
-        }
-        target.restore_checkpoint(&image).unwrap();
-        assert_eq!(target, source);
-    }
-
-    #[cfg(feature = "legacy-checkpoint")]
-    #[test]
-    fn allocation_counter_survives_large_ids_and_exhaustion_without_reuse() {
-        let mut vm = collected_machine();
-        vm.next_object_id = 70_000;
-        for _ in 0..100 {
-            assert!(matches!(vm.step(), Step::Advanced { .. }));
-            if vm.objects.last().unwrap().id.0 == 70_000 && vm.checkpoint().is_ok() {
-                break;
-            }
-        }
-        assert_eq!(vm.objects.last().unwrap().id.0, 70_000);
-        let image = vm.checkpoint().unwrap();
-        let mut restored = machine();
-        restored.restore_checkpoint(&image).unwrap();
-        assert_eq!(restored.checkpoint().unwrap(), image);
-        assert_eq!(restored, vm);
-
-        vm.next_object_id = u64::MAX;
-        let image = vm.checkpoint().unwrap();
-        restored.restore_checkpoint(&image).unwrap();
-        for _ in 0..100 {
-            let frames = restored.frames.clone();
-            let objects = restored.objects.clone();
-            match restored.step() {
-                Step::Advanced { .. } => {}
-                Step::Failed(ExecutionError::ObjectIdExhausted) => {
-                    assert_eq!(restored.frames, frames);
-                    assert_eq!(restored.objects, objects);
-                    assert_eq!(restored.next_object_id, u64::MAX);
-                    return;
-                }
-                step => panic!("unexpected exhausted-counter stop: {step:?}"),
-            }
-        }
-        panic!("allocation counter wrapped or was reused");
     }
 
     #[test]
@@ -1601,65 +1311,6 @@ mod tests {
         assert_eq!(machine.remaining_quantum(), quantum);
     }
 
-    #[cfg(feature = "legacy-checkpoint")]
-    #[test]
-    fn collected_monitor_graph_restores_large_ids_and_continues_the_queue() {
-        let program =
-            IntProgram::prepare_scheduler_program_from_bytes(MONITOR_PROOF, MONITOR_ROOTS).unwrap();
-        let mut source = SchedulerMachine::new(program.clone()).unwrap();
-        let class = source
-            .engine
-            .program
-            .class_environment
-            .id_for_name(b"MonitorProof")
-            .unwrap();
-        append_monitor_object(&mut source, class);
-        source.engine.next_object_id = 70_000;
-        let lock = reach_queued_monitor(&mut source);
-        assert_eq!(lock, ObjectId(70_000));
-        let plan = source
-            .engine
-            .plan_collection(&source.contexts, &source.monitors)
-            .unwrap();
-        assert_eq!(plan.reclaimed, 1);
-        source.engine.apply_collection(
-            plan,
-            &mut source.monitors,
-            Some(&mut source.active_monitors),
-        );
-        let image = source.checkpoint().unwrap();
-        assert_eq!(&image[8..12], &[0, 11, 0, 25]);
-        let mut restored = SchedulerMachine::new(program).unwrap();
-        restored.restore_checkpoint(&image).unwrap();
-        assert_eq!(restored.checkpoint().unwrap(), image);
-        assert_eq!(source.run(10_000), SchedulerRunStop::Complete);
-        assert_eq!(restored.run(10_000), SchedulerRunStop::Complete);
-        assert_eq!(restored.checkpoint().unwrap(), source.checkpoint().unwrap());
-    }
-
-    #[cfg(feature = "legacy-checkpoint")]
-    #[test]
-    fn explicit_id_profile_does_not_admit_termination_without_a_host_call() {
-        let program = IntProgram::prepare_scheduler_bundle_from_jar(
-            include_bytes!("../../../../tests/fixtures/gc-proof-45_3.jar"),
-            &[
-                (b"GcProof", b"makeGarbage", b"()I"),
-                (b"GcProof", b"retainAll", b"()I"),
-            ],
-        )
-        .unwrap();
-        let mut vm = SchedulerMachine::new(program).unwrap();
-        vm.engine.next_object_id = 2;
-        vm.engine.next_request_sequence = 2;
-        vm.contexts[0].frames.clear();
-        vm.contexts[0].terminal = Some(SchedulerTerminalOutcome::HostTerminated(
-            HostTerminalOutcome::Cancelled,
-        ));
-        vm.selected = Some(2);
-        vm.ready.clear();
-        assert_eq!(vm.checkpoint(), Err(CheckpointError::InvalidEncoding));
-    }
-
     #[test]
     fn owned_graphics_and_display_edges_mark_their_heap_targets() {
         let midlet = ObjectId(1);
@@ -1777,9 +1428,89 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "legacy-checkpoint")]
     #[test]
-    fn constructor_checkpoint_requires_the_launch_object_at_id_one() {
+    fn allocation_counter_survives_large_ids_and_exhaustion_without_reuse() {
+        let mut vm = machine();
+        for _ in 0..2_000 {
+            match vm.step() {
+                Step::GarbageCollected { .. } => break,
+                Step::Advanced { .. } => {}
+                step => panic!("unexpected pre-collection transition: {step:?}"),
+            }
+        }
+        assert!(vm.next_object_id > vm.objects.len() as u64 + 1);
+        vm.next_object_id = 70_000;
+        for _ in 0..100 {
+            assert!(matches!(vm.step(), Step::Advanced { .. }));
+            if vm.objects.last().unwrap().id.0 == 70_000 {
+                break;
+            }
+        }
+        assert_eq!(vm.objects.last().unwrap().id.0, 70_000);
+        let fork = vm.fork_detached();
+        assert_eq!(fork, vm);
+
+        vm.next_object_id = u64::MAX;
+        let mut fork = vm.fork_detached();
+        for _ in 0..100 {
+            let frames = fork.frames.clone();
+            let objects = fork.objects.clone();
+            match fork.step() {
+                Step::Advanced { .. } => {}
+                Step::Failed(ExecutionError::ObjectIdExhausted) => {
+                    assert_eq!(fork.frames, frames);
+                    assert_eq!(fork.objects, objects);
+                    assert_eq!(fork.next_object_id, u64::MAX);
+                    return;
+                }
+                step => panic!("unexpected exhausted-counter stop: {step:?}"),
+            }
+        }
+        panic!("allocation counter wrapped or was reused");
+    }
+
+    #[test]
+    fn collected_monitor_graph_keeps_large_ids_and_continues_the_queue() {
+        let program =
+            IntProgram::prepare_scheduler_program_from_bytes(MONITOR_PROOF, MONITOR_ROOTS).unwrap();
+        let mut source = SchedulerMachine::new(program).unwrap();
+        let class = source
+            .engine
+            .program
+            .class_environment
+            .id_for_name(b"MonitorProof")
+            .unwrap();
+        append_monitor_object(&mut source, class);
+        source.engine.next_object_id = 70_000;
+        let lock = reach_queued_monitor(&mut source);
+        assert_eq!(lock, ObjectId(70_000));
+        let plan = source
+            .engine
+            .plan_collection(&source.contexts, &source.monitors)
+            .unwrap();
+        assert_eq!(plan.reclaimed, 1);
+        source.engine.apply_collection(
+            plan,
+            &mut source.monitors,
+            Some(&mut source.active_monitors),
+        );
+        assert_eq!(
+            source.monitor_owner(source.engine.host_handle(lock)),
+            Some(1)
+        );
+        assert_eq!(source.run(10_000), SchedulerRunStop::Complete);
+        assert_eq!(
+            source.thread_terminal_outcome(1),
+            Some(SchedulerTerminalOutcome::Returned(41))
+        );
+        assert_eq!(
+            source.thread_terminal_outcome(2),
+            Some(SchedulerTerminalOutcome::Returned(41))
+        );
+    }
+
+    #[test]
+    fn constructor_keeps_the_launch_object_at_id_one() {
         let archive = PackageArchive::open(include_bytes!(
             "../../../../tests/fixtures/gc-session-45_3.jar"
         ))
@@ -1796,21 +1527,6 @@ mod tests {
         .unwrap();
         let mut machine = SchedulerMachine::new(program).unwrap();
         assert_eq!(machine.run(500), SchedulerRunStop::Complete);
-        assert!(machine.checkpoint().is_ok());
         assert_eq!(machine.launch_receiver().unwrap().logical_id(), 1);
-
-        // Preserve a sorted, internally consistent explicit-ID graph while
-        // removing only the reserved launch identity.
-        shift_scheduler_heap_ids(&mut machine);
-        assert_eq!(
-            machine.engine.objects[0].class,
-            machine.engine.program.launch_constructor().unwrap().owner
-        );
-        assert_ne!(machine.engine.objects[0].id, ObjectId(1));
-        assert!(machine.launch_receiver().is_none());
-        assert_eq!(
-            machine.checkpoint(),
-            Err(CheckpointError::InvalidObjectGraph)
-        );
     }
 }

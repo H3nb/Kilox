@@ -243,8 +243,7 @@ impl IntMachine {
 }
 
 impl SchedulerMachine {
-    /// Synchronizes guest-visible logical screen pixels for host observation or
-    /// legacy checkpoint encoding after installing a resident screen backend.
+    /// Synchronizes logical screen pixels and resident depth for host observation.
     pub fn sync_ui_surface(&mut self) -> Result<(), ExecutionError> {
         self.engine.sync_screen()?;
         if let Some(ui) = &mut self.engine.ui {

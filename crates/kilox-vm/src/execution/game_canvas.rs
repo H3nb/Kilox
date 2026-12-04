@@ -4,7 +4,6 @@ use super::*;
 use crate::surface::{Point, Rect};
 use game_canvas_binding::GameCanvasCall;
 
-const GAME_KEY_MASK: u16 = 0x1f66;
 const GAME_KEYS: &[(i32, u8)] = &[
     (-1, 1),
     (-2, 6),
@@ -21,7 +20,6 @@ const GAME_KEYS: &[(i32, u8)] = &[
     (54, 5),
     (53, 8),
 ];
-const PHYSICAL_KEY_MASK: u16 = (1 << GAME_KEYS.len()) - 1;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct GameCanvasState {
@@ -68,25 +66,6 @@ impl GameCanvasState {
     pub(super) fn clear_keys(&mut self) {
         self.held = 0;
         self.latched = 0;
-    }
-
-    pub(super) fn valid(
-        &self,
-        objects: &[ObjectRecord],
-        dimensions: (u32, u32),
-        shown: bool,
-    ) -> bool {
-        self.held & !PHYSICAL_KEY_MASK == 0
-            && self.latched & !GAME_KEY_MASK == 0
-            && (shown || (self.held | self.latched) == 0)
-            && heap_object(objects, self.buffer).is_some_and(|object| {
-                matches!(&object.body, ObjectBody::Image(image)
-                    if object.class == ClassId::Image
-                    && object.construction_complete
-                    && image.is_mutable()
-                    && image.surface().dimensions() == dimensions
-                    && image.surface().pixels().iter().all(|pixel| pixel >> 24 == 255))
-            })
     }
 }
 

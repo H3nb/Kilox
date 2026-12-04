@@ -7,7 +7,6 @@ use crate::class_library::string::{CaseConversion, JavaString, StringChange, Str
 // Independent host payload budget, charged in UTF-16 bytes, including intern roots.
 pub(super) const MAX_STRING_BYTES: usize = 1024 * 1024;
 // Each supported constructor descriptor can add one deduplicated wrapper.
-pub(super) const MAX_CONSTRUCTOR_METHODS: usize = 9;
 const OBJECT_VALUE_DESCRIPTOR: &[u8] = b"(Ljava/lang/Object;)Ljava/lang/String;";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -171,18 +170,6 @@ impl StringCall {
             _ => ValueType::Int,
         })
     }
-    pub(super) fn can_throw(self, class: ClassId) -> bool {
-        class == ClassId::NullPointerException
-            || (class == ClassId::IndexOutOfBoundsException
-                && matches!(
-                    self,
-                    Self::CharAt
-                        | Self::GetChars
-                        | Self::Substring
-                        | Self::SubstringRange
-                        | Self::CharsRangeValue
-                ))
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -199,19 +186,6 @@ pub(super) enum StringConstructor {
 }
 
 impl StringConstructor {
-    pub(super) fn can_throw(self, class: ClassId) -> bool {
-        match self {
-            Self::Empty => false,
-            Self::Copy | Self::Chars | Self::Bytes | Self::BytesCharset | Self::Buffer => {
-                class == ClassId::NullPointerException
-            }
-            Self::CharsRange | Self::BytesRange | Self::BytesRangeCharset => matches!(
-                class,
-                ClassId::NullPointerException | ClassId::IndexOutOfBoundsException
-            ),
-        }
-    }
-
     pub(super) fn resolve(descriptor: &[u8]) -> Option<Self> {
         match descriptor {
             b"()V" => Some(Self::Empty),
@@ -1134,95 +1108,6 @@ mod tests {
         assert_eq!(vm.next_object_id, next);
         let new = vm.allocate_string(JavaString::empty(), false).unwrap();
         assert_eq!(new.0, next);
-    }
-
-    #[cfg(feature = "legacy-checkpoint")]
-    #[test]
-    fn string_records_require_capability_valid_metadata_and_bounded_payload() {
-        let vm = machine(true);
-        let features = HeapFeatures::of(&vm.program);
-        assert_eq!(
-            checkpoint_method_limit(&vm.program),
-            MAX_METHODS + 6 + MAX_CONSTRUCTOR_METHODS
-        );
-        for (complete, flag, length, used, expected) in [
-            (0, 0, 0, 0, CheckpointError::InvalidObjectGraph),
-            (1, 2, 0, 0, CheckpointError::InvalidEncoding),
-            (
-                1,
-                0,
-                MAX_STRING_BYTES / 2 + 1,
-                0,
-                CheckpointError::InputTooLarge,
-            ),
-            (1, 0, 1, MAX_STRING_BYTES, CheckpointError::InputTooLarge),
-            (1, 0, 2, 0, CheckpointError::InvalidLength),
-        ] {
-            let mut raw = vec![0, 1, 0, 25, complete, flag];
-            raw.extend_from_slice(&(length as u32).to_be_bytes());
-            raw.extend_from_slice(&[0xd8, 0]);
-            let mut budget = HeapDecodeBudget {
-                string_bytes: used,
-                ..HeapDecodeBudget::default()
-            };
-            assert_eq!(
-                decode_object_record(
-                    &mut CheckpointReader::new(&raw),
-                    1,
-                    &vm.program.class_environment,
-                    features,
-                    &mut budget
-                ),
-                Err(expected)
-            );
-        }
-        let raw = [0, 1, 0, 25, 1, 0, 0, 0, 0, 0, 0];
-        let old = machine(false);
-        assert_eq!(checkpoint_method_limit(&old.program), MAX_METHODS + 6);
-        assert_eq!(
-            decode_object_record(
-                &mut CheckpointReader::new(&raw),
-                1,
-                &old.program.class_environment,
-                HeapFeatures::of(&old.program),
-                &mut HeapDecodeBudget::default()
-            ),
-            Err(CheckpointError::InvalidObjectGraph)
-        );
-    }
-
-    #[cfg(feature = "legacy-checkpoint")]
-    #[test]
-    fn codec_preserves_units_and_canonical_membership_and_rejects_duplicates() {
-        let mut vm = machine(true);
-        let value = [0, 0xd800, 65, 0xdc00];
-        let first = vm
-            .allocate_string(JavaString::from_units(&value).unwrap(), true)
-            .unwrap();
-        vm.allocate_string(JavaString::from_units(&value).unwrap(), false)
-            .unwrap();
-        validate_object_graph(&vm.program, &vm.static_fields, &vm.objects, vm.heap_limits).unwrap();
-        let features = HeapFeatures::of(&vm.program);
-        let mut writer = CheckpointWriter::new(100);
-        encode_object_record(&mut writer, 1, &vm.objects[0], features).unwrap();
-        let decoded = decode_object_record(
-            &mut CheckpointReader::new(&writer.bytes),
-            1,
-            &vm.program.class_environment,
-            features,
-            &mut HeapDecodeBudget::default(),
-        )
-        .unwrap();
-        assert_eq!(decoded, vm.objects[0]);
-        let ObjectBody::String { interned, .. } = &mut vm.objects[1].body else {
-            unreachable!()
-        };
-        *interned = true;
-        assert_eq!(
-            validate_object_graph(&vm.program, &vm.static_fields, &vm.objects, vm.heap_limits),
-            Err(CheckpointError::InvalidObjectGraph)
-        );
-        assert_eq!(vm.canonical_string(&value), Some(first));
     }
 
     #[test]

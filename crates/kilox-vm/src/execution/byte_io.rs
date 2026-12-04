@@ -40,7 +40,6 @@ const METHODS: &[IoMethod] = &[
     IoMethod::Copy,
     IoMethod::Text,
 ];
-pub(super) const METHOD_ALLOWANCE: usize = METHODS.len() - 1;
 
 impl IoMethod {
     fn owner(self) -> ClassId {
@@ -85,9 +84,6 @@ impl IoMethod {
             Self::Copy => IoCall::Copy,
             _ => return None,
         })
-    }
-    pub(super) fn can_throw(self, class: ClassId) -> bool {
-        self == Self::SizedConstructor && class == ClassId::IllegalArgumentException
     }
 }
 
@@ -222,26 +218,10 @@ fn method_kind(method: &MethodProgram) -> Option<IoMethod> {
             && !method.is_static
     })
 }
-pub(super) fn generated(method: &MethodProgram) -> bool {
-    method_kind(method).is_some_and(|kind| kind != IoMethod::AbstractWriteByte)
-}
 pub(super) fn native_call(method: &MethodProgram) -> Option<IoCall> {
     method_kind(method)
         .and_then(IoMethod::call)
         .or_else(|| byte_input::native_call(method))
-}
-
-pub(super) fn resumable_frame(method: &MethodProgram) -> bool {
-    matches!(
-        method_kind(method),
-        Some(
-            IoMethod::WriteArray
-                | IoMethod::DefaultWriteRange
-                | IoMethod::BaseFlush
-                | IoMethod::BaseClose
-                | IoMethod::Text
-        )
-    )
 }
 
 pub(super) fn enqueue_builtin(
@@ -584,15 +564,6 @@ impl IoCall {
             _ => None,
         }
     }
-    pub(super) fn can_throw(self, class: ClassId) -> bool {
-        if let Self::Input(call) | Self::PackageInput(call) = self {
-            return call.can_throw(class);
-        }
-        class == ClassId::NullPointerException
-            || class == ClassId::IndexOutOfBoundsException
-                && matches!(self, Self::WriteRange | Self::CheckRange)
-            || class == ClassId::IoException && matches!(self, Self::WriteByte | Self::WriteRange)
-    }
 }
 
 pub(super) enum IoFault {
@@ -815,7 +786,7 @@ impl IntMachine {
             _ => {}
         }
         // Protected fields are mutable guest state. Typed but inconsistent
-        // storage is checkpointable; native copy/write currently fails explicitly.
+        // Native copy/write fails explicitly for that storage.
         let Value::Object(buffer_id) = storage else {
             return Err(ExecutionError::UnsupportedClassOperation.into());
         };
@@ -1321,31 +1292,6 @@ mod tests {
             Some(42),
             "failure: {:?}",
             machine.failure()
-        );
-    }
-
-    #[cfg(feature = "legacy-checkpoint")]
-    #[test]
-    fn checkpoint_rejects_byte_output_instance_without_intrinsic_layout() {
-        let program = output_stream_program(4, false, WriteOverload::Array);
-        assert!(uses(&program));
-        assert!(program
-            .class_environment
-            .class(ClassId::ByteArrayOutputStream)
-            .unwrap()
-            .instance_layout
-            .is_empty());
-
-        let forged = ObjectRecord {
-            id: ObjectId(1),
-            class: ClassId::ByteArrayOutputStream,
-            construction_complete: true,
-            throwable_trace: None,
-            body: ObjectBody::Instance(Vec::new()),
-        };
-        assert_eq!(
-            validate_object_graph(&program, &[], &[forged], MidletHeapLimits::default()),
-            Err(CheckpointError::InvalidObjectGraph)
         );
     }
 

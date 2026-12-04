@@ -20,7 +20,7 @@ This is the single active execution board based on the consolidated audit Revisi
 
 ## A — Verification and evidence
 
-- [ ] **A.1 · P0 · CI and standalone features.** The original workflow selected only the facade for lint and tests and targeted `main`. Root test dependencies enable checkpoints, and a workspace build can enable desktop audio features for the embedding facade. The revised workflow targets pushes and PRs for `dev` and `main`, checks classlib reproducibility with Java 17, installs Ubuntu audio/window prerequisites, and runs workspace format, lint, docs and tests. Isolated invocations cover production facade defaults and no defaults, standalone embedding build/smoke tests, standalone audio with and without AAC, and explicit legacy VM tests. Windows baseline passed all 936 workspace tests and the isolated checks. Confirm the Ubuntu job when the workflow is available on GitHub before closing A.1.
+- [ ] **A.1 · P0 · CI and standalone features.** The original workflow selected only the facade for lint and tests and targeted `main`. The facade dev-dependencies follow the production VM feature boundary. A workspace build can still enable desktop audio features for the embedding facade. The revised workflow targets pushes and PRs for `dev` and `main`, checks classlib reproducibility with Java 17, installs Ubuntu audio/window prerequisites, and runs workspace format, lint, docs and tests. Isolated invocations cover production facade defaults and no defaults, standalone embedding build/smoke tests, and standalone audio with and without AAC. Windows baseline passed all 936 workspace tests and the isolated checks. Confirm the Ubuntu job when the workflow is available on GitHub before closing A.1.
 - [ ] **A.2 · P1 · Reproducible performance baseline.** Use legal guest fixtures and release builds for relevant VM throughput and allocation/GC pauses, scheduling responsiveness, startup/build time, 2D/3D and audio. Record workload, hardware, toolchain/features, resolution, warmup, variance and limitations so changes can be compared.
 - [x] **A.3 · P1 · Capability and release provenance.** Guest fixtures verify MMAPI locator discovery, feature-gated AAC, absent video/LATM capability claims and backend-neutral `GL_RENDERER`. [Capability status](architecture.md#device-profiles--capability-advertising) records the implemented subsets and evidence gaps. The audit matched 181 locked registry archives across the desktop, FFI and Android release graphs, verified the AMR upstream attribution and Symphonia's MPL Secondary License path, and checked the bundled font inputs. [Open distribution checks](licensing.md#public-release-checklist) cover the final artifact and notice bundle, complete Corresponding Source including font source scope, and codec patent and distribution questions.
 
@@ -48,7 +48,7 @@ This is the single active execution board based on the consolidated audit Revisi
 
 - [x] **D.1 · P1 · Cohesive VM modules.** RMS callback program construction lives in its own private module, separate from enumeration state and mutation. Guest tests cover callback failures, reentrant writes, cursor behavior and resumed callback frames. Continue extracting private responsibilities when touching other large modules.
 - [x] **D.2 · P1 · Crate boundaries.** Desktop and Android share the opt-in host file adapter. The MIDP session retains the suite-bound RMS envelope and validation. The VM's ZIP writer dependency is test-only. The default VM, MIDP, facade and FFI graphs exclude filesystem, GPU, windowing and JNI features. The all-feature workspace normal/build graph is acyclic.
-- [ ] **D.3 · P2 · Legacy Java implementations.** `RecordEnumeration` and `RecordFilter` declarations now come from classlib under their fixed bootstrap IDs. Checkpoints taken inside initial and live filter callbacks restore byte-for-byte across the change. Keep `RecordComparator` and the concrete enumeration VM binding until constant lookup and frozen callback state can be preserved. `StringBuffer`, `Timer` and `HttpConnection` also remain VM-bound.
+- [ ] **D.3 · P2 · Legacy Java implementations.** `RecordEnumeration` and `RecordFilter` declarations now come from classlib under their fixed bootstrap IDs. Checkpoints taken inside initial and live filter callbacks restore byte-for-byte across the change. Keep `RecordComparator` and the concrete enumeration VM binding until constant lookup and in-flight guest callback behavior can be preserved. `StringBuffer`, `Timer` and `HttpConnection` also remain VM-bound.
 
 ## E — Compatibility and performance
 
@@ -105,7 +105,7 @@ The full WP-1–WP-6 plan remains in Git at `f5bc3d6`. The table retains the imp
 | T3.1–T3.3 | Owned `Send + 'static` runtimes, host storage boundary, optional filesystem adapters and Rust embedding facade | C.1–C.4 |
 | T4.1–T4.3 | Shared software-capable renderer abstraction, initial GLES state support, and partial MBAC/MTRA support | E.1, E.2, F.1a–F.4 |
 | T5.1–T5.3 | Partial Nokia profiles and selective consideration of 2.0 | E.3 |
-| T6.1–T6.3 | Feature-gated frozen checkpoint, migrated Random/Hashtable/Vector/Stack/Layer/Sprite and VM/MIDP crate split | B.4, D.1–D.3 |
+| T6.1–T6.3 | Retired VM checkpoints, migrated Random/Hashtable/Vector/Stack/Layer/Sprite and split VM/MIDP crates | B.4, D.1–D.3 |
 
 ## Evidence for closure
 

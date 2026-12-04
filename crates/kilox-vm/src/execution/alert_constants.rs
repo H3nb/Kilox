@@ -114,20 +114,3 @@ pub(super) fn install(engine: &mut IntMachine) -> Result<(), PrepareError> {
     engine.next_object_id = DISMISS_COMMAND.0 + 1;
     Ok(())
 }
-
-pub(super) fn valid(program: &IntProgram, static_fields: &[Value], heap: &[ObjectRecord]) -> bool {
-    objects().all(|expected| heap_object(heap, expected.id) == Some(&expected))
-        && program
-            .fields
-            .iter()
-            .filter(|field| {
-                field.is_static && matches!(field.owner, ClassId::AlertType | ClassId::Alert)
-            })
-            .all(|field| {
-                matches!(
-                    field.constant_value,
-                    Some(FieldConstantValue::Primitive(value))
-                        if static_fields.get(field.slot) == Some(&value)
-                )
-            })
-}

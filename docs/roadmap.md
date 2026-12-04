@@ -12,7 +12,7 @@ Development is organized around concrete, observable milestones. Use the [AI exe
 - Built `crates/kilox-desktop` on `MidletRuntime` and `Presentation` with `.jar`/`.jad` launch, keyboard/softkey/pointer controls, and headless `--smoke-ticks` / `--dump-ppm` diagnostics.
 
 ## Phase 3 — Modular Workspace & Monolith Split (Done)
-- Extracted `kilox-classfile`, `kilox-host`, and `kilox-graphics` with `#![forbid(unsafe_code)]`, split `src/execution.rs` (28k → ~173 lines) into submodules, and froze the legacy 91-version checkpoint stack in `src/execution/checkpoint/`.
+- Extracted `kilox-classfile`, `kilox-host`, and `kilox-graphics` with `#![forbid(unsafe_code)]`, split `src/execution.rs` (28k → ~173 lines) into submodules.
 
 ## Phase 4 — Scalable Runtime: `classlib/` Java + `NativeRegistry` (Done)
 - Built the reproducible `tools/build_classlib.py` pipeline (CLDC 1.1 v48.0, zero JDK runtime dependency) and generic `Op::NativeCall` dispatch via `src/execution/natives.rs`.
@@ -26,7 +26,7 @@ Development is organized around concrete, observable milestones. Use the [AI exe
   - Clean-room `classlib/src/` expansion to 215 classes and interfaces (Nokia UI 1.1 2D, LCDUI widgets, JSR-120 WMA, JSR-135 controls, GCF connections, and vendor shims).
   - Owned `Send + 'static` runtime and Rust embedding facade, with a host RMS storage contract and optional filesystem adapters.
   - ARM64 Android CPU embedding tested on hardware with a clean-room MIDlet, lifecycle, input, RMS, and streaming PCM.
-  - Split VM and MIDP crates, feature-gated legacy checkpoints, and Java implementations of Random, Hashtable, Vector/Stack and Layer/Sprite.
+  - Split VM and MIDP crates, retired legacy VM checkpoints, and migrated Random, Hashtable, Vector/Stack and Layer/Sprite to Java.
 - **Next:** Verify the workspace on Ubuntu and finish the remaining compatibility work on the active plan.
 
 ## Phase 6 — Optional Host GPU Backend (Near Term)

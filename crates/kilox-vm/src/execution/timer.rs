@@ -7,7 +7,6 @@ const TIMER: ClassId = ClassId::Timer;
 const TASK: ClassId = ClassId::TimerTask;
 const WORKER: &[u8] = b"<timer>";
 const INVOKE_TASK: usize = 3;
-const FINISH_TASK: usize = 4;
 const CANCELLED_SLOT: usize = 0;
 const ACTIVE_SLOT: usize = 1;
 
@@ -105,16 +104,6 @@ impl Call {
             Self::FixedRate | Self::FixedRateDate => Some(RATE),
             _ => None,
         }
-    }
-
-    pub(super) fn can_throw(self, class: ClassId) -> bool {
-        self.schedule_mode().is_some()
-            && matches!(
-                class,
-                ClassId::NullPointerException
-                    | ClassId::IllegalArgumentException
-                    | ClassId::IllegalStateException
-            )
     }
 }
 
@@ -432,14 +421,6 @@ fn worker_site(program: &IntProgram) -> Option<(usize, &CallSiteProgram)> {
         unreachable!("Timer worker virtual dispatch");
     };
     Some((method, &program.call_sites[site]))
-}
-
-pub(super) fn resumable_frame(method: &MethodProgram) -> bool {
-    is_class(method.owner) && !method.constructor
-}
-
-pub(super) fn uses(program: &IntProgram) -> bool {
-    program.methods.iter().any(resumable_frame)
 }
 
 #[derive(Clone, Copy)]
@@ -897,137 +878,4 @@ pub(super) fn worker_receiver(
     } else {
         None
     }
-}
-
-pub(super) fn is_poll(program: &IntProgram, frame: &IntFrame) -> bool {
-    let method = &program.methods[frame.method];
-    is_worker(method) && frame.position == 0
-}
-
-pub(super) fn validate(
-    program: &IntProgram,
-    objects: &[ObjectRecord],
-    contexts: &[SchedulerContext],
-    next_sequence: u64,
-) -> Result<(), CheckpointError> {
-    let environment = &program.class_environment;
-    if !has_layout(environment, TIMER) {
-        return Ok(());
-    }
-    let invalid = CheckpointError::InvalidObjectGraph;
-    let mut workers = BTreeMap::new();
-    for context in contexts {
-        if !is_worker(program.methods.get(context.root_method).ok_or(invalid)?) {
-            continue;
-        }
-        let timer = worker_receiver(program, context).ok_or(invalid)?;
-        let fields = heap_object(objects, timer)
-            .filter(|object| environment.is_class_assignable(object.class, TIMER))
-            .and_then(ObjectRecord::instance_fields)
-            .ok_or(invalid)?;
-        let frame = &context.frames[0];
-        let active = fields[ACTIVE_SLOT];
-        let phase_ok = match frame.position {
-            1 | 2 => frame.stack.first() == Some(&active),
-            INVOKE_TASK => active != Value::Null && frame.stack.last() == Some(&active),
-            FINISH_TASK => {
-                active != Value::Null
-                    && context.frames.get(1).is_none_or(|frame| {
-                        frame.invocation_receiver.map(Value::Object) == Some(active)
-                    })
-            }
-            _ => active == Value::Null,
-        };
-        if workers.insert(timer.0, active).is_some()
-            || !phase_ok
-            || frame.locals.first() != Some(&Some(Value::Object(timer)))
-        {
-            return Err(invalid);
-        }
-        if let Some(SchedulerBlock::Timer { deadline, sequence }) = context.blocked {
-            if is_poll(program, frame)
-                && !next_task(objects, environment, timer).is_some_and(|(_, task)| {
-                    task.deadline() == Some(deadline) && task.sequence as u64 == sequence
-                })
-            {
-                return Err(invalid);
-            }
-        }
-    }
-    let site = worker_site(program).map(|(_, site)| site);
-    let mut sequences = BTreeMap::new();
-    for object in objects {
-        if environment.is_class_assignable(object.class, TIMER) {
-            let Some([Value::Int(0 | 1), active, ..]) = object.instance_fields() else {
-                return Err(invalid);
-            };
-            if *active != Value::Null && workers.get(&object.id.0) != Some(active) {
-                return Err(invalid);
-            }
-            if let Value::Object(id) = *active {
-                if !heap_object(objects, id)
-                    .and_then(|task| task_state(task, environment))
-                    .is_some_and(|task| task.timer == Value::Object(object.id))
-                {
-                    return Err(invalid);
-                }
-            }
-        }
-        if let Some(task) = task_state(object, environment) {
-            if task.last < 0 || task.due < 0 || task.period < 0 || task.sequence < 0 {
-                return Err(invalid);
-            }
-            let active = if let Value::Object(timer) = task.timer {
-                let timer_object = heap_object(objects, timer)
-                    .filter(|object| environment.is_class_assignable(object.class, TIMER))
-                    .ok_or(invalid)?;
-                let fields = timer_object.instance_fields().ok_or(invalid)?;
-                if task.pending()
-                    && (fields[CANCELLED_SLOT] != Value::Int(0)
-                        || task.deadline().is_some() && !workers.contains_key(&timer.0))
-                {
-                    return Err(invalid);
-                }
-                fields[ACTIVE_SLOT] == Value::Object(object.id)
-            } else if task.timer == Value::Null {
-                false
-            } else {
-                return Err(invalid);
-            };
-            if (task.pending() || active)
-                && !site.is_some_and(|site| {
-                    site.targets.iter().any(|&(class, _)| class == object.class)
-                })
-            {
-                return Err(invalid);
-            }
-            let valid = match task.state {
-                NEW => {
-                    task.timer == Value::Null
-                        && task.last == 0
-                        && task.due == 0
-                        && task.period == 0
-                        && task.sequence == 0
-                }
-                ONCE | DELAY | RATE => {
-                    task.timer != Value::Null
-                        && (task.state == ONCE) == (task.period == 0)
-                        && task.sequence > 0
-                        && (task.sequence as u64) < next_sequence
-                        && sequences.insert(task.sequence, ()).is_none()
-                }
-                INACTIVE => {
-                    (task.timer == Value::Null || active)
-                        && task.due == 0
-                        && task.period == 0
-                        && task.sequence == 0
-                }
-                _ => false,
-            };
-            if !valid {
-                return Err(invalid);
-            }
-        }
-    }
-    Ok(())
 }

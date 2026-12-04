@@ -20,35 +20,6 @@ pub(super) fn generated_skip(method: &MethodProgram) -> bool {
         && method.descriptor == b"(J)J"
 }
 
-pub(super) fn skip_monitor_lock_local(method: &MethodProgram, position: usize) -> Option<usize> {
-    if !generated_skip(method) {
-        return None;
-    }
-    let enter = method
-        .instructions
-        .iter()
-        .position(|instruction| instruction.op == Op::MonitorEnter)?;
-    let normal_exit = method
-        .instructions
-        .iter()
-        .enumerate()
-        .skip(enter + 1)
-        .find_map(|(index, instruction)| (instruction.op == Op::MonitorExit).then_some(index))?;
-    let handler = method
-        .exception_handlers
-        .iter()
-        .find(|handler| handler.catch_class.is_none())?;
-    let exceptional_exit = method
-        .instructions
-        .iter()
-        .enumerate()
-        .skip(handler.handler_index)
-        .find_map(|(index, instruction)| (instruction.op == Op::MonitorExit).then_some(index))?;
-    ((enter < position && position <= normal_exit)
-        || (handler.handler_index..=exceptional_exit).contains(&position))
-    .then_some(SKIP_LOCK_LOCAL)
-}
-
 pub(super) fn register(environment: &mut ClassEnvironment) {
     environment.by_name.insert(NAME.to_vec(), CLASS);
     environment.bootstrap.push(ClassInfo {
@@ -432,38 +403,6 @@ fn build(
 mod tests {
     use super::*;
 
-    #[cfg(feature = "legacy-checkpoint")]
-    #[test]
-    fn suspended_skip_checkpoint_requires_the_captured_lock_monitor() {
-        let jar = include_bytes!("../../../../tests/fixtures/reader-45_3.jar");
-        let program = IntProgram::prepare_scheduler_bundle_from_jar(
-            jar,
-            &[
-                (b"ReaderProof", b"run", b"()I"),
-                (b"ReaderProof", b"idle", b"()I"),
-            ],
-        )
-        .unwrap();
-        let mut vm = SchedulerMachine::new(program).unwrap();
-        for _ in 0..2_000 {
-            if vm.thread_frame_owner_name(1, 2) == Some(b"java/io/Reader")
-                && vm.thread_frame_method_signature(1, 2) == Some((b"skip", b"(J)J"))
-                && vm.thread_frame_owner_name(1, 3) == Some(b"FixtureReader")
-            {
-                vm.checkpoint().unwrap();
-                vm.contexts[0].frames[2].locals[SKIP_LOCK_LOCAL] = Some(Value::Null);
-                assert_eq!(vm.checkpoint(), Err(CheckpointError::InvalidFrame));
-                return;
-            }
-            match vm.step() {
-                SchedulerStep::Advanced { .. }
-                | SchedulerStep::Returned { .. }
-                | SchedulerStep::GarbageCollected { .. } => {}
-                step => panic!("unexpected reader checkpoint step: {step:?}"),
-            }
-        }
-        panic!("did not reach the pending Reader.skip virtual read");
-    }
     #[test]
     fn skip_releases_monitors_after_returns_and_guest_exceptions() {
         let jar = include_bytes!("../../../../tests/fixtures/reader-45_3.jar");

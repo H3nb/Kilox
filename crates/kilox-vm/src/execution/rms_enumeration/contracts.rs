@@ -123,7 +123,6 @@ fn register_interface<'a>(
         });
     }
     // Keep these two interface identities out of the user/classlib index space.
-    // Frames and type references in frozen checkpoints use their fixed IDs.
     environment.by_name.insert(name.to_vec(), id);
     environment.bootstrap.push(ClassInfo {
         id,

@@ -23,8 +23,6 @@ use events::Kind;
 pub use midi_device::LiveMidiEvent;
 pub(super) use playback_failure::prepare_stream_cleanup;
 pub(super) use player::Player;
-#[cfg(feature = "legacy-checkpoint")]
-pub(super) use player::{decode, encode};
 use player::{MediaClip, Phase};
 
 const MANAGER: ClassId = ClassId::MediaManager;
@@ -261,40 +259,6 @@ impl Call {
             }
             Self::Seek | Self::Position | Self::Duration => Some(Long),
             _ => None,
-        }
-    }
-
-    pub(super) fn can_throw(self, class: ClassId) -> bool {
-        match class {
-            ClassId::IllegalStateException => {
-                OPERATIONS.contains(&self)
-                    || CONTROLS.contains(&self)
-                    || VOLUME_OPS.contains(&self)
-                    || matches!(self, Self::AddListener | Self::RemoveListener)
-            }
-            ClassId::IllegalArgumentException => matches!(
-                self,
-                Self::CheckStream
-                    | Self::CreateLocator
-                    | Self::CreateDataSource
-                    | Self::PlayTone
-                    | Self::SetLoops
-                    | Self::GetControl
-            ),
-            ClassId::IoException => matches!(
-                self,
-                Self::Accumulate | Self::CreateLocator | Self::CreateDataSource
-            ),
-            MEDIA_ERROR => matches!(
-                self,
-                Self::CheckStream
-                    | Self::CheckEnd
-                    | Self::CreateStream
-                    | Self::CreateLocator
-                    | Self::CreateDataSource
-                    | Self::PlayTone
-            ),
-            _ => false,
         }
     }
 }
@@ -800,12 +764,6 @@ pub(super) fn has_playing(objects: &[ObjectRecord], player_objects: &[ObjectId])
     player_objects.iter().any(|&id| {
         heap_object(objects, id)
             .is_some_and(|object| matches!(&object.body, ObjectBody::Player(player) if player.phase == Phase::Started))
-    })
-}
-
-pub(super) fn valid_clock(objects: &[ObjectRecord], now: u64) -> bool {
-    objects.iter().all(|object| {
-        !matches!(&object.body, ObjectBody::Player(player) if player.phase == Phase::Started && player.anchor > now)
     })
 }
 
@@ -2009,96 +1967,4 @@ pub(super) fn audio_under_pressure_for_players(
     requested: usize,
 ) -> bool {
     audio_bytes_for_players(objects, player_objects).saturating_add(requested) > wave::MAX_PCM_BYTES
-}
-
-pub(super) fn within_budget(objects: &[ObjectRecord]) -> bool {
-    audio_bytes(objects) <= wave::MAX_PCM_BYTES
-}
-
-pub(super) fn valid_player(
-    object: &ObjectRecord,
-    program: &IntProgram,
-    objects: &[ObjectRecord],
-) -> bool {
-    let ObjectBody::Player(player) = &object.body else {
-        return false;
-    };
-    object.throwable_trace.is_none()
-        && player.valid()
-        && player
-            .events
-            .listeners
-            .iter()
-            .copied()
-            .chain(
-                player
-                    .events
-                    .pending
-                    .iter()
-                    .map(|delivery| delivery.listener),
-            )
-            .all(|id| {
-                heap_object(objects, id).is_some_and(|listener| {
-                    listener.construction_complete
-                        && program
-                            .class_environment
-                            .is_assignable(listener.class, LISTENER)
-                        && prepared_callback(program, listener.class, UPDATE.0, UPDATE.1).is_some()
-                })
-            })
-        && player.source.is_none_or(|id| {
-            heap_object(objects, id).is_some_and(|source| {
-                source.construction_complete
-                    && program.class_environment.is_assignable(source.class, INPUT)
-            })
-        })
-}
-
-pub(super) fn validate_callbacks(
-    objects: &[ObjectRecord],
-    contexts: &[SchedulerContext],
-    program: &IntProgram,
-) -> Result<(), CheckpointError> {
-    let mut claimed = [0u64; MAX_THREADS];
-    let mut count = 0;
-    for object in objects {
-        let ObjectBody::Player(player) = &object.body else {
-            continue;
-        };
-        let Some(active) = player.events.active else {
-            continue;
-        };
-        let Some(delivery) = player.events.pending.front() else {
-            return Err(CheckpointError::InvalidObjectGraph);
-        };
-        let context = contexts
-            .iter()
-            .find(|context| context.id == active)
-            .ok_or(CheckpointError::InvalidObjectGraph)?;
-        let listener =
-            heap_object(objects, delivery.listener).ok_or(CheckpointError::InvalidObjectGraph)?;
-        let expected = prepared_callback(program, listener.class, UPDATE.0, UPDATE.1);
-        if claimed[..count].contains(&active)
-            || expected != Some(context.root_method)
-            || context.guest_thread.is_some()
-            || context
-                .frames
-                .first()
-                .is_some_and(|root| root.invocation_receiver != Some(delivery.listener))
-        {
-            return Err(CheckpointError::InvalidObjectGraph);
-        }
-        claimed[count] = active;
-        count += 1;
-    }
-    if contexts.iter().any(|context| {
-        program
-            .methods
-            .get(context.root_method)
-            .is_some_and(is_listener_callback)
-            && !claimed[..count].contains(&context.id)
-    }) {
-        return Err(CheckpointError::InvalidObjectGraph);
-    }
-    Ok(())
 }

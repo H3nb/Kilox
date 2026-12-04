@@ -49,7 +49,7 @@ impl BundleLimits {
         } else {
             Self {
                 classes: MAX_CLASSES,
-                class_bytes: MAX_CHECKPOINT_CLASS_BYTES,
+                class_bytes: MAX_CLASS_INPUT_BYTES,
                 fields: MAX_FIELDS,
                 methods: MAX_METHODS,
             }
@@ -349,29 +349,6 @@ pub enum PackageProgramError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CheckpointError {
-    BusyTarget,
-    TargetRetired,
-    UnboundProgram,
-    UnsupportedState,
-    UnsupportedWhileActive,
-    InputTooLarge,
-    InvalidHeader,
-    UnsupportedFormatVersion,
-    UnsupportedRuntimeVersion,
-    InvalidLength,
-    ChecksumMismatch,
-    ProgramMismatch,
-    InvalidEncoding,
-    InvalidFrame,
-    InvalidObjectGraph,
-    AllocationFailed,
-    IdentityReservationRequired,
-    IdentityUnavailable,
-    IdentityCollision,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HostIdentity(pub(super) [u8; 16]);
 
 impl HostIdentity {
@@ -467,23 +444,4 @@ pub enum HostEventError {
 pub enum HostTerminalOutcome {
     Failed(u16),
     Cancelled,
-}
-
-pub(super) type QualifiedMethod = (Vec<u8>, Vec<u8>, Vec<u8>);
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct ProgramIdentity {
-    pub(super) preparation_mode: u8,
-    pub(super) entry_class: Vec<u8>,
-    pub(super) entry_name: Vec<u8>,
-    pub(super) entry_descriptor: Vec<u8>,
-    pub(super) launch_entries: Vec<QualifiedMethod>,
-    pub(super) callback_entries: Vec<QualifiedMethod>,
-    pub(super) class_files: Vec<Vec<u8>>,
-}
-
-impl ProgramIdentity {
-    pub(super) fn is_midlet(&self) -> bool {
-        self.preparation_mode == CHECKPOINT_MIDLET_PREPARATION_MODE
-    }
 }

@@ -115,19 +115,6 @@ impl FontSpec {
             underlined: self.style & 4 != 0,
         }
     }
-
-    #[cfg(feature = "legacy-checkpoint")]
-    pub(super) fn encode(self, writer: &mut CheckpointWriter) -> Result<(), CheckpointError> {
-        writer.push(&[self.face, self.style, self.size])
-    }
-
-    #[cfg(feature = "legacy-checkpoint")]
-    pub(super) fn decode(reader: &mut CheckpointReader<'_>) -> Result<Self, CheckpointError> {
-        let face = i32::from(reader.u8()?);
-        let style = i32::from(reader.u8()?);
-        let size = i32::from(reader.u8()?);
-        Self::new(face, style, size).ok_or(CheckpointError::InvalidObjectGraph)
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -261,28 +248,6 @@ impl TextCall {
             _ => Some(ValueType::Int),
         }
     }
-
-    pub(super) fn can_throw(self, class: ClassId) -> bool {
-        match class {
-            ClassId::NullPointerException => !self.is_static(),
-            ClassId::IllegalArgumentException => matches!(
-                self,
-                Self::ForRole
-                    | Self::ForAttributes
-                    | Self::DrawChar
-                    | Self::DrawChars
-                    | Self::DrawString
-                    | Self::DrawSubstring
-            ),
-            ClassId::ArrayIndexOutOfBoundsException => {
-                matches!(self, Self::CharsWidth | Self::DrawChars)
-            }
-            ClassId::StringIndexOutOfBoundsException => {
-                matches!(self, Self::SubstringWidth | Self::DrawSubstring)
-            }
-            _ => false,
-        }
-    }
 }
 
 pub(super) fn is_class(class: ClassId) -> bool {
@@ -290,15 +255,6 @@ pub(super) fn is_class(class: ClassId) -> bool {
         class,
         ClassId::Font | ClassId::StringIndexOutOfBoundsException
     )
-}
-
-pub(super) fn uses(program: &IntProgram) -> bool {
-    program_references_class(program, is_class)
-        || program
-            .methods
-            .iter()
-            .flat_map(|method| &method.instructions)
-            .any(|instruction| matches!(instruction.op, Op::Lcdui(LcduiCall::Text(_))))
 }
 
 fn text_units(object: &ObjectRecord) -> &[u16] {
@@ -536,52 +492,5 @@ impl IntMachine {
                 )?;
         }
         Ok(None)
-    }
-}
-
-#[cfg(all(test, feature = "legacy-checkpoint"))]
-mod tests {
-    use super::*;
-    use crate::surface::Surface;
-
-    #[test]
-    fn font_checkpoints_reject_invalid_specs_and_graphics_references() {
-        for raw in [[3, 0, 0], [0, 8, 0], [0, 0, 9]] {
-            assert_eq!(
-                FontSpec::decode(&mut CheckpointReader::new(&raw)),
-                Err(CheckpointError::InvalidObjectGraph)
-            );
-        }
-        let object = ObjectRecord {
-            id: ObjectId(3),
-            class: ClassId::Graphics,
-            body: ObjectBody::Graphics {
-                target: GraphicsTarget::Screen {
-                    canvas: ObjectId(1),
-                    lease: 1,
-                },
-                state: GraphicsState::new(&Surface::new(1, 1, 0).unwrap()),
-                font: Some(ObjectId(2)),
-            },
-            construction_complete: true,
-            throwable_trace: None,
-        };
-        let wrong_font = ObjectRecord {
-            id: ObjectId(2),
-            class: ClassId::Object,
-            body: ObjectBody::Instance(Vec::new()),
-            construction_complete: true,
-            throwable_trace: None,
-        };
-        assert_eq!(
-            lcdui::validate_body(
-                &object,
-                &[wrong_font],
-                &mut 0,
-                MidletHeapLimits::default().image_bytes,
-                true,
-            ),
-            Err(CheckpointError::InvalidObjectGraph)
-        );
     }
 }

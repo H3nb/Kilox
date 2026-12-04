@@ -132,16 +132,6 @@ const CALLS: &[Call] = &[
     Call::AlertTypePlaySound,
 ];
 
-pub(super) const METHOD_ALLOWANCE: usize = CALLS.len() + 3;
-
-pub(super) fn resumable_frame(method: &MethodProgram) -> bool {
-    !method.constructor
-        && method
-            .instructions
-            .iter()
-            .any(|instruction| matches!(instruction.op, Op::Form(_)))
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Call {
     FormInit,
@@ -537,118 +527,6 @@ impl Call {
                 | Self::AlertInit
                 | Self::AlertInitContents
         )
-    }
-
-    pub(super) fn can_throw(self, class: ClassId) -> bool {
-        match self {
-            Self::FormInitItems | Self::AppendItem => matches!(
-                class,
-                ClassId::NullPointerException | ClassId::IllegalStateException
-            ),
-            Self::AppendString | Self::AppendImage | Self::AlertTypePlaySound => {
-                class == ClassId::NullPointerException
-            }
-            Self::StringItemInitAppearance | Self::ItemSetLayout | Self::ItemSetPreferredSize => {
-                class == ClassId::IllegalArgumentException
-            }
-            Self::Insert | Self::Set => matches!(
-                class,
-                ClassId::IndexOutOfBoundsException
-                    | ClassId::NullPointerException
-                    | ClassId::IllegalStateException
-            ),
-            Self::Get | Self::Delete => class == ClassId::IndexOutOfBoundsException,
-            Self::TextFieldInit | Self::SetString | Self::SetMaxSize | Self::SetConstraints => {
-                class == ClassId::IllegalArgumentException
-            }
-            Self::GetChars => matches!(
-                class,
-                ClassId::NullPointerException | ClassId::ArrayIndexOutOfBoundsException
-            ),
-            Self::SetChars => matches!(
-                class,
-                ClassId::IllegalArgumentException | ClassId::ArrayIndexOutOfBoundsException
-            ),
-            Self::TextFieldDelete => matches!(
-                class,
-                ClassId::IllegalArgumentException | ClassId::StringIndexOutOfBoundsException
-            ),
-            Self::TextFieldInsertString => matches!(
-                class,
-                ClassId::IllegalArgumentException | ClassId::NullPointerException
-            ),
-            Self::TextFieldInsertChars => matches!(
-                class,
-                ClassId::IllegalArgumentException
-                    | ClassId::NullPointerException
-                    | ClassId::ArrayIndexOutOfBoundsException
-            ),
-            Self::ChoiceGroupInit | Self::ListInit => class == ClassId::IllegalArgumentException,
-            Self::ChoiceGroupInitElements | Self::ListInitElements => matches!(
-                class,
-                ClassId::IllegalArgumentException | ClassId::NullPointerException
-            ),
-            Self::ChoiceAppend => class == ClassId::NullPointerException,
-            Self::ChoiceInsert | Self::ChoiceSet => matches!(
-                class,
-                ClassId::IndexOutOfBoundsException | ClassId::NullPointerException
-            ),
-            Self::ChoiceDelete
-            | Self::ChoiceGetString
-            | Self::ChoiceGetImage
-            | Self::ChoiceIsSelected
-            | Self::ChoiceSetSelectedIndex
-            | Self::ChoiceSetFont
-            | Self::ChoiceGetFont => class == ClassId::IndexOutOfBoundsException,
-            Self::ChoiceGetSelectedFlags | Self::ChoiceSetSelectedFlags => matches!(
-                class,
-                ClassId::IllegalArgumentException | ClassId::NullPointerException
-            ),
-            Self::ChoiceSetFitPolicy => class == ClassId::IllegalArgumentException,
-            Self::AlertSetTimeout => class == ClassId::IllegalArgumentException,
-            Self::ItemAddCommand => class == ClassId::NullPointerException,
-            Self::FormInit
-            | Self::StringItemInit
-            | Self::StringItemGetAppearanceMode
-            | Self::Size
-            | Self::DeleteAll
-            | Self::GetLabel
-            | Self::SetLabel
-            | Self::ItemGetLayout
-            | Self::ItemGetPreferredWidth
-            | Self::ItemGetPreferredHeight
-            | Self::ItemGetMinimumWidth
-            | Self::ItemGetMinimumHeight
-            | Self::GetText
-            | Self::SetText
-            | Self::StringItemSetFont
-            | Self::StringItemGetFont
-            | Self::ItemRemoveCommand
-            | Self::ItemSetDefaultCommand
-            | Self::SetItemCommandListener
-            | Self::GetString
-            | Self::GetMaxSize
-            | Self::TextSize
-            | Self::GetCaretPosition
-            | Self::GetConstraints
-            | Self::SetItemStateListener
-            | Self::ChoiceDeleteAll
-            | Self::ChoiceSize
-            | Self::ChoiceGetSelectedIndex
-            | Self::ChoiceGetFitPolicy
-            | Self::AlertInit
-            | Self::AlertInitContents
-            | Self::AlertGetDefaultTimeout
-            | Self::AlertGetTimeout
-            | Self::AlertGetString
-            | Self::AlertSetString
-            | Self::AlertGetImage
-            | Self::AlertSetImage
-            | Self::AlertGetType
-            | Self::AlertSetType
-            | Self::ListSetTitle
-            | Self::ListSetSelectCommand => false,
-        }
     }
 }
 

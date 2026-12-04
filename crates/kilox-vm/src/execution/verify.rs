@@ -613,8 +613,7 @@ impl MethodProgram {
     }
 
     /// Validate the method with the same data-flow analysis used at prepare
-    /// time, returning only requested instruction-entry facts. Checkpoint
-    /// validation uses this to avoid retaining dense verifier state per method.
+    /// time, returning only the requested instruction-entry facts.
     #[cfg(test)]
     pub(super) fn validate_at_positions(
         &self,

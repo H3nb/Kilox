@@ -14,8 +14,6 @@ const CALLS: &[GameCanvasCall] = &[
     GameCanvasCall::Paint,
 ];
 
-pub(super) const METHOD_ALLOWANCE: usize = CALLS.len() + 1;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum GameCanvasCall {
     GetGraphics,
@@ -53,10 +51,6 @@ impl GameCanvasCall {
         }
     }
 
-    pub(super) fn can_throw(self, class: ClassId) -> bool {
-        self == Self::Paint && class == ClassId::NullPointerException
-    }
-
     fn access_flags(self) -> u16 {
         if self == Self::GetGraphics {
             0x0004
@@ -82,15 +76,6 @@ pub(super) fn permits_protected_get_graphics(
         && is_protected_get_graphics(name, descriptor)
         && environment.is_class_assignable(caller, ClassId::GameCanvas)
         && environment.is_class_assignable(resolved_owner, ClassId::GameCanvas)
-}
-
-pub(super) fn uses(program: &IntProgram) -> bool {
-    program_references_class(program, |class| class == ClassId::GameCanvas)
-        || program.class_environment.users.iter().any(|class| {
-            program
-                .class_environment
-                .is_assignable(class.id, ClassId::GameCanvas)
-        })
 }
 
 pub(super) fn register_methods(environment: &mut ClassEnvironment) {
@@ -128,16 +113,8 @@ fn method_call(method: &MethodProgram) -> Option<GameCanvasCall> {
         .find(|call| call.signature() == (method.name.as_slice(), method.descriptor.as_slice()))
 }
 
-pub(super) fn generated(method: &MethodProgram) -> bool {
-    method_call(method).is_some()
-}
-
 pub(super) fn is_default_paint(method: &MethodProgram) -> bool {
     method_call(method) == Some(GameCanvasCall::Paint)
-}
-
-pub(super) fn resumable_frame(method: &MethodProgram) -> bool {
-    generated(method)
 }
 
 pub(super) fn enqueue_builtin(

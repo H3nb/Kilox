@@ -15,8 +15,8 @@ impl ObjectId {
 /// A non-rooting reference that is valid only for the VM timeline that
 /// produced it. Its logical ID remains stable for guest state and trace output.
 /// Raw guest IDs cannot be supplied where this handle is required.
-/// Successful restores and forks start a new scope; failed restores preserve
-/// handles from the existing scope.
+/// A detached fork starts a new scope. Existing handles stay valid only for the
+/// original machine, subject to normal object lifetime.
 ///
 /// ```compile_fail
 /// use kilox::{execution::ObjectId, session::HeadlessSession};
@@ -429,6 +429,7 @@ impl ObjectRecord {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn array_bytes(&self) -> Option<usize> {
         match &self.body {
             ObjectBody::RecordEnumeration(state) => rms_enumeration::heap_bytes(state),
@@ -583,40 +584,6 @@ impl HostBindingState {
             operation: pending.operation,
             argument: pending.argument,
         })
-    }
-
-    pub(super) fn for_restore(
-        self,
-        has_pending: bool,
-        provider: Option<&mut dyn HostIdentityProvider>,
-    ) -> Result<Self, CheckpointError> {
-        match self {
-            Self::Bound {
-                owner,
-                activation: old,
-            } => {
-                let provider = provider.ok_or(CheckpointError::IdentityReservationRequired)?;
-                let activation = provider
-                    .reserve_activation(owner)
-                    .map_err(|_| CheckpointError::IdentityUnavailable)?;
-                if activation == old {
-                    return Err(CheckpointError::IdentityCollision);
-                }
-                Ok(Self::Bound { owner, activation })
-            }
-            Self::Unbound if has_pending => {
-                let provider = provider.ok_or(CheckpointError::IdentityReservationRequired)?;
-                let owner = provider
-                    .reserve_owner()
-                    .map_err(|_| CheckpointError::IdentityUnavailable)?;
-                let activation = provider
-                    .reserve_activation(owner)
-                    .map_err(|_| CheckpointError::IdentityUnavailable)?;
-                Ok(Self::Bound { owner, activation })
-            }
-            Self::Unbound => Ok(Self::Unbound),
-            Self::Retired => Err(CheckpointError::TargetRetired),
-        }
     }
 }
 
@@ -943,15 +910,6 @@ impl SchedulerMachine {
     /// and Mascot Capsule v3.
     pub fn set_renderer_3d(&mut self, renderer: Box<dyn kilox_host::Renderer3d + Send>) {
         self.engine.set_renderer_3d(renderer);
-    }
-
-    /// Transfers an installed host 3D backend across a checkpoint restore and
-    /// discards any stale backend caches.
-    pub fn preserve_renderer_3d_from(&mut self, previous: &mut Self) {
-        if let Some(mut renderer) = previous.engine.renderer_3d.take() {
-            renderer.invalidate_caches();
-            self.engine.renderer_3d = Some(renderer);
-        }
     }
 }
 

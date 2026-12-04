@@ -32,7 +32,7 @@ Fase 1 (Stabilisasi, WASM, & Pembersihan Utang Terbesar)
   P1.2 (WallClock + Host Locale + WASM CI) ──┐
   P1.3 (MSRV + Determinisme kilox-3d)        ├──► Fase 2 (Lintas-Platform & Quick Wins)
   P1.4a → P1.4b → P1.4c (Hapus               │      P2.1–P2.3 (kilox-libretro + RetroArch)
-        legacy-checkpoint)                 ──┤      P2.4 (Charset, DeviceProfile, keyRepeated, Shim)
+        codec checkpoint VM)               ──┤      P2.4 (Charset, DeviceProfile, keyRepeated, Shim)
   P1.5 (Lint Anti-Panic 5 Crate Bersih)      │
                                              └──► Fase 3 (Kempiskan kilox-vm → CLDC 1.1 Murni)
                                                     P3.1 (StringBuffer, Timer, RecordComparator)
@@ -108,20 +108,20 @@ Fase 1 (Stabilisasi, WASM, & Pembersihan Utang Terbesar)
 
 ---
 
-### `P1.4` · Pemangkasan Aman `legacy-checkpoint`
-Pertahankan assertion fungsional sepanjang tiga tahap penghapusan.
+### `P1.4` · Penghentian Codec Checkpoint VM
+**Selesai.** Save/load state ditangani di [P5.3](#p53--implementasi-saveload-state-modern-retro_serialize).
 
 - **`P1.4a` — Migrasikan Tes Fungsional yang Memakai `checkpoint()` untuk Branching:**
   - **Selesai.** Migrasi mencakup 119 file tes di luar tiga suite checkpoint khusus. Cabang fungsional memakai `fork_detached()`, kelanjutan langsung, atau sesi baru dengan replay.
   - Verifikasi format, pemulihan lintas proses, dan kontrak khusus restore, termasuk pembaruan otoritas host, dipisahkan ke suite khusus dan blok fitur legacy untuk tahap penghapusan berikutnya.
-  - Kelima batch lulus pada konfigurasi default dan dengan `--features legacy-checkpoint`. Format, Clippy workspace, dan `cargo test --locked --workspace --no-fail-fast` lulus.
+  - Kelima batch lulus pada konfigurasi default dan konfigurasi legacy saat fitur itu masih tersedia.
 - **`P1.4b` — Hapus Tes Khusus Legacy & Cabut Dev-Dependency:**
-  - **Selesai.** Tiga suite khusus dan seluruh blok tes legacy dihapus. Dev-dependency root untuk `kilox-midp` dan `kilox-vm` tidak lagi mengaktifkan `legacy-checkpoint`.
+  - **Selesai.** Tiga suite khusus dan seluruh blok tes legacy dihapus. Aktivasi fitur legacy dicabut dari dev-dependency root untuk `kilox-midp` dan `kilox-vm`.
   - Seluruh 550 tes integrasi reguler dan 3.627 assertion sebelumnya tetap tercakup. Tes reguler juga memeriksa isi array maksimum, jejak Throwable dari `Thread(Runnable)`, keadaan frame saat panggilan tersuspensi, serta penolakan input kelas yang melebihi batas.
   - Pemindaian API legacy di `tests/` menghasilkan nol temuan. Format, Clippy workspace, pemeriksaan FFI pada WASM, dan seluruh tes workspace lulus.
-- **`P1.4c` — Hapus Direktori `checkpoint/` & 87 Feature Gate di Produksi:**
-  - Hapus `crates/kilox-vm/src/execution/checkpoint/`, hapus feature `legacy-checkpoint` di `Cargo.toml`, `crates/kilox-vm/Cargo.toml`, `crates/kilox-midp/Cargo.toml`, hapus 87 blok `#[cfg(feature = "legacy-checkpoint")]`, dan hapus step terkait di `.github/workflows/rust.yml`.
-  - *DoD:* `grep -rn "legacy-checkpoint" Cargo.toml crates/ src/ tests/ .github/` → 0 hasil; seluruh CI gate lulus.
+- **`P1.4c` — Hapus Codec, API, Fitur Cargo, dan Langkah CI Legacy:**
+  - **Selesai.** Codec VM dan MIDP, API checkpoint, dan konfigurasi build terkait telah dihapus. Fork terlepas, cakupan handle, urutan heap, clock virtual, dan RMS persisten tetap diuji.
+  - Pemindaian menemukan nol referensi fitur di manifest, kode, tes, dan CI. Format, Clippy, build facade, WASM, Android ARM64, desktop GPU, dan Rustdoc lulus. Workspace mencatat 880 tes lulus dan tiga benchmark diabaikan.
 
 ---
 

@@ -38,23 +38,6 @@ impl AppProperties {
                 .map(|(_, value)| value.as_str())
         })
     }
-
-    pub fn has_descriptor_properties(&self) -> bool {
-        !self.descriptor.is_empty()
-    }
-
-    pub fn feed_descriptor_fingerprint(&self, mut update: impl FnMut(&[u8])) {
-        update(b"kilox-midp-app-properties-v1\0");
-        update(&(self.descriptor.len() as u32).to_be_bytes());
-        for (name, value) in &self.descriptor {
-            update(&(name.len() as u32).to_be_bytes());
-            for unit in name {
-                update(&unit.to_be_bytes());
-            }
-            update(&(value.len() as u32).to_be_bytes());
-            update(value.as_bytes());
-        }
-    }
 }
 
 fn manifest_key_matches(name: &str, key: &[u16]) -> bool {

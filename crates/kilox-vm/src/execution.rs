@@ -65,8 +65,6 @@ use class_reflection::ClassCall;
 use command::{CommandCall, CommandConstructor};
 use game_canvas_binding::GameCanvasCall;
 use java_thread::{ThreadCall, ThreadConstructor};
-#[cfg(feature = "legacy-checkpoint")]
-use lcdui::is_lcdui_class;
 use lcdui::{is_lcdui_object_class, LcduiCall, LcduiFault};
 use math::MathCall;
 pub use media::{
@@ -90,7 +88,7 @@ use crate::classfile::{
 mod array_access;
 mod bundle;
 mod bytecode;
-mod checkpoint;
+mod callback_resolution;
 mod class_env;
 mod classlib;
 mod diagnostics;
@@ -103,9 +101,10 @@ mod interpreter_parity;
 mod monitors;
 mod natives;
 mod prepare;
+mod program_inspection;
 mod scheduler;
 mod state;
-#[cfg(all(test, feature = "legacy-checkpoint"))]
+#[cfg(test)]
 #[path = "../tests/unit/execution.rs"]
 mod tests;
 mod types;
@@ -113,15 +112,15 @@ mod verify;
 
 use bundle::*;
 use bytecode::*;
-use checkpoint::*;
+use callback_resolution::prepared_callback;
 use class_env::*;
 use interpreter::*;
 use prepare::*;
+use program_inspection::{program_references_class, uses_strings};
 use state::*;
 use types::*;
 use verify::*;
 
-pub use checkpoint::MAX_UI_CHECKPOINT_BYTES;
 pub use class_env::IntProgram;
 pub use diagnostics::{last_prepare_error_detail, last_runtime_error_detail};
 #[cfg(test)]
@@ -133,16 +132,17 @@ pub use state::{
     SchedulerTerminalOutcome, SchedulerThreadState, Step, ThrowableTraceFrame, Value,
 };
 pub use types::{
-    CallbackArgument, CallbackEntry, CheckpointError, HostBindingError, HostEventError,
-    HostIdentity, HostIdentityError, HostIdentityProvider, HostOperation, HostPreconditionFailure,
-    HostRequest, HostTerminalOutcome, HostToken, PackageProgramError, PrepareError,
-    PrepareErrorKind, ReferenceProgramError,
+    CallbackArgument, CallbackEntry, HostBindingError, HostEventError, HostIdentity,
+    HostIdentityError, HostIdentityProvider, HostOperation, HostPreconditionFailure, HostRequest,
+    HostTerminalOutcome, HostToken, PackageProgramError, PrepareError, PrepareErrorKind,
+    ReferenceProgramError,
 };
 pub use types::{
     MidletNotification, OwnedCallbackArgument, SessionCallOutcome, SessionService,
     SessionServiceHandler,
 };
 
+const MAX_CLASS_INPUT_BYTES: usize = 512 * 1024;
 const MAX_CODE: usize = 4096;
 const MAX_MIDLET_CODE: usize = 65_535;
 const MAX_STACK: usize = 64;

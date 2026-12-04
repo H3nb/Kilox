@@ -224,84 +224,6 @@ impl RmsCall {
             | Self::RemoveRecordListener => None,
         }
     }
-
-    pub(super) fn can_throw(self, class: ClassId) -> bool {
-        match class {
-            ClassId::NullPointerException => {
-                !self.is_static()
-                    && !matches!(self, Self::AddRecordListener | Self::RemoveRecordListener)
-                    || matches!(self, Self::AddRecord | Self::SetRecord)
-            }
-            ClassId::ArrayIndexOutOfBoundsException => {
-                matches!(
-                    self,
-                    Self::AddRecord | Self::SetRecord | Self::ReadRecordInto
-                )
-            }
-            ClassId::IllegalArgumentException => {
-                matches!(
-                    self,
-                    Self::OpenRecordStore
-                        | Self::OpenRecordStoreAuth
-                        | Self::OpenRecordStoreShared
-                        | Self::DeleteRecordStore
-                        | Self::SetMode
-                )
-            }
-            ClassId::RecordStoreException => !matches!(
-                self,
-                Self::ListRecordStores | Self::AddRecordListener | Self::RemoveRecordListener
-            ),
-            ClassId::RecordStoreNotFoundException => {
-                matches!(
-                    self,
-                    Self::OpenRecordStore
-                        | Self::OpenRecordStoreAuth
-                        | Self::OpenRecordStoreShared
-                        | Self::DeleteRecordStore
-                )
-            }
-            ClassId::RecordStoreNotOpenException => matches!(
-                self,
-                Self::CloseRecordStore
-                    | Self::AddRecord
-                    | Self::GetRecord
-                    | Self::ReadRecordInto
-                    | Self::GetRecordSize
-                    | Self::SetRecord
-                    | Self::DeleteRecord
-                    | Self::GetNumRecords
-                    | Self::GetSizeAvailable
-                    | Self::GetNextRecordId
-                    | Self::GetSize
-                    | Self::GetVersion
-                    | Self::GetLastModified
-                    | Self::GetName
-                    | Self::EnumerateRecords
-                    | Self::SetMode
-            ),
-            ClassId::RecordStoreFullException => {
-                matches!(
-                    self,
-                    Self::OpenRecordStore
-                        | Self::OpenRecordStoreAuth
-                        | Self::AddRecord
-                        | Self::SetRecord
-                )
-            }
-            ClassId::InvalidRecordIdException => {
-                matches!(
-                    self,
-                    Self::GetRecord
-                        | Self::ReadRecordInto
-                        | Self::GetRecordSize
-                        | Self::SetRecord
-                        | Self::DeleteRecord
-                )
-            }
-            _ => false,
-        }
-    }
 }
 
 pub(super) fn register_classes(environment: &mut ClassEnvironment) {
@@ -391,26 +313,4 @@ pub(super) fn register_classes(environment: &mut ClassEnvironment) {
         }
     })
     .collect();
-}
-
-pub(super) fn uses(program: &IntProgram) -> bool {
-    program_references_class(program, |class| {
-        matches!(
-            class,
-            ClassId::RecordStore
-                | ClassId::RecordStoreException
-                | ClassId::RecordStoreNotFoundException
-                | ClassId::RecordStoreNotOpenException
-                | ClassId::RecordStoreFullException
-                | ClassId::InvalidRecordIdException
-                | ClassId::RecordEnumeration
-                | ClassId::RecordEnumerationImpl
-                | ClassId::RecordFilter
-                | ClassId::RecordComparator
-        )
-    }) || program
-        .methods
-        .iter()
-        .flat_map(|method| &method.instructions)
-        .any(|instruction| matches!(instruction.op, Op::RmsCall(_) | Op::RmsEnumeration(_)))
 }

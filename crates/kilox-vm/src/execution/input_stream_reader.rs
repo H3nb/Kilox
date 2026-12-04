@@ -42,10 +42,6 @@ pub(super) fn has_layout(environment: &ClassEnvironment) -> bool {
         .is_some_and(|class| class.declared_fields.len() == FIELDS.len())
 }
 
-pub(super) fn uses(program: &IntProgram) -> bool {
-    has_layout(&program.class_environment)
-}
-
 pub(super) fn register(environment: &mut ClassEnvironment) {
     environment.by_name.insert(NAME.to_vec(), CLASS);
     environment.bootstrap.push(ClassInfo {
@@ -124,71 +120,6 @@ pub(super) fn install_fields(
     class.instance_field_count = layout.len();
     class.instance_layout = layout;
     Ok(())
-}
-
-pub(super) fn generated(method: &MethodProgram) -> bool {
-    method.owner == CLASS
-}
-
-pub(super) fn resumable_frame(method: &MethodProgram) -> bool {
-    generated(method) && !method.constructor
-}
-
-pub(super) fn monitor_lock_local(method: &MethodProgram, position: usize) -> Option<usize> {
-    if !generated(method) || method.constructor {
-        return None;
-    }
-    let enter = method
-        .instructions
-        .iter()
-        .position(|instruction| instruction.op == Op::MonitorEnter)?;
-    let normal_exit = method
-        .instructions
-        .iter()
-        .enumerate()
-        .skip(enter + 1)
-        .find_map(|(index, instruction)| (instruction.op == Op::MonitorExit).then_some(index))?;
-    let handler = method
-        .exception_handlers
-        .iter()
-        .find(|handler| handler.catch_class.is_none())?;
-    let handler_exit = method
-        .instructions
-        .iter()
-        .enumerate()
-        .skip(handler.handler_index)
-        .find_map(|(index, instruction)| (instruction.op == Op::MonitorExit).then_some(index))?;
-    let lock_local = if method.descriptor == RANGE { 7 } else { 1 };
-    if (enter + 1..=normal_exit).contains(&position)
-        || (handler.handler_index..=handler_exit).contains(&position)
-    {
-        return Some(lock_local);
-    }
-    // Side-exit blocks after normal return (e.g. throwing IOException when closed)
-    // sit strictly before the finally handler and release the monitor at entry+1.
-    let return_pos = method
-        .instructions
-        .iter()
-        .enumerate()
-        .skip(normal_exit + 1)
-        .take(handler.handler_index.saturating_sub(normal_exit + 1))
-        .find_map(|(index, instruction)| verify::is_return(instruction.op).then_some(index))?;
-    let side_start = return_pos + 1;
-    if side_start < handler.handler_index {
-        if let Some(side_exit) = method
-            .instructions
-            .iter()
-            .enumerate()
-            .skip(side_start)
-            .take(handler.handler_index - side_start)
-            .find_map(|(index, instruction)| (instruction.op == Op::MonitorExit).then_some(index))
-        {
-            if (side_start..=side_exit).contains(&position) {
-                return Some(lock_local);
-            }
-        }
-    }
-    None
 }
 
 pub(super) fn enqueue(

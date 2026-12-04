@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! O(1)-indexed deterministic heap storage for VM `ObjectRecord`s.
 //!
-//! Records remain stored densely in monotonic `ObjectId` order (preserving
-//! deterministic iteration, monitor slot alignment, and checkpoint wire
-//! compatibility). Before the first GC compaction, `records[id - 1]` provides
+//! Records remain dense in monotonic `ObjectId` order, preserving deterministic
+//! iteration and monitor slot alignment. Before GC compaction, `records[id - 1]` provides
 //! direct O(1) indexing with zero auxiliary memory. Once compaction introduces
 //! gaps, a deterministic power-of-2 Fibonacci open-addressed table keeps every
 //! `ObjectId -> usize` lookup strictly O(1) with load factor <= 50%.
@@ -379,7 +378,7 @@ mod tests {
     }
 
     #[test]
-    fn from_vec_detects_non_contiguous_restored_heaps() {
+    fn from_vec_indexes_non_contiguous_ids() {
         let heap = ObjectHeap::from_vec(vec![record(2), record(10), record(99)]);
         assert!(!heap.index.is_empty());
         assert_eq!(heap.index_of(ObjectId(2)), Some(0));

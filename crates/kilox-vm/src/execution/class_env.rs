@@ -1011,7 +1011,6 @@ pub struct IntProgram {
     pub(super) call_sites: Vec<CallSiteProgram>,
     pub(super) class_environment: ClassEnvironment,
     pub(super) string_literals: Vec<JavaString>,
-    pub(super) checkpoint_identity: Option<ProgramIdentity>,
 }
 
 #[derive(Clone, PartialEq, Eq)]

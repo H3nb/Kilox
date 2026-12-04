@@ -19,8 +19,6 @@ const PNG_HEADER_BYTES: usize = 33; // Signature and complete IHDR.
 const CHUNK_HEADER_BYTES: usize = 8;
 const CHUNK_CRC_BYTES: usize = 4;
 const IO: LcduiFault = LcduiFault::Guest(ClassId::IoException);
-const STORE_SEGMENTS_PC: usize = 6;
-const CHECK_CURSOR_PC: usize = 14;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Call {
@@ -66,10 +64,6 @@ impl Call {
             Self::CheckHeader => None,
             _ => Some(ValueType::Int),
         }
-    }
-
-    pub(super) fn can_throw(self, class: ClassId) -> bool {
-        class == ClassId::IoException && self != Self::Segment
     }
 }
 
@@ -378,54 +372,6 @@ fn segments(objects: &[ObjectRecord], value: Value) -> Result<&[ObjectId], Execu
         }) if array.len() == SEGMENT_COUNT => Ok(array),
         _ => Err(ExecutionError::InvalidHeapState),
     }
-}
-
-pub(super) fn validate_frame(
-    frame: &IntFrame,
-    method: &MethodProgram,
-    objects: &[ObjectRecord],
-) -> Result<(), CheckpointError> {
-    if !generated(method) {
-        return Ok(());
-    }
-    let buffer = if method.name == NAME && frame.position <= STORE_SEGMENTS_PC {
-        if frame.position < STORE_SEGMENTS_PC {
-            return Ok(());
-        }
-        frame.stack.last().copied()
-    } else {
-        frame.locals.get(1).copied().flatten()
-    }
-    .ok_or(CheckpointError::InvalidFrame)?;
-    if !matches!(frame.locals.first(), Some(Some(Value::Object(_)))) {
-        return Err(CheckpointError::InvalidFrame);
-    }
-    let slots = segments(objects, buffer).map_err(|_| CheckpointError::InvalidFrame)?;
-    if method.name != NAME || frame.position >= CHECK_CURSOR_PC {
-        let cursor = frame
-            .locals
-            .get(2)
-            .copied()
-            .flatten()
-            .ok_or(CheckpointError::InvalidFrame)?;
-        let received = offset(cursor).map_err(|_| CheckpointError::InvalidFrame)?;
-        if received > 0 && slots[(received - 1) / SEGMENT_BYTES].0 == 0 {
-            return Err(CheckpointError::InvalidObjectGraph);
-        }
-    }
-    // Read buffers occupy a prefix and own distinct, increasing heap identities.
-    let mut previous = 0;
-    let mut gap = false;
-    for &id in slots {
-        if id.0 == 0 {
-            gap = true;
-        } else if gap || id.0 <= previous || segment_bytes(objects, id).is_err() {
-            return Err(CheckpointError::InvalidObjectGraph);
-        } else {
-            previous = id.0;
-        }
-    }
-    Ok(())
 }
 
 fn segment_bytes(objects: &[ObjectRecord], id: ObjectId) -> Result<&[i8], ExecutionError> {

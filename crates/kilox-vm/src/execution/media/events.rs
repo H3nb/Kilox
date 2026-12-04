@@ -47,10 +47,6 @@ pub(super) struct Events {
 }
 
 impl Events {
-    pub fn has_state(&self) -> bool {
-        !self.listeners.is_empty() || !self.pending.is_empty()
-    }
-
     pub fn add(&mut self, listener: ObjectId) -> Result<(), ExecutionError> {
         if !self.listeners.contains(&listener) {
             if self.listeners.len() == MAX_LISTENERS {
@@ -90,77 +86,5 @@ impl Events {
             .map_err(|_| ExecutionError::AllocationFailed)?;
         self.emit(Kind::Error, 0);
         Ok(())
-    }
-
-    #[cfg(feature = "legacy-checkpoint")]
-    pub fn encode(&self, writer: &mut CheckpointWriter) -> Result<(), CheckpointError> {
-        if self.pending.iter().any(|event| event.kind == Kind::Error) {
-            return Err(CheckpointError::UnsupportedState);
-        }
-        writer.u8(self.listeners.len() as u8)?;
-        for &listener in &self.listeners {
-            writer.object_id(listener)?;
-        }
-        writer.u16(self.pending.len())?;
-        for delivery in &self.pending {
-            writer.u8(delivery.kind as u8)?;
-            writer.u64(delivery.position)?;
-            writer.object_id(delivery.listener)?;
-        }
-        writer.u64(self.active.unwrap_or(0))
-    }
-
-    #[cfg(feature = "legacy-checkpoint")]
-    pub fn decode(reader: &mut CheckpointReader<'_>) -> Result<Self, CheckpointError> {
-        let count = bounded_count(usize::from(reader.u8()?), MAX_LISTENERS)?;
-        let mut listeners = Vec::new();
-        listeners
-            .try_reserve_exact(count)
-            .map_err(|_| CheckpointError::AllocationFailed)?;
-        for _ in 0..count {
-            let listener = reader.object_id()?;
-            if listener.0 == 0 || listeners.contains(&listener) {
-                return Err(CheckpointError::InvalidObjectGraph);
-            }
-            listeners.push(listener);
-        }
-        let count = bounded_count(reader.u16()?, MAX_PENDING)?;
-        let mut pending = VecDeque::new();
-        pending
-            .try_reserve_exact(count)
-            .map_err(|_| CheckpointError::AllocationFailed)?;
-        for _ in 0..count {
-            let kind = match reader.u8()? {
-                0 => Kind::Started,
-                1 => Kind::Stopped,
-                2 => Kind::End,
-                3 => Kind::Closed,
-                4 => Kind::Volume,
-                _ => return Err(CheckpointError::InvalidEncoding),
-            };
-            let position = reader.u64()?;
-            let listener = reader.object_id()?;
-            if listener.0 == 0
-                || position > MAX_VIRTUAL_NANOS
-                || matches!(kind, Kind::Closed | Kind::Volume) && position != 0
-            {
-                return Err(CheckpointError::InvalidObjectGraph);
-            }
-            pending.push_back(Delivery {
-                kind,
-                position,
-                listener,
-            });
-        }
-        let active = reader.u64()?;
-        if pending.is_empty() && (active != 0 || listeners.is_empty()) {
-            return Err(CheckpointError::InvalidObjectGraph);
-        }
-        Ok(Self {
-            listeners,
-            pending,
-            active: (active != 0).then_some(active),
-            source_cleanup: None,
-        })
     }
 }

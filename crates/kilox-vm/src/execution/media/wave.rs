@@ -51,15 +51,6 @@ impl Clip {
     pub fn frame_at(&self, nanos: u64) -> usize {
         (nanos.min(self.duration()) * u64::from(self.rate) / NANOS_PER_SECOND) as usize
     }
-
-    pub fn valid(&self) -> bool {
-        supported_format(self.channels, self.rate)
-            && self.samples.len().saturating_mul(2) <= MAX_PCM_BYTES
-            && self
-                .samples
-                .len()
-                .is_multiple_of(usize::from(self.channels))
-    }
 }
 
 fn u16_at(bytes: &[u8], at: usize) -> Result<u16, WaveError> {

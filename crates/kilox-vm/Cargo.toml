@@ -14,7 +14,6 @@ publish = false
 default = ["software-3d"]
 # Compatibility flag. The software renderer is an unconditional dependency.
 software-3d = []
-legacy-checkpoint = []
 
 [dependencies]
 kilox-classfile = { path = "../kilox-classfile" }

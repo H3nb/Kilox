@@ -95,322 +95,7 @@ fn large_field_program(field_count: usize, with_midlet: bool) -> IntProgram {
         call_sites: Vec::new(),
         class_environment: environment,
         string_literals: Vec::new(),
-        checkpoint_identity: None,
     }
-}
-
-#[test]
-fn rms_scheduler_tokens_preserve_midlet_heap_profile_and_runtime_kind() {
-    let identity = ProgramIdentity {
-        preparation_mode: CHECKPOINT_SCHEDULER_PREPARATION_MODE,
-        entry_class: Vec::new(),
-        entry_name: Vec::new(),
-        entry_descriptor: Vec::new(),
-        launch_entries: Vec::new(),
-        callback_entries: Vec::new(),
-        class_files: Vec::new(),
-    };
-    let with_rms = |mut program: IntProgram| {
-        if program.methods.is_empty() {
-            let template = large_field_program(0, true);
-            program.methods = template.methods;
-            program.entries = vec![0, 1];
-        }
-        program.methods[1].instructions = vec![
-            Instruction {
-                pc: 0,
-                op: Op::RmsCall(rms_binding::RmsCall::GetNumRecords),
-            },
-            Instruction {
-                pc: 1,
-                op: Op::RmsEnumeration(rms_enumeration::Call::ContinueRefresh),
-            },
-            Instruction {
-                pc: 2,
-                op: Op::Push(0),
-            },
-            Instruction {
-                pc: 3,
-                op: Op::ReturnInt,
-            },
-        ];
-        program.methods[1].code_len = 4;
-        program
-    };
-    let legacy_midlet = with_rms(large_field_program(0, true));
-    let non_midlet = with_rms(large_field_program(0, false));
-
-    assert_eq!(
-        scheduler_runtime_version_for_profile(&non_midlet, &identity, MidletHeapProfile::Legacy,),
-        SCHEDULER_RMS_ENUMERATION_RUNTIME_VERSION
-    );
-    assert!(!is_midlet_runtime_version(
-        &non_midlet,
-        SCHEDULER_RMS_ENUMERATION_RUNTIME_VERSION
-    ));
-    assert_eq!(
-        scheduler_runtime_version_for_profile(&legacy_midlet, &identity, MidletHeapProfile::Legacy,),
-        SCHEDULER_RMS_MIDLET_RUNTIME_VERSION
-    );
-    assert_eq!(
-        scheduler_runtime_version_for_profile(
-            &legacy_midlet,
-            &identity,
-            MidletHeapProfile::Expanded,
-        ),
-        SCHEDULER_RMS_EXPANDED_MIDLET_RUNTIME_VERSION
-    );
-    assert_eq!(
-        scheduler_runtime_version_for_profile(&legacy_midlet, &identity, MidletHeapProfile::Large,),
-        SCHEDULER_RMS_LARGE_MIDLET_RUNTIME_VERSION
-    );
-}
-
-#[test]
-fn rms_scheduler_checkpoints_reject_other_midlet_heap_profiles() {
-    let program = rms_checkpoint_program(true);
-    let identity = ProgramIdentity {
-        preparation_mode: CHECKPOINT_MIDLET_PREPARATION_MODE,
-        entry_class: Vec::new(),
-        entry_name: Vec::new(),
-        entry_descriptor: Vec::new(),
-        launch_entries: Vec::new(),
-        callback_entries: Vec::new(),
-        class_files: Vec::new(),
-    };
-    let profiles = [
-        (
-            DEFAULT_HEAP_OBJECT_RECORDS,
-            SCHEDULER_RMS_MIDLET_RUNTIME_VERSION,
-        ),
-        (
-            EXPANDED_MIDLET_HEAP_OBJECT_RECORDS,
-            SCHEDULER_RMS_EXPANDED_MIDLET_RUNTIME_VERSION,
-        ),
-        (
-            LARGE_MIDLET_HEAP_OBJECT_RECORDS,
-            SCHEDULER_RMS_LARGE_MIDLET_RUNTIME_VERSION,
-        ),
-    ];
-
-    for (source_limit, runtime) in profiles {
-        let source =
-            SchedulerMachine::new_with_object_record_limit(program.clone(), source_limit).unwrap();
-        let image = source.checkpoint().unwrap();
-        assert_eq!(
-            u16::from_be_bytes(image[10..12].try_into().unwrap()),
-            runtime
-        );
-
-        let mut same_profile =
-            SchedulerMachine::new_with_object_record_limit(program.clone(), source_limit).unwrap();
-        same_profile.restore_checkpoint(&image).unwrap();
-        assert_eq!(same_profile.checkpoint().unwrap(), image);
-
-        for (target_limit, _) in profiles {
-            if target_limit == source_limit {
-                continue;
-            }
-            let mut target =
-                SchedulerMachine::new_with_object_record_limit(program.clone(), target_limit)
-                    .unwrap();
-            let before = target.checkpoint().unwrap();
-            assert_eq!(
-                target.restore_checkpoint(&image),
-                Err(CheckpointError::ProgramMismatch)
-            );
-            assert_eq!(target.checkpoint().unwrap(), before);
-        }
-    }
-
-    let mut combined_program = program.clone();
-    combined_program.fields.push(FieldProgram {
-        owner: ClassId::User(0),
-        name: b"checkpointImage".to_vec(),
-        descriptor: b"Ljavax/microedition/lcdui/Image;".to_vec(),
-        value_type: ValueType::Reference(ClassId::Image),
-        constant_value: None,
-        access_flags: 0x0008,
-        is_static: true,
-        slot: 0,
-    });
-    http_connection::register_classes(&mut combined_program.class_environment);
-    rms_binding::register_classes(&mut combined_program.class_environment);
-    let archive = classlib::open().unwrap();
-    rms_enumeration::register_classes(&mut combined_program.class_environment, &archive).unwrap();
-    let combined_features = HeapFeatures::of(&combined_program);
-    assert!(combined_features.rms_enumerations);
-    assert!(combined_features.lcdui);
-    assert_eq!(
-        combined_features.runtime(),
-        RMS_ENUMERATION_CHECKPOINT_RUNTIME_VERSION
-    );
-    assert_eq!(
-        scheduler_runtime_version(&combined_program, &identity),
-        SCHEDULER_RMS_MIDLET_RUNTIME_VERSION
-    );
-    for (object_record_limit, runtime) in profiles {
-        let mut source = SchedulerMachine::new_with_object_record_limit(
-            combined_program.clone(),
-            object_record_limit,
-        )
-        .unwrap();
-        seed_combined_checkpoint_objects(&mut source);
-        let image = source.checkpoint().unwrap();
-        assert_eq!(
-            u16::from_be_bytes(image[10..12].try_into().unwrap()),
-            runtime
-        );
-        assert_eq!(
-            scheduler_runtime_version_for_profile(
-                &combined_program,
-                &identity,
-                test_heap_limits(object_record_limit).profile,
-            ),
-            runtime
-        );
-
-        let mut restored = SchedulerMachine::new_with_object_record_limit(
-            combined_program.clone(),
-            object_record_limit,
-        )
-        .unwrap();
-        restored.restore_checkpoint(&image).unwrap();
-        assert_eq!(restored.checkpoint().unwrap(), image);
-    }
-
-    let non_midlet_program = rms_checkpoint_program(false);
-    let non_midlet = SchedulerMachine::new(non_midlet_program.clone()).unwrap();
-    let image = non_midlet.checkpoint().unwrap();
-    assert_eq!(
-        u16::from_be_bytes(image[10..12].try_into().unwrap()),
-        SCHEDULER_RMS_ENUMERATION_RUNTIME_VERSION
-    );
-    assert!(!is_midlet_runtime_version(
-        &non_midlet_program,
-        SCHEDULER_RMS_ENUMERATION_RUNTIME_VERSION
-    ));
-}
-
-fn seed_combined_checkpoint_objects(machine: &mut SchedulerMachine) {
-    let image = push_checkpoint_object(
-        machine,
-        ClassId::Image,
-        ObjectBody::Image(crate::graphics::image::RasterImage::new_mutable(1, 1).unwrap()),
-    );
-    let store = push_checkpoint_object(
-        machine,
-        ClassId::RecordStore,
-        ObjectBody::RecordStore {
-            name: "checkpoint".to_owned(),
-            opens: 0,
-        },
-    );
-
-    let _ = image;
-    let enumeration = rms_enumeration::checkpoint_test_state(store);
-    push_checkpoint_object(
-        machine,
-        ClassId::RecordEnumerationImpl,
-        ObjectBody::RecordEnumeration(enumeration),
-    );
-}
-
-fn push_checkpoint_object(
-    machine: &mut SchedulerMachine,
-    class: ClassId,
-    body: ObjectBody,
-) -> ObjectId {
-    let id = machine.engine.available_object_id().unwrap();
-    machine.engine.objects.push(ObjectRecord {
-        id,
-        class,
-        construction_complete: true,
-        throwable_trace: None,
-        body,
-    });
-    machine.engine.consume_object_id(id);
-    id
-}
-
-fn rms_checkpoint_program(with_midlet: bool) -> IntProgram {
-    let mut program = large_field_program(0, with_midlet);
-    if program.methods.is_empty() {
-        let template = large_field_program(0, true);
-        program.methods = template.methods;
-        program.entries = vec![0, 1];
-    }
-    program.methods.push(MethodProgram {
-        instructions: vec![
-            Instruction {
-                pc: 0,
-                op: Op::PushNull,
-            },
-            Instruction {
-                pc: 1,
-                op: Op::RmsCall(rms_binding::RmsCall::GetNumRecords),
-            },
-            Instruction { pc: 2, op: Op::Pop },
-            Instruction {
-                pc: 3,
-                op: Op::RmsEnumeration(rms_enumeration::Call::ContinueRefresh),
-            },
-            Instruction {
-                pc: 4,
-                op: Op::Push(0),
-            },
-            Instruction {
-                pc: 5,
-                op: Op::ReturnInt,
-            },
-        ],
-        code_len: 6,
-        max_stack: 1,
-        max_locals: 0,
-        parameters: Vec::new(),
-        return_type: ReturnType::Int,
-        owner: ClassId::User(0),
-        access_flags: 0x000a,
-        is_static: true,
-        constructor: false,
-        name: b"enumerationProbe".to_vec(),
-        descriptor: b"()I".to_vec(),
-        exception_handlers: Vec::new(),
-        native_hook: None,
-        switches: Vec::new(),
-    });
-
-    let launch_entries = program
-        .entries
-        .iter()
-        .map(|method_id| {
-            let method = &program.methods[*method_id];
-            (
-                program
-                    .class_environment
-                    .class_name(method.owner)
-                    .unwrap()
-                    .to_vec(),
-                method.name.clone(),
-                method.descriptor.clone(),
-            )
-        })
-        .collect::<Vec<_>>();
-    let (entry_class, entry_name, entry_descriptor) = launch_entries[0].clone();
-    program.checkpoint_identity = Some(ProgramIdentity {
-        preparation_mode: if with_midlet {
-            CHECKPOINT_MIDLET_PREPARATION_MODE
-        } else {
-            CHECKPOINT_SCHEDULER_PREPARATION_MODE
-        },
-        entry_class,
-        entry_name,
-        entry_descriptor,
-        launch_entries,
-        callback_entries: Vec::new(),
-        class_files: vec![vec![0]],
-    });
-    program
 }
 
 #[test]
@@ -534,7 +219,8 @@ fn large_reflective_allocation_pressure_collects_reclaimable_fields() {
             .unwrap();
     let mirror = machine.engine.allocate_object(ClassId::Class).unwrap();
     let mirror_record = machine.engine.objects.last_mut().unwrap();
-    mirror_record.instance_fields_mut().unwrap()[0] = Value::Int(i32::from(class_tag(target_id)));
+    mirror_record.instance_fields_mut().unwrap()[0] =
+        Value::Int(i32::from(class_reflection::class_tag(target_id)));
     mirror_record.construction_complete = true;
     let frame = machine.contexts[0].frames.last_mut().unwrap();
     frame.stack.push(Value::Object(mirror));
@@ -566,110 +252,6 @@ fn large_reflective_allocation_pressure_collects_reclaimable_fields() {
         .remove(&target_id);
     let need = gc::allocation_need(&machine.engine, frame, None).unwrap();
     assert!(matches!(need, gc::AllocationNeed::Object));
-}
-
-#[test]
-fn large_checkpoint_field_budget_rejects_before_decoding_excess_slots() {
-    let program = large_field_program(8_192, false);
-    let features = HeapFeatures::of(&program);
-    let mut machine = IntMachine::without_frames_with_object_record_limit(
-        program.clone(),
-        LARGE_MIDLET_HEAP_OBJECT_RECORDS,
-    );
-    for _ in 0..(LARGE_MIDLET_HEAP_USER_INSTANCE_FIELD_SLOTS / 8_192) {
-        machine.allocate_object(ClassId::User(0)).unwrap();
-    }
-    let mut budget = HeapDecodeBudget {
-        heap_limits: MidletHeapProfile::Large.into(),
-        ..Default::default()
-    };
-    for (index, object) in machine.objects.iter().enumerate() {
-        let mut writer = CheckpointWriter::new(1_000_000);
-        encode_object_record(&mut writer, index + 1, object, features).unwrap();
-        let mut reader = CheckpointReader::new(&writer.bytes);
-        let decoded = decode_object_record(
-            &mut reader,
-            index + 1,
-            &program.class_environment,
-            features,
-            &mut budget,
-        )
-        .unwrap();
-        assert_eq!(decoded, *object);
-    }
-
-    let excess = ObjectRecord {
-        id: ObjectId(machine.next_object_id),
-        class: ClassId::User(0),
-        construction_complete: false,
-        throwable_trace: None,
-        body: ObjectBody::Instance(vec![Value::Int(0); 8_192]),
-    };
-    let mut writer = CheckpointWriter::new(100_000);
-    encode_object_record(&mut writer, 33, &excess, features).unwrap();
-    let mut reader = CheckpointReader::new(&writer.bytes);
-    assert_eq!(
-        decode_object_record(
-            &mut reader,
-            33,
-            &program.class_environment,
-            features,
-            &mut budget,
-        ),
-        Err(CheckpointError::InputTooLarge)
-    );
-    assert_eq!(reader.offset, 5);
-}
-
-#[test]
-fn optional_random_bootstrap_keeps_existing_typed_array_identity() {
-    let mut environment = ClassEnvironment::one_user_class(b"TestGuest");
-    environment.enable_typed_arrays();
-    assert_eq!(environment.typed_arrays.len(), 27);
-    let array_class = environment.reference_array_of(ClassId::User(0)).unwrap();
-    assert_eq!(array_class, ClassId::TypedArray(20));
-    assert_eq!(class_tag(array_class), 0x0214);
-    assert_eq!(
-        environment.class_name(array_class),
-        Some(&b"[LTestGuest;"[..])
-    );
-
-    let program = IntProgram {
-        methods: Vec::new(),
-        entry: 0,
-        entries: Vec::new(),
-        fields: vec![FieldProgram {
-            owner: ClassId::User(0),
-            name: b"arrays".to_vec(),
-            descriptor: b"[LTestGuest;".to_vec(),
-            value_type: ValueType::Reference(array_class),
-            constant_value: None,
-            access_flags: 0x0001,
-            is_static: false,
-            slot: 0,
-        }],
-        call_sites: Vec::new(),
-        class_environment: environment,
-        string_literals: Vec::new(),
-        checkpoint_identity: None,
-    };
-    let features = HeapFeatures::of(&program);
-    assert!(features.typed_arrays);
-    assert!(!features.random);
-    assert_eq!(features.runtime(), TYPED_ARRAY_CHECKPOINT_RUNTIME_VERSION);
-    let identity = ProgramIdentity {
-        preparation_mode: CHECKPOINT_REFERENCE_PREPARATION_MODE,
-        entry_class: Vec::new(),
-        entry_name: Vec::new(),
-        entry_descriptor: Vec::new(),
-        launch_entries: Vec::new(),
-        callback_entries: Vec::new(),
-        class_files: Vec::new(),
-    };
-    assert_eq!(
-        legacy_scheduler_runtime_version(&program, &identity),
-        SCHEDULER_TYPED_ARRAY_RUNTIME_VERSION
-    );
 }
 
 #[test]
@@ -725,155 +307,15 @@ fn sprite_reference_keeps_unrelated_display_bootstrap_dormant() {
 }
 
 #[test]
-fn sprite_collision_selects_new_checkpoint_profiles_only_when_used() {
-    let sprite = IntProgram::prepare_class_bundle_from_jar(
-        include_bytes!("../../../../tests/fixtures/sprite-collision-45_3.jar"),
-        b"SpriteCollisionProof",
-        b"run",
-        b"()I",
-    )
-    .unwrap();
-    let identity = ProgramIdentity {
-        preparation_mode: CHECKPOINT_REFERENCE_PREPARATION_MODE,
-        entry_class: Vec::new(),
-        entry_name: Vec::new(),
-        entry_descriptor: Vec::new(),
-        launch_entries: Vec::new(),
-        callback_entries: Vec::new(),
-        class_files: Vec::new(),
-    };
-    let sprite_features = HeapFeatures::of(&sprite);
-    assert!(sprite_features.sprite_collisions);
-    assert_eq!(
-        sprite_features.runtime(),
-        SPRITE_COLLISION_CHECKPOINT_RUNTIME_VERSION
-    );
-    assert_eq!(
-        scheduler_runtime_version(&sprite, &identity),
-        SCHEDULER_SPRITE_COLLISION_RUNTIME_VERSION
-    );
-    assert_eq!(
-        scheduler_runtime_version_for_profile(&sprite, &identity, MidletHeapProfile::Expanded,),
-        SCHEDULER_SPRITE_COLLISION_EXPANDED_HEAP_RUNTIME_VERSION
-    );
-    assert_eq!(
-        scheduler_runtime_version_for_profile(&sprite, &identity, MidletHeapProfile::Large,),
-        SCHEDULER_SPRITE_COLLISION_LARGE_HEAP_RUNTIME_VERSION
-    );
-
-    let mut sprite_midlet = sprite.clone();
-    sprite_midlet.class_environment.enable_midlet();
-    assert!(is_midlet_runtime_version(
-        &sprite_midlet,
-        SCHEDULER_SPRITE_COLLISION_RUNTIME_VERSION
-    ));
-
-    let mut sprite_http = sprite.clone();
-    http_connection::register_classes(&mut sprite_http.class_environment);
-    assert_eq!(
-        scheduler_runtime_version(&sprite_http, &identity),
-        SCHEDULER_SPRITE_COLLISION_HTTP_RUNTIME_VERSION
-    );
-    let mut sprite_http_midlet = sprite_http.clone();
-    sprite_http_midlet.class_environment.enable_midlet();
-    assert_eq!(
-        scheduler_runtime_version(&sprite_http_midlet, &identity),
-        SCHEDULER_SPRITE_COLLISION_HTTP_MIDLET_RUNTIME_VERSION
-    );
-    assert_eq!(
-        scheduler_runtime_version_for_profile(
-            &sprite_http_midlet,
-            &identity,
-            MidletHeapProfile::Expanded,
-        ),
-        SCHEDULER_SPRITE_COLLISION_HTTP_EXPANDED_MIDLET_RUNTIME_VERSION
-    );
-    assert_eq!(
-        scheduler_runtime_version_for_profile(
-            &sprite_http_midlet,
-            &identity,
-            MidletHeapProfile::Large,
-        ),
-        SCHEDULER_SPRITE_COLLISION_HTTP_LARGE_MIDLET_RUNTIME_VERSION
-    );
-    assert_eq!(
-        [
-            SCHEDULER_SPRITE_COLLISION_RUNTIME_VERSION,
-            SCHEDULER_SPRITE_COLLISION_EXPANDED_HEAP_RUNTIME_VERSION,
-            SCHEDULER_SPRITE_COLLISION_LARGE_HEAP_RUNTIME_VERSION,
-            SCHEDULER_SPRITE_COLLISION_HTTP_RUNTIME_VERSION,
-            SCHEDULER_SPRITE_COLLISION_HTTP_MIDLET_RUNTIME_VERSION,
-            SCHEDULER_SPRITE_COLLISION_HTTP_EXPANDED_MIDLET_RUNTIME_VERSION,
-            SCHEDULER_SPRITE_COLLISION_HTTP_LARGE_MIDLET_RUNTIME_VERSION,
-        ],
-        [58, 61, 62, 63, 64, 65, 66]
-    );
-
-    let plain = IntProgram {
-        methods: Vec::new(),
-        entry: 0,
-        entries: Vec::new(),
-        fields: Vec::new(),
-        call_sites: Vec::new(),
-        class_environment: ClassEnvironment::one_user_class(b"PlainGuest"),
-        string_literals: Vec::new(),
-        checkpoint_identity: None,
-    };
-    let plain_features = HeapFeatures::of(&plain);
-    assert!(!plain_features.sprite_collisions);
-    assert_eq!(
-        plain_features.runtime(),
-        CHECKPOINT_RUNTIME_SEMANTICS_VERSION
-    );
-    assert_eq!(
-        scheduler_runtime_version(&plain, &identity),
-        SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION
-    );
-}
-
-#[test]
-fn typed_array_identity_and_profile_remain_stable() {
+fn typed_array_identity_remains_stable() {
     let mut environment = ClassEnvironment::one_user_class(b"TestGuest");
     environment.enable_typed_arrays();
     assert_eq!(environment.typed_arrays.len(), 27);
     let array_class = environment.reference_array_of(ClassId::User(0)).unwrap();
     assert_eq!(array_class, ClassId::TypedArray(20));
-
-    let program = IntProgram {
-        methods: Vec::new(),
-        entry: 0,
-        entries: Vec::new(),
-        fields: vec![FieldProgram {
-            owner: ClassId::User(0),
-            name: b"arrays".to_vec(),
-            descriptor: b"[LTestGuest;".to_vec(),
-            value_type: ValueType::Reference(array_class),
-            constant_value: None,
-            access_flags: 0x0001,
-            is_static: false,
-            slot: 0,
-        }],
-        call_sites: Vec::new(),
-        class_environment: environment,
-        string_literals: Vec::new(),
-        checkpoint_identity: None,
-    };
-    let features = HeapFeatures::of(&program);
-    assert!(features.typed_arrays);
-    assert!(!features.random);
-    assert_eq!(features.runtime(), TYPED_ARRAY_CHECKPOINT_RUNTIME_VERSION);
-    let identity = ProgramIdentity {
-        preparation_mode: CHECKPOINT_REFERENCE_PREPARATION_MODE,
-        entry_class: Vec::new(),
-        entry_name: Vec::new(),
-        entry_descriptor: Vec::new(),
-        launch_entries: Vec::new(),
-        callback_entries: Vec::new(),
-        class_files: Vec::new(),
-    };
     assert_eq!(
-        legacy_scheduler_runtime_version(&program, &identity),
-        SCHEDULER_TYPED_ARRAY_RUNTIME_VERSION
+        environment.class_name(array_class),
+        Some(&b"[LTestGuest;"[..])
     );
 }
 
@@ -929,11 +371,6 @@ fn joining_distinct_wide_local_types_erases_both_slots() {
     assert_eq!(states[0].as_ref().unwrap().locals, [None, None]);
     assert_eq!(pending.pop_front(), Some(0));
 }
-use std::fs;
-use std::io::Write;
-use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
-
 const REFERENCE_IDENTITY: &[u8] =
     include_bytes!("../../../../tests/fixtures/compiled/ReferenceIdentity.class");
 const THROWABLE_IDENTITY: &[u8] =
@@ -1015,7 +452,7 @@ fn rename_fixture_class(class: &mut ClassFile<'_>, old: &[u8], new: &'static [u8
 }
 
 #[test]
-fn cldc_runnable_dispatch_executes_and_checkpoints_guest_run() {
+fn cldc_runnable_dispatch_continues_through_guest_run() {
     let class_files = [RUNNABLE_PROOF, RUNNABLE_ACTION];
     let program = IntProgram::prepare_class_bundle_from_bytes(
         &class_files,
@@ -1045,7 +482,7 @@ fn cldc_runnable_dispatch_executes_and_checkpoints_guest_run() {
             && site.targets.iter().any(|(class, _)| *class == action)
     }));
 
-    let mut source = IntMachine::new(program.clone());
+    let mut source = IntMachine::new(program);
     let mut reached_callback = false;
     for _ in 0..100 {
         if source.frames().len() == 2
@@ -1063,13 +500,7 @@ fn cldc_runnable_dispatch_executes_and_checkpoints_guest_run() {
         "guest Runnable.run()V frame was not reached"
     );
     assert_eq!(source.frame_pc(1), Some(3));
-    let image = source
-        .checkpoint()
-        .expect("Runnable callback frame is checkpointable");
-
-    let mut restored = IntMachine::new(program);
-    restored.restore_checkpoint(&image).unwrap();
-    assert_eq!(restored.run(1_000), Some(42));
+    assert_eq!(source.fork_detached().run(1_000), Some(42));
 }
 
 #[test]
@@ -1283,7 +714,7 @@ fn inherited_package_private_final_field_rejects_a_subclass_write() {
 }
 
 #[test]
-fn boolean_fields_normalize_writes_and_reject_noncanonical_checkpoint_values() {
+fn boolean_fields_normalize_writes() {
     let fixture = include_bytes!("../../../../tests/fixtures/compiled/BooleanFieldsProof.class");
     let prepare = |bytes: &[u8]| {
         IntProgram::prepare_class_bundle_from_bytes(
@@ -1306,7 +737,7 @@ fn boolean_fields_normalize_writes_and_reject_noncanonical_checkpoint_values() {
         bytes[pc] = value;
     }
     let program = prepare(&bytes);
-    let mut source = IntMachine::new(program.clone());
+    let mut source = IntMachine::new(program);
     for _ in 0..100 {
         if source.frame_pc(0) == Some(32) {
             break;
@@ -1319,28 +750,7 @@ fn boolean_fields_normalize_writes_and_reject_noncanonical_checkpoint_values() {
         source.objects[0].instance_fields().unwrap()[0],
         Value::Int(1)
     );
-
-    let mut resumed = IntMachine::new(program.clone());
-    resumed
-        .restore_checkpoint(&source.checkpoint().unwrap())
-        .unwrap();
-    assert_eq!(resumed.run(100), Some(22));
-
-    let mut target = IntMachine::new(program);
-    let before = target.checkpoint().unwrap();
-    let identity = source.program.checkpoint_identity.clone().unwrap();
-    source.static_fields[0] = Value::Int(2);
-    let invalid_static = encode_checkpoint(&source, &identity).unwrap();
-    source.static_fields[0] = Value::Int(0);
-    source.objects[0].instance_fields_mut().unwrap()[0] = Value::Int(3);
-    let invalid_instance = encode_checkpoint(&source, &identity).unwrap();
-    for image in [invalid_static, invalid_instance] {
-        assert_eq!(
-            target.restore_checkpoint(&image),
-            Err(CheckpointError::InvalidObjectGraph)
-        );
-        assert_eq!(target.checkpoint().unwrap(), before);
-    }
+    assert_eq!(source.run(100), Some(22));
 }
 
 #[test]
@@ -1419,42 +829,6 @@ fn narrow_scalar_fields_store_canonical_jvm_values() {
             vm.objects[0].instance_fields().unwrap()[0],
             Value::Int(expected)
         );
-        assert_eq!(
-            validate_object_graph(
-                &vm.program,
-                &vm.static_fields,
-                &vm.objects,
-                MidletHeapLimits::default()
-            ),
-            Ok(())
-        );
-        vm.objects[0].instance_fields_mut().unwrap()[0] = Value::Int(RAW);
-        assert_eq!(
-            validate_object_graph(
-                &vm.program,
-                &vm.static_fields,
-                &vm.objects,
-                MidletHeapLimits::default()
-            ),
-            Err(CheckpointError::InvalidObjectGraph)
-        );
-    }
-}
-
-#[test]
-fn checkpoint_float_tag_preserves_bits_and_requires_a_float_profile() {
-    for bits in [0x8000_0000, 0x0000_0001, 0x7f80_0000, 0x7fc1_2345] {
-        let value = Some(Value::Float(bits));
-        let mut writer = CheckpointWriter::new(5);
-        encode_value(&mut writer, value).unwrap();
-        let mut old_reader = CheckpointReader::new(&writer.bytes);
-        assert_eq!(
-            decode_value(&mut old_reader, false),
-            Err(CheckpointError::InvalidEncoding)
-        );
-        let mut reader = CheckpointReader::new(&writer.bytes);
-        reader.floats = true;
-        assert_eq!(decode_value(&mut reader, false).unwrap(), value);
     }
 }
 
@@ -1498,54 +872,6 @@ fn legacy_stack_map_float_local_matches_inferred_type() {
 }
 
 #[test]
-fn typed_array_restore_rejects_an_incompatible_element_without_mutation() {
-    let class =
-        include_bytes!("../../../../tests/fixtures/compiled/TypedReferenceArrayProof.class");
-    let program = IntProgram::prepare_class_bundle_from_bytes(
-        &[class],
-        b"TypedReferenceArrayProof",
-        b"answer",
-        b"()I",
-    )
-    .unwrap();
-    let mut source = IntMachine::new(program.clone());
-    for _ in 0..1_000 {
-        if source.frame_pc(0) == Some(93) {
-            break;
-        }
-        assert!(matches!(source.step(), Step::Advanced { .. }));
-    }
-    assert_eq!(source.frame_pc(0), Some(93));
-    let Some(Value::Object(receiver)) = source.frames[0].locals[0] else {
-        panic!("fixture receiver is missing");
-    };
-    let Some(Value::Object(strings)) =
-        source.static_field(b"staticStrings", b"[Ljava/lang/String;")
-    else {
-        panic!("fixture String array is missing");
-    };
-    let ObjectBody::ReferenceArray(elements) =
-        &mut heap_object_mut(&mut source.objects, strings).unwrap().body
-    else {
-        panic!("fixture field does not hold a reference array");
-    };
-    elements[0] = receiver;
-    let forged = encode_checkpoint(
-        &source,
-        source.program.checkpoint_identity.as_ref().unwrap(),
-    )
-    .unwrap();
-
-    let mut target = IntMachine::new(program);
-    let before = target.checkpoint().unwrap();
-    assert_eq!(
-        target.restore_checkpoint(&forged),
-        Err(CheckpointError::InvalidObjectGraph)
-    );
-    assert_eq!(target.checkpoint().unwrap(), before);
-}
-
-#[test]
 fn constant_value_initializes_scalar_fields_read_by_guest_getstatic() {
     let producer = include_bytes!("../../../../tests/fixtures/compiled/ConstantValueProof.class");
     let reader = include_bytes!("../../../../tests/fixtures/compiled/ConstantValueReader.class");
@@ -1556,15 +882,12 @@ fn constant_value_initializes_scalar_fields_read_by_guest_getstatic() {
         b"()I",
     )
     .unwrap();
-    let mut source = IntMachine::new(program.clone());
+    let mut source = IntMachine::new(program);
     for _ in 0..3 {
         assert!(matches!(source.step(), Step::Advanced { .. }));
     }
     assert_eq!(source.operand_stack(), &[Value::Int(42)]);
-    let image = source.checkpoint().unwrap();
-    let mut restored = IntMachine::new(program);
-    restored.restore_checkpoint(&image).unwrap();
-    assert_eq!(restored.run(300), Some(42));
+    assert_eq!(source.run(300), Some(42));
 }
 
 #[test]
@@ -2019,7 +1342,6 @@ fn primitive_array_program(bytes: &[u8], max_stack: u16) -> Result<IntProgram, P
         call_sites: Vec::new(),
         class_environment: ClassEnvironment::test_environment(),
         string_literals: Vec::new(),
-        checkpoint_identity: None,
     })
 }
 
@@ -2061,7 +1383,7 @@ fn short_store_truncates_and_load_sign_extends() {
 }
 
 #[test]
-fn boolean_array_uses_a_canonical_low_bit_and_round_trips() {
+fn boolean_array_uses_a_canonical_low_bit_and_copies() {
     for (stored, expected) in [(2u8, 0), (3, 1)] {
         let code = vec![
             0x04, 0xbc, 4, 0x59, 0x03, 0x10, stored, 0x54, 0x03, 0x33, 0xac,
@@ -2075,72 +1397,7 @@ fn boolean_array_uses_a_canonical_low_bit_and_round_trips() {
         assert_eq!(vm.byte_array(ObjectId(1)), None);
         assert_eq!(vm.objects[0].array_bytes(), Some(1));
 
-        let features = HeapFeatures::of(&vm.program);
-        assert!(features.boolean_arrays);
-        assert_eq!(features.runtime(), BOOLEAN_ARRAY_CHECKPOINT_RUNTIME_VERSION);
-        let identity = ProgramIdentity {
-            preparation_mode: CHECKPOINT_REFERENCE_PREPARATION_MODE,
-            entry_class: Vec::new(),
-            entry_name: Vec::new(),
-            entry_descriptor: Vec::new(),
-            launch_entries: Vec::new(),
-            callback_entries: Vec::new(),
-            class_files: Vec::new(),
-        };
-        assert_eq!(
-            scheduler_runtime_version(&vm.program, &identity),
-            SCHEDULER_BOOLEAN_ARRAY_RUNTIME_VERSION
-        );
         assert_eq!(class_name(ClassId::BooleanArray), Some("[Z"));
-        assert_eq!(class_tag(ClassId::BooleanArray), 44);
-        let mut writer = CheckpointWriter::new(100);
-        encode_object_record(&mut writer, 1, &vm.objects[0], features).unwrap();
-        let mut reader = CheckpointReader::new(&writer.bytes);
-        let record = decode_object_record(
-            &mut reader,
-            1,
-            &vm.program.class_environment,
-            features,
-            &mut HeapDecodeBudget::default(),
-        )
-        .unwrap();
-        assert_eq!(record, vm.objects[0]);
-        reader.finish().unwrap();
-
-        let prior_profile = HeapFeatures {
-            boolean_arrays: false,
-            ..features
-        };
-        assert_eq!(
-            decode_object_record(
-                &mut CheckpointReader::new(&writer.bytes),
-                1,
-                &vm.program.class_environment,
-                prior_profile,
-                &mut HeapDecodeBudget::default(),
-            ),
-            Err(CheckpointError::InvalidObjectGraph)
-        );
-
-        // The wire stores boolean values as exactly 0 or 1, rejecting
-        // hostile noncanonical values before constructing a heap record.
-        let mut malformed = Vec::new();
-        malformed.extend_from_slice(&1u16.to_be_bytes());
-        malformed.extend_from_slice(&44u16.to_be_bytes());
-        malformed.push(1);
-        malformed.extend_from_slice(&1u32.to_be_bytes());
-        malformed.push(2);
-        malformed.push(0);
-        assert_eq!(
-            decode_object_record(
-                &mut CheckpointReader::new(&malformed),
-                1,
-                &vm.program.class_environment,
-                features,
-                &mut HeapDecodeBudget::default(),
-            ),
-            Err(CheckpointError::InvalidObjectGraph)
-        );
     }
 
     let mut vm =
@@ -2185,44 +1442,6 @@ fn char_store_truncates_and_load_zero_extends_independent_of_i2c() {
         );
         assert_eq!(vm.byte_array(ObjectId(1)), None);
         assert_eq!(vm.objects[0].array_bytes(), Some(2));
-
-        let features = HeapFeatures::of(&vm.program);
-        assert_eq!(features.runtime(), CHAR_ARRAY_RUNTIME_VERSION);
-        let mut writer = CheckpointWriter::new(100);
-        encode_object_record(&mut writer, 1, &vm.objects[0], features).unwrap();
-        let mut reader = CheckpointReader::new(&writer.bytes);
-        let mut budget = HeapDecodeBudget::default();
-        let record = decode_object_record(
-            &mut reader,
-            1,
-            &vm.program.class_environment,
-            features,
-            &mut budget,
-        )
-        .unwrap();
-        assert_eq!(record, vm.objects[0]);
-        assert_eq!(budget.array_bytes, 2);
-        reader.finish().unwrap();
-        let old = HeapFeatures {
-            byte_io: false,
-            strings: false,
-            char_arrays: false,
-            short_arrays: false,
-            wide_arrays: false,
-            fonts: false,
-            class_initializers: false,
-            ..features
-        };
-        assert_eq!(
-            decode_object_record(
-                &mut CheckpointReader::new(&writer.bytes),
-                1,
-                &vm.program.class_environment,
-                old,
-                &mut HeapDecodeBudget::default()
-            ),
-            Err(CheckpointError::InvalidObjectGraph)
-        );
     }
 }
 
@@ -2429,195 +1648,6 @@ fn expanded_heap_byte_arrays_share_the_existing_payload_budget() {
     );
     assert_eq!(vm.object_count(), 2);
     assert_eq!(vm.next_object_id, 3);
-}
-
-#[test]
-fn char_record_budget_is_checked_before_reading_or_allocating_its_payload() {
-    let program = primitive_array_program(&[0x04, 0xbc, 5, 0x03, 0x34, 0xac], 2).unwrap();
-    let features = HeapFeatures::of(&program);
-    for (length, used, expected) in [
-        (
-            (MAX_ARRAY_PAYLOAD_BYTES / 2) as u32 + 1,
-            0,
-            CheckpointError::InputTooLarge,
-        ),
-        (
-            1,
-            MAX_ARRAY_PAYLOAD_BYTES - 1,
-            CheckpointError::InputTooLarge,
-        ),
-        (2, 0, CheckpointError::InvalidLength),
-    ] {
-        let mut bytes = vec![0, 1, 0, 24, 1];
-        bytes.extend_from_slice(&length.to_be_bytes());
-        bytes.extend_from_slice(&[0xd8, 0, 0]);
-        let mut budget = HeapDecodeBudget {
-            array_bytes: used,
-            ..Default::default()
-        };
-        assert_eq!(
-            decode_object_record(
-                &mut CheckpointReader::new(&bytes),
-                1,
-                &program.class_environment,
-                features,
-                &mut budget
-            ),
-            Err(expected)
-        );
-    }
-}
-
-#[test]
-fn array_record_decode_checks_budget_and_metadata_before_payload_allocation() {
-    let env = ClassEnvironment::bootstrap();
-    let record = |tag: u16, complete: u8, length: u32, payload: &[u8], trace: u8| {
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(&1u16.to_be_bytes());
-        bytes.extend_from_slice(&tag.to_be_bytes());
-        bytes.push(complete);
-        bytes.extend_from_slice(&length.to_be_bytes());
-        bytes.extend_from_slice(payload);
-        bytes.push(trace);
-        bytes
-    };
-    let valid = record(10, 1, 2, &[128, 255], 0);
-    let mut budget = HeapDecodeBudget::default();
-    let decoded = decode_object_record(
-        &mut CheckpointReader::new(&valid),
-        1,
-        &env,
-        HeapFeatures {
-            floats: false,
-            doubles: false,
-            number_format_exceptions: false,
-            typed_arrays: false,
-            boolean_arrays: false,
-            forms: false,
-            text_fields: false,
-            choices: false,
-            alerts: false,
-            string_buffers: false,
-            random: false,
-            byte_io: false,
-            strings: false,
-            commands: false,
-            threads: false,
-            char_arrays: false,
-            short_arrays: false,
-            wide_arrays: false,
-            fonts: false,
-            class_initializers: false,
-            object_arrays: false,
-            reference_checks: false,
-            ui: false,
-            arithmetic_faults: false,
-            arrays: true,
-            arraycopy: false,
-            lcdui: false,
-            rms: false,
-            rms_enumerations: false,
-            timers: false,
-            device_lights: false,
-            media: false,
-            sprite_collisions: false,
-        },
-        &mut budget,
-    )
-    .unwrap();
-    assert_eq!(
-        decoded.body,
-        ObjectBody::ByteArray(vec![-128, -1].into_boxed_slice())
-    );
-    assert_eq!(budget.array_bytes, 2);
-    for (bytes, allowed, used, expected) in [
-        (valid.clone(), false, 0, CheckpointError::InvalidObjectGraph),
-        (
-            record(14, 1, 0, &[], 0),
-            true,
-            0,
-            CheckpointError::InvalidObjectGraph,
-        ),
-        (
-            record(9, 0, 0, &[], 0),
-            true,
-            0,
-            CheckpointError::InvalidObjectGraph,
-        ),
-        (
-            record(10, 1, 0, &[], 1),
-            true,
-            0,
-            CheckpointError::InvalidEncoding,
-        ),
-        (
-            record(9, 1, (MAX_ARRAY_PAYLOAD_BYTES / 4) as u32 + 1, &[], 0),
-            true,
-            0,
-            CheckpointError::InputTooLarge,
-        ),
-        (
-            record(9, 1, 2, &[], 0),
-            true,
-            MAX_ARRAY_PAYLOAD_BYTES - 4,
-            CheckpointError::InputTooLarge,
-        ),
-        (
-            record(9, 1, 2, &[], 0),
-            true,
-            0,
-            CheckpointError::InvalidLength,
-        ),
-    ] {
-        let mut budget = HeapDecodeBudget {
-            array_bytes: used,
-            ..Default::default()
-        };
-        assert_eq!(
-            decode_object_record(
-                &mut CheckpointReader::new(&bytes),
-                1,
-                &env,
-                HeapFeatures {
-                    floats: false,
-                    doubles: false,
-                    number_format_exceptions: false,
-                    typed_arrays: false,
-                    boolean_arrays: false,
-                    forms: false,
-                    text_fields: false,
-                    choices: false,
-                    alerts: false,
-                    string_buffers: false,
-                    random: false,
-                    byte_io: false,
-                    strings: false,
-                    commands: false,
-                    threads: false,
-                    char_arrays: false,
-                    short_arrays: false,
-                    wide_arrays: false,
-                    fonts: false,
-                    class_initializers: false,
-                    object_arrays: false,
-                    reference_checks: false,
-                    ui: false,
-                    arithmetic_faults: false,
-                    arrays: allowed,
-                    arraycopy: false,
-                    lcdui: false,
-                    rms: false,
-                    rms_enumerations: false,
-                    timers: false,
-                    device_lights: false,
-                    media: false,
-                    sprite_collisions: false,
-                },
-                &mut budget
-            ),
-            Err(expected)
-        );
-    }
 }
 
 #[test]
@@ -3553,7 +2583,6 @@ fn guest_object_limit_failure_leaves_the_failing_new_transition_atomic() {
         call_sites: Vec::new(),
         class_environment: ClassEnvironment::test_environment(),
         string_literals: Vec::new(),
-        checkpoint_identity: None,
     });
 
     while vm.frames().len() != 1 || vm.frame_pc(0) != Some(failing_new_pc) {
@@ -3734,7 +2763,6 @@ fn constructor_completion_uses_immutable_receiver_after_local_zero_changes() {
         call_sites: Vec::new(),
         class_environment: ClassEnvironment::test_environment(),
         string_literals: Vec::new(),
-        checkpoint_identity: None,
     };
     let mut vm = IntMachine::new(program);
 
@@ -3800,7 +2828,6 @@ fn null_guest_field_receivers_dispatch_npe_without_field_mutation() {
         call_sites: Vec::new(),
         class_environment: ClassEnvironment::test_environment(),
         string_literals: Vec::new(),
-        checkpoint_identity: None,
     });
     assert_eq!(vm.step(), Step::Advanced { next_pc: 1 });
     assert_eq!(vm.operand_stack(), &[Value::Null]);
@@ -3864,7 +2891,6 @@ fn null_guest_field_receivers_dispatch_npe_without_field_mutation() {
         call_sites: Vec::new(),
         class_environment: ClassEnvironment::test_environment(),
         string_literals: Vec::new(),
-        checkpoint_identity: None,
     });
     assert_eq!(put_vm.step(), Step::Advanced { next_pc: 1 });
     assert_eq!(put_vm.step(), Step::Advanced { next_pc: 2 });
@@ -4204,7 +3230,6 @@ fn uncaught_helper_exception_unwinds_the_constructor_and_its_caller() {
         call_sites: Vec::new(),
         class_environment: ClassEnvironment::test_environment(),
         string_literals: Vec::new(),
-        checkpoint_identity: None,
     });
 
     for _ in 0..64 {
@@ -4274,7 +3299,6 @@ fn integer_zero_branch_forms_are_enabled_only_for_reference_programs() {
             call_sites: Vec::new(),
             class_environment: ClassEnvironment::test_environment(),
             string_literals: Vec::new(),
-            checkpoint_identity: None,
         })
         .run(10),
         Some(0)
@@ -4357,7 +3381,6 @@ fn integer_zero_branch_forms_are_enabled_only_for_reference_programs() {
             call_sites: Vec::new(),
             class_environment: ClassEnvironment::test_environment(),
             string_literals: Vec::new(),
-            checkpoint_identity: None,
         })
         .run(10),
         Some(0)
@@ -4420,7 +3443,7 @@ fn public_resolution_cannot_admit_a_protected_dispatch_target() {
 }
 
 #[test]
-fn checkpoint_reuses_current_verifier_facts_without_argument_history() {
+fn verifier_join_and_suspended_caller_keep_their_distinct_local_states() {
     let program =
         IntProgram::prepare_reference_program_from_bytes(CHECKPOINT_STATE, b"evaluate", b"()I")
             .unwrap();
@@ -4466,9 +3489,7 @@ fn checkpoint_reuses_current_verifier_facts_without_argument_history() {
     assert_eq!(machine.frames()[0].operand_stack(), &[Value::Int(5)]);
     assert_eq!(machine.frames()[0].locals()[1], Some(Value::Int(99)));
     assert_eq!(machine.frames()[1].locals(), &[Some(Value::Int(3))]);
-    machine
-        .checkpoint()
-        .expect("stale local and changed callee argument are valid");
+    assert_eq!(machine.run(100), Some(13));
 }
 
 #[test]
@@ -4679,10 +3700,6 @@ fn detached_fork_drops_callback_authority_and_rebind_reissues_only_pure_calls() 
         Err(HostBindingError::UnsupportedPendingResource)
     );
     assert_eq!(detached_unsupported.pending_host_request(), None);
-    assert_eq!(
-        unsupported.checkpoint(),
-        Err(CheckpointError::UnsupportedWhileActive)
-    );
 }
 
 #[test]
@@ -4744,45 +3761,7 @@ fn exhausted_sequence_and_missing_binding_are_nonterminal_stops() {
 }
 
 #[test]
-fn pending_echo_checkpoint_reissues_under_a_fresh_identity() {
-    let mut source = IntMachine::new(prepare_host_request(b"evaluate"));
-    let mut source_provider = test_provider(51, 52);
-    source.bind_host(&mut source_provider).unwrap();
-    assert_eq!(source.run(100), None);
-    let source_request = source.pending_host_request().unwrap();
-    let image = source
-        .checkpoint()
-        .expect("pure pending request is eligible");
-
-    let mut target = IntMachine::new(prepare_host_request(b"evaluate"));
-    let before = host_state_snapshot(&target);
-    assert_eq!(
-        target.restore_checkpoint(&image),
-        Err(CheckpointError::IdentityReservationRequired)
-    );
-    assert_eq!(host_state_snapshot(&target), before);
-    let mut target_provider = test_provider(53, 54);
-    let restored_request = target
-        .restore_checkpoint_with_provider(&image, &mut target_provider)
-        .unwrap()
-        .expect("restore reissues host request");
-    assert_eq!(restored_request.operation, HostOperation::Echo);
-    assert_eq!(restored_request.argument, 7);
-    assert_eq!(
-        restored_request.token.sequence(),
-        source_request.token.sequence()
-    );
-    assert_ne!(restored_request.token, source_request.token);
-    assert_eq!(target.frame_pc(0), Some(6));
-    assert_eq!(target.operand_stack(), &[Value::Int(5)]);
-    target
-        .complete_host_request(restored_request.token, 7)
-        .unwrap();
-    assert_eq!(target.run(10), Some(12));
-}
-
-#[test]
-fn pending_echo_checkpoint_preserves_long_caller_prefix() {
+fn pending_echo_fork_preserves_long_caller_prefix() {
     let mut source = IntMachine::new(prepare_host_request(b"longPrefix"));
     let mut source_provider = test_provider(55, 56);
     source.bind_host(&mut source_provider).unwrap();
@@ -4790,21 +3769,12 @@ fn pending_echo_checkpoint_preserves_long_caller_prefix() {
     let source_request = source.pending_host_request().unwrap();
     assert_eq!(source_request.operation, HostOperation::Echo);
     assert_eq!(source.operand_stack(), &[Value::Long(5)]);
-    let image = source
-        .checkpoint()
-        .expect("pending echo with a long caller prefix is eligible");
-
-    let mut target = IntMachine::new(prepare_host_request(b"longPrefix"));
+    let mut target = source.fork_detached();
     let mut target_provider = test_provider(57, 58);
-    let restored_request = target
-        .restore_checkpoint_with_provider(&image, &mut target_provider)
-        .unwrap()
-        .expect("restore reissues host request with refreshed identity");
-    assert_ne!(restored_request.token, source_request.token);
+    let rebound = target.bind_host(&mut target_provider).unwrap().unwrap();
+    assert_ne!(rebound.token, source_request.token);
     assert_eq!(target.operand_stack(), &[Value::Long(5)]);
-    target
-        .complete_host_request(restored_request.token, 7)
-        .unwrap();
+    target.complete_host_request(rebound.token, 7).unwrap();
     assert_eq!(target.run(10), Some(12));
 }
 
@@ -4933,18 +3903,18 @@ fn dangling_graphics_callback_arguments_do_not_consume_activation_identity() {
     let image = vm
         .instance_object_field(receiver, b"image", b"Ljavax/microedition/lcdui/Image;")
         .unwrap();
-    let before = vm.checkpoint().unwrap();
+    let before = vm.engine.fork_detached();
     for handle in [receiver, image] {
         assert_eq!(
             vm.activate_typed_callback(0, receiver, b"paint", CallbackArgument::Graphics(handle)),
             Err(SchedulerActivationError::InvalidArgument),
         );
-        assert_eq!(vm.checkpoint().unwrap(), before);
+        assert_eq!(vm.engine, before);
         assert_eq!(
             vm.spawn_callback(receiver, b"paint", CallbackArgument::Graphics(handle)),
             Err(SchedulerActivationError::InvalidArgument),
         );
-        assert_eq!(vm.checkpoint().unwrap(), before);
+        assert_eq!(vm.engine, before);
     }
     assert_eq!(
         vm.spawn_callback(receiver, b"paint", CallbackArgument::Graphics(graphics)),
@@ -5043,7 +4013,7 @@ fn zero_divisor_allocation_limit_preserves_the_faulting_transition() {
 }
 
 #[test]
-fn arithmetic_fault_trace_requires_the_original_division_instruction() {
+fn arithmetic_fault_trace_points_to_the_division_or_remainder_instruction() {
     for bytes in [
         &[0x04, 0x03, 0x6c, 0xac][..],
         &[0x04, 0x03, 0x70, 0xac][..],
@@ -5058,18 +4028,8 @@ fn arithmetic_fault_trace_requires_the_original_division_instruction() {
             vm.exception_class_name(ObjectId(1)),
             Some("java.lang.ArithmeticException")
         );
-        assert_eq!(
-            validate_object_graph(&vm.program, &[], &vm.objects, MidletHeapLimits::default()),
-            Ok(())
-        );
-        let trace = vm.objects[0].throwable_trace.as_mut().unwrap();
+        let trace = vm.objects[0].throwable_trace.as_ref().unwrap();
         assert_eq!(trace.last().unwrap().pc, 2);
-        trace.last_mut().unwrap().pc = 0;
-        assert_eq!(
-            validate_object_graph(&vm.program, &[], &vm.objects, MidletHeapLimits::default()),
-            Err(CheckpointError::InvalidObjectGraph),
-            "a pushed constant cannot be an arithmetic fault origin",
-        );
     }
 }
 
@@ -5305,7 +4265,7 @@ fn reference_checks_validate_operands_targets_and_instruction_boundaries() {
 }
 
 #[test]
-fn class_cast_records_and_fault_origins_require_the_prepared_capability() {
+fn class_cast_fault_points_to_cast_and_preserves_state_on_allocation_failure() {
     let mut class = crate::classfile::parse_class(REFERENCE_IDENTITY).unwrap();
     let guest = class_index(&class, class.class_name_bytes().unwrap()).to_be_bytes();
     let code = [0x04, 0xbc, 10, 0xc0, guest[0], guest[1], 0x57, 0x03, 0xac];
@@ -5316,10 +4276,6 @@ fn class_cast_records_and_fault_origins_require_the_prepared_capability() {
     assert_eq!(
         vm.exception_class_name(fault),
         Some("java.lang.ClassCastException")
-    );
-    assert_eq!(
-        validate_object_graph(&vm.program, &[], &vm.objects, MidletHeapLimits::default()),
-        Ok(())
     );
     let mut exhausted_program = vm.program.clone();
     let entry_method = exhausted_program.entry;
@@ -5361,112 +4317,12 @@ fn class_cast_records_and_fault_origins_require_the_prepared_capability() {
     assert_eq!(exhausted.frames, frames);
     assert_eq!(exhausted.objects, objects);
     assert_eq!(exhausted.next_object_id, next_object_id);
-    let old_features = HeapFeatures {
-        byte_io: false,
-        strings: false,
-        char_arrays: false,
-        short_arrays: false,
-        wide_arrays: false,
-        fonts: false,
-        class_initializers: false,
-        reference_checks: false,
-        ..HeapFeatures::of(&vm.program)
-    };
-    let bytes = [0, 1, 0, 23, 1];
-    assert_eq!(
-        decode_object_record(
-            &mut CheckpointReader::new(&bytes),
-            1,
-            &vm.program.class_environment,
-            old_features,
-            &mut HeapDecodeBudget::default()
-        ),
-        Err(CheckpointError::InvalidObjectGraph),
-    );
-    assert_eq!(
-        encode_object_record(
-            &mut CheckpointWriter::new(100),
-            1,
-            heap_object(&vm.objects, fault).unwrap(),
-            old_features
-        ),
-        Err(CheckpointError::UnsupportedState)
-    );
-    let trace = heap_object_mut(&mut vm.objects, fault)
+    let trace = heap_object(&vm.objects, fault)
         .unwrap()
         .throwable_trace
-        .as_mut()
+        .as_ref()
         .unwrap();
     assert_eq!(trace.last().unwrap().pc, 3);
-    trace.last_mut().unwrap().pc = 0;
-    assert_eq!(
-        validate_object_graph(&vm.program, &[], &vm.objects, MidletHeapLimits::default()),
-        Err(CheckpointError::InvalidObjectGraph)
-    );
-}
-
-#[test]
-fn arithmetic_exception_records_require_the_prepared_capability() {
-    let bytes = [0, 1, 0, 19, 1]; // complete ArithmeticException record prefix
-    let mut budget = HeapDecodeBudget::default();
-    let environment = ClassEnvironment::test_environment();
-    let features = HeapFeatures {
-        floats: false,
-        doubles: false,
-        number_format_exceptions: false,
-        typed_arrays: false,
-        boolean_arrays: false,
-        forms: false,
-        text_fields: false,
-        choices: false,
-        alerts: false,
-        string_buffers: false,
-        random: false,
-        byte_io: false,
-        strings: false,
-        commands: false,
-        threads: false,
-        char_arrays: false,
-        short_arrays: false,
-        wide_arrays: false,
-        fonts: false,
-        class_initializers: false,
-        object_arrays: false,
-        reference_checks: false,
-        ui: false,
-        arithmetic_faults: false,
-        arrays: false,
-        arraycopy: false,
-        lcdui: false,
-        rms: false,
-        rms_enumerations: false,
-        timers: false,
-        device_lights: false,
-        media: false,
-        sprite_collisions: false,
-    };
-    assert_eq!(
-        decode_object_record(
-            &mut CheckpointReader::new(&bytes),
-            1,
-            &environment,
-            features,
-            &mut budget,
-        ),
-        Err(CheckpointError::InvalidObjectGraph),
-        "reject the class before reading an object body",
-    );
-    let object = ObjectRecord {
-        id: ObjectId(1),
-        class: ClassId::ArithmeticException,
-        construction_complete: true,
-        throwable_trace: None,
-        body: ObjectBody::Instance(Vec::new()),
-    };
-    assert_eq!(
-        encode_object_record(&mut CheckpointWriter::new(100), 1, &object, features),
-        Err(CheckpointError::UnsupportedState),
-    );
 }
 
 #[test]
@@ -5695,83 +4551,13 @@ fn long_verifier_rejects_category_mismatch_and_local_pair_damage() {
 }
 
 #[test]
-fn failed_activation_reservation_preserves_a_bound_target_and_old_callback() {
-    let mut source = IntMachine::new(prepare_host_request(b"evaluate"));
-    let mut source_provider = test_provider(61, 62);
-    source.bind_host(&mut source_provider).unwrap();
-    assert_eq!(source.run(100), None);
-    let image = source.checkpoint().unwrap();
-
-    for activation_result in [
-        Err(HostIdentityError::Unavailable),
-        Ok(HostIdentity::new([72; 16])),
-    ] {
-        let mut target = IntMachine::new(prepare_host_request(b"evaluate"));
-        while target.frame_pc(0) != Some(3) {
-            assert!(matches!(target.step(), Step::Advanced { .. }));
-        }
-        let old_owner = HostIdentity::new([71; 16]);
-        let old_activation = HostIdentity::new([72; 16]);
-        let mut initial = TestIdentityProvider {
-            owner: Ok(old_owner),
-            activation: Ok(old_activation),
-        };
-        target.bind_host(&mut initial).unwrap();
-        let before = host_state_snapshot(&target);
-        let mut reservation = TestIdentityProvider {
-            owner: Err(HostIdentityError::Unavailable),
-            activation: activation_result,
-        };
-        let expected = if activation_result.is_err() {
-            CheckpointError::IdentityUnavailable
-        } else {
-            CheckpointError::IdentityCollision
-        };
-        assert_eq!(
-            target.restore_checkpoint_with_provider(&image, &mut reservation),
-            Err(expected)
-        );
-        assert_eq!(host_state_snapshot(&target), before);
-
-        let Step::HostRequested(request) = target.step() else {
-            panic!("old binding must remain usable after failed restore")
-        };
-        assert_eq!(request.token.owner(), old_owner);
-        assert_eq!(request.token.activation(), old_activation);
-        target.complete_host_request(request.token, 7).unwrap();
-        assert_eq!(target.run(10), Some(12));
-    }
-}
-
-#[test]
-fn active_unsupported_request_blocks_restore_before_program_identity() {
-    let mut echo = IntMachine::new(prepare_host_request(b"evaluate"));
-    let mut echo_provider = test_provider(81, 82);
-    echo.bind_host(&mut echo_provider).unwrap();
-    assert_eq!(echo.run(100), None);
-    let echo_image = echo.checkpoint().unwrap();
-
+fn unsupported_host_requests_can_be_cancelled_or_failed() {
     let mut active = IntMachine::new(prepare_host_request(b"evaluateUnsupported"));
     let mut active_provider = test_provider(83, 84);
     active.bind_host(&mut active_provider).unwrap();
     assert_eq!(active.run(100), None);
     let request = active.pending_host_request().unwrap();
     assert_eq!(request.operation, HostOperation::UnsupportedResource);
-    let before = host_state_snapshot(&active);
-    let mut failed_provider = TestIdentityProvider {
-        owner: Err(HostIdentityError::Unavailable),
-        activation: Err(HostIdentityError::Unavailable),
-    };
-    assert_eq!(
-        active.restore_checkpoint_with_provider(&echo_image, &mut failed_provider),
-        Err(CheckpointError::BusyTarget),
-        "target-busy precondition precedes the different selected entry identity"
-    );
-    assert_eq!(host_state_snapshot(&active), before);
-    assert_eq!(
-        active.checkpoint(),
-        Err(CheckpointError::UnsupportedWhileActive)
-    );
     active.cancel_host_request(request.token).unwrap();
     assert_eq!(
         active.host_terminal_outcome(),
@@ -5807,311 +4593,6 @@ fn active_unsupported_request_blocks_restore_before_program_identity() {
         failed.fail_host_request(failed_request.token, 23),
         Err(HostEventError::NoPendingRequest)
     );
-}
-
-#[test]
-fn successful_same_target_restore_rotates_activation_without_reusing_old_token() {
-    let mut machine = IntMachine::new(prepare_host_request(b"evaluate"));
-    let owner = HostIdentity::new([91; 16]);
-    let old_activation = HostIdentity::new([92; 16]);
-    let mut initial = TestIdentityProvider {
-        owner: Ok(owner),
-        activation: Ok(old_activation),
-    };
-    machine.bind_host(&mut initial).unwrap();
-    assert_eq!(machine.run(100), None);
-    let old_request = machine.pending_host_request().unwrap();
-    let image = machine.checkpoint().unwrap();
-    machine.complete_host_request(old_request.token, 7).unwrap();
-    assert_eq!(machine.frame_pc(0), Some(6));
-
-    let new_activation = HostIdentity::new([93; 16]);
-    let mut rotation = TestIdentityProvider {
-        owner: Err(HostIdentityError::Unavailable),
-        activation: Ok(new_activation),
-    };
-    let request = machine
-        .restore_checkpoint_with_provider(&image, &mut rotation)
-        .unwrap()
-        .expect("pending call is reissued under the rotated activation");
-    assert_eq!(request.token.owner(), owner);
-    assert_eq!(request.token.activation(), new_activation);
-    assert_eq!(request.token.sequence(), old_request.token.sequence());
-    assert_eq!(
-        machine.complete_host_request(old_request.token, 7),
-        Err(HostEventError::StaleToken)
-    );
-    machine.complete_host_request(request.token, 7).unwrap();
-    assert_eq!(machine.run(10), Some(12));
-}
-
-#[test]
-fn invalid_pending_callsite_restore_preserves_state_and_live_binding() {
-    let mut source = IntMachine::new(prepare_host_request(b"evaluate"));
-    let mut source_provider = test_provider(111, 112);
-    source.bind_host(&mut source_provider).unwrap();
-    assert_eq!(source.run(100), None);
-    let mut invalid = source.checkpoint().unwrap();
-    let call_site = pending_call_site_offset(&invalid);
-    invalid[call_site..call_site + 2].copy_from_slice(&u16::MAX.to_be_bytes());
-    let checksum = crc32_parts(&invalid[..16], &invalid[20..]);
-    invalid[16..20].copy_from_slice(&checksum.to_be_bytes());
-
-    let mut target = IntMachine::new(prepare_host_request(b"evaluate"));
-    while target.frame_pc(0) != Some(3) {
-        assert!(matches!(target.step(), Step::Advanced { .. }));
-    }
-    let owner = HostIdentity::new([113; 16]);
-    let activation = HostIdentity::new([114; 16]);
-    let mut initial = TestIdentityProvider {
-        owner: Ok(owner),
-        activation: Ok(activation),
-    };
-    target.bind_host(&mut initial).unwrap();
-    let before = host_state_snapshot(&target);
-    let mut no_reservation = TestIdentityProvider {
-        owner: Err(HostIdentityError::Unavailable),
-        activation: Err(HostIdentityError::Unavailable),
-    };
-    assert_eq!(
-        target.restore_checkpoint_with_provider(&invalid, &mut no_reservation),
-        Err(CheckpointError::InvalidFrame)
-    );
-    assert_eq!(host_state_snapshot(&target), before);
-    let Step::HostRequested(request) = target.step() else {
-        panic!("failed restore must preserve old bound execution")
-    };
-    assert_eq!(request.token.owner(), owner);
-    assert_eq!(request.token.activation(), activation);
-    target.complete_host_request(request.token, 7).unwrap();
-    assert_eq!(target.run(10), Some(12));
-}
-
-#[test]
-fn host_request_process_worker() {
-    let Ok(role) = std::env::var("KILOX_W15_ROLE") else {
-        return;
-    };
-    let image_path = std::env::var_os("KILOX_W15_IMAGE").unwrap();
-    let alternate_path = std::env::var_os("KILOX_W15_ALTERNATE").unwrap();
-    let token_path = std::env::var_os("KILOX_W15_TOKEN").unwrap();
-    let report_path = std::env::var_os("KILOX_W15_REPORT").unwrap();
-    match role.as_str() {
-        "A" => {
-            let mut machine = IntMachine::new(prepare_host_request(b"evaluate"));
-            let mut provider = test_provider(101, 102);
-            machine.bind_host(&mut provider).unwrap();
-            assert_eq!(machine.run(100), None);
-            let request = machine.pending_host_request().unwrap();
-            assert_eq!(request.argument, 7);
-            let image = machine.checkpoint().unwrap();
-            let mut file = fs::File::create(&image_path).unwrap();
-            file.write_all(&image).unwrap();
-            file.sync_all().unwrap();
-            drop(file);
-            fs::write(token_path, encode_test_token(request.token)).unwrap();
-            machine.complete_host_request(request.token, 7).unwrap();
-            fs::write(report_path, continue_host_request(&mut machine)).unwrap();
-        }
-        "B" => {
-            let mut machine = IntMachine::new(prepare_host_request(b"evaluate"));
-            let mut provider = test_provider(103, 104);
-            let request = machine
-                .restore_checkpoint_with_provider(&fs::read(image_path).unwrap(), &mut provider)
-                .unwrap()
-                .unwrap();
-            let old = decode_test_token(&fs::read(token_path).unwrap());
-            assert_ne!(old.owner(), request.token.owner());
-            let before = host_state_snapshot(&machine);
-            assert_eq!(
-                machine.complete_host_request(old, 7),
-                Err(HostEventError::StaleToken)
-            );
-            let owner_only = HostToken {
-                owner: old.owner,
-                activation: request.token.activation,
-                sequence: request.token.sequence,
-            };
-            assert_eq!(
-                machine.complete_host_request(owner_only, 7),
-                Err(HostEventError::StaleToken)
-            );
-            assert_eq!(host_state_snapshot(&machine), before);
-            machine.complete_host_request(request.token, 7).unwrap();
-            let report = continue_host_request(&mut machine);
-            assert_eq!(
-                machine.complete_host_request(request.token, 7),
-                Err(HostEventError::NoPendingRequest)
-            );
-            fs::write(report_path, report).unwrap();
-        }
-        "C" => {
-            let mut machine = IntMachine::new(prepare_host_request(b"evaluate"));
-            let mut provider = test_provider(105, 106);
-            let request = machine
-                .restore_checkpoint_with_provider(&fs::read(alternate_path).unwrap(), &mut provider)
-                .unwrap()
-                .unwrap();
-            assert_eq!(request.argument, 8);
-            machine.complete_host_request(request.token, 8).unwrap();
-            fs::write(report_path, continue_host_request(&mut machine)).unwrap();
-        }
-        _ => panic!("unknown worker role"),
-    }
-}
-
-#[test]
-fn host_echo_checkpoint_continues_after_producer_process_exits() {
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock after Unix epoch")
-        .as_nanos();
-    let directory =
-        std::env::temp_dir().join(format!("kilox-w15-host-{}-{nonce}", std::process::id()));
-    fs::create_dir(&directory).unwrap();
-    let image = directory.join("image.bin");
-    let alternate = directory.join("alternate.bin");
-    let token = directory.join("old-token.bin");
-    let report_a = directory.join("a.txt");
-    let report_b = directory.join("b.txt");
-    let report_c = directory.join("c.txt");
-
-    let a = run_host_worker("A", &image, &alternate, &token, &report_a);
-    assert!(
-        a.status.success(),
-        "A failed: {}",
-        String::from_utf8_lossy(&a.stderr)
-    );
-    let baseline = fs::read_to_string(&report_a).unwrap();
-    assert!(baseline.contains("result=12\n"));
-    let mut changed = fs::read(&image).unwrap();
-    set_pending_argument(&mut changed, 8);
-    fs::write(&alternate, changed).unwrap();
-
-    // `output` waits for successful process exit before the next process
-    // is created. The supervisor itself owns no VM.
-    let b = run_host_worker("B", &image, &alternate, &token, &report_b);
-    assert!(
-        b.status.success(),
-        "B failed: {}",
-        String::from_utf8_lossy(&b.stderr)
-    );
-    assert_eq!(fs::read_to_string(&report_b).unwrap(), baseline);
-
-    let c = run_host_worker("C", &image, &alternate, &token, &report_c);
-    assert!(
-        c.status.success(),
-        "C failed: {}",
-        String::from_utf8_lossy(&c.stderr)
-    );
-    let report_c = fs::read_to_string(&report_c).unwrap();
-    assert!(report_c.contains("result=13\n"));
-    let _ = fs::remove_dir_all(directory);
-}
-
-fn run_host_worker(
-    role: &str,
-    image: &std::path::Path,
-    alternate: &std::path::Path,
-    token: &std::path::Path,
-    report: &std::path::Path,
-) -> std::process::Output {
-    Command::new(std::env::current_exe().unwrap())
-        .arg("--exact")
-        .arg("execution::tests::host_request_process_worker")
-        .arg("--nocapture")
-        .env("KILOX_W15_ROLE", role)
-        .env("KILOX_W15_IMAGE", image)
-        .env("KILOX_W15_ALTERNATE", alternate)
-        .env("KILOX_W15_TOKEN", token)
-        .env("KILOX_W15_REPORT", report)
-        .output()
-        .expect("launch independent worker process")
-}
-
-fn continue_host_request(machine: &mut IntMachine) -> String {
-    let mut trace = Vec::new();
-    for _ in 0..32 {
-        let depth = machine.frames.len().checked_sub(1).expect("active frame");
-        let method = machine.frame_method_signature(depth).unwrap();
-        let method_name = std::str::from_utf8(method.0).unwrap().to_owned();
-        let pc = machine.frame_pc(depth).unwrap();
-        match machine.step() {
-            Step::GarbageCollected { .. } => continue,
-            Step::Advanced { .. } => trace.push(format!("{method_name}@{pc}")),
-            Step::Returned(value) => {
-                trace.push(format!("{method_name}@{pc}"));
-                return format!("trace={}\nresult={value}\n", trace.join(","));
-            }
-            other => panic!("unexpected host continuation step: {other:?}"),
-        }
-    }
-    panic!("host fixture did not finish within its small step bound")
-}
-
-fn encode_test_token(token: HostToken) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(40);
-    bytes.extend_from_slice(token.owner.as_bytes());
-    bytes.extend_from_slice(token.activation.as_bytes());
-    bytes.extend_from_slice(&token.sequence.to_be_bytes());
-    bytes
-}
-
-fn decode_test_token(bytes: &[u8]) -> HostToken {
-    assert_eq!(bytes.len(), 40);
-    HostToken {
-        owner: HostIdentity(bytes[..16].try_into().unwrap()),
-        activation: HostIdentity(bytes[16..32].try_into().unwrap()),
-        sequence: u64::from_be_bytes(bytes[32..40].try_into().unwrap()),
-    }
-}
-
-fn set_pending_argument(image: &mut [u8], value: i32) {
-    let mut cursor = 20;
-    skip_test_identity(image, &mut cursor);
-    assert_eq!(image[cursor], 1, "pending outcome");
-    cursor += 1 + 8;
-    assert_eq!(image[cursor], 1, "hostEcho operation");
-    cursor += 1 + 8;
-    image[cursor..cursor + 4].copy_from_slice(&value.to_be_bytes());
-    let checksum = crc32_parts(&image[..16], &image[20..]);
-    image[16..20].copy_from_slice(&checksum.to_be_bytes());
-}
-
-fn pending_call_site_offset(image: &[u8]) -> usize {
-    let mut cursor = 20;
-    skip_test_identity(image, &mut cursor);
-    assert_eq!(image[cursor], 1);
-    cursor += 1 + 8 + 1 + 8 + 4;
-    cursor
-}
-
-fn skip_test_identity(image: &[u8], cursor: &mut usize) {
-    *cursor += 1;
-    let root_count = read_test_u16(image, cursor);
-    for _ in 0..root_count {
-        for _ in 0..3 {
-            let len = read_test_u16(image, cursor);
-            *cursor += len;
-        }
-    }
-    let class_count = read_test_u16(image, cursor);
-    for _ in 0..class_count {
-        let len = read_test_u32(image, cursor);
-        *cursor += len;
-    }
-}
-
-fn read_test_u16(bytes: &[u8], cursor: &mut usize) -> usize {
-    let value = u16::from_be_bytes(bytes[*cursor..*cursor + 2].try_into().unwrap()) as usize;
-    *cursor += 2;
-    value
-}
-
-fn read_test_u32(bytes: &[u8], cursor: &mut usize) -> usize {
-    let value = u32::from_be_bytes(bytes[*cursor..*cursor + 4].try_into().unwrap()) as usize;
-    *cursor += 4;
-    value
 }
 
 fn owned_monitor_machine(roots: &[(&[u8], &[u8])], reentry_count: u32) -> SchedulerMachine {

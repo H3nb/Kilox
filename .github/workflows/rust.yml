@@ -72,9 +72,6 @@ jobs:
       - name: Check the no-default-features WebAssembly embedding
         run: cargo check --locked --target wasm32-unknown-unknown -p kilox-ffi --no-default-features
 
-      - name: Test explicit VM legacy checkpoints
-        run: cargo test --locked -p kilox-vm --features legacy-checkpoint
-
       - name: Build workspace API documentation
         run: cargo doc --locked --workspace --no-deps
 

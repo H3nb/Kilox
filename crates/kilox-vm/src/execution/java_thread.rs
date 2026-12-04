@@ -18,7 +18,6 @@ const NAME_DESCRIPTOR: &[u8] = b"Ljava/lang/String;";
 const MIN_PRIORITY: i32 = 1;
 pub(super) const NORM_PRIORITY: i32 = 5;
 pub(super) const MAX_PRIORITY: i32 = 10;
-pub(super) const METHOD_ALLOWANCE: usize = 18;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ThreadCall {
@@ -98,28 +97,6 @@ impl ThreadCall {
             self,
             Self::CurrentThread | Self::Yield | Self::Sleep | Self::ActiveCount
         )
-    }
-
-    pub(super) fn can_throw(self, class: ClassId) -> bool {
-        match self {
-            Self::Start => class == ClassId::IllegalThreadStateException,
-            Self::Sleep | Self::SetPriority => class == ClassId::IllegalArgumentException,
-            Self::Join => class == ClassId::InterruptedException,
-            Self::JoinTimeout => {
-                matches!(
-                    class,
-                    ClassId::IllegalArgumentException | ClassId::InterruptedException
-                )
-            }
-            Self::SetName => class == ClassId::NullPointerException,
-            Self::CurrentThread
-            | Self::IsAlive
-            | Self::GetPriority
-            | Self::GetName
-            | Self::Yield
-            | Self::ActiveCount
-            | Self::Interrupt => false,
-        }
     }
 }
 
@@ -442,32 +419,6 @@ fn descriptor_references_name(descriptor: &[u8], name: &[u8]) -> bool {
     })
 }
 
-pub(super) fn uses(program: &IntProgram) -> bool {
-    program_references_class(program, |class| {
-        matches!(
-            class,
-            ClassId::Thread | ClassId::IllegalThreadStateException | ClassId::InterruptedException
-        )
-    }) || program.class_environment.users.iter().any(|class| {
-        program
-            .class_environment
-            .is_class_assignable(class.id, ClassId::Thread)
-    }) || program.methods.iter().any(|method| {
-        method
-            .instructions
-            .iter()
-            .any(|instruction| matches!(instruction.op, Op::JavaThread(_) | Op::ThreadInit(_)))
-    })
-}
-
-pub(super) fn uses_current_thread(program: &IntProgram) -> bool {
-    program
-        .methods
-        .iter()
-        .flat_map(|method| &method.instructions)
-        .any(|instruction| instruction.op == Op::JavaThread(ThreadCall::CurrentThread))
-}
-
 pub(super) fn run_method(program: &IntProgram, actual_class: ClassId) -> Option<usize> {
     if !program
         .class_environment
@@ -483,17 +434,6 @@ pub(super) fn run_method(program: &IntProgram, actual_class: ClassId) -> Option<
         .methods
         .get(index)?
         .program_method
-}
-
-pub(super) fn is_thread_execution_root(program: &IntProgram, method_id: usize) -> bool {
-    if run_method(program, ClassId::Thread) == Some(method_id) {
-        return true;
-    }
-    program.class_environment.users.iter().any(|class| {
-        !class.is_abstract
-            && !class.is_interface
-            && run_method(program, class.id) == Some(method_id)
-    })
 }
 
 pub(super) fn state(program: &IntProgram, objects: &[ObjectRecord], id: ObjectId) -> Option<i32> {
@@ -538,30 +478,6 @@ pub(super) fn set_state(
         .ok_or(ExecutionError::InvalidHeapState)?;
     *value = Value::Int(state);
     Ok(())
-}
-
-pub(super) fn valid_object_state(program: &IntProgram, object: &ObjectRecord) -> bool {
-    if !program
-        .class_environment
-        .is_class_assignable(object.class, ClassId::Thread)
-    {
-        return true;
-    }
-    thread_state_field(program)
-        .and_then(|field| object.instance_fields()?.get(field.slot))
-        .is_some_and(|value| matches!(value, Value::Int(NEW | ALIVE | TERMINATED)))
-        && priority_slot(&program.class_environment, &program.fields).is_none_or(|slot| {
-            matches!(
-                object.instance_fields().and_then(|fields| fields.get(slot)),
-                Some(Value::Int(value)) if valid_priority(*value)
-            )
-        })
-        && name_slot(&program.class_environment, &program.fields).is_none_or(|slot| {
-            matches!(
-                object.instance_fields().and_then(|fields| fields.get(slot)),
-                Some(Value::Null | Value::Object(_))
-            )
-        })
 }
 
 pub(super) fn is_alive(
@@ -639,20 +555,6 @@ pub(super) fn initialize(
         };
     }
     Ok(())
-}
-
-pub(super) fn resumable_frame(method: &MethodProgram) -> bool {
-    method.owner == ClassId::Thread && !method.constructor && generated(method)
-}
-
-pub(super) fn generated(method: &MethodProgram) -> bool {
-    method.owner == ClassId::Thread
-        && (method.constructor
-            || method.name == b"run"
-            || method
-                .instructions
-                .iter()
-                .any(|instruction| matches!(instruction.op, Op::JavaThread(_))))
 }
 
 pub(super) fn enqueue_builtin(

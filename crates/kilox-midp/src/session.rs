@@ -8,7 +8,6 @@ pub use crate::execution::{MidletHeapLimits, MidletHeapProfile};
 pub use device::DeviceProfile;
 mod pacing;
 mod record_slot;
-use kilox_vm::records;
 mod resource_streams;
 mod timeline;
 mod wall_clock;
@@ -40,41 +39,18 @@ use crate::archive::{
 };
 use crate::descriptor::{AppProperties, ApplicationDescriptor};
 use crate::execution::{
-    CheckpointError, ExecutionError, HostBindingError, HostEventError, HostIdentityProvider,
-    HostObjectHandle, HostTerminalOutcome, HostToken, IntProgram, MidletNotification,
-    PackageProgramError, PrepareError, RmsMutation, RmsServiceError, SchedulerActivationError,
-    SchedulerMachine, SchedulerRunStop, SchedulerStep, SessionCallOutcome, SessionService,
-    SessionServiceHandler, MAX_VIRTUAL_NANOS,
+    ExecutionError, HostBindingError, HostEventError, HostIdentityProvider, HostObjectHandle,
+    HostTerminalOutcome, HostToken, IntProgram, MidletNotification, PackageProgramError,
+    PrepareError, RmsMutation, RmsServiceError, SchedulerActivationError, SchedulerMachine,
+    SchedulerRunStop, SchedulerStep, SessionCallOutcome, SessionService, SessionServiceHandler,
+    MAX_VIRTUAL_NANOS,
 };
-use crate::surface::{pixel_count, Point, Rect, Surface, SurfaceError, MAX_PIXELS};
+use crate::surface::{Point, Rect, Surface};
 use pacing::Pacing;
 use resource_streams::ResourceStreams;
 use wall_clock::WallClock;
 
-const MAGIC: &[u8; 8] = b"J2MSES\0\0";
-const LEGACY_VERSION: u16 = 1;
-const RECORDS_VERSION: u16 = 2;
-const TIMELINE_VERSION: u16 = 3;
-const STREAMS_VERSION: u16 = 4;
-const UI_VERSION: u16 = 5;
-const POINTER_UI_VERSION: u16 = 6;
-const WALL_CLOCK_VERSION: u16 = 7;
-const PLATFORM_REQUEST_VERSION: u16 = 8;
 const MAX_PLATFORM_REQUEST_UNITS: usize = 4_096;
-const PLATFORM_REQUEST_MAX_WIRE_BYTES: usize = 8 + 1 + 8 + 1 + 4 + MAX_PLATFORM_REQUEST_UNITS * 2;
-const HEADER_BYTES: usize = 54;
-const WORD_BYTES: usize = 4;
-const CHECKSUM_BYTES: usize = 4;
-const MAX_IMAGE_BYTES: usize = HEADER_BYTES
-    + crate::execution::MAX_UI_CHECKPOINT_BYTES
-    + MAX_PIXELS * WORD_BYTES
-    + records::MAX_WIRE_BYTES
-    + timeline::MAX_WIRE_BYTES
-    + resource_streams::MAX_WIRE_BYTES
-    + wall_clock::WIRE_BYTES
-    + PLATFORM_REQUEST_MAX_WIRE_BYTES
-    + CHECKSUM_BYTES
-    + 1;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -83,18 +59,6 @@ pub enum SessionError {
     Manifest(ManifestError),
     Program(PackageProgramError),
     Scheduler(PrepareError),
-    CoreCheckpoint(CheckpointError),
-    Surface(SurfaceError),
-    Records(RecordError),
-    Timeline(TimelineError),
-    ResourceStream(ResourceStreamError),
-    InvalidImage,
-    UnsupportedVersion,
-    ChecksumMismatch,
-    PackageMismatch,
-    RecordSlotUnavailable,
-    DurableRecordsMismatch,
-    AllocationFailed,
     InvalidLocale,
 }
 
@@ -107,7 +71,6 @@ pub enum SessionError {
 pub struct HeadlessSession {
     archive: OwnedPackageArchive,
     package_digest: [u8; 32],
-    checkpoint_identity: [u8; 32],
     app_properties: AppProperties,
     device_profile: DeviceProfile,
     locale: Option<String>,
@@ -140,7 +103,6 @@ impl HeadlessSession {
     ///
     /// Each entry resolves on its concrete receiver class, including inherited
     /// methods. The order of entries has no effect. Only `roots` run at launch.
-    /// Restore requires the same callback entries as the producer session.
     pub fn new_with_callbacks(
         jar: &[u8],
         roots: &[(&[u8], &[u8], &[u8])],
@@ -160,8 +122,8 @@ impl HeadlessSession {
     /// Start a session at the named class's public no-argument constructor.
     ///
     /// The constructor runs under the scheduler budget. The launch receiver
-    /// is available after it returns successfully. Checkpointing requires
-    /// completed construction. Callbacks are prepared as in `new_with_callbacks`.
+    /// is available after it returns successfully. Callbacks are prepared as in
+    /// `new_with_callbacks`.
     pub fn new_for_class(
         jar: &[u8],
         receiver_class: &[u8],
@@ -234,19 +196,6 @@ impl HeadlessSession {
         Self::from_midlet_program(owned, program, surface, heap_limits, app_properties)
     }
 
-    fn new_for_midlet_with_properties(
-        archive: OwnedPackageArchive,
-        receiver_class: &[u8],
-        surface: Surface,
-        limits: MidletLimits,
-        app_properties: AppProperties,
-    ) -> Result<Self, SessionError> {
-        let program =
-            IntProgram::prepare_midlet_bundle_from_archive(&archive.as_archive(), receiver_class)
-                .map_err(SessionError::Program)?;
-        Self::from_midlet_program(archive, program, surface, limits.heap, app_properties)
-    }
-
     fn from_midlet_program(
         archive: OwnedPackageArchive,
         program: IntProgram,
@@ -290,20 +239,9 @@ impl HeadlessSession {
             .uses_current_time_millis()
             .then(|| WallClock::at(0));
         let package_digest: [u8; 32] = Sha256::digest(archive.bytes()).into();
-        let checkpoint_identity =
-            if scheduler.uses_midlet_app_property() && app_properties.has_descriptor_properties() {
-                let mut identity = Sha256::new();
-                identity.update(b"kilox-midlet-checkpoint-identity-v1\0");
-                identity.update(package_digest);
-                app_properties.feed_descriptor_fingerprint(|bytes| identity.update(bytes));
-                identity.finalize().into()
-            } else {
-                package_digest
-            };
         Ok(Self {
             archive,
             package_digest,
-            checkpoint_identity,
             app_properties,
             device_profile: DeviceProfile::default(),
             locale: None,
@@ -461,7 +399,7 @@ impl HeadlessSession {
     }
 
     /// Sets the host foreground grant at the next UI callback boundary.
-    /// A denial remains binding across guest requests and restore; pause defers delivery.
+    /// A denial remains binding across guest requests. Pausing defers delivery.
     pub fn set_foreground(&mut self, foreground: bool) -> Result<(), SchedulerActivationError> {
         self.scheduler.set_ui_foreground(foreground)
     }
@@ -913,26 +851,6 @@ impl HeadlessSession {
         self.attach_record_storage(Box::new(slot))
     }
 
-    pub(super) fn ensure_candidate_records_durable(
-        &self,
-        candidate: &SessionRecords,
-    ) -> Result<(), SessionError> {
-        let Some(storage) = self.record_storage.as_deref() else {
-            return Ok(());
-        };
-        let committed = record_slot::load_from_storage(storage, &self.package_digest)
-            .map_err(|_| SessionError::RecordSlotUnavailable)?;
-        let matches = match committed {
-            Some(records) => &records == candidate,
-            None => candidate == &SessionRecords::default(),
-        };
-        if matches {
-            Ok(())
-        } else {
-            Err(SessionError::DurableRecordsMismatch)
-        }
-    }
-
     /// Commits the current records to an explicit host storage backend.
     pub fn save_records_to_storage(
         &self,
@@ -1029,176 +947,6 @@ impl HeadlessSession {
     /// Declares whether the host can render AAC voices. Set before guest execution.
     pub fn set_aac_playback_supported(&mut self, supported: bool) {
         self.aac_playback_supported = Some(supported);
-    }
-
-    fn checkpoint_device_identity(&self) -> [u8; 32] {
-        match self.device_profile {
-            DeviceProfile::Generic => self.checkpoint_identity,
-            DeviceProfile::SonyEricssonK800i => {
-                let mut hasher = Sha256::new();
-                hasher.update(b"kilox-device-k800i\0");
-                hasher.update(self.checkpoint_identity);
-                hasher.finalize().into()
-            }
-        }
-    }
-
-    /// Captures the session state bound to the exact package and device profile.
-    pub fn checkpoint(&self) -> Result<Vec<u8>, SessionError> {
-        self.scheduler
-            .validate_record_stores(&self.records)
-            .map_err(SessionError::CoreCheckpoint)?;
-        let scheduler = self
-            .scheduler
-            .checkpoint()
-            .map_err(SessionError::CoreCheckpoint)?;
-        let ((width, height), pixels) = self
-            .surface
-            .as_ref()
-            .map_or(((0, 0), &[][..]), |s| (s.dimensions(), s.pixels()));
-        let version = if self.scheduler.uses_midlet_platform_request() {
-            PLATFORM_REQUEST_VERSION
-        } else if self.wall_clock.is_some() {
-            WALL_CLOCK_VERSION
-        } else if self.surface.is_none() {
-            if self.timeline.has_pointer() || self.scheduler.has_active_pointer() {
-                POINTER_UI_VERSION
-            } else {
-                UI_VERSION
-            }
-        } else if self.streams.was_used() {
-            STREAMS_VERSION
-        } else {
-            TIMELINE_VERSION
-        };
-        let streams_len = usize::from(version >= UI_VERSION)
-            + if self.streams.was_used() {
-                self.streams.wire_len()
-            } else {
-                0
-            };
-        let scheduler_len =
-            u32::try_from(scheduler.len()).map_err(|_| SessionError::InvalidImage)?;
-        let platform_request_len = if self.scheduler.uses_midlet_platform_request() {
-            platform_request_wire_len(self.pending_platform_request.as_ref())
-        } else {
-            0
-        };
-        let pixel_bytes = pixels
-            .len()
-            .checked_mul(WORD_BYTES)
-            .ok_or(SessionError::InvalidImage)?;
-        let size = [
-            scheduler.len(),
-            pixel_bytes,
-            self.records.wire_len(),
-            self.timeline.wire_len(),
-            self.wall_clock.map_or(0, |_| wall_clock::WIRE_BYTES),
-            usize::from(version == PLATFORM_REQUEST_VERSION),
-            streams_len,
-            platform_request_len,
-            CHECKSUM_BYTES,
-        ]
-        .into_iter()
-        .try_fold(HEADER_BYTES, usize::checked_add)
-        .filter(|size| *size <= MAX_IMAGE_BYTES)
-        .ok_or(SessionError::InvalidImage)?;
-        let mut image = Vec::new();
-        image
-            .try_reserve_exact(size)
-            .map_err(|_| SessionError::AllocationFailed)?;
-        image.extend_from_slice(MAGIC);
-        image.extend_from_slice(&version.to_be_bytes());
-        image.extend_from_slice(&self.checkpoint_device_identity());
-        image.extend_from_slice(&scheduler_len.to_be_bytes());
-        image.extend_from_slice(&width.to_be_bytes());
-        image.extend_from_slice(&height.to_be_bytes());
-        image.extend_from_slice(&scheduler);
-        for pixel in pixels {
-            image.extend_from_slice(&pixel.to_be_bytes());
-        }
-        self.timeline.encode_into(&mut image);
-        if version == PLATFORM_REQUEST_VERSION {
-            image.push(u8::from(self.wall_clock.is_some()));
-        }
-        if let Some(clock) = self.wall_clock {
-            clock.encode_into(&mut image);
-        }
-        if version >= UI_VERSION {
-            image.push(u8::from(self.streams.was_used()));
-        }
-        if version == STREAMS_VERSION || version >= UI_VERSION && self.streams.was_used() {
-            self.streams.encode_into(&mut image);
-        }
-        if version == PLATFORM_REQUEST_VERSION {
-            encode_platform_request_state(
-                &mut image,
-                self.next_platform_request_sequence,
-                self.pending_platform_request.as_ref(),
-            );
-        }
-        self.records.encode_into(&mut image);
-        image.extend_from_slice(&crate::crc32_ieee(&image).to_be_bytes());
-        Ok(image)
-    }
-
-    /// Stages all session-owned state before restoring the scheduler.
-    /// A failure preserves the current session.
-    pub fn restore_checkpoint(&mut self, image: &[u8]) -> Result<(), SessionError> {
-        self.restore_checkpoint_inner(image, None)
-    }
-
-    /// Restores a session and reserves fresh callback authority as needed.
-    /// The embedding can then inspect the reissued requests on the scheduler.
-    pub fn restore_checkpoint_with_provider<P: HostIdentityProvider>(
-        &mut self,
-        image: &[u8],
-        provider: &mut P,
-    ) -> Result<(), SessionError> {
-        self.restore_checkpoint_inner(image, Some(provider))
-    }
-
-    fn restore_checkpoint_inner(
-        &mut self,
-        image: &[u8],
-        provider: Option<&mut dyn HostIdentityProvider>,
-    ) -> Result<(), SessionError> {
-        let archive = self.archive.as_archive();
-        let candidate = decode_image(
-            image,
-            &self.checkpoint_device_identity(),
-            &archive,
-            self.scheduler.uses_midlet_platform_request(),
-        )?;
-        if candidate.surface.is_some() != self.surface.is_some()
-            || candidate.wall_clock.is_none() && self.scheduler.uses_current_time_millis()
-        {
-            return Err(SessionError::InvalidImage);
-        }
-        self.ensure_candidate_records_durable(&candidate.records)?;
-        self.scheduler
-            .restore_checkpoint_with_context(
-                candidate.scheduler,
-                Some(candidate.timeline.now_nanos()),
-                Some(&candidate.records),
-                Some(&archive),
-                provider,
-            )
-            .map_err(SessionError::CoreCheckpoint)?;
-        if let Some(policy) = self.platform_request_policy.as_deref() {
-            policy.cancel_pending_requests();
-        }
-        self.surface = candidate.surface;
-        self.records = candidate.records;
-        self.timeline = candidate.timeline;
-        self.wall_clock = candidate.wall_clock;
-        self.streams = candidate.streams;
-        self.pending_platform_request = candidate.pending_platform_request;
-        self.next_platform_request_sequence = candidate.next_platform_request_sequence;
-        // The adapter is transient host authority, not checkpoint state.
-        // Restore keeps the target's currently attached transport.
-        self.pacing.reset_fraction();
-        Ok(())
     }
 }
 
@@ -1438,256 +1186,4 @@ impl SessionServiceHandler for ServiceState<'_, '_, '_> {
         }
         .map(SessionCallOutcome::Returned)
     }
-}
-
-struct Candidate<'image> {
-    scheduler: &'image [u8],
-    surface: Option<Surface>,
-    records: SessionRecords,
-    timeline: SessionTimeline,
-    wall_clock: Option<WallClock>,
-    streams: ResourceStreams,
-    pending_platform_request: Option<PlatformRequest>,
-    next_platform_request_sequence: u64,
-}
-
-fn decode_image<'image>(
-    image: &'image [u8],
-    package_identity: &[u8; 32],
-    archive: &PackageArchive<'_>,
-    uses_platform_request: bool,
-) -> Result<Candidate<'image>, SessionError> {
-    if image.len() > MAX_IMAGE_BYTES {
-        return Err(SessionError::InvalidImage);
-    }
-    let (body, checksum) = image
-        .split_last_chunk::<CHECKSUM_BYTES>()
-        .ok_or(SessionError::InvalidImage)?;
-    let (header, payload) = body
-        .split_first_chunk::<HEADER_BYTES>()
-        .ok_or(SessionError::InvalidImage)?;
-    if &header[..8] != MAGIC {
-        return Err(SessionError::InvalidImage);
-    }
-    let version = u16::from_be_bytes([header[8], header[9]]);
-    if !matches!(
-        version,
-        LEGACY_VERSION
-            | RECORDS_VERSION
-            | TIMELINE_VERSION
-            | STREAMS_VERSION
-            | UI_VERSION
-            | POINTER_UI_VERSION
-            | WALL_CLOCK_VERSION
-            | PLATFORM_REQUEST_VERSION
-    ) {
-        return Err(SessionError::UnsupportedVersion);
-    }
-    if uses_platform_request != (version == PLATFORM_REQUEST_VERSION) {
-        return Err(SessionError::InvalidImage);
-    }
-    if crate::crc32_ieee(body) != u32::from_be_bytes(*checksum) {
-        return Err(SessionError::ChecksumMismatch);
-    }
-    if &header[10..42] != package_identity {
-        return Err(SessionError::PackageMismatch);
-    }
-    let scheduler_len =
-        usize::try_from(read_word(&header[42..46])).map_err(|_| SessionError::InvalidImage)?;
-    if scheduler_len > crate::execution::MAX_UI_CHECKPOINT_BYTES {
-        return Err(SessionError::InvalidImage);
-    }
-    let width = read_word(&header[46..50]);
-    let height = read_word(&header[50..54]);
-    let ui = matches!(version, UI_VERSION | POINTER_UI_VERSION)
-        || version >= WALL_CLOCK_VERSION && width == 0 && height == 0;
-    let count = if ui {
-        if width != 0 || height != 0 {
-            return Err(SessionError::InvalidImage);
-        }
-        0
-    } else {
-        pixel_count(width, height).map_err(SessionError::Surface)?
-    };
-    let (scheduler, session_payload) = payload
-        .split_at_checked(scheduler_len)
-        .ok_or(SessionError::InvalidImage)?;
-    let (pixels, runtime_state) = session_payload
-        .split_at_checked(count * WORD_BYTES)
-        .ok_or(SessionError::InvalidImage)?;
-    let (timeline, rest) = if version >= TIMELINE_VERSION {
-        SessionTimeline::decode(runtime_state, ui && version >= POINTER_UI_VERSION)
-            .map_err(SessionError::Timeline)?
-    } else {
-        (SessionTimeline::default(), runtime_state)
-    };
-    let (clock_present, rest) = if version == PLATFORM_REQUEST_VERSION {
-        match rest.split_first() {
-            Some((0, rest)) => (false, rest),
-            Some((1, rest)) => (true, rest),
-            _ => return Err(SessionError::InvalidImage),
-        }
-    } else {
-        (version == WALL_CLOCK_VERSION, rest)
-    };
-    let (wall_clock, rest) = if clock_present {
-        let (clock, remainder) = WallClock::decode(rest).ok_or(SessionError::InvalidImage)?;
-        (Some(clock), remainder)
-    } else {
-        (None, rest)
-    };
-    let (has_streams, rest) = if version >= UI_VERSION {
-        match rest.split_first() {
-            Some((0, rest)) => (false, rest),
-            Some((1, rest)) => (true, rest),
-            _ => return Err(SessionError::InvalidImage),
-        }
-    } else {
-        (version == STREAMS_VERSION, rest)
-    };
-    let (streams, records) = if has_streams {
-        ResourceStreams::decode(rest, archive).map_err(SessionError::ResourceStream)?
-    } else {
-        (ResourceStreams::default(), rest)
-    };
-    let (pending_platform_request, next_platform_request_sequence, records) =
-        if version == PLATFORM_REQUEST_VERSION {
-            let (next_sequence, pending, records) = decode_platform_request_state(records)?;
-            (pending, next_sequence, records)
-        } else {
-            (None, 1, records)
-        };
-    let records = if version == LEGACY_VERSION {
-        if !records.is_empty() {
-            return Err(SessionError::InvalidImage);
-        }
-        SessionRecords::default()
-    } else {
-        SessionRecords::decode(records).map_err(SessionError::Records)?
-    };
-    let mut words = Vec::new();
-    words
-        .try_reserve_exact(count)
-        .map_err(|_| SessionError::AllocationFailed)?;
-    words.extend(
-        pixels
-            .as_chunks::<WORD_BYTES>()
-            .0
-            .iter()
-            .copied()
-            .map(u32::from_be_bytes),
-    );
-    let surface = if ui {
-        None
-    } else {
-        Some(
-            Surface::from_pixels(width, height, words.into_boxed_slice())
-                .map_err(SessionError::Surface)?,
-        )
-    };
-    Ok(Candidate {
-        scheduler,
-        surface,
-        records,
-        timeline,
-        wall_clock,
-        streams,
-        pending_platform_request,
-        next_platform_request_sequence,
-    })
-}
-
-fn read_word(bytes: &[u8]) -> u32 {
-    u32::from_be_bytes(bytes.try_into().expect("fixed header word"))
-}
-
-fn platform_request_wire_len(request: Option<&PlatformRequest>) -> usize {
-    9 + request.map_or(0, |request| 13 + request.url.len() * 2)
-}
-
-fn encode_platform_request_state(
-    image: &mut Vec<u8>,
-    next_sequence: u64,
-    request: Option<&PlatformRequest>,
-) {
-    image.extend_from_slice(&next_sequence.to_be_bytes());
-    match request {
-        None => image.push(0),
-        Some(request) => {
-            image.push(1);
-            image.extend_from_slice(&request.sequence.to_be_bytes());
-            image.push(match request.disposition {
-                PlatformRequestDisposition::Concurrent => 0,
-                PlatformRequestDisposition::AfterMidletExit | _ => 1,
-            });
-            image.extend_from_slice(&(request.url.len() as u32).to_be_bytes());
-            for unit in &request.url {
-                image.extend_from_slice(&unit.to_be_bytes());
-            }
-        }
-    }
-}
-
-fn decode_platform_request_state(
-    bytes: &[u8],
-) -> Result<(u64, Option<PlatformRequest>, &[u8]), SessionError> {
-    let (next_bytes, mut rest) = bytes
-        .split_first_chunk::<8>()
-        .ok_or(SessionError::InvalidImage)?;
-    let next_sequence = u64::from_be_bytes(*next_bytes);
-    if next_sequence == 0 {
-        return Err(SessionError::InvalidImage);
-    }
-    let (tag, remainder) = rest.split_first().ok_or(SessionError::InvalidImage)?;
-    rest = remainder;
-    let request = match tag {
-        0 => None,
-        1 => {
-            let (sequence_bytes, remainder) = rest
-                .split_first_chunk::<8>()
-                .ok_or(SessionError::InvalidImage)?;
-            rest = remainder;
-            let (disposition, remainder) = rest.split_first().ok_or(SessionError::InvalidImage)?;
-            rest = remainder;
-            let disposition = match disposition {
-                1 => PlatformRequestDisposition::AfterMidletExit,
-                _ => return Err(SessionError::InvalidImage),
-            };
-            let (length_bytes, remainder) = rest
-                .split_first_chunk::<4>()
-                .ok_or(SessionError::InvalidImage)?;
-            let length = usize::try_from(u32::from_be_bytes(*length_bytes))
-                .map_err(|_| SessionError::InvalidImage)?;
-            if length == 0 || length > MAX_PLATFORM_REQUEST_UNITS {
-                return Err(SessionError::InvalidImage);
-            }
-            let byte_length = length.checked_mul(2).ok_or(SessionError::InvalidImage)?;
-            let (unit_bytes, remainder) = remainder
-                .split_at_checked(byte_length)
-                .ok_or(SessionError::InvalidImage)?;
-            let sequence = u64::from_be_bytes(*sequence_bytes);
-            if sequence == 0 || sequence >= next_sequence {
-                return Err(SessionError::InvalidImage);
-            }
-            let mut url = Vec::new();
-            url.try_reserve_exact(length)
-                .map_err(|_| SessionError::AllocationFailed)?;
-            url.extend(
-                unit_bytes
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .copied()
-                    .map(u16::from_be_bytes),
-            );
-            rest = remainder;
-            Some(PlatformRequest {
-                sequence,
-                url: url.into_boxed_slice(),
-                disposition,
-            })
-        }
-        _ => return Err(SessionError::InvalidImage),
-    };
-    Ok((next_sequence, request, rest))
 }

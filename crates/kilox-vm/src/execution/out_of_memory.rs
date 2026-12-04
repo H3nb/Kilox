@@ -95,22 +95,6 @@ impl IntMachine {
         Ok(())
     }
 
-    #[cfg(feature = "legacy-checkpoint")]
-    pub(super) fn validate_out_of_memory_reserve(
-        &self,
-        objects: &[ObjectRecord],
-    ) -> Result<(), CheckpointError> {
-        if let Some(id) = self.out_of_memory {
-            let class = self.program.class_environment.id_for_name(CLASS_NAME);
-            if !heap_object(objects, id).is_some_and(|object| {
-                Some(object.class) == class && object.throwable_trace.is_none()
-            }) {
-                return Err(CheckpointError::InvalidObjectGraph);
-            }
-        }
-        Ok(())
-    }
-
     pub(super) fn step_with_allocation_exception(&mut self, reserved_frames: usize) -> Step {
         if self.out_of_memory.is_none() {
             return self.step_with_scheduler_context_inner(reserved_frames, None);

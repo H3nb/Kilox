@@ -17,10 +17,6 @@ pub(super) fn referenced(classes: &[ClassFile<'_>]) -> bool {
     form::references(classes, &[NAME])
 }
 
-pub(super) fn uses(program: &IntProgram) -> bool {
-    program.class_environment.class(CLASS).is_some()
-}
-
 pub(super) fn register(environment: &mut ClassEnvironment) {
     environment.by_name.insert(NAME.to_vec(), CLASS);
     environment.bootstrap.push(ClassInfo {
@@ -92,14 +88,6 @@ pub(super) fn install_lock(
     class.instance_layout.push(id);
     class.instance_field_count = 1;
     Ok(())
-}
-
-pub(super) fn generated(method: &MethodProgram) -> bool {
-    method.owner == CLASS
-}
-
-pub(super) fn resumable_frame(method: &MethodProgram) -> bool {
-    generated(method) && !method.constructor
 }
 
 pub(super) fn enqueue(

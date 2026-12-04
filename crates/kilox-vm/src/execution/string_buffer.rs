@@ -6,7 +6,6 @@ use crate::class_library::integral;
 
 pub(super) const MAX_BUFFER_BYTES: usize = 1024 * 1024;
 pub(super) const DEFAULT_CAPACITY: usize = 16;
-pub(super) const METHOD_ALLOWANCE: usize = CONSTRUCTORS.len() + CALLS.len();
 
 const MAX_CAPACITY: usize = MAX_BUFFER_BYTES / 2;
 const NULL_UNITS: [u16; 4] = [b'n' as u16, b'u' as u16, b'l' as u16, b'l' as u16];
@@ -48,14 +47,6 @@ impl Constructor {
             Self::Capacity => &[ValueType::Int],
             Self::String => &[ValueType::Reference(ClassId::String)],
         }
-    }
-
-    pub(super) fn can_throw(self, class: ClassId) -> bool {
-        matches!(
-            (self, class),
-            (Self::Capacity, ClassId::NegativeArraySizeException)
-                | (Self::String, ClassId::NullPointerException)
-        )
     }
 
     fn initial_contents(
@@ -264,40 +255,6 @@ impl Call {
             _ => ReturnType::Reference(ClassId::StringBuffer),
         }
     }
-
-    pub(super) fn can_throw(self, class: ClassId) -> bool {
-        class == ClassId::NullPointerException
-            || (matches!(
-                self,
-                Self::InsertString
-                    | Self::InsertObject
-                    | Self::InsertChar
-                    | Self::InsertBoolean
-                    | Self::InsertInt
-                    | Self::InsertCharArray
-                    | Self::InsertLong
-                    | Self::InsertFloat
-                    | Self::InsertDouble
-                    | Self::CharAt
-                    | Self::SetCharAt
-                    | Self::Delete
-                    | Self::DeleteCharAt
-            ) && class == ClassId::StringIndexOutOfBoundsException)
-            || (matches!(
-                self,
-                Self::AppendCharArrayRange | Self::GetChars | Self::SetLength
-            ) && class == ClassId::IndexOutOfBoundsException)
-    }
-
-    pub(super) fn uses_char_array(self) -> bool {
-        matches!(
-            self,
-            Self::AppendCharArray
-                | Self::AppendCharArrayRange
-                | Self::InsertCharArray
-                | Self::GetChars
-        )
-    }
 }
 
 pub(super) fn register_methods(environment: &mut ClassEnvironment) {
@@ -350,61 +307,6 @@ pub(super) fn wrapper_holds_monitor(method: &MethodProgram, position: usize) -> 
     generated(method)
         && !uses_implicit_monitor(method)
         && (2..method.instructions.len() - 1).contains(&position)
-}
-
-pub(super) fn valid_wrapper_receiver(
-    frame: &IntFrame,
-    method: &MethodProgram,
-    id: ObjectId,
-) -> bool {
-    let Some(call) = method_kind(method) else {
-        return true;
-    };
-    let receiver = Value::Object(id);
-    if frame.locals.first() != Some(&Some(receiver)) {
-        return false;
-    }
-    let Some(instruction) = method.instructions.get(frame.position) else {
-        return false;
-    };
-    if call == Call::AppendObject {
-        return (frame.position == 0 || frame.stack.first() == Some(&receiver))
-            && (!matches!(instruction.op, Op::NullBranch(..) | Op::CallInstance(_))
-                || frame.locals.get(1) == Some(&frame.stack.last().copied()));
-    }
-    if call == Call::InsertObject {
-        return (frame.position == 0 || frame.stack.first() == Some(&receiver))
-            && (!matches!(instruction.op, Op::NullBranch(..) | Op::CallInstance(_))
-                || frame.locals.get(2) == Some(&frame.stack.last().copied()));
-    }
-    // The straight-line wrappers never change their receiver or argument.
-    let returns_receiver = call.return_type() == ReturnType::Reference(ClassId::StringBuffer);
-    match instruction.op {
-        Op::MonitorEnter => frame.stack.first() == Some(&receiver),
-        Op::LoadReference(1..) | Op::LoadInt(_) | Op::LoadLong(_) | Op::StringBuffer(_) => {
-            let mut local = 1;
-            frame.stack.first() == Some(&receiver)
-                && frame
-                    .stack
-                    .iter()
-                    .skip(1)
-                    .zip(call.parameters())
-                    .all(|(value, parameter)| {
-                        let matches_local = frame.locals.get(local) == Some(&Some(*value));
-                        local += parameter.local_slots();
-                        matches_local
-                    })
-        }
-        Op::MonitorExit => {
-            frame.stack.last() == Some(&receiver)
-                && (!returns_receiver || frame.stack.first() == Some(&receiver))
-        }
-        Op::ReturnReference => !returns_receiver || frame.stack.first() == Some(&receiver),
-        Op::LoadReference(0) if frame.position == method.instructions.len() - 3 => {
-            !returns_receiver || frame.stack.first() == Some(&receiver)
-        }
-        _ => true,
-    }
 }
 
 pub(super) fn enqueue_builtin(
@@ -970,20 +872,6 @@ impl State {
             .try_reserve_exact(capacity)
             .map_err(|_| ExecutionError::AllocationFailed)?;
         units.extend_from_slice(contents);
-        Ok(Self { units, capacity })
-    }
-
-    pub(super) fn from_checkpoint(
-        units: Vec<u16>,
-        capacity: usize,
-    ) -> Result<Self, CheckpointError> {
-        if capacity < units.len() || capacity > MAX_CAPACITY {
-            return Err(CheckpointError::InvalidObjectGraph);
-        }
-        let mut units = units;
-        units
-            .try_reserve_exact(capacity - units.len())
-            .map_err(|_| CheckpointError::AllocationFailed)?;
         Ok(Self { units, capacity })
     }
 

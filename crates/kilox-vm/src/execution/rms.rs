@@ -46,7 +46,6 @@ impl From<RmsServiceError> for RmsFault {
 }
 
 const MAX_NAME_CHARS: usize = 32;
-const MAX_NAME_BYTES: usize = 4 * MAX_NAME_CHARS;
 
 fn valid_name(name: &str) -> bool {
     !name.is_empty() && name.chars().count() <= MAX_NAME_CHARS
@@ -521,66 +520,10 @@ pub(super) fn record_read_allocation(
     }
 }
 
-#[cfg(feature = "legacy-checkpoint")]
-pub(super) fn encode_body(
-    writer: &mut CheckpointWriter,
-    name: &str,
-    opens: u32,
-) -> Result<(), CheckpointError> {
-    writer.u16(name.len())?;
-    writer.push(name.as_bytes())?;
-    writer.u32(opens as usize)
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-pub(super) fn decode_body(
-    reader: &mut CheckpointReader<'_>,
-) -> Result<ObjectBody, CheckpointError> {
-    let length = bounded_count(reader.u16()?, MAX_NAME_BYTES)?;
-    let name = std::str::from_utf8(reader.take(length)?)
-        .map_err(|_| CheckpointError::InvalidObjectGraph)?;
-    if !valid_name(name) {
-        return Err(CheckpointError::InvalidObjectGraph);
-    }
-    Ok(ObjectBody::RecordStore {
-        name: name.to_owned(),
-        opens: reader.u32()? as u32,
-    })
-}
-
-pub(super) fn valid_body(object: &ObjectRecord, objects: &[ObjectRecord]) -> bool {
-    let ObjectBody::RecordStore { name, opens } = &object.body else {
-        return false;
-    };
-    valid_name(name)
-        && object.throwable_trace.is_none()
-        && (*opens == 0 || open_handle(objects, name) == Some(object.id))
-}
-
-pub(super) fn validate_records(
-    objects: &[ObjectRecord],
-    records: Option<&SessionRecords>,
-) -> Result<(), CheckpointError> {
-    for object in objects {
-        if let ObjectBody::RecordStore { name, opens } = &object.body {
-            if *opens != 0
-                && !records.is_some_and(|records| records.store_names().any(|store| store == name))
-            {
-                return Err(CheckpointError::InvalidObjectGraph);
-            }
-        }
-    }
-    Ok(())
-}
-
 impl SchedulerMachine {
     pub fn has_open_record_stores(&self) -> bool {
         self.engine.objects.iter().any(
             |object| matches!(object.body, ObjectBody::RecordStore { opens, .. } if opens != 0),
         )
-    }
-
-    pub fn validate_record_stores(&self, records: &SessionRecords) -> Result<(), CheckpointError> {
-        validate_records(&self.engine.objects, Some(records))
     }
 }

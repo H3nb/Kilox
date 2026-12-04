@@ -131,25 +131,6 @@ pub(super) fn supports(name: &[u8], descriptor: &[u8]) -> bool {
     Method::resolve(name, descriptor).is_some()
 }
 
-pub(super) fn generated(method: &MethodProgram) -> bool {
-    (CLASSES.contains(&method.owner) && supports(&method.name, &method.descriptor))
-        || (method.owner == ClassId::Class
-            && (method.name.as_slice(), method.descriptor.as_slice())
-                == Method::ToString.signature())
-}
-
-pub(super) fn valid_receiver(frame: &IntFrame, method: &MethodProgram, id: ObjectId) -> bool {
-    if !generated(method) {
-        return true;
-    }
-    let receiver = Value::Object(id);
-    let arguments = method.parameters.len() + 1;
-    frame.locals.first() == Some(&Some(receiver))
-        && (!(1..=arguments).contains(&frame.position) || frame.stack.first() == Some(&receiver))
-        && (!matches!(method.instructions[frame.position].op, Op::CallInstance(_))
-            || frame.stack.last() == Some(&receiver))
-}
-
 pub(super) fn register(environment: &mut ClassEnvironment) {
     for owner in CLASSES {
         if let Some(class) = environment.class_mut(owner) {

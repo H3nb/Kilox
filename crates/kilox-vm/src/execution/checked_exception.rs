@@ -42,10 +42,6 @@ pub(super) fn is_dispatch_method(name: &[u8], descriptor: &[u8]) -> bool {
         || (name == PRINT_STACK_TRACE && descriptor == VOID_DESCRIPTOR)
 }
 
-pub(super) fn is_generated_method(method: &MethodProgram) -> bool {
-    method.owner == ClassId::Throwable && is_dispatch_method(&method.name, &method.descriptor)
-}
-
 pub(super) fn register(environment: &mut ClassEnvironment, classes: &[ClassFile<'_>]) {
     let no_such_element = form::references(classes, &[NO_SUCH_ELEMENT]).then_some((
         ClassId::NoSuchElementException,

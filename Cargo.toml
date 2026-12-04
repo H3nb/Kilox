@@ -38,7 +38,6 @@ default = ["software-3d"]
 fs = ["kilox-midp/fs"]
 # Compatibility flag. Software 3D is built with or without this feature.
 software-3d = ["kilox-vm/software-3d", "kilox-midp/software-3d"]
-legacy-checkpoint = ["kilox-vm/legacy-checkpoint", "kilox-midp/legacy-checkpoint"]
 
 [dependencies]
 kilox-classfile = { path = "crates/kilox-classfile" }

@@ -3,9 +3,6 @@ use std::{borrow::Cow, sync::Arc};
 
 use super::{byte_input::Call, byte_io::integer, *};
 use crate::archive::MAX_ENTRY_BYTES;
-#[cfg(feature = "legacy-checkpoint")]
-use crate::archive::MAX_NAME_BYTES;
-
 pub(super) const NAME: &[u8] = b"org/kilox/internal/PackageInputStream";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,52 +16,7 @@ pub(super) struct State {
     bytes: Option<Arc<Vec<u8>>>,
 }
 
-impl State {
-    pub(super) fn valid(&self) -> bool {
-        self.bytes
-            .as_ref()
-            .is_some_and(|bytes| bytes.len() == self.length)
-            && self.position <= self.length
-            && self.mark <= self.length
-    }
-
-    #[cfg(feature = "legacy-checkpoint")]
-    pub(super) fn encode(&self, writer: &mut CheckpointWriter) -> Result<(), CheckpointError> {
-        writer.u16(self.path.len())?;
-        writer.push(self.path.as_bytes())?;
-        writer.u32(self.length)?;
-        writer.u32(self.position)?;
-        writer.u32(self.mark)
-    }
-
-    #[cfg(feature = "legacy-checkpoint")]
-    pub(super) fn decode(reader: &mut CheckpointReader<'_>) -> Result<Self, CheckpointError> {
-        let size = bounded_count(reader.u16()?, MAX_NAME_BYTES)?;
-        let name = std::str::from_utf8(reader.take(size)?)
-            .map_err(|_| CheckpointError::InvalidObjectGraph)?;
-        let file = name.rsplit('/').next().expect("a path has a final segment");
-        if file.ends_with(".class") || name.split('/').any(|part| matches!(part, "" | "." | "..")) {
-            return Err(CheckpointError::InvalidObjectGraph);
-        }
-        let length = bounded_count(reader.u32()?, MAX_ENTRY_BYTES)?;
-        let position = reader.u32()?;
-        let mark = reader.u32()?;
-        if position > length || mark > length {
-            return Err(CheckpointError::InvalidObjectGraph);
-        }
-        let mut path = String::new();
-        path.try_reserve_exact(size)
-            .map_err(|_| CheckpointError::AllocationFailed)?;
-        path.push_str(name);
-        Ok(Self {
-            path,
-            length,
-            position,
-            mark,
-            bytes: None,
-        })
-    }
-}
+impl State {}
 
 fn owned_bytes(bytes: Cow<'_, [u8]>) -> Result<Arc<Vec<u8>>, ExecutionError> {
     let bytes = match bytes {
@@ -86,39 +38,6 @@ fn cached_bytes(objects: &[ObjectRecord], path: &str) -> Option<Arc<Vec<u8>>> {
         ObjectBody::PackageInput(state) if state.path == path => state.bytes.clone(),
         _ => None,
     })
-}
-
-pub(super) fn restore_backing(
-    objects: &mut [ObjectRecord],
-    archive: Option<&PackageArchive<'_>>,
-) -> Result<(), CheckpointError> {
-    for index in 0..objects.len() {
-        let (previous, next) = objects.split_at_mut(index);
-        let ObjectBody::PackageInput(state) = &mut next[0].body else {
-            continue;
-        };
-        let archive = archive.ok_or(CheckpointError::InvalidObjectGraph)?;
-        if archive.entry_size(&state.path) != Some(state.length) {
-            return Err(CheckpointError::InvalidObjectGraph);
-        }
-        let bytes = match cached_bytes(previous, &state.path) {
-            Some(bytes) => bytes,
-            None => {
-                let bytes = archive
-                    .read(&state.path)
-                    .map_err(|error| match error {
-                        crate::archive::ArchiveError::AllocationFailed => {
-                            CheckpointError::AllocationFailed
-                        }
-                        _ => CheckpointError::InvalidObjectGraph,
-                    })?
-                    .ok_or(CheckpointError::InvalidObjectGraph)?;
-                owned_bytes(bytes).map_err(|_| CheckpointError::AllocationFailed)?
-            }
-        };
-        state.bytes = Some(bytes);
-    }
-    Ok(())
 }
 
 impl IntMachine {
