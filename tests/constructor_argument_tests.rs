@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use kilox::execution::{
-    CheckpointError, HostObjectHandle, IntMachine, IntProgram, SchedulerActivationError,
-    SchedulerRunStop, Step, Value,
-};
+use kilox::execution::{HostObjectHandle, IntMachine, IntProgram, SchedulerRunStop, Step, Value};
 use kilox::session::{CallbackEntry, HeadlessSession};
 use kilox::surface::Surface;
+
+#[cfg(feature = "legacy-checkpoint")]
+use kilox::execution::{CheckpointError, SchedulerActivationError};
 
 const JAR: &[u8] = include_bytes!("fixtures/constructor-arguments-45_3.jar");
 const CALLBACK_JAR: &[u8] = include_bytes!("fixtures/constructor-callback-45_3.jar");
@@ -68,6 +68,7 @@ fn inner_this_constructor_return_does_not_complete_the_outer_allocation() {
     };
     let id = *id;
     assert_eq!(vm.instance_field(id, b"value", b"I"), Some(Value::Int(7)));
+    #[cfg(feature = "legacy-checkpoint")]
     assert_eq!(vm.checkpoint(), Err(CheckpointError::UnsupportedState));
     assert!(matches!(vm.step(), Step::Advanced { .. }));
     assert_eq!(vm.operand_stack(), [Value::Object(id)]);
@@ -86,19 +87,22 @@ fn completed_constructor_graph_and_outer_throwable_trace_restore() {
         let mut source = machine(entry);
         let mut expected = source.fork_detached();
         assert_eq!(expected.run(5_000), Some(42));
-        let mut restored_completed = false;
+        let mut saw_completed_instance = false;
         for _ in 0..5_000 {
+            let detached = source.fork_detached();
+            saw_completed_instance |= source.frames().iter().flat_map(|frame|
+                frame.locals().iter().flatten().chain(frame.operand_stack()).copied())
+                .any(|value| matches!(value, Value::Object(id) if source.object_class_name(id) == Some(retained_class)));
+            let mut detached = detached;
+            assert_eq!(detached.run(5_000), Some(42));
+            assert_eq!(detached, expected);
+            #[cfg(feature = "legacy-checkpoint")]
             match source.checkpoint() {
                 Ok(image) => {
                     assert_eq!(&image[8..12], &[0, 8, 0, 8]);
                     let mut restored = machine(entry);
                     restored.restore_checkpoint(&image).unwrap();
                     assert_eq!(restored.checkpoint().unwrap(), image);
-                    assert_eq!(restored.run(5_000), Some(42));
-                    assert_eq!(restored, expected);
-                    restored_completed |= source.frames().iter().flat_map(|frame|
-                        frame.locals().iter().flatten().chain(frame.operand_stack()).copied())
-                        .any(|value| matches!(value, Value::Object(id) if source.object_class_name(id) == Some(retained_class)));
                 }
                 Err(CheckpointError::UnsupportedState) => {}
                 error => panic!("unexpected constructor checkpoint result: {error:?}"),
@@ -110,7 +114,7 @@ fn completed_constructor_graph_and_outer_throwable_trace_restore() {
                 step => panic!("unexpected constructor stop: {step:?}"),
             }
         }
-        assert!(restored_completed);
+        assert!(saw_completed_instance);
         assert_eq!(source, expected);
     }
 }
@@ -142,62 +146,79 @@ fn owned(
 }
 
 #[test]
-fn finished_constructor_arguments_survive_callback_timer_pause_and_restore() {
+fn finished_constructor_arguments_survive_callback_timer_pause() {
     for independent in [false, true] {
-        let mut source = callback_session();
-        assert_eq!(source.run(1_000), SchedulerRunStop::Complete);
-        let receiver = source.scheduler().launch_receiver().unwrap();
-        if independent {
+        let pending = || {
+            let mut source = callback_session();
+            assert_eq!(source.run(1_000), SchedulerRunStop::Complete);
+            let receiver = source.scheduler().launch_receiver().unwrap();
+            if independent {
+                source
+                    .spawn_callback(receiver, b"constructAndWait", Some(11))
+                    .unwrap();
+            } else {
+                source
+                    .activate_callback(0, receiver, b"constructAndWait", Some(11))
+                    .unwrap();
+            }
+            assert_eq!(source.run(2_000), SchedulerRunStop::Quiescent);
+            let constructed = owned(&source, receiver, b"constructed", b"LConstructorDerived;");
+            let alias = owned(&source, receiver, b"savedAlias", b"Ljava/lang/Object;");
+            assert_eq!(
+                owned(&source, constructed, b"reference", b"Ljava/lang/Object;"),
+                alias
+            );
+            assert_eq!(
+                owned(
+                    &source,
+                    constructed,
+                    b"baseReference",
+                    b"Ljava/lang/Object;"
+                ),
+                alias
+            );
+            assert_eq!(
+                source
+                    .scheduler()
+                    .instance_field(constructed, b"wide", b"J"),
+                Some(Value::Long(WIDE))
+            );
+            assert_eq!(
+                source
+                    .scheduler()
+                    .instance_field(constructed, b"baseLong", b"J"),
+                Some(Value::Long(WIDE))
+            );
+            let samples = owned(&source, constructed, b"samples", b"[I");
+            assert_eq!(
+                source.scheduler().int_array(samples),
+                Some([11, 29].as_slice())
+            );
             source
-                .spawn_callback(receiver, b"constructAndWait", Some(11))
-                .unwrap();
-        } else {
-            source
-                .activate_callback(0, receiver, b"constructAndWait", Some(11))
-                .unwrap();
-        }
-        assert_eq!(source.run(2_000), SchedulerRunStop::Quiescent);
-        let constructed = owned(&source, receiver, b"constructed", b"LConstructorDerived;");
-        let alias = owned(&source, receiver, b"savedAlias", b"Ljava/lang/Object;");
-        assert_eq!(
-            owned(&source, constructed, b"reference", b"Ljava/lang/Object;"),
-            alias
-        );
-        assert_eq!(
-            owned(
-                &source,
-                constructed,
-                b"baseReference",
-                b"Ljava/lang/Object;"
-            ),
-            alias
-        );
-        assert_eq!(
-            source
-                .scheduler()
-                .instance_field(constructed, b"wide", b"J"),
-            Some(Value::Long(WIDE))
-        );
-        assert_eq!(
-            source
-                .scheduler()
-                .instance_field(constructed, b"baseLong", b"J"),
-            Some(Value::Long(WIDE))
-        );
-        let samples = owned(&source, constructed, b"samples", b"[I");
-        assert_eq!(
-            source.scheduler().int_array(samples),
-            Some([11, 29].as_slice())
-        );
-        let image = source.checkpoint().unwrap();
-        assert_eq!(&image[62..66], &[0, 8, 0, 19]);
-        let mut restored = callback_session();
-        restored.pause();
-        restored.set_speed_percent(200).unwrap();
-        restored.restore_checkpoint(&image).unwrap();
+        };
+        let mut source = pending();
+        #[cfg(feature = "legacy-checkpoint")]
+        let mut restored = {
+            let image = source.checkpoint().unwrap();
+            assert_eq!(&image[62..66], &[0, 8, 0, 19]);
+            let mut restored = callback_session();
+            restored.pause();
+            restored.set_speed_percent(200).unwrap();
+            restored.restore_checkpoint(&image).unwrap();
+            restored
+        };
+        #[cfg(not(feature = "legacy-checkpoint"))]
+        let mut restored = {
+            let mut vm = pending();
+            vm.pause();
+            vm.set_speed_percent(200).unwrap();
+            vm
+        };
         assert!(restored.is_paused());
         assert_eq!(restored.drive(100, 1_000), Ok(SchedulerRunStop::Paused));
-        assert_eq!(restored.checkpoint().unwrap(), image);
+        #[cfg(feature = "legacy-checkpoint")]
+        #[cfg(feature = "legacy-checkpoint")]
+        assert_eq!(restored.checkpoint().unwrap(), source.checkpoint().unwrap());
         restored.resume();
         assert_eq!(restored.drive(5, 1_000), Ok(SchedulerRunStop::Complete));
         source.advance_time(10).unwrap();
@@ -209,10 +230,12 @@ fn finished_constructor_arguments_survive_callback_timer_pause_and_restore() {
                 .instance_field(restored_receiver, b"result", b"I"),
             Some(Value::Int(42))
         );
+        #[cfg(feature = "legacy-checkpoint")]
         assert_eq!(restored.checkpoint().unwrap(), source.checkpoint().unwrap());
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn restoring_an_earlier_timeline_rejects_discarded_future_object_handles() {
     let mut session = callback_session();

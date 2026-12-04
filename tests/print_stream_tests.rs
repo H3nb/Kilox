@@ -5,8 +5,11 @@ use kilox::{
     session::{MidletRuntime, MidletState},
     surface::Surface,
 };
-use std::{fs, io::Write, path::PathBuf, process::Command, sync::OnceLock, time::SystemTime};
+#[cfg(feature = "legacy-checkpoint")]
+use std::{fs, path::PathBuf, process::Command, time::SystemTime};
+use std::{io::Write, sync::OnceLock};
 
+#[cfg(feature = "legacy-checkpoint")]
 const TRANSFER: &str = "KILOX_PRINT_STREAM_TRANSFER";
 const OUT: &[u8] = b"true:\xe9?null\nx.";
 const ERR: &[u8] = b"-9223372036854775808\n-2147483648\n0.1\n-0.0\n";
@@ -105,6 +108,7 @@ fn finish(vm: &mut MidletRuntime) {
     check_standard_bytes(vm);
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn print_stream_restore_worker() {
     let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
@@ -122,7 +126,7 @@ fn print_stream_restore_worker() {
 }
 
 #[test]
-fn output_and_suspended_print_stream_write_resume_in_a_fresh_process() {
+fn output_and_suspended_print_stream_write_complete() {
     let mut vm = runtime();
     assert_eq!(
         vm.session().scheduler().standard_output(),
@@ -143,32 +147,36 @@ fn output_and_suspended_print_stream_write_resume_in_a_fresh_process() {
         scheduler.standard_output(),
         scheduler.standard_error()
     );
+    #[cfg(feature = "legacy-checkpoint")]
     let image = vm.checkpoint().unwrap();
     finish(&mut vm);
-    let final_image = vm.checkpoint().unwrap();
-    let mut restored = runtime();
-    restored.restore_checkpoint(&final_image).unwrap();
-    check_standard_bytes(&restored);
+    #[cfg(feature = "legacy-checkpoint")]
+    {
+        let final_image = vm.checkpoint().unwrap();
+        let mut restored = runtime();
+        restored.restore_checkpoint(&final_image).unwrap();
+        check_standard_bytes(&restored);
 
-    let time = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path =
-        std::env::temp_dir().join(format!("kilox-print-stream-{}-{time}", std::process::id()));
-    fs::write(&path, image).unwrap();
-    fs::write(path.with_extension("final"), final_image).unwrap();
-    let child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "print_stream_restore_worker", "--nocapture"])
-        .env(TRANSFER, &path)
-        .output();
-    fs::remove_file(path.with_extension("final")).unwrap();
-    fs::remove_file(&path).unwrap();
-    let child = child.unwrap();
-    assert!(
-        child.status.success(),
-        "{} {}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
-    );
+        let time = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path =
+            std::env::temp_dir().join(format!("kilox-print-stream-{}-{time}", std::process::id()));
+        fs::write(&path, image).unwrap();
+        fs::write(path.with_extension("final"), final_image).unwrap();
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "print_stream_restore_worker", "--nocapture"])
+            .env(TRANSFER, &path)
+            .output();
+        fs::remove_file(path.with_extension("final")).unwrap();
+        fs::remove_file(&path).unwrap();
+        let child = child.unwrap();
+        assert!(
+            child.status.success(),
+            "{} {}",
+            String::from_utf8_lossy(&child.stdout),
+            String::from_utf8_lossy(&child.stderr)
+        );
+    }
 }

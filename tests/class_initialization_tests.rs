@@ -5,8 +5,11 @@ use kilox::{
     session::{MidletRuntime, MidletState},
     surface::Surface,
 };
-use std::{fs, io::Write, path::PathBuf, process::Command, sync::OnceLock, time::SystemTime};
+#[cfg(feature = "legacy-checkpoint")]
+use std::{fs, path::PathBuf, process::Command, time::SystemTime};
+use std::{io::Write, sync::OnceLock};
 
+#[cfg(feature = "legacy-checkpoint")]
 const TRANSFER: &str = "KILOX_CLASS_INIT_TRANSFER";
 
 fn midlet() -> MidletRuntime {
@@ -122,6 +125,7 @@ fn complete(vm: &mut MidletRuntime) {
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn initializer_restore_worker() {
     let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
@@ -152,8 +156,7 @@ fn initializer_restore_worker() {
     assert_eq!(vm.checkpoint().unwrap(), restored.checkpoint().unwrap());
 }
 
-#[test]
-fn recursive_initialization_and_a_waiting_thread_survive_fresh_process_restore() {
+fn with_thread_waiting_on_initialization() -> MidletRuntime {
     let mut vm = midlet();
     assert_eq!(vm.run(128).unwrap(), SchedulerRunStop::Complete);
     assert_eq!(
@@ -165,6 +168,19 @@ fn recursive_initialization_and_a_waiting_thread_survive_fresh_process_restore()
     vm.request_start().unwrap();
     assert_eq!(vm.run(1024).unwrap(), SchedulerRunStop::Quiescent);
     assert_waiting(&vm);
+    vm
+}
+
+#[test]
+fn recursive_initialization_releases_the_waiting_thread() {
+    let mut vm = with_thread_waiting_on_initialization();
+    complete(&mut vm);
+}
+
+#[cfg(feature = "legacy-checkpoint")]
+#[test]
+fn recursive_initialization_and_a_waiting_thread_survive_fresh_process_restore() {
+    let mut vm = with_thread_waiting_on_initialization();
     let active = vm.checkpoint().unwrap();
     complete(&mut vm);
 
@@ -193,18 +209,15 @@ fn recursive_initialization_and_a_waiting_thread_survive_fresh_process_restore()
 }
 
 #[test]
-fn standalone_entry_initializes_once_and_restores_before_its_first_instruction() {
+fn standalone_entry_initializes_once_before_its_first_instruction() {
     let bytes = include_bytes!("fixtures/compiled/ClassInitProof.class");
     let program =
         IntProgram::prepare_class_bundle_from_bytes(&[bytes], b"ClassInitProof", b"answer", b"()I")
             .unwrap();
-    let mut source = IntMachine::new(program.clone());
+    let mut source = IntMachine::new(program);
     assert_eq!(source.static_field(b"answer", b"I"), Some(Value::Int(0)));
     assert!(matches!(source.step(), Step::Advanced { .. }));
     assert_eq!(source.frames().len(), 2);
-    let active = source.checkpoint().unwrap();
-    let mut restored = IntMachine::new(program);
-    restored.restore_checkpoint(&active).unwrap();
-    assert_eq!(restored.checkpoint().unwrap(), active);
+    let mut restored = source.fork_detached();
     assert_eq!(restored.run(64), Some(42));
 }

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use kilox::execution::{CheckpointError, IntMachine, IntProgram, SchedulerRunStop, Step, Value};
+#[cfg(feature = "legacy-checkpoint")]
+use kilox::execution::CheckpointError;
+use kilox::execution::{IntMachine, IntProgram, SchedulerRunStop, Step, Value};
 use kilox::session::{CallbackEntry, HeadlessSession};
 use kilox::surface::Surface;
 
@@ -31,18 +33,22 @@ fn original_dense_sparse_fallthrough_and_nested_switches_execute() {
 }
 
 #[test]
-fn frames_before_and_after_switches_restore_at_every_instruction() {
+fn frames_before_and_after_switches_fork_at_every_instruction() {
     for bundle in [false, true] {
         for entry in [b"denseRoot".as_slice(), b"sparseRoot"] {
             let mut source = machine(entry, bundle);
             let mut expected = source.fork_detached();
             assert_eq!(expected.run(2_000), Some(0));
             for _ in 0..2_000 {
-                let image = source.checkpoint().unwrap();
-                assert_eq!(&image[8..12], &[0, 7, 0, 7]);
-                let mut restored = machine(entry, bundle);
-                restored.restore_checkpoint(&image).unwrap();
-                assert_eq!(restored.checkpoint().unwrap(), image);
+                #[cfg(feature = "legacy-checkpoint")]
+                {
+                    let image = source.checkpoint().unwrap();
+                    assert_eq!(&image[8..12], &[0, 7, 0, 7]);
+                    let mut restored = machine(entry, bundle);
+                    restored.restore_checkpoint(&image).unwrap();
+                    assert_eq!(restored.checkpoint().unwrap(), image);
+                }
+                let mut restored = source.fork_detached();
                 assert_eq!(restored.run(2_000), Some(0));
                 assert_eq!(restored, expected);
                 match source.step() {
@@ -57,11 +63,13 @@ fn frames_before_and_after_switches_restore_at_every_instruction() {
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn rechecksum(image: &mut [u8]) {
     let bytes = [&image[..16], &image[20..]].concat();
     image[16..20].copy_from_slice(&rawzip::crc32(&bytes).to_be_bytes());
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn switch_padding_and_payload_cannot_be_restored_as_instruction_pcs() {
     for bundle in [false, true] {
@@ -130,38 +138,56 @@ fn callback_field(session: &HeadlessSession, field: &[u8]) -> Value {
 fn suspended_switch_callback_keeps_locals_in_fixed_and_independent_contexts() {
     for independent in [false, true] {
         for (key, seen, result) in [(1, 21, 26), (i32::MIN, -1, 99)] {
-            let mut source = callback_session();
-            assert_eq!(source.run(1_000), SchedulerRunStop::Complete);
-            let receiver = source.scheduler().launch_receiver().unwrap();
-            if independent {
+            let pending = || {
+                let mut source = callback_session();
+                assert_eq!(source.run(1_000), SchedulerRunStop::Complete);
+                let receiver = source.scheduler().launch_receiver().unwrap();
+                if independent {
+                    source
+                        .spawn_callback(receiver, b"select", Some(key))
+                        .unwrap();
+                } else {
+                    source
+                        .activate_callback(0, receiver, b"select", Some(key))
+                        .unwrap();
+                }
+                assert_eq!(source.run(1_000), SchedulerRunStop::Quiescent);
+                assert_eq!(callback_field(&source, b"seen"), Value::Int(seen));
+                assert_eq!(callback_field(&source, b"result"), Value::Int(0));
                 source
-                    .spawn_callback(receiver, b"select", Some(key))
-                    .unwrap();
-            } else {
-                source
-                    .activate_callback(0, receiver, b"select", Some(key))
-                    .unwrap();
-            }
-            assert_eq!(source.run(1_000), SchedulerRunStop::Quiescent);
-            assert_eq!(callback_field(&source, b"seen"), Value::Int(seen));
-            assert_eq!(callback_field(&source, b"result"), Value::Int(0));
-            let image = source.checkpoint().unwrap();
-            assert_eq!(
-                &image[62..66],
-                &[0, 7, 0, if independent { 15 } else { 12 }]
-            );
-            let mut restored = callback_session();
-            restored.pause();
-            restored.set_speed_percent(200).unwrap();
-            restored.restore_checkpoint(&image).unwrap();
+            };
+            let mut source = pending();
+            #[cfg(feature = "legacy-checkpoint")]
+            let mut restored = {
+                let image = source.checkpoint().unwrap();
+                assert_eq!(
+                    &image[62..66],
+                    &[0, 7, 0, if independent { 15 } else { 12 }]
+                );
+                let mut restored = callback_session();
+                restored.pause();
+                restored.set_speed_percent(200).unwrap();
+                restored.restore_checkpoint(&image).unwrap();
+                restored
+            };
+            #[cfg(not(feature = "legacy-checkpoint"))]
+            let mut restored = {
+                let mut vm = pending();
+                vm.pause();
+                vm.set_speed_percent(200).unwrap();
+                vm
+            };
             assert!(restored.is_paused());
             assert_eq!(restored.drive(100, 1_000), Ok(SchedulerRunStop::Paused));
-            assert_eq!(restored.checkpoint().unwrap(), image);
+
+            #[cfg(feature = "legacy-checkpoint")]
+            assert_eq!(restored.checkpoint().unwrap(), source.checkpoint().unwrap());
             restored.resume();
             assert_eq!(restored.drive(5, 1_000), Ok(SchedulerRunStop::Complete));
             source.advance_time(10).unwrap();
             assert_eq!(source.run(1_000), SchedulerRunStop::Complete);
             assert_eq!(callback_field(&restored, b"result"), Value::Int(result));
+            #[cfg(feature = "legacy-checkpoint")]
             assert_eq!(restored.checkpoint().unwrap(), source.checkpoint().unwrap());
         }
     }

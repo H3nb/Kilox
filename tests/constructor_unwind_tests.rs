@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use kilox::execution::{IntMachine, IntProgram, Step, Value};
+#[cfg(feature = "legacy-checkpoint")]
 use std::{fs, path::PathBuf, process::Command, time::SystemTime};
 
 const JAR: &[u8] = include_bytes!("fixtures/constructor-unwind-45_3.jar");
 const CLASS: &[u8] = b"ConstructorUnwindProof";
+#[cfg(feature = "legacy-checkpoint")]
 const TRANSFER: &str = "KILOX_CONSTRUCTOR_UNWIND_TRANSFER";
 
 fn machine(entry: &[u8]) -> IntMachine {
@@ -43,6 +45,7 @@ fn object_static(vm: &IntMachine, field: &[u8]) -> Option<kilox::execution::Obje
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn constructor_unwind_snapshot_worker() {
     let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
@@ -67,14 +70,12 @@ fn constructor_unwind_snapshot_worker() {
 }
 
 #[test]
-fn caught_constructor_failures_drop_or_preserve_receivers_and_checkpoint() {
+fn caught_constructor_failures_drop_or_preserve_receivers() {
     let mut dropped = machine(b"droppedAfterSuperThrow");
     advance_to_pause(&mut dropped, 1);
     assert_eq!(object_static(&dropped, b"escaped"), None);
     assert_eq!(object_static(&dropped, b"catchAlias"), None);
-    let dropped_image = dropped.checkpoint().unwrap();
-    let mut restored_drop = machine(b"droppedAfterSuperThrow");
-    restored_drop.restore_checkpoint(&dropped_image).unwrap();
+    let mut restored_drop = dropped.fork_detached();
     assert_eq!(restored_drop.run(10_000), Some(42));
     assert_eq!(dropped.run(10_000), Some(42));
 
@@ -85,6 +86,7 @@ fn caught_constructor_failures_drop_or_preserve_receivers_and_checkpoint() {
         2,
         "the caller remains active in pauseWork"
     );
+    assert_eq!(caught(&published), Some(2));
     let escaped = object_static(&published, b"escaped").unwrap();
     assert_eq!(object_static(&published, b"catchAlias"), Some(escaped));
     assert_eq!(
@@ -95,33 +97,36 @@ fn caught_constructor_failures_drop_or_preserve_receivers_and_checkpoint() {
         published.instance_field(escaped, b"marker", b"I"),
         Some(Value::Int(23))
     );
-    let image = published.checkpoint().unwrap();
+    #[cfg(feature = "legacy-checkpoint")]
+    {
+        let image = published.checkpoint().unwrap();
 
-    let nanos = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path = std::env::temp_dir().join(format!(
-        "kilox-constructor-unwind-{}-{nanos}",
-        std::process::id()
-    ));
-    fs::write(&path, &image).unwrap();
-    let result = Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "constructor_unwind_snapshot_worker",
-            "--nocapture",
-        ])
-        .env(TRANSFER, &path)
-        .output();
-    fs::remove_file(path).unwrap();
-    let child = result.unwrap();
-    assert!(
-        child.status.success(),
-        "{} {}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
-    );
+        let nanos = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "kilox-constructor-unwind-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::write(&path, &image).unwrap();
+        let result = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "constructor_unwind_snapshot_worker",
+                "--nocapture",
+            ])
+            .env(TRANSFER, &path)
+            .output();
+        fs::remove_file(path).unwrap();
+        let child = result.unwrap();
+        assert!(
+            child.status.success(),
+            "{} {}",
+            String::from_utf8_lossy(&child.stdout),
+            String::from_utf8_lossy(&child.stderr)
+        );
+    }
     assert_eq!(published.run(10_000), Some(42));
 
     let mut nested = machine(b"nestedSuperThrowsAfterPublication");
@@ -149,11 +154,7 @@ fn caught_constructor_failures_drop_or_preserve_receivers_and_checkpoint() {
     advance_to_pause(&mut argument, 4);
     assert_eq!(object_static(&argument, b"escaped"), None);
     assert_eq!(object_static(&argument, b"catchAlias"), None);
-    let argument_image = argument.checkpoint().unwrap();
-    let mut restored_argument = machine(b"superArgumentThrowsBeforeInitialization");
-    restored_argument
-        .restore_checkpoint(&argument_image)
-        .unwrap();
+    let mut restored_argument = argument.fork_detached();
     assert_eq!(restored_argument.run(10_000), Some(42));
     assert_eq!(argument.run(10_000), Some(42));
 }

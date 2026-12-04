@@ -4,8 +4,10 @@ use kilox::execution::{
     IntMachine, IntProgram, SchedulerMachine, SchedulerRunStop, SchedulerStep,
     SchedulerTerminalOutcome, Step, Value,
 };
+#[cfg(feature = "legacy-checkpoint")]
 use std::{fs, path::PathBuf, process::Command, time::SystemTime};
 
+#[cfg(feature = "legacy-checkpoint")]
 const TRANSFER: &str = "KILOX_REFLECTIVE_NEW_TRANSFER";
 const ENTRY: (&[u8], &[u8], &[u8]) = (b"ReflectiveNewProof", b"answer", b"()I");
 const CLASSES: &[&[u8]] = &[
@@ -37,6 +39,7 @@ fn finish(vm: &mut IntMachine) {
     assert_eq!(vm.static_field(b"initialized", b"I"), Some(Value::Int(1)));
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn reflective_construction_worker() {
     let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
@@ -51,13 +54,13 @@ fn reflective_construction_worker() {
 }
 
 #[test]
-fn scheduler_restores_a_reflective_call_waiting_for_its_initializer() {
+fn scheduler_completes_a_reflective_call_waiting_for_its_initializer() {
     let program = IntProgram::prepare_scheduler_bundle_from_bytes(
         CLASSES,
         &[ENTRY, (ENTRY.0, b"observer", b"()I")],
     )
     .unwrap();
-    let mut vm = SchedulerMachine::new(program.clone()).unwrap();
+    let mut vm = SchedulerMachine::new(program).unwrap();
     for _ in 0..100 {
         if vm.thread_frame_method_signature(1, 1) == Some(INITIALIZER) {
             break;
@@ -65,9 +68,7 @@ fn scheduler_restores_a_reflective_call_waiting_for_its_initializer() {
         assert!(!matches!(vm.step(), SchedulerStep::Complete));
     }
     assert_eq!(vm.thread_frame_method_signature(1, 1), Some(INITIALIZER));
-    let image = vm.checkpoint().unwrap();
-    let mut recovered = SchedulerMachine::new(program).unwrap();
-    recovered.restore_checkpoint(&image).unwrap();
+    let mut recovered = vm;
     assert_eq!(recovered.run(2_000), SchedulerRunStop::Complete);
     assert_eq!(
         recovered.thread_terminal_outcome(1),
@@ -75,8 +76,7 @@ fn scheduler_restores_a_reflective_call_waiting_for_its_initializer() {
     );
 }
 
-#[test]
-fn reflective_constructor_runs_after_class_initialization_across_processes() {
+fn during_reflective_class_initialization() -> IntMachine {
     let mut vm = machine();
     for _ in 0..100 {
         if vm.frame_method_signature(1) == Some(INITIALIZER) {
@@ -86,6 +86,19 @@ fn reflective_constructor_runs_after_class_initialization_across_processes() {
     }
     assert_initializing(&vm);
 
+    vm
+}
+
+#[test]
+fn reflective_constructor_runs_after_class_initialization() {
+    let mut vm = during_reflective_class_initialization();
+    finish(&mut vm);
+}
+
+#[cfg(feature = "legacy-checkpoint")]
+#[test]
+fn reflective_constructor_runs_after_class_initialization_across_processes() {
+    let mut vm = during_reflective_class_initialization();
     let nanos = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap()

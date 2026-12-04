@@ -2,10 +2,13 @@
 use kilox::{
     archive::ArchiveError,
     execution::{
-        CheckpointError, IntMachine, IntProgram, PackageProgramError, PrepareErrorKind,
-        ReferenceProgramError, SchedulerMachine, SchedulerRunStop, SchedulerTerminalOutcome, Value,
+        IntMachine, IntProgram, PackageProgramError, PrepareErrorKind, ReferenceProgramError,
+        SchedulerMachine, SchedulerRunStop, SchedulerTerminalOutcome, Value,
     },
 };
+
+#[cfg(feature = "legacy-checkpoint")]
+use kilox::execution::CheckpointError;
 
 const PACKAGE: &[u8] = include_bytes!("fixtures/package-archive.zip");
 
@@ -57,13 +60,17 @@ fn jar_and_exact_class_bytes_share_a_checkpoint_identity() {
             .unwrap(),
     );
     source.step();
+    #[cfg(feature = "legacy-checkpoint")]
     let image = source.checkpoint().unwrap();
     let class = include_bytes!("fixtures/compiled/MinimalClass.class");
     let mut restored = IntMachine::new(
         IntProgram::prepare_class_bundle_from_bytes(&[class], b"MinimalClass", b"answer", b"()I")
             .unwrap(),
     );
+    #[cfg(feature = "legacy-checkpoint")]
     restored.restore_checkpoint(&image).unwrap();
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    restored.step();
     assert_eq!(source, restored);
     assert_eq!(restored.run(20), Some(42));
 }
@@ -96,6 +103,7 @@ fn bundles_execute_legacy_versions_and_allow_mixed_class_versions() {
     assert_eq!(IntMachine::new(program).run(20_000), Some(47));
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn checkpoint_identity_remains_bound_to_exact_class_file_version_bytes() {
     let class_47 = minimal_class_with_version(47, 0);
@@ -109,6 +117,7 @@ fn checkpoint_identity_remains_bound_to_exact_class_file_version_bytes() {
         .unwrap(),
     );
     source.step();
+    #[cfg(feature = "legacy-checkpoint")]
     let image = source.checkpoint().unwrap();
 
     let class_48 = include_bytes!("fixtures/compiled/MinimalClass.class");
@@ -264,13 +273,20 @@ fn scheduler_roots_are_qualified_by_owner_and_share_one_bundle() {
                         _ => None,
                     })
             );
-            let image = machine.checkpoint().expect("mid-instance-call v7 image");
-            let reordered_classes: Vec<&[u8]> = BUNDLE.iter().rev().copied().collect();
-            let program =
-                IntProgram::prepare_scheduler_bundle_from_bytes(&reordered_classes, &roots)
-                    .unwrap();
-            let mut restored = SchedulerMachine::new(program).unwrap();
-            restored.restore_checkpoint(&image).unwrap();
+            #[cfg(feature = "legacy-checkpoint")]
+            let mut restored = {
+                let image = machine.checkpoint().expect("mid-instance-call v7 image");
+                let reordered_classes: Vec<&[u8]> = BUNDLE.iter().rev().copied().collect();
+                let program =
+                    IntProgram::prepare_scheduler_bundle_from_bytes(&reordered_classes, &roots)
+                        .unwrap();
+                let mut restored = SchedulerMachine::new(program).unwrap();
+                #[cfg(feature = "legacy-checkpoint")]
+                restored.restore_checkpoint(&image).unwrap();
+                restored
+            };
+            #[cfg(not(feature = "legacy-checkpoint"))]
+            let mut restored = machine;
             assert_eq!(restored.run(20_000), SchedulerRunStop::Complete);
             assert_eq!(
                 restored.thread_terminal_outcome(1),
@@ -319,6 +335,7 @@ fn bundle_preparation_rejects_duplicate_and_missing_dependencies() {
     ));
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn scheduler_image_binds_root_order_but_canonicalizes_class_input_order() {
     let roots = [
@@ -337,6 +354,7 @@ fn scheduler_image_binds_root_order_but_canonicalizes_class_input_order() {
         IntProgram::prepare_scheduler_bundle_from_bytes(BUNDLE, &roots).unwrap(),
     )
     .unwrap();
+    #[cfg(feature = "legacy-checkpoint")]
     let image = source.checkpoint().unwrap();
 
     let reversed_roots = [roots[1], roots[0]];

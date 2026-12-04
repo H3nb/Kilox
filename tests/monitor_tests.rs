@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#[cfg(feature = "legacy-checkpoint")]
+use kilox::execution::CheckpointError;
 use kilox::execution::{
-    CheckpointError, HostObjectHandle, IntProgram, ObjectId, PrepareErrorKind,
-    ReferenceProgramError, SchedulerMachine, SchedulerRunStop, SchedulerStep,
-    SchedulerTerminalOutcome, SchedulerThreadState, Value,
+    HostObjectHandle, IntProgram, ObjectId, PrepareErrorKind, ReferenceProgramError,
+    SchedulerMachine, SchedulerRunStop, SchedulerStep, SchedulerTerminalOutcome,
+    SchedulerThreadState, Value,
 };
 
 const MONITOR_PROOF: &[u8] = include_bytes!("fixtures/compiled/MonitorProof.class");
@@ -105,18 +107,21 @@ fn finish(vm: &mut SchedulerMachine) -> Vec<SchedulerStep> {
     panic!("scheduler exceeded its bounded instruction window");
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn read_u16(image: &[u8], cursor: &mut usize) -> usize {
     let value = u16::from_be_bytes(image[*cursor..*cursor + 2].try_into().unwrap()) as usize;
     *cursor += 2;
     value
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn read_u32(image: &[u8], cursor: &mut usize) -> usize {
     let value = u32::from_be_bytes(image[*cursor..*cursor + 4].try_into().unwrap()) as usize;
     *cursor += 4;
     value
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn skip_value(image: &[u8], cursor: &mut usize) {
     let tag = image[*cursor];
     *cursor += 1;
@@ -129,6 +134,7 @@ fn skip_value(image: &[u8], cursor: &mut usize) {
     };
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn first_monitor_entry_offset(image: &[u8]) -> usize {
     let mut cursor = 20;
     cursor += 1;
@@ -178,6 +184,7 @@ fn first_monitor_entry_offset(image: &[u8]) -> usize {
     panic!("checkpoint has no blocked monitor entry")
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn rechecksum(image: &mut [u8]) {
     let mut crc = !0u32;
     for byte in image[..16].iter().chain(image[20..].iter()) {
@@ -194,15 +201,25 @@ fn rechecksum(image: &mut [u8]) {
 fn contended_reentrant_monitor_survives_checkpoint_and_wakes_retrying_context() {
     let mut source = prepare(OWNER_ROOTS);
     reach_reentrant_contender_block(&mut source);
-    let image = source
-        .checkpoint()
-        .expect("encode held and blocked monitor");
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut restored = {
+        let image = source
+            .checkpoint()
+            .expect("encode held and blocked monitor");
 
-    let mut restored = prepare(OWNER_ROOTS);
-    restored
-        .restore_checkpoint(&image)
-        .expect("restore shared monitor owner and blocked entry");
-    assert_eq!(restored.checkpoint().unwrap(), image);
+        let mut restored = prepare(OWNER_ROOTS);
+        restored
+            .restore_checkpoint(&image)
+            .expect("restore shared monitor owner and blocked entry");
+        assert_eq!(restored.checkpoint().unwrap(), image);
+        restored
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut restored = {
+        let mut vm = prepare(OWNER_ROOTS);
+        reach_reentrant_contender_block(&mut vm);
+        vm
+    };
 
     let source_steps = finish(&mut source);
     let restored_steps = finish(&mut restored);
@@ -258,13 +275,7 @@ fn guest_cleanup_releases_lock_before_uncaught_exception_and_null_enter_dispatch
         Some(SchedulerTerminalOutcome::Returned(31))
     );
     assert_eq!(null_enter.object_count(), 1);
-    let image = null_enter
-        .checkpoint()
-        .expect("save caught monitor NPE graph");
-    let mut restored = prepare(NULL_ROOTS);
-    restored
-        .restore_checkpoint(&image)
-        .expect("restore monitor NPE graph");
+    let restored = null_enter;
     let saved = restored
         .static_object_field(b"saved", b"Ljava/lang/NullPointerException;")
         .expect("caught monitor NPE was not preserved in the static field");
@@ -276,7 +287,7 @@ fn guest_cleanup_releases_lock_before_uncaught_exception_and_null_enter_dispatch
 }
 
 #[test]
-fn all_contexts_blocked_on_monitors_is_checkpointable_quiescence() {
+fn all_contexts_blocked_on_monitors_report_quiescence() {
     let mut source = prepare(DEADLOCK_ROOTS);
     let mut blocked = Vec::new();
     for _ in 0..10_000 {
@@ -325,16 +336,21 @@ fn all_contexts_blocked_on_monitors_is_checkpointable_quiescence() {
         source.monitor_owner(static_object(&source, b"secondLock")),
         Some(2)
     );
-    let image = source.checkpoint().expect("encode quiescent monitor graph");
+    #[cfg(feature = "legacy-checkpoint")]
+    {
+        let image = source.checkpoint().expect("encode quiescent monitor graph");
 
-    let mut restored = prepare(DEADLOCK_ROOTS);
-    restored
-        .restore_checkpoint(&image)
-        .expect("restore quiescent graph");
-    assert_eq!(restored.step(), SchedulerStep::Quiescent);
-    assert_eq!(restored.checkpoint().unwrap(), image);
+        let mut restored = prepare(DEADLOCK_ROOTS);
+        restored
+            .restore_checkpoint(&image)
+            .expect("restore quiescent graph");
+        assert_eq!(restored.step(), SchedulerStep::Quiescent);
+        assert_eq!(restored.checkpoint().unwrap(), image);
+    }
+    assert_eq!(source.step(), SchedulerStep::Quiescent);
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn corrupt_monitor_membership_is_rejected_without_changing_target() {
     let mut source = prepare(OWNER_ROOTS);

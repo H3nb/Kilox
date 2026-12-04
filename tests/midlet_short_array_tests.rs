@@ -5,9 +5,9 @@ use kilox::{
     session::{MidletRuntime, MidletState},
     surface::Surface,
 };
-use std::{io::Write, sync::OnceLock};
 #[cfg(feature = "legacy-checkpoint")]
 use std::{fs, path::PathBuf, process::Command, time::SystemTime};
+use std::{io::Write, sync::OnceLock};
 
 #[cfg(feature = "legacy-checkpoint")]
 const TRANSFER: &str = "KILOX_SHORT_ARRAY_TRANSFER";

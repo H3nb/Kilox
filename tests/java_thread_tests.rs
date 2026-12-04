@@ -5,6 +5,7 @@ use kilox::{
     session::{HeadlessSession, KeyInput, TimedInput},
     surface::Surface,
 };
+#[cfg(feature = "legacy-checkpoint")]
 use std::{fs, path::PathBuf, process::Command};
 
 const DEADLINE: u64 = 3_000_000_000;
@@ -65,6 +66,14 @@ fn finish(vm: &mut HeadlessSession) {
 }
 
 #[test]
+fn threads_start_dispatch_sleep_and_wake() {
+    let mut vm = session();
+    reach_sleep(&mut vm);
+    finish(&mut vm);
+}
+
+#[cfg(feature = "legacy-checkpoint")]
+#[test]
 fn thread_checkpoint_worker() {
     let Ok(mode) = std::env::var("KILOX_THREAD_MODE") else {
         return;
@@ -89,6 +98,7 @@ fn thread_checkpoint_worker() {
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn threads_start_dispatch_sleep_and_resume_in_a_fresh_process() {
     let path = std::env::temp_dir().join(format!(

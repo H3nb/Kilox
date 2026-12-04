@@ -44,25 +44,40 @@ fn no_argument_callbacks_keep_one_receiver_across_pause_and_restore() {
 }
 
 fn check_callback_sequence(jar: &[u8], class: &[u8]) {
-    let mut source = open(jar, class);
-    assert_eq!(source.run(100), SchedulerRunStop::Complete);
-    let receiver = source.scheduler().launch_receiver().unwrap();
-    assert_eq!(source.activate_callback(0, receiver, b"enter", None), Ok(2));
-    assert_eq!(source.run(100), SchedulerRunStop::Quiescent);
-    assert_eq!(trace(&source, receiver), 1);
-    assert_eq!(
-        source.activate_callback(0, receiver, b"suspend", None),
-        Err(SchedulerActivationError::RootStillActive)
-    );
+    let paused_callback = || {
+        let mut source = open(jar, class);
+        assert_eq!(source.run(100), SchedulerRunStop::Complete);
+        let receiver = source.scheduler().launch_receiver().unwrap();
+        assert_eq!(source.activate_callback(0, receiver, b"enter", None), Ok(2));
+        assert_eq!(source.run(100), SchedulerRunStop::Quiescent);
+        assert_eq!(trace(&source, receiver), 1);
+        assert_eq!(
+            source.activate_callback(0, receiver, b"suspend", None),
+            Err(SchedulerActivationError::RootStillActive)
+        );
 
-    source.pause();
-    let image = source.checkpoint().unwrap();
-    let mut target = open(jar, class);
-    target.pause();
-    target.set_speed_percent(200).unwrap();
-    target.restore_checkpoint(&image).unwrap();
+        source.pause();
+        (source, receiver)
+    };
+    let (_source, receiver) = paused_callback();
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut target = {
+        let image = _source.checkpoint().unwrap();
+        let mut target = open(jar, class);
+        target.pause();
+        target.set_speed_percent(200).unwrap();
+        target.restore_checkpoint(&image).unwrap();
+        target
+    };
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut target = {
+        let (mut vm, _) = paused_callback();
+        vm.set_speed_percent(200).unwrap();
+        vm
+    };
     assert_eq!(target.drive(100, 100), Ok(SchedulerRunStop::Paused));
-    assert_eq!(target.checkpoint().unwrap(), image);
+    #[cfg(feature = "legacy-checkpoint")]
+    assert_eq!(target.checkpoint().unwrap(), _source.checkpoint().unwrap());
 
     target.resume();
     assert_ne!(target.scheduler().launch_receiver(), Some(receiver));

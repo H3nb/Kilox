@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+#[cfg(feature = "legacy-checkpoint")]
 use std::{
     fs,
     path::PathBuf,
@@ -86,6 +87,25 @@ fn finish(vm: &mut MidletRuntime) {
 }
 
 #[test]
+fn doubles_in_fields_and_live_frames_preserve_operands() {
+    let mut vm = runtime();
+    vm.run(8_000).unwrap();
+    vm.request_start().unwrap();
+    vm.run(8_000).unwrap();
+    assert_phase_one(&vm);
+    begin_second_start(&mut vm);
+    for _ in 0..2_000 {
+        if combine_frame(&vm).is_some_and(|frame| frame.operand_stack().len() == 2) {
+            break;
+        }
+        assert!(!matches!(vm.step().unwrap(), SchedulerStep::Complete));
+    }
+    assert_combine_frame(&vm);
+    finish(&mut vm);
+}
+
+#[cfg(feature = "legacy-checkpoint")]
+#[test]
 fn double_process_worker() {
     let Ok(mode) = std::env::var("KILOX_DOUBLE_MODE") else {
         return;
@@ -131,6 +151,7 @@ fn double_process_worker() {
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn doubles_in_fields_and_live_frames_resume_in_a_separate_process() {
     let nonce = SystemTime::now()

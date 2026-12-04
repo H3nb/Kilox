@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+#[cfg(feature = "legacy-checkpoint")]
 use std::{
     fs,
     path::PathBuf,
@@ -16,7 +17,9 @@ const PROOF: &[u8] = include_bytes!("fixtures/compiled/WeakReferenceProof.class"
 const NODE: &[u8] = include_bytes!("fixtures/compiled/WeakNode.class");
 const SUBCLASS: &[u8] = include_bytes!("fixtures/compiled/RetainedWeakReference.class");
 const CLASS_NAME: &[u8] = b"WeakReferenceProof";
+#[cfg(feature = "legacy-checkpoint")]
 const TRANSFER: &str = "KILOX_WEAK_REFERENCE_TRANSFER";
+#[cfg(feature = "legacy-checkpoint")]
 const MODE: &str = "KILOX_WEAK_REFERENCE_MODE";
 
 fn class_files() -> [&'static [u8]; 3] {
@@ -44,7 +47,7 @@ fn finish(vm: &mut SchedulerMachine) {
     }
 }
 
-fn ready_checkpoint(entry: &'static [u8], ready: &'static [u8], mode: &str) {
+fn at_weak_processing(entry: &'static [u8], ready: &'static [u8]) -> SchedulerMachine {
     let mut source = scheduler(entry);
     for _ in 0..4_000 {
         if source.static_field(ready, b"I") == Some(kilox::execution::Value::Int(1)) {
@@ -56,6 +59,16 @@ fn ready_checkpoint(entry: &'static [u8], ready: &'static [u8], mode: &str) {
         source.static_field(ready, b"I"),
         Some(kilox::execution::Value::Int(1))
     );
+    source
+}
+
+fn assert_weak_processing_finishes(entry: &'static [u8], ready: &'static [u8]) {
+    finish(&mut at_weak_processing(entry, ready));
+}
+
+#[cfg(feature = "legacy-checkpoint")]
+fn ready_checkpoint(entry: &'static [u8], ready: &'static [u8], mode: &str) {
+    let mut source = at_weak_processing(entry, ready);
     let pending = source
         .checkpoint()
         .expect("checkpoint after weak processing");
@@ -98,15 +111,28 @@ fn guest_weak_references_keep_strong_roots_clear_weak_chains_and_trace_subclass_
 }
 
 #[test]
+fn live_weak_reference_and_subclass_fields_remain_correct_after_collection() {
+    assert_weak_processing_finishes(b"liveCheckpoint", b"liveReady");
+}
+
+#[cfg(feature = "legacy-checkpoint")]
+#[test]
 fn live_weak_reference_and_subclass_fields_restore_in_a_new_process() {
     ready_checkpoint(b"liveCheckpoint", b"liveReady", "live");
 }
 
 #[test]
+fn cleared_weak_reference_remains_cleared_after_collection() {
+    assert_weak_processing_finishes(b"clearedCheckpoint", b"clearedReady");
+}
+
+#[cfg(feature = "legacy-checkpoint")]
+#[test]
 fn cleared_weak_reference_restores_in_a_new_process() {
     ready_checkpoint(b"clearedCheckpoint", b"clearedReady", "cleared");
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn restore_weak_reference_worker() {
     let (Some(path), Some(mode)) = (

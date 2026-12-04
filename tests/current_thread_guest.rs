@@ -7,13 +7,16 @@ use kilox::{
     session::HeadlessSession,
     surface::Surface,
 };
+#[cfg(feature = "legacy-checkpoint")]
 use std::{fs, path::PathBuf, process::Command};
 
 const CLASS: &[u8] = b"CurrentThreadProof";
 const ROOTS: &[(&[u8], &[u8], &[u8])] = &[(CLASS, b"main", b"()I"), (CLASS, b"gate", b"()I")];
 const FIRST_WAKE: u64 = 1_000_000_000;
 const GATE_WAKE: u64 = 2_000_000_000;
+#[cfg(feature = "legacy-checkpoint")]
 const MODE_ENV: &str = "KILOX_CURRENT_THREAD_MODE";
+#[cfg(feature = "legacy-checkpoint")]
 const IMAGE_ENV: &str = "KILOX_CURRENT_THREAD_IMAGE";
 
 fn session() -> HeadlessSession {
@@ -25,13 +28,12 @@ fn session() -> HeadlessSession {
     .unwrap()
 }
 
-fn reach_checkpoint(vm: &mut HeadlessSession) -> Vec<u8> {
+fn reach_started_thread(vm: &mut HeadlessSession) {
     assert_eq!(vm.run(10_000), SchedulerRunStop::Quiescent);
     assert_eq!(vm.scheduler().thread_count(), 3);
     assert_eq!(vm.scheduler().thread_terminal_outcome(1), None);
     assert_eq!(vm.scheduler().thread_terminal_outcome(2), None);
     assert_eq!(vm.scheduler().next_timer_deadline(), Some(FIRST_WAKE));
-    vm.checkpoint().unwrap()
 }
 
 fn assert_return(vm: &HeadlessSession, thread_id: u64, value: i32) {
@@ -54,6 +56,14 @@ fn finish(vm: &mut HeadlessSession) {
 }
 
 #[test]
+fn current_thread_identity_and_started_thread_association() {
+    let mut vm = session();
+    reach_started_thread(&mut vm);
+    finish(&mut vm);
+}
+
+#[cfg(feature = "legacy-checkpoint")]
+#[test]
 fn current_thread_checkpoint_worker() {
     let Ok(mode) = std::env::var(MODE_ENV) else {
         return;
@@ -61,7 +71,11 @@ fn current_thread_checkpoint_worker() {
     let path = PathBuf::from(std::env::var_os(IMAGE_ENV).unwrap());
     let mut vm = session();
     if mode == "produce" {
-        fs::write(&path, reach_checkpoint(&mut vm)).unwrap();
+        fs::write(&path, {
+            reach_started_thread(&mut vm);
+            vm.checkpoint().unwrap()
+        })
+        .unwrap();
         finish(&mut vm);
         fs::write(path.with_extension("expected"), vm.checkpoint().unwrap()).unwrap();
     } else {
@@ -89,6 +103,7 @@ fn current_thread_requires_a_scheduler_context() {
     );
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn current_thread_identity_and_started_thread_association_restore_in_a_fresh_process() {
     let path = std::env::temp_dir().join(format!(
