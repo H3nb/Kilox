@@ -76,7 +76,6 @@ pub(super) fn uses_strings(program: &IntProgram) -> bool {
     http_connection::uses(program)
         || list::uses(program)
         || media::uses_listeners(&program.class_environment)
-        || string_buffer::uses(program)
         || form::uses_text(program)
         || form::uses_choice(program)
         || form::uses_alerts(program)

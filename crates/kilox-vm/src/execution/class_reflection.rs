@@ -193,7 +193,6 @@ pub(super) fn prepare_factories(
                         | ClassId::IllegalMonitorStateException
                         | ClassId::MidletStateChangeException
                         | ClassId::String
-                        | ClassId::StringBuffer
                         | ClassId::NumberFormatException
                 ) || checked_exception::is_class(class))
                 && check_factory_access(environment, class, caller).is_ok()
@@ -203,9 +202,6 @@ pub(super) fn prepare_factories(
     for class in candidates {
         let constructor = match class {
             ClassId::String => strings::constructor_target(EMPTY_CONSTRUCTOR, queue.methods, pc)?,
-            ClassId::StringBuffer => {
-                string_buffer::constructor_target(EMPTY_CONSTRUCTOR, queue.methods, pc)?
-            }
             ClassId::NumberFormatException => {
                 number_format_exception_constructor_target(queue.environment, queue.methods, pc)?
             }

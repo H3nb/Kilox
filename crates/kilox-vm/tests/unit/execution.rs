@@ -310,7 +310,8 @@ fn sprite_reference_keeps_unrelated_display_bootstrap_dormant() {
 fn typed_array_identity_remains_stable() {
     let mut environment = ClassEnvironment::one_user_class(b"TestGuest");
     environment.enable_typed_arrays();
-    assert_eq!(environment.typed_arrays.len(), 27);
+    // Classlib supplies the StringBuffer array type when a bundle admits it.
+    assert_eq!(environment.typed_arrays.len(), 26);
     let array_class = environment.reference_array_of(ClassId::User(0)).unwrap();
     assert_eq!(array_class, ClassId::TypedArray(20));
     assert_eq!(

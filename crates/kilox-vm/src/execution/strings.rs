@@ -6,6 +6,8 @@ use crate::class_library::string::{CaseConversion, JavaString, StringChange, Str
 
 // Independent host payload budget, charged in UTF-16 bytes, including intern roots.
 pub(super) const MAX_STRING_BYTES: usize = 1024 * 1024;
+pub(super) const BUFFER_CLASS: &[u8] = b"java/lang/StringBuffer";
+pub(super) const BUFFER_CONSTRUCTOR: &[u8] = b"(Ljava/lang/StringBuffer;)V";
 // Each supported constructor descriptor can add one deduplicated wrapper.
 const OBJECT_VALUE_DESCRIPTOR: &[u8] = b"(Ljava/lang/Object;)Ljava/lang/String;";
 
@@ -196,7 +198,7 @@ impl StringConstructor {
             b"([BII)V" => Some(Self::BytesRange),
             b"([BLjava/lang/String;)V" => Some(Self::BytesCharset),
             b"([BIILjava/lang/String;)V" => Some(Self::BytesRangeCharset),
-            b"(Ljava/lang/StringBuffer;)V" => Some(Self::Buffer),
+            BUFFER_CONSTRUCTOR => Some(Self::Buffer),
             _ => None,
         }
     }
@@ -204,7 +206,7 @@ impl StringConstructor {
         match self {
             Self::Empty => vec![],
             Self::Copy => vec![ValueType::Reference(ClassId::String)],
-            Self::Buffer => vec![ValueType::Reference(ClassId::StringBuffer)],
+            Self::Buffer => vec![ValueType::Reference(ClassId::Object)],
             Self::Chars => vec![ValueType::Reference(ClassId::CharArray)],
             Self::Bytes => vec![ValueType::Reference(ClassId::ByteArray)],
             Self::BytesCharset => vec![
@@ -382,6 +384,53 @@ pub(super) fn constructor_target(
     Ok(id)
 }
 
+pub(super) fn enqueue_buffer_constructor(
+    queue: &mut BundleMethodQueue<'_, '_>,
+    pc: usize,
+) -> Result<usize, PrepareError> {
+    if let Some(id) = queue.methods.iter().position(|method| {
+        method.as_ref().is_some_and(|method| {
+            method.owner == ClassId::String && method.descriptor == BUFFER_CONSTRUCTOR
+        })
+    }) {
+        return Ok(id);
+    }
+    let buffer = queue
+        .environment
+        .id_for_name(BUFFER_CLASS)
+        .ok_or_else(|| error(pc, PrepareErrorKind::InvalidClassReference))?;
+    let snapshot = byte_io::virtual_site(queue, buffer, b"toString", b"()Ljava/lang/String;", pc)?;
+    let mut method = StringConstructor::Buffer.method(BUFFER_CONSTRUCTOR);
+    method.parameters[0] = ValueType::Reference(buffer);
+    method.instructions.splice(
+        2..2,
+        [
+            Instruction {
+                pc: 4,
+                op: Op::LoadReference(1),
+            },
+            Instruction {
+                pc: 5,
+                op: Op::CallInstance(snapshot),
+            },
+            Instruction {
+                pc: 6,
+                op: Op::StoreReference(1),
+            },
+        ],
+    );
+    method.instructions[5].pc = 7;
+    method.instructions[6].pc = 8;
+    method.code_len = 9;
+    queue
+        .methods
+        .try_reserve(1)
+        .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
+    let id = queue.methods.len();
+    queue.methods.push(Some(method));
+    Ok(id)
+}
+
 #[derive(Debug)]
 pub(super) enum StringFault {
     Guest(ClassId),
@@ -420,7 +469,6 @@ pub(super) fn allocation_need(
             ObjectBody::String { value, .. } => Some(value.as_units().len()),
             ObjectBody::CharArray(value) => Some(value.len()),
             ObjectBody::ByteArray(value) => Some(value.len()),
-            ObjectBody::StringBuffer(state) => Some(state.units.len()),
             _ => None,
         }),
         _ => None,
@@ -431,8 +479,9 @@ pub(super) fn allocation_need(
             StringConstructor::Copy
             | StringConstructor::Chars
             | StringConstructor::Bytes
-            | StringConstructor::BytesCharset
-            | StringConstructor::Buffer => frame.locals[1].and_then(units).unwrap_or(0),
+            | StringConstructor::BytesCharset => frame.locals[1].and_then(units).unwrap_or(0),
+            // The synchronized snapshot has already allocated its payload.
+            StringConstructor::Buffer => return gc::AllocationNeed::String(0),
             StringConstructor::CharsRange
             | StringConstructor::BytesRange
             | StringConstructor::BytesRangeCharset => match frame.locals[3] {
@@ -540,19 +589,29 @@ impl IntMachine {
             .ok_or(ExecutionError::InvalidConstructorState)?;
         let value = match constructor {
             StringConstructor::Empty => JavaString::empty(),
-            StringConstructor::Copy | StringConstructor::Buffer => {
-                let source = frame.locals[1].expect("String or StringBuffer argument");
-                let units = if constructor == StringConstructor::Buffer {
-                    let Value::Object(id) = source else {
-                        return Err(StringFault::Guest(ClassId::NullPointerException));
-                    };
-                    // The scheduler cannot interleave guest mutations during this copy.
-                    self.string_buffer_state(id)?.units.as_slice()
-                } else {
-                    self.string_value(source)?.as_units()
-                };
+            StringConstructor::Copy => {
+                let source = frame.locals[1].ok_or(ExecutionError::InvalidConstructorState)?;
+                let units = self.string_value(source)?.as_units();
                 self.string_budget(units.len() * 2)?;
                 JavaString::from_units(units)?
+            }
+            StringConstructor::Buffer => {
+                let Some(Value::Object(id)) = frame.locals[1] else {
+                    return Err(ExecutionError::InvalidConstructorState.into());
+                };
+                let object = heap_object_mut(&mut self.objects, id)
+                    .ok_or(ExecutionError::InvalidHeapState)?;
+                let ObjectBody::String {
+                    value,
+                    interned: false,
+                } = &mut object.body
+                else {
+                    return Err(ExecutionError::InvalidHeapState.into());
+                };
+                // StringBuffer is final and toString returns a fresh String. Its
+                // payload can move into the constructor receiver without a second copy.
+                self.string_bytes -= value.as_units().len() * 2;
+                std::mem::replace(value, JavaString::empty())
             }
             StringConstructor::Chars | StringConstructor::CharsRange => {
                 let arg = frame.locals[1].expect("char[] argument");

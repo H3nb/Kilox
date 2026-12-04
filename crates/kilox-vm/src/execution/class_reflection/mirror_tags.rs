@@ -64,7 +64,6 @@ pub(in crate::execution) fn class_tag(class: ClassId) -> u16 {
         ClassId::ChoiceGroup => 45,
         ClassId::Alert => 46,
         ClassId::AlertType => 47,
-        ClassId::StringBuffer => 49,
         ClassId::IoException => 50,
         ClassId::EofException => 51,
         ClassId::InputStream => 52,
@@ -188,9 +187,6 @@ pub(super) fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Opti
         48 => environment
             .class(ClassId::NumberFormatException)
             .map(|_| ClassId::NumberFormatException),
-        49 => environment
-            .class(ClassId::StringBuffer)
-            .map(|_| ClassId::StringBuffer),
         88 | 89 => {
             let class = if tag == 88 {
                 ClassId::BoxedLong

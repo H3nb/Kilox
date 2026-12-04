@@ -1760,19 +1760,23 @@ fn prepare_bundle_program_inner(
                         ));
                     }
                     if symbolic_owner == ClassId::String && name == b"<init>" {
-                        instruction.op = Op::Call(strings::constructor_target(
-                            descriptor,
-                            &mut methods,
-                            instruction.pc,
-                        )?);
-                        continue;
-                    }
-                    if symbolic_owner == ClassId::StringBuffer && name == b"<init>" {
-                        instruction.op = Op::Call(string_buffer::constructor_target(
-                            descriptor,
-                            &mut methods,
-                            instruction.pc,
-                        )?);
+                        instruction.op = Op::Call(if descriptor == strings::BUFFER_CONSTRUCTOR {
+                            strings::enqueue_buffer_constructor(
+                                &mut BundleMethodQueue {
+                                    class_files,
+                                    environment: &mut environment,
+                                    methods: &mut methods,
+                                    queued: &mut pending,
+                                    method_ids: &mut method_ids,
+                                    user_method_count: &mut user_method_count,
+                                    fields: &mut fields,
+                                    call_sites: &mut call_sites,
+                                },
+                                instruction.pc,
+                            )?
+                        } else {
+                            strings::constructor_target(descriptor, &mut methods, instruction.pc)?
+                        });
                         continue;
                     }
                     if symbolic_owner == ClassId::Command && name == b"<init>" {
@@ -2348,8 +2352,7 @@ fn prepare_bundle_program_inner(
                             object_method
                                 || matches!(
                                     c.id,
-                                    ClassId::StringBuffer
-                                        | ClassId::PackageInputStream
+                                    ClassId::PackageInputStream
                                         | ClassId::WeakReference
                                         | ClassId::PcmPlayer
                                         | ClassId::Display
@@ -2736,9 +2739,6 @@ pub(super) fn enqueue_bundle_method(
     }
     if let Some(kind) = boxed_integral::Kind::of_class(owner).filter(|_| member_index == 0) {
         return boxed_integral::enqueue(kind, queue, pc);
-    }
-    if string_buffer::is_class(owner) {
-        return string_buffer::enqueue_builtin(owner, member_index, queue, pc);
     }
     if owner == ClassId::GameCanvas {
         return game_canvas_binding::enqueue_builtin(owner, member_index, queue, pc);

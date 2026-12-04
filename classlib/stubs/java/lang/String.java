@@ -4,6 +4,7 @@ package java.lang;
 /** Compile-time stub matching Kilox VM's built-in java.lang.String. */
 public final class String {
     public String() {}
+    public String(StringBuffer buffer) {}
     public String(char[] value, int offset, int count) {}
     public int length() { return 0; }
     public char charAt(int index) { return 0; }
@@ -12,4 +13,6 @@ public final class String {
     public String substring(int beginIndex, int endIndex) { return ""; }
     public boolean startsWith(String prefix) { return false; }
     public String toUpperCase() { return ""; }
+    public static String valueOf(int value) { return ""; }
+    public static String valueOf(long value) { return ""; }
 }

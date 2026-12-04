@@ -825,18 +825,6 @@ impl MethodProgram {
                     }
                     vec![index + 1]
                 }
-                Op::StringBufferInit(constructor) => {
-                    if !self.constructor
-                        || self.owner != ClassId::StringBuffer
-                        || self.name != b"<init>"
-                        || self.descriptor != constructor.descriptor()
-                        || !out.constructor_super_initialized
-                        || !out.stack.is_empty()
-                    {
-                        return Err(error(instruction.pc, PrepareErrorKind::InvalidConstructor));
-                    }
-                    vec![index + 1]
-                }
                 Op::ByteIoInit(kind) => {
                     if !self.constructor
                         || self.owner != ClassId::ByteArrayOutputStream
@@ -1146,28 +1134,6 @@ impl MethodProgram {
                             environment,
                         )
                     {
-                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
-                    }
-                    if let Some(result) = call.result() {
-                        out.stack.push(verification_value_type(result));
-                    }
-                    vec![index + 1]
-                }
-                Op::StringBuffer(call) => {
-                    for parameter in call.parameters().iter().rev() {
-                        if !assignable_to(
-                            pop_type(&mut out.stack, instruction.pc)?,
-                            *parameter,
-                            environment,
-                        ) {
-                            return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
-                        }
-                    }
-                    if !assignable_to(
-                        pop_type(&mut out.stack, instruction.pc)?,
-                        ValueType::Reference(call.owner()),
-                        environment,
-                    ) {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
                     if let Some(result) = call.result() {
@@ -2406,7 +2372,6 @@ pub(super) fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::ObjectArray
         | ClassId::TypedArray(_)
         | ClassId::String
-        | ClassId::StringBuffer
         | ClassId::HttpConnectionImpl
         | ClassId::Connector
         | ClassId::BoxedByte
@@ -2503,7 +2468,6 @@ pub(super) fn class_id_for_name(name: &[u8], guest_name: &[u8]) -> Option<ClassI
         math::CLASS_NAME => Some(ClassId::Math),
         b"java/lang/Runnable" => Some(ClassId::Runnable),
         b"java/lang/String" => Some(ClassId::String),
-        b"java/lang/StringBuffer" => Some(ClassId::StringBuffer),
         b"java/io/InputStreamReader" => Some(ClassId::InputStreamReader),
         b"java/io/Writer" => Some(ClassId::Writer),
         b"javax/microedition/io/Connection" => Some(ClassId::Connection),
@@ -2607,7 +2571,6 @@ pub(super) fn exception_constructor_id(class: ClassId, root_count: usize) -> Opt
         | ClassId::ObjectArray
         | ClassId::TypedArray(_)
         | ClassId::String
-        | ClassId::StringBuffer
         | ClassId::BoxedByte
         | ClassId::BoxedLong
         | ClassId::BoxedInteger
@@ -2921,7 +2884,6 @@ pub(super) fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::MediaControl => Some("javax.microedition.media.Control"),
         ClassId::VolumeControl => Some("javax.microedition.media.control.VolumeControl"),
         ClassId::String => Some("java.lang.String"),
-        ClassId::StringBuffer => Some("java.lang.StringBuffer"),
         ClassId::BoxedByte => Some("java.lang.Byte"),
         ClassId::BoxedLong => Some("java.lang.Long"),
         ClassId::BoxedInteger => Some("java.lang.Integer"),

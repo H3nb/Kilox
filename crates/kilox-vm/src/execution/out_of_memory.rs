@@ -43,7 +43,6 @@ pub(super) fn heap_memory(machine: &IntMachine) -> (i64, i64) {
         ),
         (limits.image_bytes, machine.image_bytes),
         (strings::MAX_STRING_BYTES, machine.string_bytes),
-        (string_buffer::MAX_BUFFER_BYTES, machine.string_buffer_bytes),
         (audio_capacity, audio_used),
     ];
     let (total, free) = quotas

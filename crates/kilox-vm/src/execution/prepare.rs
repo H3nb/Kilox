@@ -496,6 +496,18 @@ impl IntProgram {
                 PrepareErrorKind::UnsupportedMethod("entry must be an ordinary static ()I method"),
             ));
         }
+        if classlib::references_string_buffer(class) {
+            let roots: Vec<_> = entries
+                .iter()
+                .map(|&(name, descriptor)| (guest_name, name, descriptor))
+                .collect();
+            let mode = if scheduler {
+                BundleMode::Scheduler
+            } else {
+                BundleMode::Singleton
+            };
+            return prepare_bundle_program(std::slice::from_ref(class), &roots, &[], mode);
+        }
         for (name, descriptor) in entries {
             if method_name_kind(name, 0)? != MethodNameKind::Ordinary || *descriptor != b"()I" {
                 return Err(error(
@@ -676,7 +688,7 @@ impl IntProgram {
             switches: Vec::new(),
         };
         let mut compiled = vec![None, Some(object_constructor), Some(throwable_constructor)];
-        let mut call_sites = Vec::new();
+        let call_sites = Vec::new();
         let mut member_to_id = vec![None; class.methods.len()];
         let mut pending_roots = VecDeque::new();
         pending_roots
@@ -928,25 +940,16 @@ impl IntProgram {
                     Op::InvokeVirtual(cp) => {
                         let (owner, name, descriptor) =
                             method_reference(class, cp, instruction.pc)?;
-                        if let Some(call) = string_buffer::Call::resolve(owner, name, descriptor) {
-                            instruction.op = Op::CallInstance(string_buffer::legacy_call_site(
-                                call,
-                                &mut compiled,
-                                &mut call_sites,
-                                instruction.pc,
-                            )?);
-                        } else {
-                            let call =
-                                StringCall::resolve(owner, name, descriptor).ok_or_else(|| {
-                                    error(
-                                        instruction.pc,
-                                        PrepareErrorKind::UnsupportedMethod(
-                                            "virtual call outside String subset",
-                                        ),
-                                    )
-                                })?;
-                            instruction.op = Op::StringCall(call);
-                        }
+                        let call =
+                            StringCall::resolve(owner, name, descriptor).ok_or_else(|| {
+                                error(
+                                    instruction.pc,
+                                    PrepareErrorKind::UnsupportedMethod(
+                                        "virtual call outside String subset",
+                                    ),
+                                )
+                            })?;
+                        instruction.op = Op::StringCall(call);
                     }
                     Op::Invoke(cp_index) => {
                         let (owner, target_name, descriptor) =
@@ -1053,14 +1056,6 @@ impl IntProgram {
                         }
                         if owner == b"java/lang/String" {
                             instruction.op = Op::Call(strings::constructor_target(
-                                descriptor,
-                                &mut compiled,
-                                instruction.pc,
-                            )?);
-                            continue;
-                        }
-                        if owner == b"java/lang/StringBuffer" {
-                            instruction.op = Op::Call(string_buffer::constructor_target(
                                 descriptor,
                                 &mut compiled,
                                 instruction.pc,

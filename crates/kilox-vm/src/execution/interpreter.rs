@@ -30,7 +30,6 @@ impl IntMachine {
             exited_method_monitors: Vec::new(),
             objects: self.objects.clone(),
             string_bytes: self.string_bytes,
-            string_buffer_bytes: self.string_buffer_bytes,
             image_bytes: self.image_bytes,
             fixed_array_bytes: self.fixed_array_bytes,
             record_enumeration_count: self.record_enumeration_count,
@@ -270,11 +269,8 @@ impl IntMachine {
         let uses_media = media::uses(&program);
         let uses_http = http_connection::uses(&program);
         let uses_byte_io = byte_io::uses(&program);
-        let incomplete_cleanup_always = uses_strings(&program)
-            || string_buffer::uses(&program)
-            || uses_http
-            || uses_byte_io
-            || byte_input::uses(&program);
+        let incomplete_cleanup_always =
+            uses_strings(&program) || uses_http || uses_byte_io || byte_input::uses(&program);
         let call_site_flags = program
             .call_sites
             .iter()
@@ -319,7 +315,6 @@ impl IntMachine {
             exited_method_monitors: Vec::new(),
             objects: super::heap::ObjectHeap::new(),
             string_bytes: 0,
-            string_buffer_bytes: 0,
             image_bytes: 0,
             fixed_array_bytes: 0,
             record_enumeration_count: 0,
@@ -639,9 +634,6 @@ impl IntMachine {
                     value: JavaString::empty(),
                     interned: false,
                 },
-                ClassId::StringBuffer => {
-                    ObjectBody::StringBuffer(string_buffer::State::uninitialized())
-                }
                 ClassId::List => ObjectBody::List(list::State {
                     fields,
                     ..Default::default()
@@ -912,7 +904,6 @@ impl IntMachine {
         let complete = record.construction_complete;
         debug_assert!(!matches!(record.class, ClassId::User(_)));
         self.string_bytes += record.string_bytes();
-        self.string_buffer_bytes += record.string_buffer_bytes();
         self.image_bytes += record.image_bytes();
         self.fixed_array_bytes += record.fixed_array_bytes();
         self.record_enumeration_count +=
@@ -1648,13 +1639,16 @@ impl IntMachine {
         if matches!(instruction.op, Op::MonitorEnter | Op::MonitorExit) {
             let Some(context) = scheduler.as_deref_mut() else {
                 let method = &self.program.methods[method_id];
-                let reader_skip_monitor = reader::generated_skip(method);
-                if reader_skip_monitor || string_buffer::generated(method) {
+                // Classlib bytecode has structured monitor regions. An isolated
+                // interpreter has no peer that can compete for these locks.
+                let classlib = matches!(method.owner, ClassId::User(index)
+                    if usize::from(index) >= self.program.class_environment.guest_class_count);
+                if classlib || reader::generated_skip(method) {
                     let Some(value) = self.frames[current].stack.last().copied() else {
                         self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
                         return Step::Failed(ExecutionError::InvalidMonitorState);
                     };
-                    if value == Value::Null && reader_skip_monitor {
+                    if value == Value::Null {
                         return self.throw_implicit_exception(
                             ClassId::NullPointerException,
                             instruction.pc,
@@ -2716,30 +2710,6 @@ impl IntMachine {
             }
             frame.position += 1;
             return Step::Advanced { next_pc: self.pc() };
-        }
-        if let Op::StringBufferInit(constructor) = instruction.op {
-            return match self.initialize_string_buffer(current, constructor) {
-                Ok(()) => {
-                    self.frames[current].position += 1;
-                    Step::Advanced { next_pc: self.pc() }
-                }
-                Err(StringFault::Guest(class)) => {
-                    self.throw_implicit_exception(class, instruction.pc, owns_monitor)
-                }
-                Err(StringFault::Host(reason)) => {
-                    self.outcome = MachineOutcome::Failed(reason);
-                    Step::Failed(reason)
-                }
-            };
-        }
-        if let Op::StringBuffer(call) = instruction.op {
-            return self.step_string_buffer(
-                current,
-                call,
-                instruction.pc,
-                owns_monitor,
-                scheduler.as_deref_mut(),
-            );
         }
         if matches!(
             instruction.op,

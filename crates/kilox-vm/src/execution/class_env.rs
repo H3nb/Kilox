@@ -193,11 +193,6 @@ impl ClassEnvironment {
                 b"java/lang/NumberFormatException".as_slice(),
                 Some(ClassId::IllegalArgumentException),
             ),
-            (
-                ClassId::StringBuffer,
-                b"java/lang/StringBuffer".as_slice(),
-                Some(ClassId::Object),
-            ),
         ];
         let mut bootstrap = Vec::with_capacity(BOOTSTRAP_CLASS_COUNT);
         let mut by_name = BTreeMap::new();
@@ -208,10 +203,7 @@ impl ClassEnvironment {
                 access_flags: if id == ClassId::Runnable {
                     0x0601
                 } else if is_array_class(id)
-                    || matches!(
-                        id,
-                        ClassId::String | ClassId::StringBuffer | ClassId::Font | ClassId::Math
-                    )
+                    || matches!(id, ClassId::String | ClassId::Font | ClassId::Math)
                 {
                     0x0011
                 } else {
@@ -250,7 +242,6 @@ impl ClassEnvironment {
             reflection_factories: BTreeMap::new(),
         };
         java_thread::register_classes(&mut environment);
-        string_buffer::register_methods(&mut environment);
         environment
     }
 
@@ -422,10 +413,6 @@ impl ClassEnvironment {
             .bootstrap
             .iter()
             .find(|component| component.id == ClassId::NumberFormatException);
-        let string_buffer = self
-            .bootstrap
-            .iter()
-            .find(|component| component.id == ClassId::StringBuffer);
         let io_exceptions = self
             .bootstrap
             .iter()
@@ -464,7 +451,6 @@ impl ClassEnvironment {
                         && !matches!(
                             component.id,
                             ClassId::NumberFormatException
-                                | ClassId::StringBuffer
                                 | ClassId::Math
                                 | ClassId::Reader
                                 | ClassId::InputStreamReader
@@ -479,7 +465,6 @@ impl ClassEnvironment {
                         )
                 })
                 .chain(number_format_exception)
-                .chain(string_buffer)
                 .chain(io_exceptions)
                 .chain(input_streams)
                 .chain(data_input_types)

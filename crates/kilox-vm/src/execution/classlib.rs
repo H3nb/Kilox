@@ -114,6 +114,18 @@ fn references_class_for_name(class: &ClassFile<'_>) -> bool {
         })
 }
 
+pub(super) fn references_string_buffer(class: &ClassFile<'_>) -> bool {
+    class.constant_pool.iter().any(|entry| match entry {
+        Constant::Class { name_index } => {
+            class.utf8_bytes(*name_index) == Some(super::strings::BUFFER_CLASS)
+        }
+        Constant::NameAndType {
+            descriptor_index, ..
+        } => class.utf8_bytes(*descriptor_index) == Some(super::strings::BUFFER_CONSTRUCTOR),
+        _ => false,
+    })
+}
+
 fn enqueue_references(
     class: &ClassFile<'_>,
     seen: &mut BTreeSet<Vec<u8>>,

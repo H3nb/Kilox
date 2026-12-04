@@ -19,7 +19,6 @@ pub(super) enum AllocationNeed {
         string_bytes: usize,
     },
     Audio(usize),
-    StringBuffer(usize),
     Image(usize),
     ImageBatch {
         objects: usize,
@@ -195,11 +194,9 @@ pub(super) fn allocation_need(
                 ))
             }
         }
+        Op::StringInit(StringConstructor::Buffer) => None,
         Op::StringCall(_) | Op::StringInit(_) => {
             Some(super::strings::allocation_need(program, frame, objects))
-        }
-        Op::StringBuffer(_) | Op::StringBufferInit(_) => {
-            super::string_buffer::allocation_need(program, frame, objects)
         }
         Op::DoubleText(DoubleTextCall::ParseDouble) => Some(AllocationNeed::Object),
         Op::DoubleText(DoubleTextCall::ToString) => {
@@ -500,10 +497,6 @@ pub(super) fn under_pressure(engine: &IntMachine, need: AllocationNeed) -> bool 
         } => {
             array_under_pressure(engine, array_bytes) || string_under_pressure(engine, string_bytes)
         }
-        AllocationNeed::StringBuffer(requested) => engine
-            .string_buffer_bytes
-            .checked_add(requested)
-            .is_none_or(|total| total > super::string_buffer::MAX_BUFFER_BYTES),
         AllocationNeed::Array(requested) => array_under_pressure(engine, requested),
         AllocationNeed::ArrayBatch { bytes, .. } => array_under_pressure(engine, bytes),
         AllocationNeed::Image(requested)
@@ -707,7 +700,6 @@ impl<'a> Marker<'a> {
                 ObjectBody::Instance(_)
                 | ObjectBody::PackageInput(_)
                 | ObjectBody::String { .. }
-                | ObjectBody::StringBuffer(_)
                 | ObjectBody::IntArray(_)
                 | ObjectBody::ByteArray(_)
                 | ObjectBody::BooleanArray(_)
@@ -923,7 +915,6 @@ impl IntMachine {
             index += 1;
             if !keep {
                 self.string_bytes -= object.string_bytes();
-                self.string_buffer_bytes -= object.string_buffer_bytes();
                 self.image_bytes -= object.image_bytes();
                 self.fixed_array_bytes -= object.fixed_array_bytes();
                 self.record_enumeration_count -=

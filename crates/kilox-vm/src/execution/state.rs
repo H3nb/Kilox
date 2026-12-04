@@ -307,7 +307,6 @@ pub(super) enum ObjectBody {
         value: JavaString,
         interned: bool,
     },
-    StringBuffer(string_buffer::State),
     Image(RasterImage),
     Display {
         midlet: ObjectId,
@@ -387,13 +386,6 @@ impl ObjectRecord {
         }
     }
 
-    pub(super) fn string_buffer_bytes(&self) -> usize {
-        match &self.body {
-            ObjectBody::StringBuffer(state) => state.capacity * 2,
-            _ => 0,
-        }
-    }
-
     pub(super) fn image_bytes(&self) -> usize {
         match &self.body {
             ObjectBody::Image(image) => image.surface().pixels().len() * 4,
@@ -442,7 +434,6 @@ impl ObjectRecord {
             ObjectBody::Instance(_)
             | ObjectBody::PackageInput(_)
             | ObjectBody::String { .. }
-            | ObjectBody::StringBuffer(_)
             | ObjectBody::Image(_)
             | ObjectBody::Graphics { .. }
             | ObjectBody::Font(_)
@@ -473,7 +464,6 @@ impl ObjectRecord {
             ObjectBody::Instance(_)
             | ObjectBody::PackageInput(_)
             | ObjectBody::String { .. }
-            | ObjectBody::StringBuffer(_)
             | ObjectBody::Image(_)
             | ObjectBody::Graphics { .. }
             | ObjectBody::Font(_)
@@ -510,8 +500,7 @@ pub(super) struct MonitorRecord {
 pub(super) const ACC_SYNCHRONIZED: u16 = 0x0020;
 
 pub(super) fn uses_implicit_monitor(method: &MethodProgram) -> bool {
-    (matches!(method.owner, ClassId::User(_)) || string_buffer::uses_implicit_monitor(method))
-        && method.access_flags & ACC_SYNCHRONIZED != 0
+    matches!(method.owner, ClassId::User(_)) && method.access_flags & ACC_SYNCHRONIZED != 0
 }
 
 pub(super) fn resolve_instance_target(
@@ -615,7 +604,6 @@ pub struct IntMachine {
     pub(super) exited_method_monitors: Vec<ObjectId>,
     pub(super) objects: super::heap::ObjectHeap,
     pub(super) string_bytes: usize,
-    pub(super) string_buffer_bytes: usize,
     pub(super) image_bytes: usize,
     pub(super) fixed_array_bytes: usize,
     pub(super) record_enumeration_count: usize,
