@@ -2,10 +2,13 @@
 //! End-to-end guest Java test for Phase C1 JSR-184 M3G 1.1 immediate-mode rendering.
 
 use kilox::{
-    execution::{CheckpointError, SchedulerRunStop, Value},
+    execution::{SchedulerRunStop, Value},
     session::{MidletHeapLimits, MidletHeapProfile, MidletLimits, MidletRuntime},
     surface::Surface,
 };
+
+#[cfg(feature = "legacy-checkpoint")]
+use kilox::execution::CheckpointError;
 
 const JAR: &[u8] = include_bytes!("fixtures/m3g-immediate.jar");
 const CLASS: &[u8] = b"m3gprobe/M3gImmediateProof";
@@ -46,10 +49,14 @@ fn guest_m3g_immediate_mode_renders_lit_textured_and_depth_occluded_quads() {
 #[test]
 fn guest_m3g_bound_pass_survives_scheduler_slices() {
     let mut runtime = runtime();
+    #[cfg(feature = "legacy-checkpoint")]
     let mut observed_bound_slice = false;
+    let mut observed_budget_slice = false;
     for _ in 0..4_000 {
         match runtime.run(31).unwrap() {
             SchedulerRunStop::BudgetExhausted => {
+                observed_budget_slice = true;
+                #[cfg(feature = "legacy-checkpoint")]
                 if !observed_bound_slice {
                     observed_bound_slice = matches!(
                         runtime.session().scheduler().checkpoint(),
@@ -58,8 +65,11 @@ fn guest_m3g_bound_pass_survives_scheduler_slices() {
                 }
             }
             SchedulerRunStop::Complete => {
+                #[cfg(feature = "legacy-checkpoint")]
                 assert!(observed_bound_slice);
+                #[cfg(feature = "legacy-checkpoint")]
                 assert!(runtime.session().scheduler().checkpoint().is_ok());
+                assert!(observed_budget_slice);
                 assert_rendered(&runtime);
                 return;
             }

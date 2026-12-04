@@ -60,8 +60,7 @@ fn finish(runtime: &mut MidletRuntime) {
     assert_eq!(field(runtime, b"restoredTexture") as u32, 0xff00_0000);
 }
 
-#[test]
-fn nio_views_and_egl_gles_framebuffer_survive_restore() {
+fn waiting_for_gles_continuation() -> MidletRuntime {
     let mut original = runtime();
     assert_eq!(original.run(2_000).unwrap(), SchedulerRunStop::Complete);
     original.request_start().unwrap();
@@ -74,6 +73,18 @@ fn nio_views_and_egl_gles_framebuffer_survive_restore() {
     );
     assert_eq!(field(&original, b"stage"), 2);
 
+    original
+}
+
+#[test]
+fn nio_views_and_egl_gles_framebuffer_survive_a_timer_wait() {
+    finish(&mut waiting_for_gles_continuation());
+}
+
+#[cfg(feature = "legacy-checkpoint")]
+#[test]
+fn nio_views_and_egl_gles_framebuffer_survive_restore() {
+    let mut original = waiting_for_gles_continuation();
     let checkpoint = original.checkpoint().unwrap();
     let mut restored = runtime();
     restored.restore_checkpoint(&checkpoint).unwrap();

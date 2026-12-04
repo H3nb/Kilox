@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+#[cfg(feature = "legacy-checkpoint")]
 use std::{
     fs,
     path::PathBuf,
@@ -105,6 +106,24 @@ fn continue_from_scroll(vm: &mut MidletRuntime) {
 }
 
 #[test]
+fn form_pixels_and_item_ownership_follow_scroll_and_launch() {
+    let mut vm = runtime();
+    vm.run(4_000).unwrap();
+    assert_eq!(vm.state(), Some(MidletState::Paused));
+    start_until_append_has_run(&mut vm);
+    vm.run(4_000).unwrap();
+    assert_eq!(vm.state(), Some(MidletState::Active));
+    let initial = vm.session().surface().clone();
+    assert!(initial.pixels().contains(&0xffff_ffff));
+    assert!(initial.pixels().iter().any(|pixel| *pixel != 0xffff_ffff));
+    scroll(&mut vm, -2);
+    assert_ne!(*vm.session().surface(), initial);
+    assert_eq!(field(&vm, b"initialDiagnostic"), Some(Value::Int(42)));
+    continue_from_scroll(&mut vm);
+}
+
+#[cfg(feature = "legacy-checkpoint")]
+#[test]
 fn form_process_worker() {
     let Ok(mode) = std::env::var("KILOX_FORM_CHECKPOINT_MODE") else {
         return;
@@ -147,6 +166,7 @@ fn form_process_worker() {
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn form_pixels_and_item_ownership_resume_in_a_separate_process() {
     let nonce = SystemTime::now()

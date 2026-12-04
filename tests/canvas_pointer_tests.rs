@@ -5,8 +5,11 @@ use kilox::{
     session::{KeyInput, MidletRuntime, MidletState, PointerInput, TimedInput},
     surface::{Point, Surface},
 };
-use std::{fs, io::Write, path::PathBuf, process::Command, sync::OnceLock, time::SystemTime};
+#[cfg(feature = "legacy-checkpoint")]
+use std::{fs, path::PathBuf, process::Command, time::SystemTime};
+use std::{io::Write, sync::OnceLock};
 
+#[cfg(feature = "legacy-checkpoint")]
 const TRANSFER: &str = "KILOX_CANVAS_POINTER_TRANSFER";
 const WAKE: u64 = 10_000_000;
 const RELEASE: u64 = 20_000_000;
@@ -74,6 +77,7 @@ fn finish(vm: &mut MidletRuntime) {
     assert_eq!(field(vm, b"order"), 12345);
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn pointer_restore_worker() {
     let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
@@ -90,8 +94,7 @@ fn pointer_restore_worker() {
     );
 }
 
-#[test]
-fn pointer_callbacks_and_mixed_input_resume_in_a_fresh_process() {
+fn with_pending_pointer_release() -> MidletRuntime {
     let mut vm = runtime();
     vm.run(2_000).unwrap();
     vm.request_start().unwrap();
@@ -109,6 +112,19 @@ fn pointer_callbacks_and_mixed_input_resume_in_a_fresh_process() {
     vm.enqueue_pointer(RELEASE, PointerInput::Released(Point { x: 4, y: -8 }))
         .unwrap();
     assert_eq!(vm.run(2_000).unwrap(), SchedulerRunStop::Quiescent);
+    vm
+}
+
+#[test]
+fn pointer_callbacks_preserve_mixed_input_order() {
+    let mut vm = with_pending_pointer_release();
+    finish(&mut vm);
+}
+
+#[cfg(feature = "legacy-checkpoint")]
+#[test]
+fn pointer_callbacks_and_mixed_input_resume_in_a_fresh_process() {
+    let mut vm = with_pending_pointer_release();
     let image = vm.checkpoint().unwrap();
     finish(&mut vm);
 
@@ -136,7 +152,7 @@ fn pointer_callbacks_and_mixed_input_resume_in_a_fresh_process() {
 }
 
 #[test]
-fn midlet_checkpoint_keeps_wall_time_and_pointer_input() {
+fn midlet_wall_time_advances_with_pointer_input() {
     let mut vm = runtime();
     vm.run(2_000).unwrap();
     vm.request_start().unwrap();
@@ -145,17 +161,14 @@ fn midlet_checkpoint_keeps_wall_time_and_pointer_input() {
     vm.enqueue_pointer(WAKE, PointerInput::Pressed(Point { x: -8, y: 14 }))
         .unwrap();
 
-    let image = vm.checkpoint().unwrap();
-    let mut restored = runtime();
-    restored.restore_checkpoint(&image).unwrap();
-    assert_eq!(restored.checkpoint().unwrap(), image);
-    restored.drive(WAKE, 2_000).unwrap();
-    assert_eq!(
-        restored.session().wall_clock_millis(),
-        Some(1_700_000_000_010)
-    );
-    assert_eq!(
-        (field(&restored, b"pressX"), field(&restored, b"pressY")),
-        (-8, 14)
-    );
+    #[cfg(feature = "legacy-checkpoint")]
+    {
+        let image = vm.checkpoint().unwrap();
+        let mut restored = runtime();
+        restored.restore_checkpoint(&image).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), image);
+    }
+    vm.drive(WAKE, 2_000).unwrap();
+    assert_eq!(vm.session().wall_clock_millis(), Some(1_700_000_000_010));
+    assert_eq!((field(&vm, b"pressX"), field(&vm, b"pressY")), (-8, 14));
 }

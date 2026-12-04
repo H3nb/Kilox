@@ -2,11 +2,17 @@
 
 use kilox::{
     execution::{SchedulerRunStop, SchedulerTerminalOutcome, Value},
-    session::{HeadlessSession, SessionError, TimelineError},
+    session::{HeadlessSession, TimelineError},
     surface::Surface,
 };
-use std::{fs, io::Write, path::PathBuf, process::Command, sync::OnceLock, time::SystemTime};
+#[cfg(feature = "legacy-checkpoint")]
+use std::{fs, path::PathBuf, process::Command, time::SystemTime};
+use std::{io::Write, sync::OnceLock};
 
+#[cfg(feature = "legacy-checkpoint")]
+use kilox::session::SessionError;
+
+#[cfg(feature = "legacy-checkpoint")]
 const TRANSFER: &str = "KILOX_WALL_CLOCK_TRANSFER";
 const EPOCH: i64 = -5;
 
@@ -76,6 +82,22 @@ fn finish(vm: &mut HeadlessSession) {
 }
 
 #[test]
+fn wall_clock_fraction_advances_independently_of_guest_pacing() {
+    finish(&mut blocked());
+}
+
+#[test]
+fn overflowing_wall_clock_does_not_advance_either_clock() {
+    let mut vm = blocked();
+    vm.set_wall_clock_millis(i64::MAX);
+    let now = vm.timeline().now_nanos();
+    assert_eq!(vm.advance_time(1_000_000), Err(TimelineError::TimeLimit));
+    assert_eq!(vm.timeline().now_nanos(), now);
+    assert_eq!(vm.wall_clock_millis(), Some(i64::MAX));
+}
+
+#[cfg(feature = "legacy-checkpoint")]
+#[test]
 fn wall_clock_restore_worker() {
     let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
         return;
@@ -93,6 +115,7 @@ fn wall_clock_restore_worker() {
     );
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn wall_clock_fraction_survives_in_a_fresh_process_with_independent_pacing() {
     let mut vm = blocked();
@@ -123,12 +146,14 @@ fn wall_clock_fraction_survives_in_a_fresh_process_with_independent_pacing() {
     );
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn rechecksum(image: &mut [u8]) {
     let end = image.len() - 4;
     let crc = rawzip::crc32(&image[..end]).to_be_bytes();
     image[end..].copy_from_slice(&crc);
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn invalid_clock_images_and_overflow_leave_both_clocks_intact() {
     let mut vm = blocked();

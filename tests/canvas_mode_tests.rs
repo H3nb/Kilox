@@ -5,11 +5,14 @@ use kilox::{
     session::{MidletHeapProfile, MidletRuntime, MidletState},
     surface::Surface,
 };
-use std::{fs, io::Write, path::PathBuf, process::Command, sync::OnceLock, time::SystemTime};
+#[cfg(feature = "legacy-checkpoint")]
+use std::{fs, path::PathBuf, process::Command, time::SystemTime};
+use std::{io::Write, sync::OnceLock};
 
 const WIDTH: u32 = 64;
 const HEIGHT: u32 = 40;
 const NORMAL_HEIGHT: i32 = 16;
+#[cfg(feature = "legacy-checkpoint")]
 const TRANSFER: &str = "KILOX_CANVAS_MODE_TRANSFER";
 const WAKE: u64 = 10_000_000;
 
@@ -116,6 +119,7 @@ fn resume_and_exit_full_screen(vm: &mut MidletRuntime) {
     assert_frame(vm, 3, NORMAL_HEIGHT, 0xffff_ffff);
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn canvas_mode_restore_worker() {
     let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
@@ -128,8 +132,7 @@ fn canvas_mode_restore_worker() {
     resume_and_exit_full_screen(&mut vm);
 }
 
-#[test]
-fn game_canvas_mode_resizes_and_clips_before_paint_across_processes() {
+fn after_full_screen_request() -> MidletRuntime {
     let mut vm = runtime();
     vm.run(2_000).unwrap();
     vm.request_start().unwrap();
@@ -139,6 +142,19 @@ fn game_canvas_mode_resizes_and_clips_before_paint_across_processes() {
     change_mode(&mut vm);
     assert_eq!(vm.run(2_000).unwrap(), SchedulerRunStop::Quiescent);
 
+    vm
+}
+
+#[test]
+fn game_canvas_mode_resizes_and_clips_before_paint() {
+    let mut vm = after_full_screen_request();
+    resume_and_exit_full_screen(&mut vm);
+}
+
+#[cfg(feature = "legacy-checkpoint")]
+#[test]
+fn game_canvas_mode_resizes_and_clips_before_paint_across_processes() {
+    let mut vm = after_full_screen_request();
     let nanos = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap()
@@ -162,7 +178,7 @@ fn game_canvas_mode_resizes_and_clips_before_paint_across_processes() {
 }
 
 #[test]
-fn package_resource_support_preserves_full_screen_state_at_restore() {
+fn package_resource_support_preserves_full_screen_state() {
     for profile in [
         MidletHeapProfile::Legacy,
         MidletHeapProfile::Expanded,
@@ -175,10 +191,13 @@ fn package_resource_support_preserves_full_screen_state_at_restore() {
         change_mode(&mut source);
         assert_eq!(source.run(2_000).unwrap(), SchedulerRunStop::Quiescent);
 
-        let image = source.checkpoint().unwrap();
-        let mut restored = runtime_with_resources(true, profile);
-        restored.restore_checkpoint(&image).unwrap();
-        assert_eq!(restored.checkpoint().unwrap(), image);
-        resume_and_exit_full_screen(&mut restored);
+        #[cfg(feature = "legacy-checkpoint")]
+        {
+            let image = source.checkpoint().unwrap();
+            let mut restored = runtime_with_resources(true, profile);
+            restored.restore_checkpoint(&image).unwrap();
+            assert_eq!(restored.checkpoint().unwrap(), image);
+        }
+        resume_and_exit_full_screen(&mut source);
     }
 }

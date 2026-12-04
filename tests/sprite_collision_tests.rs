@@ -26,14 +26,25 @@ fn advance_to_finish(vm: &mut IntMachine) {
 #[test]
 fn sprite_collision_guest_checks_bounds_pixels_transforms_and_alpha() {
     let mut vm = prepare();
-    let checkpoint = vm.checkpoint().unwrap();
-    assert_eq!(
-        u16::from_be_bytes(checkpoint[10..12].try_into().unwrap()),
-        36
-    );
+    #[cfg(feature = "legacy-checkpoint")]
+    {
+        let checkpoint = vm.checkpoint().unwrap();
+        assert_eq!(
+            u16::from_be_bytes(checkpoint[10..12].try_into().unwrap()),
+            36
+        );
+    }
     assert_eq!(vm.run(20_000), Some(42));
 }
 
+#[test]
+fn sprite_collision_completes_after_the_guest_checks() {
+    let mut vm = prepare();
+    advance_to_finish(&mut vm);
+    assert_eq!(vm.run(20_000), Some(42));
+}
+
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn sprite_collision_state_restores_in_a_fresh_process() {
     let directory = std::env::temp_dir().join(format!(
@@ -70,6 +81,7 @@ fn sprite_collision_state_restores_in_a_fresh_process() {
     std::fs::remove_dir(directory).unwrap();
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn sprite_collision_process_probe() {
     let Some(mode) = std::env::var_os("J2ME_SPRITE_COLLISION_PROCESS_MODE") else {

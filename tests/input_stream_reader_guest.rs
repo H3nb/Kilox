@@ -3,8 +3,10 @@ use kilox::execution::{
     IntProgram, SchedulerMachine, SchedulerRunStop, SchedulerStep, SchedulerTerminalOutcome,
 };
 
+#[cfg(feature = "legacy-checkpoint")]
 use std::{fs, process::Command, time::SystemTime};
 
+#[cfg(feature = "legacy-checkpoint")]
 const CHECKPOINT_ENV: &str = "KILOX_INPUT_STREAM_READER_CHECKPOINT";
 
 fn machine() -> SchedulerMachine {
@@ -34,26 +36,7 @@ fn default_reader_maps_bytes_and_dispatches_close_and_errors() {
     );
 }
 
-#[test]
-fn pending_virtual_input_read_restores_in_a_new_process() {
-    if let Some(path) = std::env::var_os(CHECKPOINT_ENV) {
-        let checkpoint = fs::read(path).unwrap();
-        let mut restored = machine();
-        restored.restore_checkpoint(&checkpoint).unwrap();
-        assert_eq!(restored.checkpoint().unwrap(), checkpoint);
-        assert_eq!(restored.run(10_000), SchedulerRunStop::Complete);
-        assert_eq!(
-            restored.thread_terminal_outcome(1),
-            Some(SchedulerTerminalOutcome::Returned(42)),
-            "uncaught={:?}, failure={:?}",
-            restored
-                .thread_uncaught_exception(1)
-                .and_then(|exception| restored.exception_class_name(exception)),
-            restored.failure()
-        );
-        return;
-    }
-
+fn inside_virtual_read() -> SchedulerMachine {
     let mut vm = machine();
     for _ in 0..2_000 {
         let step = vm.step();
@@ -80,32 +63,64 @@ fn pending_virtual_input_read_restores_in_a_new_process() {
             && vm.thread_frame_owner_name(1, 3) == Some(b"CountingInput")
             && vm.thread_frame_method_signature(1, 3) == Some((b"read", b"()I"))
         {
-            let time = SystemTime::now()
-                .duration_since(SystemTime::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos();
-            let path = std::env::temp_dir().join(format!(
-                "kilox-input-stream-reader-{}-{time}",
-                std::process::id()
-            ));
-            fs::write(&path, vm.checkpoint().unwrap()).unwrap();
-            let result = Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "pending_virtual_input_read_restores_in_a_new_process",
-                ])
-                .env(CHECKPOINT_ENV, &path)
-                .output();
-            fs::remove_file(path).unwrap();
-            let result = result.unwrap();
-            assert!(
-                result.status.success(),
-                "{} {}",
-                String::from_utf8_lossy(&result.stdout),
-                String::from_utf8_lossy(&result.stderr),
-            );
-            return;
+            return vm;
         }
     }
     panic!("did not reach the custom InputStream read frame");
+}
+
+fn assert_read_finishes(restored: &mut SchedulerMachine) {
+    assert_eq!(restored.run(10_000), SchedulerRunStop::Complete);
+    assert_eq!(
+        restored.thread_terminal_outcome(1),
+        Some(SchedulerTerminalOutcome::Returned(42)),
+        "uncaught={:?}, failure={:?}",
+        restored
+            .thread_uncaught_exception(1)
+            .and_then(|exception| restored.exception_class_name(exception)),
+        restored.failure()
+    );
+}
+
+#[test]
+fn pending_virtual_input_read_dispatches_to_the_guest() {
+    assert_read_finishes(&mut inside_virtual_read());
+}
+
+#[cfg(feature = "legacy-checkpoint")]
+#[test]
+fn pending_virtual_input_read_restores_in_a_new_process() {
+    if let Some(path) = std::env::var_os(CHECKPOINT_ENV) {
+        let checkpoint = fs::read(path).unwrap();
+        let mut restored = machine();
+        restored.restore_checkpoint(&checkpoint).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), checkpoint);
+        assert_read_finishes(&mut restored);
+        return;
+    }
+    let vm = inside_virtual_read();
+    let time = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!(
+        "kilox-input-stream-reader-{}-{time}",
+        std::process::id()
+    ));
+    fs::write(&path, vm.checkpoint().unwrap()).unwrap();
+    let result = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "pending_virtual_input_read_restores_in_a_new_process",
+        ])
+        .env(CHECKPOINT_ENV, &path)
+        .output();
+    fs::remove_file(path).unwrap();
+    let result = result.unwrap();
+    assert!(
+        result.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr),
+    );
 }

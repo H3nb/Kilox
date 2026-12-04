@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use kilox::execution::{IntMachine, IntProgram, Step, Value};
+#[cfg(feature = "legacy-checkpoint")]
 use std::{fs, path::PathBuf, process::Command, time::SystemTime};
 
+#[cfg(feature = "legacy-checkpoint")]
 const TRANSFER: &str = "KILOX_BOXED_INTEGRAL_TRANSFER";
+#[cfg(feature = "legacy-checkpoint")]
 const FIXTURE: &str = "KILOX_BOXED_INTEGRAL_FIXTURE";
 
 fn assert_constants(vm: &IntMachine, class: &[u8], descriptor: &[u8], bounds: [Value; 2]) {
@@ -65,10 +68,10 @@ fn assert_fault(vm: &IntMachine) {
     assert!(!trace.is_empty());
 }
 
-fn checkpoint_at(vm: &mut IntMachine, depth: usize, method: &[u8]) -> Vec<u8> {
+fn advance_to(vm: &mut IntMachine, depth: usize, method: &[u8]) {
     for _ in 0..2_000 {
         if vm.frame_method_signature(depth) == Some((method, b"()I")) {
-            return vm.checkpoint().unwrap();
+            return;
         }
         assert!(matches!(
             vm.step(),
@@ -78,6 +81,24 @@ fn checkpoint_at(vm: &mut IntMachine, depth: usize, method: &[u8]) -> Vec<u8> {
     panic!("missing checkpoint method {method:?}");
 }
 
+#[cfg(feature = "legacy-checkpoint")]
+fn checkpoint_at(vm: &mut IntMachine, depth: usize, method: &[u8]) -> Vec<u8> {
+    advance_to(vm, depth, method);
+    vm.checkpoint().unwrap()
+}
+
+#[test]
+fn boxed_values_and_parse_faults_preserve_guest_identity() {
+    for fixture in ["BoxedLongProof", "BoxedIntegerProof", "BoxedByteProof"] {
+        let mut vm = open(fixture, b"answer");
+        advance_to(&mut vm, 1, b"verify");
+        assert_fault(&vm);
+        advance_to(&mut vm, 2, b"completed");
+        assert_eq!(vm.run(2_000), Some(42));
+    }
+}
+
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn boxed_integral_restore_worker() {
     let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
@@ -95,6 +116,7 @@ fn boxed_integral_restore_worker() {
     assert_eq!(vm.run(2_000), Some(42));
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn check_restored_fixture(fixture: &str) {
     let mut vm = open(fixture, b"answer");
     let image = checkpoint_at(&mut vm, 1, b"verify");
@@ -125,29 +147,30 @@ fn check_restored_fixture(fixture: &str) {
     );
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn boxed_longs_and_parse_faults_keep_their_identities_in_a_fresh_process() {
     check_restored_fixture("BoxedLongProof");
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn boxed_integers_and_parse_faults_keep_their_identities_in_a_fresh_process() {
     check_restored_fixture("BoxedIntegerProof");
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn boxed_bytes_and_parse_faults_keep_their_identities_in_a_fresh_process() {
     check_restored_fixture("BoxedByteProof");
 }
 
 #[test]
-fn integral_parse_fault_restores_without_floating_point() {
+fn integral_parse_fault_executes_without_floating_point() {
     let mut vm = open("BoxedLongProof", b"parseOnly");
-    let image = checkpoint_at(&mut vm, 1, b"completed");
+    advance_to(&mut vm, 1, b"completed");
     assert_fault(&vm);
-    let mut restored = open("BoxedLongProof", b"parseOnly");
-    restored.restore_checkpoint(&image).unwrap();
-    assert_eq!(restored.checkpoint().unwrap(), image);
+    let mut restored = vm.fork_detached();
     assert_fault(&restored);
     assert_eq!(restored.run(2_000), Some(42));
 }

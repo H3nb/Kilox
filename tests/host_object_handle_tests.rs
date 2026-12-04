@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use kilox::{
     execution::{CallbackArgument, SchedulerActivationError, SchedulerRunStop},
-    session::{CallbackEntry, HeadlessSession, KeyInput, SessionError, TimedInput},
+    session::{CallbackEntry, HeadlessSession, KeyInput, TimedInput},
     surface::Surface,
 };
+
+#[cfg(feature = "legacy-checkpoint")]
+use kilox::session::SessionError;
 
 const JAR: &[u8] = include_bytes!("fixtures/callback-sequence.jar");
 const CLASS: &[u8] = b"CallbackSequenceProof";
@@ -40,6 +43,7 @@ fn equal_logical_ids_from_distinct_vms_cannot_activate_each_other() {
     assert_eq!(source_receiver.logical_id(), target_receiver.logical_id());
     assert_ne!(source_receiver, target_receiver);
 
+    #[cfg(feature = "legacy-checkpoint")]
     let before = target.checkpoint().unwrap();
     assert_eq!(
         target.activate_callback(0, source_receiver, b"enter", None),
@@ -57,6 +61,7 @@ fn equal_logical_ids_from_distinct_vms_cannot_activate_each_other() {
         target.spawn_typed_callback(source_receiver, b"enter", CallbackArgument::None),
         Err(SchedulerActivationError::InvalidReceiver)
     );
+    #[cfg(feature = "legacy-checkpoint")]
     assert_eq!(target.checkpoint().unwrap(), before);
 
     let input = TimedInput {
@@ -64,15 +69,18 @@ fn equal_logical_ids_from_distinct_vms_cannot_activate_each_other() {
         key: KeyInput::Pressed(4),
     };
     target.enqueue_input(input).unwrap();
+    #[cfg(feature = "legacy-checkpoint")]
     let queued = target.checkpoint().unwrap();
     assert_eq!(
         target.dispatch_ready_input_to_callback(0, source_receiver, b"enter", b"close"),
         Err(SchedulerActivationError::InvalidReceiver)
     );
     assert_eq!(target.timeline().ready_input(), Some(input));
+    #[cfg(feature = "legacy-checkpoint")]
     assert_eq!(target.checkpoint().unwrap(), queued);
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn failed_restore_preserves_current_handle_scope() {
     let mut session = open();

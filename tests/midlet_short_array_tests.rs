@@ -5,10 +5,15 @@ use kilox::{
     session::{MidletRuntime, MidletState},
     surface::Surface,
 };
-use std::{fs, io::Write, path::PathBuf, process::Command, sync::OnceLock, time::SystemTime};
+use std::{io::Write, sync::OnceLock};
+#[cfg(feature = "legacy-checkpoint")]
+use std::{fs, path::PathBuf, process::Command, time::SystemTime};
 
+#[cfg(feature = "legacy-checkpoint")]
 const TRANSFER: &str = "KILOX_SHORT_ARRAY_TRANSFER";
+#[cfg(feature = "legacy-checkpoint")]
 const NESTED_TRANSFER: &str = "KILOX_NESTED_ARRAY_TRANSFER";
+#[cfg(feature = "legacy-checkpoint")]
 const NUMERIC_TRANSFER: &str = "KILOX_NUMERIC_ARRAY_TRANSFER";
 
 enum Fixture {
@@ -81,6 +86,7 @@ fn finish(vm: &mut MidletRuntime) {
     assert_eq!(stage(vm), Value::Int(3));
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn short_array_restore_worker() {
     let Some((path, fixture)) = [
@@ -103,7 +109,7 @@ fn short_array_restore_worker() {
 }
 
 #[test]
-fn packaged_short_array_copy_and_nested_call_recover_in_a_new_process() {
+fn packaged_short_array_copy_and_nested_call_complete() {
     let mut vm = runtime(Fixture::Short);
     assert_eq!(vm.run(128).unwrap(), SchedulerRunStop::Complete);
     vm.request_start().unwrap();
@@ -114,8 +120,10 @@ fn packaged_short_array_copy_and_nested_call_recover_in_a_new_process() {
         vm.step().unwrap();
     }
     assert_eq!(stage(&vm), Value::Int(1));
+    #[cfg(feature = "legacy-checkpoint")]
     let checkpoint = vm.checkpoint().unwrap();
     finish(&mut vm);
+    #[cfg(feature = "legacy-checkpoint")]
     restore_in_new_process(TRANSFER, &checkpoint, &vm.checkpoint().unwrap());
 }
 
@@ -136,8 +144,10 @@ fn packaged_nested_arrays_recover_sparse_rows_and_shared_aliases() {
         "the entire matrix must drive collection before allocation"
     );
     assert_eq!(stage(&vm), Value::Int(1));
+    #[cfg(feature = "legacy-checkpoint")]
     let checkpoint = vm.checkpoint().unwrap();
     finish(&mut vm);
+    #[cfg(feature = "legacy-checkpoint")]
     restore_in_new_process(NESTED_TRANSFER, &checkpoint, &vm.checkpoint().unwrap());
 }
 
@@ -153,11 +163,14 @@ fn packaged_numeric_arrays_recover_floating_values_and_category_two_operands() {
         vm.step().unwrap();
     }
     assert_eq!(stage(&vm), Value::Int(1));
+    #[cfg(feature = "legacy-checkpoint")]
     let checkpoint = vm.checkpoint().unwrap();
     finish(&mut vm);
+    #[cfg(feature = "legacy-checkpoint")]
     restore_in_new_process(NUMERIC_TRANSFER, &checkpoint, &vm.checkpoint().unwrap());
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn restore_in_new_process(transfer: &str, checkpoint: &[u8], final_image: &[u8]) {
     let nonce = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)

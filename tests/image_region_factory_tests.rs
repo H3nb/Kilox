@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use kilox::execution::{IntMachine, IntProgram, Step, Value};
+#[cfg(feature = "legacy-checkpoint")]
 use std::{fs, path::PathBuf, process::Command, time::SystemTime};
 
 const JAR: &[u8] = include_bytes!("fixtures/image-region-factory-45_3.jar");
+#[cfg(feature = "legacy-checkpoint")]
 const TRANSFER: &str = "KILOX_IMAGE_REGION_CHECKPOINT";
 
 fn prepare(entry: &[u8]) -> IntMachine {
@@ -90,6 +92,7 @@ fn invalid_arguments_raise_the_declared_guest_exceptions_without_replacing_targe
     assert_eq!(image(&vm, b"copy"), image(&vm, b"source"));
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn image_region_restore_worker() {
     let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
@@ -99,6 +102,10 @@ fn image_region_restore_worker() {
     let mut restored = prepare(b"allocationPressure");
     restored.restore_checkpoint(&checkpoint).unwrap();
     assert_eq!(restored.checkpoint().unwrap(), checkpoint);
+    assert_flipped_copy(restored);
+}
+
+fn assert_flipped_copy(mut restored: IntMachine) {
     assert_eq!(restored.run(100), Some(512));
     let source = image(&restored, b"source");
     let copy = image(&restored, b"copy");
@@ -121,9 +128,9 @@ fn image_region_restore_worker() {
 }
 
 #[test]
-fn pending_factory_arguments_survive_collection_and_a_fresh_process() {
+fn pending_factory_arguments_survive_collection() {
     let mut source = prepare(b"allocationPressure");
-    let mut checked_restoration = false;
+    let mut checked_completion = false;
     for _ in 0..10_000 {
         let before = source.frames().to_vec();
         match source.step() {
@@ -131,37 +138,41 @@ fn pending_factory_arguments_survive_collection_and_a_fresh_process() {
             Step::GarbageCollected { objects } => {
                 assert!(objects > 0);
                 assert_eq!(source.frames(), before);
-                let checkpoint = source.checkpoint().unwrap();
-                let nanos = SystemTime::now()
-                    .duration_since(SystemTime::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos();
-                let path = std::env::temp_dir()
-                    .join(format!("kilox-image-region-{}-{nanos}", std::process::id()));
-                fs::write(&path, checkpoint).unwrap();
-                let worker = Command::new(std::env::current_exe().unwrap())
-                    .args(["--exact", "image_region_restore_worker", "--nocapture"])
-                    .env(TRANSFER, &path)
-                    .output();
-                fs::remove_file(&path).unwrap();
-                let worker = worker.unwrap();
-                assert!(
-                    worker.status.success(),
-                    "{} {}",
-                    String::from_utf8_lossy(&worker.stdout),
-                    String::from_utf8_lossy(&worker.stderr)
-                );
-                checked_restoration = true;
+                #[cfg(feature = "legacy-checkpoint")]
+                {
+                    let checkpoint = source.checkpoint().unwrap();
+                    let nanos = SystemTime::now()
+                        .duration_since(SystemTime::UNIX_EPOCH)
+                        .unwrap()
+                        .as_nanos();
+                    let path = std::env::temp_dir()
+                        .join(format!("kilox-image-region-{}-{nanos}", std::process::id()));
+                    fs::write(&path, checkpoint).unwrap();
+                    let worker = Command::new(std::env::current_exe().unwrap())
+                        .args(["--exact", "image_region_restore_worker", "--nocapture"])
+                        .env(TRANSFER, &path)
+                        .output();
+                    fs::remove_file(&path).unwrap();
+                    let worker = worker.unwrap();
+                    assert!(
+                        worker.status.success(),
+                        "{} {}",
+                        String::from_utf8_lossy(&worker.stdout),
+                        String::from_utf8_lossy(&worker.stderr)
+                    );
+                }
+                assert_flipped_copy(source.fork_detached());
+                checked_completion = true;
             }
             Step::Returned(value) => {
                 assert_eq!(value, 512);
-                assert!(checked_restoration);
+                assert!(checked_completion);
                 return;
             }
             Step::Failed(error) => panic!("image allocation failed: {error:?}"),
             step => panic!("image allocation stopped unexpectedly: {step:?}"),
         }
     }
-    assert!(checked_restoration);
+    assert!(checked_completion);
     panic!("image allocation did not finish");
 }

@@ -43,6 +43,7 @@ fn advance_to_finish(vm: &mut IntMachine) {
 #[test]
 fn sprite_frame_visibility_position_transform_and_paint_follow_layer_contracts() {
     let mut vm = prepare(b"run");
+    advance_to_finish(&mut vm);
     assert_eq!(vm.run(10_000), Some(42));
     assert_eq!(target_pixels(&vm), expected_pixels());
 
@@ -60,6 +61,7 @@ fn sprite_frame_visibility_position_transform_and_paint_follow_layer_contracts()
     );
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn sprite_and_sprite_array_state_resume_in_a_fresh_process() {
     let directory = std::env::temp_dir().join(format!(
@@ -96,6 +98,7 @@ fn sprite_and_sprite_array_state_resume_in_a_fresh_process() {
     std::fs::remove_dir(directory).unwrap();
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn sprite_layer_process_probe() {
     let Some(mode) = std::env::var_os("J2ME_SPRITE_LAYER_PROCESS_MODE") else {

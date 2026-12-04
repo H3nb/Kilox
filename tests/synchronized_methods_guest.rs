@@ -3,8 +3,10 @@ use kilox::execution::{
     IntProgram, SchedulerMachine, SchedulerRunStop, SchedulerStep, SchedulerTerminalOutcome, Value,
 };
 
+#[cfg(feature = "legacy-checkpoint")]
 use std::{fs, process::Command, time::SystemTime};
 
+#[cfg(feature = "legacy-checkpoint")]
 const CHECKPOINT_ENV: &str = "KILOX_SYNCHRONIZED_METHODS_CHECKPOINT";
 
 fn machine() -> SchedulerMachine {
@@ -40,19 +42,9 @@ fn assert_completion(vm: &mut SchedulerMachine) {
     );
 }
 
-#[test]
-fn synchronized_contention_restores_and_releases_in_a_new_process() {
-    if let Some(path) = std::env::var_os(CHECKPOINT_ENV) {
-        let checkpoint = fs::read(path).unwrap();
-        let mut restored = machine();
-        restored.restore_checkpoint(&checkpoint).unwrap();
-        assert_eq!(restored.checkpoint().unwrap(), checkpoint);
-        assert_completion(&mut restored);
-        return;
-    }
-
+fn when_contender_is_blocked() -> SchedulerMachine {
     let mut vm = machine();
-    let checkpoint = loop {
+    loop {
         match vm.step() {
             SchedulerStep::MonitorBlocked {
                 thread_id: 2, pc, ..
@@ -66,14 +58,34 @@ fn synchronized_contention_restores_and_releases_in_a_new_process() {
                 let stack = vm.thread_frames(2).unwrap()[0].operand_stack();
                 assert_eq!(stack.len(), 1);
                 assert!(matches!(stack[0], Value::Object(_)));
-                break vm.checkpoint().unwrap();
+                return vm;
             }
             SchedulerStep::Complete => panic!("finished before synchronized contention"),
             SchedulerStep::Quiescent => panic!("scheduler became quiescent before release"),
             SchedulerStep::ExecutionFailed(failure) => panic!("scheduler failed: {failure:?}"),
             _ => {}
         }
-    };
+    }
+}
+
+#[test]
+fn synchronized_contention_releases_both_threads() {
+    assert_completion(&mut when_contender_is_blocked());
+}
+
+#[cfg(feature = "legacy-checkpoint")]
+#[test]
+fn synchronized_contention_restores_and_releases_in_a_new_process() {
+    if let Some(path) = std::env::var_os(CHECKPOINT_ENV) {
+        let checkpoint = fs::read(path).unwrap();
+        let mut restored = machine();
+        restored.restore_checkpoint(&checkpoint).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), checkpoint);
+        assert_completion(&mut restored);
+        return;
+    }
+
+    let checkpoint = when_contender_is_blocked().checkpoint().unwrap();
 
     let time = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)

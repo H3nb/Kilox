@@ -50,21 +50,32 @@ fn expect(runtime: &MidletRuntime, name: &[u8], value: u32) {
 }
 
 #[test]
-fn mascot_primitives_flush_in_guest_coordinates_after_restore() {
-    let mut original = runtime();
-    assert_eq!(original.run(2_000).unwrap(), SchedulerRunStop::Complete);
-    original.request_start().unwrap();
-    assert_eq!(
-        original.run(100_000),
-        Ok(SchedulerRunStop::Quiescent),
-        "{:?}",
-        last_runtime_error_detail()
-    );
-    expect(&original, b"stage", 1);
-    let mut restored = runtime();
-    restored
-        .restore_checkpoint(&original.checkpoint().unwrap())
-        .unwrap();
+fn mascot_primitives_flush_in_guest_coordinates() {
+    let ready = || {
+        let mut original = runtime();
+        assert_eq!(original.run(2_000).unwrap(), SchedulerRunStop::Complete);
+        original.request_start().unwrap();
+        assert_eq!(
+            original.run(100_000),
+            Ok(SchedulerRunStop::Quiescent),
+            "{:?}",
+            last_runtime_error_detail()
+        );
+        expect(&original, b"stage", 1);
+        original
+    };
+    let mut original = ready();
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut restored = ready();
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut restored = {
+        let mut restored = runtime();
+        restored
+            .restore_checkpoint(&original.checkpoint().unwrap())
+            .unwrap();
+        restored
+    };
+
     for runtime in [&mut original, &mut restored] {
         assert_eq!(
             runtime.drive(5_000_000, 100_000),
@@ -89,6 +100,7 @@ fn mascot_primitives_flush_in_guest_coordinates_after_restore() {
         expect(runtime, b"optionalPrimitiveTexture", 0xffff_ffff);
         expect(runtime, b"perspectiveUp", 0xffff_8000);
     }
+    #[cfg(feature = "legacy-checkpoint")]
     assert_eq!(
         original.checkpoint().unwrap(),
         restored.checkpoint().unwrap()
@@ -145,7 +157,7 @@ fn mascot_flat_mbac_v4_and_mtra_action_table_animate_bone_posture() {
 }
 
 #[test]
-fn mascot_contracts_and_release_drain_work_across_checkpoint_restore() {
+fn mascot_contracts_and_release_drain() {
     let mut jar = rawzip::ZipArchiveWriter::new(Vec::new());
     let entries: [(&str, &[u8]); 2] = [
         (
@@ -177,21 +189,30 @@ fn mascot_contracts_and_release_drain_work_across_checkpoint_restore() {
         .unwrap_or_else(|error| panic!("{error:?}, {:?}", last_prepare_error_detail()))
     };
 
-    let mut original = make();
-    assert_eq!(original.run(2_000).unwrap(), SchedulerRunStop::Complete);
-    original.request_start().unwrap();
-    assert_eq!(
-        original.run(200_000),
-        Ok(SchedulerRunStop::Quiescent),
-        "{:?}",
-        last_runtime_error_detail()
-    );
-    expect(&original, b"stage", 1);
-
-    let mut restored = make();
-    restored
-        .restore_checkpoint(&original.checkpoint().unwrap())
-        .unwrap();
+    let ready = || {
+        let mut original = make();
+        assert_eq!(original.run(2_000).unwrap(), SchedulerRunStop::Complete);
+        original.request_start().unwrap();
+        assert_eq!(
+            original.run(200_000),
+            Ok(SchedulerRunStop::Quiescent),
+            "{:?}",
+            last_runtime_error_detail()
+        );
+        expect(&original, b"stage", 1);
+        original
+    };
+    let mut original = ready();
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    let mut restored = ready();
+    #[cfg(feature = "legacy-checkpoint")]
+    let mut restored = {
+        let mut restored = make();
+        restored
+            .restore_checkpoint(&original.checkpoint().unwrap())
+            .unwrap();
+        restored
+    };
 
     for runtime in [&mut original, &mut restored] {
         assert_eq!(
@@ -215,6 +236,7 @@ fn mascot_contracts_and_release_drain_work_across_checkpoint_restore() {
         expect(runtime, b"checkpointReleasePixel", 0xffab_cdef);
         expect(runtime, b"lookAtContractOk", 1);
     }
+    #[cfg(feature = "legacy-checkpoint")]
     assert_eq!(
         original.checkpoint().unwrap(),
         restored.checkpoint().unwrap()

@@ -5,6 +5,7 @@ use kilox::{
     session::HeadlessSession,
     surface::Surface,
 };
+#[cfg(feature = "legacy-checkpoint")]
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -89,6 +90,43 @@ fn random_reference_arrays_are_admitted_on_demand() {
     assert_eq!(run_answer(b"randomArrayType", b"()I"), 1);
 }
 
+fn with_pending_random_worker() -> HeadlessSession {
+    let mut vm = session(CHECKPOINT_ROOTS);
+    vm.set_wall_clock_millis(CLOCK_SEED);
+    for _ in 0..100_000 {
+        if vm.scheduler().static_field(b"ready", b"I") == Some(Value::Int(1)) {
+            assert_eq!(
+                vm.scheduler().static_field(b"release", b"I"),
+                Some(Value::Int(0))
+            );
+            return vm;
+        }
+        match vm.step() {
+            SchedulerStep::GarbageCollected { .. } | SchedulerStep::Advanced { .. } => {}
+            step => panic!("checkpoint producer stopped early: {step:?}"),
+        }
+    }
+    panic!("random worker did not reach its retained-state checkpoint");
+}
+
+fn finish_random_worker(vm: &mut HeadlessSession) {
+    assert_eq!(vm.run(20_000), SchedulerRunStop::Complete);
+    assert_eq!(
+        vm.scheduler().thread_terminal_outcome(1),
+        Some(SchedulerTerminalOutcome::Returned(-723955400))
+    );
+    assert_eq!(
+        vm.scheduler().thread_terminal_outcome(2),
+        Some(SchedulerTerminalOutcome::Returned(0))
+    );
+}
+
+#[test]
+fn seeded_random_state_survives_guest_thread_contention() {
+    finish_random_worker(&mut with_pending_random_worker());
+}
+
+#[cfg(feature = "legacy-checkpoint")]
 fn checkpoint_path() -> PathBuf {
     std::env::temp_dir().join(format!(
         "kilox-random-guest-{}-{}.image",
@@ -100,46 +138,25 @@ fn checkpoint_path() -> PathBuf {
     ))
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn checkpoint_worker(mode: &str, path: &Path) {
     match mode {
         "produce" => {
-            let mut vm = session(CHECKPOINT_ROOTS);
-            vm.set_wall_clock_millis(CLOCK_SEED);
-            for _ in 0..100_000 {
-                if vm.scheduler().static_field(b"ready", b"I") == Some(Value::Int(1)) {
-                    assert_eq!(
-                        vm.scheduler().static_field(b"release", b"I"),
-                        Some(Value::Int(0))
-                    );
-                    fs::write(path, vm.checkpoint().unwrap()).unwrap();
-                    return;
-                }
-                match vm.step() {
-                    SchedulerStep::GarbageCollected { .. } | SchedulerStep::Advanced { .. } => {}
-                    step => panic!("checkpoint producer stopped early: {step:?}"),
-                }
-            }
-            panic!("random worker did not reach its retained-state checkpoint");
+            let vm = with_pending_random_worker();
+            fs::write(path, vm.checkpoint().unwrap()).unwrap();
         }
         "restore" => {
             let mut vm = session(CHECKPOINT_ROOTS);
             vm.set_wall_clock_millis(CLOCK_SEED);
             let image = fs::read(path).unwrap();
             vm.restore_checkpoint(&image).unwrap();
-            assert_eq!(vm.run(20_000), SchedulerRunStop::Complete);
-            assert_eq!(
-                vm.scheduler().thread_terminal_outcome(1),
-                Some(SchedulerTerminalOutcome::Returned(-723955400))
-            );
-            assert_eq!(
-                vm.scheduler().thread_terminal_outcome(2),
-                Some(SchedulerTerminalOutcome::Returned(0))
-            );
+            finish_random_worker(&mut vm);
         }
         _ => panic!("unknown checkpoint worker mode"),
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn checkpoint_restores_random_state_across_processes() {
     const MODE_KEY: &str = "KILOX_RANDOM_GUEST_CHECKPOINT_MODE";
