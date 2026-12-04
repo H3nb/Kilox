@@ -6,7 +6,7 @@
 
 **Target Jangka Panjang:** VM Java ME lintas-platform (Desktop, Android/iOS, Konsol, Web/WASM, Libretro/RetroArch) yang efisien, akurat, dan siap berekspansi ke multi-profil (**CLDC 1.0/1.1 → MIDP 2.0/2.1**, lalu **Keitai DoJa/Star** & **WIPI-Java** setelah MIDP matang).
 
-**Posisi Dokumen:** Rencana eksekusi atomik untuk diserahkan satu per satu kepada Agen AI. Seluruh aturan wajib di `AGENTS.md` (clean-room, `GPL-3.0-only`, `#![forbid(unsafe_code)]`, tanpa regresi tes) berlaku mutlak.
+**Posisi Dokumen:** Rencana eksekusi atomik untuk diserahkan satu per satu kepada Agen AI. Aturan clean-room, `GPL-3.0-only`, batas `unsafe` dan perlindungan tes mengikuti `AGENTS.md`.
 
 ---
 
@@ -137,13 +137,9 @@ Fase 1 (Stabilisasi, WASM, & Pembersihan Utang Terbesar)
 ## FASE 2 — Target Lintas-Platform Tercepat (`kilox-libretro`) & Quick Wins Kompatibilitas
 
 ### `P2.1` · Scaffolding `crates/kilox-libretro` (Video, Audio, Input)
-- **Tujuan:** Membuka distribusi instan ke Desktop, Android, iOS, Steam Deck, konsol handheld, dan RetroArch Web lewat satu crate `cdylib` tipis di atas `kilox-ffi`.
-- **File Target:** `Cargo.toml`, `crates/kilox-libretro/{Cargo.toml,src/lib.rs}`.
-- **Keputusan Implementasi:**
-  1. Gunakan crate binding Libretro berlisensi `MIT`/`Apache-2.0` seperti [libretro-core](https://crates.io/crates/libretro-core/0.2.0) atau [libretro-rs](https://github.com/libretro-rs/libretro-rs); verifikasi seluruh lisensi transitif.
-  2. Petakan di `run()` (60 Hz, `dt_nanos = 16_666_667`): video `XRGB8888` dari `KiloxEngine::framebuffer_argb()`, audio dari `KiloxEngine::pull_audio_pcm()`, `RETRO_DEVICE_JOYPAD` → `send_key()`, dan `RETRO_DEVICE_POINTER` → `send_pointer()`.
-  3. **Batasan:** Nol logika VM/MIDP di `kilox-libretro`; semua interaksi wajib melalui `kilox-ffi::KiloxEngine`.
-- **Verifikasi & DoD:** `cargo build --locked -p kilox-libretro` menghasilkan shared library (`.dll`/`.so`/`.dylib`) dan unit test pemetaan input/koordinat lulus.
+- **Status:** Selesai. `kilox-libretro` menyediakan `cdylib` dan `rlib` dengan ABI C v1 di atas `KiloxEngine` tanpa dependensi eksternal baru. JAR dimuat dari byte frontend atau path UTF-8. Core menggunakan 240×320, 60 Hz dan PCM stereo 44.100 Hz. RetroPad dan pointer primer memakai port 0. [Header Libretro resmi](https://github.com/libretro/RetroArch/blob/master/libretro-common/include/libretro.h).
+- **Bukti:** Build DLL Windows, Clippy workspace dan check FFI WASM lulus. Empat tes memverifikasi pemetaan input, koordinat pointer, pemuatan JAR, keluaran pixel dan PCM pada 60 tick, serta reset dan unload. Host pengujian C ABI membuka DLL, menemukan 25 ekspor dan memeriksa callback video, audio serta log.
+- **Batas tahap:** Reset memulai ulang JAR dengan RMS di memori yang baru. Save-directory RMS, SoundFont dan Core Options masuk `P2.2`. Uji frontend RetroArch masuk `P2.3`.
 
 ---
 

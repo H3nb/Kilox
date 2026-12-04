@@ -1,16 +1,16 @@
 # Kilox Architecture
 
-This document is the single source of truth for **Kilox's 12-crate workspace architecture**, host boundary contracts, and remaining technical debt.
+This document is the single source of truth for **Kilox's 13-crate workspace architecture**, host boundary contracts, and remaining technical debt.
 
 ## Design Principles
 
 1. **Host-neutral, logical-resolution core:** The VM and MIDP runtime operate strictly in logical display coordinates (e.g., 240×320) and never own OS windows, GPU contexts, audio devices, or OS file handles. Hosts plug in via `kilox-host` traits and handle upscaling, HD 2D/3D rasterization, audio output, and storage.
 2. **Modular scaling via `classlib/` + `NativeRegistry`:** Standard Java ME, JSR, and vendor classes live as clean-room Java in `classlib/src/` and call Rust only through `Op::NativeCall(NativeId)`—never by adding hardcoded `ClassId`/`Op` variants to the VM core.
-3. **Memory safety & hostile-input discipline:** Workspace crates enforce `#![forbid(unsafe_code)]` except `kilox-android`, whose `#![deny(unsafe_code)]` permits per-item opt-ins for JNI exports and native-window/surface ownership. Core code validates untrusted JARs, bytecode, descriptors, bounds, and arithmetic explicitly.
+3. **Memory safety & hostile-input discipline:** Workspace crates enforce `#![forbid(unsafe_code)]` outside the Android JNI and Libretro C ABI hosts. Those crates use `#![deny(unsafe_code)]` with documented per-item opt-ins for their foreign boundaries. Core code validates untrusted JARs, bytecode, descriptors, bounds, and arithmetic explicitly.
 4. **Embeddable across platforms:** `HeadlessSession`, `MidletRuntime`, and `KiloxEngine` are `'static + Send` (owned `Arc<[u8]>`, `Send` host traits, `#[non_exhaustive]` public enums, zero `std::fs` without `fs`/`std-fs` features). Kotlin/Android uses JNI. Swift/iOS, C, and WebAssembly can supply their own bindings to the Rust facade.
 5. **Determinism & virtual time by design:** All observable guest state lives inside VM structs, derived render caches are rebuildable from heap state, and all guest clocks flow from a single host-driven virtual timeline—keeping future save/load state, rewind, speedhack, and memory inspection straightforward without speculative scaffolding today.
 
-## Current Workspace Layout (12 Crates)
+## Current Workspace Layout (13 Crates)
 
 ```text
 kilox/
@@ -28,6 +28,7 @@ kilox/
 │   ├── kilox-ffi/         # Thin, zero-`std::fs`, `'static + Send` KiloxEngine facade (UniFFI/WASM/C ready)
 │   ├── kilox-wgpu/        # WGSL presentation and native scalable Renderer3d
 │   ├── kilox-android/     # JNI token ownership and app-private RMS host adapter
+│   ├── kilox-libretro/    # Libretro C ABI over KiloxEngine with video, audio and input callbacks
 │   └── kilox-desktop/     # minifb or opt-in winit windowing, cpal audio, disk RMS saves
 ├── android/              # CPU SurfaceView, input, AudioTrack and Activity host
 ├── src/lib.rs             # Thin root `kilox` facade re-exporting workspace crates
@@ -47,12 +48,13 @@ kilox/
 | --- | --- | --- |
 | Core (`kilox-vm` + `kilox-midp`, currently root `kilox`) | Bytecode frames, deterministic heap/GC, virtual clock, logical ARGB `Surface`, logical UI state, virtual audio PCM/MIDI streams, RMS record bytes | OS windows, GPU handles, native audio devices, OS threads/sockets, OS file handles (`std::fs`), real wall-clock calls (`Instant::now`) |
 | Host (`kilox-desktop`, `kilox-android`, future iOS/Web hosts) | Windowing, upscaling & HD 2D/3D GPU rendering, keyboard/touch/orientation mapping, audio output device, durable RMS storage (`RecordStorage`), HTTP/platform prompts, speedhack/rewind orchestration | Direct mutable pointers into VM heap internals |
+| Libretro host (`kilox-libretro`) | One `KiloxEngine`, frontend callback registration, JAR loading, 60 Hz frame clock, direct software video, PCM and input mapping | VM/MIDP internals or guest heap pointers |
 
 ### Host I/O and Cargo Features
 
 - **HTTP:** The optional `HttpTransport` handles read-only HTTP GET when a guest operation needs the response. Its synchronous `perform` uses a host clock to enforce the request's 10-second timeout across connection and body retrieval. It caps the buffered body at 1 MiB and releases transport resources before returning. The VM checks the response size and maps timeout to guest `IOException` and policy denial to `SecurityException`. The VM drive call and other guest threads wait for the adapter to return. Cancellation and timeout enforcement depend on the adapter. The `Connector.open` timeout preference does not change the host policy. [MIDP 2.0 HttpConnection states](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/io/HttpConnection.html). [Connector.open](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/io/Connector.html#open(java.lang.String,%20int,%20boolean)).
 - **Renderer features:** `software-3d` is a Cargo compatibility flag on `kilox`, `kilox-midp` and `kilox-vm`. Software 3D is always available, including in FFI and with facade default features disabled. The desktop `wgpu` feature enables GPU backends separately.
-- **Host wall clock.** Desktop and Android seed the session at startup. Embeddings can supply signed Unix epoch milliseconds through `EngineConfig.initial_wall_clock_millis`. Sessions with no seed start at epoch zero. Guest wall time advances by host-supplied elapsed nanoseconds, carries fractional milliseconds across calls, and runs independently of guest scheduler speed. [CLDC 1.1 System.currentTimeMillis](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/System.html#currentTimeMillis()).
+- **Host wall clock.** Desktop, Android and Libretro seed the session at startup. Embeddings can supply signed Unix epoch milliseconds through `EngineConfig.initial_wall_clock_millis`. Sessions with no seed start at epoch zero. Guest wall time advances by host-supplied elapsed nanoseconds, carries fractional milliseconds across calls, and runs independently of guest scheduler speed. [CLDC 1.1 System.currentTimeMillis](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/System.html#currentTimeMillis()).
 - **Host audio and RMS:** The facade exposes VM audio state. Desktop links the mixer with AAC and filesystem SoundFont loading. FFI uses memory-backed SoundFonts and enables AAC through its default `aac` feature. The facade and MIDP default to host-supplied `RecordStorage`. Their opt-in `fs` feature exposes the `RecordSlot` compatibility API over `kilox-host`'s `std-fs` adapter. Desktop opts into `fs`. Android selects that same raw file adapter after preparing its private directory. The MIDP session owns format, suite identity and record validation across all backends. [MIDP 2.0 RecordStore persistence and suite scope](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/rms/RecordStore.html).
 - **Android embedding:** A Kotlin `HandlerThread` owns the native engine. JNI tokens resolve only on their creating thread. Native failures reach Kotlin as exceptions with an operation error category. Caller-owned ARGB and PCM arrays and native staging buffers are reused. The Kotlin host posts completed logical frames to a CPU `SurfaceView` with letterboxing and maps touch through the same viewport. `AudioTrack` uses streaming stereo 16-bit PCM with nonblocking writes. The app follows Activity resume, pause, and destruction and releases the engine on its owner thread. Android stores the suite-bound RMS envelope under `filesDir` through an exclusive lease and same-directory atomic replacement. The fixture host uses software 3D and leaves optional AAC and SoundFont installation out of the C.4 build. [JNI design, thread-local environment and Java exceptions](https://docs.oracle.com/en/java/javase/17/docs/specs/jni/design.html). [Activity lifecycle](https://developer.android.com/guide/components/activities/activity-lifecycle). [SurfaceHolder.lockCanvas](https://developer.android.com/reference/android/view/SurfaceHolder#lockCanvas()). [AudioTrack.write](https://developer.android.com/reference/android/media/AudioTrack#write(short[],%20int,%20int,%20int)).
 

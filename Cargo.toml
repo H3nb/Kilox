@@ -12,6 +12,7 @@ members = [
     "crates/kilox-ffi",
     "crates/kilox-wgpu",
     "crates/kilox-android",
+    "crates/kilox-libretro",
 ]
 resolver = "2"
 

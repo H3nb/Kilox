@@ -1,0 +1,357 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Libretro host boundary for the single-owner Kilox embedding facade.
+
+#![deny(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+)]
+
+mod abi;
+mod content;
+mod input;
+
+use std::ffi::{c_char, c_uint, c_void};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::Mutex;
+
+use abi::{
+    AudioBatch, AudioSample, AvInfo, Callbacks, Environment, GameInfo, Geometry, InputPoll,
+    InputState, SystemInfo, Timing, VideoRefresh,
+};
+use content::{Game, LoadError};
+use input::{DEVICE_JOYPAD, DEVICE_MASK, DEVICE_POINTER, POINTER_PRESSED, POINTER_X, POINTER_Y};
+
+const WIDTH: u32 = 240;
+const HEIGHT: u32 = 320;
+const FRAME_RATE: u32 = 60;
+const SAMPLE_RATE: u32 = 44_100;
+const FRAME_NANOS: u64 = 16_666_667;
+
+struct Core {
+    callbacks: Callbacks,
+    game: Option<Game>,
+    device: u32,
+}
+
+impl Core {
+    const fn new() -> Self {
+        Self {
+            callbacks: Callbacks::new(),
+            game: None,
+            device: DEVICE_JOYPAD,
+        }
+    }
+
+    fn frame(&mut self) {
+        let callbacks = self.callbacks;
+        if let Some(poll) = callbacks.input_poll {
+            poll();
+        }
+        let Some(game) = &mut self.game else {
+            return;
+        };
+        if !game.failed() {
+            let mut buttons = 0u16;
+            let mut pointer = None;
+            if let Some(state) = callbacks.input_state {
+                if self.device == DEVICE_JOYPAD {
+                    for id in 0..16 {
+                        if state(0, DEVICE_JOYPAD, 0, id) != 0 {
+                            buttons |= 1 << id;
+                        }
+                    }
+                }
+                if matches!(self.device, DEVICE_JOYPAD | DEVICE_POINTER)
+                    && state(0, DEVICE_POINTER, 0, POINTER_PRESSED) != 0
+                {
+                    pointer = Some((
+                        state(0, DEVICE_POINTER, 0, POINTER_X),
+                        state(0, DEVICE_POINTER, 0, POINTER_Y),
+                    ));
+                }
+            }
+            if let Err(error) = game
+                .input
+                .keys(buttons, |key, pressed| game.engine.send_key(key, pressed))
+            {
+                callbacks.error(format_args!("Kilox key input: {error}"));
+            }
+            if let Err(error) = game.input.pointer(pointer, |x, y, action| {
+                game.engine.send_pointer(x, y, action)
+            }) {
+                callbacks.error(format_args!("Kilox pointer input: {error}"));
+            }
+            if let Err(error) = game.advance() {
+                callbacks.error(format_args!("Kilox frame: {error}"));
+            }
+        }
+        callbacks.video(game.video());
+        let frames = game.pull_audio();
+        callbacks.audio(&game.audio, frames);
+    }
+}
+
+static CORE: Mutex<Core> = Mutex::new(Core::new());
+
+fn with_core<R>(fallback: R, action: impl FnOnce(&mut Core) -> R) -> R {
+    // Serialize access to the Send engine. A frontend reentering during a
+    // synchronous callback must not block or invalidate a borrowed frame.
+    let Ok(mut core) = CORE.try_lock() else {
+        return fallback;
+    };
+    match catch_unwind(AssertUnwindSafe(|| action(&mut core))) {
+        Ok(value) => value,
+        Err(_) => {
+            // A guest/host panic can leave the engine mid-operation.
+            let _ = catch_unwind(AssertUnwindSafe(|| {
+                core.game = None;
+                core.callbacks.error(format_args!(
+                    "Kilox aborted the current game after an internal panic"
+                ));
+            }));
+            fallback
+        }
+    }
+}
+
+// SAFETY: Each export below has the matching Libretro API v1 name and C signature.
+// The frontend must supply live callbacks and any documented readable/writable buffers.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+extern "C" fn retro_api_version() -> c_uint {
+    abi::API_VERSION
+}
+
+// SAFETY: Libretro environment callback registration.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+extern "C" fn retro_set_environment(callback: Option<Environment>) {
+    with_core((), |core| core.callbacks.environment = callback);
+}
+
+// SAFETY: Libretro video callback registration.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+extern "C" fn retro_set_video_refresh(callback: Option<VideoRefresh>) {
+    with_core((), |core| core.callbacks.video_refresh = callback);
+}
+
+// SAFETY: Required Libretro export. The core submits only batched audio.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+extern "C" fn retro_set_audio_sample(_callback: Option<AudioSample>) {}
+
+// SAFETY: Libretro batch audio callback registration.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+extern "C" fn retro_set_audio_sample_batch(callback: Option<AudioBatch>) {
+    with_core((), |core| core.callbacks.audio_batch = callback);
+}
+
+// SAFETY: Libretro input-poll callback registration.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+extern "C" fn retro_set_input_poll(callback: Option<InputPoll>) {
+    with_core((), |core| core.callbacks.input_poll = callback);
+}
+
+// SAFETY: Libretro input-state callback registration.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+extern "C" fn retro_set_input_state(callback: Option<InputState>) {
+    with_core((), |core| core.callbacks.input_state = callback);
+}
+
+// SAFETY: Libretro initialization export, called after environment registration.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+extern "C" fn retro_init() {
+    with_core((), |core| {
+        core.game = None;
+        core.device = DEVICE_JOYPAD;
+        core.callbacks.init_log();
+    });
+}
+
+// SAFETY: Libretro deinitialization export. No frontend pointer is retained.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+extern "C" fn retro_deinit() {
+    with_core((), |core| *core = Core::new());
+}
+
+// SAFETY: The frontend allocates writable storage for retro_system_info.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn retro_get_system_info(info: *mut SystemInfo) {
+    if !info.is_null() && info.is_aligned() {
+        // SAFETY: By the callback contract, the pointer names a writable
+        // structure. All three strings have static storage.
+        unsafe {
+            info.write(SystemInfo {
+                library_name: c"Kilox".as_ptr(),
+                library_version: concat!(env!("CARGO_PKG_VERSION"), "\0").as_ptr().cast(),
+                valid_extensions: c"jar".as_ptr(),
+                need_fullpath: false,
+                block_extract: false,
+            });
+        }
+    }
+}
+
+// SAFETY: The frontend allocates writable storage for retro_system_av_info.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn retro_get_system_av_info(info: *mut AvInfo) {
+    if !info.is_null() && info.is_aligned() {
+        // SAFETY: By the callback contract, the pointer names a writable structure.
+        unsafe {
+            info.write(AvInfo {
+                geometry: Geometry {
+                    base_width: WIDTH,
+                    base_height: HEIGHT,
+                    max_width: WIDTH,
+                    max_height: HEIGHT,
+                    aspect_ratio: WIDTH as f32 / HEIGHT as f32,
+                },
+                timing: Timing {
+                    fps: f64::from(FRAME_RATE),
+                    sample_rate: f64::from(SAMPLE_RATE),
+                },
+            });
+        }
+    }
+}
+
+// SAFETY: The frontend's content pointers are valid throughout retro_load_game.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn retro_load_game(info: *const GameInfo) -> bool {
+    with_core(false, |core| {
+        let load = || {
+            if info.is_null() || !info.is_aligned() {
+                return Err(LoadError::MissingContent);
+            }
+            if !core.callbacks.negotiate_video() {
+                return Err(LoadError::PixelFormatRejected);
+            }
+            // SAFETY: The frontend supplies a readable GameInfo and readable
+            // content data/path for the duration of this export.
+            let jar = unsafe { content::read(&*info) }?;
+            Game::new(jar).map_err(LoadError::from)
+        };
+        match load() {
+            Ok(game) => {
+                core.game = Some(game);
+                true
+            }
+            Err(error) => {
+                core.callbacks.error(format_args!("Kilox load: {error}"));
+                false
+            }
+        }
+    })
+}
+
+// SAFETY: Libretro unload export, which releases the engine and content buffers.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+extern "C" fn retro_unload_game() {
+    with_core((), |core| core.game = None);
+}
+
+// SAFETY: Libretro frame export. AV buffers are borrowed only during callbacks.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+extern "C" fn retro_run() {
+    with_core((), Core::frame);
+}
+
+// SAFETY: Libretro reset export, which reboots the currently owned JAR.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+extern "C" fn retro_reset() {
+    with_core((), |core| {
+        if let Some(game) = &mut core.game {
+            if let Err(error) = game.reset() {
+                core.callbacks.error(format_args!("Kilox reset: {error}"));
+            }
+        }
+    });
+}
+
+// SAFETY: Libretro controller selection export. Only port zero has guest input.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+extern "C" fn retro_set_controller_port_device(port: c_uint, device: c_uint) {
+    if port == 0 {
+        with_core((), |core| core.device = device & DEVICE_MASK);
+    }
+}
+
+// SAFETY: Libretro region export. Handheld cores report RETRO_REGION_NTSC.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+extern "C" fn retro_get_region() -> c_uint {
+    abi::REGION_NTSC
+}
+
+// SAFETY: Libretro reports unavailable serialization with a size of zero.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+extern "C" fn retro_serialize_size() -> usize {
+    0
+}
+
+// SAFETY: Unsupported serialization does not access the frontend buffer.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+extern "C" fn retro_serialize(_data: *mut c_void, _size: usize) -> bool {
+    false
+}
+
+// SAFETY: Unsupported serialization does not access the frontend buffer.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+extern "C" fn retro_unserialize(_data: *const c_void, _size: usize) -> bool {
+    false
+}
+
+// SAFETY: No cheat state is exposed at this ABI entry point.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+extern "C" fn retro_cheat_reset() {}
+
+// SAFETY: Unsupported cheats do not access the frontend string.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+extern "C" fn retro_cheat_set(_index: c_uint, _enabled: bool, _code: *const c_char) {}
+
+// SAFETY: Unsupported subsystems do not access the frontend game array.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+extern "C" fn retro_load_game_special(
+    _kind: c_uint,
+    _games: *const GameInfo,
+    _count: usize,
+) -> bool {
+    false
+}
+
+// SAFETY: Guest memory is not exported as a raw pointer.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+extern "C" fn retro_get_memory_data(_id: c_uint) -> *mut c_void {
+    std::ptr::null_mut()
+}
+
+// SAFETY: Libretro represents unavailable memory regions with size zero.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+extern "C" fn retro_get_memory_size(_id: c_uint) -> usize {
+    0
+}
+
+#[cfg(test)]
+mod tests;
