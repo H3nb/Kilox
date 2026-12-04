@@ -1,9 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#[cfg(feature = "legacy-checkpoint")]
-use std::{
-    io::{self, Read, Write},
-    process::{Command, Stdio},
-};
 
 use kilox::{
     execution::Value,
@@ -55,45 +50,4 @@ fn with_backlight_enabled() -> MidletRuntime {
 fn guest_backlight_request_is_checked_and_cleared_on_pause() {
     let mut vm = with_backlight_enabled();
     pause(&mut vm);
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn requested_backlight_is_checked_and_survives_a_fresh_process() {
-    const RESTORING: &str = "KILOX_DEVICE_LIGHTS_RESTORE";
-    let mut vm = runtime();
-    assert_eq!(vm.session().backlight_level(), None);
-    if std::env::var_os(RESTORING).is_some() {
-        let mut image = Vec::new();
-        io::stdin().read_to_end(&mut image).unwrap();
-        vm.restore_checkpoint(&image).unwrap();
-        assert_eq!(vm.checkpoint().unwrap(), image);
-        assert_eq!(vm.session().backlight_level(), Some(75));
-        pause(&mut vm);
-        return;
-    }
-
-    let mut vm = with_backlight_enabled();
-    let image = vm.checkpoint().unwrap();
-    pause(&mut vm);
-
-    let mut child = Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "requested_backlight_is_checked_and_survives_a_fresh_process",
-        ])
-        .env(RESTORING, "1")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child.stdin.take().unwrap().write_all(&image).unwrap();
-    let output = child.wait_with_output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
 }

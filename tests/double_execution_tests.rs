@@ -1,13 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-#[cfg(feature = "legacy-checkpoint")]
-use std::{
-    fs,
-    path::PathBuf,
-    process::Command,
-    time::{SystemTime, UNIX_EPOCH},
-};
-
 use kilox::{
     execution::{IntFrame, SchedulerStep, Value},
     session::{MidletRuntime, MidletState},
@@ -102,80 +94,4 @@ fn doubles_in_fields_and_live_frames_preserve_operands() {
     }
     assert_combine_frame(&vm);
     finish(&mut vm);
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn double_process_worker() {
-    let Ok(mode) = std::env::var("KILOX_DOUBLE_MODE") else {
-        return;
-    };
-    let directory = PathBuf::from(std::env::var_os("KILOX_DOUBLE_PATH").unwrap());
-    let mut vm = runtime();
-    match mode.as_str() {
-        "produce" => {
-            vm.run(8_000).unwrap();
-            vm.request_start().unwrap();
-            vm.run(8_000).unwrap();
-            assert_phase_one(&vm);
-            fs::write(directory.join("fields"), vm.checkpoint().unwrap()).unwrap();
-            begin_second_start(&mut vm);
-            for _ in 0..2_000 {
-                if combine_frame(&vm).is_some_and(|frame| frame.operand_stack().len() == 2) {
-                    break;
-                }
-                assert!(!matches!(vm.step().unwrap(), SchedulerStep::Complete));
-            }
-            assert_combine_frame(&vm);
-            fs::write(directory.join("frame"), vm.checkpoint().unwrap()).unwrap();
-            finish(&mut vm);
-            fs::write(directory.join("expected"), vm.checkpoint().unwrap()).unwrap();
-        }
-        "restore" => {
-            let expected = fs::read(directory.join("expected")).unwrap();
-            for state in ["fields", "frame"] {
-                let checkpoint = fs::read(directory.join(state)).unwrap();
-                vm.restore_checkpoint(&checkpoint).unwrap();
-                assert_eq!(vm.checkpoint().unwrap(), checkpoint);
-                if state == "fields" {
-                    assert_phase_one(&vm);
-                    begin_second_start(&mut vm);
-                } else {
-                    assert_combine_frame(&vm);
-                }
-                finish(&mut vm);
-                assert_eq!(vm.checkpoint().unwrap(), expected);
-            }
-        }
-        _ => panic!("unknown double worker mode"),
-    }
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn doubles_in_fields_and_live_frames_resume_in_a_separate_process() {
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path = std::env::temp_dir().join(format!("kilox-double-{}-{nonce}", std::process::id()));
-    fs::create_dir(&path).unwrap();
-    for mode in ["produce", "restore"] {
-        let child = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "double_process_worker", "--nocapture"])
-            .env("KILOX_DOUBLE_MODE", mode)
-            .env("KILOX_DOUBLE_PATH", &path)
-            .output()
-            .unwrap();
-        assert!(
-            child.status.success(),
-            "{mode}: {} {}",
-            String::from_utf8_lossy(&child.stdout),
-            String::from_utf8_lossy(&child.stderr)
-        );
-    }
-    for name in ["fields", "frame", "expected"] {
-        fs::remove_file(path.join(name)).unwrap();
-    }
-    fs::remove_dir(path).unwrap();
 }

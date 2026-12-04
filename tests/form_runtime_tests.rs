@@ -1,13 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-#[cfg(feature = "legacy-checkpoint")]
-use std::{
-    fs,
-    path::PathBuf,
-    process::Command,
-    time::{SystemTime, UNIX_EPOCH},
-};
-
 use kilox::{
     execution::{SchedulerStep, Value},
     session::{KeyInput, MidletRuntime, MidletState, TimedInput},
@@ -120,76 +112,4 @@ fn form_pixels_and_item_ownership_follow_scroll_and_launch() {
     assert_ne!(*vm.session().surface(), initial);
     assert_eq!(field(&vm, b"initialDiagnostic"), Some(Value::Int(42)));
     continue_from_scroll(&mut vm);
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn form_process_worker() {
-    let Ok(mode) = std::env::var("KILOX_FORM_CHECKPOINT_MODE") else {
-        return;
-    };
-    let path = PathBuf::from(std::env::var_os("KILOX_FORM_CHECKPOINT_PATH").unwrap());
-    let mut vm = runtime();
-    match mode.as_str() {
-        "produce" => {
-            vm.run(4_000).unwrap();
-            assert_eq!(vm.state(), Some(MidletState::Paused));
-            start_until_append_has_run(&mut vm);
-            fs::write(path.with_extension("active"), vm.checkpoint().unwrap()).unwrap();
-            vm.run(4_000).unwrap();
-            assert_eq!(vm.state(), Some(MidletState::Active));
-            let initial = vm.session().surface().clone();
-            assert!(initial.pixels().contains(&0xffff_ffff));
-            assert!(initial.pixels().iter().any(|pixel| *pixel != 0xffff_ffff));
-            scroll(&mut vm, -2);
-            assert_ne!(*vm.session().surface(), initial);
-            fs::write(&path, vm.checkpoint().unwrap()).unwrap();
-            continue_from_scroll(&mut vm);
-            fs::write(path.with_extension("expected"), vm.checkpoint().unwrap()).unwrap();
-        }
-        "restore" => {
-            vm.restore_checkpoint(&fs::read(path.with_extension("active")).unwrap())
-                .unwrap();
-            vm.run(4_000).unwrap();
-            assert_eq!(field(&vm, b"initialDiagnostic"), Some(Value::Int(42)));
-            vm = runtime();
-            let image = fs::read(&path).unwrap();
-            vm.restore_checkpoint(&image).unwrap();
-            assert_eq!(vm.checkpoint().unwrap(), image);
-            continue_from_scroll(&mut vm);
-            assert_eq!(
-                vm.checkpoint().unwrap(),
-                fs::read(path.with_extension("expected")).unwrap()
-            );
-        }
-        _ => panic!("unknown Form worker mode"),
-    }
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn form_pixels_and_item_ownership_resume_in_a_separate_process() {
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path =
-        std::env::temp_dir().join(format!("kilox-form-{}-{nonce}.image", std::process::id()));
-    for mode in ["produce", "restore"] {
-        let child = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "form_process_worker", "--nocapture"])
-            .env("KILOX_FORM_CHECKPOINT_MODE", mode)
-            .env("KILOX_FORM_CHECKPOINT_PATH", &path)
-            .output()
-            .unwrap();
-        assert!(
-            child.status.success(),
-            "{mode}: {} {}",
-            String::from_utf8_lossy(&child.stdout),
-            String::from_utf8_lossy(&child.stderr)
-        );
-    }
-    fs::remove_file(path.with_extension("expected")).unwrap();
-    fs::remove_file(path.with_extension("active")).unwrap();
-    fs::remove_file(path).unwrap();
 }

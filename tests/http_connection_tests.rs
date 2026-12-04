@@ -14,11 +14,7 @@ use std::{
 };
 
 const CLASS: &[u8] = b"HttpGetProof";
-#[cfg(feature = "legacy-checkpoint")]
-use std::{fs, path::PathBuf, process::Command, time::SystemTime};
 
-#[cfg(feature = "legacy-checkpoint")]
-const TRANSFER: &str = "KILOX_HTTP_GET_CHECKPOINT";
 const BODY: &[u8] = &[0x11, 0x22, 0x33, 0x44, 0x55];
 
 fn roots(method: &[u8]) -> [(&'static [u8], &[u8], &'static [u8]); 2] {
@@ -144,35 +140,6 @@ fn assert_guest_io_failure(transport: TestTransport, calls: &AtomicUsize) {
     );
 }
 
-#[cfg(feature = "legacy-checkpoint")]
-fn checkpoint_path() -> PathBuf {
-    std::env::temp_dir().join(format!(
-        "kilox-http-get-{}-{}.image",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ))
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn restore_http_response_in_fresh_process() {
-    let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
-        return;
-    };
-    let mut vm = session(b"checkpointedRead");
-    let (poisoned, calls) = transport(&[0x99, 0x98, 0x97, 0x96, 0x95], None);
-    vm.set_http_transport(poisoned);
-    let image = fs::read(path).unwrap();
-    vm.restore_checkpoint(&image).unwrap();
-    assert_eq!(vm.checkpoint().unwrap(), image);
-    assert_eq!(vm.run(20_000), SchedulerRunStop::Complete);
-    assert_returned(&vm, BODY.iter().map(|byte| i32::from(*byte)).sum());
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
-}
-
 fn with_a_partially_read_response() -> HeadlessSession {
     let mut vm = session(b"checkpointedRead");
     let (transport, calls) = transport(BODY, Some("http://example.test/checkpoint"));
@@ -202,28 +169,4 @@ fn buffered_body_completes_without_reissuing_the_request() {
     assert_eq!(vm.run(20_000), SchedulerRunStop::Complete);
     assert_returned(&vm, BODY.iter().map(|byte| i32::from(*byte)).sum());
     assert_eq!(calls.load(Ordering::SeqCst), 0);
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn buffered_body_and_cursor_restore_in_a_fresh_process() {
-    let vm = with_a_partially_read_response();
-    let path = checkpoint_path();
-    fs::write(&path, vm.checkpoint().unwrap()).unwrap();
-    let result = Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "restore_http_response_in_fresh_process",
-            "--nocapture",
-        ])
-        .env(TRANSFER, &path)
-        .output()
-        .unwrap();
-    fs::remove_file(path).unwrap();
-    assert!(
-        result.status.success(),
-        "{} {}",
-        String::from_utf8_lossy(&result.stdout),
-        String::from_utf8_lossy(&result.stderr)
-    );
 }

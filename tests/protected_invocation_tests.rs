@@ -1,12 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-#[cfg(feature = "legacy-checkpoint")]
-use std::{
-    fs,
-    process::Command,
-    time::{SystemTime, UNIX_EPOCH},
-};
-
 use kilox::{
     classfile::parse_class,
     execution::{
@@ -33,8 +26,6 @@ const BASE_NAME: &[u8] = b"org/j2mevm/protectedproof/ProtectedBase";
 const CHILD_NAME: &[u8] = b"org/j2mevm/protectedproof/other/ProtectedChild";
 const UNRELATED_NAME: &[u8] = b"org/j2mevm/protectedproof/other/UnrelatedProbe";
 const PROOF_NAME: &[u8] = b"org/j2mevm/protectedproof/ProtectedAccessProof";
-#[cfg(feature = "legacy-checkpoint")]
-const TRANSFER: &str = "KILOX_PROTECTED_INVOKE_CHECKPOINT";
 
 fn program(base: &[u8], owner: &[u8], entry: &[u8]) -> Result<IntProgram, ReferenceProgramError> {
     IntProgram::prepare_class_bundle_from_bytes(
@@ -61,20 +52,6 @@ fn in_protected_super_call(machine: &IntMachine) -> bool {
         && machine.method_owner_name(machine.frames()[callee_depth].method_id()) == Some(BASE_NAME)
 }
 
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn protected_invocation_restore_worker() {
-    let Some(file) = std::env::var_os(TRANSFER) else {
-        return;
-    };
-    let mut machine = machine();
-    let image = fs::read(file).unwrap();
-    machine.restore_checkpoint(&image).unwrap();
-    assert!(in_protected_super_call(&machine));
-    assert_eq!(machine.checkpoint().unwrap(), image);
-    assert_eq!(machine.run(1_000), Some(42));
-}
-
 fn inside_protected_super_call() -> IntMachine {
     let mut source = machine();
     for _ in 0..1_000 {
@@ -91,37 +68,6 @@ fn inside_protected_super_call() -> IntMachine {
 fn protected_calls_dispatch_and_super_call_completes() {
     let mut source = inside_protected_super_call();
     assert_eq!(source.run(1_000), Some(42));
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn protected_calls_dispatch_and_a_super_call_restores_in_a_new_process() {
-    let mut source = inside_protected_super_call();
-    let image = source.checkpoint().unwrap();
-    assert_eq!(source.run(1_000), Some(42));
-
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path = std::env::temp_dir().join(format!("kilox-protected-{}-{nonce}", std::process::id()));
-    fs::write(&path, image).unwrap();
-    let child = Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "protected_invocation_restore_worker",
-            "--nocapture",
-        ])
-        .env(TRANSFER, &path)
-        .output()
-        .unwrap();
-    fs::remove_file(path).unwrap();
-    assert!(
-        child.status.success(),
-        "{} {}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
-    );
 }
 
 #[test]

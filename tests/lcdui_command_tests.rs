@@ -4,8 +4,6 @@ use kilox::{
     session::{MidletError, MidletRuntime, MidletState},
     surface::Surface,
 };
-#[cfg(feature = "legacy-checkpoint")]
-use std::{fs, path::PathBuf, process::Command};
 
 fn runtime() -> MidletRuntime {
     MidletRuntime::new(
@@ -115,70 +113,4 @@ fn queued_command_delivery_completes_exactly_once() {
     vm.run(1_000).unwrap();
     assert_delivered(&vm, 2);
     assert!(vm.session().scheduler().visible_commands().next().is_none());
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn command_process_worker() {
-    let Ok(mode) = std::env::var("KILOX_COMMAND_MODE") else {
-        return;
-    };
-    let path = PathBuf::from(std::env::var_os("KILOX_COMMAND_IMAGE").unwrap());
-    let mut vm = if mode == "produce" {
-        let mut vm = started();
-        let (canvas, command) = command_handles(&vm);
-        vm.activate_command(canvas, command).unwrap();
-        fs::write(&path, vm.checkpoint().unwrap()).unwrap();
-        vm
-    } else {
-        assert_eq!(mode, "restore");
-        let mut vm = runtime();
-        vm.restore_checkpoint(&fs::read(&path).unwrap()).unwrap();
-        vm
-    };
-    assert_delivered(&vm, 0);
-    vm.run(1_000).unwrap();
-    assert_delivered(&vm, 1);
-    let (canvas, command) = command_handles(&vm);
-    vm.activate_command(canvas, command).unwrap();
-    vm.run(1_000).unwrap();
-    assert_delivered(&vm, 2);
-    assert!(vm.session().scheduler().visible_commands().next().is_none());
-    if mode == "produce" {
-        fs::write(path.with_extension("expected"), vm.checkpoint().unwrap()).unwrap();
-    } else {
-        assert_eq!(
-            vm.checkpoint().unwrap(),
-            fs::read(path.with_extension("expected")).unwrap()
-        );
-    }
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn command_delivery_resumes_in_a_fresh_process() {
-    let path = std::env::temp_dir().join(format!(
-        "kilox-command-{}-{}.image",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    for mode in ["produce", "restore"] {
-        let child = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "command_process_worker", "--nocapture"])
-            .env("KILOX_COMMAND_MODE", mode)
-            .env("KILOX_COMMAND_IMAGE", &path)
-            .output()
-            .unwrap();
-        assert!(
-            child.status.success(),
-            "{mode}: {} {}",
-            String::from_utf8_lossy(&child.stdout),
-            String::from_utf8_lossy(&child.stderr)
-        );
-    }
-    fs::remove_file(path.with_extension("expected")).unwrap();
-    fs::remove_file(path).unwrap();
 }

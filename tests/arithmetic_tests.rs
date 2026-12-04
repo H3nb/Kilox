@@ -3,9 +3,6 @@ use kilox::execution::{IntMachine, IntProgram, ObjectId, SchedulerRunStop, Step,
 use kilox::session::{CallbackEntry, HeadlessSession, MidletRuntime, MidletState};
 use kilox::surface::Surface;
 
-#[cfg(feature = "legacy-checkpoint")]
-use kilox::{execution::CheckpointError, session::SessionError};
-
 const JAR: &[u8] = include_bytes!("fixtures/arithmetic-45_3.jar");
 const CLASS: &[u8] = include_bytes!("fixtures/compiled/ArithmeticProof.class");
 const CALLBACK_JAR: &[u8] = include_bytes!("fixtures/arithmetic-callback-45_3.jar");
@@ -92,13 +89,6 @@ fn arithmetic_and_caught_fault_frames_resume_at_each_instruction() {
             let mut reference = source.fork_detached();
             assert_eq!(reference.run(2_000), Some(42));
             for _ in 0..2_000 {
-                #[cfg(feature = "legacy-checkpoint")]
-                {
-                    let image = source.checkpoint().unwrap();
-                    let mut restored = prepare(entry, bundle);
-                    restored.restore_checkpoint(&image).unwrap();
-                    assert_eq!(restored.checkpoint().unwrap(), image);
-                }
                 let mut restored = source.fork_detached();
                 assert_eq!(restored.run(2_000), Some(42));
                 assert_eq!(restored, reference);
@@ -114,36 +104,12 @@ fn arithmetic_and_caught_fault_frames_resume_at_each_instruction() {
     }
 }
 
-#[cfg(feature = "legacy-checkpoint")]
-fn rechecksum_core(image: &mut [u8]) {
-    let body = [&image[..16], &image[20..]].concat();
-    image[16..20].copy_from_slice(&rawzip::crc32(&body).to_be_bytes());
-}
-
 #[test]
 fn caught_arithmetic_state_requires_its_runtime_before_target_mutation() {
     for bundle in [false, true] {
         let mut source = prepare(b"caughtRoot", bundle);
         stop_after_catch(&mut source);
         let fault = saved_fault(&source).unwrap();
-        #[cfg(feature = "legacy-checkpoint")]
-        let mut target = {
-            let image = source.checkpoint().unwrap();
-            assert_eq!(&image[8..12], &[0, 7, 0, 11]);
-            let mut target = prepare(b"caughtRoot", bundle);
-            let original = target.checkpoint().unwrap();
-            let mut bad = image.clone();
-            bad[10..12].copy_from_slice(&7u16.to_be_bytes());
-            rechecksum_core(&mut bad);
-            assert_eq!(
-                target.restore_checkpoint(&bad),
-                Err(CheckpointError::UnsupportedRuntimeVersion)
-            );
-            assert_eq!(target.checkpoint().unwrap(), original);
-            target.restore_checkpoint(&image).unwrap();
-            target
-        };
-        #[cfg(not(feature = "legacy-checkpoint"))]
         let mut target = source.fork_detached();
         assert_eq!(target, source);
         assert_eq!(saved_fault(&target), Some(fault));
@@ -174,7 +140,7 @@ fn callback_session() -> HeadlessSession {
 }
 
 #[test]
-fn array_free_independent_callbacks_keep_arithmetic_profile_during_restore() {
+fn array_free_independent_callbacks_preserve_arithmetic_results() {
     let pending = || {
         let mut source = callback_session();
         assert_eq!(source.run(1_000), SchedulerRunStop::Complete);
@@ -185,36 +151,6 @@ fn array_free_independent_callbacks_keep_arithmetic_profile_during_restore() {
         (source, context)
     };
     let (mut source, context) = pending();
-    #[cfg(feature = "legacy-checkpoint")]
-    let mut target = {
-        let image = source.checkpoint().unwrap();
-        assert_eq!(&image[62..66], &[0, 7, 0, 22]);
-
-        let mut target = callback_session();
-        assert_eq!(target.run(1_000), SchedulerRunStop::Complete);
-        let original = target.checkpoint().unwrap();
-        for downgraded in [15u16, 21] {
-            let mut bad = image.clone();
-            let core_len = u32::from_be_bytes(bad[42..46].try_into().unwrap()) as usize;
-            bad[64..66].copy_from_slice(&downgraded.to_be_bytes());
-            rechecksum_core(&mut bad[54..54 + core_len]);
-            let end = bad.len() - 4;
-            let checksum = rawzip::crc32(&bad[..end]);
-            bad[end..].copy_from_slice(&checksum.to_be_bytes());
-            assert_eq!(
-                target.restore_checkpoint(&bad),
-                Err(SessionError::CoreCheckpoint(
-                    CheckpointError::ProgramMismatch
-                ))
-            );
-            assert_eq!(target.checkpoint().unwrap(), original);
-        }
-        target.pause();
-        target.set_speed_percent(200).unwrap();
-        target.restore_checkpoint(&image).unwrap();
-        target
-    };
-    #[cfg(not(feature = "legacy-checkpoint"))]
     let mut target = {
         let (mut vm, _) = pending();
         vm.pause();
@@ -246,8 +182,6 @@ fn array_free_independent_callbacks_keep_arithmetic_profile_during_restore() {
         target.scheduler().exception_class_name(fault),
         Some("java.lang.ArithmeticException")
     );
-    #[cfg(feature = "legacy-checkpoint")]
-    assert_eq!(target.checkpoint().unwrap(), source.checkpoint().unwrap());
 }
 
 fn arithmetic_midlet() -> MidletRuntime {
@@ -260,7 +194,7 @@ fn arithmetic_midlet() -> MidletRuntime {
 }
 
 #[test]
-fn midlet_restore_combines_arithmetic_images_arrays_copy_and_notifications() {
+fn midlet_combines_arithmetic_images_arrays_copy_and_notifications() {
     let pending_start = || {
         let mut source = arithmetic_midlet();
         assert_eq!(source.run(1_000), Ok(SchedulerRunStop::Complete));
@@ -268,16 +202,6 @@ fn midlet_restore_combines_arithmetic_images_arrays_copy_and_notifications() {
         source
     };
     let mut source = pending_start();
-    #[cfg(feature = "legacy-checkpoint")]
-    let target = {
-        let pending = source.checkpoint().unwrap();
-        assert_eq!(&pending[8..10], &3u16.to_be_bytes());
-        assert_eq!(&pending[81..85], &[0, 9, 0, 22]);
-        let mut target = arithmetic_midlet();
-        target.restore_checkpoint(&pending).unwrap();
-        target
-    };
-    #[cfg(not(feature = "legacy-checkpoint"))]
     let target = pending_start();
     let catch_fault = |mut target: MidletRuntime| {
         let receiver = target.session().scheduler().launch_receiver().unwrap();
@@ -298,15 +222,6 @@ fn midlet_restore_combines_arithmetic_images_arrays_copy_and_notifications() {
         target
     };
     let mut target = catch_fault(target);
-    #[cfg(feature = "legacy-checkpoint")]
-    let mut restored = {
-        let image = target.checkpoint().unwrap();
-        let mut restored = arithmetic_midlet();
-        restored.restore_checkpoint(&image).unwrap();
-        assert_eq!(restored.checkpoint().unwrap(), image);
-        restored
-    };
-    #[cfg(not(feature = "legacy-checkpoint"))]
     let mut restored = catch_fault(pending_start());
     assert_eq!(restored.run(1_000), Ok(SchedulerRunStop::Complete));
     assert_eq!(restored.state(), Some(MidletState::Paused));
@@ -352,13 +267,6 @@ fn midlet_restore_combines_arithmetic_images_arrays_copy_and_notifications() {
         )
     );
     assert_eq!(target.run(1_000), Ok(SchedulerRunStop::Complete));
-    #[cfg(feature = "legacy-checkpoint")]
-    assert_eq!(restored.checkpoint().unwrap(), target.checkpoint().unwrap());
-    #[cfg(feature = "legacy-checkpoint")]
-    source
-        .restore_checkpoint(&restored.checkpoint().unwrap())
-        .unwrap();
-    #[cfg(not(feature = "legacy-checkpoint"))]
     assert_eq!(source.run(1_000), Ok(SchedulerRunStop::Complete));
     assert_eq!(source.state(), Some(MidletState::Paused));
 }

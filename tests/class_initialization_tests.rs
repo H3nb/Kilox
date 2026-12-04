@@ -5,12 +5,7 @@ use kilox::{
     session::{MidletRuntime, MidletState},
     surface::Surface,
 };
-#[cfg(feature = "legacy-checkpoint")]
-use std::{fs, path::PathBuf, process::Command, time::SystemTime};
 use std::{io::Write, sync::OnceLock};
-
-#[cfg(feature = "legacy-checkpoint")]
-const TRANSFER: &str = "KILOX_CLASS_INIT_TRANSFER";
 
 fn midlet() -> MidletRuntime {
     const MANIFEST: &[u8] = b"Manifest-Version: 1.0\n\
@@ -125,28 +120,6 @@ fn complete(vm: &mut MidletRuntime) {
     }
 }
 
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn initializer_restore_worker() {
-    let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
-        return;
-    };
-    let active = fs::read(&path).unwrap();
-    let expected = fs::read(path.with_extension("final")).unwrap();
-    let mut vm = midlet();
-    vm.restore_checkpoint(&active).unwrap();
-    assert_eq!(vm.checkpoint().unwrap(), active);
-    complete(&mut vm);
-    assert_eq!(vm.checkpoint().unwrap(), expected);
-    let mut restored = midlet();
-    restored.restore_checkpoint(&expected).unwrap();
-    assert_eq!(restored.checkpoint().unwrap(), expected);
-    for runtime in [&mut vm, &mut restored] {
-        pause_after_initialization(runtime);
-    }
-    assert_eq!(vm.checkpoint().unwrap(), restored.checkpoint().unwrap());
-}
-
 fn with_thread_waiting_on_initialization() -> MidletRuntime {
     let mut vm = midlet();
     assert_eq!(vm.run(128).unwrap(), SchedulerRunStop::Complete);
@@ -180,37 +153,6 @@ fn recursive_initialization_releases_the_waiting_thread() {
     let mut vm = with_thread_waiting_on_initialization();
     complete(&mut vm);
     pause_after_initialization(&mut vm);
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn recursive_initialization_and_a_waiting_thread_survive_fresh_process_restore() {
-    let mut vm = with_thread_waiting_on_initialization();
-    let active = vm.checkpoint().unwrap();
-    complete(&mut vm);
-
-    let nonce = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path =
-        std::env::temp_dir().join(format!("kilox-class-init-{}-{nonce}", std::process::id()));
-    let expected = path.with_extension("final");
-    fs::write(&path, active).unwrap();
-    fs::write(&expected, vm.checkpoint().unwrap()).unwrap();
-    let child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "initializer_restore_worker", "--nocapture"])
-        .env(TRANSFER, &path)
-        .output();
-    fs::remove_file(path).unwrap();
-    fs::remove_file(expected).unwrap();
-    let child = child.unwrap();
-    assert!(
-        child.status.success(),
-        "{} {}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
-    );
 }
 
 #[test]

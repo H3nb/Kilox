@@ -5,15 +5,11 @@ use kilox::{
     session::{MidletHeapProfile, MidletRuntime, MidletState},
     surface::Surface,
 };
-#[cfg(feature = "legacy-checkpoint")]
-use std::{fs, path::PathBuf, process::Command, time::SystemTime};
 use std::{io::Write, sync::OnceLock};
 
 const WIDTH: u32 = 64;
 const HEIGHT: u32 = 40;
 const NORMAL_HEIGHT: i32 = 16;
-#[cfg(feature = "legacy-checkpoint")]
-const TRANSFER: &str = "KILOX_CANVAS_MODE_TRANSFER";
 const WAKE: u64 = 10_000_000;
 
 fn runtime() -> MidletRuntime {
@@ -119,19 +115,6 @@ fn resume_and_exit_full_screen(vm: &mut MidletRuntime) {
     assert_frame(vm, 3, NORMAL_HEIGHT, 0xffff_ffff);
 }
 
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn canvas_mode_restore_worker() {
-    let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
-        return;
-    };
-    let image = fs::read(path).unwrap();
-    let mut vm = runtime();
-    vm.restore_checkpoint(&image).unwrap();
-    assert_eq!(vm.checkpoint().unwrap(), image);
-    resume_and_exit_full_screen(&mut vm);
-}
-
 fn after_full_screen_request() -> MidletRuntime {
     let mut vm = runtime();
     vm.run(2_000).unwrap();
@@ -151,32 +134,6 @@ fn game_canvas_mode_resizes_and_clips_before_paint() {
     resume_and_exit_full_screen(&mut vm);
 }
 
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn game_canvas_mode_resizes_and_clips_before_paint_across_processes() {
-    let mut vm = after_full_screen_request();
-    let nanos = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path =
-        std::env::temp_dir().join(format!("kilox-canvas-mode-{}-{nanos}", std::process::id()));
-    fs::write(&path, vm.checkpoint().unwrap()).unwrap();
-    let result = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "canvas_mode_restore_worker", "--nocapture"])
-        .env(TRANSFER, &path)
-        .output();
-    fs::remove_file(path).unwrap();
-    let child = result.unwrap();
-    assert!(
-        child.status.success(),
-        "{} {}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
-    );
-    resume_and_exit_full_screen(&mut vm);
-}
-
 #[test]
 fn package_resource_support_preserves_full_screen_state() {
     for profile in [
@@ -191,13 +148,6 @@ fn package_resource_support_preserves_full_screen_state() {
         change_mode(&mut source);
         assert_eq!(source.run(2_000).unwrap(), SchedulerRunStop::Quiescent);
 
-        #[cfg(feature = "legacy-checkpoint")]
-        {
-            let image = source.checkpoint().unwrap();
-            let mut restored = runtime_with_resources(true, profile);
-            restored.restore_checkpoint(&image).unwrap();
-            assert_eq!(restored.checkpoint().unwrap(), image);
-        }
         resume_and_exit_full_screen(&mut source);
     }
 }

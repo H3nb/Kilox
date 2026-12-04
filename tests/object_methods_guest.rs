@@ -1,9 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#[cfg(feature = "legacy-checkpoint")]
-use std::{
-    io::{self, Read, Write},
-    process::{Command, Stdio},
-};
 
 use kilox::execution::{IntProgram, SchedulerMachine, SchedulerRunStop, SchedulerTerminalOutcome};
 
@@ -56,43 +51,4 @@ fn in_string_equality() -> SchedulerMachine {
 fn object_methods_dispatch_through_guest_string_equality() {
     let machine = in_string_equality();
     finish(machine);
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn object_methods_dispatch_and_recover_in_a_new_process() {
-    const TRANSFER: &str = "KILOX_OBJECT_METHODS_RESTORE";
-    let mut machine = machine();
-    if std::env::var_os(TRANSFER).is_some() {
-        let mut image = Vec::new();
-        io::stdin().read_to_end(&mut image).unwrap();
-        machine.restore_checkpoint(&image).unwrap();
-        assert_eq!(machine.checkpoint().unwrap(), image);
-        finish(machine);
-        return;
-    }
-
-    let machine = in_string_equality();
-    let image = machine.checkpoint().unwrap();
-    finish(machine);
-
-    let mut child = Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "object_methods_dispatch_and_recover_in_a_new_process",
-        ])
-        .env(TRANSFER, "1")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child.stdin.take().unwrap().write_all(&image).unwrap();
-    let output = child.wait_with_output().unwrap();
-    assert!(
-        output.status.success(),
-        "{} {}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
-    );
 }

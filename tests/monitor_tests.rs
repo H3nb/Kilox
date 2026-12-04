@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#[cfg(feature = "legacy-checkpoint")]
-use kilox::execution::CheckpointError;
 use kilox::execution::{
     HostObjectHandle, IntProgram, ObjectId, PrepareErrorKind, ReferenceProgramError,
     SchedulerMachine, SchedulerRunStop, SchedulerStep, SchedulerTerminalOutcome,
@@ -107,114 +105,10 @@ fn finish(vm: &mut SchedulerMachine) -> Vec<SchedulerStep> {
     panic!("scheduler exceeded its bounded instruction window");
 }
 
-#[cfg(feature = "legacy-checkpoint")]
-fn read_u16(image: &[u8], cursor: &mut usize) -> usize {
-    let value = u16::from_be_bytes(image[*cursor..*cursor + 2].try_into().unwrap()) as usize;
-    *cursor += 2;
-    value
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-fn read_u32(image: &[u8], cursor: &mut usize) -> usize {
-    let value = u32::from_be_bytes(image[*cursor..*cursor + 4].try_into().unwrap()) as usize;
-    *cursor += 4;
-    value
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-fn skip_value(image: &[u8], cursor: &mut usize) {
-    let tag = image[*cursor];
-    *cursor += 1;
-    *cursor += match tag {
-        0 | 2 => 0,
-        1 => 4,
-        3 => 2,
-        4 => 8,
-        _ => panic!("unknown encoded value tag {tag}"),
-    };
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-fn first_monitor_entry_offset(image: &[u8]) -> usize {
-    let mut cursor = 20;
-    cursor += 1;
-    let root_count = read_u16(image, &mut cursor);
-    for _ in 0..root_count {
-        for _ in 0..3 {
-            cursor += read_u16(image, &mut cursor);
-        }
-    }
-    let class_count = read_u16(image, &mut cursor);
-    for _ in 0..class_count {
-        cursor += read_u32(image, &mut cursor);
-    }
-    cursor += 8 + 1 + 8;
-    let ready_count = read_u16(image, &mut cursor);
-    cursor += ready_count * 8;
-    let static_count = read_u16(image, &mut cursor);
-    for _ in 0..static_count {
-        skip_value(image, &mut cursor);
-    }
-    let object_count = read_u16(image, &mut cursor);
-    for _ in 0..object_count {
-        cursor += 2 + 2 + 1;
-        let field_count = read_u16(image, &mut cursor);
-        for _ in 0..field_count {
-            skip_value(image, &mut cursor);
-        }
-        match image[cursor] {
-            0 => cursor += 1,
-            1 => {
-                cursor += 1;
-                cursor += 2 + read_u16(image, &mut cursor) * 4;
-            }
-            tag => panic!("unknown trace tag {tag}"),
-        }
-    }
-    let monitor_count = read_u16(image, &mut cursor);
-    for _ in 0..monitor_count {
-        cursor += 2 + 8;
-        cursor += 4;
-        let entry_count = read_u16(image, &mut cursor);
-        if entry_count > 0 {
-            return cursor;
-        }
-        cursor += entry_count * 8;
-    }
-    panic!("checkpoint has no blocked monitor entry")
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-fn rechecksum(image: &mut [u8]) {
-    let mut crc = !0u32;
-    for byte in image[..16].iter().chain(image[20..].iter()) {
-        crc ^= u32::from(*byte);
-        for _ in 0..8 {
-            let mask = 0u32.wrapping_sub(crc & 1);
-            crc = (crc >> 1) ^ (0xedb8_8320 & mask);
-        }
-    }
-    image[16..20].copy_from_slice(&(!crc).to_be_bytes());
-}
-
 #[test]
-fn contended_reentrant_monitor_survives_checkpoint_and_wakes_retrying_context() {
+fn contended_reentrant_monitor_wakes_the_retrying_context() {
     let mut source = prepare(OWNER_ROOTS);
     reach_reentrant_contender_block(&mut source);
-    #[cfg(feature = "legacy-checkpoint")]
-    let mut restored = {
-        let image = source
-            .checkpoint()
-            .expect("encode held and blocked monitor");
-
-        let mut restored = prepare(OWNER_ROOTS);
-        restored
-            .restore_checkpoint(&image)
-            .expect("restore shared monitor owner and blocked entry");
-        assert_eq!(restored.checkpoint().unwrap(), image);
-        restored
-    };
-    #[cfg(not(feature = "legacy-checkpoint"))]
     let mut restored = {
         let mut vm = prepare(OWNER_ROOTS);
         reach_reentrant_contender_block(&mut vm);
@@ -336,42 +230,7 @@ fn all_contexts_blocked_on_monitors_report_quiescence() {
         source.monitor_owner(static_object(&source, b"secondLock")),
         Some(2)
     );
-    #[cfg(feature = "legacy-checkpoint")]
-    {
-        let image = source.checkpoint().expect("encode quiescent monitor graph");
-
-        let mut restored = prepare(DEADLOCK_ROOTS);
-        restored
-            .restore_checkpoint(&image)
-            .expect("restore quiescent graph");
-        assert_eq!(restored.step(), SchedulerStep::Quiescent);
-        assert_eq!(restored.checkpoint().unwrap(), image);
-    }
     assert_eq!(source.step(), SchedulerStep::Quiescent);
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn corrupt_monitor_membership_is_rejected_without_changing_target() {
-    let mut source = prepare(OWNER_ROOTS);
-    reach_reentrant_contender_block(&mut source);
-    let mut malformed = source.checkpoint().expect("encode monitor state");
-    let entry_offset = first_monitor_entry_offset(&malformed);
-    malformed[entry_offset..entry_offset + 8].copy_from_slice(&3u64.to_be_bytes());
-    rechecksum(&mut malformed);
-
-    let mut target = prepare(OWNER_ROOTS);
-    let mut control = prepare(OWNER_ROOTS);
-    reach_reentrant_contender_block(&mut target);
-    reach_reentrant_contender_block(&mut control);
-    let before = target.checkpoint().unwrap();
-    assert_eq!(
-        target.restore_checkpoint(&malformed),
-        Err(CheckpointError::InvalidEncoding)
-    );
-    assert_eq!(target.checkpoint().unwrap(), before);
-    assert_eq!(target.step(), control.step());
-    assert!(!finish(&mut target).is_empty());
 }
 
 #[test]

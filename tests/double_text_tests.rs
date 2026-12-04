@@ -1,13 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-#[cfg(feature = "legacy-checkpoint")]
-use std::{
-    fs,
-    path::PathBuf,
-    process::Command,
-    time::{SystemTime, UNIX_EPOCH},
-};
-
 use kilox::execution::{
     IntMachine, IntProgram, SchedulerMachine, SchedulerRunStop, SchedulerStep,
     SchedulerTerminalOutcome, Step, Value,
@@ -17,8 +9,6 @@ const CLASS: &[u8] = include_bytes!("fixtures/compiled/DoubleTextProof.class");
 const CLASS_NAME: &[u8] = b"DoubleTextProof";
 const OBJECT: &[u8] = b"Ljava/lang/Object;";
 const STRING: &[u8] = b"Ljava/lang/String;";
-#[cfg(feature = "legacy-checkpoint")]
-const TRANSFER: &str = "KILOX_DOUBLE_TEXT_TRANSFER";
 
 #[test]
 fn guest_float_and_double_bit_conversions_preserve_contract_bits() {
@@ -96,24 +86,6 @@ fn finish(vm: &mut SchedulerMachine) {
     }
 }
 
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn restore_double_text_worker() {
-    let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
-        return;
-    };
-    let mut vm = scheduler();
-    let image = fs::read(path.join("caught")).unwrap();
-    vm.restore_checkpoint(&image).unwrap();
-    assert_guest_objects(&vm);
-    assert_eq!(vm.checkpoint().unwrap(), image);
-    finish(&mut vm);
-    assert_eq!(
-        vm.checkpoint().unwrap(),
-        fs::read(path.join("completed")).unwrap()
-    );
-}
-
 #[test]
 fn formatted_double_and_caught_parse_fault_complete() {
     let mut source = scheduler();
@@ -124,36 +96,5 @@ fn formatted_double_and_caught_parse_fault_complete() {
         assert!(!matches!(source.step(), SchedulerStep::Complete));
     }
     assert_guest_objects(&source);
-    #[cfg(feature = "legacy-checkpoint")]
-    let caught = source.checkpoint().unwrap();
     finish(&mut source);
-    #[cfg(feature = "legacy-checkpoint")]
-    {
-        let completed = source.checkpoint().unwrap();
-
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path =
-            std::env::temp_dir().join(format!("kilox-double-text-{}-{nonce}", std::process::id()));
-        fs::create_dir(&path).unwrap();
-        fs::write(path.join("caught"), caught).unwrap();
-        fs::write(path.join("completed"), completed).unwrap();
-        let child = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "restore_double_text_worker", "--nocapture"])
-            .env(TRANSFER, &path)
-            .output()
-            .unwrap();
-        assert!(
-            child.status.success(),
-            "{} {}",
-            String::from_utf8_lossy(&child.stdout),
-            String::from_utf8_lossy(&child.stderr)
-        );
-        for name in ["caught", "completed"] {
-            fs::remove_file(path.join(name)).unwrap();
-        }
-        fs::remove_dir(path).unwrap();
-    }
 }

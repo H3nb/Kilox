@@ -81,21 +81,6 @@ fn nio_views_and_egl_gles_framebuffer_survive_a_timer_wait() {
     finish(&mut waiting_for_gles_continuation());
 }
 
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn nio_views_and_egl_gles_framebuffer_survive_restore() {
-    let mut original = waiting_for_gles_continuation();
-    let checkpoint = original.checkpoint().unwrap();
-    let mut restored = runtime();
-    restored.restore_checkpoint(&checkpoint).unwrap();
-    finish(&mut original);
-    finish(&mut restored);
-    assert_eq!(
-        original.checkpoint().unwrap(),
-        restored.checkpoint().unwrap()
-    );
-}
-
 #[test]
 fn custom_host_renderer_3d_receives_gles_draws() {
     use kilox::host::{

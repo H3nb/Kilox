@@ -105,14 +105,6 @@ fn pixel_pressure_collects_before_factory_without_losing_the_byte_source() {
                 assert_eq!(vm.frames(), frames);
                 assert_eq!(vm.pc(), pc);
                 assert!(vm.object_count() < 64);
-                #[cfg(feature = "legacy-checkpoint")]
-                let mut restored = {
-                    let checkpoint = vm.checkpoint().unwrap();
-                    let mut restored = machine(b"pressure");
-                    restored.restore_checkpoint(&checkpoint).unwrap();
-                    restored
-                };
-                #[cfg(not(feature = "legacy-checkpoint"))]
                 let mut restored = vm.fork_detached();
                 assert_eq!(restored.run(20_000), Some(1536));
                 collections += 1;
@@ -236,13 +228,6 @@ fn callback_gc_preserves_quantum_frames_and_virtual_time() {
                 assert_eq!(vm.scheduler().thread_frames(thread).unwrap(), frames);
                 assert_eq!(vm.scheduler().remaining_quantum(), quantum);
                 assert_eq!(vm.timeline().now_nanos(), time);
-                #[cfg(feature = "legacy-checkpoint")]
-                {
-                    let image = vm.checkpoint().unwrap();
-                    let mut restored = session();
-                    restored.restore_checkpoint(&image).unwrap();
-                    assert_eq!(restored.run(20_000), SchedulerRunStop::Complete);
-                }
                 collections += 1;
             }
             SchedulerStep::Quiescent => break,
@@ -305,116 +290,4 @@ fn png_factory_continues_before_and_after_decode() {
         assert_eq!(vm.run(10_000), SchedulerRunStop::Complete);
         check_session(&vm);
     }
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn png_process_probe() {
-    let Ok(mode) = std::env::var("J2ME_PNG_MODE") else {
-        return;
-    };
-    let scope = std::env::var("J2ME_PNG_SCOPE").unwrap();
-    let path = std::path::PathBuf::from(std::env::var_os("J2ME_PNG_IMAGE").unwrap());
-    if mode == "produce" {
-        std::fs::write(path.with_extension("pid"), std::process::id().to_string()).unwrap();
-    } else {
-        assert_ne!(
-            std::fs::read_to_string(path.with_extension("pid")).unwrap(),
-            std::process::id().to_string()
-        );
-    }
-    let final_image = if scope.starts_with("core") {
-        let mut vm = machine(if scope == "core-fault" {
-            b"errors"
-        } else {
-            b"whole"
-        });
-        if mode == "produce" {
-            if scope == "core-before" {
-                stop_core(&mut vm, b"decode", Some(3));
-            } else {
-                stop_core(&mut vm, b"finish", None);
-            }
-            std::fs::write(&path, vm.checkpoint().unwrap()).unwrap();
-        } else {
-            vm.restore_checkpoint(&std::fs::read(&path).unwrap())
-                .unwrap();
-        }
-        stop_core(&mut vm, b"end", None);
-        let final_image = vm.checkpoint().unwrap();
-        assert_eq!(vm.run(20_000), Some(5));
-        check_image(&vm);
-        final_image
-    } else {
-        let mut vm = session();
-        if mode == "produce" {
-            assert_eq!(vm.run(1_000), SchedulerRunStop::Complete);
-            let receiver = vm.scheduler().launch_receiver().unwrap();
-            vm.spawn_callback(receiver, b"load", None).unwrap();
-            if scope == "session-after" {
-                assert_eq!(vm.run(10_000), SchedulerRunStop::Complete);
-            }
-            std::fs::write(&path, vm.checkpoint().unwrap()).unwrap();
-        } else {
-            vm.restore_checkpoint(&std::fs::read(&path).unwrap())
-                .unwrap();
-        }
-        assert_eq!(vm.run(10_000), SchedulerRunStop::Complete);
-        check_session(&vm);
-        vm.checkpoint().unwrap()
-    };
-    if mode == "produce" {
-        std::fs::write(path.with_extension("expected"), final_image).unwrap();
-    } else {
-        assert_eq!(
-            final_image,
-            std::fs::read(path.with_extension("expected")).unwrap()
-        );
-    }
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn png_factory_and_native_faults_restore_in_separate_processes() {
-    let directory = std::env::temp_dir().join(format!(
-        "j2me-png-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir(&directory).unwrap();
-    for scope in [
-        "core-before",
-        "core-after",
-        "core-fault",
-        "session-before",
-        "session-after",
-    ] {
-        let image = directory.join(scope);
-        for mode in ["produce", "restore"] {
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "png_process_probe", "--nocapture"])
-                .env("J2ME_PNG_MODE", mode)
-                .env("J2ME_PNG_SCOPE", scope)
-                .env("J2ME_PNG_IMAGE", &image)
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "{scope}/{mode}: {} {}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
-        for path in [
-            image.with_extension("expected"),
-            image.with_extension("pid"),
-            image,
-        ] {
-            std::fs::remove_file(path).unwrap();
-        }
-    }
-    std::fs::remove_dir(directory).unwrap();
 }

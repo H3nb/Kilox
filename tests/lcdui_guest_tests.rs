@@ -5,9 +5,6 @@ use kilox::execution::{
 use kilox::session::{CallbackEntry, HeadlessSession, MidletRuntime, MidletState};
 use kilox::surface::{Point, Surface};
 
-#[cfg(feature = "legacy-checkpoint")]
-use kilox::execution::CheckpointError;
-
 const JAR: &[u8] = include_bytes!("fixtures/lcdui-images-45_3.jar");
 const CALLBACK_JAR: &[u8] = include_bytes!("fixtures/lcdui-callback-45_3.jar");
 const MIDLET_JAR: &[u8] = include_bytes!("fixtures/lcdui-midlet-45_3.jar");
@@ -79,7 +76,7 @@ fn expected_pixels() -> [u32; 12] {
 }
 
 #[test]
-fn separate_graphics_share_one_image_and_retain_independent_state_across_restore() {
+fn separate_graphics_share_one_image_and_retain_independent_state() {
     let mut source = prepare(b"mutableTarget");
     stop_in(&mut source, b"draw");
     let image = image_id(&source, b"mutable");
@@ -106,24 +103,6 @@ fn separate_graphics_share_one_image_and_retain_independent_state_across_restore
         .pixels()
         .iter()
         .all(|pixel| *pixel == 0xffffffff));
-    #[cfg(feature = "legacy-checkpoint")]
-    let mut target = {
-        let bytes = source.checkpoint().unwrap();
-        assert_eq!(&bytes[8..12], &[0, 9, 0, 10]);
-        let mut target = prepare(b"mutableTarget");
-        let before = target.checkpoint().unwrap();
-        let mut downgraded = bytes.clone();
-        downgraded[8..10].copy_from_slice(&8u16.to_be_bytes());
-        assert_eq!(
-            target.restore_checkpoint(&downgraded),
-            Err(CheckpointError::UnsupportedFormatVersion)
-        );
-        assert_eq!(target.checkpoint().unwrap(), before);
-        target.restore_checkpoint(&bytes).unwrap();
-        assert_eq!(target.checkpoint().unwrap(), bytes);
-        target
-    };
-    #[cfg(not(feature = "legacy-checkpoint"))]
     let mut target = source.fork_detached();
     assert_eq!(target.run(1_000), Some(12));
     assert_eq!(
@@ -153,7 +132,7 @@ fn separate_graphics_share_one_image_and_retain_independent_state_across_restore
 }
 
 #[test]
-fn empty_reads_and_rejected_reads_preserve_output_and_caught_native_fault_restores() {
+fn empty_and_rejected_reads_preserve_output_and_the_caught_native_fault() {
     let mut vm = prepare(b"failures");
     assert_eq!(vm.run(2_000), Some(13));
     assert_eq!(
@@ -166,14 +145,6 @@ fn empty_reads_and_rejected_reads_preserve_output_and_caught_native_fault_restor
     );
     let mut source = prepare(b"immutableGraphics");
     stop_in(&mut source, b"caughtState");
-    #[cfg(feature = "legacy-checkpoint")]
-    let mut target = {
-        let bytes = source.checkpoint().unwrap();
-        let mut target = prepare(b"immutableGraphics");
-        target.restore_checkpoint(&bytes).unwrap();
-        target
-    };
-    #[cfg(not(feature = "legacy-checkpoint"))]
     let mut target = source.fork_detached();
     assert_eq!(target.run(1_000), Some(4));
     assert!(!target
@@ -223,20 +194,9 @@ fn image_and_translation_resource_failures_preserve_the_failed_instruction() {
 }
 
 #[test]
-fn combined_maximum_array_and_image_payload_exceeds_eight_mib_and_restores() {
+fn combined_maximum_array_and_image_payload_exceeds_eight_mib() {
     let mut source = prepare(b"maximumState");
     stop_in(&mut source, b"finishBig");
-    #[cfg(feature = "legacy-checkpoint")]
-    let mut target = {
-        let image = source.checkpoint().unwrap();
-        assert!(image.len() > 8 * 1024 * 1024);
-        assert!(image.len() < 12 * 1024 * 1024);
-        let mut target = prepare(b"maximumState");
-        target.restore_checkpoint(&image).unwrap();
-        assert_eq!(target.checkpoint().unwrap(), image);
-        target
-    };
-    #[cfg(not(feature = "legacy-checkpoint"))]
     let mut target = source.fork_detached();
     assert_eq!(target.run(1_000), Some(0xff123456u32 as i32));
     assert_eq!(
@@ -270,17 +230,6 @@ fn image_only_independent_callback_retains_lcdui_profile_without_array_bytecode(
     let context = source
         .spawn_callback(receiver, b"paintImage", None)
         .unwrap();
-    #[cfg(feature = "legacy-checkpoint")]
-    let mut target = {
-        let bytes = source.checkpoint().unwrap();
-        assert_eq!(&bytes[62..66], &[0, 9, 0, 21]);
-        let mut target = session();
-        target.pause();
-        target.set_speed_percent(200).unwrap();
-        target.restore_checkpoint(&bytes).unwrap();
-        target
-    };
-    #[cfg(not(feature = "legacy-checkpoint"))]
     let mut target = {
         let mut vm = source;
         vm.pause();
@@ -306,7 +255,7 @@ fn image_only_independent_callback_retains_lcdui_profile_without_array_bytecode(
     );
 }
 #[test]
-fn midlet_hook_and_notification_restore_with_image_and_graphics_identities() {
+fn midlet_hook_and_notification_keep_image_and_graphics_identities() {
     let open = || {
         MidletRuntime::new(
             MIDLET_JAR,
@@ -318,14 +267,6 @@ fn midlet_hook_and_notification_restore_with_image_and_graphics_identities() {
     let mut source = open();
     assert_eq!(source.run(1_000), Ok(SchedulerRunStop::Complete));
     source.request_start().unwrap();
-    #[cfg(feature = "legacy-checkpoint")]
-    let mut target = {
-        let bytes = source.checkpoint().unwrap();
-        let mut target = open();
-        target.restore_checkpoint(&bytes).unwrap();
-        target
-    };
-    #[cfg(not(feature = "legacy-checkpoint"))]
     let mut target = source;
     assert_eq!(target.run(1_000), Ok(SchedulerRunStop::Complete));
     assert_eq!(target.state(), Some(MidletState::Paused));
@@ -338,11 +279,4 @@ fn midlet_hook_and_notification_restore_with_image_and_graphics_identities() {
         scheduler.image(image).unwrap().surface().pixels(),
         [0xff123456; 4]
     );
-    #[cfg(feature = "legacy-checkpoint")]
-    {
-        source
-            .restore_checkpoint(&target.checkpoint().unwrap())
-            .unwrap();
-        assert_eq!(source.state(), Some(MidletState::Paused));
-    }
 }

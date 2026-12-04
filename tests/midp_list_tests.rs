@@ -5,12 +5,7 @@ use kilox::{
     session::{KeyInput, MidletError, MidletRuntime, MidletState, TimedInput},
     surface::Surface,
 };
-#[cfg(feature = "legacy-checkpoint")]
-use std::{fs, path::PathBuf, process::Command, time::SystemTime};
 use std::{io::Write, sync::OnceLock};
-
-#[cfg(feature = "legacy-checkpoint")]
-const TRANSFER: &str = "KILOX_MIDP_LIST_TRANSFER";
 
 fn suite() -> &'static [u8] {
     const MANIFEST: &[u8] = b"Manifest-Version: 1.0\n\
@@ -134,23 +129,6 @@ fn finish(vm: &mut MidletRuntime) {
     assert_eq!(selected(vm), [false, true]);
 }
 
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn list_restore_worker() {
-    let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
-        return;
-    };
-    let image = fs::read(&path).unwrap();
-    let mut vm = runtime();
-    vm.restore_checkpoint(&image).unwrap();
-    assert_eq!(vm.checkpoint().unwrap(), image);
-    finish(&mut vm);
-    assert_eq!(
-        vm.checkpoint().unwrap(),
-        fs::read(path.with_extension("expected")).unwrap()
-    );
-}
-
 fn with_queued_list_selection() -> MidletRuntime {
     let mut vm = runtime();
     idle(&mut vm);
@@ -180,33 +158,4 @@ fn with_queued_list_selection() -> MidletRuntime {
 fn list_selection_delivers_the_queued_command() {
     let mut vm = with_queued_list_selection();
     finish(&mut vm);
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn list_selection_and_queued_command_resume_in_a_new_process() {
-    let mut vm = with_queued_list_selection();
-    let image = vm.checkpoint().unwrap();
-    finish(&mut vm);
-    let nonce = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path = std::env::temp_dir().join(format!("kilox-list-{}-{nonce}", std::process::id()));
-    let expected = path.with_extension("expected");
-    fs::write(&path, image).unwrap();
-    fs::write(&expected, vm.checkpoint().unwrap()).unwrap();
-    let child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "list_restore_worker", "--nocapture"])
-        .env(TRANSFER, &path)
-        .output();
-    fs::remove_file(path).unwrap();
-    fs::remove_file(expected).unwrap();
-    let child = child.unwrap();
-    assert!(
-        child.status.success(),
-        "{} {}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
-    );
 }

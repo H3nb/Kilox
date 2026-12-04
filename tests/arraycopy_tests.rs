@@ -3,9 +3,6 @@ use kilox::execution::{IntMachine, IntProgram, ObjectId, SchedulerRunStop, Step,
 use kilox::session::{CallbackEntry, HeadlessSession, MidletRuntime, MidletState};
 use kilox::surface::Surface;
 
-#[cfg(feature = "legacy-checkpoint")]
-use kilox::execution::CheckpointError;
-
 const JAR: &[u8] = include_bytes!("fixtures/arraycopy-45_3.jar");
 const MIDLET_JAR: &[u8] = include_bytes!("fixtures/arraycopy-midlet-45_3.jar");
 
@@ -100,70 +97,30 @@ fn wide_virtual_and_interface_calls_preserve_argument_order_and_long_slots() {
             .is_some_and(|(name, _)| name == b"mix")
             && vm.frames()[0].operand_stack() == [Value::Int(28)]
     });
-    #[cfg(feature = "legacy-checkpoint")]
-    {
-        let image = source.checkpoint().unwrap();
-        assert_eq!(&image[8..12], &[0, 8, 0, 8]);
-        let mut target = prepare(b"wideDispatch");
-        target.restore_checkpoint(&image).unwrap();
-        assert_eq!(target.checkpoint().unwrap(), image);
-    }
     let mut target = source.fork_detached();
     assert_eq!(target.run(1_000), Some(56));
 }
 
 #[test]
-fn checkpoint_preserves_five_argument_native_boundary_and_copy_effect_once() {
+fn arraycopy_at_native_call_boundary_applies_the_copy_once() {
     let mut source = prepare(b"shiftRight");
     advance_until(&mut source, at_copy);
     let array = saved(&source, b"ints", b"[I");
-    #[cfg(feature = "legacy-checkpoint")]
-    let mut target = {
-        let before = source.checkpoint().unwrap();
-        assert_eq!(&before[8..12], &[0, 8, 0, 9]);
-        let mut target = prepare(b"shiftRight");
-        let original = target.checkpoint().unwrap();
-        let mut bad = before.clone();
-        bad[10..12].copy_from_slice(&8u16.to_be_bytes());
-        assert_eq!(
-            target.restore_checkpoint(&bad),
-            Err(CheckpointError::UnsupportedRuntimeVersion)
-        );
-        assert_eq!(target.checkpoint().unwrap(), original);
-        target.restore_checkpoint(&before).unwrap();
-        assert_eq!(target.checkpoint().unwrap(), before);
-        target
-    };
-    #[cfg(not(feature = "legacy-checkpoint"))]
     let mut target = source.fork_detached();
     assert!(matches!(target.step(), Step::Advanced { .. }));
     assert_eq!(target.int_array(array), Some([1, 1, 2, 3].as_slice()));
-    #[cfg(feature = "legacy-checkpoint")]
-    {
-        let after = target.checkpoint().unwrap();
-        source.restore_checkpoint(&after).unwrap();
-    }
-    #[cfg(not(feature = "legacy-checkpoint"))]
     let mut source = target;
     assert_eq!(source.run(1_000), Some(3));
     assert_eq!(source.int_array(array), Some([1, 1, 2, 3].as_slice()));
 }
 
 #[test]
-fn caught_array_store_exception_creation_trace_survives_restore() {
+fn caught_array_store_exception_preserves_its_creation_trace() {
     let mut source = prepare(b"caughtCopy");
     advance_until(&mut source, |vm| {
         vm.frame_method_signature(vm.frames().len() - 1)
             .is_some_and(|(name, _)| name == b"afterFault")
     });
-    #[cfg(feature = "legacy-checkpoint")]
-    {
-        let image = source.checkpoint().unwrap();
-        assert_eq!(&image[10..12], &9u16.to_be_bytes());
-        let mut target = prepare(b"caughtCopy");
-        target.restore_checkpoint(&image).unwrap();
-        assert_eq!(target.checkpoint().unwrap(), image);
-    }
     let mut target = source.fork_detached();
     assert_eq!(target.run(1_000), Some(2));
     assert_eq!(
@@ -187,7 +144,7 @@ fn session() -> HeadlessSession {
 }
 
 #[test]
-fn independent_callback_keeps_runtime_twenty_after_spawn_and_restore() {
+fn independent_callback_keeps_arraycopy_state_after_spawn() {
     let with_callback = || {
         let mut source = session();
         assert_eq!(source.run(1_000), SchedulerRunStop::Complete);
@@ -200,15 +157,6 @@ fn independent_callback_keeps_runtime_twenty_after_spawn_and_restore() {
         (source, array, context)
     };
     let (_source, array, context) = with_callback();
-    #[cfg(feature = "legacy-checkpoint")]
-    let mut target = {
-        let image = _source.checkpoint().unwrap();
-        assert_eq!(&image[62..66], &[0, 8, 0, 20]);
-        let mut target = session();
-        target.restore_checkpoint(&image).unwrap();
-        target
-    };
-    #[cfg(not(feature = "legacy-checkpoint"))]
     let mut target = with_callback().0;
     assert_eq!(target.scheduler().thread_count(), 2);
     assert!(target
@@ -226,14 +174,6 @@ fn independent_callback_keeps_runtime_twenty_after_spawn_and_restore() {
         target.scheduler().int_array(target_array),
         Some([1, 1, 2, 3].as_slice())
     );
-    #[cfg(feature = "legacy-checkpoint")]
-    {
-        let mut source = _source;
-        source
-            .restore_checkpoint(&target.checkpoint().unwrap())
-            .unwrap();
-        assert_eq!(source.scheduler().thread_count(), 2);
-    }
     assert_eq!(target.scheduler().thread_count(), 2);
 }
 
@@ -247,23 +187,10 @@ fn midlet() -> MidletRuntime {
 }
 
 #[test]
-fn midlet_notifications_and_arraycopy_share_mode_three_runtime_twenty() {
+fn midlet_lifecycle_combines_notifications_and_arraycopy() {
     let mut source = midlet();
     assert_eq!(source.run(1_000), Ok(SchedulerRunStop::Complete));
     source.request_start().unwrap();
-    #[cfg(feature = "legacy-checkpoint")]
-    let mut target = {
-        let image = source.checkpoint().unwrap();
-        assert_eq!(&image[8..10], &3u16.to_be_bytes());
-        assert_eq!(
-            &source.session().checkpoint().unwrap()[62..66],
-            &[0, 8, 0, 20]
-        );
-        let mut target = midlet();
-        target.restore_checkpoint(&image).unwrap();
-        target
-    };
-    #[cfg(not(feature = "legacy-checkpoint"))]
     let mut target = source;
     assert_eq!(target.run(1_000), Ok(SchedulerRunStop::Complete));
     assert_eq!(target.state(), Some(MidletState::Paused));
@@ -273,11 +200,4 @@ fn midlet_notifications_and_arraycopy_share_mode_three_runtime_twenty() {
         .instance_object_field(receiver, b"state", b"[I")
         .expect("missing array");
     assert_eq!(scheduler.int_array(array), Some([1, 1, 2, 3].as_slice()));
-    #[cfg(feature = "legacy-checkpoint")]
-    {
-        source
-            .restore_checkpoint(&target.checkpoint().unwrap())
-            .unwrap();
-        assert_eq!(source.state(), Some(MidletState::Paused));
-    }
 }

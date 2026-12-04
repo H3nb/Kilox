@@ -5,12 +5,7 @@ use kilox::{
     session::{MidletRuntime, MidletState},
     surface::Surface,
 };
-#[cfg(feature = "legacy-checkpoint")]
-use std::{fs, path::PathBuf, process::Command, time::SystemTime};
 use std::{io::Write, sync::OnceLock};
-
-#[cfg(feature = "legacy-checkpoint")]
-const TRANSFER: &str = "KILOX_MIDP_TIMER_TRANSFER";
 
 fn suite() -> &'static [u8] {
     const MANIFEST: &[u8] = b"Manifest-Version: 1.0\n\
@@ -100,23 +95,6 @@ fn finish(vm: &mut MidletRuntime) {
     assert_eq!(vm.state(), Some(MidletState::Active));
 }
 
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn timer_restore_worker() {
-    let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
-        return;
-    };
-    let image = fs::read(&path).unwrap();
-    let mut vm = runtime();
-    vm.restore_checkpoint(&image).unwrap();
-    assert_eq!(vm.checkpoint().unwrap(), image);
-    finish(&mut vm);
-    assert_eq!(
-        vm.checkpoint().unwrap(),
-        fs::read(path.with_extension("expected")).unwrap()
-    );
-}
-
 fn with_sleeping_timer_task() -> MidletRuntime {
     let mut vm = runtime();
     assert_eq!(vm.run(4_096).unwrap(), SchedulerRunStop::Complete);
@@ -149,33 +127,4 @@ fn with_sleeping_timer_task() -> MidletRuntime {
 fn timer_serializes_callbacks_and_wakes_the_sleeping_task() {
     let mut vm = with_sleeping_timer_task();
     finish(&mut vm);
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn timer_serializes_callbacks_and_restores_a_sleeping_task_in_a_new_process() {
-    let mut vm = with_sleeping_timer_task();
-    let image = vm.checkpoint().unwrap();
-    finish(&mut vm);
-    let nonce = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path = std::env::temp_dir().join(format!("kilox-timer-{}-{nonce}", std::process::id()));
-    let expected = path.with_extension("expected");
-    fs::write(&path, image).unwrap();
-    fs::write(&expected, vm.checkpoint().unwrap()).unwrap();
-    let child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "timer_restore_worker", "--nocapture"])
-        .env(TRANSFER, &path)
-        .output();
-    fs::remove_file(path).unwrap();
-    fs::remove_file(expected).unwrap();
-    let child = child.unwrap();
-    assert!(
-        child.status.success(),
-        "{} {}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
-    );
 }

@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#[cfg(feature = "legacy-checkpoint")]
-use kilox::execution::CheckpointError;
 use kilox::{
     execution::{IntMachine, IntProgram, SchedulerRunStop, SchedulerStep, Step, Value},
     session::HeadlessSession,
@@ -136,80 +134,6 @@ fn char_arrays_continue_through_nested_calls_and_collection() {
     }
 }
 
-#[cfg(feature = "legacy-checkpoint")]
-fn finish_core_image(vm: &mut IntMachine, phase: &str) -> Vec<u8> {
-    let mut image = Vec::new();
-    finish_core(vm, phase, |vm| image = vm.checkpoint().unwrap());
-    image
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-fn rechecksum_core(image: &mut [u8]) {
-    let mut crc = !0u32;
-    for byte in image[..16].iter().chain(&image[20..]) {
-        crc ^= u32::from(*byte);
-        for _ in 0..8 {
-            crc = (crc >> 1) ^ (0xedb8_8320 & 0u32.wrapping_sub(crc & 1));
-        }
-    }
-    image[16..20].copy_from_slice(&(!crc).to_be_bytes());
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn char_checkpoint_profiles_preserve_frames_and_reject_downgrades_atomically() {
-    for phase in ["copy", "collected"] {
-        let mut source = suspended_core(phase);
-        let image = source.checkpoint().unwrap();
-        assert_eq!(
-            &image[8..12],
-            if phase == "copy" {
-                &[0, 8, 0, 15]
-            } else {
-                &[0, 11, 0, 15]
-            }
-        );
-        let mut target = machine(entry(phase));
-        let before = target.checkpoint().unwrap();
-        let mut downgrade = image.clone();
-        downgrade[10..12].copy_from_slice(&14u16.to_be_bytes());
-        assert_eq!(
-            target.restore_checkpoint(&downgrade),
-            Err(CheckpointError::UnsupportedRuntimeVersion)
-        );
-        assert_eq!(target.checkpoint().unwrap(), before);
-        if phase == "copy" {
-            let mut record = vec![0, 1, 0, 24, 1, 0, 0, 0, 4];
-            for unit in COPIED {
-                record.extend_from_slice(&unit.to_be_bytes());
-            }
-            record.push(0);
-            let positions: Vec<_> = image
-                .windows(record.len())
-                .enumerate()
-                .filter_map(|(at, bytes)| (bytes == record).then_some(at))
-                .collect();
-            assert_eq!(positions.len(), 1, "known big-endian first char record");
-            let mut oversized = image.clone();
-            oversized[positions[0] + 5..positions[0] + 9]
-                .copy_from_slice(&(2_097_152u32 + 1).to_be_bytes());
-            rechecksum_core(&mut oversized);
-            assert_eq!(
-                target.restore_checkpoint(&oversized),
-                Err(CheckpointError::InputTooLarge)
-            );
-            assert_eq!(target.checkpoint().unwrap(), before);
-        }
-        target.restore_checkpoint(&image).unwrap();
-        #[cfg(feature = "legacy-checkpoint")]
-        assert_eq!(target.checkpoint().unwrap(), image);
-        assert_eq!(
-            finish_core_image(&mut source, phase),
-            finish_core_image(&mut target, phase)
-        );
-    }
-}
-
 fn session(phase: &str) -> HeadlessSession {
     HeadlessSession::new(
         JAR,
@@ -247,27 +171,9 @@ fn suspended_session(phase: &str) -> HeadlessSession {
 }
 
 #[test]
-fn scheduler_char_arrays_survive_pause_pacing_and_post_collection_restore() {
+fn scheduler_char_arrays_survive_pause_pacing_and_collection() {
     for phase in ["copy", "collected"] {
         let mut source = suspended_session(phase);
-        #[cfg(feature = "legacy-checkpoint")]
-        let mut target = {
-            let image = source.checkpoint().unwrap();
-            assert_eq!(
-                &image[62..66],
-                if phase == "copy" {
-                    &[0, 8, 0, 26]
-                } else {
-                    &[0, 11, 0, 26]
-                }
-            );
-            let mut target = session(phase);
-            target.pause();
-            target.set_speed_percent(200).unwrap();
-            target.restore_checkpoint(&image).unwrap();
-            target
-        };
-        #[cfg(not(feature = "legacy-checkpoint"))]
         let mut target = {
             let mut vm = suspended_session(phase);
             vm.pause();
@@ -275,114 +181,8 @@ fn scheduler_char_arrays_survive_pause_pacing_and_post_collection_restore() {
             vm
         };
         assert_eq!(target.drive(100, 3_000), Ok(SchedulerRunStop::Paused));
-        #[cfg(feature = "legacy-checkpoint")]
-        assert_eq!(target.checkpoint().unwrap(), source.checkpoint().unwrap());
         target.resume();
         assert_eq!(source.drive(10, 3_000), Ok(SchedulerRunStop::Complete));
         assert_eq!(target.drive(5, 3_000), Ok(SchedulerRunStop::Complete));
-        #[cfg(feature = "legacy-checkpoint")]
-        assert_eq!(target.checkpoint().unwrap(), source.checkpoint().unwrap());
     }
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn char_checkpoint_process_probe() {
-    let Ok(mode) = std::env::var("J2ME_CHAR_PROCESS_MODE") else {
-        return;
-    };
-    let phase = std::env::var("J2ME_CHAR_PROCESS_PHASE").unwrap();
-    let engine = std::env::var("J2ME_CHAR_PROCESS_ENGINE").unwrap();
-    let path = std::path::PathBuf::from(std::env::var_os("J2ME_CHAR_PROCESS_IMAGE").unwrap());
-    let mut core = None;
-    let mut headless = None;
-    let image = if mode == "produce" {
-        let image = if engine == "core" {
-            core = Some(suspended_core(&phase));
-            core.as_ref().unwrap().checkpoint().unwrap()
-        } else {
-            headless = Some(suspended_session(&phase));
-            headless.as_ref().unwrap().checkpoint().unwrap()
-        };
-        std::fs::write(&path, &image).unwrap();
-        std::fs::write(path.with_extension("pid"), std::process::id().to_string()).unwrap();
-        image
-    } else {
-        assert_eq!(mode, "restore");
-        assert_ne!(
-            std::fs::read_to_string(path.with_extension("pid")).unwrap(),
-            std::process::id().to_string()
-        );
-        let image = std::fs::read(&path).unwrap();
-        if engine == "core" {
-            let mut vm = machine(entry(&phase));
-            vm.restore_checkpoint(&image).unwrap();
-            core = Some(vm);
-        } else {
-            let mut vm = session(&phase);
-            vm.restore_checkpoint(&image).unwrap();
-            headless = Some(vm);
-        }
-        image
-    };
-    let final_image = if let Some(mut vm) = core {
-        assert_eq!(vm.checkpoint().unwrap(), image);
-        finish_core_image(&mut vm, &phase)
-    } else {
-        let mut vm = headless.unwrap();
-        assert_eq!(vm.checkpoint().unwrap(), image);
-        assert_eq!(vm.run(3_000), SchedulerRunStop::Complete);
-        vm.checkpoint().unwrap()
-    };
-    if mode == "produce" {
-        std::fs::write(path.with_extension("expected"), final_image).unwrap();
-    } else {
-        assert_eq!(
-            final_image,
-            std::fs::read(path.with_extension("expected")).unwrap()
-        );
-    }
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn core_and_scheduler_char_checkpoints_restore_in_fresh_processes() {
-    let directory = std::env::temp_dir().join(format!(
-        "j2me-char-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir(&directory).unwrap();
-    for engine in ["core", "scheduler"] {
-        for phase in ["copy", "collected"] {
-            let image = directory.join(format!("{engine}-{phase}"));
-            for mode in ["produce", "restore"] {
-                let output = std::process::Command::new(std::env::current_exe().unwrap())
-                    .args(["--exact", "char_checkpoint_process_probe", "--nocapture"])
-                    .env("J2ME_CHAR_PROCESS_MODE", mode)
-                    .env("J2ME_CHAR_PROCESS_ENGINE", engine)
-                    .env("J2ME_CHAR_PROCESS_PHASE", phase)
-                    .env("J2ME_CHAR_PROCESS_IMAGE", &image)
-                    .output()
-                    .unwrap();
-                assert!(
-                    output.status.success(),
-                    "{engine} {phase} {mode}: {} {}",
-                    String::from_utf8_lossy(&output.stdout),
-                    String::from_utf8_lossy(&output.stderr)
-                );
-            }
-            for path in [
-                image.with_extension("expected"),
-                image.with_extension("pid"),
-                image,
-            ] {
-                std::fs::remove_file(path).unwrap();
-            }
-        }
-    }
-    std::fs::remove_dir(directory).unwrap();
 }

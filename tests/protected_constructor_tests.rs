@@ -12,9 +12,6 @@ use kilox::{
     surface::Surface,
 };
 
-#[cfg(feature = "legacy-checkpoint")]
-use kilox::execution::CheckpointError;
-
 const JAR: &[u8] = include_bytes!("fixtures/protected-constructors.jar");
 const CLASS: &[u8] = b"ProtectedConstructorProof";
 
@@ -46,13 +43,6 @@ fn ready_for_tick() -> HeadlessSession {
     assert_eq!(source.run(1), SchedulerRunStop::BudgetExhausted);
     for _ in 0..100 {
         assert_eq!(source.scheduler().launch_receiver(), None);
-        #[cfg(feature = "legacy-checkpoint")]
-        assert_eq!(
-            source.checkpoint(),
-            Err(SessionError::CoreCheckpoint(
-                CheckpointError::UnsupportedState
-            ))
-        );
         match source.run(1) {
             SchedulerRunStop::BudgetExhausted => {}
             SchedulerRunStop::Complete => break,
@@ -69,22 +59,12 @@ fn ready_for_tick() -> HeadlessSession {
 #[test]
 fn protected_superclass_constructor_completes_once_before_callback() {
     let mut source = ready_for_tick();
-    #[cfg(feature = "legacy-checkpoint")]
-    let mut target = {
-        let image = source.checkpoint().unwrap();
-        let mut target = open();
-        target.restore_checkpoint(&image).unwrap();
-        target
-    };
-    #[cfg(not(feature = "legacy-checkpoint"))]
     let mut target = ready_for_tick();
     for session in [&mut source, &mut target] {
         assert_eq!(session.run(100), SchedulerRunStop::Complete);
         assert_eq!(values(session), (Value::Int(7), Value::Int(16)));
         assert_eq!(session.scheduler().object_count(), 1);
     }
-    #[cfg(feature = "legacy-checkpoint")]
-    assert_eq!(source.checkpoint().unwrap(), target.checkpoint().unwrap());
 }
 
 #[test]

@@ -184,13 +184,6 @@ fn jvm_argument_slot_boundary_executes_with_a_deep_operand_stack() {
             vm
         };
         let mut vm = with_deep_operand_stack();
-        #[cfg(feature = "legacy-checkpoint")]
-        {
-            let image = vm.checkpoint().unwrap();
-            let mut restored = open(&class).unwrap();
-            restored.restore_checkpoint(&image).unwrap();
-            assert_eq!(restored.checkpoint().unwrap(), image);
-        }
         let mut restored = with_deep_operand_stack();
         assert_eq!(restored.run(1_000), Ok(SchedulerRunStop::Complete));
         assert_eq!(answer(&restored), Some(Value::Int(42)));

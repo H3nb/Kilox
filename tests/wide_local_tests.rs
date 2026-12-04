@@ -4,11 +4,7 @@ use kilox::execution::{
     IntMachine, IntProgram, SchedulerMachine, SchedulerRunStop, SchedulerStep,
     SchedulerTerminalOutcome, SchedulerThreadState, Step, Value,
 };
-#[cfg(feature = "legacy-checkpoint")]
-use std::{fs, path::PathBuf, process::Command, time::SystemTime};
 
-#[cfg(feature = "legacy-checkpoint")]
-const TRANSFER: &str = "KILOX_WIDE_LOCALS_TRANSFER";
 const CLASS: &[u8] = include_bytes!("fixtures/compiled/WideLocalProof.class");
 
 fn open() -> IntMachine {
@@ -54,32 +50,12 @@ fn check_scheduler(scheduler: &mut SchedulerMachine) {
     );
 }
 
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn wide_local_restore_worker() {
-    let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
-        return;
-    };
-    let image = fs::read(&path).unwrap();
-    let mut vm = open();
-    vm.restore_checkpoint(&image).unwrap();
-    assert_eq!(vm.checkpoint().unwrap(), image);
-    check_continuation(&mut vm);
-    let image = fs::read(path.with_extension("scheduler")).unwrap();
-    let mut scheduler = open_scheduler();
-    scheduler.restore_checkpoint(&image).unwrap();
-    assert_eq!(scheduler.checkpoint().unwrap(), image);
-    check_scheduler(&mut scheduler);
-}
-
 #[test]
 fn high_index_and_signed_wide_increment_keep_expected_values() {
     let mut vm = open();
     for pc in [2, 6, 12] {
         assert_eq!(vm.step(), Step::Advanced { next_pc: pc });
     }
-    #[cfg(feature = "legacy-checkpoint")]
-    let image = vm.checkpoint().unwrap();
     check_continuation(&mut vm);
 
     let mut scheduler = open_scheduler();
@@ -93,32 +69,5 @@ fn high_index_and_signed_wide_increment_keep_expected_values() {
             SchedulerStep::Advanced { .. } | SchedulerStep::Returned { thread_id: 2, .. }
         ));
     }
-    #[cfg(feature = "legacy-checkpoint")]
-    let scheduler_image = scheduler.checkpoint().unwrap();
     check_scheduler(&mut scheduler);
-
-    #[cfg(feature = "legacy-checkpoint")]
-    {
-        let nanos = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path =
-            std::env::temp_dir().join(format!("kilox-wide-local-{}-{nanos}", std::process::id()));
-        fs::write(&path, image).unwrap();
-        fs::write(path.with_extension("scheduler"), scheduler_image).unwrap();
-        let child = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "wide_local_restore_worker", "--nocapture"])
-            .env(TRANSFER, &path)
-            .output();
-        fs::remove_file(&path).unwrap();
-        fs::remove_file(path.with_extension("scheduler")).unwrap();
-        let child = child.unwrap();
-        assert!(
-            child.status.success(),
-            "{} {}",
-            String::from_utf8_lossy(&child.stdout),
-            String::from_utf8_lossy(&child.stderr)
-        );
-    }
 }

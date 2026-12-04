@@ -8,8 +8,6 @@ use kilox::{
     session::{HeadlessSession, KeyInput, TimedInput},
     surface::Surface,
 };
-#[cfg(feature = "legacy-checkpoint")]
-use std::{fs, path::PathBuf, process::Command};
 
 const DEADLINE: u64 = 3_000_000_000;
 const CLASS: &[u8] = b"ThreadProof";
@@ -170,59 +168,4 @@ fn spawned_thread_retains_its_throwable_creation_trace() {
 
     assert_eq!(vm.run(10_000), SchedulerRunStop::Complete);
     assert_completed(&vm, &expected_trace);
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn thread_checkpoint_worker() {
-    let Ok(mode) = std::env::var("KILOX_THREAD_MODE") else {
-        return;
-    };
-    let path = PathBuf::from(std::env::var_os("KILOX_THREAD_IMAGE").unwrap());
-    let mut vm = session();
-    if mode == "produce" {
-        reach_sleep(&mut vm);
-        fs::write(&path, vm.checkpoint().unwrap()).unwrap();
-        finish(&mut vm);
-        fs::write(path.with_extension("expected"), vm.checkpoint().unwrap()).unwrap();
-    } else {
-        assert_eq!(mode, "restore");
-        let image = fs::read(&path).unwrap();
-        vm.restore_checkpoint(&image).unwrap();
-        assert_eq!(vm.checkpoint().unwrap(), image);
-        finish(&mut vm);
-        assert_eq!(
-            vm.checkpoint().unwrap(),
-            fs::read(path.with_extension("expected")).unwrap()
-        );
-    }
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn threads_start_dispatch_sleep_and_resume_in_a_fresh_process() {
-    let path = std::env::temp_dir().join(format!(
-        "kilox-thread-{}-{}.image",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    for mode in ["produce", "restore"] {
-        let result = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "thread_checkpoint_worker", "--nocapture"])
-            .env("KILOX_THREAD_MODE", mode)
-            .env("KILOX_THREAD_IMAGE", &path)
-            .output()
-            .unwrap();
-        assert!(
-            result.status.success(),
-            "{mode}: {} {}",
-            String::from_utf8_lossy(&result.stdout),
-            String::from_utf8_lossy(&result.stderr)
-        );
-    }
-    fs::remove_file(path.with_extension("expected")).unwrap();
-    fs::remove_file(path).unwrap();
 }

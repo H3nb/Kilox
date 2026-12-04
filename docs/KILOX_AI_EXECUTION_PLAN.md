@@ -113,11 +113,12 @@ Pertahankan assertion fungsional sepanjang tiga tahap penghapusan.
 
 - **`P1.4a` — Migrasikan Tes Fungsional yang Memakai `checkpoint()` untuk Branching:**
   - **Selesai.** Migrasi mencakup 119 file tes di luar tiga suite checkpoint khusus. Cabang fungsional memakai `fork_detached()`, kelanjutan langsung, atau sesi baru dengan replay.
-  - Semua pemanggilan checkpoint dan restore di luar tiga suite khusus berada di bawah `#[cfg(feature = "legacy-checkpoint")]`. Suite fitur mempertahankan verifikasi format, pemulihan lintas proses, dan kontrak yang hanya berlaku saat restore, termasuk pembaruan otoritas host.
+  - Verifikasi format, pemulihan lintas proses, dan kontrak khusus restore, termasuk pembaruan otoritas host, dipisahkan ke suite khusus dan blok fitur legacy untuk tahap penghapusan berikutnya.
   - Kelima batch lulus pada konfigurasi default dan dengan `--features legacy-checkpoint`. Format, Clippy workspace, dan `cargo test --locked --workspace --no-fail-fast` lulus.
 - **`P1.4b` — Hapus Tes Khusus Legacy & Cabut Dev-Dependency:**
-  - Hapus `tests/checkpoint_tests.rs`, `tests/array_checkpoint_limit_tests.rs`, `tests/thread_throwable_checkpoint_tests.rs` (pindahkan dulu kasus batas non-checkpoint yang unik ke tes reguler) dan hapus `"legacy-checkpoint"` dari `[dev-dependencies]` di `Cargo.toml`.
-  - Hapus blok tes khusus fitur legacy dari tahap sebelumnya. Pemeriksaan akhir mencakup `checkpoint`, `restore_checkpoint`, dan `restore_checkpoint_with_provider`, termasuk panggilan yang terpecah antarbaris. `cargo test --locked --workspace` harus lulus setelah dev-dependency dicabut.
+  - **Selesai.** Tiga suite khusus dan seluruh blok tes legacy dihapus. Dev-dependency root untuk `kilox-midp` dan `kilox-vm` tidak lagi mengaktifkan `legacy-checkpoint`.
+  - Seluruh 550 tes integrasi reguler dan 3.627 assertion sebelumnya tetap tercakup. Tes reguler juga memeriksa isi array maksimum, jejak Throwable dari `Thread(Runnable)`, keadaan frame saat panggilan tersuspensi, serta penolakan input kelas yang melebihi batas.
+  - Pemindaian API legacy di `tests/` menghasilkan nol temuan. Format, Clippy workspace, pemeriksaan FFI pada WASM, dan seluruh tes workspace lulus.
 - **`P1.4c` — Hapus Direktori `checkpoint/` & 87 Feature Gate di Produksi:**
   - Hapus `crates/kilox-vm/src/execution/checkpoint/`, hapus feature `legacy-checkpoint` di `Cargo.toml`, `crates/kilox-vm/Cargo.toml`, `crates/kilox-midp/Cargo.toml`, hapus 87 blok `#[cfg(feature = "legacy-checkpoint")]`, dan hapus step terkait di `.github/workflows/rust.yml`.
   - *DoD:* `grep -rn "legacy-checkpoint" Cargo.toml crates/ src/ tests/ .github/` → 0 hasil; seluruh CI gate lulus.

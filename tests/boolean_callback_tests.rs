@@ -34,8 +34,6 @@ fn boolean_callbacks_preserve_arguments_and_select_exact_overloads() {
             assert_eq!(source.run(100), SchedulerRunStop::Complete);
             let receiver = source.scheduler().launch_receiver().unwrap();
             source.pause();
-            #[cfg(feature = "legacy-checkpoint")]
-            let before = source.checkpoint().unwrap();
             assert_eq!(
                 source.activate_typed_callback(
                     0,
@@ -53,8 +51,6 @@ fn boolean_callbacks_preserve_arguments_and_select_exact_overloads() {
                 ),
                 Err(SchedulerActivationError::Paused)
             );
-            #[cfg(feature = "legacy-checkpoint")]
-            assert_eq!(source.checkpoint().unwrap(), before);
             source.resume();
             assert_eq!(
                 source.activate_callback(0, receiver, b"select", None),
@@ -73,22 +69,12 @@ fn boolean_callbacks_preserve_arguments_and_select_exact_overloads() {
             source
         };
         let mut source = pending();
-        #[cfg(feature = "legacy-checkpoint")]
-        let mut target = {
-            let image = source.checkpoint().unwrap();
-            let mut target = open();
-            target.restore_checkpoint(&image).unwrap();
-            target
-        };
-        #[cfg(not(feature = "legacy-checkpoint"))]
         let mut target = pending();
         for session in [&mut source, &mut target] {
             session.advance_time(5).unwrap();
             assert_eq!(session.run(100), SchedulerRunStop::Complete);
             assert_eq!(trace(session), if enabled { 1 } else { 2 });
         }
-        #[cfg(feature = "legacy-checkpoint")]
-        assert_eq!(source.checkpoint().unwrap(), target.checkpoint().unwrap());
 
         let start_independent = |target: &mut HeadlessSession| {
             let receiver = target.scheduler().launch_receiver().unwrap();
@@ -109,15 +95,6 @@ fn boolean_callbacks_preserve_arguments_and_select_exact_overloads() {
             assert_eq!(target.run(100), SchedulerRunStop::Quiescent);
         };
         start_independent(&mut target);
-        #[cfg(feature = "legacy-checkpoint")]
-        let mut restored = {
-            let mut restored = open();
-            restored
-                .restore_checkpoint(&target.checkpoint().unwrap())
-                .unwrap();
-            restored
-        };
-        #[cfg(not(feature = "legacy-checkpoint"))]
         let mut restored = {
             start_independent(&mut source);
             source
@@ -128,7 +105,5 @@ fn boolean_callbacks_preserve_arguments_and_select_exact_overloads() {
             assert_eq!(trace(session), if enabled { 132 } else { 231 });
             session.retire_callback(4).unwrap();
         }
-        #[cfg(feature = "legacy-checkpoint")]
-        assert_eq!(target.checkpoint().unwrap(), restored.checkpoint().unwrap());
     }
 }

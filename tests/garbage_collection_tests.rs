@@ -8,11 +8,6 @@ use kilox::{
     session::{CallbackEntry, HeadlessSession},
     surface::Surface,
 };
-#[cfg(feature = "legacy-checkpoint")]
-use std::{
-    io::ErrorKind,
-    sync::atomic::{AtomicUsize, Ordering},
-};
 use std::{io::Write, sync::OnceLock};
 
 const JAR: &[u8] = include_bytes!("fixtures/gc-proof-45_3.jar");
@@ -41,23 +36,10 @@ fn allocation_pressure_reclaims_garbage_without_executing_the_pending_instructio
             }
             Step::Advanced { .. } => {
                 if collections > 0 && !restored_after_collection {
-                    #[cfg(feature = "legacy-checkpoint")]
-                    if let Ok(image) = vm.checkpoint() {
-                        assert_eq!(&image[8..12], &[0, 11, 0, 14]);
-                        let mut restored = machine(b"GcProof", b"makeGarbage");
-                        restored.restore_checkpoint(&image).unwrap();
-                        assert_eq!(restored.checkpoint().unwrap(), image);
-                        assert_eq!(restored, vm);
-                        assert_eq!(restored.run(20_000), Some(42));
-                        restored_after_collection = true;
-                    }
-                    #[cfg(not(feature = "legacy-checkpoint"))]
-                    {
-                        let mut fork = vm.fork_detached();
-                        assert_eq!(fork, vm);
-                        assert_eq!(fork.run(20_000), Some(42));
-                        restored_after_collection = true;
-                    }
+                    let mut fork = vm.fork_detached();
+                    assert_eq!(fork, vm);
+                    assert_eq!(fork.run(20_000), Some(42));
+                    restored_after_collection = true;
                 }
                 for value in vm.frames().iter().flat_map(|frame| frame.operand_stack()) {
                     if let Value::Object(id) | Value::UninitializedObject(id) = value {
@@ -80,8 +62,6 @@ fn an_entirely_reachable_heap_fails_without_mutating_the_faulting_transition() {
     let mut vm = machine(b"GcProof", b"retainAll");
     for _ in 0..10_000 {
         let before_frames = vm.frames().to_vec();
-        #[cfg(feature = "legacy-checkpoint")]
-        let before_image = vm.checkpoint().ok();
         match vm.step() {
             Step::Advanced { .. } => {}
             Step::Failed(ExecutionError::ObjectLimitExceeded) => {
@@ -103,8 +83,6 @@ fn an_entirely_reachable_heap_fails_without_mutating_the_faulting_transition() {
                     node = vm.instance_field(id, b"next", b"LGcNode;");
                 }
                 assert_eq!(node, Some(Value::Null));
-                #[cfg(feature = "legacy-checkpoint")]
-                assert!(before_image.is_some());
                 return;
             }
             step => panic!("unexpected reachable-heap stop: {step:?}"),
@@ -126,14 +104,6 @@ fn array_and_image_payload_pressure_collects_before_the_object_count_limit() {
                 Step::GarbageCollected { objects } => {
                     assert_eq!(objects, 1);
                     assert_eq!(vm.object_count(), 1);
-                    #[cfg(feature = "legacy-checkpoint")]
-                    let mut restored = {
-                        let image = vm.checkpoint().unwrap();
-                        let mut restored = machine(class, entry);
-                        restored.restore_checkpoint(&image).unwrap();
-                        restored
-                    };
-                    #[cfg(not(feature = "legacy-checkpoint"))]
                     let mut restored = vm.fork_detached();
                     assert_eq!(restored, vm);
                     assert_eq!(restored.run(2_000), Some(expected));
@@ -256,19 +226,8 @@ fn suspended_session() -> HeadlessSession {
 }
 
 #[test]
-fn collected_cycles_expire_handles_while_aliases_and_paused_timer_restore_survive() {
+fn collected_cycles_expire_handles_while_live_aliases_and_paused_timer_survive() {
     let mut source = suspended_session();
-    #[cfg(feature = "legacy-checkpoint")]
-    let mut target = {
-        let image = source.checkpoint().unwrap();
-        assert_eq!(&image[62..66], &[0, 11, 0, 25]);
-        let mut target = session();
-        target.pause();
-        target.set_speed_percent(200).unwrap();
-        target.restore_checkpoint(&image).unwrap();
-        target
-    };
-    #[cfg(not(feature = "legacy-checkpoint"))]
     let mut target = {
         let mut vm = suspended_session();
         vm.pause();
@@ -276,102 +235,14 @@ fn collected_cycles_expire_handles_while_aliases_and_paused_timer_restore_surviv
         vm
     };
     assert_eq!(target.drive(100, 20_000), Ok(SchedulerRunStop::Paused));
-    #[cfg(feature = "legacy-checkpoint")]
-    assert_eq!(target.checkpoint().unwrap(), source.checkpoint().unwrap());
     target.resume();
     assert_eq!(target.drive(5, 20_000), Ok(SchedulerRunStop::Complete));
     assert_eq!(source.drive(10, 20_000), Ok(SchedulerRunStop::Complete));
-    #[cfg(feature = "legacy-checkpoint")]
-    assert_eq!(target.checkpoint().unwrap(), source.checkpoint().unwrap());
     let receiver = target.scheduler().launch_receiver().unwrap();
     assert_eq!(
         target.scheduler().instance_field(receiver, b"marker", b"I"),
         Some(Value::Int(42))
     );
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn gc_timer_process_probe() {
-    let Ok(mode) = std::env::var("J2ME_GC_PROCESS_MODE") else {
-        return;
-    };
-    let path = std::path::PathBuf::from(std::env::var_os("J2ME_GC_PROCESS_IMAGE").unwrap());
-    let mut vm = if mode == "produce" {
-        let vm = suspended_session();
-        std::fs::write(&path, vm.checkpoint().unwrap()).unwrap();
-        std::fs::write(path.with_extension("pid"), std::process::id().to_string()).unwrap();
-        vm
-    } else {
-        assert_eq!(mode, "restore");
-        assert_ne!(
-            std::fs::read_to_string(path.with_extension("pid")).unwrap(),
-            std::process::id().to_string()
-        );
-        let mut vm = session();
-        vm.restore_checkpoint(&std::fs::read(&path).unwrap())
-            .unwrap();
-        vm
-    };
-    assert_eq!(vm.drive(10, 20_000), Ok(SchedulerRunStop::Complete));
-    let receiver = vm.scheduler().launch_receiver().unwrap();
-    assert_eq!(
-        vm.scheduler().instance_field(receiver, b"marker", b"I"),
-        Some(Value::Int(42))
-    );
-    let final_image = vm.checkpoint().unwrap();
-    if mode == "produce" {
-        std::fs::write(path.with_extension("expected"), final_image).unwrap();
-    } else {
-        assert_eq!(
-            final_image,
-            std::fs::read(path.with_extension("expected")).unwrap()
-        );
-    }
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-fn run_gc_process_probe(worker: &str) {
-    static NEXT_DIRECTORY: AtomicUsize = AtomicUsize::new(0);
-    let directory = loop {
-        let sequence = NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("j2me-gc-{}-{sequence}", std::process::id()));
-        match std::fs::create_dir(&path) {
-            Ok(()) => break path,
-            // A previous test process with a reused PID may have left a directory.
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
-            Err(error) => panic!("could not create {}: {error}", path.display()),
-        }
-    };
-    let image = directory.join("checkpoint");
-    for mode in ["produce", "restore"] {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", worker, "--nocapture"])
-            .env("J2ME_GC_PROCESS_MODE", mode)
-            .env("J2ME_GC_PROCESS_IMAGE", &image)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{mode}: {} {}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-    for path in [
-        image.with_extension("expected"),
-        image.with_extension("pid"),
-        image,
-    ] {
-        std::fs::remove_file(path).unwrap();
-    }
-    std::fs::remove_dir(directory).unwrap();
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn collected_heap_and_callback_timer_restore_in_a_different_process() {
-    run_gc_process_probe("gc_timer_process_probe");
 }
 
 #[test]
@@ -461,70 +332,4 @@ fn guest_gc_keeps_other_threads_roots() {
             Some(SchedulerTerminalOutcome::Returned(answer))
         );
     }
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn guest_gc_process_probe() {
-    let Ok(mode) = std::env::var("J2ME_GC_PROCESS_MODE") else {
-        return;
-    };
-    let path = std::path::PathBuf::from(std::env::var_os("J2ME_GC_PROCESS_IMAGE").unwrap());
-    let mut vm = guest_gc_session();
-    let discarded = if mode == "produce" {
-        let handle = before_guest_gc(&mut vm);
-        std::fs::write(&path, vm.checkpoint().unwrap()).unwrap();
-        std::fs::write(path.with_extension("pid"), std::process::id().to_string()).unwrap();
-        Some(handle)
-    } else {
-        assert_eq!(mode, "restore");
-        assert_ne!(
-            std::fs::read_to_string(path.with_extension("pid")).unwrap(),
-            std::process::id().to_string()
-        );
-        let image = std::fs::read(&path).unwrap();
-        vm.restore_checkpoint(&image).unwrap();
-        assert_eq!(vm.checkpoint().unwrap(), image);
-        None
-    };
-    assert_eq!(vm.scheduler().object_count(), 2);
-    assert_eq!(
-        vm.scheduler().thread_state(2),
-        Some(SchedulerThreadState::WaitingForTimer {
-            deadline: 1_000_000
-        })
-    );
-    assert!(matches!(
-        vm.step(),
-        SchedulerStep::Advanced { thread_id: 1, .. }
-    ));
-    assert_eq!(vm.scheduler().object_count(), 1);
-    if let Some(handle) = discarded {
-        assert_eq!(vm.scheduler().object_class_name(handle), None);
-    }
-    assert_eq!(
-        vm.drive(1_000_000, 1_000).unwrap(),
-        SchedulerRunStop::Complete
-    );
-    for (thread_id, answer) in [(1, 42), (2, 73)] {
-        assert_eq!(
-            vm.scheduler().thread_terminal_outcome(thread_id),
-            Some(SchedulerTerminalOutcome::Returned(answer))
-        );
-    }
-    let final_image = vm.checkpoint().unwrap();
-    if mode == "produce" {
-        std::fs::write(path.with_extension("expected"), final_image).unwrap();
-    } else {
-        assert_eq!(
-            final_image,
-            std::fs::read(path.with_extension("expected")).unwrap()
-        );
-    }
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn guest_gc_resumes_in_a_fresh_process_with_other_threads_roots() {
-    run_gc_process_probe("guest_gc_process_probe");
 }

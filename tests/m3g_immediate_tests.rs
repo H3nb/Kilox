@@ -7,9 +7,6 @@ use kilox::{
     surface::Surface,
 };
 
-#[cfg(feature = "legacy-checkpoint")]
-use kilox::execution::CheckpointError;
-
 const JAR: &[u8] = include_bytes!("fixtures/m3g-immediate.jar");
 const CLASS: &[u8] = b"m3gprobe/M3gImmediateProof";
 
@@ -49,8 +46,6 @@ fn guest_m3g_immediate_mode_renders_lit_textured_and_depth_occluded_quads() {
 #[test]
 fn guest_m3g_bound_pass_survives_scheduler_slices() {
     let mut runtime = runtime();
-    #[cfg(feature = "legacy-checkpoint")]
-    let mut rejected_active_checkpoint = false;
     let mut observed_bound_slice = false;
     for _ in 0..4_000 {
         match runtime.run(31).unwrap() {
@@ -64,19 +59,8 @@ fn guest_m3g_bound_pass_survives_scheduler_slices() {
                     && scheduler
                         .thread_frame_pc(thread, 0)
                         .is_some_and(|pc| (234..=1022).contains(&pc));
-                #[cfg(feature = "legacy-checkpoint")]
-                if !rejected_active_checkpoint {
-                    rejected_active_checkpoint = matches!(
-                        scheduler.checkpoint(),
-                        Err(CheckpointError::UnsupportedWhileActive)
-                    );
-                }
             }
             SchedulerRunStop::Complete => {
-                #[cfg(feature = "legacy-checkpoint")]
-                assert!(rejected_active_checkpoint);
-                #[cfg(feature = "legacy-checkpoint")]
-                assert!(runtime.session().scheduler().checkpoint().is_ok());
                 assert!(observed_bound_slice);
                 assert_rendered(&runtime);
                 return;

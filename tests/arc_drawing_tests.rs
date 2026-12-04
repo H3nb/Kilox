@@ -3,13 +3,9 @@
 use kilox::execution::{IntMachine, IntProgram, Step, Value};
 use kilox::graphics::{Graphics, GraphicsState, Region};
 use kilox::surface::{Point, Surface};
-#[cfg(feature = "legacy-checkpoint")]
-use std::{fs, path::PathBuf, process::Command, time::SystemTime};
 
 const WHITE: u32 = 0xffff_ffff;
 const BLACK: u32 = 0xff00_0000;
-#[cfg(feature = "legacy-checkpoint")]
-const TRANSFER: &str = "KILOX_FILL_ARC_TRANSFER";
 
 fn region(x: i32, y: i32, width: i32, height: i32) -> Region {
     Region {
@@ -213,19 +209,6 @@ fn resume(vm: &mut IntMachine) {
     }
 }
 
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn fill_arc_worker() {
-    let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
-        return;
-    };
-    let image = fs::read(path).unwrap();
-    let mut vm = machine();
-    vm.restore_checkpoint(&image).unwrap();
-    assert_eq!(vm.checkpoint().unwrap(), image);
-    resume(&mut vm);
-}
-
 fn before_clockwise_arc() -> IntMachine {
     let mut vm = machine();
     for _ in 0..2_000 {
@@ -248,30 +231,4 @@ fn before_clockwise_arc() -> IntMachine {
 fn guest_arc_keeps_pixels_translation_and_clip() {
     let mut vm = before_clockwise_arc();
     resume(&mut vm);
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn guest_arc_keeps_pixels_translation_and_clip_after_process_exit() {
-    let mut vm = before_clockwise_arc();
-    let image = vm.checkpoint().unwrap();
-    resume(&mut vm);
-    let nanos = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path = std::env::temp_dir().join(format!("kilox-fill-arc-{}-{nanos}", std::process::id()));
-    fs::write(&path, image).unwrap();
-    let child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "fill_arc_worker", "--nocapture"])
-        .env(TRANSFER, &path)
-        .output();
-    fs::remove_file(&path).unwrap();
-    let child = child.unwrap();
-    assert!(
-        child.status.success(),
-        "{} {}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
-    );
 }

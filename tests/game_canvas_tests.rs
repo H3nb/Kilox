@@ -5,8 +5,6 @@ use kilox::{
     session::{KeyInput, MidletRuntime, MidletState, TimedInput},
     surface::Surface,
 };
-#[cfg(feature = "legacy-checkpoint")]
-use std::{fs, path::PathBuf, process::Command};
 
 const WHITE: u32 = 0xffff_ffff;
 const RED: u32 = 0xffff_0000;
@@ -93,68 +91,6 @@ fn game_canvas_blits_buffer_and_keeps_latched_key() {
     finish(&mut vm);
 }
 
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn game_canvas_process_worker() {
-    let Ok(mode) = std::env::var("KILOX_GAME_CANVAS_MODE") else {
-        return;
-    };
-    let path = PathBuf::from(std::env::var_os("KILOX_GAME_CANVAS_IMAGE").unwrap());
-    let mut vm = runtime();
-    if mode == "produce" {
-        vm.run(2_000).unwrap();
-        vm.request_start().unwrap();
-        vm.run(2_000).unwrap();
-        keys(
-            &mut vm,
-            &[
-                KeyInput::Pressed(i32::from(b'5')),
-                KeyInput::Released(i32::from(b'5')),
-            ],
-        );
-        fs::write(&path, vm.checkpoint().unwrap()).unwrap();
-        finish(&mut vm);
-        fs::write(path.with_extension("expected"), vm.checkpoint().unwrap()).unwrap();
-    } else {
-        assert_eq!(mode, "restore");
-        vm.restore_checkpoint(&fs::read(&path).unwrap()).unwrap();
-        finish(&mut vm);
-        assert_eq!(
-            vm.checkpoint().unwrap(),
-            fs::read(path.with_extension("expected")).unwrap()
-        );
-    }
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn game_canvas_buffer_and_latched_key_survive_fresh_process_restore() {
-    let path = std::env::temp_dir().join(format!(
-        "kilox-game-canvas-{}-{}.image",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    for mode in ["produce", "restore"] {
-        let child = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "game_canvas_process_worker", "--nocapture"])
-            .env("KILOX_GAME_CANVAS_MODE", mode)
-            .env("KILOX_GAME_CANVAS_IMAGE", &path)
-            .output()
-            .unwrap();
-        assert!(
-            child.status.success(),
-            "{mode}: {} {}",
-            String::from_utf8_lossy(&child.stdout),
-            String::from_utf8_lossy(&child.stderr)
-        );
-    }
-    fs::remove_file(path.with_extension("expected")).unwrap();
-    fs::remove_file(path).unwrap();
-}
-
 #[test]
 fn canvas_game_actions_agree_with_game_canvas_polling() {
     use std::io::Write;
@@ -205,15 +141,6 @@ fn canvas_game_actions_agree_with_game_canvas_polling() {
         vm
     };
     let mut vm = ready();
-    #[cfg(feature = "legacy-checkpoint")]
-    let mut restored = {
-        let image = vm.checkpoint().unwrap();
-        let mut restored = open();
-        restored.restore_checkpoint(&image).unwrap();
-        assert_eq!(restored.checkpoint().unwrap(), image);
-        restored
-    };
-    #[cfg(not(feature = "legacy-checkpoint"))]
     let mut restored = ready();
     let scheduler = restored.session().scheduler();
     for name in [b"badAction".as_slice(), b"badKey"] {
@@ -237,6 +164,4 @@ fn canvas_game_actions_agree_with_game_canvas_polling() {
         assert_eq!(integer_field(runtime, b"action"), 0);
         assert_eq!(integer_field(runtime, b"mask"), 0);
     }
-    #[cfg(feature = "legacy-checkpoint")]
-    assert_eq!(vm.checkpoint().unwrap(), restored.checkpoint().unwrap());
 }

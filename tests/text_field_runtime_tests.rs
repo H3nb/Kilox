@@ -1,13 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-#[cfg(feature = "legacy-checkpoint")]
-use std::{
-    fs,
-    path::PathBuf,
-    process::Command,
-    time::{SystemTime, UNIX_EPOCH},
-};
-
 use kilox::{
     execution::{HostObjectHandle, SchedulerActivationError, Value},
     session::{MidletError, MidletRuntime, MidletState},
@@ -185,80 +177,4 @@ fn text_edit_delivery_completes_exactly_once() {
         None
     );
     finish_delivery(&mut vm);
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn text_field_process_worker() {
-    let Ok(mode) = std::env::var("KILOX_TEXT_FIELD_CHECKPOINT_MODE") else {
-        return;
-    };
-    let path = PathBuf::from(std::env::var_os("KILOX_TEXT_FIELD_CHECKPOINT_PATH").unwrap());
-    let mut vm = runtime();
-    match mode.as_str() {
-        "produce" => {
-            start(&mut vm);
-            let any = visible(&vm, "Any", "ready");
-            assert!(vm.edit_text_field(any, &units("edit")).unwrap());
-            fs::write(path.join("queued"), vm.checkpoint().unwrap()).unwrap();
-            for _ in 0..100 {
-                vm.step().unwrap();
-                if int_field(&vm, b"callbackStage") == Some(Value::Int(1)) {
-                    break;
-                }
-            }
-            assert_eq!(
-                int_field(&vm, b"itemStateChangedCalls"),
-                Some(Value::Int(1))
-            );
-            assert_eq!(
-                object_field(&vm, b"lastChangedItem", b"Ljavax/microedition/lcdui/Item;"),
-                None
-            );
-            fs::write(path.join("executing"), vm.checkpoint().unwrap()).unwrap();
-            finish_delivery(&mut vm);
-            fs::write(path.join("completed"), vm.checkpoint().unwrap()).unwrap();
-        }
-        "restore" => {
-            let completed = fs::read(path.join("completed")).unwrap();
-            for stage in ["queued", "executing"] {
-                let image = fs::read(path.join(stage)).unwrap();
-                vm.restore_checkpoint(&image).unwrap();
-                assert_eq!(vm.checkpoint().unwrap(), image);
-                finish_delivery(&mut vm);
-                assert_eq!(vm.checkpoint().unwrap(), completed);
-            }
-        }
-        _ => panic!("unknown TextField worker mode"),
-    }
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn text_edit_delivery_resumes_exactly_once_in_a_separate_process() {
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path =
-        std::env::temp_dir().join(format!("kilox-text-field-{}-{nonce}", std::process::id()));
-    fs::create_dir(&path).unwrap();
-    for mode in ["produce", "restore"] {
-        let child = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "text_field_process_worker", "--nocapture"])
-            .env("KILOX_TEXT_FIELD_CHECKPOINT_MODE", mode)
-            .env("KILOX_TEXT_FIELD_CHECKPOINT_PATH", &path)
-            .output()
-            .unwrap();
-        assert!(
-            child.status.success(),
-            "{mode}: {} {}",
-            String::from_utf8_lossy(&child.stdout),
-            String::from_utf8_lossy(&child.stderr)
-        );
-    }
-    for stage in ["queued", "executing", "completed"] {
-        fs::remove_file(path.join(stage)).unwrap();
-    }
-    fs::remove_dir(path).unwrap();
 }

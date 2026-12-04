@@ -5,12 +5,8 @@ use kilox::{
     session::{MidletRuntime, MidletState},
     surface::Surface,
 };
-#[cfg(feature = "legacy-checkpoint")]
-use std::{fs, path::PathBuf, process::Command, time::SystemTime};
 use std::{io::Write, sync::OnceLock};
 
-#[cfg(feature = "legacy-checkpoint")]
-const TRANSFER: &str = "KILOX_MIDP_FONT_TRANSFER";
 const SCREEN_INK: u32 = 0xff24_68ac;
 const IMAGE_INK: u32 = 0xff12_3456;
 
@@ -87,21 +83,6 @@ fn finish(vm: &mut MidletRuntime) {
     image_ink(vm);
 }
 
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn font_restore_worker() {
-    let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
-        return;
-    };
-    let checkpoint = fs::read(&path).unwrap();
-    let expected = fs::read(path.with_extension("final")).unwrap();
-    let mut vm = runtime();
-    vm.restore_checkpoint(&checkpoint).unwrap();
-    assert_eq!(vm.checkpoint().unwrap(), checkpoint);
-    finish(&mut vm);
-    assert_eq!(vm.checkpoint().unwrap(), expected);
-}
-
 fn with_selected_fonts_after_collection() -> MidletRuntime {
     let mut vm = runtime();
     vm.run(128).unwrap();
@@ -122,34 +103,4 @@ fn with_selected_fonts_after_collection() -> MidletRuntime {
 fn selected_fonts_survive_gc_and_draw_on_screen_and_image() {
     let mut vm = with_selected_fonts_after_collection();
     finish(&mut vm);
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn selected_fonts_survive_gc_and_restore_screen_and_image_drawing() {
-    let mut vm = with_selected_fonts_after_collection();
-    let checkpoint = vm.checkpoint().unwrap();
-    finish(&mut vm);
-
-    let nonce = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path = std::env::temp_dir().join(format!("kilox-font-{}-{nonce}", std::process::id()));
-    let expected = path.with_extension("final");
-    fs::write(&path, checkpoint).unwrap();
-    fs::write(&expected, vm.checkpoint().unwrap()).unwrap();
-    let child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "font_restore_worker", "--nocapture"])
-        .env(TRANSFER, &path)
-        .output();
-    fs::remove_file(path).unwrap();
-    fs::remove_file(expected).unwrap();
-    let child = child.unwrap();
-    assert!(
-        child.status.success(),
-        "{} {}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
-    );
 }

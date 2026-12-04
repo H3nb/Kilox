@@ -5,16 +5,7 @@ use kilox::{
     session::{MidletRuntime, MidletState},
     surface::Surface,
 };
-#[cfg(feature = "legacy-checkpoint")]
-use std::{fs, path::PathBuf, process::Command, time::SystemTime};
 use std::{io::Write, sync::OnceLock};
-
-#[cfg(feature = "legacy-checkpoint")]
-const TRANSFER: &str = "KILOX_SHORT_ARRAY_TRANSFER";
-#[cfg(feature = "legacy-checkpoint")]
-const NESTED_TRANSFER: &str = "KILOX_NESTED_ARRAY_TRANSFER";
-#[cfg(feature = "legacy-checkpoint")]
-const NUMERIC_TRANSFER: &str = "KILOX_NUMERIC_ARRAY_TRANSFER";
 
 enum Fixture {
     Short,
@@ -86,28 +77,6 @@ fn finish(vm: &mut MidletRuntime) {
     assert_eq!(stage(vm), Value::Int(3));
 }
 
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn short_array_restore_worker() {
-    let Some((path, fixture)) = [
-        (TRANSFER, Fixture::Short),
-        (NESTED_TRANSFER, Fixture::Nested),
-        (NUMERIC_TRANSFER, Fixture::Numeric),
-    ]
-    .into_iter()
-    .find_map(|(key, fixture)| std::env::var_os(key).map(|path| (PathBuf::from(path), fixture))) else {
-        return;
-    };
-    let checkpoint = fs::read(&path).unwrap();
-    let expected = fs::read(path.with_extension("final")).unwrap();
-    let mut vm = runtime(fixture);
-    vm.restore_checkpoint(&checkpoint).unwrap();
-    assert_eq!(vm.checkpoint().unwrap(), checkpoint);
-    assert_eq!(stage(&vm), Value::Int(1));
-    finish(&mut vm);
-    assert_eq!(vm.checkpoint().unwrap(), expected);
-}
-
 #[test]
 fn packaged_short_array_copy_and_nested_call_complete() {
     let mut vm = runtime(Fixture::Short);
@@ -120,11 +89,7 @@ fn packaged_short_array_copy_and_nested_call_complete() {
         vm.step().unwrap();
     }
     assert_eq!(stage(&vm), Value::Int(1));
-    #[cfg(feature = "legacy-checkpoint")]
-    let checkpoint = vm.checkpoint().unwrap();
     finish(&mut vm);
-    #[cfg(feature = "legacy-checkpoint")]
-    restore_in_new_process(TRANSFER, &checkpoint, &vm.checkpoint().unwrap());
 }
 
 #[test]
@@ -144,11 +109,7 @@ fn packaged_nested_arrays_recover_sparse_rows_and_shared_aliases() {
         "the entire matrix must drive collection before allocation"
     );
     assert_eq!(stage(&vm), Value::Int(1));
-    #[cfg(feature = "legacy-checkpoint")]
-    let checkpoint = vm.checkpoint().unwrap();
     finish(&mut vm);
-    #[cfg(feature = "legacy-checkpoint")]
-    restore_in_new_process(NESTED_TRANSFER, &checkpoint, &vm.checkpoint().unwrap());
 }
 
 #[test]
@@ -163,35 +124,5 @@ fn packaged_numeric_arrays_recover_floating_values_and_category_two_operands() {
         vm.step().unwrap();
     }
     assert_eq!(stage(&vm), Value::Int(1));
-    #[cfg(feature = "legacy-checkpoint")]
-    let checkpoint = vm.checkpoint().unwrap();
     finish(&mut vm);
-    #[cfg(feature = "legacy-checkpoint")]
-    restore_in_new_process(NUMERIC_TRANSFER, &checkpoint, &vm.checkpoint().unwrap());
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-fn restore_in_new_process(transfer: &str, checkpoint: &[u8], final_image: &[u8]) {
-    let nonce = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path =
-        std::env::temp_dir().join(format!("kilox-short-array-{}-{nonce}", std::process::id()));
-    let expected = path.with_extension("final");
-    fs::write(&path, checkpoint).unwrap();
-    fs::write(&expected, final_image).unwrap();
-    let child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "short_array_restore_worker", "--nocapture"])
-        .env(transfer, &path)
-        .output();
-    fs::remove_file(path).unwrap();
-    fs::remove_file(expected).unwrap();
-    let child = child.unwrap();
-    assert!(
-        child.status.success(),
-        "{} {}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
-    );
 }

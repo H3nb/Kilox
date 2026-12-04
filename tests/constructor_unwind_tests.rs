@@ -1,12 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use kilox::execution::{IntMachine, IntProgram, Step, Value};
-#[cfg(feature = "legacy-checkpoint")]
-use std::{fs, path::PathBuf, process::Command, time::SystemTime};
 
 const JAR: &[u8] = include_bytes!("fixtures/constructor-unwind-45_3.jar");
 const CLASS: &[u8] = b"ConstructorUnwindProof";
-#[cfg(feature = "legacy-checkpoint")]
-const TRANSFER: &str = "KILOX_CONSTRUCTOR_UNWIND_TRANSFER";
 
 fn machine(entry: &[u8]) -> IntMachine {
     IntMachine::new(IntProgram::prepare_class_bundle_from_jar(JAR, CLASS, entry, b"()I").unwrap())
@@ -45,30 +41,6 @@ fn object_static(vm: &IntMachine, field: &[u8]) -> Option<kilox::execution::Obje
     }
 }
 
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn constructor_unwind_snapshot_worker() {
-    let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
-        return;
-    };
-    let image = fs::read(path).unwrap();
-    let mut vm = machine(b"publishedAfterSuperThrow");
-    vm.restore_checkpoint(&image).unwrap();
-    assert_eq!(vm.checkpoint().unwrap(), image);
-    assert_eq!(caught(&vm), Some(2));
-    let escaped = object_static(&vm, b"escaped").unwrap();
-    assert_eq!(object_static(&vm, b"catchAlias"), Some(escaped));
-    assert_eq!(
-        vm.object_class_name(escaped),
-        Some(b"PublishedAfterSuperThrow".as_slice())
-    );
-    assert_eq!(
-        vm.instance_field(escaped, b"marker", b"I"),
-        Some(Value::Int(23))
-    );
-    assert_eq!(vm.run(10_000), Some(42));
-}
-
 #[test]
 fn caught_constructor_failures_drop_or_preserve_receivers() {
     let mut dropped = machine(b"droppedAfterSuperThrow");
@@ -97,36 +69,6 @@ fn caught_constructor_failures_drop_or_preserve_receivers() {
         published.instance_field(escaped, b"marker", b"I"),
         Some(Value::Int(23))
     );
-    #[cfg(feature = "legacy-checkpoint")]
-    {
-        let image = published.checkpoint().unwrap();
-
-        let nanos = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!(
-            "kilox-constructor-unwind-{}-{nanos}",
-            std::process::id()
-        ));
-        fs::write(&path, &image).unwrap();
-        let result = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "constructor_unwind_snapshot_worker",
-                "--nocapture",
-            ])
-            .env(TRANSFER, &path)
-            .output();
-        fs::remove_file(path).unwrap();
-        let child = result.unwrap();
-        assert!(
-            child.status.success(),
-            "{} {}",
-            String::from_utf8_lossy(&child.stdout),
-            String::from_utf8_lossy(&child.stderr)
-        );
-    }
     assert_eq!(published.run(10_000), Some(42));
 
     let mut nested = machine(b"nestedSuperThrowsAfterPublication");

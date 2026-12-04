@@ -3,11 +3,6 @@
 use kilox::execution::{SchedulerRunStop, Value};
 use kilox::session::MidletRuntime;
 use kilox::surface::Surface;
-#[cfg(feature = "legacy-checkpoint")]
-use kilox::{
-    execution::CheckpointError,
-    session::{MidletError, SessionError},
-};
 
 const JAR: &[u8] = include_bytes!("fixtures/playback-failure-48_0.jar");
 const CLASS: &[u8] = b"audio/PlaybackFailureMidlet";
@@ -75,30 +70,12 @@ fn terminal_audio_error_closes_player_and_runs_guest_stream_cleanup_once() {
     assert_eq!(field(&runtime, b"failures"), 0);
 
     assert!(runtime.report_audio_playback_failure(locator).unwrap());
-    #[cfg(feature = "legacy-checkpoint")]
-    assert!(matches!(
-        runtime.checkpoint(),
-        Err(MidletError::Session(SessionError::CoreCheckpoint(
-            CheckpointError::UnsupportedState
-        )))
-    ));
     assert_eq!(runtime.run(8_192).unwrap(), SchedulerRunStop::Complete);
     assert_eq!(runtime.session().playing_aac().count(), 0);
     assert_eq!(field(&runtime, b"locatorOrder"), 12);
     assert_eq!(field(&runtime, b"closes"), 1);
     assert_eq!(field(&runtime, b"failures"), 0);
     assert_eq!(field(&runtime, b"streamOrder"), 12);
-
-    #[cfg(feature = "legacy-checkpoint")]
-    {
-        let saved = runtime.checkpoint().unwrap();
-        let mut restored =
-            MidletRuntime::new_from_package(JAR, None, 1, Surface::new(1, 1, 0).unwrap()).unwrap();
-        restored.restore_checkpoint(&saved).unwrap();
-        assert_eq!(field(&restored, b"streamOrder"), 12);
-        assert_eq!(field(&restored, b"locatorOrder"), 12);
-        assert_eq!(field(&restored, b"closes"), 1);
-    }
 }
 
 #[test]

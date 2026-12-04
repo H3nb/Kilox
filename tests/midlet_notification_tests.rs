@@ -7,8 +7,6 @@ use kilox::{
     },
     surface::Surface,
 };
-#[cfg(feature = "legacy-checkpoint")]
-use kilox::{execution::CheckpointError, session::SessionError};
 use std::io::Write;
 
 const JAR: &[u8] = include_bytes!("fixtures/midlet-notifications.jar");
@@ -32,7 +30,7 @@ fn finish(vm: &mut MidletRuntime) {
 }
 
 #[test]
-fn guest_pause_and_resume_interest_restore_before_the_hook_returns() {
+fn guest_pause_and_resume_interest_are_visible_before_the_hook_returns() {
     let class = b"MidletNotifyProof";
     let pending = || {
         let mut source = open(class);
@@ -55,18 +53,6 @@ fn guest_pause_and_resume_interest_restore_before_the_hook_returns() {
         source
     };
     let mut source = pending();
-    #[cfg(feature = "legacy-checkpoint")]
-    let mut target = {
-        let image = source.checkpoint().unwrap();
-        assert_eq!(&image[8..10], &3u16.to_be_bytes());
-        assert_eq!(&image[83..85], &18u16.to_be_bytes());
-        let mut target = open(class);
-        target.pause();
-        target.set_speed_percent(200).unwrap();
-        target.restore_checkpoint(&image).unwrap();
-        target
-    };
-    #[cfg(not(feature = "legacy-checkpoint"))]
     let mut target = {
         let mut vm = pending();
         vm.pause();
@@ -74,8 +60,6 @@ fn guest_pause_and_resume_interest_restore_before_the_hook_returns() {
         vm
     };
     assert_eq!(target.drive(100, 100), Ok(SchedulerRunStop::Paused));
-    #[cfg(feature = "legacy-checkpoint")]
-    assert_eq!(target.checkpoint().unwrap(), source.checkpoint().unwrap());
     assert!(!target.resume_requested());
     target.resume();
     assert_eq!(source.drive(10, 300), Ok(SchedulerRunStop::Complete));
@@ -84,13 +68,6 @@ fn guest_pause_and_resume_interest_restore_before_the_hook_returns() {
     assert_eq!(target.pending_operation(), None);
     assert!(target.resume_requested());
     assert_eq!(field(&target, b"trace"), 712);
-    #[cfg(feature = "legacy-checkpoint")]
-    {
-        assert_eq!(source.checkpoint().unwrap(), target.checkpoint().unwrap());
-        target
-            .restore_checkpoint(&source.checkpoint().unwrap())
-            .unwrap();
-    }
     assert!(target.resume_requested());
     target.request_start().unwrap();
     assert!(!target.resume_requested());
@@ -99,15 +76,8 @@ fn guest_pause_and_resume_interest_restore_before_the_hook_returns() {
     assert_eq!(field(&target, b"trace"), 71213);
     assert_eq!(field(&target, b"destroyCalls"), 0);
     assert!(!target.resume_requested());
-    #[cfg(feature = "legacy-checkpoint")]
-    source
-        .restore_checkpoint(&target.checkpoint().unwrap())
-        .unwrap();
-    #[cfg(not(feature = "legacy-checkpoint"))]
-    {
-        source.request_start().unwrap();
-        finish(&mut source);
-    }
+    source.request_start().unwrap();
+    finish(&mut source);
     assert_eq!(source.state(), Some(MidletState::Destroyed));
     assert_eq!(source.run(300), Ok(SchedulerRunStop::Complete));
     assert_eq!(field(&source, b"destroyCalls"), 0);
@@ -136,20 +106,7 @@ fn self_destruction_is_sticky_through_constructor_pause_and_later_exception() {
             }
             assert_eq!(source.state(), Some(MidletState::Destroyed));
             assert!(source.pending_operation().is_some());
-            #[cfg(feature = "legacy-checkpoint")]
-            let pending = source.checkpoint().unwrap();
-            #[cfg(feature = "legacy-checkpoint")]
-            let mut target = {
-                let mut vm = open(class);
-                vm.restore_checkpoint(&pending).unwrap();
-                vm
-            };
             finish(&mut source);
-            #[cfg(feature = "legacy-checkpoint")]
-            {
-                finish(&mut target);
-                assert_eq!(source.checkpoint().unwrap(), target.checkpoint().unwrap());
-            }
             assert_eq!(field(&source, b"destroyCalls"), 0);
         }
         assert_eq!(source.state(), Some(MidletState::Destroyed));
@@ -157,14 +114,6 @@ fn self_destruction_is_sticky_through_constructor_pause_and_later_exception() {
         assert_eq!(source.fault(), None);
         assert!(!source.resume_requested());
         assert_eq!(field(&source, b"trace"), expected);
-        #[cfg(feature = "legacy-checkpoint")]
-        let mut target = {
-            let image = source.checkpoint().unwrap();
-            let mut target = open(class);
-            target.restore_checkpoint(&image).unwrap();
-            target
-        };
-        #[cfg(not(feature = "legacy-checkpoint"))]
         let mut target = source;
         assert_eq!(target.state(), Some(MidletState::Destroyed));
         assert_eq!(target.request_start(), Err(MidletError::InvalidState));
@@ -188,13 +137,6 @@ fn notify_destroyed_wins_over_a_conditional_destroy_refusal_without_repeating_cl
             field(&source, b"trace"),
             if unconditional { 13 } else { 14 }
         );
-        #[cfg(feature = "legacy-checkpoint")]
-        {
-            let image = source.checkpoint().unwrap();
-            let mut target = open(b"MidletDestroyNotifyProof");
-            target.restore_checkpoint(&image).unwrap();
-            assert_eq!(target.checkpoint().unwrap(), image);
-        }
     }
 }
 
@@ -212,26 +154,6 @@ fn null_notification_faults_in_guest_before_requiring_an_ams_context() {
         raw.scheduler().instance_field(receiver, b"trace", b"I"),
         Some(Value::Int(1))
     );
-    #[cfg(feature = "legacy-checkpoint")]
-    {
-        let image = raw.checkpoint().unwrap();
-        raw.restore_checkpoint(&image).unwrap();
-        assert_eq!(raw.checkpoint().unwrap(), image);
-        let mut vm = open(class);
-        finish(&mut vm);
-        let before = vm.checkpoint().unwrap();
-        for (state, flags) in [(1, 1), (3, 6)] {
-            let mut invalid = before.clone();
-            invalid[10] = state;
-            invalid[12] = flags;
-            repair_checksum(&mut invalid);
-            assert_eq!(
-                vm.restore_checkpoint(&invalid),
-                Err(MidletError::InvalidImage)
-            );
-            assert_eq!(vm.checkpoint().unwrap(), before);
-        }
-    }
 }
 
 #[test]
@@ -288,79 +210,6 @@ fn guest_cannot_override_a_final_midlet_notification() {
     );
 }
 
-#[cfg(feature = "legacy-checkpoint")]
-fn repair_checksum(image: &mut [u8]) {
-    let (body, checksum) = image.split_last_chunk_mut::<4>().unwrap();
-    *checksum = rawzip::crc32(body).to_be_bytes();
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn notification_images_reject_contradictory_flags_and_format_loss_without_mutation() {
-    let mut source = open(b"MidletNotifyProof");
-    finish(&mut source);
-    let constructor = source.checkpoint().unwrap();
-    source.request_start().unwrap();
-    for _ in 0..100 {
-        source.step().unwrap();
-        if source.state() == Some(MidletState::Paused) {
-            break;
-        }
-    }
-    let image = source.checkpoint().unwrap();
-    let mut target = open(b"MidletNotifyProof");
-    finish(&mut target);
-    target.pause();
-    target.set_speed_percent(50).unwrap();
-    let before = target.checkpoint().unwrap();
-    for (offset, value) in [(10, 2), (12, 4), (12, 128), (13, 1), (14, 1), (15, 255)] {
-        let mut invalid = image.clone();
-        invalid[offset] = value;
-        repair_checksum(&mut invalid);
-        assert!(target.restore_checkpoint(&invalid).is_err());
-        assert_eq!(target.checkpoint().unwrap(), before);
-        assert!(target.session().is_paused());
-        assert_eq!(target.session().speed_percent(), 50);
-    }
-    // A well-formed v1 wrapper would drop the constructor's resume interest.
-    let inner = &constructor[19..constructor.len() - 4];
-    let mut legacy = constructor[..12].to_vec();
-    legacy[8..10].copy_from_slice(&1u16.to_be_bytes());
-    legacy.extend_from_slice(&(inner.len() as u32).to_be_bytes());
-    legacy.extend_from_slice(inner);
-    legacy.extend_from_slice(&rawzip::crc32(&legacy).to_be_bytes());
-    assert_eq!(
-        target.restore_checkpoint(&legacy),
-        Err(MidletError::InvalidImage)
-    );
-    assert_eq!(target.checkpoint().unwrap(), before);
-    const SESSION: usize = 19;
-    const CORE: usize = SESSION + 54;
-    for runtime in [16u16, 17] {
-        let mut invalid = image.clone();
-        invalid[CORE + 10..CORE + 12].copy_from_slice(&runtime.to_be_bytes());
-        let length =
-            u32::from_be_bytes(invalid[SESSION + 42..SESSION + 46].try_into().unwrap()) as usize;
-        let end = CORE + length;
-        let crc = rawzip::crc32(&[&invalid[CORE..CORE + 16], &invalid[CORE + 20..end]].concat());
-        invalid[CORE + 16..CORE + 20].copy_from_slice(&crc.to_be_bytes());
-        let session_end = invalid.len() - 4;
-        repair_checksum(&mut invalid[SESSION..session_end]);
-        repair_checksum(&mut invalid);
-        assert_eq!(
-            target.restore_checkpoint(&invalid),
-            Err(MidletError::Session(SessionError::CoreCheckpoint(
-                CheckpointError::ProgramMismatch
-            )))
-        );
-        assert_eq!(target.checkpoint().unwrap(), before);
-    }
-    target.restore_checkpoint(&image).unwrap();
-    target.resume();
-    finish(&mut target);
-    assert!(target.resume_requested());
-}
-
 #[test]
 fn self_pause_during_conditional_destroy_survives_refusal_and_retry() {
     let class = b"MidletPauseRefusalNotifyProof";
@@ -373,15 +222,6 @@ fn self_pause_during_conditional_destroy_survives_refusal_and_retry() {
     assert_eq!(source.state(), Some(MidletState::Paused));
     assert!(source.resume_requested());
     assert_eq!(field(&source, b"trace"), 14);
-    #[cfg(feature = "legacy-checkpoint")]
-    let mut target = {
-        let image = source.checkpoint().unwrap();
-        let mut target = open(class);
-        target.restore_checkpoint(&image).unwrap();
-        assert_eq!(target.checkpoint().unwrap(), image);
-        target
-    };
-    #[cfg(not(feature = "legacy-checkpoint"))]
     let mut target = source;
     target.request_start().unwrap();
     assert!(!target.resume_requested());
@@ -391,13 +231,6 @@ fn self_pause_during_conditional_destroy_survives_refusal_and_retry() {
     assert_eq!(target.state(), Some(MidletState::Destroyed));
     assert!(!target.resume_requested());
     assert_eq!(field(&target, b"trace"), 1413);
-    #[cfg(feature = "legacy-checkpoint")]
-    {
-        source
-            .restore_checkpoint(&target.checkpoint().unwrap())
-            .unwrap();
-        assert_eq!(source.state(), Some(MidletState::Destroyed));
-    }
 }
 
 #[test]
@@ -434,8 +267,6 @@ fn unsupported_checked_throw_after_self_destruction_remains_an_explicit_fault() 
     )
     .unwrap();
     finish(&mut vm);
-    #[cfg(feature = "legacy-checkpoint")]
-    let initial = vm.checkpoint().unwrap();
     vm.request_start().unwrap();
     assert!(matches!(
         vm.run(300),
@@ -443,21 +274,5 @@ fn unsupported_checked_throw_after_self_destruction_remains_an_explicit_fault() 
     ));
     assert_eq!(vm.state(), Some(MidletState::Destroyed));
     assert_eq!(field(&vm, b"destroyCalls"), 0);
-    #[cfg(feature = "legacy-checkpoint")]
-    {
-        assert!(vm.checkpoint().is_err());
-        let inner = vm.session().checkpoint().unwrap();
-        let mut forged = initial[..19].to_vec();
-        forged[10] = 3;
-        forged[11] = 0;
-        forged[12] = 6;
-        forged[15..19].copy_from_slice(&(inner.len() as u32).to_be_bytes());
-        forged.extend_from_slice(&inner);
-        forged.extend_from_slice(&rawzip::crc32(&forged).to_be_bytes());
-        assert_eq!(
-            vm.restore_checkpoint(&forged),
-            Err(MidletError::InvalidImage)
-        );
-    }
     assert!(vm.fault().is_some());
 }

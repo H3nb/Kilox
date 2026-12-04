@@ -7,12 +7,6 @@ use kilox::{
     session::{HeadlessSession, KeyInput, TimedInput},
     surface::Surface,
 };
-#[cfg(feature = "legacy-checkpoint")]
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    process::Command,
-};
 
 const CLASS: &[u8] = b"StringBufferProof";
 const ANSWER_ROOTS: &[(&[u8], &[u8], &[u8])] =
@@ -47,7 +41,7 @@ fn assert_return(vm: &HeadlessSession, id: u64, value: i32) {
     );
 }
 
-fn reach_answer_checkpoint(vm: &mut HeadlessSession) {
+fn reach_suspended_answer(vm: &mut HeadlessSession) {
     for _ in 0..10_000 {
         let buffer_saved = matches!(
             vm.scheduler()
@@ -155,38 +149,10 @@ fn finish_contention(vm: &mut HeadlessSession) {
     assert_return(vm, observer, 17);
 }
 
-#[cfg(feature = "legacy-checkpoint")]
-fn image_path(label: &str) -> PathBuf {
-    std::env::temp_dir().join(format!(
-        "kilox-string-buffer-{label}-{}-{}.image",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ))
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-fn run_worker(test: &str, mode_key: &str, path_key: &str, mode: &str, path: &Path) {
-    let result = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", test, "--nocapture"])
-        .env(mode_key, mode)
-        .env(path_key, path)
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{mode}: {} {}",
-        String::from_utf8_lossy(&result.stdout),
-        String::from_utf8_lossy(&result.stderr)
-    );
-}
-
 #[test]
 fn answer_completes_with_retained_buffer_roots() {
     let mut vm = answer_session();
-    reach_answer_checkpoint(&mut vm);
+    reach_suspended_answer(&mut vm);
     assert_eq!(vm.run(10_000), SchedulerRunStop::Complete);
     assert_return(&vm, 1, 42);
 }
@@ -196,95 +162,4 @@ fn contended_append_releases_the_buffer_monitor() {
     let mut vm = contention_session();
     reach_blocked_append(&mut vm);
     finish_contention(&mut vm);
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn stringbuffer_answer_checkpoint_worker() {
-    let Ok(mode) = std::env::var("KILOX_STRING_BUFFER_ANSWER_MODE") else {
-        return;
-    };
-    let path = PathBuf::from(std::env::var_os("KILOX_STRING_BUFFER_ANSWER_IMAGE").unwrap());
-    let mut vm = answer_session();
-    if mode == "produce" {
-        reach_answer_checkpoint(&mut vm);
-        fs::write(path, vm.checkpoint().unwrap()).unwrap();
-    } else {
-        assert_eq!(mode, "restore");
-        let image = fs::read(path).unwrap();
-        vm.restore_checkpoint(&image).unwrap();
-        assert_eq!(vm.checkpoint().unwrap(), image);
-        assert_eq!(vm.run(10_000), SchedulerRunStop::Complete);
-        assert_return(&vm, 1, 42);
-    }
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn answer_resumes_with_retained_buffer_roots_in_a_fresh_process() {
-    let path = image_path("answer");
-    run_worker(
-        "stringbuffer_answer_checkpoint_worker",
-        "KILOX_STRING_BUFFER_ANSWER_MODE",
-        "KILOX_STRING_BUFFER_ANSWER_IMAGE",
-        "produce",
-        &path,
-    );
-    run_worker(
-        "stringbuffer_answer_checkpoint_worker",
-        "KILOX_STRING_BUFFER_ANSWER_MODE",
-        "KILOX_STRING_BUFFER_ANSWER_IMAGE",
-        "restore",
-        &path,
-    );
-    fs::remove_file(path).unwrap();
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn stringbuffer_contention_checkpoint_worker() {
-    let Ok(mode) = std::env::var("KILOX_STRING_BUFFER_CONTENTION_MODE") else {
-        return;
-    };
-    let path = PathBuf::from(std::env::var_os("KILOX_STRING_BUFFER_CONTENTION_IMAGE").unwrap());
-    let mut vm = contention_session();
-    if mode == "produce" {
-        reach_blocked_append(&mut vm);
-        fs::write(&path, vm.checkpoint().unwrap()).unwrap();
-        finish_contention(&mut vm);
-        fs::write(path.with_extension("final"), vm.checkpoint().unwrap()).unwrap();
-    } else {
-        assert_eq!(mode, "restore");
-        let image = fs::read(&path).unwrap();
-        vm.restore_checkpoint(&image).unwrap();
-        assert_eq!(vm.checkpoint().unwrap(), image);
-        reach_blocked_append(&mut vm);
-        finish_contention(&mut vm);
-        assert_eq!(
-            vm.checkpoint().unwrap(),
-            fs::read(path.with_extension("final")).unwrap()
-        );
-    }
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn contended_append_checkpoint_restores_and_resumes_in_a_fresh_process() {
-    let path = image_path("contention");
-    run_worker(
-        "stringbuffer_contention_checkpoint_worker",
-        "KILOX_STRING_BUFFER_CONTENTION_MODE",
-        "KILOX_STRING_BUFFER_CONTENTION_IMAGE",
-        "produce",
-        &path,
-    );
-    run_worker(
-        "stringbuffer_contention_checkpoint_worker",
-        "KILOX_STRING_BUFFER_CONTENTION_MODE",
-        "KILOX_STRING_BUFFER_CONTENTION_IMAGE",
-        "restore",
-        &path,
-    );
-    fs::remove_file(path.with_extension("final")).unwrap();
-    fs::remove_file(path).unwrap();
 }

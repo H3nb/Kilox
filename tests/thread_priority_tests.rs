@@ -5,12 +5,8 @@ use kilox::{
     session::{MidletRuntime, MidletState},
     surface::Surface,
 };
-#[cfg(feature = "legacy-checkpoint")]
-use std::{fs, path::PathBuf, process::Command, time::SystemTime};
 use std::{io::Write, sync::OnceLock};
 
-#[cfg(feature = "legacy-checkpoint")]
-const TRANSFER: &str = "KILOX_THREAD_PRIORITY_IMAGE";
 const FIVE_MILLISECONDS: u64 = 5_000_000;
 
 fn midlet() -> MidletRuntime {
@@ -94,23 +90,6 @@ fn finish(vm: &mut MidletRuntime) {
     assert_field(vm, b"inherited", 10);
 }
 
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn priority_restore_worker() {
-    let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
-        return;
-    };
-    let image = fs::read(&path).unwrap();
-    let mut vm = midlet();
-    vm.restore_checkpoint(&image).unwrap();
-    assert_eq!(vm.checkpoint().unwrap(), image);
-    finish(&mut vm);
-    assert_eq!(
-        vm.checkpoint().unwrap(),
-        fs::read(path.with_extension("expected")).unwrap()
-    );
-}
-
 fn at_next_priority_deadline() -> MidletRuntime {
     let mut vm = midlet();
     assert_eq!(vm.run(128).unwrap(), SchedulerRunStop::Complete);
@@ -132,35 +111,6 @@ fn at_next_priority_deadline() -> MidletRuntime {
 fn priority_orders_ready_threads() {
     let mut vm = at_next_priority_deadline();
     finish(&mut vm);
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn priority_orders_ready_threads_and_survives_fresh_process_restore() {
-    let mut vm = at_next_priority_deadline();
-    let image = vm.checkpoint().unwrap();
-    finish(&mut vm);
-
-    let nonce = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path = std::env::temp_dir().join(format!("kilox-priority-{}-{nonce}", std::process::id()));
-    fs::write(&path, image).unwrap();
-    fs::write(path.with_extension("expected"), vm.checkpoint().unwrap()).unwrap();
-    let child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "priority_restore_worker", "--nocapture"])
-        .env(TRANSFER, &path)
-        .output();
-    fs::remove_file(path.with_extension("expected")).unwrap();
-    fs::remove_file(path).unwrap();
-    let child = child.unwrap();
-    assert!(
-        child.status.success(),
-        "{} {}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
-    );
 }
 
 #[test]

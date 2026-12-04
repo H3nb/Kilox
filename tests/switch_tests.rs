@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#[cfg(feature = "legacy-checkpoint")]
-use kilox::execution::CheckpointError;
 use kilox::execution::{IntMachine, IntProgram, SchedulerRunStop, Step, Value};
 use kilox::session::{CallbackEntry, HeadlessSession};
 use kilox::surface::Surface;
@@ -40,14 +38,6 @@ fn frames_before_and_after_switches_fork_at_every_instruction() {
             let mut expected = source.fork_detached();
             assert_eq!(expected.run(2_000), Some(0));
             for _ in 0..2_000 {
-                #[cfg(feature = "legacy-checkpoint")]
-                {
-                    let image = source.checkpoint().unwrap();
-                    assert_eq!(&image[8..12], &[0, 7, 0, 7]);
-                    let mut restored = machine(entry, bundle);
-                    restored.restore_checkpoint(&image).unwrap();
-                    assert_eq!(restored.checkpoint().unwrap(), image);
-                }
                 let mut restored = source.fork_detached();
                 assert_eq!(restored.run(2_000), Some(0));
                 assert_eq!(restored, expected);
@@ -60,55 +50,6 @@ fn frames_before_and_after_switches_fork_at_every_instruction() {
             }
             assert_eq!(source, expected);
         }
-    }
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-fn rechecksum(image: &mut [u8]) {
-    let bytes = [&image[..16], &image[20..]].concat();
-    image[16..20].copy_from_slice(&rawzip::crc32(&bytes).to_be_bytes());
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn switch_padding_and_payload_cannot_be_restored_as_instruction_pcs() {
-    for bundle in [false, true] {
-        let mut source = machine(b"denseRoot", bundle);
-        for _ in 0..100 {
-            if source.frames().len() == 2 && source.frame_pc(1) == Some(1) {
-                break;
-            }
-            assert!(matches!(source.step(), Step::Advanced { .. }));
-        }
-        assert_eq!(
-            source.frame_method_signature(1),
-            Some((b"denseValue".as_slice(), b"(I)I".as_slice()))
-        );
-        assert_eq!(source.frame_pc(1), Some(1));
-        assert_eq!(source.operand_stack(), [Value::Int(-3)]);
-        let image = source.checkpoint().unwrap();
-        // This fixture's final frame has one int local and one int operand.
-        let mut encoded_frame = Vec::from((source.frames()[1].method_id() as u16).to_be_bytes());
-        encoded_frame.extend([0, 1, 1, 0, 2, 0, 0, 1, 1]);
-        encoded_frame.extend((-3i32).to_be_bytes());
-        encoded_frame.extend([0, 1, 1]);
-        encoded_frame.extend((-3i32).to_be_bytes());
-        assert!(image.ends_with(&encoded_frame));
-        let pc_offset = image.len() - encoded_frame.len() + 2;
-        let mut target = machine(b"denseRoot", bundle);
-        let before = target.checkpoint().unwrap();
-        for pc in [2u16, 4, 12, 20] {
-            let mut bad = image.clone();
-            bad[pc_offset..pc_offset + 2].copy_from_slice(&pc.to_be_bytes());
-            rechecksum(&mut bad);
-            assert_eq!(
-                target.restore_checkpoint(&bad),
-                Err(CheckpointError::InvalidFrame)
-            );
-            assert_eq!(target.checkpoint().unwrap(), before);
-        }
-        target.restore_checkpoint(&image).unwrap();
-        assert_eq!(target.run(2_000), Some(0));
     }
 }
 
@@ -157,20 +98,6 @@ fn suspended_switch_callback_keeps_locals_in_fixed_and_independent_contexts() {
                 source
             };
             let mut source = pending();
-            #[cfg(feature = "legacy-checkpoint")]
-            let mut restored = {
-                let image = source.checkpoint().unwrap();
-                assert_eq!(
-                    &image[62..66],
-                    &[0, 7, 0, if independent { 15 } else { 12 }]
-                );
-                let mut restored = callback_session();
-                restored.pause();
-                restored.set_speed_percent(200).unwrap();
-                restored.restore_checkpoint(&image).unwrap();
-                restored
-            };
-            #[cfg(not(feature = "legacy-checkpoint"))]
             let mut restored = {
                 let mut vm = pending();
                 vm.pause();
@@ -180,15 +107,11 @@ fn suspended_switch_callback_keeps_locals_in_fixed_and_independent_contexts() {
             assert!(restored.is_paused());
             assert_eq!(restored.drive(100, 1_000), Ok(SchedulerRunStop::Paused));
 
-            #[cfg(feature = "legacy-checkpoint")]
-            assert_eq!(restored.checkpoint().unwrap(), source.checkpoint().unwrap());
             restored.resume();
             assert_eq!(restored.drive(5, 1_000), Ok(SchedulerRunStop::Complete));
             source.advance_time(10).unwrap();
             assert_eq!(source.run(1_000), SchedulerRunStop::Complete);
             assert_eq!(callback_field(&restored, b"result"), Value::Int(result));
-            #[cfg(feature = "legacy-checkpoint")]
-            assert_eq!(restored.checkpoint().unwrap(), source.checkpoint().unwrap());
         }
     }
 }

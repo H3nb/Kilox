@@ -33,7 +33,7 @@ fn trace(session: &HeadlessSession, receiver: HostObjectHandle) -> i32 {
 }
 
 #[test]
-fn no_argument_callbacks_keep_one_receiver_across_pause_and_restore() {
+fn no_argument_callbacks_keep_one_receiver_across_pause() {
     for (jar, class) in [
         (JAR, CLASS),
         (LEGACY_JAR, CLASS),
@@ -60,24 +60,12 @@ fn check_callback_sequence(jar: &[u8], class: &[u8]) {
         (source, receiver)
     };
     let (_source, receiver) = paused_callback();
-    #[cfg(feature = "legacy-checkpoint")]
-    let mut target = {
-        let image = _source.checkpoint().unwrap();
-        let mut target = open(jar, class);
-        target.pause();
-        target.set_speed_percent(200).unwrap();
-        target.restore_checkpoint(&image).unwrap();
-        target
-    };
-    #[cfg(not(feature = "legacy-checkpoint"))]
     let mut target = {
         let (mut vm, _) = paused_callback();
         vm.set_speed_percent(200).unwrap();
         vm
     };
     assert_eq!(target.drive(100, 100), Ok(SchedulerRunStop::Paused));
-    #[cfg(feature = "legacy-checkpoint")]
-    assert_eq!(target.checkpoint().unwrap(), _source.checkpoint().unwrap());
 
     target.resume();
     assert_ne!(target.scheduler().launch_receiver(), Some(receiver));

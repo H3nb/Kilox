@@ -1,13 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-#[cfg(feature = "legacy-checkpoint")]
-use std::{
-    fs,
-    path::PathBuf,
-    process::Command,
-    time::{SystemTime, UNIX_EPOCH},
-};
-
 use kilox::execution::{
     IntMachine, IntProgram, SchedulerMachine, SchedulerRunStop, SchedulerStep,
     SchedulerTerminalOutcome, Step, Value,
@@ -16,8 +8,6 @@ use kilox::execution::{
 const CLASS: &[u8] = include_bytes!("fixtures/compiled/NumberFormatConstructorProof.class");
 const CLASS_NAME: &[u8] = b"NumberFormatConstructorProof";
 const RETAINED: &[u8] = b"Ljava/lang/NumberFormatException;";
-#[cfg(feature = "legacy-checkpoint")]
-const TRANSFER: &str = "KILOX_NUMBER_FORMAT_CONSTRUCTOR_TRANSFER";
 
 fn program() -> IntProgram {
     IntProgram::prepare_class_bundle_from_bytes(&[CLASS], CLASS_NAME, b"answer", b"()I")
@@ -57,22 +47,8 @@ fn assert_retained_exception(machine: &IntMachine) {
     );
 }
 
-#[cfg(feature = "legacy-checkpoint")]
 #[test]
-fn restore_no_double_number_format_constructor_worker() {
-    let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
-        return;
-    };
-    let image = fs::read(path).unwrap();
-    let mut machine = IntMachine::new(program());
-    machine.restore_checkpoint(&image).unwrap();
-    assert_retained_exception(&machine);
-    assert_eq!(machine.checkpoint().unwrap(), image);
-    assert_eq!(machine.run(2_000), Some(42));
-}
-
-#[test]
-fn no_double_number_format_constructor_throw_catch_and_restore_in_a_fresh_process() {
+fn no_double_number_format_constructor_throws_and_catches_in_the_scheduler() {
     assert_eq!(&CLASS[6..8], &[0, 48]);
     assert!(!CLASS
         .windows(b"java/lang/Double".len())
@@ -83,40 +59,6 @@ fn no_double_number_format_constructor_throw_catch_and_restore_in_a_fresh_proces
     advance_to_retained(&mut source);
     assert_retained_exception(&source);
     assert_eq!(source.fork_detached().run(2_000), Some(42));
-    #[cfg(feature = "legacy-checkpoint")]
-    {
-        let image = source
-            .checkpoint()
-            .expect("checkpoint retained NFE without Double");
-        assert_eq!(u16::from_be_bytes([image[10], image[11]]), 29);
-
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!(
-            "kilox-number-format-constructor-{}-{nonce}",
-            std::process::id()
-        ));
-        fs::write(&path, image).unwrap();
-        let child = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "restore_no_double_number_format_constructor_worker",
-                "--nocapture",
-            ])
-            .env(TRANSFER, &path)
-            .output()
-            .unwrap();
-        assert!(
-            child.status.success(),
-            "{} {}",
-            String::from_utf8_lossy(&child.stdout),
-            String::from_utf8_lossy(&child.stderr)
-        );
-        fs::remove_file(path).unwrap();
-        assert_eq!(source.run(2_000), Some(42));
-    }
 }
 
 #[test]
@@ -142,13 +84,6 @@ fn no_double_number_format_constructor_preserves_scheduler_trace() {
     );
     let trace = source.throwable_trace(object).unwrap().to_vec();
     assert!(!trace.is_empty());
-    #[cfg(feature = "legacy-checkpoint")]
-    {
-        let image = source.checkpoint().unwrap();
-        assert_eq!(u16::from_be_bytes([image[10], image[11]]), 42);
-        let mut restored = SchedulerMachine::new(program.clone()).unwrap();
-        restored.restore_checkpoint(&image).unwrap();
-    }
     let mut restored = source;
     let restored_object = restored
         .static_object_field(b"retained", RETAINED)

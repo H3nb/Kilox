@@ -1,13 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-#[cfg(feature = "legacy-checkpoint")]
-use std::{
-    fs,
-    path::PathBuf,
-    process::Command,
-    time::{SystemTime, UNIX_EPOCH},
-};
-
 use kilox::{
     execution::{ChoiceGroupKind as Kind, DisplayChoiceGroup, SchedulerActivationError, Value},
     session::{MidletError, MidletRuntime, MidletState},
@@ -156,73 +148,4 @@ fn choice_group_finishes_the_queued_callback() {
     }
     assert_eq!(int_field(&vm, b"callbackStage"), Some(Value::Int(1)));
     finish_first_selection(&mut vm);
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn choice_group_process_worker() {
-    let Ok(mode) = std::env::var("KILOX_CHOICE_GROUP_CHECKPOINT_MODE") else {
-        return;
-    };
-    let path = PathBuf::from(std::env::var_os("KILOX_CHOICE_GROUP_CHECKPOINT_PATH").unwrap());
-    let mut vm = runtime();
-    match mode.as_str() {
-        "produce" => {
-            start(&mut vm);
-            let exclusive = group(&vm, Kind::Exclusive).handle;
-            assert!(vm.select_choice(exclusive, 1, true).unwrap());
-            fs::write(path.join("queued"), vm.checkpoint().unwrap()).unwrap();
-            for _ in 0..100 {
-                vm.step().unwrap();
-                if int_field(&vm, b"callbackStage") == Some(Value::Int(1)) {
-                    break;
-                }
-            }
-            assert_eq!(int_field(&vm, b"callbackStage"), Some(Value::Int(1)));
-            fs::write(path.join("running"), vm.checkpoint().unwrap()).unwrap();
-            finish_first_selection(&mut vm);
-            fs::write(path.join("expected"), vm.checkpoint().unwrap()).unwrap();
-        }
-        "restore" => {
-            let expected = fs::read(path.join("expected")).unwrap();
-            for stage in ["queued", "running"] {
-                let image = fs::read(path.join(stage)).unwrap();
-                vm.restore_checkpoint(&image).unwrap();
-                assert_eq!(vm.checkpoint().unwrap(), image);
-                finish_first_selection(&mut vm);
-                assert_eq!(vm.checkpoint().unwrap(), expected);
-            }
-        }
-        _ => panic!("unknown ChoiceGroup worker mode"),
-    }
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn choices_and_their_in_flight_callback_resume_in_a_separate_process() {
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path =
-        std::env::temp_dir().join(format!("kilox-choice-group-{}-{nonce}", std::process::id()));
-    fs::create_dir(&path).unwrap();
-    for mode in ["produce", "restore"] {
-        let result = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "choice_group_process_worker", "--nocapture"])
-            .env("KILOX_CHOICE_GROUP_CHECKPOINT_MODE", mode)
-            .env("KILOX_CHOICE_GROUP_CHECKPOINT_PATH", &path)
-            .output()
-            .unwrap();
-        assert!(
-            result.status.success(),
-            "{mode}: {} {}",
-            String::from_utf8_lossy(&result.stdout),
-            String::from_utf8_lossy(&result.stderr)
-        );
-    }
-    for stage in ["queued", "running", "expected"] {
-        fs::remove_file(path.join(stage)).unwrap();
-    }
-    fs::remove_dir(path).unwrap();
 }

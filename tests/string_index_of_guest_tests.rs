@@ -1,9 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#[cfg(feature = "legacy-checkpoint")]
-use std::{
-    io::{self, Read, Write},
-    process::{Command, Stdio},
-};
 
 use kilox::{
     classfile::parse_class,
@@ -86,35 +81,4 @@ fn inside_object_conversion() -> IntMachine {
 fn cldc_object_value_conversion_dispatches_to_the_guest_override() {
     let mut vm = inside_object_conversion();
     assert_eq!(vm.run(10_000), Some(42));
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn cldc_object_value_conversion_resumes_inside_the_guest_override() {
-    const RESTORING: &str = "KILOX_STRING_OBJECT_VALUE_RESTORE";
-    let mut vm = machine(b"objectValue");
-    if std::env::var_os(RESTORING).is_some() {
-        let mut image = Vec::new();
-        io::stdin().read_to_end(&mut image).unwrap();
-        vm.restore_checkpoint(&image).unwrap();
-        assert_eq!(vm.checkpoint().unwrap(), image);
-        assert_eq!(vm.run(10_000), Some(42));
-        return;
-    }
-
-    let mut vm = inside_object_conversion();
-    let image = vm.checkpoint().unwrap();
-    assert_eq!(vm.run(10_000), Some(42));
-
-    let mut child = Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "cldc_object_value_conversion_resumes_inside_the_guest_override",
-        ])
-        .env(RESTORING, "1")
-        .stdin(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child.stdin.take().unwrap().write_all(&image).unwrap();
-    assert!(child.wait().unwrap().success());
 }

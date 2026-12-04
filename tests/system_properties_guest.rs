@@ -1,9 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#[cfg(feature = "legacy-checkpoint")]
-use std::{
-    io::{self, Read},
-    process::{Command, Stdio},
-};
 
 use std::io::Write;
 
@@ -13,13 +8,8 @@ use kilox::{
     surface::Surface,
 };
 
-#[cfg(feature = "legacy-checkpoint")]
-use kilox::session::{MidletError, SessionError};
-
 const CLASS: &[u8] = include_bytes!("fixtures/compiled/SystemPropertyProof.class");
 const MIDLET: &[u8] = include_bytes!("fixtures/compiled/SystemProfileMidlet.class");
-#[cfg(feature = "legacy-checkpoint")]
-const TRANSFER: &str = "KILOX_SYSTEM_PROPERTY_RESTORE";
 
 fn bundle() -> IntMachine {
     IntMachine::new(
@@ -35,17 +25,6 @@ fn bundle() -> IntMachine {
 
 #[test]
 fn system_properties_and_identity_hash_survive_collection() {
-    #[cfg(feature = "legacy-checkpoint")]
-    if std::env::var_os(TRANSFER).is_some() {
-        let mut image = Vec::new();
-        io::stdin().read_to_end(&mut image).unwrap();
-        let mut restored = bundle();
-        restored.restore_checkpoint(&image).unwrap();
-        assert_eq!(restored.checkpoint().unwrap(), image);
-        assert_eq!(restored.run(2_000), Some(42));
-        return;
-    }
-
     let mut singleton = IntMachine::new(
         IntProgram::prepare_reference_program_from_bytes(CLASS, b"answer", b"()I").unwrap(),
     );
@@ -56,33 +35,9 @@ fn system_properties_and_identity_hash_survive_collection() {
         vm.step();
         if vm.static_field(b"phase", b"I") == Some(Value::Int(1)) {
             let object_count = vm.object_count();
-            #[cfg(feature = "legacy-checkpoint")]
-            let image = vm.checkpoint().unwrap();
             assert_eq!(vm.run(2_000), Some(42));
             assert!(vm.object_count() < object_count);
 
-            #[cfg(feature = "legacy-checkpoint")]
-            {
-                let mut child = Command::new(std::env::current_exe().unwrap())
-                    .args([
-                        "--exact",
-                        "system_properties_and_identity_hash_survive_collection",
-                    ])
-                    .env(TRANSFER, "1")
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped())
-                    .spawn()
-                    .unwrap();
-                child.stdin.take().unwrap().write_all(&image).unwrap();
-                let output = child.wait_with_output().unwrap();
-                assert!(
-                    output.status.success(),
-                    "{} {}",
-                    String::from_utf8_lossy(&output.stdout),
-                    String::from_utf8_lossy(&output.stderr),
-                );
-            }
             return;
         }
     }
@@ -145,19 +100,6 @@ fn a_packaged_midlet_reads_the_emulated_profile_and_default_locale() {
             ),
             Some(Value::Int(1)),
         );
-    }
-
-    #[cfg(feature = "legacy-checkpoint")]
-    {
-        let checkpoint = k800i.checkpoint().unwrap();
-        assert!(matches!(
-            vm.restore_checkpoint(&checkpoint),
-            Err(MidletError::Session(SessionError::PackageMismatch))
-        ));
-        let mut restored = new_runtime();
-        restored.set_device_profile(DeviceProfile::SonyEricssonK800i);
-        restored.restore_checkpoint(&checkpoint).unwrap();
-        assert_eq!(restored.checkpoint().unwrap(), checkpoint);
     }
 }
 

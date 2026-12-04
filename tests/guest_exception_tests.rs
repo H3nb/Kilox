@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use kilox::classfile::{parse_class, Constant};
-#[cfg(feature = "legacy-checkpoint")]
-use kilox::execution::CheckpointError;
 use kilox::execution::{
     IntMachine, IntProgram, SchedulerMachine, SchedulerRunStop, SchedulerStep,
     SchedulerTerminalOutcome, Step, Value,
@@ -155,46 +153,6 @@ fn implicit_npe_keeps_its_class_and_trace() {
     };
     let trace = source.throwable_trace(saved).unwrap().to_vec();
     let before = source.frames().to_vec();
-    #[cfg(feature = "legacy-checkpoint")]
-    {
-        let image = source.checkpoint().expect("v7 singleton image");
-        assert_eq!(u16::from_be_bytes([image[8], image[9]]), 7);
-
-        let mut target = prepare(b"checkpointCaughtNpe");
-        assert!(matches!(target.step(), Step::Advanced { .. }));
-        let unchanged_frames = target.frames().to_vec();
-        let unchanged_count = target.object_count();
-
-        let (class_tag, trace_method) = object_metadata_offsets(&image);
-        let mut wrong_class = image.clone();
-        wrong_class[class_tag..class_tag + 2].copy_from_slice(&0x0100u16.to_be_bytes());
-        rechecksum(&mut wrong_class);
-        assert_eq!(
-            target.restore_checkpoint(&wrong_class),
-            Err(CheckpointError::InvalidObjectGraph)
-        );
-        assert_eq!(target.frames(), unchanged_frames);
-        assert_eq!(target.object_count(), unchanged_count);
-
-        let mut bad_trace = image.clone();
-        bad_trace[trace_method..trace_method + 2].copy_from_slice(&u16::MAX.to_be_bytes());
-        rechecksum(&mut bad_trace);
-        assert_eq!(
-            target.restore_checkpoint(&bad_trace),
-            Err(CheckpointError::InvalidObjectGraph)
-        );
-        assert_eq!(target.frames(), unchanged_frames);
-        assert_eq!(target.object_count(), unchanged_count);
-        assert_eq!(target.run(20_000), Some(41));
-
-        let mut old_format = image.clone();
-        old_format[8..10].copy_from_slice(&5u16.to_be_bytes());
-        let mut unchanged_target = prepare(b"checkpointCaughtNpe");
-        assert_eq!(
-            unchanged_target.restore_checkpoint(&old_format),
-            Err(CheckpointError::UnsupportedFormatVersion)
-        );
-    }
     let mut restored = source.fork_detached();
     assert_eq!(restored.frames(), before);
     let Value::Object(restored_id) = restored
@@ -289,19 +247,6 @@ fn scheduler_uncaught_npe_does_not_stop_peers_and_v7_keeps_shared_graph() {
     );
     assert_ne!(uncaught.logical_id(), published.logical_id());
 
-    #[cfg(feature = "legacy-checkpoint")]
-    let mut restored = {
-        let image = source
-            .checkpoint()
-            .expect("scheduler v7 image with both NPEs");
-        assert_eq!(u16::from_be_bytes([image[8], image[9]]), 7);
-        let program =
-            IntProgram::prepare_scheduler_program_from_bytes(GUEST_EXCEPTION, roots).unwrap();
-        let mut restored = SchedulerMachine::new(program).unwrap();
-        restored.restore_checkpoint(&image).unwrap();
-        restored
-    };
-    #[cfg(not(feature = "legacy-checkpoint"))]
     let mut restored = pending();
     let restored_uncaught = restored.thread_uncaught_exception(2).unwrap();
     let restored_published = restored
@@ -344,92 +289,4 @@ fn scheduler_uncaught_npe_does_not_stop_peers_and_v7_keeps_shared_graph() {
             source.thread_terminal_outcome(id)
         );
     }
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-fn read_u16(bytes: &[u8], offset: usize) -> usize {
-    usize::from(u16::from_be_bytes([bytes[offset], bytes[offset + 1]]))
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-fn read_u32(bytes: &[u8], offset: usize) -> usize {
-    u32::from_be_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-fn skip_value(bytes: &[u8], offset: &mut usize) {
-    let length = match bytes[*offset] {
-        1 => 5,
-        2 => 1,
-        3 => 3,
-        4 => 9,
-        tag => panic!("unexpected encoded value tag {tag}"),
-    };
-    *offset += length;
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-fn object_metadata_offsets(image: &[u8]) -> (usize, usize) {
-    let mut offset = 20;
-    skip_program_identity(image, &mut offset);
-    assert_eq!(image[offset], 0); // Running, no pending host request.
-    offset += 1 + 8;
-    let static_count = read_u16(image, offset);
-    offset += 2;
-    for _ in 0..static_count {
-        skip_value(image, &mut offset);
-    }
-    assert_eq!(read_u16(image, offset), 1);
-    offset += 2;
-    assert_eq!(read_u16(image, offset), 1);
-    let class_tag = offset + 2;
-    offset += 2 + 2 + 1;
-    let fields = read_u16(image, offset);
-    offset += 2;
-    for _ in 0..fields {
-        skip_value(image, &mut offset);
-    }
-    assert_eq!(image[offset], 1); // Trace present.
-    offset += 1;
-    assert!(read_u16(image, offset) > 0);
-    offset += 2;
-    (class_tag, offset)
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-fn skip_program_identity(image: &[u8], offset: &mut usize) {
-    *offset += 1;
-    let root_count = read_u16(image, *offset);
-    *offset += 2;
-    for _ in 0..root_count {
-        for _ in 0..3 {
-            let length = read_u16(image, *offset);
-            *offset += 2 + length;
-        }
-    }
-    let class_count = read_u16(image, *offset);
-    *offset += 2;
-    for _ in 0..class_count {
-        let length = read_u32(image, *offset);
-        *offset += 4 + length;
-    }
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-fn rechecksum(image: &mut [u8]) {
-    let checksum = crc32_parts(&image[..16], &image[20..]);
-    image[16..20].copy_from_slice(&checksum.to_be_bytes());
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-fn crc32_parts(first: &[u8], second: &[u8]) -> u32 {
-    let mut crc = !0u32;
-    for byte in first.iter().chain(second) {
-        crc ^= u32::from(*byte);
-        for _ in 0..8 {
-            let mask = 0u32.wrapping_sub(crc & 1);
-            crc = (crc >> 1) ^ (0xedb8_8320 & mask);
-        }
-    }
-    !crc
 }

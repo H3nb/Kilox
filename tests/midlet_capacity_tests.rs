@@ -10,12 +10,8 @@ use kilox::{
     surface::Surface,
 };
 use std::io::Write;
-#[cfg(feature = "legacy-checkpoint")]
-use std::{fs, path::PathBuf, process::Command, time::SystemTime};
 
 const CLASS: &[u8] = include_bytes!("fixtures/compiled/CapacityMidlet.class");
-#[cfg(feature = "legacy-checkpoint")]
-const TRANSFER: &str = "KILOX_MIDLET_CAPACITY_TRANSFER";
 const LONG_METHOD_PADDING: usize = 8_500;
 
 // Original abstract class with five static fields, seven declared methods and
@@ -148,22 +144,6 @@ fn resume(vm: &mut MidletRuntime) {
     assert_started(vm, 2);
 }
 
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn restore_large_midlet_worker() {
-    let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
-        return;
-    };
-    let jar = suite(1_100, 2_048);
-    let image = fs::read(&path).unwrap();
-    let mut vm = launch(&jar).unwrap();
-    vm.restore_checkpoint(&image).unwrap();
-    assert_started(&vm, 1);
-    assert_eq!(vm.checkpoint().unwrap(), image);
-    resume(&mut vm);
-    fs::write(path, vm.checkpoint().unwrap()).unwrap();
-}
-
 #[test]
 fn scaled_midlet_preserves_class_array_and_lifecycle() {
     let jar = suite(1_100, 2_048);
@@ -172,57 +152,8 @@ fn scaled_midlet_preserves_class_array_and_lifecycle() {
     vm.request_start().unwrap();
     idle(&mut vm);
     assert_started(&vm, 1);
-    #[cfg(feature = "legacy-checkpoint")]
-    let image = vm.checkpoint().unwrap();
-    #[cfg(feature = "legacy-checkpoint")]
-    assert!(image.len() > 2 * 1024 * 1024);
 
-    #[cfg(feature = "legacy-checkpoint")]
-    let restored = checkpoint_in_worker(&image, "restore_large_midlet_worker");
     resume(&mut vm);
-    #[cfg(feature = "legacy-checkpoint")]
-    assert_eq!(restored, vm.checkpoint().unwrap());
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-fn checkpoint_in_worker(image: &[u8], worker: &str) -> Vec<u8> {
-    let nonce = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path = std::env::temp_dir().join(format!(
-        "kilox-midlet-capacity-{}-{nonce}",
-        std::process::id()
-    ));
-    fs::write(&path, image).unwrap();
-    let child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", worker, "--nocapture"])
-        .env(TRANSFER, &path)
-        .output();
-    let restored_image = fs::read(&path);
-    fs::remove_file(path).unwrap();
-    let child = child.unwrap();
-    assert!(
-        child.status.success(),
-        "{} {}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr),
-    );
-    restored_image.unwrap()
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn restore_long_start_app_worker() {
-    let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
-        return;
-    };
-    let jar = suite_with_long_start(LONG_METHOD_PADDING, 1);
-    let mut vm = launch(&jar).unwrap();
-    vm.restore_checkpoint(&fs::read(&path).unwrap()).unwrap();
-    idle(&mut vm);
-    assert_started(&vm, 1);
-    fs::write(path, vm.checkpoint().unwrap()).unwrap();
 }
 
 #[test]
@@ -232,12 +163,8 @@ fn larger_midlet_method_runs_beyond_the_legacy_code_limit() {
     idle(&mut vm);
     vm.request_start().unwrap();
     assert_eq!(vm.run(5_000).unwrap(), SchedulerRunStop::BudgetExhausted);
-    #[cfg(feature = "legacy-checkpoint")]
-    let restored = checkpoint_in_worker(&vm.checkpoint().unwrap(), "restore_long_start_app_worker");
     idle(&mut vm);
     assert_started(&vm, 1);
-    #[cfg(feature = "legacy-checkpoint")]
-    assert_eq!(restored, vm.checkpoint().unwrap());
 }
 
 #[test]

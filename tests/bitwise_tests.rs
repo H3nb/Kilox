@@ -50,13 +50,6 @@ fn bitwise_frames_resume_at_each_instruction_without_changing_final_state() {
             let mut reference = source.fork_detached();
             assert_eq!(reference.run(2_000), Some(expected));
             for _ in 0..2_000 {
-                #[cfg(feature = "legacy-checkpoint")]
-                {
-                    let image = source.checkpoint().unwrap();
-                    let mut restored = prepare(entry, bundle);
-                    restored.restore_checkpoint(&image).unwrap();
-                    assert_eq!(restored.checkpoint().unwrap(), image);
-                }
                 let mut detached = source.fork_detached();
                 assert_eq!(detached.run(2_000), Some(expected));
                 assert_eq!(detached, reference);

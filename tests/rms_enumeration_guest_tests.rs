@@ -5,12 +5,8 @@ use kilox::{
     session::HeadlessSession,
     surface::Surface,
 };
-#[cfg(feature = "legacy-checkpoint")]
-use std::{fs, path::PathBuf, process::Command};
 
 const CLASS: &[u8] = b"RmsEnumerationProof";
-#[cfg(feature = "legacy-checkpoint")]
-const CHECKPOINT_PATH: &str = "KILOX_RMS_ENUMERATION_CHECKPOINT";
 
 fn session(entry: &[u8]) -> HeadlessSession {
     session_with_entries(&[(CLASS, entry, b"()I"), (CLASS, b"idle", b"()I")])
@@ -83,28 +79,6 @@ fn live_refreshes_share_revision_ownership_and_isolate_store_failures() {
     }
 }
 
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn enumeration_callback_checkpoint_worker() {
-    let Some(path) = std::env::var_os(CHECKPOINT_PATH).map(PathBuf::from) else {
-        return;
-    };
-    let mut vm = session(b"checkpointInsideCallback");
-    vm.restore_checkpoint(&fs::read(path).unwrap()).unwrap();
-    assert_returned(&mut vm, b"checkpointInsideCallback", 2);
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn enumeration_live_update_checkpoint_worker() {
-    let Some(path) = std::env::var_os(CHECKPOINT_PATH).map(PathBuf::from) else {
-        return;
-    };
-    let mut vm = session(b"checkpointInsideLiveUpdate");
-    vm.restore_checkpoint(&fs::read(path).unwrap()).unwrap();
-    assert_returned(&mut vm, b"checkpointInsideLiveUpdate", 3);
-}
-
 #[test]
 fn filter_callback_finishes_after_entry() {
     let mut vm = session(b"checkpointInsideCallback");
@@ -132,34 +106,6 @@ fn filter_callback_finishes_after_entry() {
         "checkpoint seam is between callback entry and its remaining instructions"
     );
 
-    #[cfg(feature = "legacy-checkpoint")]
-    {
-        let path = std::env::temp_dir().join(format!(
-            "kilox-rms-enumeration-{}-{}.image",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::write(&path, vm.checkpoint().unwrap()).unwrap();
-        let child = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "enumeration_callback_checkpoint_worker",
-                "--nocapture",
-            ])
-            .env(CHECKPOINT_PATH, &path)
-            .output()
-            .unwrap();
-        fs::remove_file(path).unwrap();
-        assert!(
-            child.status.success(),
-            "{} {}",
-            String::from_utf8_lossy(&child.stdout),
-            String::from_utf8_lossy(&child.stderr)
-        );
-    }
     assert_returned(&mut vm, b"checkpointInsideCallback", 2);
 }
 
@@ -193,33 +139,5 @@ fn live_update_callback_finishes_after_entry() {
         "checkpoint seam is inside an automatic live index refresh"
     );
 
-    #[cfg(feature = "legacy-checkpoint")]
-    {
-        let path = std::env::temp_dir().join(format!(
-            "kilox-rms-live-enumeration-{}-{}.image",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::write(&path, vm.checkpoint().unwrap()).unwrap();
-        let child = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "enumeration_live_update_checkpoint_worker",
-                "--nocapture",
-            ])
-            .env(CHECKPOINT_PATH, &path)
-            .output()
-            .unwrap();
-        fs::remove_file(path).unwrap();
-        assert!(
-            child.status.success(),
-            "{} {}",
-            String::from_utf8_lossy(&child.stdout),
-            String::from_utf8_lossy(&child.stderr)
-        );
-    }
     assert_returned(&mut vm, b"checkpointInsideLiveUpdate", 3);
 }

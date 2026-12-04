@@ -5,8 +5,6 @@ use kilox::surface::Surface;
 
 const JAR: &[u8] = include_bytes!("fixtures/reference-types-45_3.jar");
 const SESSION_JAR: &[u8] = include_bytes!("fixtures/reference-types-session-45_3.jar");
-#[cfg(feature = "legacy-checkpoint")]
-use kilox::{execution::CheckpointError, session::SessionError};
 
 const CLASS: &[u8] = b"ReferenceTypesProof";
 
@@ -78,7 +76,7 @@ fn original_reference_checks_preserve_identity_dispatch_and_exception_types() {
 }
 
 #[test]
-fn narrowed_references_and_cast_faults_restore_with_array_and_image_profiles() {
+fn narrowed_references_and_cast_faults_work_with_arrays_and_images() {
     for (entry, _format) in [
         (b"caughtFailureRethrow".as_slice(), 7),
         (b"primitiveArrayCastFailure", 8),
@@ -94,23 +92,6 @@ fn narrowed_references_and_cast_faults_restore_with_array_and_image_profiles() {
         };
         let mut restored_retained_object = false;
         for _ in 0..2_000 {
-            #[cfg(feature = "legacy-checkpoint")]
-            match source.checkpoint() {
-                Ok(image) => {
-                    assert_eq!(&image[8..12], &[0, _format, 0, 13]);
-                    let mut restored = machine(entry);
-                    restored.restore_checkpoint(&image).unwrap();
-                    assert_eq!(restored.checkpoint().unwrap(), image);
-                    assert_eq!(restored.run(2_000), Some(0));
-                    assert_eq!(restored, expected);
-                    restored_retained_object |= matches!(
-                        source.static_field_for_class(CLASS, retained_field, b"Ljava/lang/Object;"),
-                        Some(Value::Object(_))
-                    );
-                }
-                Err(CheckpointError::UnsupportedState) => {}
-                error => panic!("unexpected checkpoint result: {error:?}"),
-            }
             let mut detached = source.fork_detached();
             assert_eq!(detached.run(2_000), Some(0));
             assert_eq!(detached, expected);
@@ -133,43 +114,6 @@ fn narrowed_references_and_cast_faults_restore_with_array_and_image_profiles() {
     }
 }
 
-#[cfg(feature = "legacy-checkpoint")]
-fn rechecksum_core(image: &mut [u8]) {
-    let bytes = [&image[..16], &image[20..]].concat();
-    image[16..20].copy_from_slice(&rawzip::crc32(&bytes).to_be_bytes());
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn reference_runtime_downgrade_is_rejected_before_target_mutation() {
-    let mut source = machine(b"caughtFailureRethrow");
-    for _ in 0..2_000 {
-        if matches!(
-            source.static_field_for_class(CLASS, b"savedFailure", b"Ljava/lang/Object;"),
-            Some(Value::Object(_))
-        ) {
-            break;
-        }
-        assert!(matches!(source.step(), Step::Advanced { .. }));
-    }
-    let fault = saved_object(&source, b"savedFailure");
-    let image = source.checkpoint().unwrap();
-    let mut target = machine(b"caughtFailureRethrow");
-    let before = target.checkpoint().unwrap();
-    let mut bad = image.clone();
-    bad[10..12].copy_from_slice(&11u16.to_be_bytes());
-    rechecksum_core(&mut bad);
-    assert_eq!(
-        target.restore_checkpoint(&bad),
-        Err(CheckpointError::UnsupportedRuntimeVersion)
-    );
-    assert_eq!(target.checkpoint().unwrap(), before);
-    target.restore_checkpoint(&image).unwrap();
-    assert_eq!(target, source);
-    assert_eq!(saved_object(&target, b"savedFailure"), fault);
-    assert_eq!(target.run(2_000), Some(0));
-}
-
 fn timer_session() -> HeadlessSession {
     HeadlessSession::new(
         SESSION_JAR,
@@ -183,20 +127,9 @@ fn timer_session() -> HeadlessSession {
 }
 
 #[test]
-fn typed_cast_local_and_alias_survive_timer_restore_pause_and_speed_change() {
+fn typed_cast_local_and_alias_survive_timer_pause_and_speed_change() {
     let mut source = timer_session();
     assert_eq!(source.run(2_000), SchedulerRunStop::Quiescent);
-    #[cfg(feature = "legacy-checkpoint")]
-    let mut restored = {
-        let image = source.checkpoint().unwrap();
-        assert_eq!(&image[62..66], &[0, 7, 0, 24]);
-        let mut restored = timer_session();
-        restored.pause();
-        restored.set_speed_percent(200).unwrap();
-        restored.restore_checkpoint(&image).unwrap();
-        restored
-    };
-    #[cfg(not(feature = "legacy-checkpoint"))]
     let mut restored = {
         let mut vm = timer_session();
         assert_eq!(vm.run(2_000), SchedulerRunStop::Quiescent);
@@ -206,15 +139,10 @@ fn typed_cast_local_and_alias_survive_timer_restore_pause_and_speed_change() {
     };
     assert!(restored.is_paused());
     assert_eq!(restored.drive(100, 1_000), Ok(SchedulerRunStop::Paused));
-    #[cfg(feature = "legacy-checkpoint")]
-    #[cfg(feature = "legacy-checkpoint")]
-    assert_eq!(restored.checkpoint().unwrap(), source.checkpoint().unwrap());
     restored.resume();
     assert_eq!(restored.drive(5, 1_000), Ok(SchedulerRunStop::Complete));
     source.advance_time(10).unwrap();
     assert_eq!(source.run(2_000), SchedulerRunStop::Complete);
-    #[cfg(feature = "legacy-checkpoint")]
-    assert_eq!(restored.checkpoint().unwrap(), source.checkpoint().unwrap());
     let scheduler = restored.scheduler();
     let fault = scheduler
         .static_object_field_for_class(CLASS, b"savedFailure", b"Ljava/lang/Object;")
@@ -252,33 +180,6 @@ fn independent_cast_callback_keeps_its_array_free_runtime_and_activation() {
         (source, context)
     };
     let (mut source, context) = pending();
-    #[cfg(feature = "legacy-checkpoint")]
-    let mut restored = {
-        let image = source.checkpoint().unwrap();
-        assert_eq!(&image[62..66], &[0, 7, 0, 24]);
-        let mut restored = callback_session();
-        assert_eq!(restored.run(2_000), SchedulerRunStop::Complete);
-        let before = restored.checkpoint().unwrap();
-        let core_len = u32::from_be_bytes(image[42..46].try_into().unwrap()) as usize;
-        for version in [15u16, 22] {
-            let mut bad = image.clone();
-            bad[64..66].copy_from_slice(&version.to_be_bytes());
-            rechecksum_core(&mut bad[54..54 + core_len]);
-            let end = bad.len() - 4;
-            let checksum = rawzip::crc32(&bad[..end]);
-            bad[end..].copy_from_slice(&checksum.to_be_bytes());
-            assert_eq!(
-                restored.restore_checkpoint(&bad),
-                Err(SessionError::CoreCheckpoint(
-                    CheckpointError::ProgramMismatch
-                ))
-            );
-            assert_eq!(restored.checkpoint().unwrap(), before);
-        }
-        restored.restore_checkpoint(&image).unwrap();
-        restored
-    };
-    #[cfg(not(feature = "legacy-checkpoint"))]
     let mut restored = pending().0;
     for session in [&mut source, &mut restored] {
         session.advance_time(10).unwrap();
@@ -291,6 +192,4 @@ fn independent_cast_callback_keeps_its_array_free_runtime_and_activation() {
         );
         session.retire_callback(context).unwrap();
     }
-    #[cfg(feature = "legacy-checkpoint")]
-    assert_eq!(restored.checkpoint().unwrap(), source.checkpoint().unwrap());
 }

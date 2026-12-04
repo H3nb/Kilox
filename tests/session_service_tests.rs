@@ -45,15 +45,6 @@ fn guest_service_effects_continue_with_callback() {
         Some(41i32.to_be_bytes().as_slice())
     );
     assert_eq!(source.surface().pixels(), &[0, 7]);
-    #[cfg(feature = "legacy-checkpoint")]
-    {
-        let image = source.checkpoint().unwrap();
-
-        let mut restored =
-            HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 99).unwrap()).unwrap();
-        restored.restore_checkpoint(&image).unwrap();
-        assert_eq!(restored.checkpoint().unwrap(), image);
-    }
     let mut restored = source;
     assert_eq!(restored.run(2_000), SchedulerRunStop::Complete);
     assert_eq!(

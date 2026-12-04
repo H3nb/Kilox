@@ -8,14 +8,6 @@ use kilox::{
     surface::Surface,
 };
 
-#[cfg(feature = "legacy-checkpoint")]
-use std::{
-    fs,
-    path::PathBuf,
-    process::Command,
-    time::{SystemTime, UNIX_EPOCH},
-};
-
 const JAR: &[u8] = include_bytes!("fixtures/byte-array-output-45_3.jar");
 const CLASS: &[u8] = b"ByteArrayOutputProof";
 const BAOS: &[u8] = b"java/io/ByteArrayOutputStream";
@@ -121,22 +113,13 @@ fn buffer_and_aggregate_limits_preserve_stream_state_and_backing_alias() {
 }
 
 #[test]
-fn checkpoint_preserves_transient_buffer_count_mismatch() {
+fn byte_array_output_survives_a_transient_buffer_count_mismatch() {
     let mut source = machine(b"fieldsBetweenUpdates");
     for _ in 0..2_000 {
         if let Some(Value::Object(output)) = source.static_field(b"retained", OUTPUT) {
             if baos_int(&source, output, b"count") == 3
                 && matches!(baos_buffer(&source, output), Value::Object(buffer) if source.byte_array(buffer).is_some_and(|bytes| bytes.len() == 1))
             {
-                #[cfg(feature = "legacy-checkpoint")]
-                let mut restored = {
-                    let image = source.checkpoint().unwrap();
-                    let mut restored = machine(b"fieldsBetweenUpdates");
-                    restored.restore_checkpoint(&image).unwrap();
-                    assert_eq!(restored.checkpoint().unwrap(), image);
-                    restored
-                };
-                #[cfg(not(feature = "legacy-checkpoint"))]
                 let mut restored = source.fork_detached();
                 let Value::Object(restored_output) =
                     restored.static_field(b"retained", OUTPUT).unwrap()
@@ -158,7 +141,7 @@ fn checkpoint_preserves_transient_buffer_count_mismatch() {
 }
 
 #[test]
-fn checkpoint_preserves_null_buffer_and_negative_count_until_reset() {
+fn null_buffer_and_negative_count_persist_until_reset() {
     let mut source = machine(b"rawCountAndReset");
     for _ in 0..1_000 {
         if source.frame_method_signature(source.frames().len() - 1)
@@ -167,15 +150,6 @@ fn checkpoint_preserves_null_buffer_and_negative_count_until_reset() {
             let output = object_field(&source, b"retained", OUTPUT);
             assert_eq!(baos_buffer(&source, output), Value::Null);
             assert_eq!(baos_int(&source, output, b"count"), -7);
-            #[cfg(feature = "legacy-checkpoint")]
-            let mut restored = {
-                let image = source.checkpoint().unwrap();
-                let mut restored = machine(b"rawCountAndReset");
-                restored.restore_checkpoint(&image).unwrap();
-                assert_eq!(restored.checkpoint().unwrap(), image);
-                restored
-            };
-            #[cfg(not(feature = "legacy-checkpoint"))]
             let mut restored = source.fork_detached();
             let restored_output = object_field(&restored, b"retained", OUTPUT);
             assert_eq!(baos_buffer(&restored, restored_output), Value::Null);
@@ -245,90 +219,16 @@ fn suspended_after_first_mutated_write(mut source: IntMachine) -> IntMachine {
 }
 
 #[test]
-fn checkpoints_resume_default_virtual_write_after_source_alias_mutation() {
+fn default_virtual_write_continues_after_source_alias_mutation() {
     let mut source =
         suspended_after_first_mutated_write(machine(b"defaultWriteReadsEachCurrentSourceByte"));
-    #[cfg(feature = "legacy-checkpoint")]
-    let mut restored = {
-        let image = source.checkpoint().unwrap();
-        let mut restored = machine(b"defaultWriteReadsEachCurrentSourceByte");
-        restored.restore_checkpoint(&image).unwrap();
-        restored
-    };
-    #[cfg(not(feature = "legacy-checkpoint"))]
     let mut restored = source.fork_detached();
     assert_eq!(source.run(1_000), Some(42));
     assert_eq!(restored.run(1_000), Some(42));
 }
 
-#[cfg(feature = "legacy-checkpoint")]
 #[test]
-fn byte_array_output_default_loop_checkpoint_process_probe() {
-    let Ok(mode) = std::env::var("J2ME_BAO_LOOP_MODE") else {
-        return;
-    };
-    let path = PathBuf::from(std::env::var_os("J2ME_BAO_LOOP_IMAGE").unwrap());
-    if mode == "produce" {
-        let mut source =
-            suspended_after_first_mutated_write(machine(b"defaultWriteReadsEachCurrentSourceByte"));
-        let image = source.checkpoint().unwrap();
-        fs::write(&path, &image).unwrap();
-        fs::write(path.with_extension("pid"), std::process::id().to_string()).unwrap();
-        assert_eq!(source.run(10_000), Some(42));
-    } else {
-        assert_eq!(mode, "restore");
-        assert_ne!(
-            fs::read_to_string(path.with_extension("pid")).unwrap(),
-            std::process::id().to_string()
-        );
-        let image = fs::read(&path).unwrap();
-        let mut restored = machine(b"defaultWriteReadsEachCurrentSourceByte");
-        restored.restore_checkpoint(&image).unwrap();
-        assert_eq!(restored.checkpoint().unwrap(), image);
-        assert_first_write_mutated_state(&restored);
-        assert_eq!(restored.run(10_000), Some(42));
-    }
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn byte_array_output_default_loop_restores_in_a_different_process() {
-    let directory = std::env::temp_dir().join(format!(
-        "j2me-bao-loop-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    fs::create_dir(&directory).unwrap();
-    let image = directory.join("default-loop");
-    for mode in ["produce", "restore"] {
-        let output = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "byte_array_output_default_loop_checkpoint_process_probe",
-                "--nocapture",
-            ])
-            .env("J2ME_BAO_LOOP_MODE", mode)
-            .env("J2ME_BAO_LOOP_IMAGE", &image)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "default loop {mode}: {} {}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-    for path in [image.clone(), image.with_extension("pid")] {
-        fs::remove_file(path).unwrap();
-    }
-    fs::remove_dir(directory).unwrap();
-}
-
-#[test]
-fn checkpoint_resumes_guest_partial_write_before_the_third_byte_fails() {
+fn guest_partial_write_preserves_two_bytes_before_the_third_fails() {
     let mut source = machine(b"partialGuestFailure");
     for _ in 0..2_000 {
         if is_counting_write(&source) {
@@ -339,14 +239,6 @@ fn checkpoint_resumes_guest_partial_write_before_the_third_byte_fails() {
                     _ => unreachable!(),
                 };
                 assert_eq!(source.byte_array(bytes).unwrap()[..2], [1_i8, 2_i8]);
-                #[cfg(feature = "legacy-checkpoint")]
-                let mut restored = {
-                    let image = source.checkpoint().unwrap();
-                    let mut restored = machine(b"partialGuestFailure");
-                    restored.restore_checkpoint(&image).unwrap();
-                    restored
-                };
-                #[cfg(not(feature = "legacy-checkpoint"))]
                 let mut restored = source.fork_detached();
                 assert_eq!(source.run(1_000), Some(42));
                 assert_eq!(restored.run(1_000), Some(42));
@@ -364,7 +256,7 @@ fn pressure_gate(vm: &IntMachine) -> bool {
 }
 
 #[test]
-fn pressure_collection_keeps_buffer_old_alias_copy_and_core_checkpoint() {
+fn pressure_collection_keeps_buffer_old_alias_and_copy() {
     let mut source = machine(b"pressureAndRetainedAliases");
     let mut collections = 0;
     for _ in 0..20_000 {
@@ -372,15 +264,6 @@ fn pressure_collection_keeps_buffer_old_alias_copy_and_core_checkpoint() {
             let output = object_field(&source, b"pressureOutput", OUTPUT);
             assert_eq!(baos_int(&source, output, b"count"), 2);
             assert_output_arrays(&source, output);
-            #[cfg(feature = "legacy-checkpoint")]
-            let mut restored = {
-                let image = source.checkpoint().unwrap();
-                let mut restored = machine(b"pressureAndRetainedAliases");
-                restored.restore_checkpoint(&image).unwrap();
-                assert_eq!(restored.checkpoint().unwrap(), image);
-                restored
-            };
-            #[cfg(not(feature = "legacy-checkpoint"))]
             let mut restored = source.fork_detached();
             let restored_output = object_field(&restored, b"pressureOutput", OUTPUT);
             assert_output_arrays(&restored, restored_output);
@@ -489,81 +372,4 @@ fn finish_session(vm: &mut HeadlessSession) {
 #[test]
 fn byte_array_output_session_continues_after_collection() {
     finish_session(&mut suspended_session_pressure());
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn byte_array_output_session_checkpoint_process_probe() {
-    let Ok(mode) = std::env::var("J2ME_BAO_SESSION_MODE") else {
-        return;
-    };
-    let path = PathBuf::from(std::env::var_os("J2ME_BAO_SESSION_IMAGE").unwrap());
-    if mode == "produce" {
-        let mut source = suspended_session_pressure();
-        let image = source.checkpoint().unwrap();
-        fs::write(&path, &image).unwrap();
-        fs::write(path.with_extension("pid"), std::process::id().to_string()).unwrap();
-        finish_session(&mut source);
-        fs::write(
-            path.with_extension("expected"),
-            source.checkpoint().unwrap(),
-        )
-        .unwrap();
-    } else {
-        assert_eq!(mode, "restore");
-        assert_ne!(
-            fs::read_to_string(path.with_extension("pid")).unwrap(),
-            std::process::id().to_string()
-        );
-        let image = fs::read(&path).unwrap();
-        let mut restored = session();
-        restored.restore_checkpoint(&image).unwrap();
-        assert_eq!(restored.checkpoint().unwrap(), image);
-        finish_session(&mut restored);
-        assert_eq!(
-            restored.checkpoint().unwrap(),
-            fs::read(path.with_extension("expected")).unwrap()
-        );
-    }
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn byte_array_output_session_heap_restores_in_a_different_process() {
-    let directory = std::env::temp_dir().join(format!(
-        "j2me-bao-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    fs::create_dir(&directory).unwrap();
-    let image = directory.join("pressure");
-    for mode in ["produce", "restore"] {
-        let output = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "byte_array_output_session_checkpoint_process_probe",
-                "--nocapture",
-            ])
-            .env("J2ME_BAO_SESSION_MODE", mode)
-            .env("J2ME_BAO_SESSION_IMAGE", &image)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "session {mode}: {} {}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-    for path in [
-        image.clone(),
-        image.with_extension("expected"),
-        image.with_extension("pid"),
-    ] {
-        fs::remove_file(path).unwrap();
-    }
-    fs::remove_dir(directory).unwrap();
 }

@@ -1,22 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Independently authored bytecode probes for the exact `Object[]` subset.
-#[cfg(feature = "legacy-checkpoint")]
-use std::fs;
-#[cfg(feature = "legacy-checkpoint")]
-use std::path::{Path, PathBuf};
-#[cfg(feature = "legacy-checkpoint")]
-use std::process::{Command, Output};
-#[cfg(feature = "legacy-checkpoint")]
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use kilox::classfile::{parse_class, Constant};
 use kilox::execution::{IntMachine, IntProgram, Step, Value};
 
 const REFERENCE_IDENTITY: &[u8] = include_bytes!("fixtures/compiled/ReferenceIdentity.class");
-#[cfg(feature = "legacy-checkpoint")]
-const WORKER_ROLE: &str = "KILOX_OBJECT_ARRAY_CHECKPOINT_ROLE";
-#[cfg(feature = "legacy-checkpoint")]
-const WORKER_IMAGE: &str = "KILOX_OBJECT_ARRAY_CHECKPOINT_IMAGE";
 
 fn class_constant(class: &kilox::classfile::ClassFile<'_>, name: &[u8]) -> u16 {
     class
@@ -340,119 +328,4 @@ fn object_array_continues_with_its_stored_element() {
     let mut machine = prepare(&object_array_load_store_class());
     reach_object_array_continuation(&mut machine);
     assert_eq!(machine.fork_detached().run(100), Some(1));
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-struct TempDir(PathBuf);
-
-#[cfg(feature = "legacy-checkpoint")]
-impl TempDir {
-    fn new() -> Self {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("clock after epoch")
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!(
-            "kilox-object-array-process-{}-{nonce}",
-            std::process::id()
-        ));
-        fs::create_dir(&path).expect("create isolated checkpoint directory");
-        Self(path)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-fn run_worker(role: &str, image: &Path) -> Output {
-    Command::new(std::env::current_exe().expect("test executable path"))
-        .arg("--exact")
-        .arg("object_array_checkpoint_process_worker")
-        .arg("--nocapture")
-        .env(WORKER_ROLE, role)
-        .env(WORKER_IMAGE, image)
-        .output()
-        .expect("launch isolated checkpoint worker")
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn object_array_checkpoint_restores_in_a_fresh_process() {
-    let directory = TempDir::new();
-    let image_path = directory.path().join("state.bin");
-    let producer = run_worker("producer", &image_path);
-    assert!(
-        producer.status.success(),
-        "producer failed: stdout={} stderr={}",
-        String::from_utf8_lossy(&producer.stdout),
-        String::from_utf8_lossy(&producer.stderr)
-    );
-    let image = fs::read(&image_path).expect("closed producer checkpoint");
-    assert_eq!(u16::from_be_bytes([image[8], image[9]]), 8);
-    assert_eq!(u16::from_be_bytes([image[10], image[11]]), 17);
-
-    let restorer = run_worker("restorer", &image_path);
-    assert!(
-        restorer.status.success(),
-        "restorer failed: stdout={} stderr={}",
-        String::from_utf8_lossy(&restorer.stdout),
-        String::from_utf8_lossy(&restorer.stderr)
-    );
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn object_array_checkpoint_process_worker() {
-    let Ok(role) = std::env::var(WORKER_ROLE) else {
-        return;
-    };
-    let image_path = PathBuf::from(std::env::var_os(WORKER_IMAGE).unwrap());
-    let bytes = object_array_load_store_class();
-    let mut machine = prepare(&bytes);
-    match role.as_str() {
-        "producer" => {
-            reach_object_array_continuation(&mut machine);
-            let image = machine.checkpoint().expect("Object[] graph checkpoint");
-            fs::write(image_path, image).expect("write checkpoint for next process");
-        }
-        "restorer" => {
-            machine
-                .restore_checkpoint(&fs::read(image_path).expect("read producer checkpoint"))
-                .expect("restore Object[] graph in fresh process");
-            assert_eq!(machine.run(100), Some(1));
-        }
-        _ => panic!("unknown worker role"),
-    }
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn programs_without_object_arrays_keep_their_checkpoint_profile() {
-    let program =
-        IntProgram::prepare_reference_program_from_bytes(REFERENCE_IDENTITY, b"evaluate", b"()I")
-            .expect("prepare original reference fixture");
-    let mut machine = IntMachine::new(program);
-    for _ in 0..100 {
-        if machine.frames().len() == 1
-            && machine.object_count() == 1
-            && matches!(machine.operand_stack(), [Value::Object(_)])
-        {
-            break;
-        }
-        assert!(matches!(machine.step(), Step::Advanced { .. }));
-    }
-    let image = machine
-        .checkpoint()
-        .expect("checkpoint old reference profile");
-    assert_eq!(u16::from_be_bytes([image[8], image[9]]), 7);
-    assert_eq!(u16::from_be_bytes([image[10], image[11]]), 7);
 }

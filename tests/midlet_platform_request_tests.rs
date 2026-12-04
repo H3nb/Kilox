@@ -8,16 +8,8 @@ use kilox::{
     surface::Surface,
 };
 use std::sync::{Arc, Mutex};
-#[cfg(feature = "legacy-checkpoint")]
-use std::{fs, path::PathBuf, process::Command, time::SystemTime};
 
 const JAR: &[u8] = include_bytes!("fixtures/platform-request-48_0.jar");
-#[cfg(feature = "legacy-checkpoint")]
-const TRANSFER: &str = "KILOX_PLATFORM_REQUEST_IMAGE";
-#[cfg(feature = "legacy-checkpoint")]
-const MODE: &str = "KILOX_PLATFORM_REQUEST_MODE";
-#[cfg(feature = "legacy-checkpoint")]
-const OUTPUT: &str = "KILOX_PLATFORM_REQUEST_OUTPUT";
 
 #[derive(Default)]
 struct FixtureHostInbox {
@@ -123,12 +115,6 @@ fn latest(vm: &MidletRuntime) -> &PlatformRequest {
         .expect("pending platform request")
 }
 
-#[cfg(feature = "legacy-checkpoint")]
-fn repair_checksum(image: &mut [u8]) {
-    let (body, checksum) = image.split_last_chunk_mut::<4>().unwrap();
-    *checksum = rawzip::crc32(body).to_be_bytes();
-}
-
 fn finish_exit_request(vm: &mut MidletRuntime) {
     let mut fake_host_actions = Vec::new();
     let request = latest(vm).clone();
@@ -178,34 +164,6 @@ fn assert_settled_request(vm: &mut MidletRuntime) {
         Err(PlatformRequestError::NoPendingRequest)
     );
     assert!(fake_host_actions.is_empty());
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn platform_request_restore_worker() {
-    let Some(input) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
-        return;
-    };
-    let mode = std::env::var(MODE).unwrap();
-    let image = fs::read(input).unwrap();
-    let mut vm = runtime();
-    let policy = FixturePolicy::default();
-    vm.set_platform_request_policy(policy.clone());
-    vm.restore_checkpoint(&image).unwrap();
-    assert_eq!(vm.checkpoint().unwrap(), image);
-    assert!(policy.concurrent_requests().is_empty());
-
-    if mode == "pending" {
-        finish_exit_request(&mut vm);
-        fs::write(
-            std::env::var_os(OUTPUT).map(PathBuf::from).unwrap(),
-            vm.checkpoint().unwrap(),
-        )
-        .unwrap();
-    } else {
-        assert_settled_request(&mut vm);
-        assert_eq!(vm.checkpoint().unwrap(), image);
-    }
 }
 
 #[test]
@@ -300,15 +258,6 @@ fn guest_observes_immediate_exit_cancel_and_unsupported_requests() {
     };
     let (mut vm, policy) = pending();
     assert_eq!(policy.concurrent_requests().len(), 2);
-    #[cfg(feature = "legacy-checkpoint")]
-    let image = vm.checkpoint().unwrap();
-    #[cfg(feature = "legacy-checkpoint")]
-    let mut declined = {
-        let mut vm = runtime();
-        vm.restore_checkpoint(&image).unwrap();
-        vm
-    };
-    #[cfg(not(feature = "legacy-checkpoint"))]
     let mut declined = pending().0;
     let declined_sequence = latest(&declined).sequence;
     assert_eq!(
@@ -316,110 +265,9 @@ fn guest_observes_immediate_exit_cancel_and_unsupported_requests() {
         Ok(None)
     );
     assert!(declined.pending_platform_request().is_none());
-    #[cfg(feature = "legacy-checkpoint")]
-    {
-        let declined_image = declined.checkpoint().unwrap();
-        let mut declined_restore = runtime();
-        declined_restore
-            .restore_checkpoint(&declined_image)
-            .unwrap();
-        assert!(declined_restore.pending_platform_request().is_none());
-    }
 
-    #[cfg(feature = "legacy-checkpoint")]
-    {
-        let mut invalid_sequence = image.clone();
-        let encoded_url = "https://fixture.invalid/latest"
-            .encode_utf16()
-            .flat_map(u16::to_be_bytes)
-            .collect::<Vec<_>>();
-        let url_start = invalid_sequence
-            .windows(encoded_url.len())
-            .position(|window| window == encoded_url)
-            .expect("pending URL in checkpoint");
-        let sequence_start = url_start
-            .checked_sub(13)
-            .expect("request header before URL");
-        invalid_sequence[sequence_start..sequence_start + 8].copy_from_slice(&6u64.to_be_bytes());
-        let mut invalid_disposition = image.clone();
-        invalid_disposition[sequence_start + 8] = 0;
-        const SESSION_START: usize = 16;
-        let session_len = u32::from_be_bytes(
-            invalid_sequence[12..16]
-                .try_into()
-                .expect("MIDlet checkpoint session length"),
-        ) as usize;
-        let session_end = SESSION_START + session_len;
-        repair_checksum(&mut invalid_sequence[SESSION_START..session_end]);
-        repair_checksum(&mut invalid_sequence);
-        assert!(vm.restore_checkpoint(&invalid_sequence).is_err());
-        assert_eq!(vm.checkpoint().unwrap(), image);
-        repair_checksum(&mut invalid_disposition[SESSION_START..session_end]);
-        repair_checksum(&mut invalid_disposition);
-        assert!(vm.restore_checkpoint(&invalid_disposition).is_err());
-        assert_eq!(vm.checkpoint().unwrap(), image);
-        assert_eq!(policy.concurrent_requests().len(), 2);
-        let previous_cancellations = policy.cancellation_count();
-        vm.restore_checkpoint(&image).unwrap();
-        assert!(policy.concurrent_requests().is_empty());
-        assert_eq!(policy.cancellation_count(), previous_cancellations + 1);
-        assert_eq!(vm.checkpoint().unwrap(), image);
-        let session_header = image
-            .windows(8)
-            .position(|window| window == b"J2MSES\0\0")
-            .expect("session checkpoint section");
-        assert_eq!(
-            &image[session_header + 8..session_header + 10],
-            &8u16.to_be_bytes()
-        );
-
-        let unique = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let base = std::env::temp_dir().join(format!(
-            "kilox-platform-request-{}-{unique}",
-            std::process::id()
-        ));
-        let image_path = base.with_extension("pending");
-        let settled_path = base.with_extension("settled");
-        fs::write(&image_path, image).unwrap();
-        let child = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "platform_request_restore_worker", "--nocapture"])
-            .env(TRANSFER, &image_path)
-            .env(MODE, "pending")
-            .env(OUTPUT, &settled_path)
-            .output()
-            .unwrap();
-        assert!(
-            child.status.success(),
-            "{} {}",
-            String::from_utf8_lossy(&child.stdout),
-            String::from_utf8_lossy(&child.stderr)
-        );
-        let settled = fs::read(&settled_path).unwrap();
-        let child = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "platform_request_restore_worker", "--nocapture"])
-            .env(TRANSFER, &settled_path)
-            .env(MODE, "settled")
-            .output()
-            .unwrap();
-        fs::remove_file(image_path).unwrap();
-        fs::remove_file(settled_path).unwrap();
-        assert!(
-            child.status.success(),
-            "{} {}",
-            String::from_utf8_lossy(&child.stdout),
-            String::from_utf8_lossy(&child.stderr)
-        );
-        assert!(!settled.is_empty());
-    }
-
-    #[cfg(not(feature = "legacy-checkpoint"))]
-    {
-        finish_exit_request(&mut vm);
-        assert_settled_request(&mut vm);
-    }
+    finish_exit_request(&mut vm);
+    assert_settled_request(&mut vm);
 }
 
 #[test]

@@ -3,7 +3,7 @@
 public final class FloatExecutionProof {
     public static float staticValue;
     public float instanceValue;
-    public float checkpointValue;
+    public float storedValue;
 
     public FloatExecutionProof() {
     }
@@ -12,8 +12,8 @@ public final class FloatExecutionProof {
         return operand + instanceValue;
     }
 
-    public float checkpoint(float value) {
-        checkpointValue = value;
+    public float storeValue(float value) {
+        storedValue = value;
         return value;
     }
 
@@ -30,12 +30,12 @@ public final class FloatExecutionProof {
         float quotient = product / 4.0f;
         float remainder = product % 3.0f;
 
-        float throughCheckpoint = receiver.checkpoint(quotient);
+        float stored = receiver.storeValue(quotient);
         int result = 0;
         if (returned == 6.25f && staticValue == 3.5f
                 && receiver.instanceValue == 2.25f
-                && receiver.checkpointValue == 4.25f
-                && throughCheckpoint == 4.25f) {
+                && receiver.storedValue == 4.25f
+                && stored == 4.25f) {
             result += 5;
         }
         if (sum == 9.75f && difference == 8.5f && product == 17.0f

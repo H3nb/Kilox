@@ -1,13 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-#[cfg(feature = "legacy-checkpoint")]
-use std::{
-    fs,
-    path::PathBuf,
-    process::Command,
-    time::{SystemTime, UNIX_EPOCH},
-};
-
 use kilox::{
     execution::{HostObjectHandle, SchedulerActivationError, SchedulerRunStop, Value},
     session::{MidletError, MidletRuntime, MidletState},
@@ -168,18 +160,11 @@ fn virtual_timeout_dismissal_and_alert_command_use_the_visible_displayable() {
     assert_eq!(available[0].short_label, &[] as &[u16]);
     assert_eq!(available[0].command_type, 4);
 
-    #[cfg(feature = "legacy-checkpoint")]
-    let timed = vm.checkpoint().unwrap();
     vm.activate_command(alert, dismiss).unwrap();
     vm.run(8_000).unwrap();
     assert_return_form(&vm);
-    #[cfg(feature = "legacy-checkpoint")]
-    vm.restore_checkpoint(&timed).unwrap();
-    #[cfg(not(feature = "legacy-checkpoint"))]
-    {
-        vm = runtime();
-        start(&mut vm);
-    }
+    vm = runtime();
+    start(&mut vm);
     let alert = current(&vm).unwrap();
     let dismiss = object_field(
         &vm,
@@ -219,81 +204,4 @@ fn virtual_timeout_dismissal_and_alert_command_use_the_visible_displayable() {
     );
     reach_active_command(&mut vm);
     finish_command(&mut vm);
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn alert_process_worker() {
-    let Ok(mode) = std::env::var("KILOX_ALERT_MODE") else {
-        return;
-    };
-    let path = PathBuf::from(std::env::var_os("KILOX_ALERT_PATH").unwrap());
-    let mut vm = runtime();
-    match mode.as_str() {
-        "produce" => {
-            start(&mut vm);
-            vm.drive(FIRST_ADVANCE, 8_000).unwrap();
-            fs::write(path.join("timed"), vm.checkpoint().unwrap()).unwrap();
-            vm.drive(TIMEOUT_NANOS - FIRST_ADVANCE, 8_000).unwrap();
-            let (alert, command) = show_modal(&mut vm);
-            vm.activate_command(alert, command).unwrap();
-            reach_active_command(&mut vm);
-            fs::write(path.join("command"), vm.checkpoint().unwrap()).unwrap();
-            finish_command(&mut vm);
-            fs::write(path.join("expected"), vm.checkpoint().unwrap()).unwrap();
-        }
-        "restore" => {
-            let expected = fs::read(path.join("expected")).unwrap();
-            let timed = fs::read(path.join("timed")).unwrap();
-            #[cfg(feature = "legacy-checkpoint")]
-            vm.restore_checkpoint(&timed).unwrap();
-            assert_eq!(vm.checkpoint().unwrap(), timed);
-            assert_capture(&vm, 0xffff_00ff, 0xffff_0000);
-            assert_eq!(
-                vm.session().scheduler().next_timer_deadline(),
-                Some(TIMEOUT_NANOS)
-            );
-            vm.drive(TIMEOUT_NANOS - FIRST_ADVANCE, 8_000).unwrap();
-            let (alert, command) = show_modal(&mut vm);
-            vm.activate_command(alert, command).unwrap();
-            finish_command(&mut vm);
-            assert_eq!(vm.checkpoint().unwrap(), expected);
-
-            let command = fs::read(path.join("command")).unwrap();
-            vm.restore_checkpoint(&command).unwrap();
-            assert_eq!(vm.checkpoint().unwrap(), command);
-            finish_command(&mut vm);
-            assert_eq!(vm.checkpoint().unwrap(), expected);
-        }
-        _ => panic!("unknown Alert worker mode"),
-    }
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn alert_deadline_and_in_flight_listener_resume_in_a_separate_process() {
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path = std::env::temp_dir().join(format!("kilox-alert-{}-{nonce}", std::process::id()));
-    fs::create_dir(&path).unwrap();
-    for mode in ["produce", "restore"] {
-        let child = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "alert_process_worker", "--nocapture"])
-            .env("KILOX_ALERT_MODE", mode)
-            .env("KILOX_ALERT_PATH", &path)
-            .output()
-            .unwrap();
-        assert!(
-            child.status.success(),
-            "{mode}: {} {}",
-            String::from_utf8_lossy(&child.stdout),
-            String::from_utf8_lossy(&child.stderr)
-        );
-    }
-    for name in ["timed", "command", "expected"] {
-        fs::remove_file(path.join(name)).unwrap();
-    }
-    fs::remove_dir(path).unwrap();
 }

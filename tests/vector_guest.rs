@@ -1,16 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#[cfg(feature = "legacy-checkpoint")]
-use std::{
-    io::{self, Read, Write},
-    process::{Command, Stdio},
-};
 
 use kilox::execution::{IntProgram, SchedulerMachine, SchedulerRunStop, SchedulerTerminalOutcome};
 
 const PROOF: &[u8] = include_bytes!("fixtures/compiled/VectorProof.class");
 const SUBCLASS: &[u8] = include_bytes!("fixtures/compiled/InspectableVector.class");
-#[cfg(feature = "legacy-checkpoint")]
-const TRANSFER: &str = "KILOX_VECTOR_RESTORE";
 
 fn machine() -> SchedulerMachine {
     let program = IntProgram::prepare_scheduler_bundle_from_bytes(
@@ -56,42 +49,4 @@ fn inside_vector_insertion() -> SchedulerMachine {
 fn vector_growth_preserves_guest_fields() {
     let vm = inside_vector_insertion();
     finish(vm);
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn vector_growth_and_guest_fields_resume_in_a_fresh_process() {
-    let mut vm = machine();
-    if std::env::var_os(TRANSFER).is_some() {
-        let mut image = Vec::new();
-        io::stdin().read_to_end(&mut image).unwrap();
-        vm.restore_checkpoint(&image).unwrap();
-        assert_eq!(vm.checkpoint().unwrap(), image);
-        finish(vm);
-        return;
-    }
-
-    let vm = inside_vector_insertion();
-    let image = vm.checkpoint().unwrap();
-    finish(vm);
-
-    let mut child = Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "vector_growth_and_guest_fields_resume_in_a_fresh_process",
-        ])
-        .env(TRANSFER, "1")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child.stdin.take().unwrap().write_all(&image).unwrap();
-    let output = child.wait_with_output().unwrap();
-    assert!(
-        output.status.success(),
-        "{} {}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
-    );
 }

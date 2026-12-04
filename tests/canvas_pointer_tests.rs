@@ -5,12 +5,8 @@ use kilox::{
     session::{KeyInput, MidletRuntime, MidletState, PointerInput, TimedInput},
     surface::{Point, Surface},
 };
-#[cfg(feature = "legacy-checkpoint")]
-use std::{fs, path::PathBuf, process::Command, time::SystemTime};
 use std::{io::Write, sync::OnceLock};
 
-#[cfg(feature = "legacy-checkpoint")]
-const TRANSFER: &str = "KILOX_CANVAS_POINTER_TRANSFER";
 const WAKE: u64 = 10_000_000;
 const RELEASE: u64 = 20_000_000;
 
@@ -77,23 +73,6 @@ fn finish(vm: &mut MidletRuntime) {
     assert_eq!(field(vm, b"order"), 12345);
 }
 
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn pointer_restore_worker() {
-    let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
-        return;
-    };
-    let image = fs::read(&path).unwrap();
-    let mut vm = runtime();
-    vm.restore_checkpoint(&image).unwrap();
-    assert_eq!(vm.checkpoint().unwrap(), image);
-    finish(&mut vm);
-    assert_eq!(
-        vm.checkpoint().unwrap(),
-        fs::read(path.with_extension("final")).unwrap()
-    );
-}
-
 fn with_pending_pointer_release() -> MidletRuntime {
     let mut vm = runtime();
     vm.run(2_000).unwrap();
@@ -121,36 +100,6 @@ fn pointer_callbacks_preserve_mixed_input_order() {
     finish(&mut vm);
 }
 
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn pointer_callbacks_and_mixed_input_resume_in_a_fresh_process() {
-    let mut vm = with_pending_pointer_release();
-    let image = vm.checkpoint().unwrap();
-    finish(&mut vm);
-
-    let nanos = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path = std::env::temp_dir().join(format!("kilox-pointer-{}-{nanos}", std::process::id()));
-    let expected = path.with_extension("final");
-    fs::write(&path, image).unwrap();
-    fs::write(&expected, vm.checkpoint().unwrap()).unwrap();
-    let result = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "pointer_restore_worker", "--nocapture"])
-        .env(TRANSFER, &path)
-        .output();
-    fs::remove_file(path).unwrap();
-    fs::remove_file(expected).unwrap();
-    let child = result.unwrap();
-    assert!(
-        child.status.success(),
-        "{} {}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
-    );
-}
-
 #[test]
 fn midlet_wall_time_advances_with_pointer_input() {
     let mut vm = runtime();
@@ -161,13 +110,6 @@ fn midlet_wall_time_advances_with_pointer_input() {
     vm.enqueue_pointer(WAKE, PointerInput::Pressed(Point { x: -8, y: 14 }))
         .unwrap();
 
-    #[cfg(feature = "legacy-checkpoint")]
-    {
-        let image = vm.checkpoint().unwrap();
-        let mut restored = runtime();
-        restored.restore_checkpoint(&image).unwrap();
-        assert_eq!(restored.checkpoint().unwrap(), image);
-    }
     vm.drive(WAKE, 2_000).unwrap();
     assert_eq!(vm.session().wall_clock_millis(), Some(1_700_000_000_010));
     assert_eq!((field(&vm, b"pressX"), field(&vm, b"pressY")), (-8, 14));

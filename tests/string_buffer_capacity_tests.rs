@@ -8,15 +8,11 @@ use kilox::{
     session::HeadlessSession,
     surface::Surface,
 };
-#[cfg(feature = "legacy-checkpoint")]
-use std::{fs, path::PathBuf, process::Command, time::SystemTime};
 use std::{io::Write, sync::OnceLock};
 
 const CLASS: &[u8] = b"StringBufferCapacityProof";
 const CLASS_BYTES: &[u8] = include_bytes!("fixtures/compiled/StringBufferCapacityProof.class");
 const ROOTS: &[(&[u8], &[u8], &[u8])] = &[(CLASS, b"answer", b"()I"), (CLASS, b"observer", b"()I")];
-#[cfg(feature = "legacy-checkpoint")]
-const TRANSFER: &str = "KILOX_STRING_BUFFER_CAPACITY";
 const INSERT: (&[u8], &[u8]) = (b"insert", b"(ILjava/lang/String;)Ljava/lang/StringBuffer;");
 
 fn session() -> HeadlessSession {
@@ -104,29 +100,7 @@ fn finish(vm: &mut HeadlessSession) {
     );
 }
 
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn string_buffer_capacity_worker() {
-    let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
-        return;
-    };
-    let image = fs::read(&path).unwrap();
-    let mut vm = session();
-    vm.restore_checkpoint(&image).unwrap();
-    assert_eq!(vm.checkpoint().unwrap(), image);
-    finish(&mut vm);
-    let final_image = fs::read(path.with_extension("final")).unwrap();
-    assert_eq!(vm.checkpoint().unwrap(), final_image);
-
-    let during_insert = fs::read(path.with_extension("insert")).unwrap();
-    vm.restore_checkpoint(&during_insert).unwrap();
-    assert_eq!(vm.checkpoint().unwrap(), during_insert);
-    run_to_guest_checkpoint(&mut vm, |_| None);
-    finish(&mut vm);
-    assert_eq!(vm.checkpoint().unwrap(), final_image);
-}
-
-fn run_to_guest_checkpoint(
+fn reach_suspended_buffer_operation(
     vm: &mut HeadlessSession,
     mut at_insert: impl FnMut(&HeadlessSession) -> Option<Vec<u8>>,
 ) -> Option<Vec<u8>> {
@@ -157,47 +131,10 @@ fn run_to_guest_checkpoint(
 fn capacities_insertions_and_faults_complete() {
     let mut vm = session();
     let mut saw_insert = false;
-    run_to_guest_checkpoint(&mut vm, |_| {
+    reach_suspended_buffer_operation(&mut vm, |_| {
         saw_insert = true;
         None
     });
     assert!(saw_insert);
     finish(&mut vm);
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn capacities_insertions_and_faults_resume_in_a_fresh_process() {
-    let mut vm = session();
-    let during_insert =
-        run_to_guest_checkpoint(&mut vm, |vm| Some(vm.checkpoint().unwrap())).unwrap();
-    let image = vm.checkpoint().unwrap();
-    finish(&mut vm);
-    let final_image = vm.checkpoint().unwrap();
-
-    let time = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path = std::env::temp_dir().join(format!(
-        "kilox-string-buffer-capacity-{}-{time}",
-        std::process::id()
-    ));
-    fs::write(&path, image).unwrap();
-    fs::write(path.with_extension("insert"), during_insert).unwrap();
-    fs::write(path.with_extension("final"), final_image).unwrap();
-    let child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "string_buffer_capacity_worker", "--nocapture"])
-        .env(TRANSFER, &path)
-        .output();
-    fs::remove_file(path.with_extension("final")).unwrap();
-    fs::remove_file(path.with_extension("insert")).unwrap();
-    fs::remove_file(path).unwrap();
-    let child = child.unwrap();
-    assert!(
-        child.status.success(),
-        "{} {}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
-    );
 }

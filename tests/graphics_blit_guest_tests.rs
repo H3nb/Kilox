@@ -193,7 +193,7 @@ fn noncanonical_boolean_fails_without_mutating_the_instruction_and_self_draw_suc
 }
 
 #[test]
-fn retained_image_and_source_references_resume_blits_from_an_active_checkpoint() {
+fn retained_image_and_source_references_resume_blits_during_paint() {
     let mut source = prepare(b"run");
     for _ in 0..10_000 {
         if source
@@ -212,15 +212,6 @@ fn retained_image_and_source_references_resume_blits_from_an_active_checkpoint()
         b"finish"
     );
     assert_eq!(pixels(&source), first_pixels());
-    #[cfg(feature = "legacy-checkpoint")]
-    let mut restored = {
-        let image = source.checkpoint().unwrap();
-        let mut restored = prepare(b"run");
-        restored.restore_checkpoint(&image).unwrap();
-        assert_eq!(restored.checkpoint().unwrap(), image);
-        restored
-    };
-    #[cfg(not(feature = "legacy-checkpoint"))]
     let mut restored = source.fork_detached();
     assert_eq!(source.run(10_000), Some(42));
     assert_eq!(restored.run(10_000), Some(42));
@@ -261,17 +252,8 @@ fn finish(vm: &mut MidletRuntime) {
 }
 
 #[test]
-fn screen_restore_enforces_copy_prohibition_and_expired_leases_before_argument_validation() {
+fn screen_copy_prohibition_and_expired_leases_precede_argument_validation() {
     let mut source = started();
-    #[cfg(feature = "legacy-checkpoint")]
-    let mut restored = {
-        let image = source.checkpoint().unwrap();
-        let mut restored = open();
-        restored.pause();
-        restored.restore_checkpoint(&image).unwrap();
-        restored
-    };
-    #[cfg(not(feature = "legacy-checkpoint"))]
     let mut restored = {
         let mut vm = started();
         vm.pause();
@@ -282,18 +264,7 @@ fn screen_restore_enforces_copy_prohibition_and_expired_leases_before_argument_v
     restored.resume();
     finish(&mut source);
     finish(&mut restored);
-    #[cfg(feature = "legacy-checkpoint")]
-    assert_eq!(restored.checkpoint().unwrap(), source.checkpoint().unwrap());
-    #[cfg(feature = "legacy-checkpoint")]
-    let completed = source.checkpoint().unwrap();
     for key in [1, 2, 3, 4] {
-        #[cfg(feature = "legacy-checkpoint")]
-        let mut target = {
-            let mut target = open();
-            target.restore_checkpoint(&completed).unwrap();
-            target
-        };
-        #[cfg(not(feature = "legacy-checkpoint"))]
         let mut target = {
             let mut vm = started();
             finish(&mut vm);
@@ -308,76 +279,4 @@ fn screen_restore_enforces_copy_prohibition_and_expired_leases_before_argument_v
         assert_eq!(target.run(1_000).unwrap(), SchedulerRunStop::Complete);
         assert_eq!(result(&target), 42);
     }
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn graphics_blit_process_probe() {
-    let Some(mode) = std::env::var_os("J2ME_GRAPHICS_BLIT_PROCESS_MODE") else {
-        return;
-    };
-    let path =
-        std::path::PathBuf::from(std::env::var_os("J2ME_GRAPHICS_BLIT_PROCESS_IMAGE").unwrap());
-    let expected = path.with_extension("expected");
-    let pid = path.with_extension("pid");
-    let mut vm = if mode == "produce" {
-        let vm = started();
-        std::fs::write(&path, vm.checkpoint().unwrap()).unwrap();
-        std::fs::write(&pid, std::process::id().to_string()).unwrap();
-        vm
-    } else {
-        assert_eq!(mode, "restore");
-        assert_ne!(
-            std::fs::read_to_string(pid).unwrap(),
-            std::process::id().to_string()
-        );
-        let mut vm = open();
-        vm.restore_checkpoint(&std::fs::read(path).unwrap())
-            .unwrap();
-        vm
-    };
-    finish(&mut vm);
-    let image = vm.checkpoint().unwrap();
-    if mode == "produce" {
-        std::fs::write(expected, image).unwrap();
-    } else {
-        assert_eq!(image, std::fs::read(expected).unwrap());
-    }
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn fresh_process_restore_continues_blits_to_identical_pixels_and_session_bytes() {
-    let directory = std::env::temp_dir().join(format!(
-        "j2me-graphics-blit-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir(&directory).unwrap();
-    let path = directory.join("paint.image");
-    for mode in ["produce", "restore"] {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "graphics_blit_process_probe", "--nocapture"])
-            .env("J2ME_GRAPHICS_BLIT_PROCESS_MODE", mode)
-            .env("J2ME_GRAPHICS_BLIT_PROCESS_IMAGE", &path)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{mode}: {} {}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-    for file in [
-        path.with_extension("expected"),
-        path.with_extension("pid"),
-        path,
-    ] {
-        std::fs::remove_file(file).unwrap();
-    }
-    std::fs::remove_dir(directory).unwrap();
 }

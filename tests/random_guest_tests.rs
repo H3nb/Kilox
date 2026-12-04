@@ -5,12 +5,6 @@ use kilox::{
     session::HeadlessSession,
     surface::Surface,
 };
-#[cfg(feature = "legacy-checkpoint")]
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    process::Command,
-};
 
 const CLASS: &[u8] = b"RandomGuestProof";
 const CLOCK_SEED: i64 = 0x123456789ab;
@@ -124,66 +118,4 @@ fn finish_random_worker(vm: &mut HeadlessSession) {
 #[test]
 fn seeded_random_state_survives_guest_thread_contention() {
     finish_random_worker(&mut with_pending_random_worker());
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-fn checkpoint_path() -> PathBuf {
-    std::env::temp_dir().join(format!(
-        "kilox-random-guest-{}-{}.image",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ))
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-fn checkpoint_worker(mode: &str, path: &Path) {
-    match mode {
-        "produce" => {
-            let vm = with_pending_random_worker();
-            fs::write(path, vm.checkpoint().unwrap()).unwrap();
-        }
-        "restore" => {
-            let mut vm = session(CHECKPOINT_ROOTS);
-            vm.set_wall_clock_millis(CLOCK_SEED);
-            let image = fs::read(path).unwrap();
-            vm.restore_checkpoint(&image).unwrap();
-            finish_random_worker(&mut vm);
-        }
-        _ => panic!("unknown checkpoint worker mode"),
-    }
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn checkpoint_restores_random_state_across_processes() {
-    const MODE_KEY: &str = "KILOX_RANDOM_GUEST_CHECKPOINT_MODE";
-    const PATH_KEY: &str = "KILOX_RANDOM_GUEST_CHECKPOINT_PATH";
-    if let Ok(mode) = std::env::var(MODE_KEY) {
-        checkpoint_worker(&mode, Path::new(&std::env::var(PATH_KEY).unwrap()));
-        return;
-    }
-
-    let path = checkpoint_path();
-    for mode in ["produce", "restore"] {
-        let result = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "checkpoint_restores_random_state_across_processes",
-                "--nocapture",
-            ])
-            .env(MODE_KEY, mode)
-            .env(PATH_KEY, &path)
-            .output()
-            .unwrap();
-        assert!(
-            result.status.success(),
-            "{mode}: {} {}",
-            String::from_utf8_lossy(&result.stdout),
-            String::from_utf8_lossy(&result.stderr)
-        );
-    }
-    fs::remove_file(path).unwrap();
 }

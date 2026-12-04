@@ -4,11 +4,7 @@ use kilox::execution::{
     IntMachine, IntProgram, SchedulerMachine, SchedulerRunStop, SchedulerStep,
     SchedulerTerminalOutcome, Step, Value,
 };
-#[cfg(feature = "legacy-checkpoint")]
-use std::{fs, path::PathBuf, process::Command, time::SystemTime};
 
-#[cfg(feature = "legacy-checkpoint")]
-const TRANSFER: &str = "KILOX_REFLECTIVE_NEW_TRANSFER";
 const ENTRY: (&[u8], &[u8], &[u8]) = (b"ReflectiveNewProof", b"answer", b"()I");
 const CLASSES: &[&[u8]] = &[
     include_bytes!("fixtures/compiled/ReflectiveNewProof.class"),
@@ -37,20 +33,6 @@ fn assert_initializing(vm: &IntMachine) {
 fn finish(vm: &mut IntMachine) {
     assert_eq!(vm.run(2_000), Some(42));
     assert_eq!(vm.static_field(b"initialized", b"I"), Some(Value::Int(1)));
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn reflective_construction_worker() {
-    let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
-        return;
-    };
-    let image = fs::read(path).unwrap();
-    let mut vm = machine();
-    vm.restore_checkpoint(&image).unwrap();
-    assert_initializing(&vm);
-    assert_eq!(vm.checkpoint().unwrap(), image);
-    finish(&mut vm);
 }
 
 #[test]
@@ -92,33 +74,5 @@ fn during_reflective_class_initialization() -> IntMachine {
 #[test]
 fn reflective_constructor_runs_after_class_initialization() {
     let mut vm = during_reflective_class_initialization();
-    finish(&mut vm);
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn reflective_constructor_runs_after_class_initialization_across_processes() {
-    let mut vm = during_reflective_class_initialization();
-    let nanos = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path = std::env::temp_dir().join(format!(
-        "kilox-reflective-new-{}-{nanos}",
-        std::process::id()
-    ));
-    fs::write(&path, vm.checkpoint().unwrap()).unwrap();
-    let result = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "reflective_construction_worker", "--nocapture"])
-        .env(TRANSFER, &path)
-        .output();
-    fs::remove_file(path).unwrap();
-    let child = result.unwrap();
-    assert!(
-        child.status.success(),
-        "{} {}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
-    );
     finish(&mut vm);
 }

@@ -48,13 +48,6 @@ fn package_methods_select_the_right_declaration_and_resume_a_super_call() {
             && machine.frame_method_signature(2) == Some((b"score".as_slice(), b"()I".as_slice()))
             && machine.method_owner_name(machine.frames()[2].method_id()) == Some(BASE_NAME)
         {
-            #[cfg(feature = "legacy-checkpoint")]
-            {
-                let mut target = IntMachine::new(program.clone());
-                let image = machine.checkpoint().unwrap();
-                target.restore_checkpoint(&image).unwrap();
-                assert_eq!(target.checkpoint().unwrap(), image);
-            }
             let target = machine.fork_detached();
             restored = Some(target);
             break;

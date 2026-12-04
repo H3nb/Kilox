@@ -182,13 +182,9 @@ fn suspended(phase: i32) -> MidletRuntime {
 fn finish(vm: &mut MidletRuntime) {
     assert!(vm.session().is_paused());
     assert_eq!(vm.session().speed_percent(), 250);
-    #[cfg(feature = "legacy-checkpoint")]
-    let image = vm.checkpoint().unwrap();
     let now = vm.session().timeline().now_nanos();
     assert_eq!(vm.drive(100, 2_000).unwrap(), SchedulerRunStop::Paused);
     assert_eq!(vm.session().timeline().now_nanos(), now);
-    #[cfg(feature = "legacy-checkpoint")]
-    assert_eq!(vm.checkpoint().unwrap(), image);
     vm.resume();
     assert_eq!(vm.drive(3, 2_000).unwrap(), SchedulerRunStop::Complete);
     assert_eq!(vm.session().timeline().now_nanos(), 7);
@@ -216,88 +212,4 @@ fn string_png_canvas_and_scaled_input_compose() {
         assert_eq!(field(&vm, b"phase"), Some(phase));
         finish(&mut vm);
     }
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn composition_process_probe() {
-    let Ok(mode) = std::env::var("J2ME_COMPOSITION_MODE") else {
-        return;
-    };
-    let phase: i32 = std::env::var("J2ME_COMPOSITION_PHASE")
-        .unwrap()
-        .parse()
-        .unwrap();
-    let path = std::path::PathBuf::from(std::env::var_os("J2ME_COMPOSITION_IMAGE").unwrap());
-    let mut vm = if mode == "produce" {
-        let vm = suspended(phase);
-        std::fs::write(&path, vm.checkpoint().unwrap()).unwrap();
-        std::fs::write(path.with_extension("pid"), std::process::id().to_string()).unwrap();
-        vm
-    } else {
-        assert_eq!(mode, "restore");
-        assert_ne!(
-            std::fs::read_to_string(path.with_extension("pid")).unwrap(),
-            std::process::id().to_string()
-        );
-        let mut vm = runtime();
-        vm.pause();
-        vm.set_speed_percent(250).unwrap();
-        let image = std::fs::read(&path).unwrap();
-        vm.restore_checkpoint(&image).unwrap();
-        #[cfg(feature = "legacy-checkpoint")]
-        assert_eq!(vm.checkpoint().unwrap(), image);
-        assert_eq!(field(&vm, b"phase"), Some(phase));
-        vm
-    };
-    finish(&mut vm);
-    let image = vm.checkpoint().unwrap();
-    if mode == "produce" {
-        std::fs::write(path.with_extension("expected"), image).unwrap();
-    } else {
-        assert_eq!(
-            image,
-            std::fs::read(path.with_extension("expected")).unwrap()
-        );
-    }
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn string_png_canvas_and_scaled_input_compose_across_process_restore() {
-    let directory = std::env::temp_dir().join(format!(
-        "j2me-composition-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir(&directory).unwrap();
-    for phase in [1, 2] {
-        let path = directory.join(format!("phase-{phase}"));
-        for mode in ["produce", "restore"] {
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "composition_process_probe", "--nocapture"])
-                .env("J2ME_COMPOSITION_MODE", mode)
-                .env("J2ME_COMPOSITION_PHASE", phase.to_string())
-                .env("J2ME_COMPOSITION_IMAGE", &path)
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "phase {phase}/{mode}: {} {}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
-        for file in [
-            path.with_extension("expected"),
-            path.with_extension("pid"),
-            path,
-        ] {
-            std::fs::remove_file(file).unwrap();
-        }
-    }
-    std::fs::remove_dir(directory).unwrap();
 }

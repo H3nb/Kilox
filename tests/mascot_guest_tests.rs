@@ -65,16 +65,7 @@ fn mascot_primitives_flush_in_guest_coordinates() {
         original
     };
     let mut original = ready();
-    #[cfg(not(feature = "legacy-checkpoint"))]
     let mut restored = ready();
-    #[cfg(feature = "legacy-checkpoint")]
-    let mut restored = {
-        let mut restored = runtime();
-        restored
-            .restore_checkpoint(&original.checkpoint().unwrap())
-            .unwrap();
-        restored
-    };
 
     for runtime in [&mut original, &mut restored] {
         assert_eq!(
@@ -100,11 +91,6 @@ fn mascot_primitives_flush_in_guest_coordinates() {
         expect(runtime, b"optionalPrimitiveTexture", 0xffff_ffff);
         expect(runtime, b"perspectiveUp", 0xffff_8000);
     }
-    #[cfg(feature = "legacy-checkpoint")]
-    assert_eq!(
-        original.checkpoint().unwrap(),
-        restored.checkpoint().unwrap()
-    );
 }
 
 #[test]
@@ -203,16 +189,7 @@ fn mascot_contracts_and_release_drain() {
         original
     };
     let mut original = ready();
-    #[cfg(not(feature = "legacy-checkpoint"))]
     let mut restored = ready();
-    #[cfg(feature = "legacy-checkpoint")]
-    let mut restored = {
-        let mut restored = make();
-        restored
-            .restore_checkpoint(&original.checkpoint().unwrap())
-            .unwrap();
-        restored
-    };
 
     for runtime in [&mut original, &mut restored] {
         assert_eq!(
@@ -236,9 +213,4 @@ fn mascot_contracts_and_release_drain() {
         expect(runtime, b"checkpointReleasePixel", 0xffab_cdef);
         expect(runtime, b"lookAtContractOk", 1);
     }
-    #[cfg(feature = "legacy-checkpoint")]
-    assert_eq!(
-        original.checkpoint().unwrap(),
-        restored.checkpoint().unwrap()
-    );
 }

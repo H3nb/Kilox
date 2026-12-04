@@ -1,23 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-#[cfg(feature = "legacy-checkpoint")]
-use kilox::{
-    execution::CheckpointError,
-    session::{MidletError, SessionError},
-};
 use kilox::{
     execution::{SchedulerRunStop, Value},
     session::{MidletRuntime, MidletState},
     surface::Surface,
 };
-#[cfg(feature = "legacy-checkpoint")]
-use std::{fs, path::PathBuf, process::Command, time::SystemTime};
 use std::{io::Write, sync::OnceLock};
-
-#[cfg(feature = "legacy-checkpoint")]
-const TRANSFER: &str = "KILOX_WAVE_TRANSFER";
-#[cfg(feature = "legacy-checkpoint")]
-const LISTENER_TRANSFER: &str = "KILOX_PLAYER_LISTENER_TRANSFER";
 
 fn wave() -> Vec<u8> {
     let mut bytes = Vec::new();
@@ -140,82 +128,6 @@ fn finish_listener_playback(vm: &mut MidletRuntime) {
     assert_eq!(field(vm, b"closedGuard"), 1);
 }
 
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn player_listener_restore_worker() {
-    let Some(path) = std::env::var_os(LISTENER_TRANSFER).map(PathBuf::from) else {
-        return;
-    };
-    let image = fs::read(&path).unwrap();
-    let mut vm = listener_runtime();
-    vm.restore_checkpoint(&image).unwrap();
-    assert_eq!(vm.checkpoint().unwrap(), image);
-    finish_listener_playback(&mut vm);
-    assert_eq!(
-        vm.checkpoint().unwrap(),
-        fs::read(path.with_extension("final")).unwrap()
-    );
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-fn reject_orphaned_listener_callback(vm: &mut MidletRuntime, image: &[u8]) {
-    let mut invalid = image.to_vec();
-    let session = image
-        .windows(8)
-        .position(|part| part == b"J2MSES\0\0")
-        .unwrap();
-    let core = session + 54;
-    let core_len =
-        u32::from_be_bytes(image[session + 42..session + 46].try_into().unwrap()) as usize;
-    let width = if image[core + 8..core + 10] == 11u16.to_be_bytes() {
-        8
-    } else {
-        2
-    };
-    let receiver = 1u64.to_be_bytes();
-    let id = &receiver[8 - width..];
-    // One registered listener. STARTED is still in flight, with END_OF_MEDIA
-    // and the loop's STARTED waiting behind it.
-    let mut queue = vec![0x84, 1];
-    queue.extend_from_slice(id);
-    queue.extend_from_slice(&3u16.to_be_bytes());
-    for (kind, position) in [(0, 0u64), (2, 10_000_000), (0, 0)] {
-        queue.push(kind);
-        queue.extend_from_slice(&position.to_be_bytes());
-        queue.extend_from_slice(id);
-    }
-    let offsets = image[core..core + core_len]
-        .windows(queue.len())
-        .enumerate()
-        .filter_map(|(offset, bytes)| (bytes == queue).then_some(offset))
-        .collect::<Vec<_>>();
-    assert_eq!(offsets.len(), 1);
-    let active = core + offsets[0] + queue.len();
-    assert_ne!(&image[active..active + 8], &[0; 8]);
-    invalid[active..active + 8].fill(0);
-
-    let crc = rawzip::crc32(
-        &[
-            &invalid[core..core + 16],
-            &invalid[core + 20..core + core_len],
-        ]
-        .concat(),
-    );
-    invalid[core + 16..core + 20].copy_from_slice(&crc.to_be_bytes());
-    let end = invalid.len() - 4;
-    let crc = rawzip::crc32(&invalid[session..end - 4]);
-    invalid[end - 4..end].copy_from_slice(&crc.to_be_bytes());
-    let crc = rawzip::crc32(&invalid[..end]);
-    invalid[end..].copy_from_slice(&crc.to_be_bytes());
-    assert_eq!(
-        vm.restore_checkpoint(&invalid),
-        Err(MidletError::Session(SessionError::CoreCheckpoint(
-            CheckpointError::InvalidObjectGraph
-        )))
-    );
-    assert_eq!(vm.checkpoint().unwrap(), image);
-}
-
 #[test]
 fn player_listener_order_and_active_callback_complete() {
     let mut vm = listener_runtime();
@@ -231,37 +143,7 @@ fn player_listener_order_and_active_callback_complete() {
         vm.drive(10_000_000, 4_096).unwrap(),
         SchedulerRunStop::Quiescent
     );
-    #[cfg(feature = "legacy-checkpoint")]
-    let image = vm.checkpoint().unwrap();
-    #[cfg(feature = "legacy-checkpoint")]
-    reject_orphaned_listener_callback(&mut vm, &image);
     finish_listener_playback(&mut vm);
-
-    #[cfg(feature = "legacy-checkpoint")]
-    {
-        let nonce = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path =
-            std::env::temp_dir().join(format!("kilox-listener-{}-{nonce}", std::process::id()));
-        let expected = path.with_extension("final");
-        fs::write(&path, image).unwrap();
-        fs::write(&expected, vm.checkpoint().unwrap()).unwrap();
-        let child = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "player_listener_restore_worker", "--nocapture"])
-            .env(LISTENER_TRANSFER, &path)
-            .output();
-        fs::remove_file(path).unwrap();
-        fs::remove_file(expected).unwrap();
-        let child = child.unwrap();
-        assert!(
-            child.status.success(),
-            "{} {}",
-            String::from_utf8_lossy(&child.stdout),
-            String::from_utf8_lossy(&child.stderr)
-        );
-    }
 }
 
 fn runtime() -> MidletRuntime {
@@ -354,28 +236,6 @@ fn finish(vm: &mut MidletRuntime) {
     assert_eq!(field(vm, b"closes"), 1);
 }
 
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn wave_restore_worker() {
-    let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
-        return;
-    };
-    let loading = fs::read(&path).unwrap();
-    let playback = fs::read(path.with_extension("playing")).unwrap();
-    let expected = fs::read(path.with_extension("final")).unwrap();
-    let mut vm = runtime();
-    vm.restore_checkpoint(&loading).unwrap();
-    assert_eq!(vm.checkpoint().unwrap(), loading);
-    load_and_play(&mut vm);
-    assert_eq!(vm.checkpoint().unwrap(), playback);
-
-    let mut restored = runtime();
-    restored.restore_checkpoint(&playback).unwrap();
-    assert_eq!(restored.checkpoint().unwrap(), playback);
-    finish(&mut restored);
-    assert_eq!(restored.checkpoint().unwrap(), expected);
-}
-
 #[test]
 fn packaged_wave_short_reads_and_playback_complete() {
     let mut vm = runtime();
@@ -388,38 +248,6 @@ fn packaged_wave_short_reads_and_playback_complete() {
         vm.step().unwrap();
     }
     assert_eq!(field(&vm, b"reads"), 2);
-    #[cfg(feature = "legacy-checkpoint")]
-    let loading = vm.checkpoint().unwrap();
     load_and_play(&mut vm);
-    #[cfg(feature = "legacy-checkpoint")]
-    let playback = vm.checkpoint().unwrap();
     finish(&mut vm);
-
-    #[cfg(feature = "legacy-checkpoint")]
-    {
-        let nonce = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!("kilox-wave-{}-{nonce}", std::process::id()));
-        let playing = path.with_extension("playing");
-        let expected = path.with_extension("final");
-        fs::write(&path, loading).unwrap();
-        fs::write(&playing, playback).unwrap();
-        fs::write(&expected, vm.checkpoint().unwrap()).unwrap();
-        let child = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "wave_restore_worker", "--nocapture"])
-            .env(TRANSFER, &path)
-            .output();
-        fs::remove_file(path).unwrap();
-        fs::remove_file(playing).unwrap();
-        fs::remove_file(expected).unwrap();
-        let child = child.unwrap();
-        assert!(
-            child.status.success(),
-            "{} {}",
-            String::from_utf8_lossy(&child.stdout),
-            String::from_utf8_lossy(&child.stderr)
-        );
-    }
 }

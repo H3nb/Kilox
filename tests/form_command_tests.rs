@@ -6,17 +6,6 @@ use kilox::{
     surface::Surface,
 };
 
-#[cfg(feature = "legacy-checkpoint")]
-use std::{
-    fs,
-    path::PathBuf,
-    process::Command,
-    time::{SystemTime, UNIX_EPOCH},
-};
-
-#[cfg(feature = "legacy-checkpoint")]
-const TRANSFER: &str = "KILOX_FORM_COMMAND_TRANSFER";
-
 fn runtime() -> MidletRuntime {
     MidletRuntime::new_from_package(
         include_bytes!("fixtures/lcdui-form-command-48_0.jar"),
@@ -71,29 +60,6 @@ fn finish(vm: &mut MidletRuntime) {
     assert!(vm.session().scheduler().visible_commands().next().is_none());
 }
 
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn form_command_restore_worker() {
-    let Some(dir) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
-        return;
-    };
-    let expected = fs::read(dir.join("complete")).unwrap();
-    for name in ["registered", "delivery"] {
-        let mut vm = runtime();
-        let checkpoint = fs::read(dir.join(name)).unwrap();
-        vm.restore_checkpoint(&checkpoint).unwrap();
-        assert_eq!(vm.checkpoint().unwrap(), checkpoint);
-        if name == "registered" {
-            queue(&mut vm);
-        } else {
-            assert_eq!(int_field(&vm, b"phase"), 2);
-            assert!(vm.session().scheduler().visible_commands().next().is_none());
-        }
-        finish(&mut vm);
-        assert_eq!(vm.checkpoint().unwrap(), expected);
-    }
-}
-
 #[test]
 fn form_registration_and_in_flight_delivery_complete_once() {
     let mut vm = runtime();
@@ -101,8 +67,6 @@ fn form_registration_and_in_flight_delivery_complete_once() {
     vm.request_start().unwrap();
     assert_eq!(vm.run(4_000), Ok(SchedulerRunStop::Complete));
     assert_eq!(vm.state(), Some(MidletState::Active));
-    #[cfg(feature = "legacy-checkpoint")]
-    let registered = vm.checkpoint().unwrap();
     queue(&mut vm);
     for _ in 0..100 {
         if int_field(&vm, b"phase") == 2 {
@@ -112,36 +76,5 @@ fn form_registration_and_in_flight_delivery_complete_once() {
     }
     assert_eq!(int_field(&vm, b"phase"), 2);
     assert!(vm.session().scheduler().visible_commands().next().is_none());
-    #[cfg(feature = "legacy-checkpoint")]
-    let delivery = vm.checkpoint().unwrap();
     finish(&mut vm);
-
-    #[cfg(feature = "legacy-checkpoint")]
-    {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir =
-            std::env::temp_dir().join(format!("kilox-form-command-{}-{nonce}", std::process::id()));
-        fs::create_dir(&dir).unwrap();
-        fs::write(dir.join("registered"), registered).unwrap();
-        fs::write(dir.join("delivery"), delivery).unwrap();
-        fs::write(dir.join("complete"), vm.checkpoint().unwrap()).unwrap();
-        let child = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "form_command_restore_worker", "--nocapture"])
-            .env(TRANSFER, &dir)
-            .output()
-            .unwrap();
-        for name in ["registered", "delivery", "complete"] {
-            fs::remove_file(dir.join(name)).unwrap();
-        }
-        fs::remove_dir(dir).unwrap();
-        assert!(
-            child.status.success(),
-            "{} {}",
-            String::from_utf8_lossy(&child.stdout),
-            String::from_utf8_lossy(&child.stderr)
-        );
-    }
 }

@@ -7,9 +7,6 @@ use kilox::{
     },
 };
 
-#[cfg(feature = "legacy-checkpoint")]
-use kilox::execution::CheckpointError;
-
 const PACKAGE: &[u8] = include_bytes!("fixtures/package-archive.zip");
 
 const BUNDLE: &[&[u8]] = &[
@@ -54,22 +51,17 @@ fn class_with_version(original: &[u8], major: u16, minor: u16) -> Vec<u8> {
 }
 
 #[test]
-fn jar_and_exact_class_bytes_share_a_checkpoint_identity() {
+fn jar_and_exact_class_bytes_produce_the_same_vm_state() {
     let mut source = IntMachine::new(
         IntProgram::prepare_class_bundle_from_jar(PACKAGE, b"MinimalClass", b"answer", b"()I")
             .unwrap(),
     );
     source.step();
-    #[cfg(feature = "legacy-checkpoint")]
-    let image = source.checkpoint().unwrap();
     let class = include_bytes!("fixtures/compiled/MinimalClass.class");
     let mut restored = IntMachine::new(
         IntProgram::prepare_class_bundle_from_bytes(&[class], b"MinimalClass", b"answer", b"()I")
             .unwrap(),
     );
-    #[cfg(feature = "legacy-checkpoint")]
-    restored.restore_checkpoint(&image).unwrap();
-    #[cfg(not(feature = "legacy-checkpoint"))]
     restored.step();
     assert_eq!(source, restored);
     assert_eq!(restored.run(20), Some(42));
@@ -101,41 +93,6 @@ fn bundles_execute_legacy_versions_and_allow_mixed_class_versions() {
     )
     .unwrap_or_else(|error| panic!("prepare mixed 45.3/47.0 bundle: {error:?}"));
     assert_eq!(IntMachine::new(program).run(20_000), Some(47));
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn checkpoint_identity_remains_bound_to_exact_class_file_version_bytes() {
-    let class_47 = minimal_class_with_version(47, 0);
-    let mut source = IntMachine::new(
-        IntProgram::prepare_class_bundle_from_bytes(
-            &[&class_47],
-            b"MinimalClass",
-            b"answer",
-            b"()I",
-        )
-        .unwrap(),
-    );
-    source.step();
-    #[cfg(feature = "legacy-checkpoint")]
-    let image = source.checkpoint().unwrap();
-
-    let class_48 = include_bytes!("fixtures/compiled/MinimalClass.class");
-    let mut target = IntMachine::new(
-        IntProgram::prepare_class_bundle_from_bytes(
-            &[class_48],
-            b"MinimalClass",
-            b"answer",
-            b"()I",
-        )
-        .unwrap(),
-    );
-    let before = target.checkpoint().unwrap();
-    assert_eq!(
-        target.restore_checkpoint(&image),
-        Err(CheckpointError::ProgramMismatch)
-    );
-    assert_eq!(target.checkpoint().unwrap(), before);
 }
 
 #[test]
@@ -273,19 +230,6 @@ fn scheduler_roots_are_qualified_by_owner_and_share_one_bundle() {
                         _ => None,
                     })
             );
-            #[cfg(feature = "legacy-checkpoint")]
-            let mut restored = {
-                let image = machine.checkpoint().expect("mid-instance-call v7 image");
-                let reordered_classes: Vec<&[u8]> = BUNDLE.iter().rev().copied().collect();
-                let program =
-                    IntProgram::prepare_scheduler_bundle_from_bytes(&reordered_classes, &roots)
-                        .unwrap();
-                let mut restored = SchedulerMachine::new(program).unwrap();
-                #[cfg(feature = "legacy-checkpoint")]
-                restored.restore_checkpoint(&image).unwrap();
-                restored
-            };
-            #[cfg(not(feature = "legacy-checkpoint"))]
             let mut restored = machine;
             assert_eq!(restored.run(20_000), SchedulerRunStop::Complete);
             assert_eq!(
@@ -333,39 +277,4 @@ fn bundle_preparation_rejects_duplicate_and_missing_dependencies() {
         ),
         Err(ReferenceProgramError::Prepare(_))
     ));
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn scheduler_image_binds_root_order_but_canonicalizes_class_input_order() {
-    let roots = [
-        (
-            b"BundleRoot".as_slice(),
-            b"process".as_slice(),
-            b"()I".as_slice(),
-        ),
-        (
-            b"BundleBackground".as_slice(),
-            b"process".as_slice(),
-            b"()I".as_slice(),
-        ),
-    ];
-    let source = SchedulerMachine::new(
-        IntProgram::prepare_scheduler_bundle_from_bytes(BUNDLE, &roots).unwrap(),
-    )
-    .unwrap();
-    #[cfg(feature = "legacy-checkpoint")]
-    let image = source.checkpoint().unwrap();
-
-    let reversed_roots = [roots[1], roots[0]];
-    let mut different_launch = SchedulerMachine::new(
-        IntProgram::prepare_scheduler_bundle_from_bytes(BUNDLE, &reversed_roots).unwrap(),
-    )
-    .unwrap();
-    let before = different_launch.checkpoint().unwrap();
-    assert_eq!(
-        different_launch.restore_checkpoint(&image),
-        Err(CheckpointError::ProgramMismatch)
-    );
-    assert_eq!(different_launch.checkpoint().unwrap(), before);
 }

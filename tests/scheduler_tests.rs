@@ -1,17 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#[cfg(feature = "legacy-checkpoint")]
-use std::fs::{self, File};
-#[cfg(feature = "legacy-checkpoint")]
-use std::io::Write as _;
-#[cfg(feature = "legacy-checkpoint")]
-use std::path::{Path, PathBuf};
-#[cfg(feature = "legacy-checkpoint")]
-use std::process::{Command, Output};
-#[cfg(feature = "legacy-checkpoint")]
-use std::time::{SystemTime, UNIX_EPOCH};
 
-#[cfg(feature = "legacy-checkpoint")]
-use kilox::execution::CheckpointError;
 use kilox::execution::{
     ExecutionError, IntProgram, ReferenceProgramError, SchedulerMachine, SchedulerRunStop,
     SchedulerStep, SchedulerTerminalOutcome, SchedulerThreadState, Value,
@@ -28,33 +16,6 @@ const ROOTS: &[(&[u8], &[u8])] = &[
 const OBJECT_ROOTS: &[(&[u8], &[u8])] = &[(b"objectReader", b"()I"), (b"objectPublisher", b"()I")];
 const FRAME_LIMIT_ROOTS: &[(&[u8], &[u8])] = &[(b"frameLimit", b"()I"), (b"busy", b"()I")];
 const HELPER_ROOTS: &[(&[u8], &[u8])] = &[(b"helperResult", b"()I"), (b"busy", b"()I")];
-
-#[cfg(feature = "legacy-checkpoint")]
-struct TempDir(PathBuf);
-
-#[cfg(feature = "legacy-checkpoint")]
-impl TempDir {
-    fn new() -> Self {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("clock after epoch")
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!("kilox-w17-{}-{nonce}", std::process::id()));
-        fs::create_dir(&path).expect("create unique test directory");
-        Self(path)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 fn prepare() -> SchedulerMachine {
     let program = IntProgram::prepare_scheduler_program_from_bytes(SCHEDULER_PROOF, ROOTS)
@@ -120,17 +81,6 @@ fn union_roots_share_state_and_rotate_with_terminal_outcomes() {
         vm
     };
     let mut vm = pending();
-    #[cfg(feature = "legacy-checkpoint")]
-    let mut restored = {
-        let image = vm.checkpoint().expect("version-7 whole scheduler image");
-        let mut restored = prepare();
-        restored
-            .restore_checkpoint(&image)
-            .expect("validate and atomically restore scheduler image");
-        assert_eq!(restored.checkpoint().unwrap(), image);
-        restored
-    };
-    #[cfg(not(feature = "legacy-checkpoint"))]
     let mut restored = pending();
 
     let mut continuation = Vec::new();
@@ -265,7 +215,7 @@ fn scheduler_preparation_rejects_duplicate_roots_and_host_hooks() {
 }
 
 #[test]
-fn volatile_reference_publication_shares_guest_heap_and_checkpoint_graph() {
+fn volatile_reference_publication_shares_a_guest_object_and_its_fields() {
     let program = IntProgram::prepare_scheduler_program_from_bytes(SCHEDULER_PROOF, OBJECT_ROOTS)
         .expect("prepare volatile reference roots");
     let mut vm = SchedulerMachine::new(program).expect("create both launch contexts");
@@ -283,12 +233,6 @@ fn volatile_reference_publication_shares_guest_heap_and_checkpoint_graph() {
         SchedulerStep::Advanced { thread_id: 2, .. }
     ));
     assert_eq!(vm.object_count(), 1);
-    #[cfg(feature = "legacy-checkpoint")]
-    assert_eq!(
-        vm.checkpoint(),
-        Err(CheckpointError::UnsupportedState),
-        "an uninitialized allocation cannot disappear into a checkpoint"
-    );
 
     for _ in 0..100 {
         let step = vm.step();
@@ -315,44 +259,6 @@ fn volatile_reference_publication_shares_guest_heap_and_checkpoint_graph() {
         Some(Value::Int(73))
     );
 
-    #[cfg(feature = "legacy-checkpoint")]
-    let mut restored = {
-        let image = vm.checkpoint().expect("whole shared object graph encodes");
-        let program =
-            IntProgram::prepare_scheduler_program_from_bytes(SCHEDULER_PROOF, OBJECT_ROOTS)
-                .expect("prepare equivalent restore target");
-        let mut restored = SchedulerMachine::new(program).unwrap();
-        let mut dangling_reference = image.clone();
-        let static_offsets = scheduler_static_value_offsets(&dangling_reference);
-        assert_eq!(dangling_reference[static_offsets[2]], 3);
-        dangling_reference[static_offsets[2] + 1..static_offsets[2] + 3]
-            .copy_from_slice(&u16::MAX.to_be_bytes());
-        rechecksum(&mut dangling_reference);
-        let mut before_invalid_restore = SchedulerMachine::new(
-            IntProgram::prepare_scheduler_program_from_bytes(SCHEDULER_PROOF, OBJECT_ROOTS)
-                .unwrap(),
-        )
-        .unwrap();
-        assert!(matches!(
-            before_invalid_restore.run(3),
-            SchedulerRunStop::BudgetExhausted
-        ));
-        let target_before = before_invalid_restore.checkpoint().unwrap();
-        assert_eq!(
-            before_invalid_restore.restore_checkpoint(&dangling_reference),
-            Err(CheckpointError::InvalidObjectGraph)
-        );
-        assert_eq!(before_invalid_restore.checkpoint().unwrap(), target_before);
-        assert!(matches!(
-            before_invalid_restore.step(),
-            SchedulerStep::Advanced { .. }
-        ));
-
-        restored.restore_checkpoint(&image).unwrap();
-        assert_eq!(restored.checkpoint().unwrap(), image);
-        restored
-    };
-    #[cfg(not(feature = "legacy-checkpoint"))]
     let mut restored = vm;
     assert_eq!(restored.run(10_000), SchedulerRunStop::Complete);
     assert_eq!(
@@ -369,7 +275,7 @@ fn volatile_reference_publication_shares_guest_heap_and_checkpoint_graph() {
 }
 
 #[test]
-fn scheduler_checkpoint_restores_suspended_helpers_and_caller_prefix() {
+fn scheduler_preserves_suspended_helpers_and_caller_prefix() {
     let program =
         IntProgram::prepare_scheduler_program_from_bytes(SCHEDULER_PROOF, FRAME_LIMIT_ROOTS)
             .expect("prepare recursive scheduler root");
@@ -383,10 +289,6 @@ fn scheduler_checkpoint_restores_suspended_helpers_and_caller_prefix() {
     assert_eq!(frame_limit.selected_thread_id(), Some(1));
     assert_eq!(frame_limit.thread_frame_pc(1, 0), Some(5));
     assert_eq!(frame_limit.thread_frame_pc(1, 1), Some(0));
-    #[cfg(feature = "legacy-checkpoint")]
-    frame_limit
-        .checkpoint()
-        .expect("the reported suspended call is a supported safepoint");
 
     let pending = || {
         let program =
@@ -414,20 +316,6 @@ fn scheduler_checkpoint_restores_suspended_helpers_and_caller_prefix() {
         vm
     };
     let mut vm = pending();
-    #[cfg(feature = "legacy-checkpoint")]
-    let mut restored = {
-        let image = vm.checkpoint().expect("suspended caller prefix is valid");
-        let program =
-            IntProgram::prepare_scheduler_program_from_bytes(SCHEDULER_PROOF, HELPER_ROOTS)
-                .expect("prepare equivalent nested-helper restore target");
-        let mut restored = SchedulerMachine::new(program).unwrap();
-        restored
-            .restore_checkpoint(&image)
-            .expect("validate nested suspended callers before restore");
-        assert_eq!(restored.checkpoint().unwrap(), image);
-        restored
-    };
-    #[cfg(not(feature = "legacy-checkpoint"))]
     let mut restored = pending();
 
     assert_eq!(
@@ -591,8 +479,6 @@ fn assert_scheduler_failure_atomic(
                         "the failed call would exceed the VM-wide frame limit"
                     );
                 }
-                #[cfg(feature = "legacy-checkpoint")]
-                assert_eq!(vm.checkpoint(), Err(CheckpointError::UnsupportedState));
                 assert_eq!(vm.step(), SchedulerStep::AlreadyFailed(failure));
                 return;
             }
@@ -618,216 +504,13 @@ fn assert_scheduler_failure_atomic(
 #[test]
 fn scheduler_replay_consumes_the_published_value() {
     let mut vm = prepare();
-    stop_at_checkpoint_witness(&mut vm);
+    reach_suspended_publication(&mut vm);
     let report = continue_and_report(&mut vm);
     assert!(report.contains("thread1=returned:41\n"));
     assert!(report.contains("published=1,result=41,objects=1\n"));
 }
 
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn scheduler_checkpoint_continues_in_fresh_process_and_consumes_saved_value() {
-    let directory = TempDir::new();
-    let image_path = directory.path().join("scheduler.bin");
-    let alternate_path = directory.path().join("scheduler-altered.bin");
-    let report_a = directory.path().join("a.txt");
-    let report_b = directory.path().join("b.txt");
-    let report_c = directory.path().join("c.txt");
-
-    let a = run_worker("A", &image_path, &report_a);
-    assert_success(&a, "scheduler producer A");
-    let baseline = fs::read(&report_a).expect("A report after A exited");
-    let mut alternate = fs::read(&image_path).expect("closed checkpoint after A exited");
-    alter_saved_result_and_rechecksum(&mut alternate, 99);
-    fs::write(&alternate_path, alternate).expect("write valid altered scheduler image");
-
-    // A exits before this VM-free supervisor starts B.
-    let b = run_worker("B", &image_path, &report_b);
-    assert_success(&b, "scheduler restorer B");
-    assert_eq!(
-        fs::read(&report_b).expect("B report after B exited"),
-        baseline,
-        "restored global continuation must match uninterrupted A"
-    );
-
-    let c = run_worker("C", &alternate_path, &report_c);
-    assert_success(&c, "altered-state restorer C");
-    let changed = fs::read_to_string(&report_c).expect("C report after C exited");
-    assert!(changed.contains("thread1=returned:99\n"));
-    assert!(changed.contains("published=1,result=99,objects=1\n"));
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn scheduler_process_worker() {
-    let Ok(role) = std::env::var("KILOX_W17_ROLE") else {
-        return;
-    };
-    let image_path = PathBuf::from(std::env::var_os("KILOX_W17_IMAGE").unwrap());
-    let report_path = PathBuf::from(std::env::var_os("KILOX_W17_REPORT").unwrap());
-    match role.as_str() {
-        "A" => {
-            let mut vm = prepare();
-            stop_at_checkpoint_witness(&mut vm);
-            let image = vm
-                .checkpoint()
-                .expect("encode eligible whole-scheduler image");
-            let mut file = File::create(image_path).expect("create scheduler image");
-            file.write_all(&image)
-                .expect("write complete scheduler image");
-            file.sync_all().expect("flush scheduler image before close");
-            drop(file);
-            fs::write(report_path, continue_and_report(&mut vm))
-                .expect("write A continuation after closing image");
-        }
-        "B" => {
-            let mut vm = prepare();
-            vm.restore_checkpoint(&fs::read(image_path).expect("read A scheduler image"))
-                .expect("restore exact A scheduler state in fresh process");
-            fs::write(report_path, continue_and_report(&mut vm))
-                .expect("write restored B continuation");
-        }
-        "C" => {
-            let mut vm = prepare();
-            vm.restore_checkpoint(&fs::read(image_path).expect("read altered scheduler image"))
-                .expect("restore valid changed saved state in fresh process");
-            fs::write(report_path, continue_and_report(&mut vm))
-                .expect("write altered C continuation");
-        }
-        other => panic!("unknown scheduler worker role {other}"),
-    }
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-#[test]
-fn scheduler_restore_rejects_hostile_images_without_changing_target() {
-    let mut source = prepare();
-    stop_at_checkpoint_witness(&mut source);
-    let valid = source.checkpoint().unwrap();
-    let offsets = scheduler_offsets(&valid);
-
-    let mut corrupt_checksum = valid.clone();
-    corrupt_checksum[25] ^= 1;
-    let mut truncated = valid.clone();
-    truncated.pop();
-
-    let mut invalid_pc = valid.clone();
-    invalid_pc[offsets.publisher_pc..offsets.publisher_pc + 2]
-        .copy_from_slice(&u16::MAX.to_be_bytes());
-    rechecksum(&mut invalid_pc);
-
-    let mut duplicate_ready = valid.clone();
-    let first_ready = u64::from_be_bytes(
-        duplicate_ready[offsets.ready_ids[0]..offsets.ready_ids[0] + 8]
-            .try_into()
-            .unwrap(),
-    );
-    duplicate_ready[offsets.ready_ids[1]..offsets.ready_ids[1] + 8]
-        .copy_from_slice(&first_ready.to_be_bytes());
-    rechecksum(&mut duplicate_ready);
-
-    let mut missing_ready = valid.clone();
-    missing_ready.drain(offsets.ready_ids[1]..offsets.ready_ids[1] + 8);
-    let payload_len = missing_ready.len() - 20;
-    missing_ready[12..16].copy_from_slice(&(payload_len as u32).to_be_bytes());
-    missing_ready[offsets.ready_count..offsets.ready_count + 2]
-        .copy_from_slice(&1u16.to_be_bytes());
-    rechecksum(&mut missing_ready);
-
-    let mut missing_selected = valid.clone();
-    missing_selected[offsets.selected..offsets.selected + 8].copy_from_slice(&0u64.to_be_bytes());
-    rechecksum(&mut missing_selected);
-
-    let mut wrong_identity = valid.clone();
-    wrong_identity[offsets.first_root_name] ^= 1;
-    rechecksum(&mut wrong_identity);
-
-    let mut dangling_throwable = valid.clone();
-    dangling_throwable[offsets.uncaught_object..offsets.uncaught_object + 2]
-        .copy_from_slice(&u16::MAX.to_be_bytes());
-    rechecksum(&mut dangling_throwable);
-
-    let mut too_many_threads = valid.clone();
-    too_many_threads[offsets.context_count..offsets.context_count + 2]
-        .copy_from_slice(&65u16.to_be_bytes());
-    rechecksum(&mut too_many_threads);
-
-    let mut too_many_frames = valid.clone();
-    too_many_frames[offsets.publisher_frame_count..offsets.publisher_frame_count + 2]
-        .copy_from_slice(&513u16.to_be_bytes());
-    rechecksum(&mut too_many_frames);
-
-    let mut old_format_v2 = valid.clone();
-    old_format_v2[8..10].copy_from_slice(&2u16.to_be_bytes());
-    rechecksum(&mut old_format_v2);
-    let mut old_format_v3 = valid.clone();
-    old_format_v3[8..10].copy_from_slice(&3u16.to_be_bytes());
-    rechecksum(&mut old_format_v3);
-    let mut old_format_v4 = valid.clone();
-    old_format_v4[8..10].copy_from_slice(&4u16.to_be_bytes());
-    rechecksum(&mut old_format_v4);
-    let mut old_format_v5 = valid.clone();
-    old_format_v5[8..10].copy_from_slice(&5u16.to_be_bytes());
-    rechecksum(&mut old_format_v5);
-    let mut old_runtime_v2 = valid.clone();
-    old_runtime_v2[10..12].copy_from_slice(&2u16.to_be_bytes());
-    rechecksum(&mut old_runtime_v2);
-    let mut old_runtime_v3 = valid.clone();
-    old_runtime_v3[10..12].copy_from_slice(&3u16.to_be_bytes());
-    rechecksum(&mut old_runtime_v3);
-    let mut old_runtime_v4 = valid.clone();
-    old_runtime_v4[10..12].copy_from_slice(&4u16.to_be_bytes());
-    rechecksum(&mut old_runtime_v4);
-    let mut old_runtime_v5 = valid.clone();
-    old_runtime_v5[10..12].copy_from_slice(&5u16.to_be_bytes());
-    rechecksum(&mut old_runtime_v5);
-
-    let cases = [
-        (corrupt_checksum, CheckpointError::ChecksumMismatch),
-        (truncated, CheckpointError::InvalidLength),
-        (invalid_pc, CheckpointError::InvalidFrame),
-        (duplicate_ready, CheckpointError::InvalidEncoding),
-        (missing_ready, CheckpointError::InvalidEncoding),
-        (missing_selected, CheckpointError::InvalidEncoding),
-        (wrong_identity, CheckpointError::ProgramMismatch),
-        (dangling_throwable, CheckpointError::InvalidObjectGraph),
-        (too_many_threads, CheckpointError::InputTooLarge),
-        (too_many_frames, CheckpointError::InputTooLarge),
-        (old_format_v2, CheckpointError::UnsupportedFormatVersion),
-        (old_format_v3, CheckpointError::UnsupportedFormatVersion),
-        (old_format_v4, CheckpointError::UnsupportedFormatVersion),
-        (old_format_v5, CheckpointError::UnsupportedFormatVersion),
-        (old_runtime_v2, CheckpointError::UnsupportedRuntimeVersion),
-        (old_runtime_v3, CheckpointError::UnsupportedRuntimeVersion),
-        (old_runtime_v4, CheckpointError::UnsupportedRuntimeVersion),
-        (old_runtime_v5, CheckpointError::UnsupportedRuntimeVersion),
-    ];
-
-    let mut target = prepare();
-    assert!(matches!(
-        target.run(7),
-        kilox::execution::SchedulerRunStop::BudgetExhausted
-    ));
-    for (image, expected_error) in cases {
-        let before = target
-            .checkpoint()
-            .expect("eligible target before rejection");
-        assert_eq!(target.restore_checkpoint(&image), Err(expected_error));
-        assert_eq!(target.checkpoint().unwrap(), before);
-        assert!(matches!(target.step(), SchedulerStep::Advanced { .. }));
-    }
-
-    for runtime in [7u16, 8] {
-        let mut legacy = valid.clone();
-        legacy[10..12].copy_from_slice(&runtime.to_be_bytes());
-        rechecksum(&mut legacy);
-        let mut restored = prepare();
-        restored.restore_checkpoint(&legacy).unwrap();
-        assert_eq!(restored.checkpoint().unwrap(), valid);
-    }
-}
-
-fn stop_at_checkpoint_witness(vm: &mut SchedulerMachine) {
+fn reach_suspended_publication(vm: &mut SchedulerMachine) {
     for step_count in 1..=10_000 {
         let step = vm.step();
         assert!(
@@ -959,267 +642,4 @@ fn continue_and_report(vm: &mut SchedulerMachine) -> String {
         writeln!(report, "throwable={}:{}", frame.method_id(), frame.pc()).unwrap();
     }
     report
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-fn run_worker(role: &str, image_path: &Path, report_path: &Path) -> Output {
-    Command::new(std::env::current_exe().expect("test executable path"))
-        .arg("--exact")
-        .arg("scheduler_process_worker")
-        .arg("--nocapture")
-        .env("KILOX_W17_ROLE", role)
-        .env("KILOX_W17_IMAGE", image_path)
-        .env("KILOX_W17_REPORT", report_path)
-        .output()
-        .expect("launch independent scheduler process")
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-fn assert_success(output: &Output, worker: &str) {
-    assert!(
-        output.status.success(),
-        "{worker} failed: stdout={} stderr={}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-fn alter_saved_result_and_rechecksum(image: &mut [u8], value: i32) {
-    assert_eq!(image.get(8..10), Some(&7u16.to_be_bytes()[..]));
-    let mut offset = 20usize;
-    assert_eq!(image[offset], 2); // Scheduler preparation mode.
-    offset += 1;
-    offset = skip_identity_fields(image, offset);
-    offset += 8 + 1 + 8; // selected ID, remaining quantum, next thread ID.
-    let ready_count = u16::from_be_bytes(image[offset..offset + 2].try_into().unwrap()) as usize;
-    offset += 2 + ready_count * 8;
-    let static_count = u16::from_be_bytes(image[offset..offset + 2].try_into().unwrap()) as usize;
-    assert_eq!(static_count, 3);
-    offset += 2;
-    assert_eq!(image[offset], 1); // published int.
-    offset += 5;
-    assert_eq!(image[offset], 1); // result int.
-    image[offset + 1..offset + 5].copy_from_slice(&value.to_be_bytes());
-    rechecksum(image);
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-fn scheduler_static_value_offsets(image: &[u8]) -> Vec<usize> {
-    let mut offset = 20usize;
-    offset += 1; // preparation mode.
-    offset = skip_identity_fields(image, offset);
-    offset += 8 + 1 + 8; // selected ID, remaining quantum, next thread ID.
-    let ready_count = read_u16(image, offset);
-    offset += 2 + ready_count * 8;
-    let static_count = read_u16(image, offset);
-    offset += 2;
-    let mut values = Vec::new();
-    for _ in 0..static_count {
-        values.push(offset);
-        offset = skip_value(image, offset);
-    }
-    values
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-struct SchedulerOffsets {
-    first_root_name: usize,
-    selected: usize,
-    ready_count: usize,
-    ready_ids: Vec<usize>,
-    uncaught_object: usize,
-    context_count: usize,
-    publisher_frame_count: usize,
-    publisher_pc: usize,
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-fn scheduler_offsets(image: &[u8]) -> SchedulerOffsets {
-    let mut offset = 20usize;
-    offset += 1; // preparation mode.
-    let root_count = read_u16(image, offset);
-    let first_root_name = offset + 2 + read_u16(image, offset + 2);
-    offset = skip_identity_fields(image, offset);
-    assert!(root_count > 0);
-    let selected = offset;
-    offset += 8 + 1 + 8;
-    let ready_count = offset;
-    let queue_len = read_u16(image, offset);
-    offset += 2;
-    let mut ready_ids = Vec::new();
-    for _ in 0..queue_len {
-        ready_ids.push(offset);
-        offset += 8;
-    }
-
-    let static_count = read_u16(image, offset);
-    offset += 2;
-    for _ in 0..static_count {
-        offset = skip_value(image, offset);
-    }
-    let object_count = read_u16(image, offset);
-    offset += 2;
-    let mut uncaught_object = usize::MAX;
-    for _ in 0..object_count {
-        offset += 2 + 2 + 1;
-        let field_count = read_u16(image, offset);
-        offset += 2;
-        for _ in 0..field_count {
-            offset = skip_value(image, offset);
-        }
-        match image[offset] {
-            0 => offset += 1,
-            1 => {
-                let trace_count = read_u16(image, offset + 1);
-                offset += 3 + trace_count * 4;
-            }
-            _ => panic!("unknown Throwable trace encoding"),
-        }
-    }
-
-    let monitor_count = read_u16(image, offset);
-    offset += 2;
-    for _ in 0..monitor_count {
-        offset += 2 + 8 + 4;
-        let entry_count = read_u16(image, offset);
-        offset += 2 + entry_count * 8;
-    }
-
-    let context_count = offset;
-    let contexts = read_u16(image, offset);
-    offset += 2;
-    let mut publisher_frame_count = usize::MAX;
-    let mut publisher_pc = usize::MAX;
-    for _ in 0..contexts {
-        let thread_id = read_u64(image, offset);
-        offset += 8 + 2;
-        let state = image[offset];
-        offset += 1;
-        if state == 1 {
-            offset += 4;
-        } else if state == 2 {
-            if thread_id == 2 {
-                uncaught_object = offset;
-            }
-            offset += 2;
-        }
-        match image[offset] {
-            0 => offset += 1,
-            1 => offset += 3,
-            _ => panic!("unknown blocked-cause encoding"),
-        }
-        let frame_count = offset;
-        let frames = read_u16(image, offset);
-        offset += 2;
-        if thread_id == 3 {
-            publisher_frame_count = frame_count;
-        }
-        for _ in 0..frames {
-            offset += 2;
-            let pc = offset;
-            offset += 2;
-            if thread_id == 3 {
-                publisher_pc = pc;
-            }
-            match image[offset] {
-                0 => offset += 1,
-                1 => offset += 3,
-                _ => panic!("unknown call-site encoding"),
-            }
-            match image[offset] {
-                0 => offset += 1,
-                1 => offset += 3,
-                _ => panic!("unknown invocation-receiver encoding"),
-            }
-            let locals = read_u16(image, offset);
-            offset += 2;
-            for _ in 0..locals {
-                offset = skip_value(image, offset);
-            }
-            let stack = read_u16(image, offset);
-            offset += 2;
-            for _ in 0..stack {
-                offset = skip_value(image, offset);
-            }
-        }
-    }
-    assert_ne!(uncaught_object, usize::MAX);
-    assert_ne!(publisher_frame_count, usize::MAX);
-    assert_ne!(publisher_pc, usize::MAX);
-    SchedulerOffsets {
-        first_root_name,
-        selected,
-        ready_count,
-        ready_ids,
-        uncaught_object,
-        context_count,
-        publisher_frame_count,
-        publisher_pc,
-    }
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-fn read_u16(bytes: &[u8], offset: usize) -> usize {
-    u16::from_be_bytes(bytes[offset..offset + 2].try_into().unwrap()) as usize
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-fn read_u32(bytes: &[u8], offset: usize) -> usize {
-    u32::from_be_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-fn read_u64(bytes: &[u8], offset: usize) -> u64 {
-    u64::from_be_bytes(bytes[offset..offset + 8].try_into().unwrap())
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-fn skip_identity_fields(image: &[u8], mut offset: usize) -> usize {
-    let root_count = read_u16(image, offset);
-    offset += 2;
-    for _ in 0..root_count {
-        for _ in 0..3 {
-            let length = read_u16(image, offset);
-            offset += 2 + length;
-        }
-    }
-    let class_count = read_u16(image, offset);
-    offset += 2;
-    for _ in 0..class_count {
-        let length = read_u32(image, offset);
-        offset += 4 + length;
-    }
-    offset
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-fn skip_value(bytes: &[u8], offset: usize) -> usize {
-    offset
-        + match bytes[offset] {
-            0 | 2 => 1,
-            1 => 5,
-            3 => 3,
-            4 => 9,
-            _ => panic!("unknown value encoding"),
-        }
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-fn rechecksum(image: &mut [u8]) {
-    let checksum = test_crc32(&image[..16], &image[20..]);
-    image[16..20].copy_from_slice(&checksum.to_be_bytes());
-}
-
-#[cfg(feature = "legacy-checkpoint")]
-fn test_crc32(first: &[u8], second: &[u8]) -> u32 {
-    let mut crc = !0u32;
-    for byte in first.iter().chain(second) {
-        crc ^= u32::from(*byte);
-        for _ in 0..8 {
-            let mask = 0u32.wrapping_sub(crc & 1);
-            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
-        }
-    }
-    !crc
 }
