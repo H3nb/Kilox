@@ -317,6 +317,14 @@ fn run_window(
             if let Some(audio_sink) = &audio {
                 audio_sink.poll_delivery(runtime)?;
             }
+            for &key in &held_keys {
+                if window.is_key_down(key)
+                    && !edges.iter().any(|&(edge, _)| edge == key)
+                    && window.is_key_pressed(key, KeyRepeat::Yes)
+                {
+                    dispatch_key_repeat(runtime, key, &command_keys);
+                }
+            }
             dispatch_keyboard(runtime, edges, &mut held_keys, &mut command_keys);
             dispatch_pointer(
                 runtime,
@@ -465,6 +473,20 @@ pub(crate) fn drive_window_frame(
             }
             _ => return Ok(()),
         }
+    }
+}
+
+pub(crate) fn dispatch_key_repeat(
+    runtime: &mut MidletRuntime,
+    key: Key,
+    command_keys: &BTreeSet<i32>,
+) {
+    if let Some(code) = map_key(key).filter(|code| !command_keys.contains(code)) {
+        let at_nanos = runtime.session().timeline().now_nanos();
+        let _ = runtime.enqueue_input(TimedInput {
+            at_nanos,
+            key: KeyInput::Repeated(code),
+        });
     }
 }
 

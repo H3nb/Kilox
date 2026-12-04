@@ -780,7 +780,7 @@ impl IntMachine {
             return self.call_image_stream(call, arguments);
         }
         if let LcduiCall::Ui(call) = call {
-            return self.call_ui(call, arguments);
+            return self.call_ui(call, arguments, services);
         }
         if let LcduiCall::Text(call) = call {
             return self.call_text(call, arguments, context_id);

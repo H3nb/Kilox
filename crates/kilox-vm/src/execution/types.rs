@@ -177,6 +177,16 @@ impl SessionService {
 
 pub trait SessionServiceHandler {
     fn now_nanos(&self) -> u64;
+    fn key_repeat_supported(&self) -> bool {
+        false
+    }
+    fn pointer_supported(&self) -> bool {
+        true
+    }
+    /// Returns the MIDP permission status without requesting user interaction.
+    fn check_permission(&self, _permission: &[u16]) -> i32 {
+        0
+    }
     /// AAC playback support declared by the host. Unspecified hosts can consume
     /// exported AAC voices themselves.
     fn aac_playback_supported(&self) -> Option<bool> {

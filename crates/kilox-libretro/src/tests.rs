@@ -312,7 +312,7 @@ fn abi_options_control_geometry_and_locale_and_update_frame_budget_live() {
             [
                 (
                     c"kilox_device_profile",
-                    c"Device profile; SonyEricssonK800i|Generic"
+                    c"Device profile; SonyEricssonK800i|Generic|NokiaS40|NokiaTouch|Siemens"
                 ),
                 (
                     c"kilox_resolution",

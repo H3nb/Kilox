@@ -37,7 +37,7 @@ Y and B activate the first and second MIDP commands when available. A touchscree
 
 | Option | Default | Other values |
 | --- | --- | --- |
-| `kilox_device_profile` | `SonyEricssonK800i` | `Generic` |
+| `kilox_device_profile` | `SonyEricssonK800i` | `Generic`, `NokiaS40`, `NokiaTouch`, `Siemens` |
 | `kilox_resolution` | `240x320` | `176x220`, `128x160`, `360x640`, `320x240` |
 | `kilox_locale` | `en-US` | `en-GB`, `id-ID`, `ja-JP`, `ru-RU`, `zh-CN` |
 | `kilox_frame_budget` | `250000` | `100000`, `500000`, `1000000` |

@@ -10,6 +10,9 @@ pub(super) const ENC_UTF16BE: i32 = 3;
 pub(super) const ENC_UTF16LE: i32 = 4;
 
 pub(in crate::execution) fn encoding_code(units: &[u16]) -> i32 {
+    if let Some(code) = legacy_charset::code(units) {
+        return code;
+    }
     let matches_ascii = |expected: &[u8]| {
         units.len() == expected.len()
             && units
@@ -54,6 +57,20 @@ pub(in crate::execution) fn encoding_code(units: &[u16]) -> i32 {
     } else {
         -1
     }
+}
+
+pub(super) fn legacy_decoder(
+    queue: &mut BundleMethodQueue<'_, '_>,
+    pc: usize,
+) -> Result<usize, PrepareError> {
+    natives::inline_static_target(
+        natives::NativeId::DecodeLegacyStep,
+        b"kilox$decodeLegacy",
+        b"(III)J",
+        queue.environment,
+        queue.methods,
+        pc,
+    )
 }
 
 pub(super) fn patch_zero_branch(ops: &mut [Op], at: usize, target: usize) {
@@ -120,6 +137,7 @@ pub(super) fn build_single_read(
     lock_field: usize,
 ) -> Result<(Vec<Op>, Vec<ExceptionHandlerProgram>, usize, usize), PrepareError> {
     let read = byte_io::virtual_site(queue, input_class, b"read", b"()I", pc)?;
+    let decode = legacy_decoder(queue, pc)?;
     let io_exception = checked_exception::enqueue(ClassId::IoException, 0, queue, pc)?;
     let mut finish_zero = Vec::new();
     let mut finish_cmp = Vec::new();
@@ -138,6 +156,16 @@ pub(super) fn build_single_read(
     ];
     let closed_branch = ops.len();
     ops.push(Op::ZeroBranch(Comparison::NotEqual, 0));
+    let try_start = ops.len();
+    ops.extend([
+        Op::LoadReference(0),
+        Op::GetField(encoding_field, class),
+        Op::StoreInt(4),
+        Op::LoadInt(4),
+        Op::Push(legacy_charset::FIRST),
+    ]);
+    let legacy_branch = ops.len();
+    ops.push(Op::CompareBranch(Comparison::GreaterOrEqual, 0));
 
     // Pending low surrogate from a previously decoded 4-byte UTF-8 scalar.
     ops.extend([
@@ -156,7 +184,7 @@ pub(super) fn build_single_read(
     finish_goto.push(ops.len());
     ops.push(Op::Goto(0));
 
-    let try_start = ops.len();
+    let read_standard = ops.len();
     ops.extend([
         Op::LoadReference(0),
         Op::GetField(input_field, class),
@@ -167,12 +195,7 @@ pub(super) fn build_single_read(
     finish_zero.push(ops.len());
     ops.push(Op::ZeroBranch(Comparison::Less, 0));
 
-    ops.extend([
-        Op::LoadReference(0),
-        Op::GetField(encoding_field, class),
-        Op::StoreInt(4),
-        Op::LoadInt(4),
-    ]);
+    ops.push(Op::LoadInt(4));
     finish_zero.push(ops.len());
     ops.push(Op::ZeroBranch(Comparison::Equal, 0));
 
@@ -355,6 +378,38 @@ pub(super) fn build_single_read(
     finish_goto.push(ops.len());
     ops.push(Op::Goto(0));
 
+    let legacy = ops.len();
+    ops.extend([Op::Push(legacy_charset::NEED_BYTE), Op::StoreInt(5)]);
+    let next_unit = ops.len();
+    ops.extend([
+        Op::LoadInt(4),
+        Op::LoadReference(0),
+        Op::GetField(pending_field, class),
+        Op::LoadInt(5),
+        Op::Call(decode),
+        Op::StoreLong(8),
+        Op::LoadReference(0),
+        Op::LoadLong(8),
+        Op::Push(32),
+        Op::ShiftRightLong,
+        Op::LongToInt,
+        Op::PutField(pending_field, class),
+        Op::LoadLong(8),
+        Op::LongToInt,
+        Op::StoreInt(2),
+        Op::LoadInt(2),
+        Op::Push(legacy_charset::NEED_BYTE),
+    ]);
+    finish_cmp.push(ops.len());
+    ops.push(Op::CompareBranch(Comparison::NotEqual, 0));
+    ops.extend([
+        Op::LoadReference(0),
+        Op::GetField(input_field, class),
+        Op::CallInstance(read),
+        Op::StoreInt(5),
+        Op::Goto(next_unit),
+    ]);
+
     let bad = ops.len();
     ops.extend([Op::Push(0xFFFD), Op::StoreInt(2)]);
 
@@ -384,7 +439,8 @@ pub(super) fn build_single_read(
     ]);
 
     patch_zero_branch(&mut ops, closed_branch, closed);
-    patch_zero_branch(&mut ops, no_pending, try_start);
+    patch_zero_branch(&mut ops, no_pending, read_standard);
+    patch_compare_branch(&mut ops, legacy_branch, legacy);
     patch_compare_branch(&mut ops, not_ascii_enc, check_utf8);
     patch_goto(&mut ops, ascii_bad, bad);
     patch_compare_branch(&mut ops, not_utf8_enc, utf16);
@@ -417,6 +473,6 @@ pub(super) fn build_single_read(
             catch_class: None,
         }],
         4,
-        8,
+        10,
     ))
 }

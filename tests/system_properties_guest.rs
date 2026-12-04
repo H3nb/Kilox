@@ -128,7 +128,13 @@ fn midlet_reports_jsr_versions_and_honest_samsung_audioclip_support() {
     }
     let jar = archive.finish().unwrap();
 
-    for profile in [DeviceProfile::Generic, DeviceProfile::SonyEricssonK800i] {
+    for (profile, expected_nokia) in [
+        (DeviceProfile::Generic, 0),
+        (DeviceProfile::SonyEricssonK800i, 0),
+        (DeviceProfile::NokiaS40, 42),
+        (DeviceProfile::NokiaTouch, 42),
+        (DeviceProfile::Siemens, 0),
+    ] {
         let mut vm =
             MidletRuntime::new_from_package(&jar, None, 1, Surface::new(1, 1, 0).unwrap()).unwrap();
         vm.set_device_profile(profile);
@@ -141,7 +147,6 @@ fn midlet_reports_jsr_versions_and_honest_samsung_audioclip_support() {
         for field in [
             b"m3gOk".as_slice(),
             b"mediaOk".as_slice(),
-            b"nokiaUiOk".as_slice(),
             b"samsungClipUnsupported".as_slice(),
         ] {
             assert_eq!(
@@ -151,5 +156,10 @@ fn midlet_reports_jsr_versions_and_honest_samsung_audioclip_support() {
                 String::from_utf8_lossy(field)
             );
         }
+        assert_eq!(
+            scheduler.static_field_for_class(b"JsrPropertiesProbe", b"nokiaUiOk", b"I"),
+            Some(Value::Int(expected_nokia)),
+            "profile={profile:?}"
+        );
     }
 }

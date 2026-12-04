@@ -205,6 +205,7 @@ fn boot(
 ) -> Result<(KiloxEngine, bool), LoadError> {
     let mut config = EngineConfig::default();
     config.device_profile = options.device_profile;
+    config.key_repeat_supported = false;
     config.locale = Some(options.locale.to_owned());
     config.initial_wall_clock_millis = host_epoch_millis();
     config.audio_sample_rate_hz = SAMPLE_RATE;

@@ -30,7 +30,7 @@ use crate::{
     audio::DesktopAudio,
     config::{Filter, Renderer, RunConfig, Shader},
     runner::{
-        boot_with_log, dispatch_keyboard, drive_window_frame, enqueue_pointer,
+        boot_with_log, dispatch_key_repeat, dispatch_keyboard, drive_window_frame, enqueue_pointer,
         format_runtime_error, print_guest_stderr,
     },
     runtime_log::RuntimeLog,
@@ -278,6 +278,8 @@ impl App<'_> {
                     &mut self.held_keys,
                     &mut self.command_keys,
                 );
+            } else if event.repeat && !self.paused && self.held_keys.contains(&key) {
+                dispatch_key_repeat(self.runtime, key, &self.command_keys);
             }
         }
         Ok(())

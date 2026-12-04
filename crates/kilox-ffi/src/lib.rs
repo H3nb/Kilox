@@ -42,6 +42,8 @@ pub struct EngineConfig {
     pub limits: MidletLimits,
     /// Identity supplied to guest system property queries.
     pub device_profile: DeviceProfile,
+    /// Whether the host supplies held-key repeats through `send_key_repeat`.
+    pub key_repeat_supported: bool,
     /// Initial signed Unix epoch milliseconds. The guest defaults to epoch zero.
     pub initial_wall_clock_millis: Option<i64>,
     /// MIDP locale. Absent or ASCII-blank values use `en-US`. Underscores become
@@ -63,6 +65,7 @@ impl Default for EngineConfig {
         Self {
             limits: MidletLimits::frontend_defaults(),
             device_profile: DeviceProfile::default(),
+            key_repeat_supported: true,
             initial_wall_clock_millis: None,
             locale: None,
             audio_sample_rate_hz: DEFAULT_AUDIO_SAMPLE_RATE_HZ,
@@ -310,6 +313,7 @@ impl KiloxEngine {
 
     fn configure(mut runtime: MidletRuntime, config: EngineConfig) -> Result<Self, FfiError> {
         runtime.set_device_profile(config.device_profile);
+        runtime.set_key_repeat_supported(config.key_repeat_supported);
         runtime
             .set_locale(config.locale.as_deref())
             .map_err(|_| FfiError::InvalidLocale)?;
@@ -518,6 +522,17 @@ impl KiloxEngine {
         };
         self.runtime
             .enqueue_input(TimedInput { at_nanos: now, key })
+            .map_err(FfiError::Timeline)
+    }
+
+    /// Enqueues a host repeat for a key that is still held.
+    pub fn send_key_repeat(&mut self, key_code: i32) -> Result<(), FfiError> {
+        let at_nanos = self.runtime.session().timeline().now_nanos();
+        self.runtime
+            .enqueue_input(TimedInput {
+                at_nanos,
+                key: KeyInput::Repeated(key_code),
+            })
             .map_err(FfiError::Timeline)
     }
 

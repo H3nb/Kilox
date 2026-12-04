@@ -345,6 +345,7 @@ fn build(
                 input_field,
                 closed_field,
                 pending_field,
+                encoding_field,
                 lock_field,
             )?,
             (b"close", b"()V") => {
@@ -640,9 +641,11 @@ fn build_ready(
     input_field: usize,
     closed_field: usize,
     pending_field: usize,
+    encoding_field: usize,
     lock_field: usize,
 ) -> Result<(Vec<Op>, Vec<ExceptionHandlerProgram>, usize, usize), PrepareError> {
     let available = byte_io::virtual_site(queue, INPUT, b"available", b"()I", pc)?;
+    let decode = codec::legacy_decoder(queue, pc)?;
     let io_exception = checked_exception::enqueue(ClassId::IoException, 0, queue, pc)?;
     let mut ops = vec![
         Op::LoadReference(0),
@@ -655,6 +658,25 @@ fn build_ready(
     ];
     let closed_branch = ops.len();
     ops.push(Op::ZeroBranch(Comparison::NotEqual, 0));
+    ops.extend([
+        Op::LoadReference(0),
+        Op::GetField(encoding_field, CLASS),
+        Op::Push(legacy_charset::FIRST),
+    ]);
+    let standard = ops.len();
+    ops.push(Op::CompareBranch(Comparison::Less, 0));
+    ops.extend([
+        Op::LoadReference(0),
+        Op::GetField(encoding_field, CLASS),
+        Op::LoadReference(0),
+        Op::GetField(pending_field, CLASS),
+        Op::Push(legacy_charset::NEED_BYTE),
+        Op::Call(decode),
+        Op::LongToInt,
+    ]);
+    let pending = ops.len();
+    ops.push(Op::Goto(0));
+    let standard_pending = ops.len();
     ops.extend([Op::LoadReference(0), Op::GetField(pending_field, CLASS)]);
     let pending_ready_branch = ops.len();
     ops.push(Op::ZeroBranch(Comparison::GreaterOrEqual, 0));
@@ -698,6 +720,8 @@ fn build_ready(
     if let Op::ZeroBranch(_, target) = &mut ops[closed_branch] {
         *target = closed;
     }
+    codec::patch_compare_branch(&mut ops, standard, standard_pending);
+    codec::patch_goto(&mut ops, pending, pending_ready_branch);
     if let Op::ZeroBranch(_, target) = &mut ops[pending_ready_branch] {
         *target = is_ready;
     }
@@ -718,7 +742,7 @@ fn build_ready(
             handler_index: handler,
             catch_class: None,
         }],
-        2,
+        3,
         4,
     ))
 }

@@ -677,6 +677,11 @@ impl MidletRuntime {
         self.session.set_device_profile(profile);
     }
 
+    /// Reports whether the host delivers held-key repeat events.
+    pub fn set_key_repeat_supported(&mut self, supported: bool) {
+        self.session.set_key_repeat_supported(supported);
+    }
+
     /// Sets the MIDP locale before running the constructor or lifecycle methods.
     pub fn set_locale(&mut self, value: Option<&str>) -> Result<(), SessionError> {
         self.session.set_locale(value)

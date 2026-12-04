@@ -45,6 +45,9 @@ impl Options {
             device_profile: variable(environment, DEVICE_PROFILE, |value| {
                 match value.to_bytes() {
                     b"Generic" => DeviceProfile::Generic,
+                    b"NokiaS40" => DeviceProfile::NokiaS40,
+                    b"NokiaTouch" => DeviceProfile::NokiaTouch,
+                    b"Siemens" => DeviceProfile::Siemens,
                     _ => Self::DEFAULT.device_profile,
                 }
             })
@@ -74,7 +77,10 @@ impl Options {
 #[allow(unsafe_code)]
 pub(crate) fn register(environment: Environment) {
     let variables = [
-        entry(DEVICE_PROFILE, c"Device profile; SonyEricssonK800i|Generic"),
+        entry(
+            DEVICE_PROFILE,
+            c"Device profile; SonyEricssonK800i|Generic|NokiaS40|NokiaTouch|Siemens",
+        ),
         entry(
             RESOLUTION,
             c"Resolution (reload content); 240x320|176x220|128x160|360x640|320x240",

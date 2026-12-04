@@ -77,7 +77,7 @@ pub fn usage() -> &'static str {
        --filter <mode>      nearest | linear (GPU window, default: nearest)\n\
        --shader <effect>    none | crt (GPU window, default: none)\n\
        --budget <steps>     Max VM steps per run slice (default: 50000)\n\
-       --device <profile> Device properties: k800i | generic (default: k800i)\n\
+       --device <profile> Device properties: k800i | generic | nokia-s40 | nokia-touch | siemens (default: k800i)\n\
        --heap <profile>     Heap profile: legacy | expanded | large (default: large)\n\
        --heap-objects <N>   Override simultaneous heap object records\n\
        --heap-array-mib <N> Override aggregate array payload budget (large default: 32 MiB)\n\
@@ -165,9 +165,12 @@ impl RunConfig {
                     device_profile = match value.as_str() {
                         "k800i" => DeviceProfile::SonyEricssonK800i,
                         "generic" => DeviceProfile::Generic,
+                        "nokia-s40" => DeviceProfile::NokiaS40,
+                        "nokia-touch" => DeviceProfile::NokiaTouch,
+                        "siemens" => DeviceProfile::Siemens,
                         _ => {
                             return Err(format!(
-                                "invalid --device '{value}'. Expected k800i or generic"
+                                "invalid --device '{value}'. Expected k800i, generic, nokia-s40, nokia-touch or siemens"
                             ))
                         }
                     };

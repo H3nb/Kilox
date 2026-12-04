@@ -211,6 +211,7 @@ extern "system" fn Java_org_kilox_android_NativeEngine_create<'local>(
                 return Err(BridgeError::Handle("owner thread already has an engine"));
             }
             let mut config = EngineConfig::default();
+            config.key_repeat_supported = false;
             config.initial_wall_clock_millis = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .ok()

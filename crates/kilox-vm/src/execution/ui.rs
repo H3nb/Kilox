@@ -15,7 +15,9 @@ pub(super) const CALLBACKS: &[(&[u8], &[u8])] = &[
     (b"keyPressed", b"(I)V"),
     (b"keyReleased", b"(I)V"),
     (b"hideNotify", b"()V"),
+    REPEAT_CALLBACK,
 ];
+const REPEAT_CALLBACK: (&[u8], &[u8]) = (b"keyRepeated", b"(I)V");
 const POINTER_CALLBACKS: &[(&[u8], &[u8])] = &[
     (b"pointerPressed", b"(II)V"),
     (b"pointerDragged", b"(II)V"),
@@ -28,6 +30,7 @@ const POINTER_PRESSED: u8 = 8;
 const POINTER_DRAGGED: u8 = 9;
 const POINTER_RELEASED: u8 = 10;
 const SERIAL_RUNNABLE_EVENT: u8 = 11;
+const KEY_REPEATED_EVENT: u8 = 12;
 
 pub(super) fn references_call_serially(classes: &[ClassFile<'_>]) -> bool {
     classes.iter().any(|class| {
@@ -54,6 +57,8 @@ fn callback_signature(kind: u8) -> Option<(&'static [u8], &'static [u8])> {
         POINTER_CALLBACKS
             .get(usize::from(kind - POINTER_PRESSED))
             .copied()
+    } else if kind == KEY_REPEATED_EVENT {
+        Some(REPEAT_CALLBACK)
     } else {
         CALLBACKS.get(usize::from(kind)).copied()
     }
@@ -902,6 +907,7 @@ impl IntMachine {
         &mut self,
         call: UiCall,
         arguments: &[Value],
+        services: Option<&dyn SessionServiceHandler>,
     ) -> Result<Option<Value>, LcduiFault> {
         let receiver = self.ui_object(
             arguments[0],
@@ -1220,10 +1226,13 @@ impl IntMachine {
                 };
                 Ok(Some(Value::Int(color)))
             }
-            UiCall::HasPointerEvents
-            | UiCall::HasPointerMotionEvents
-            | UiCall::IsDoubleBuffered => Ok(Some(Value::Int(1))),
-            UiCall::HasRepeatEvents => Ok(Some(Value::Int(0))),
+            UiCall::HasPointerEvents | UiCall::HasPointerMotionEvents => Ok(Some(Value::Int(
+                i32::from(services.is_none_or(|service| service.pointer_supported())),
+            ))),
+            UiCall::IsDoubleBuffered => Ok(Some(Value::Int(1))),
+            UiCall::HasRepeatEvents => Ok(Some(Value::Int(i32::from(
+                services.is_some_and(|service| service.key_repeat_supported()),
+            )))),
             UiCall::ServiceRepaints => Ok(None),
             UiCall::Repaint | UiCall::RepaintRegion => {
                 let canvas = ui
@@ -2446,7 +2455,7 @@ impl SchedulerMachine {
             }
             let key = match event {
                 InputEvent::Key(key) => key,
-                InputEvent::Pointer(pointer) => {
+                InputEvent::Pointer(pointer) if handler.pointer_supported() => {
                     let (kind, point) = match pointer {
                         PointerInput::Pressed(point) => (POINTER_PRESSED, point),
                         PointerInput::Dragged(point) => (POINTER_DRAGGED, point),
@@ -2478,9 +2487,10 @@ impl SchedulerMachine {
                     continue;
                 }
             };
-            let (pressed, code) = match key {
-                KeyInput::Pressed(code) => (true, code),
-                KeyInput::Released(code) => (false, code),
+            let (kind, transition, code) = match key {
+                KeyInput::Pressed(code) => (3, Some(true), code),
+                KeyInput::Released(code) => (4, Some(false), code),
+                KeyInput::Repeated(code) => (KEY_REPEATED_EVENT, None, code),
                 _ => {
                     handler.consume_ui_input();
                     continue;
@@ -2491,17 +2501,13 @@ impl SchedulerMachine {
                 .and_then(|canvas| canvas.game.as_ref())
                 .is_some_and(|game| game.suppress && game_canvas::is_game_key(code));
             if !suppress {
-                self.start_ui_callback(
-                    ui,
-                    current,
-                    if pressed { 3 } else { 4 },
-                    OwnedCallbackArgument::Int(code),
-                )?;
+                self.start_ui_callback(ui, current, kind, OwnedCallbackArgument::Int(code))?;
             }
-            if let Some(game) = ui
-                .canvas_mut(current)
-                .and_then(|canvas| canvas.game.as_mut())
-            {
+            if let (Some(pressed), Some(game)) = (
+                transition,
+                ui.canvas_mut(current)
+                    .and_then(|canvas| canvas.game.as_mut()),
+            ) {
                 game.note_key(pressed, code);
             }
             handler.consume_ui_input();

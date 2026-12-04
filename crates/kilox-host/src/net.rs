@@ -37,8 +37,22 @@ pub enum HttpTransportError {
     Failed,
 }
 
+/// Current host policy for the MIDP HTTP permission before making a request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum HttpPermission {
+    Allowed,
+    Denied,
+    Unknown,
+}
+
 /// Explicit host-provided HTTP transport. There is no ambient network fallback.
 pub trait HttpTransport: Send {
+    /// Defaults to unknown because an adapter may decide per request.
+    fn permission(&self) -> HttpPermission {
+        HttpPermission::Unknown
+    }
+
     /// Perform the bounded request and return the complete response.
     fn perform(&mut self, request: &HttpRequest) -> Result<HttpResponse, HttpTransportError>;
 }

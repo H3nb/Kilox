@@ -73,6 +73,7 @@ pub struct HeadlessSession {
     package_digest: [u8; 32],
     app_properties: AppProperties,
     device_profile: DeviceProfile,
+    key_repeat_supported: bool,
     locale: Option<String>,
     aac_playback_supported: Option<bool>,
     scheduler: SchedulerMachine,
@@ -244,6 +245,7 @@ impl HeadlessSession {
             package_digest,
             app_properties,
             device_profile: DeviceProfile::default(),
+            key_repeat_supported: true,
             locale: None,
             aac_playback_supported: None,
             scheduler,
@@ -881,6 +883,7 @@ impl HeadlessSession {
             package_digest: &self.package_digest,
             app_properties: &self.app_properties,
             device_profile: self.device_profile,
+            key_repeat_supported: self.key_repeat_supported,
             locale: self.locale.as_deref().unwrap_or(locale::DEFAULT_LOCALE),
             aac_playback_supported: self.aac_playback_supported,
             archive: &archive,
@@ -916,6 +919,7 @@ impl HeadlessSession {
             package_digest: &self.package_digest,
             app_properties: &self.app_properties,
             device_profile: self.device_profile,
+            key_repeat_supported: self.key_repeat_supported,
             locale: self.locale.as_deref().unwrap_or(locale::DEFAULT_LOCALE),
             aac_playback_supported: self.aac_playback_supported,
             archive: &archive,
@@ -935,6 +939,11 @@ impl HeadlessSession {
     /// Call before running or restoring guest code.
     pub fn set_device_profile(&mut self, profile: DeviceProfile) {
         self.device_profile = profile;
+    }
+
+    /// Reports whether the host delivers held-key repeat events.
+    pub fn set_key_repeat_supported(&mut self, supported: bool) {
+        self.key_repeat_supported = supported;
     }
 
     /// Sets the MIDP locale before guest execution. Missing or blank values use `en-US`.
@@ -957,6 +966,7 @@ struct ServiceState<'a, 'jar, 'transport> {
     package_digest: &'a [u8; 32],
     app_properties: &'a AppProperties,
     device_profile: DeviceProfile,
+    key_repeat_supported: bool,
     locale: &'a str,
     aac_playback_supported: Option<bool>,
     archive: &'a PackageArchive<'jar>,
@@ -986,6 +996,35 @@ fn apply_rms_mutation(
 }
 
 impl SessionServiceHandler for ServiceState<'_, '_, '_> {
+    fn pointer_supported(&self) -> bool {
+        self.device_profile.pointer_supported()
+    }
+
+    fn key_repeat_supported(&self) -> bool {
+        self.key_repeat_supported
+    }
+
+    fn check_permission(&self, permission: &[u16]) -> i32 {
+        use kilox_host::HttpPermission;
+        // HTTP is the implemented permission-bearing MIDP connection protocol.
+        if !permission
+            .iter()
+            .copied()
+            .eq("javax.microedition.io.Connector.http".encode_utf16())
+        {
+            return 0;
+        }
+        match self
+            .http_transport
+            .as_deref()
+            .map(HttpTransport::permission)
+        {
+            Some(HttpPermission::Allowed) => 1,
+            Some(HttpPermission::Denied) | None => 0,
+            Some(_) => -1,
+        }
+    }
+
     fn aac_playback_supported(&self) -> Option<bool> {
         self.aac_playback_supported
     }

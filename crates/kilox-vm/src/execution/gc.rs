@@ -281,7 +281,11 @@ pub(super) fn allocation_need(
             Some(AllocationNeed::Audio(bytes))
         }
         Op::NativeCall(
-            natives::NativeId::RuntimeFreeMemory | natives::NativeId::RuntimeTotalMemory,
+            natives::NativeId::RuntimeFreeMemory
+            | natives::NativeId::RuntimeTotalMemory
+            | natives::NativeId::DecodeLegacyStep
+            | natives::NativeId::EncodeLegacyChar
+            | natives::NativeId::MidletCheckPermission,
         ) => None,
         Op::NativeCall(_) => Some(AllocationNeed::Object),
         Op::FloatText(_) => Some(AllocationNeed::String(32 * 2)),

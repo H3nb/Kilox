@@ -136,6 +136,8 @@ Fase 1 (Stabilisasi, WASM, & Pembersihan Utang Terbesar)
 
 ## FASE 2 — Target Lintas-Platform Tercepat (`kilox-libretro`) & Quick Wins Kompatibilitas
 
+**Status:** Selesai. Validasi frontend melalui host C ABI tercakup di `P2.3`. Uji GUI RetroArch masih menunggu instalasi lokal.
+
 ### `P2.1` · Scaffolding `crates/kilox-libretro` (Video, Audio, Input)
 - **Status:** Selesai. `kilox-libretro` menyediakan `cdylib` dan `rlib` dengan ABI C v1 di atas `KiloxEngine` tanpa dependensi eksternal baru. JAR dimuat dari byte frontend atau path UTF-8. Resolusi awal 240×320. Core berjalan pada 60 Hz dengan PCM stereo 44.100 Hz. RetroPad dan pointer primer memakai port 0. [Header Libretro resmi](https://github.com/libretro/RetroArch/blob/master/libretro-common/include/libretro.h).
 - **Bukti:** Build DLL Windows, Clippy workspace dan check FFI WASM lulus. Empat tes memverifikasi pemetaan input, koordinat pointer, pemuatan JAR, keluaran pixel dan PCM pada 60 tick, serta reset dan unload. Host pengujian C ABI membuka DLL, menemukan 25 ekspor dan memeriksa callback video, audio serta log.
@@ -155,19 +157,10 @@ Fase 1 (Stabilisasi, WASM, & Pembersihan Utang Terbesar)
 ---
 
 ### `P2.4` · Quick Wins Kompatibilitas MIDlet Nyata (Charset, Profil, `keyRepeated`, Shim)
-- **Tujuan:** Menutup celah kompatibilitas paling sering memicu crash pada katalog game komersial dengan usaha kecil.
-- **File Target:**
-  - `crates/kilox-vm/src/execution/strings.rs` & `input_stream_reader_codec.rs`
-  - `crates/kilox-midp/src/session/device.rs`
-  - `crates/kilox-vm/src/execution/ui.rs` (`HasRepeatEvents`, `keyRepeated`)
-  - `crates/kilox-vm/src/execution/midlet.rs` (atau `classlib/` untuk `MIDlet.checkPermission`)
-  - `classlib/src/com/motorola/` (safe no-op shims)
-- **Keputusan Implementasi:**
-  1. **Charset internasional:** Pisahkan pemetaan **`CP1252` / `WINDOWS-1252`** yang akurat (rentang `0x80`–`0x9F` sesuai tabel Windows-1252, bukan alias mentah `ISO-8859-1`), dan tambahkan **`Windows-1251` (`CP1251`)**, **`Shift_JIS` (`SJIS`/`MS932`)**, serta **`GBK` / `GB2312`** (gunakan `encoding_rs` yang sudah teraudit di `docs/licensing.md` bila disetujui atau tabel kompak).
-  2. **Preset `DeviceProfile` yang jujur:** Hapus `com.nokia.mid.ui.version` dari profil `SonyEricssonK800i`; tambahkan preset `NokiaS40` (keypad, `com.nokia.mid.ui.version=1.1`), `NokiaTouch` (layar sentuh 360×640, versi Nokia UI sesuai fitur aktif), dan `Siemens`.
-  3. **`Canvas.keyRepeated` & `MIDlet.checkPermission`:** Aktifkan pengantaran `keyRepeated(int)` pada `Canvas` (`HasRepeatEvents` → `true`) dan implementasikan `MIDlet.checkPermission(String)` sesuai MIDP 2.0 (mengembalikan `1` untuk izin aktif, `0` untuk ditolak, `-1` untuk tidak diketahui).
-  4. **Motorola safe shims:** Tambahkan *safe no-op shim* untuk `com.motorola.funlight.*`, `com.motorola.multimedia.Lighting`, dan `com.motorola.multimedia.Vibrator` agar game portingan Motorola tidak gagal *class loading*.
-- **Verifikasi & DoD:** Tambah tes regresi untuk keempat charset, profil `DeviceProfile`, `keyRepeated`, `checkPermission`, dan *class loading* shim Motorola; `python tools/build_classlib.py --check` dan `cargo test --locked --workspace` lulus.
+- **Status:** Selesai. Fixture guest mencakup keempat charset, urutan repeat, kemampuan profil, status izin, dan pemanggilan shim Motorola. Classlib reproducible, format, Clippy, FFI WASM, dan Android ARM64 lulus. Suite workspace mencatat 892 lulus dan 3 benchmark diabaikan. [Tes kompatibilitas](../tests/quick_compatibility_tests.rs).
+- **Charset:** `String`, `InputStreamReader`, dan `OutputStreamWriter` berbagi Windows-1252, Windows-1251, Shift_JIS, serta GBK dengan pemetaan WHATWG dari `encoding_rs` yang sudah terkunci. ISO-8859-1 mempertahankan pemetaan Latin-1. [WHATWG Encoding Standard §9, §10.1 dan §12.3](https://encoding.spec.whatwg.org/).
+- **Profil dan input:** Desktop dan Libretro menawarkan `NokiaS40`, `NokiaTouch`, dan `Siemens`. Hanya preset Nokia yang melaporkan batas kompatibilitas Nokia UI `1.1`. `NokiaTouch` menyediakan pointer MIDP. `Canvas.keyRepeated` mengikuti urutan event host. Desktop menghasilkan repeat dan FFI menerima injeksi. Android dan Libretro melaporkan repeat tidak tersedia. [MIDP Canvas, Event Delivery dan `hasRepeatEvents`](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Canvas.html).
+- **Izin dan vendor:** `MIDlet.checkPermission` membaca status kebijakan adapter HTTP. Izin tak terdefinisi mengembalikan `0` dan status yang belum diketahui mengembalikan `-1`. Classlib menyediakan perilaku perangkat tanpa lampu untuk Motorola Fun Lights serta no-op Lighting dan Vibrator. Nilai numerik konstanta pola getar belum terverifikasi. [MIDP `checkPermission`](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/midlet/MIDlet.html#checkPermission(java.lang.String)) · [Motorola Fun Lights, Bab 30](https://web.mit.edu/21w.789/www/papers/Java_ME_Developer_Guide_for_MOTOMAGX.pdf#page=131).
 
 ---
 

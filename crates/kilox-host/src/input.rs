@@ -8,6 +8,8 @@ use crate::surface::Point;
 pub enum KeyInput {
     Pressed(i32),
     Released(i32),
+    /// A host-generated repeat for a key that is still held.
+    Repeated(i32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

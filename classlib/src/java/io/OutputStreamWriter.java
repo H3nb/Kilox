@@ -9,6 +9,9 @@ public class OutputStreamWriter extends Writer {
     private static final int ENC_UTF16BE = 3;
     private static final int ENC_UTF16LE = 4;
 
+    private static native int legacyEncoding(String name);
+    private static native int encodeLegacyChar(int encoding, char ch);
+
     private final OutputStream out;
     private final int encoding;
     private boolean closed;
@@ -54,6 +57,10 @@ public class OutputStreamWriter extends Writer {
         }
         if (equalsIgnoreCase(enc, "UTF-16LE") || equalsIgnoreCase(enc, "UNICODELITTLEUNMARKED")) {
             return ENC_UTF16LE;
+        }
+        int legacy = legacyEncoding(enc);
+        if (legacy >= 0) {
+            return legacy;
         }
         throw new UnsupportedEncodingException(enc);
     }
@@ -104,11 +111,15 @@ public class OutputStreamWriter extends Writer {
             this.out.write((ch >>> 8) & 0xFF);
             return;
         }
-        // UTF-8 with surrogate-pair handling
+        // Both UTF-8 and the legacy encoders treat a surrogate pair as one character.
         if (this.pendingHighSurrogate != 0) {
             int high = this.pendingHighSurrogate;
             this.pendingHighSurrogate = 0;
             if (ch >= 0xDC00 && ch <= 0xDFFF) {
+                if (this.encoding != ENC_UTF8) {
+                    this.out.write('?');
+                    return;
+                }
                 int cp = 0x10000 + (((high - 0xD800) << 10) | (ch - 0xDC00));
                 this.out.write(0xF0 | ((cp >>> 18) & 0x07));
                 this.out.write(0x80 | ((cp >>> 12) & 0x3F));
@@ -126,7 +137,13 @@ public class OutputStreamWriter extends Writer {
             this.out.write('?');
             return;
         }
-        if (ch < 0x80) {
+        if (this.encoding != ENC_UTF8) {
+            int encoded = encodeLegacyChar(this.encoding, ch);
+            if (encoded > 0xFF) {
+                this.out.write(encoded >>> 8);
+            }
+            this.out.write(encoded & 0xFF);
+        } else if (ch < 0x80) {
             this.out.write(ch);
         } else if (ch < 0x800) {
             this.out.write(0xC0 | ((ch >>> 6) & 0x1F));

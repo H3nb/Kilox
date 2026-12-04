@@ -16,6 +16,7 @@ default = ["software-3d"]
 software-3d = []
 
 [dependencies]
+encoding_rs = "0.8.44"
 kilox-classfile = { path = "../kilox-classfile" }
 kilox-host = { path = "../kilox-host" }
 kilox-graphics = { path = "../kilox-graphics" }

@@ -1036,6 +1036,25 @@ fn prepare_bundle_program_inner(
                 access_flags: 0x0004,
                 program_method: Some(method_id),
             });
+        let permission = MethodDeclaration {
+            name: b"checkPermission".to_vec(),
+            descriptor: b"(Ljava/lang/String;)I".to_vec(),
+            access_flags: 0x0011,
+            program_method: Some(methods.len()),
+        };
+        methods.push(Some(natives::build_method_program(
+            natives::NativeId::MidletCheckPermission,
+            ClassId::Midlet,
+            &permission,
+            vec![ValueType::Reference(ClassId::String)],
+            ReturnType::Int,
+            false,
+        )));
+        environment
+            .class_mut(ClassId::Midlet)
+            .ok_or_else(|| error(0, PrepareErrorKind::InvalidClassReference))?
+            .methods
+            .push(permission);
     }
     if environment
         .class(ClassId::MidletStateChangeException)

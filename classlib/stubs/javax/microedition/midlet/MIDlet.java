@@ -8,4 +8,5 @@ public abstract class MIDlet {
     protected abstract void pauseApp();
     protected abstract void destroyApp(boolean unconditional);
     public final void notifyDestroyed() {}
+    public final int checkPermission(String permission) { return 0; }
 }

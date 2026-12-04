@@ -33,6 +33,7 @@ mod image_stream;
 mod input_stream_reader;
 mod java_thread;
 mod lcdui;
+mod legacy_charset;
 mod list;
 mod math;
 mod media;

@@ -8,23 +8,33 @@ pub enum DeviceProfile {
     #[default]
     Generic,
     SonyEricssonK800i,
+    NokiaS40,
+    NokiaTouch,
+    Siemens,
 }
 
 impl DeviceProfile {
+    pub(crate) fn pointer_supported(self) -> bool {
+        self != Self::NokiaS40
+    }
+
     pub(crate) fn system_property(self, key: &[u16]) -> Option<&'static [u8]> {
         let matches = |name: &str| key.iter().copied().eq(name.encode_utf16());
-        // Keypad profiles advertise Nokia UI 1.1 only (never 1.6/2.0 touch APIs).
-        if matches("com.nokia.mid.ui.version") {
+        if matches("com.nokia.mid.ui.version") && matches!(self, Self::NokiaS40 | Self::NokiaTouch)
+        {
             return Some(b"1.1");
         }
-        if self == Self::Generic {
-            return None;
-        }
         if matches("microedition.platform") {
-            Some(b"SonyEricssonK800")
-        } else if matches("microedition.profiles") {
+            match self {
+                Self::Generic => None,
+                Self::SonyEricssonK800i => Some(b"SonyEricssonK800"),
+                Self::NokiaS40 => Some(b"NokiaS40"),
+                Self::NokiaTouch => Some(b"NokiaS40Touch"),
+                Self::Siemens => Some(b"Siemens"),
+            }
+        } else if self == Self::SonyEricssonK800i && matches("microedition.profiles") {
             Some(b"MIDP-2.0")
-        } else if matches("com.sonyericsson.java.platform") {
+        } else if self == Self::SonyEricssonK800i && matches("com.sonyericsson.java.platform") {
             Some(b"JP-7.0")
         } else {
             None
@@ -42,11 +52,26 @@ mod tests {
     }
 
     #[test]
-    fn keypad_profiles_advertise_nokia_ui_1_1_only() {
-        for profile in [DeviceProfile::Generic, DeviceProfile::SonyEricssonK800i] {
+    fn profiles_report_vendor_properties_only_on_matching_devices() {
+        for (profile, platform, nokia) in [
+            (DeviceProfile::Generic, None, false),
+            (
+                DeviceProfile::SonyEricssonK800i,
+                Some(b"SonyEricssonK800".as_slice()),
+                false,
+            ),
+            (DeviceProfile::NokiaS40, Some(b"NokiaS40".as_slice()), true),
+            (
+                DeviceProfile::NokiaTouch,
+                Some(b"NokiaS40Touch".as_slice()),
+                true,
+            ),
+            (DeviceProfile::Siemens, Some(b"Siemens".as_slice()), false),
+        ] {
+            assert_eq!(prop(profile, "microedition.platform"), platform);
             assert_eq!(
                 prop(profile, "com.nokia.mid.ui.version"),
-                Some(b"1.1".as_slice())
+                nokia.then_some(b"1.1".as_slice())
             );
         }
     }

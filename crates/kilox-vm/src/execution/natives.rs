@@ -96,6 +96,10 @@ pub(super) enum NativeId {
     NokiaDeviceStopVibra,
     NokiaDeviceFlashLights,
     ResolveInputStreamEncoding,
+    ResolveLegacyEncoding,
+    DecodeLegacyStep,
+    EncodeLegacyChar,
+    MidletCheckPermission,
     FloatParse,
     M3gBindTarget,
     M3gReleaseTarget,
@@ -146,6 +150,12 @@ impl NativeId {
         const MASCOT_FIGURE: &[u8] = b"com/mascotcapsule/micro3d/v3/Figure";
         const MASCOT_ACTION: &[u8] = b"com/mascotcapsule/micro3d/v3/ActionTable";
         match (owner, name, descriptor) {
+            (b"java/io/OutputStreamWriter", b"legacyEncoding", b"(Ljava/lang/String;)I") => {
+                Some(Self::ResolveLegacyEncoding)
+            }
+            (b"java/io/OutputStreamWriter", b"encodeLegacyChar", b"(IC)I") => {
+                Some(Self::EncodeLegacyChar)
+            }
             (b"java/lang/Runtime", b"freeMemory", b"()J") => Some(Self::RuntimeFreeMemory),
             (b"java/lang/Runtime", b"totalMemory", b"()J") => Some(Self::RuntimeTotalMemory),
             (
@@ -353,7 +363,9 @@ impl NativeId {
             | Self::MediaMidiSetProgram
             | Self::MediaMidiShortEvent
             | Self::MediaMidiSetChannelVolume => None,
-            Self::RuntimeFreeMemory | Self::RuntimeTotalMemory => Some(ValueType::Long),
+            Self::RuntimeFreeMemory | Self::RuntimeTotalMemory | Self::DecodeLegacyStep => {
+                Some(ValueType::Long)
+            }
             Self::NokiaCreateImage => Some(ValueType::Reference(ClassId::Image)),
             Self::NokiaSoundCreateFreq | Self::NokiaSoundCreateData => {
                 Some(ValueType::Reference(ClassId::Player))
@@ -365,6 +377,9 @@ impl NativeId {
             Self::FloatParse => Some(ValueType::Float),
             Self::NokiaGetAlphaComponent
             | Self::ResolveInputStreamEncoding
+            | Self::ResolveLegacyEncoding
+            | Self::EncodeLegacyChar
+            | Self::MidletCheckPermission
             | Self::GlesTargetInfo
             | Self::GlesMaxPixels
             | Self::GlesSameTarget
@@ -541,22 +556,51 @@ pub(super) fn invoke(
             }
             Ok(None)
         }
-        NativeId::ResolveInputStreamEncoding => {
+        NativeId::ResolveInputStreamEncoding
+        | NativeId::ResolveLegacyEncoding
+        | NativeId::MidletCheckPermission => {
             let enc = machine.frames[frame_index]
                 .locals
-                .first()
+                .get(usize::from(id == NativeId::MidletCheckPermission))
                 .copied()
                 .flatten()
                 .unwrap_or(Value::Null);
             if enc == Value::Null {
+                if id == NativeId::MidletCheckPermission {
+                    return Ok(Some(Value::Int(0)));
+                }
                 return Err(LcduiFault::Guest(ClassId::NullPointerException));
             }
             let text = machine.string_value(enc).map_err(|error| match error {
                 strings::StringFault::Guest(class) => LcduiFault::Guest(class),
                 strings::StringFault::Host(reason) => LcduiFault::Host(reason),
             })?;
-            Ok(Some(Value::Int(input_stream_reader::encoding_code(
-                text.as_units(),
+            let units = text.as_units();
+            let value = match id {
+                NativeId::ResolveInputStreamEncoding => input_stream_reader::encoding_code(units),
+                NativeId::ResolveLegacyEncoding => legacy_charset::code(units).unwrap_or(-1),
+                _ => services.map_or(0, |service| service.check_permission(units)),
+            };
+            Ok(Some(Value::Int(value)))
+        }
+        NativeId::DecodeLegacyStep | NativeId::EncodeLegacyChar => {
+            let locals = &machine.frames[frame_index].locals;
+            let [Some(Value::Int(code)), Some(Value::Int(value)), ..] = locals.as_slice() else {
+                return Err(ExecutionError::InvalidHeapState.into());
+            };
+            let encoding =
+                legacy_charset::encoding(*code).ok_or(ExecutionError::InvalidHeapState)?;
+            if id == NativeId::EncodeLegacyChar {
+                return Ok(Some(Value::Int(legacy_charset::encode_char(
+                    *value as u16,
+                    encoding,
+                ))));
+            }
+            let Some(Some(Value::Int(next))) = locals.get(2) else {
+                return Err(ExecutionError::InvalidHeapState.into());
+            };
+            Ok(Some(Value::Long(legacy_charset::stream_step(
+                encoding, *value, *next,
             ))))
         }
         NativeId::FloatParse => {

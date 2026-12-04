@@ -1091,6 +1091,7 @@ name = "kilox-vm"
 version = "0.1.0"
 dependencies = [
  "amr-nb",
+ "encoding_rs",
  "kilox-3d",
  "kilox-classfile",
  "kilox-graphics",
