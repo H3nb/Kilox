@@ -7,13 +7,17 @@ use std::io::Read;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use kilox_ffi::{EngineConfig, FfiError, KiloxEngine, RunStatus};
+use kilox_host::RecordStorageError;
 
 use crate::{
-    abi::GameInfo, input::InputState, FRAME_NANOS, FRAME_RATE, HEIGHT, SAMPLE_RATE, WIDTH,
+    abi::{Callbacks, GameInfo},
+    input::InputState,
+    options::Options,
+    storage, FRAME_NANOS, FRAME_RATE, SAMPLE_RATE,
 };
 
 pub(crate) const AUDIO_FRAMES: usize = (SAMPLE_RATE / FRAME_RATE) as usize;
-static BLACK_FRAME: [u32; WIDTH as usize * HEIGHT as usize] = [0; WIDTH as usize * HEIGHT as usize];
+static BLACK_FRAME: [u32; 360 * 640] = [0; 360 * 640];
 
 #[derive(Debug)]
 pub(crate) enum LoadError {
@@ -23,6 +27,7 @@ pub(crate) enum LoadError {
     Io(std::io::Error),
     Allocation,
     PixelFormatRejected,
+    Storage(RecordStorageError),
     Engine(FfiError),
 }
 
@@ -35,6 +40,7 @@ impl fmt::Display for LoadError {
             Self::Io(error) => write!(f, "cannot read JAR: {error}"),
             Self::Allocation => f.write_str("cannot allocate JAR storage"),
             Self::PixelFormatRejected => f.write_str("frontend rejected XRGB8888"),
+            Self::Storage(error) => error.fmt(f),
             Self::Engine(error) => error.fmt(f),
         }
     }
@@ -89,6 +95,7 @@ pub(crate) unsafe fn read(info: &GameInfo) -> Result<Vec<u8>, LoadError> {
 
 pub(crate) struct Game {
     jar: Vec<u8>,
+    pub(crate) options: Options,
     pub(crate) engine: KiloxEngine,
     pub(crate) input: InputState,
     pub(crate) audio: [i16; AUDIO_FRAMES * 2],
@@ -97,10 +104,15 @@ pub(crate) struct Game {
 }
 
 impl Game {
-    pub(crate) fn new(jar: Vec<u8>) -> Result<Self, FfiError> {
-        let (engine, booting) = boot(&jar)?;
+    pub(crate) fn new(
+        jar: Vec<u8>,
+        options: Options,
+        callbacks: Callbacks,
+    ) -> Result<Self, LoadError> {
+        let (engine, booting) = boot(&jar, options, callbacks)?;
         Ok(Self {
             jar,
+            options,
             engine,
             input: InputState::default(),
             audio: [0; AUDIO_FRAMES * 2],
@@ -109,13 +121,21 @@ impl Game {
         })
     }
 
-    pub(crate) fn reset(&mut self) -> Result<(), FfiError> {
-        let (engine, booting) = boot(&self.jar)?;
-        self.engine = engine;
-        self.input = InputState::default();
-        self.booting = booting;
-        self.failed = false;
-        Ok(())
+    pub(crate) fn restart(self, callbacks: Callbacks) -> Result<Self, LoadError> {
+        let Self {
+            jar,
+            options,
+            engine,
+            ..
+        } = self;
+        // RMS commits on mutation. Release the old lease before reopening the slot.
+        drop(engine);
+        Self::new(jar, options, callbacks)
+    }
+
+    pub(crate) fn set_frame_budget(&mut self, budget: usize) {
+        self.options.frame_budget = budget;
+        self.engine.set_frame_budget(budget);
     }
 
     pub(crate) fn advance(&mut self) -> Result<(), FfiError> {
@@ -138,11 +158,13 @@ impl Game {
     }
 
     pub(crate) fn video(&self) -> &[u32] {
+        let (width, height) = self.options.dimensions;
+        let pixels_len = width as usize * height as usize;
         let pixels = self.engine.framebuffer_argb();
-        if pixels.len() == BLACK_FRAME.len() {
+        if pixels.len() == pixels_len {
             pixels
         } else {
-            &BLACK_FRAME
+            &BLACK_FRAME[..pixels_len]
         }
     }
 
@@ -156,11 +178,25 @@ impl Game {
     }
 }
 
-fn boot(jar: &[u8]) -> Result<(KiloxEngine, bool), FfiError> {
+fn boot(
+    jar: &[u8],
+    options: Options,
+    callbacks: Callbacks,
+) -> Result<(KiloxEngine, bool), LoadError> {
     let mut config = EngineConfig::default();
+    config.device_profile = options.device_profile;
+    config.locale = Some(options.locale.to_owned());
     config.initial_wall_clock_millis = host_epoch_millis();
     config.audio_sample_rate_hz = SAMPLE_RATE;
-    let mut engine = KiloxEngine::prepare_runtime(jar, None, 1, WIDTH, HEIGHT, config)?;
+    config.sound_bank = storage::sound_bank(callbacks);
+    let (width, height) = options.dimensions;
+    let mut engine = KiloxEngine::prepare_runtime(jar, None, 1, width, height, config)?;
+    if let Some(slot) =
+        storage::record_storage(callbacks, engine.package_digest()).map_err(LoadError::Storage)?
+    {
+        engine.set_record_storage(Box::new(slot))?;
+    }
+    engine.set_frame_budget(options.frame_budget);
     let booting = engine.boot(0)? != RunStatus::Complete;
     Ok((engine, booting))
 }

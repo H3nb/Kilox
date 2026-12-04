@@ -19,6 +19,17 @@ sources = [
 with TemporaryDirectory() as output:
     run(["javac", "--release", "8", "-g:none", "-d", output, *sources], check=True)
     with ZipFile(root / "wall-clock-midlet.jar", "w", allowZip64=False) as jar:
+        manifest = ZipInfo("META-INF/MANIFEST.MF")
+        manifest.create_system = 0
+        jar.writestr(manifest, (
+            "Manifest-Version: 1.0\r\n"
+            "MIDlet-Name: Wall Clock Probe\r\n"
+            "MIDlet-Vendor: Kilox\r\n"
+            "MIDlet-Version: 1.0\r\n"
+            "MIDlet-1: Wall Clock Probe,,WallClockMidlet\r\n"
+            "MicroEdition-Configuration: CLDC-1.1\r\n"
+            "MicroEdition-Profile: MIDP-2.0\r\n\r\n"
+        ))
         for name in ("WallClockMidlet.class", "WallClockCanvas.class"):
             code = (Path(output) / name).read_bytes()
             entry = ZipInfo(name)

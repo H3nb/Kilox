@@ -2,8 +2,6 @@
 
 use kilox_ffi::{FfiError, PointerAction};
 
-use crate::{HEIGHT, WIDTH};
-
 // Libretro's RetroPad button IDs in order, B through R3.
 const NORMAL: [i32; 16] = [
     -7,
@@ -82,9 +80,10 @@ impl InputState {
     pub(crate) fn pointer(
         &mut self,
         next: Option<(i16, i16)>,
+        (width, height): (u32, u32),
         mut send: impl FnMut(i32, i32, PointerAction) -> Result<(), FfiError>,
     ) -> Result<(), FfiError> {
-        let next = next.map(|(x, y)| (normalize_axis(x, WIDTH), normalize_axis(y, HEIGHT)));
+        let next = next.map(|(x, y)| (normalize_axis(x, width), normalize_axis(y, height)));
         match (self.pointer, next) {
             (None, Some((x, y))) => send(x, y, PointerAction::Pressed)?,
             (Some(old), Some((x, y))) if old != (x, y) => send(x, y, PointerAction::Dragged)?,
@@ -174,7 +173,7 @@ mod tests {
             None,
         ] {
             state
-                .pointer(sample, |x, y, action| {
+                .pointer(sample, (240, 320), |x, y, action| {
                     events.push((x, y, action));
                     Ok(())
                 })

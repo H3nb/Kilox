@@ -12,16 +12,18 @@
 
 use std::fmt;
 
+pub use kilox::session::DeviceProfile;
+pub use kilox_audio::SoundBank;
+
 use kilox::execution::{
     ExecutionError, HostObjectHandle, SchedulerHostPrecondition, SchedulerRunStop, MAX_RUN_STEPS,
 };
 use kilox::session::{
-    DeviceProfile, MidletError, MidletFault, MidletLimits, MidletRuntime, MidletState,
-    RecordSlotError, RecordStorage, TimelineError,
+    MidletError, MidletFault, MidletLimits, MidletRuntime, MidletState, RecordSlotError,
+    RecordStorage, TimelineError,
 };
 use kilox_audio::{
     AudioError, AudioMixer, AudioRenderer, MidiVoiceInput, PcmVoiceInput, PlaybackFailure,
-    SoundBank,
 };
 use kilox_host::{
     KeyInput, PlatformRequest, PlatformRequestError, PlatformRequestPolicy, Point, PointerInput,

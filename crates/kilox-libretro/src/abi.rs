@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Libretro API v1 declarations used by this core.
 
-use std::ffi::{c_char, c_int, c_uint, c_void};
+use std::ffi::{c_char, c_int, c_uint, c_void, CStr};
 use std::fmt::{self, Write as _};
-
-use crate::{HEIGHT, WIDTH};
+use std::path::PathBuf;
+use std::ptr::null;
 
 pub(crate) const API_VERSION: c_uint = 1;
 pub(crate) const REGION_NTSC: c_uint = 0;
 const SET_PIXEL_FORMAT: c_uint = 10;
 const GET_LOG_INTERFACE: c_uint = 27;
 const XRGB8888: c_int = 1;
+const LOG_WARN: c_int = 2;
 const LOG_ERROR: c_int = 3;
 
 pub(crate) type Environment = unsafe extern "C" fn(c_uint, *mut c_void) -> bool;
@@ -110,18 +111,36 @@ impl Callbacks {
     }
 
     #[allow(unsafe_code)]
-    pub(crate) fn video(self, pixels: &[u32]) {
+    pub(crate) fn directory(self, command: c_uint, name: &str) -> Option<PathBuf> {
+        let environment = self.environment?;
+        let mut path = null::<c_char>();
+        // SAFETY: GET_SYSTEM_DIRECTORY and GET_SAVE_DIRECTORY write a frontend-owned C string pointer.
+        if !unsafe { environment(command, (&raw mut path).cast()) } || path.is_null() {
+            return None;
+        }
+        // SAFETY: Consume the frontend's NUL-terminated string before any further environment call.
+        match unsafe { CStr::from_ptr(path) }.to_str() {
+            Ok("") => None,
+            Ok(path) => Some(PathBuf::from(path)),
+            Err(_) => {
+                self.warn(format_args!("Kilox ignored a non-UTF-8 {name} directory"));
+                None
+            }
+        }
+    }
+
+    #[allow(unsafe_code)]
+    pub(crate) fn video(self, pixels: &[u32], (width, height): (u32, u32)) {
         if let Some(callback) = self.video_refresh {
-            let width = WIDTH as usize;
-            if pixels.len() == width * HEIGHT as usize {
-                // SAFETY: The slice has HEIGHT complete rows of native-endian
+            if pixels.len() == width as usize * height as usize {
+                // SAFETY: The slice has `height` complete rows of native-endian
                 // XRGB8888 words and remains live during the synchronous callback.
                 unsafe {
                     callback(
                         pixels.as_ptr().cast(),
-                        WIDTH,
-                        HEIGHT,
-                        width * size_of::<u32>(),
+                        width,
+                        height,
+                        width as usize * size_of::<u32>(),
                     );
                 }
             }
@@ -138,8 +157,16 @@ impl Callbacks {
         }
     }
 
-    #[allow(unsafe_code)]
     pub(crate) fn error(self, message: fmt::Arguments<'_>) {
+        self.log(LOG_ERROR, message);
+    }
+
+    pub(crate) fn warn(self, message: fmt::Arguments<'_>) {
+        self.log(LOG_WARN, message);
+    }
+
+    #[allow(unsafe_code)]
+    fn log(self, level: c_int, message: fmt::Arguments<'_>) {
         if let Some(log) = self.log {
             let mut buffer = LogBuffer {
                 bytes: [0; 512],
@@ -150,7 +177,7 @@ impl Callbacks {
             // precision limits C's read to the initialized bytes of the buffer.
             unsafe {
                 log(
-                    LOG_ERROR,
+                    level,
                     c"%.*s\n".as_ptr(),
                     buffer.len as c_int,
                     buffer.bytes.as_ptr().cast::<c_char>(),

@@ -10,6 +10,8 @@
 mod abi;
 mod content;
 mod input;
+mod options;
+mod storage;
 
 use std::ffi::{c_char, c_uint, c_void};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -21,9 +23,8 @@ use abi::{
 };
 use content::{Game, LoadError};
 use input::{DEVICE_JOYPAD, DEVICE_MASK, DEVICE_POINTER, POINTER_PRESSED, POINTER_X, POINTER_Y};
+use options::Options;
 
-const WIDTH: u32 = 240;
-const HEIGHT: u32 = 320;
 const FRAME_RATE: u32 = 60;
 const SAMPLE_RATE: u32 = 44_100;
 const FRAME_NANOS: u64 = 16_666_667;
@@ -52,6 +53,9 @@ impl Core {
             return;
         };
         if !game.failed() {
+            if let Some(budget) = options::updated_frame_budget(callbacks) {
+                game.set_frame_budget(budget);
+            }
             let mut buttons = 0u16;
             let mut pointer = None;
             if let Some(state) = callbacks.input_state {
@@ -77,16 +81,19 @@ impl Core {
             {
                 callbacks.error(format_args!("Kilox key input: {error}"));
             }
-            if let Err(error) = game.input.pointer(pointer, |x, y, action| {
-                game.engine.send_pointer(x, y, action)
-            }) {
+            if let Err(error) =
+                game.input
+                    .pointer(pointer, game.options.dimensions, |x, y, action| {
+                        game.engine.send_pointer(x, y, action)
+                    })
+            {
                 callbacks.error(format_args!("Kilox pointer input: {error}"));
             }
             if let Err(error) = game.advance() {
                 callbacks.error(format_args!("Kilox frame: {error}"));
             }
         }
-        callbacks.video(game.video());
+        callbacks.video(game.video(), game.options.dimensions);
         let frames = game.pull_audio();
         callbacks.audio(&game.audio, frames);
     }
@@ -127,7 +134,12 @@ extern "C" fn retro_api_version() -> c_uint {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 extern "C" fn retro_set_environment(callback: Option<Environment>) {
-    with_core((), |core| core.callbacks.environment = callback);
+    with_core((), |core| {
+        core.callbacks.environment = callback;
+        if let Some(environment) = callback {
+            options::register(environment);
+        }
+    });
 }
 
 // SAFETY: Libretro video callback registration.
@@ -205,15 +217,20 @@ unsafe extern "C" fn retro_get_system_info(info: *mut SystemInfo) {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn retro_get_system_av_info(info: *mut AvInfo) {
     if !info.is_null() && info.is_aligned() {
+        let (width, height) = with_core(Options::DEFAULT.dimensions, |core| {
+            core.game
+                .as_ref()
+                .map_or(Options::DEFAULT.dimensions, |game| game.options.dimensions)
+        });
         // SAFETY: By the callback contract, the pointer names a writable structure.
         unsafe {
             info.write(AvInfo {
                 geometry: Geometry {
-                    base_width: WIDTH,
-                    base_height: HEIGHT,
-                    max_width: WIDTH,
-                    max_height: HEIGHT,
-                    aspect_ratio: WIDTH as f32 / HEIGHT as f32,
+                    base_width: width,
+                    base_height: height,
+                    max_width: width,
+                    max_height: height,
+                    aspect_ratio: width as f32 / height as f32,
                 },
                 timing: Timing {
                     fps: f64::from(FRAME_RATE),
@@ -239,7 +256,7 @@ unsafe extern "C" fn retro_load_game(info: *const GameInfo) -> bool {
             // SAFETY: The frontend supplies a readable GameInfo and readable
             // content data/path for the duration of this export.
             let jar = unsafe { content::read(&*info) }?;
-            Game::new(jar).map_err(LoadError::from)
+            Game::new(jar, Options::read(core.callbacks), core.callbacks)
         };
         match load() {
             Ok(game) => {
@@ -273,9 +290,10 @@ extern "C" fn retro_run() {
 #[unsafe(no_mangle)]
 extern "C" fn retro_reset() {
     with_core((), |core| {
-        if let Some(game) = &mut core.game {
-            if let Err(error) = game.reset() {
-                core.callbacks.error(format_args!("Kilox reset: {error}"));
+        if let Some(game) = core.game.take() {
+            match game.restart(core.callbacks) {
+                Ok(game) => core.game = Some(game),
+                Err(error) => core.callbacks.error(format_args!("Kilox reset: {error}")),
             }
         }
     });

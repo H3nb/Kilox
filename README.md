@@ -49,7 +49,11 @@ Desktop defaults to `--renderer software` and `--3d software`. `--renderer gpu` 
 
 Rust embedders can attach their own `RecordStorage` with the default features of `kilox` or `kilox-midp`. Enable the `fs` feature to use the filesystem-backed `RecordSlot` API. Desktop enables that feature for its RMS saves.
 
-The experimental Libretro core loads MIDlet JARs at 240×320. RetroPad D-pad sends navigation, A sends Fire, and Y/B send left/right softkeys. X, L, R, Start, Select, L2, L3 and R3 send `5`, `4`, `6`, `0`, `#`, `*`, `1` and `9`. Hold R2 for the full numeric keypad. In this layer D-pad up/left/right/down send `2`/`4`/`6`/`8`, A/B/Y send `3`/`7`/`9`, and L sends `1`. X, Start, Select and L2 keep their assignments. The primary pointer maps to the guest screen. RMS is in memory until the core is reset or unloaded.
+The experimental Libretro core loads MIDlet JARs. Core Options default to Sony Ericsson K800i, 240×320, `en-US`, and 250,000 instructions per frame. Reopen content to apply profile, resolution, or locale changes. The frame budget changes live.
+
+RetroPad D-pad sends navigation, A sends Fire, and Y/B send left/right softkeys. X, L, R, Start, Select, L2, L3 and R3 send `5`, `4`, `6`, `0`, `#`, `*`, `1` and `9`. Hold R2 for the full numeric keypad. In this layer D-pad up/left/right/down send `2`/`4`/`6`/`8`, A/B/Y send `3`/`7`/`9`, and L sends `1`. X, Start, Select and L2 keep their assignments. The primary pointer maps to the guest screen.
+
+Libretro saves RMS under `<save_dir>/kilox/<package_sha256>.rms` when the frontend supplies a save directory. Without one, RMS lasts for the current session. Place an SF2 in `<system_dir>/kilox/soundfont.sf2` or `<system_dir>/default.sf2` for MIDI synthesis. Kilox tries them in that order and logs when MIDI is muted. PCM and tones remain available.
 
 ## Documentation
 

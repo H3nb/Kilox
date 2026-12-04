@@ -2,25 +2,43 @@
 
 use std::cell::RefCell;
 use std::ffi::{c_int, CStr, CString};
+use std::fs;
 use std::mem::MaybeUninit;
+use std::path::PathBuf;
 use std::ptr::null;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 use crate::content::AUDIO_FRAMES;
+use crate::options::Variable;
 
 const FIXTURE: &[u8] = include_bytes!("../../../tests/fixtures/android-embedding.jar");
+const LOCALE_FIXTURE: &[u8] = include_bytes!("../../../tests/fixtures/wall-clock-midlet.jar");
+const MIDI_FIXTURE: &[u8] = include_bytes!("../../../tests/fixtures/midi-rms-48_0.jar");
+const SOUNDFONT: &[u8] = include_bytes!("../../../tests/fixtures/embedding-sine.sf2");
+static ABI_TEST: Mutex<()> = Mutex::new(());
 
 #[derive(Default)]
 struct Frontend {
     polls: usize,
+    exercise_input: bool,
     format_requests: usize,
     reject_format: bool,
     frames: usize,
     last_video: [u32; 4],
+    launch_color: u32,
+    first_row: [u32; 8],
+    dimensions: Option<(u32, u32)>,
     audio_batches: usize,
     audio_frames: usize,
     heard_tone: bool,
+    heard_late_audio: bool,
     scalar_samples: usize,
+    options: [Option<&'static CStr>; 4],
+    registered: Vec<(CString, CString)>,
+    updated: bool,
+    save_dir: Option<CString>,
+    system_dir: Option<CString>,
 }
 
 thread_local! {
@@ -29,28 +47,84 @@ thread_local! {
 
 #[allow(unsafe_code)]
 unsafe extern "C" fn environment(command: c_uint, data: *mut c_void) -> bool {
-    if command != 10 || data.is_null() {
+    if data.is_null() {
         return false;
     }
-    // SAFETY: SET_PIXEL_FORMAT supplies a readable enum represented by a C int.
-    let format = unsafe { data.cast::<c_int>().read() };
-    FRONTEND.with_borrow_mut(|frontend| {
-        frontend.format_requests += 1;
-        format == 1 && !frontend.reject_format
+    FRONTEND.with_borrow_mut(|frontend| match command {
+        9 | 31 => {
+            let path = if command == 9 {
+                &frontend.system_dir
+            } else {
+                &frontend.save_dir
+            };
+            // SAFETY: The directory commands supply a writable C string pointer slot.
+            unsafe {
+                data.cast::<*const c_char>()
+                    .write(path.as_ref().map_or(null(), |path| path.as_ptr()))
+            };
+            true
+        }
+        10 => {
+            // SAFETY: SET_PIXEL_FORMAT supplies a readable enum represented by a C int.
+            let format = unsafe { data.cast::<c_int>().read() };
+            frontend.format_requests += 1;
+            format == 1 && !frontend.reject_format
+        }
+        15 => {
+            // SAFETY: GET_VARIABLE supplies one writable Variable and a valid key.
+            let option = unsafe { &mut *data.cast::<Variable>() };
+            let key = unsafe { CStr::from_ptr(option.key) };
+            let value = match key.to_bytes() {
+                b"kilox_device_profile" => frontend.options[0],
+                b"kilox_resolution" => frontend.options[1],
+                b"kilox_locale" => frontend.options[2],
+                b"kilox_frame_budget" => frontend.options[3],
+                _ => None,
+            };
+            option.value = value.map_or(null(), CStr::as_ptr);
+            true
+        }
+        16 => {
+            // SAFETY: SET_VARIABLES supplies an array terminated by an entry with a null key.
+            let mut next = data.cast::<Variable>();
+            while !unsafe { (*next).key.is_null() } {
+                unsafe {
+                    frontend.registered.push((
+                        CStr::from_ptr((*next).key).to_owned(),
+                        CStr::from_ptr((*next).value).to_owned(),
+                    ));
+                    next = next.add(1);
+                }
+            }
+            true
+        }
+        17 => {
+            // SAFETY: GET_VARIABLE_UPDATE supplies a writable C bool.
+            unsafe {
+                data.cast::<bool>()
+                    .write(std::mem::take(&mut frontend.updated))
+            };
+            true
+        }
+        _ => false,
     })
 }
 
 #[allow(unsafe_code)]
 unsafe extern "C" fn video(data: *const c_void, width: c_uint, height: c_uint, pitch: usize) {
-    if data.is_null() || (width, height, pitch) != (240, 320, 960) {
+    if data.is_null() || width < 129 || height < 97 || pitch != width as usize * size_of::<u32>() {
         return;
     }
     // SAFETY: The callback borrows a full frame for the duration of this call.
-    let pixels = unsafe { std::slice::from_raw_parts(data.cast::<u32>(), 240 * 320) };
-    let rgb = |x: usize, y: usize| pixels[y * 240 + x] & 0x00ff_ffff;
+    let pixels =
+        unsafe { std::slice::from_raw_parts(data.cast::<u32>(), width as usize * height as usize) };
+    let rgb = |x: usize, y: usize| pixels[y * width as usize + x] & 0x00ff_ffff;
     FRONTEND.with_borrow_mut(|frontend| {
         frontend.frames += 1;
+        frontend.dimensions = Some((width, height));
         frontend.last_video = [rgb(0, 0), rgb(16, 16), rgb(16, 96), rgb(128, 96)];
+        frontend.launch_color = rgb(128, 16);
+        frontend.first_row = std::array::from_fn(|x| rgb(x, 0));
     });
 }
 
@@ -64,7 +138,9 @@ unsafe extern "C" fn audio(data: *const i16, frames: usize) -> usize {
     FRONTEND.with_borrow_mut(|frontend| {
         frontend.audio_batches += 1;
         frontend.audio_frames += frames;
-        frontend.heard_tone |= samples.iter().any(|&sample| sample != 0);
+        let nonzero = samples.iter().any(|&sample| sample != 0);
+        frontend.heard_tone |= nonzero;
+        frontend.heard_late_audio |= frontend.audio_batches > 45 && nonzero;
     });
     frames
 }
@@ -78,7 +154,11 @@ extern "C" fn input_poll() {
 }
 
 extern "C" fn input_state(port: c_uint, device: c_uint, index: c_uint, id: c_uint) -> i16 {
-    let polls = FRONTEND.with_borrow(|frontend| frontend.polls);
+    let (exercise_input, polls) =
+        FRONTEND.with_borrow(|frontend| (frontend.exercise_input, frontend.polls));
+    if !exercise_input {
+        return 0;
+    }
     match (port, device, index, id, polls) {
         (0, DEVICE_JOYPAD, 0, 9, 2) => 1, // X yields numeric 5.
         (0, DEVICE_POINTER, 0, POINTER_PRESSED, 4..=5) => 1,
@@ -86,11 +166,9 @@ extern "C" fn input_state(port: c_uint, device: c_uint, index: c_uint, id: c_uin
     }
 }
 
-#[test]
-#[allow(unsafe_code)]
-fn abi_loads_fixture_runs_sixty_frames_and_releases_content() {
+fn init_frontend(frontend: Frontend) {
     retro_deinit();
-    FRONTEND.with_borrow_mut(|frontend| *frontend = Frontend::default());
+    FRONTEND.with_borrow_mut(|state| *state = frontend);
     retro_set_environment(Some(environment));
     retro_set_video_refresh(Some(video));
     retro_set_audio_sample(Some(audio_sample));
@@ -98,7 +176,16 @@ fn abi_loads_fixture_runs_sixty_frames_and_releases_content() {
     retro_set_input_poll(Some(input_poll));
     retro_set_input_state(Some(input_state));
     retro_init();
+}
 
+#[test]
+#[allow(unsafe_code)]
+fn abi_loads_fixture_runs_sixty_frames_and_releases_content() {
+    let _serial = ABI_TEST.lock().unwrap_or_else(|poison| poison.into_inner());
+    init_frontend(Frontend {
+        exercise_input: true,
+        ..Frontend::default()
+    });
     assert_eq!(retro_api_version(), 1);
     assert_eq!(retro_serialize_size(), 0);
     let mut system = MaybeUninit::uninit();
@@ -200,4 +287,241 @@ fn abi_loads_fixture_runs_sixty_frames_and_releases_content() {
         .callbacks
         .environment
         .is_none()));
+}
+
+#[test]
+fn abi_options_control_geometry_and_locale_and_update_frame_budget_live() {
+    let _serial = ABI_TEST.lock().unwrap_or_else(|poison| poison.into_inner());
+    init_frontend(Frontend {
+        options: [
+            Some(c"Generic"),
+            Some(c"320x240"),
+            Some(c"id-ID"),
+            Some(c"100000"),
+        ],
+        ..Frontend::default()
+    });
+    FRONTEND.with_borrow(|frontend| {
+        let definitions: Vec<_> = frontend
+            .registered
+            .iter()
+            .map(|(key, value)| (key.as_c_str(), value.as_c_str()))
+            .collect();
+        assert_eq!(
+            definitions,
+            [
+                (
+                    c"kilox_device_profile",
+                    c"Device profile; SonyEricssonK800i|Generic"
+                ),
+                (
+                    c"kilox_resolution",
+                    c"Resolution (reload content); 240x320|176x220|128x160|360x640|320x240"
+                ),
+                (
+                    c"kilox_locale",
+                    c"Locale (reload content); en-US|en-GB|id-ID|ja-JP|ru-RU|zh-CN"
+                ),
+                (
+                    c"kilox_frame_budget",
+                    c"Frame instruction budget; 250000|100000|500000|1000000"
+                ),
+            ]
+        );
+    });
+
+    assert!(load_bytes(LOCALE_FIXTURE));
+    assert_eq!(
+        active_options(),
+        Options {
+            device_profile: kilox_ffi::DeviceProfile::Generic,
+            dimensions: (320, 240),
+            locale: "id-ID",
+            frame_budget: 100_000,
+        }
+    );
+    let av = av_info();
+    assert_eq!(
+        (av.geometry.base_width, av.geometry.base_height),
+        (320, 240)
+    );
+    assert_eq!((av.geometry.max_width, av.geometry.max_height), (320, 240));
+    assert_eq!(av.geometry.aspect_ratio, 4.0 / 3.0);
+    retro_run();
+    FRONTEND.with_borrow(|frontend| {
+        assert_eq!(frontend.dimensions, Some((320, 240)));
+        assert_eq!(frontend.first_row[2..8], [5, 105, 100, 45, 73, 68]); // id-ID
+    });
+
+    FRONTEND.with_borrow_mut(|frontend| {
+        frontend.options = [Some(c"unknown"); 4];
+        frontend.options[3] = Some(c"500000");
+        frontend.updated = true;
+    });
+    retro_run();
+    assert_eq!(active_options().frame_budget, 500_000);
+    assert_eq!(active_options().dimensions, (320, 240));
+    assert_eq!(active_options().locale, "id-ID");
+    assert_eq!(
+        active_options().device_profile,
+        kilox_ffi::DeviceProfile::Generic
+    );
+    FRONTEND.with_borrow_mut(|frontend| frontend.options[3] = Some(c"unknown"));
+    retro_run();
+    assert_eq!(active_options().frame_budget, 500_000);
+    FRONTEND.with_borrow_mut(|frontend| frontend.updated = true);
+    retro_run();
+    assert_eq!(active_options().frame_budget, 250_000);
+
+    retro_unload_game();
+    assert!(load_bytes(LOCALE_FIXTURE));
+    assert_eq!(active_options(), Options::DEFAULT);
+    retro_run();
+    FRONTEND.with_borrow(|frontend| {
+        assert_eq!(frontend.dimensions, Some((240, 320)));
+        assert_eq!(frontend.first_row[2..8], [5, 101, 110, 45, 85, 83]); // en-US
+    });
+    retro_deinit();
+}
+
+#[test]
+fn abi_restores_per_package_rms_on_reload_and_reset() {
+    let _serial = ABI_TEST.lock().unwrap_or_else(|poison| poison.into_inner());
+    let save = TempDirectory::new();
+    init_frontend(Frontend {
+        save_dir: Some(save.c_path()),
+        ..Frontend::default()
+    });
+    assert!(load_bytes(FIXTURE));
+    let digest = with_core(None, |core| {
+        core.game.as_ref().map(|game| *game.engine.package_digest())
+    })
+    .unwrap();
+    let name = digest
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    let slot = save.0.join("kilox").join(format!("{name}.rms"));
+
+    for _ in 0..60 {
+        retro_run();
+    }
+    FRONTEND.with_borrow(|frontend| {
+        assert_eq!(frontend.frames, 60);
+        assert_eq!(frontend.last_video[0], 0x193049);
+        assert_eq!(frontend.launch_color, 0x902001);
+        assert_eq!(frontend.audio_frames, 44_100);
+        assert!(frontend.heard_tone);
+    });
+    let first = fs::read(&slot).unwrap();
+    assert!(!first.is_empty());
+
+    retro_unload_game();
+    assert!(load_bytes(FIXTURE));
+    retro_run();
+    FRONTEND.with_borrow(|frontend| assert_eq!(frontend.launch_color, 0x902002));
+    let second = fs::read(&slot).unwrap();
+    assert_ne!(first, second);
+
+    retro_reset();
+    retro_run();
+    FRONTEND.with_borrow(|frontend| assert_eq!(frontend.launch_color, 0x902003));
+    assert_ne!(second, fs::read(&slot).unwrap());
+    retro_unload_game();
+    retro_deinit();
+}
+
+#[test]
+fn abi_plays_midi_with_a_soundfont_and_keeps_pcm_when_unavailable() {
+    let _serial = ABI_TEST.lock().unwrap_or_else(|poison| poison.into_inner());
+    let system = TempDirectory::new();
+    fs::create_dir(system.0.join("kilox")).unwrap();
+    let primary = system.0.join("kilox/soundfont.sf2");
+    let fallback = system.0.join("default.sf2");
+    let play = |expect_midi| {
+        init_frontend(Frontend {
+            system_dir: Some(system.c_path()),
+            ..Frontend::default()
+        });
+        assert!(load_bytes(MIDI_FIXTURE));
+        for _ in 0..60 {
+            retro_run();
+        }
+        FRONTEND.with_borrow(|frontend| {
+            assert_eq!(frontend.audio_frames, 44_100);
+            assert!(frontend.heard_tone); // Manager.playTone in the first 250 ms.
+            assert_eq!(frontend.heard_late_audio, expect_midi); // Only the looping SMF remains.
+        });
+        retro_unload_game();
+        retro_deinit();
+    };
+
+    fs::write(&primary, SOUNDFONT).unwrap();
+    play(true);
+    // Keep RIFF sizes valid but point the terminal instrument past the zone table.
+    let mut invalid = SOUNDFONT.to_vec();
+    let header = invalid
+        .windows(4)
+        .position(|bytes| bytes == b"inst")
+        .unwrap();
+    let terminal_zone = header + 8 + 22 + 20;
+    invalid[terminal_zone..terminal_zone + 2].copy_from_slice(&100u16.to_le_bytes());
+    fs::write(&primary, invalid).unwrap();
+    play(false);
+    fs::write(&fallback, SOUNDFONT).unwrap();
+    play(true);
+    fs::remove_file(&primary).unwrap();
+    fs::remove_file(&fallback).unwrap();
+    play(false);
+}
+
+#[allow(unsafe_code)]
+fn load_bytes(bytes: &[u8]) -> bool {
+    let info = GameInfo {
+        path: null(),
+        data: bytes.as_ptr().cast(),
+        size: bytes.len(),
+        meta: null(),
+    };
+    // SAFETY: The info and JAR data are live throughout load.
+    unsafe { retro_load_game(&info) }
+}
+
+#[allow(unsafe_code)]
+fn av_info() -> AvInfo {
+    let mut info = MaybeUninit::uninit();
+    // SAFETY: The core initializes a writable frontend-owned AV structure.
+    unsafe {
+        retro_get_system_av_info(info.as_mut_ptr());
+        info.assume_init()
+    }
+}
+
+fn active_options() -> Options {
+    with_core(None, |core| core.game.as_ref().map(|game| game.options)).unwrap()
+}
+
+struct TempDirectory(PathBuf);
+
+impl TempDirectory {
+    fn new() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "kilox-libretro-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+
+    fn c_path(&self) -> CString {
+        CString::new(self.0.to_str().unwrap()).unwrap()
+    }
+}
+
+impl Drop for TempDirectory {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }

@@ -14,3 +14,4 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 kilox-ffi = { path = "../kilox-ffi" }
+kilox-host = { path = "../kilox-host", features = ["std-fs"] }

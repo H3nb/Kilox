@@ -1072,6 +1072,7 @@ name = "kilox-libretro"
 version = "0.1.0"
 dependencies = [
  "kilox-ffi",
+ "kilox-host",
 ]
 
 [[package]]

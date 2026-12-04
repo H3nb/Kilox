@@ -137,19 +137,14 @@ Fase 1 (Stabilisasi, WASM, & Pembersihan Utang Terbesar)
 ## FASE 2 — Target Lintas-Platform Tercepat (`kilox-libretro`) & Quick Wins Kompatibilitas
 
 ### `P2.1` · Scaffolding `crates/kilox-libretro` (Video, Audio, Input)
-- **Status:** Selesai. `kilox-libretro` menyediakan `cdylib` dan `rlib` dengan ABI C v1 di atas `KiloxEngine` tanpa dependensi eksternal baru. JAR dimuat dari byte frontend atau path UTF-8. Core menggunakan 240×320, 60 Hz dan PCM stereo 44.100 Hz. RetroPad dan pointer primer memakai port 0. [Header Libretro resmi](https://github.com/libretro/RetroArch/blob/master/libretro-common/include/libretro.h).
+- **Status:** Selesai. `kilox-libretro` menyediakan `cdylib` dan `rlib` dengan ABI C v1 di atas `KiloxEngine` tanpa dependensi eksternal baru. JAR dimuat dari byte frontend atau path UTF-8. Resolusi awal 240×320. Core berjalan pada 60 Hz dengan PCM stereo 44.100 Hz. RetroPad dan pointer primer memakai port 0. [Header Libretro resmi](https://github.com/libretro/RetroArch/blob/master/libretro-common/include/libretro.h).
 - **Bukti:** Build DLL Windows, Clippy workspace dan check FFI WASM lulus. Empat tes memverifikasi pemetaan input, koordinat pointer, pemuatan JAR, keluaran pixel dan PCM pada 60 tick, serta reset dan unload. Host pengujian C ABI membuka DLL, menemukan 25 ekspor dan memeriksa callback video, audio serta log.
-- **Batas tahap:** Reset memulai ulang JAR dengan RMS di memori yang baru. Save-directory RMS, SoundFont dan Core Options masuk `P2.2`. Uji frontend RetroArch masuk `P2.3`.
 
 ---
 
 ### `P2.2` · RMS Save, SoundFont, & Core Options di `kilox-libretro`
-- **File Target:** `crates/kilox-libretro/src/{storage.rs,options.rs,lib.rs}`.
-- **Keputusan Implementasi:**
-  1. Ikat `RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY` ke adapter `RecordStorage` per-MIDlet (berdasarkan `package_digest()`).
-  2. Muat SoundFont opsional dari `RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY` (mis. `kilox/soundfont.sf2`) via `set_sound_bank_bytes()`.
-  3. Ekspos Core Options: `DeviceProfile`, resolusi logis (`240x320`, `176x220`, `128x160`, `360x640`, `320x240`), `locale` (default `"en-US"`), dan `frame_budget`.
-- **Verifikasi & DoD:** Tes integrasi memverifikasi boot, 60 frame, framebuffer non-kosong, dan roundtrip RMS di direktori sementara.
+- **Status:** Selesai. `GET_SAVE_DIRECTORY` (31) memilih slot RMS per digest JAR sebelum boot. `GET_SYSTEM_DIRECTORY` (9) menyediakan dua lokasi SoundFont opsional. `SET_VARIABLES` (16) mendaftarkan profil, resolusi, locale, dan anggaran instruksi. `GET_VARIABLE` (15) membaca semuanya saat memuat konten. `GET_VARIABLE_UPDATE` (17) memicu pembacaan ulang anggaran instruksi saat frame berjalan. [Direktori sistem](https://github.com/libretro/RetroArch/blob/master/libretro-common/include/libretro.h#L820-L836) · [Core Options](https://github.com/libretro/RetroArch/blob/master/libretro-common/include/libretro.h#L927-L1012) · [Direktori save](https://github.com/libretro/RetroArch/blob/master/libretro-common/include/libretro.h#L1258-L1289).
+- **Bukti:** Tes ABI memverifikasi resolusi dan locale guest, perubahan anggaran live, 60 frame video dan PCM, RMS lintas reload dan reset, serta PCM MIDI saat SoundFont valid. SoundFont hilang atau rusak tetap mengizinkan boot dan PCM. Build DLL, Clippy workspace dan target FFI WASM lulus. Uji frontend RetroArch masuk `P2.3`.
 
 ---
 
