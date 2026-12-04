@@ -3,10 +3,12 @@
 use kilox::execution::{IntMachine, IntProgram, Step, Value};
 use kilox::graphics::{Graphics, GraphicsState, Region};
 use kilox::surface::{Point, Surface};
+#[cfg(feature = "legacy-checkpoint")]
 use std::{fs, path::PathBuf, process::Command, time::SystemTime};
 
 const WHITE: u32 = 0xffff_ffff;
 const BLACK: u32 = 0xff00_0000;
+#[cfg(feature = "legacy-checkpoint")]
 const TRANSFER: &str = "KILOX_FILL_ARC_TRANSFER";
 
 fn region(x: i32, y: i32, width: i32, height: i32) -> Region {
@@ -211,6 +213,7 @@ fn resume(vm: &mut IntMachine) {
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn fill_arc_worker() {
     let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
@@ -223,8 +226,7 @@ fn fill_arc_worker() {
     resume(&mut vm);
 }
 
-#[test]
-fn guest_arc_keeps_pixels_translation_and_clip_after_process_exit() {
+fn before_clockwise_arc() -> IntMachine {
     let mut vm = machine();
     for _ in 0..2_000 {
         if vm.frame_method_signature(1) == Some((b"clockwise", b"()I")) {
@@ -239,6 +241,19 @@ fn guest_arc_keeps_pixels_translation_and_clip_after_process_exit() {
         vm.frame_method_signature(1),
         Some((b"clockwise".as_slice(), b"()I".as_slice()))
     );
+    vm
+}
+
+#[test]
+fn guest_arc_keeps_pixels_translation_and_clip() {
+    let mut vm = before_clockwise_arc();
+    resume(&mut vm);
+}
+
+#[cfg(feature = "legacy-checkpoint")]
+#[test]
+fn guest_arc_keeps_pixels_translation_and_clip_after_process_exit() {
+    let mut vm = before_clockwise_arc();
     let image = vm.checkpoint().unwrap();
     resume(&mut vm);
     let nanos = SystemTime::now()

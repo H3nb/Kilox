@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use kilox::execution::{IntMachine, IntProgram, Step, Value};
+#[cfg(feature = "legacy-checkpoint")]
 use std::{fs, path::PathBuf, process::Command, time::SystemTime};
 
+#[cfg(feature = "legacy-checkpoint")]
 const TRANSFER: &str = "KILOX_MATH_TRANSFER";
 const VERIFY: (&[u8], &[u8]) = (b"verify", b"()I");
 
@@ -34,6 +36,7 @@ fn assert_operands(vm: &IntMachine) {
     );
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn guest_math_worker() {
     let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
@@ -47,8 +50,7 @@ fn guest_math_worker() {
     assert_eq!(vm.run(1_000), Some(42));
 }
 
-#[test]
-fn guest_math_uses_cldc_numeric_rules_after_fresh_process_restore() {
+fn before_numeric_verification() -> IntMachine {
     let mut vm = machine();
     for _ in 0..100 {
         if vm.frame_method_signature(1) == Some(VERIFY) {
@@ -57,6 +59,19 @@ fn guest_math_uses_cldc_numeric_rules_after_fresh_process_restore() {
         assert!(matches!(vm.step(), Step::Advanced { .. }));
     }
     assert_operands(&vm);
+    vm
+}
+
+#[test]
+fn guest_math_preserves_cldc_numeric_operands() {
+    let mut vm = before_numeric_verification();
+    assert_eq!(vm.run(1_000), Some(42));
+}
+
+#[cfg(feature = "legacy-checkpoint")]
+#[test]
+fn guest_math_uses_cldc_numeric_rules_after_fresh_process_restore() {
+    let mut vm = before_numeric_verification();
     let nanos = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap()

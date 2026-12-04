@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#[cfg(feature = "legacy-checkpoint")]
 use std::{
     io::{self, Read, Write},
     process::{Command, Stdio},
@@ -28,18 +29,8 @@ fn finish(mut machine: SchedulerMachine) {
     );
 }
 
-#[test]
-fn vector_enumerations_keep_independent_live_cursors_across_restore() {
-    const TRANSFER: &str = "KILOX_VECTOR_ENUMERATION_RESTORE";
+fn pending_enumeration_read() -> SchedulerMachine {
     let mut machine = machine();
-    if std::env::var_os(TRANSFER).is_some() {
-        let mut image = Vec::new();
-        io::stdin().read_to_end(&mut image).unwrap();
-        machine.restore_checkpoint(&image).unwrap();
-        assert_eq!(machine.checkpoint().unwrap(), image);
-        finish(machine);
-        return;
-    }
     let mut next_calls = 0;
     for _ in 0..3_000 {
         machine.step();
@@ -52,29 +43,53 @@ fn vector_enumerations_keep_independent_live_cursors_across_restore() {
             if next_calls != 3 {
                 continue;
             }
-            let image = machine.checkpoint().unwrap();
-            finish(machine);
-            let mut child = Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "vector_enumerations_keep_independent_live_cursors_across_restore",
-                ])
-                .env(TRANSFER, "1")
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap();
-            child.stdin.take().unwrap().write_all(&image).unwrap();
-            let output = child.wait_with_output().unwrap();
-            assert!(
-                output.status.success(),
-                "{} {}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr),
-            );
-            return;
+            return machine;
         }
     }
     panic!("the two enumerations did not reach a pending read after collection");
+}
+
+#[test]
+fn vector_enumerations_keep_independent_live_cursors() {
+    let machine = pending_enumeration_read();
+    finish(machine);
+}
+
+#[cfg(feature = "legacy-checkpoint")]
+#[test]
+fn vector_enumerations_keep_independent_live_cursors_across_restore() {
+    const TRANSFER: &str = "KILOX_VECTOR_ENUMERATION_RESTORE";
+    let mut machine = machine();
+    if std::env::var_os(TRANSFER).is_some() {
+        let mut image = Vec::new();
+        io::stdin().read_to_end(&mut image).unwrap();
+        machine.restore_checkpoint(&image).unwrap();
+        assert_eq!(machine.checkpoint().unwrap(), image);
+        finish(machine);
+        return;
+    }
+
+    let machine = pending_enumeration_read();
+    let image = machine.checkpoint().unwrap();
+    finish(machine);
+
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "vector_enumerations_keep_independent_live_cursors_across_restore",
+        ])
+        .env(TRANSFER, "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(&image).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
 }

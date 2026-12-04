@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#[cfg(feature = "legacy-checkpoint")]
 use std::{
     io::{self, Read, Write},
     process::{Command, Stdio},
@@ -35,6 +36,28 @@ fn finish(mut machine: SchedulerMachine) {
     );
 }
 
+fn inside_stack_search() -> SchedulerMachine {
+    let mut machine = machine();
+    for _ in 0..3_000 {
+        machine.step();
+        if machine.thread_frame_owner_name(1, 1) == Some(b"java/util/Stack")
+            && machine.thread_frame_method_signature(1, 1)
+                == Some((b"search", b"(Ljava/lang/Object;)I"))
+            && machine.thread_frame_owner_name(1, 3) == Some(b"java/lang/String")
+        {
+            return machine;
+        }
+    }
+    panic!("probe did not reach the pending Stack search");
+}
+
+#[test]
+fn stack_search_completes_through_the_nested_vector_monitor() {
+    let machine = inside_stack_search();
+    finish(machine);
+}
+
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn stack_search_restores_through_the_nested_vector_monitor() {
     const TRANSFER: &str = "KILOX_STACK_RESTORE";
@@ -47,36 +70,28 @@ fn stack_search_restores_through_the_nested_vector_monitor() {
         finish(machine);
         return;
     }
-    for _ in 0..3_000 {
-        machine.step();
-        if machine.thread_frame_owner_name(1, 1) == Some(b"java/util/Stack")
-            && machine.thread_frame_method_signature(1, 1)
-                == Some((b"search", b"(Ljava/lang/Object;)I"))
-            && machine.thread_frame_owner_name(1, 3) == Some(b"java/lang/String")
-        {
-            let image = machine.checkpoint().unwrap();
-            finish(machine);
-            let mut child = Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "stack_search_restores_through_the_nested_vector_monitor",
-                ])
-                .env(TRANSFER, "1")
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap();
-            child.stdin.take().unwrap().write_all(&image).unwrap();
-            let output = child.wait_with_output().unwrap();
-            assert!(
-                output.status.success(),
-                "{} {}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr),
-            );
-            return;
-        }
-    }
-    panic!("probe did not reach the pending Stack search");
+
+    let machine = inside_stack_search();
+    let image = machine.checkpoint().unwrap();
+    finish(machine);
+
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "stack_search_restores_through_the_nested_vector_monitor",
+        ])
+        .env(TRANSFER, "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(&image).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
 }

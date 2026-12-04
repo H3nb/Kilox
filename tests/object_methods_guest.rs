@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#[cfg(feature = "legacy-checkpoint")]
 use std::{
     io::{self, Read, Write},
     process::{Command, Stdio},
@@ -35,6 +36,29 @@ fn finish(mut machine: SchedulerMachine) {
     );
 }
 
+fn in_string_equality() -> SchedulerMachine {
+    let mut machine = machine();
+    for _ in 0..2_000 {
+        machine.step();
+        if machine.thread_frame_owner_name(1, 1) == Some(b"java/lang/String")
+            && machine.thread_frame_method_signature(1, 1)
+                == Some((b"equals", b"(Ljava/lang/Object;)Z"))
+        {
+            machine.step();
+            machine.step();
+            return machine;
+        }
+    }
+    panic!("probe did not reach the virtual String.equals override");
+}
+
+#[test]
+fn object_methods_dispatch_through_guest_string_equality() {
+    let machine = in_string_equality();
+    finish(machine);
+}
+
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn object_methods_dispatch_and_recover_in_a_new_process() {
     const TRANSFER: &str = "KILOX_OBJECT_METHODS_RESTORE";
@@ -48,37 +72,27 @@ fn object_methods_dispatch_and_recover_in_a_new_process() {
         return;
     }
 
-    for _ in 0..2_000 {
-        machine.step();
-        if machine.thread_frame_owner_name(1, 1) == Some(b"java/lang/String")
-            && machine.thread_frame_method_signature(1, 1)
-                == Some((b"equals", b"(Ljava/lang/Object;)Z"))
-        {
-            machine.step();
-            machine.step();
-            let image = machine.checkpoint().unwrap();
-            finish(machine);
-            let mut child = Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "object_methods_dispatch_and_recover_in_a_new_process",
-                ])
-                .env(TRANSFER, "1")
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap();
-            child.stdin.take().unwrap().write_all(&image).unwrap();
-            let output = child.wait_with_output().unwrap();
-            assert!(
-                output.status.success(),
-                "{} {}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr),
-            );
-            return;
-        }
-    }
-    panic!("probe did not reach the virtual String.equals override");
+    let machine = in_string_equality();
+    let image = machine.checkpoint().unwrap();
+    finish(machine);
+
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "object_methods_dispatch_and_recover_in_a_new_process",
+        ])
+        .env(TRANSFER, "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(&image).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
 }

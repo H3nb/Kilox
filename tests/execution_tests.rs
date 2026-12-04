@@ -340,12 +340,17 @@ fn closed_bundle_accepts_and_resumes_a_method_without_a_reachable_exit() {
     assert_eq!(vm.run(100), None);
     assert_eq!(vm.failure(), None);
     assert_eq!(vm.pc(), 0);
-    let image = vm.checkpoint().unwrap();
+    let mut detached = vm.fork_detached();
+    assert_eq!(detached.step(), Step::Advanced { next_pc: 0 });
 
-    let mut restored = IntMachine::new(program);
-    restored.restore_checkpoint(&image).unwrap();
-    assert_eq!(restored.step(), Step::Advanced { next_pc: 0 });
-    assert_eq!(restored.checkpoint().unwrap(), image);
+    #[cfg(feature = "legacy-checkpoint")]
+    {
+        let image = vm.checkpoint().unwrap();
+        let mut restored = IntMachine::new(program);
+        restored.restore_checkpoint(&image).unwrap();
+        assert_eq!(restored.step(), Step::Advanced { next_pc: 0 });
+        assert_eq!(restored.checkpoint().unwrap(), image);
+    }
 }
 
 #[test]

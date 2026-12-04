@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use kilox::execution::{IntMachine, IntProgram, Step, Value};
+#[cfg(feature = "legacy-checkpoint")]
 use std::{fs, path::PathBuf, process::Command, time::SystemTime};
 
+#[cfg(feature = "legacy-checkpoint")]
 const TRANSFER: &str = "KILOX_EMPTY_DISPATCH_TRANSFER";
 const FINISH: (&[u8], &[u8]) = (b"finish", b"(I)I");
 
@@ -43,6 +45,7 @@ fn assert_null_faults(vm: &IntMachine) {
     assert_ne!(methods[0], methods[1]);
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn empty_dispatch_restore_worker() {
     let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
@@ -56,8 +59,7 @@ fn empty_dispatch_restore_worker() {
     assert_eq!(vm.run(200), Some(42));
 }
 
-#[test]
-fn null_calls_with_no_concrete_receivers_restore_both_dispatch_traces() {
+fn after_null_dispatch() -> IntMachine {
     let mut vm = machine();
     for _ in 0..200 {
         if vm.frame_method_signature(1) == Some(FINISH) {
@@ -67,6 +69,19 @@ fn null_calls_with_no_concrete_receivers_restore_both_dispatch_traces() {
     }
     assert_null_faults(&vm);
 
+    vm
+}
+
+#[test]
+fn null_calls_with_no_concrete_receivers_keep_both_dispatch_traces() {
+    let mut vm = after_null_dispatch();
+    assert_eq!(vm.run(200), Some(42));
+}
+
+#[cfg(feature = "legacy-checkpoint")]
+#[test]
+fn null_calls_with_no_concrete_receivers_restore_both_dispatch_traces() {
+    let mut vm = after_null_dispatch();
     let nanos = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap()
@@ -132,10 +147,7 @@ fn declared_interface_method_without_implementation_faults_at_dispatch() {
     };
     assert_eq!(vm.exception_class_name(fault), Some("java.lang.Error"));
     assert_eq!(vm.throwable_trace(fault).unwrap().last().unwrap().pc(), 7);
-    let mut restored = prepare(&missing);
-    restored
-        .restore_checkpoint(&vm.checkpoint().unwrap())
-        .unwrap();
+    let mut restored = vm.fork_detached();
     assert_eq!(restored.throwable_trace(fault), vm.throwable_trace(fault));
     assert_eq!(restored.run(200), Some(42));
 }

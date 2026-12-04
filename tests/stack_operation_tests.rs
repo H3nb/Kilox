@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use kilox::execution::{IntMachine, IntProgram, Step, Value};
+#[cfg(feature = "legacy-checkpoint")]
 use std::{fs, path::PathBuf, process::Command, time::SystemTime};
 
+#[cfg(feature = "legacy-checkpoint")]
 const TRANSFER: &str = "KILOX_STACK_OPERATIONS_CHECKPOINT";
 
 fn machine() -> IntMachine {
@@ -26,6 +28,7 @@ fn after_long_array_permutation(vm: &IntMachine) -> bool {
     )
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn stack_operation_restore_worker() {
     let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
@@ -39,8 +42,7 @@ fn stack_operation_restore_worker() {
     assert_eq!(vm.run(512), Some(42));
 }
 
-#[test]
-fn guest_assignment_permutations_resume_in_a_fresh_process() {
+fn after_long_array_assignment() -> IntMachine {
     let mut vm = machine();
     for _ in 0..512 {
         if after_long_array_permutation(&vm) {
@@ -49,6 +51,19 @@ fn guest_assignment_permutations_resume_in_a_fresh_process() {
         assert!(matches!(vm.step(), Step::Advanced { .. }));
     }
     assert!(after_long_array_permutation(&vm));
+    vm
+}
+
+#[test]
+fn guest_assignment_permutations_preserve_the_operand_stack() {
+    let mut vm = after_long_array_assignment();
+    assert_eq!(vm.run(512), Some(42));
+}
+
+#[cfg(feature = "legacy-checkpoint")]
+#[test]
+fn guest_assignment_permutations_resume_in_a_fresh_process() {
+    let mut vm = after_long_array_assignment();
     let image = vm.checkpoint().unwrap();
     assert_eq!(vm.run(512), Some(42));
 

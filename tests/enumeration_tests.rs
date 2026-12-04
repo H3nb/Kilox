@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use kilox::execution::{IntMachine, IntProgram, Step, Value};
+#[cfg(feature = "legacy-checkpoint")]
 use std::{fs, path::PathBuf, process::Command, time::SystemTime};
 
+#[cfg(feature = "legacy-checkpoint")]
 const TRANSFER: &str = "KILOX_ENUMERATION_CHECKPOINT";
 
 fn machine() -> IntMachine {
@@ -30,6 +32,7 @@ fn finish(vm: &mut IntMachine) {
     assert_eq!(vm.run(2_000), Some(42));
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn enumeration_restore_worker() {
     let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
@@ -42,8 +45,7 @@ fn enumeration_restore_worker() {
     finish(&mut vm);
 }
 
-#[test]
-fn enumeration_dispatch_and_exhaustion_survive_a_fresh_process() {
+fn pending_exhaustion() -> IntMachine {
     let mut vm = machine();
     const CHECKPOINT_METHOD: (&[u8], &[u8]) = (b"afterCheckpoint", b"()I");
     for _ in 0..2_000 {
@@ -57,6 +59,19 @@ fn enumeration_dispatch_and_exhaustion_survive_a_fresh_process() {
         );
     }
     assert_eq!(vm.frame_method_signature(1), Some(CHECKPOINT_METHOD));
+    vm
+}
+
+#[test]
+fn enumeration_dispatch_and_exhaustion_resume() {
+    let mut vm = pending_exhaustion();
+    finish(&mut vm);
+}
+
+#[cfg(feature = "legacy-checkpoint")]
+#[test]
+fn enumeration_dispatch_and_exhaustion_survive_a_fresh_process() {
+    let mut vm = pending_exhaustion();
     let image = vm.checkpoint().unwrap();
     finish(&mut vm);
 

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#[cfg(feature = "legacy-checkpoint")]
 use std::{
     io::{self, Read, Write},
     process::{Command, Stdio},
@@ -60,19 +61,8 @@ fn cldc_guest_string_regions_replacement_and_values_follow_utf16_contracts() {
     }
 }
 
-#[test]
-fn cldc_object_value_conversion_resumes_inside_the_guest_override() {
-    const RESTORING: &str = "KILOX_STRING_OBJECT_VALUE_RESTORE";
+fn inside_object_conversion() -> IntMachine {
     let mut vm = machine(b"objectValue");
-    if std::env::var_os(RESTORING).is_some() {
-        let mut image = Vec::new();
-        io::stdin().read_to_end(&mut image).unwrap();
-        vm.restore_checkpoint(&image).unwrap();
-        assert_eq!(vm.checkpoint().unwrap(), image);
-        assert_eq!(vm.run(10_000), Some(42));
-        return;
-    }
-
     for _ in 0..10_000 {
         assert!(matches!(vm.step(), Step::Advanced { .. }));
         if vm.frame_method_signature(2)
@@ -89,6 +79,30 @@ fn cldc_object_value_conversion_resumes_inside_the_guest_override() {
             b"(Ljava/lang/Object;)Ljava/lang/String;".as_slice()
         ))
     );
+    vm
+}
+
+#[test]
+fn cldc_object_value_conversion_dispatches_to_the_guest_override() {
+    let mut vm = inside_object_conversion();
+    assert_eq!(vm.run(10_000), Some(42));
+}
+
+#[cfg(feature = "legacy-checkpoint")]
+#[test]
+fn cldc_object_value_conversion_resumes_inside_the_guest_override() {
+    const RESTORING: &str = "KILOX_STRING_OBJECT_VALUE_RESTORE";
+    let mut vm = machine(b"objectValue");
+    if std::env::var_os(RESTORING).is_some() {
+        let mut image = Vec::new();
+        io::stdin().read_to_end(&mut image).unwrap();
+        vm.restore_checkpoint(&image).unwrap();
+        assert_eq!(vm.checkpoint().unwrap(), image);
+        assert_eq!(vm.run(10_000), Some(42));
+        return;
+    }
+
+    let mut vm = inside_object_conversion();
     let image = vm.checkpoint().unwrap();
     assert_eq!(vm.run(10_000), Some(42));
 

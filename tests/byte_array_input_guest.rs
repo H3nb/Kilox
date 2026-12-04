@@ -4,10 +4,12 @@ use kilox::execution::{
     IntMachine, IntProgram, SchedulerMachine, SchedulerRunStop, SchedulerStep,
     SchedulerTerminalOutcome, Value,
 };
+#[cfg(feature = "legacy-checkpoint")]
 use std::{fs, path::PathBuf, process::Command, time::SystemTime};
 
 const BUFFER: &[u8] = include_bytes!("fixtures/compiled/ByteInputProof.class");
 const DEFAULT: &[u8] = include_bytes!("fixtures/compiled/DefaultInputProof.class");
+#[cfg(feature = "legacy-checkpoint")]
 const TRANSFER: &str = "KILOX_BYTE_INPUT_TRANSFER";
 
 fn scheduler() -> SchedulerMachine {
@@ -37,6 +39,7 @@ fn finish(vm: &mut SchedulerMachine) {
     );
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn restore_byte_input_worker() {
     let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
@@ -49,8 +52,7 @@ fn restore_byte_input_worker() {
     finish(&mut vm);
 }
 
-#[test]
-fn byte_array_alias_and_mark_restore_in_a_fresh_process() {
+fn with_retained_input() -> SchedulerMachine {
     let mut vm = scheduler();
     for _ in 0..2_000 {
         if matches!(
@@ -64,6 +66,19 @@ fn byte_array_alias_and_mark_restore_in_a_fresh_process() {
     assert!(vm
         .static_object_field(b"retained", b"Ljava/io/InputStream;")
         .is_some());
+    vm
+}
+
+#[test]
+fn byte_array_alias_and_mark_survive_until_read_completion() {
+    let mut vm = with_retained_input();
+    finish(&mut vm);
+}
+
+#[cfg(feature = "legacy-checkpoint")]
+#[test]
+fn byte_array_alias_and_mark_restore_in_a_fresh_process() {
+    let mut vm = with_retained_input();
     let nonce = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap()
@@ -95,7 +110,7 @@ fn input_stream_dispatches_byte_reads_and_preserves_partial_transfers() {
         b"()I",
     )
     .unwrap();
-    let mut vm = IntMachine::new(program.clone());
+    let mut vm = IntMachine::new(program);
     let read_range = Some((b"read".as_slice(), b"([BII)I".as_slice()));
     for _ in 0..2_000 {
         if vm.frame_method_signature(2) == read_range {
@@ -104,9 +119,6 @@ fn input_stream_dispatches_byte_reads_and_preserves_partial_transfers() {
         assert!(matches!(vm.step(), kilox::execution::Step::Advanced { .. }));
     }
     assert_eq!(vm.frame_method_signature(2), read_range);
-    let mut recovered = IntMachine::new(program);
-    recovered
-        .restore_checkpoint(&vm.checkpoint().unwrap())
-        .unwrap();
+    let mut recovered = vm.fork_detached();
     assert_eq!(recovered.run(20_000), Some(42), "{:?}", recovered.failure());
 }

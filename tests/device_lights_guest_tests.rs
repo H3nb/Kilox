@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#[cfg(feature = "legacy-checkpoint")]
 use std::{
     io::{self, Read, Write},
     process::{Command, Stdio},
@@ -25,21 +26,9 @@ fn pause(vm: &mut MidletRuntime) {
     assert_eq!(vm.session().surface().pixels(), &[0xff01_0203; 4]);
 }
 
-#[test]
-fn requested_backlight_is_checked_and_survives_a_fresh_process() {
-    const RESTORING: &str = "KILOX_DEVICE_LIGHTS_RESTORE";
+fn with_backlight_enabled() -> MidletRuntime {
     let mut vm = runtime();
     assert_eq!(vm.session().backlight_level(), None);
-    if std::env::var_os(RESTORING).is_some() {
-        let mut image = Vec::new();
-        io::stdin().read_to_end(&mut image).unwrap();
-        vm.restore_checkpoint(&image).unwrap();
-        assert_eq!(vm.checkpoint().unwrap(), image);
-        assert_eq!(vm.session().backlight_level(), Some(75));
-        pause(&mut vm);
-        return;
-    }
-
     vm.run(1_000).unwrap();
     vm.request_start().unwrap();
     vm.run(1_000).unwrap();
@@ -59,6 +48,32 @@ fn requested_backlight_is_checked_and_survives_a_fresh_process() {
         ),
         Some(Value::Object(_))
     ));
+    vm
+}
+
+#[test]
+fn guest_backlight_request_is_checked_and_cleared_on_pause() {
+    let mut vm = with_backlight_enabled();
+    pause(&mut vm);
+}
+
+#[cfg(feature = "legacy-checkpoint")]
+#[test]
+fn requested_backlight_is_checked_and_survives_a_fresh_process() {
+    const RESTORING: &str = "KILOX_DEVICE_LIGHTS_RESTORE";
+    let mut vm = runtime();
+    assert_eq!(vm.session().backlight_level(), None);
+    if std::env::var_os(RESTORING).is_some() {
+        let mut image = Vec::new();
+        io::stdin().read_to_end(&mut image).unwrap();
+        vm.restore_checkpoint(&image).unwrap();
+        assert_eq!(vm.checkpoint().unwrap(), image);
+        assert_eq!(vm.session().backlight_level(), Some(75));
+        pause(&mut vm);
+        return;
+    }
+
+    let mut vm = with_backlight_enabled();
     let image = vm.checkpoint().unwrap();
     pause(&mut vm);
 

@@ -160,30 +160,38 @@ fn call_probe(instance: bool, excess: bool, max_stack: u16, target_locals: u16) 
 }
 
 #[test]
-fn jvm_argument_slot_boundary_executes_and_restores_a_deep_operand_stack() {
+fn jvm_argument_slot_boundary_executes_with_a_deep_operand_stack() {
     for instance in [false, true] {
         let class = call_probe(instance, false, 255, 255);
-        let mut vm = starting(&class);
-        let mut depth = 0;
-        for _ in 0..200 {
-            vm.step().unwrap();
-            let scheduler = vm.session().scheduler();
-            depth = scheduler
-                .thread_ids()
-                .filter_map(|id| scheduler.thread_frames(id)?.last())
-                .map(|frame| frame.operand_stack().len())
-                .max()
-                .unwrap_or(0);
-            if depth > 100 {
-                break;
+        let with_deep_operand_stack = || {
+            let mut vm = starting(&class);
+            let mut depth = 0;
+            for _ in 0..200 {
+                vm.step().unwrap();
+                let scheduler = vm.session().scheduler();
+                depth = scheduler
+                    .thread_ids()
+                    .filter_map(|id| scheduler.thread_frames(id)?.last())
+                    .map(|frame| frame.operand_stack().len())
+                    .max()
+                    .unwrap_or(0);
+                if depth > 100 {
+                    break;
+                }
             }
+            assert!(depth > 100);
+            assert_eq!(answer(&vm), Some(Value::Int(0)));
+            vm
+        };
+        let mut vm = with_deep_operand_stack();
+        #[cfg(feature = "legacy-checkpoint")]
+        {
+            let image = vm.checkpoint().unwrap();
+            let mut restored = open(&class).unwrap();
+            restored.restore_checkpoint(&image).unwrap();
+            assert_eq!(restored.checkpoint().unwrap(), image);
         }
-        assert!(depth > 100);
-        assert_eq!(answer(&vm), Some(Value::Int(0)));
-        let image = vm.checkpoint().unwrap();
-        let mut restored = open(&class).unwrap();
-        restored.restore_checkpoint(&image).unwrap();
-        assert_eq!(restored.checkpoint().unwrap(), image);
+        let mut restored = with_deep_operand_stack();
         assert_eq!(restored.run(1_000), Ok(SchedulerRunStop::Complete));
         assert_eq!(answer(&restored), Some(Value::Int(42)));
         for _ in 0..200 {

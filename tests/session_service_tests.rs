@@ -12,7 +12,7 @@ const CLASS: &[u8] = b"SessionServiceProof";
 const ROOTS: &[(&[u8], &[u8], &[u8])] = &[(CLASS, b"boot", b"()I"), (CLASS, b"peer", b"()I")];
 
 #[test]
-fn guest_service_effects_continue_with_callback_after_restore() {
+fn guest_service_effects_continue_with_callback() {
     assert!(IntProgram::prepare_scheduler_bundle_from_jar(JAR, ROOTS).is_err());
     let mut source = HeadlessSession::new(JAR, ROOTS, Surface::new(2, 1, 0).unwrap()).unwrap();
     assert_eq!(source.run(2_000), SchedulerRunStop::Complete);
@@ -45,11 +45,16 @@ fn guest_service_effects_continue_with_callback_after_restore() {
         Some(41i32.to_be_bytes().as_slice())
     );
     assert_eq!(source.surface().pixels(), &[0, 7]);
-    let image = source.checkpoint().unwrap();
+    #[cfg(feature = "legacy-checkpoint")]
+    {
+        let image = source.checkpoint().unwrap();
 
-    let mut restored = HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 99).unwrap()).unwrap();
-    restored.restore_checkpoint(&image).unwrap();
-    assert_eq!(restored.checkpoint().unwrap(), image);
+        let mut restored =
+            HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 99).unwrap()).unwrap();
+        restored.restore_checkpoint(&image).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), image);
+    }
+    let mut restored = source;
     assert_eq!(restored.run(2_000), SchedulerRunStop::Complete);
     assert_eq!(
         restored.scheduler().thread_terminal_outcome(3),

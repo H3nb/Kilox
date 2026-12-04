@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#[cfg(feature = "legacy-checkpoint")]
 use std::{
     io::{self, Read, Write},
     process::{Command, Stdio},
@@ -8,6 +9,7 @@ use kilox::execution::{IntProgram, SchedulerMachine, SchedulerRunStop, Scheduler
 
 const PROOF: &[u8] = include_bytes!("fixtures/compiled/VectorProof.class");
 const SUBCLASS: &[u8] = include_bytes!("fixtures/compiled/InspectableVector.class");
+#[cfg(feature = "legacy-checkpoint")]
 const TRANSFER: &str = "KILOX_VECTOR_RESTORE";
 
 fn machine() -> SchedulerMachine {
@@ -33,6 +35,30 @@ fn finish(mut vm: SchedulerMachine) {
     );
 }
 
+fn inside_vector_insertion() -> SchedulerMachine {
+    let mut vm = machine();
+    for _ in 0..2_000 {
+        vm.step();
+        if vm.thread_frame_owner_name(1, 1) == Some(b"java/util/Vector")
+            && vm.thread_frame_method_signature(1, 1)
+                == Some((b"insertElementAt", b"(Ljava/lang/Object;I)V"))
+        {
+            // Step through the receiver load and monitor entry before capturing.
+            vm.step();
+            vm.step();
+            return vm;
+        }
+    }
+    panic!("Vector probe did not reach insertElementAt");
+}
+
+#[test]
+fn vector_growth_preserves_guest_fields() {
+    let vm = inside_vector_insertion();
+    finish(vm);
+}
+
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn vector_growth_and_guest_fields_resume_in_a_fresh_process() {
     let mut vm = machine();
@@ -45,39 +71,27 @@ fn vector_growth_and_guest_fields_resume_in_a_fresh_process() {
         return;
     }
 
-    for _ in 0..2_000 {
-        vm.step();
-        if vm.thread_frame_owner_name(1, 1) == Some(b"java/util/Vector")
-            && vm.thread_frame_method_signature(1, 1)
-                == Some((b"insertElementAt", b"(Ljava/lang/Object;I)V"))
-        {
-            // Step through the receiver load and monitor entry before capturing.
-            vm.step();
-            vm.step();
-            let image = vm.checkpoint().unwrap();
-            finish(vm);
+    let vm = inside_vector_insertion();
+    let image = vm.checkpoint().unwrap();
+    finish(vm);
 
-            let mut child = Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "vector_growth_and_guest_fields_resume_in_a_fresh_process",
-                ])
-                .env(TRANSFER, "1")
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap();
-            child.stdin.take().unwrap().write_all(&image).unwrap();
-            let output = child.wait_with_output().unwrap();
-            assert!(
-                output.status.success(),
-                "{} {}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr),
-            );
-            return;
-        }
-    }
-    panic!("Vector probe did not reach insertElementAt");
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "vector_growth_and_guest_fields_resume_in_a_fresh_process",
+        ])
+        .env(TRANSFER, "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(&image).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
 }

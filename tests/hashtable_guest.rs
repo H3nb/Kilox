@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#[cfg(feature = "legacy-checkpoint")]
 use std::{
     io::{self, Read, Write},
     process::{Command, Stdio},
@@ -34,6 +35,32 @@ fn hashtable_dispatches_colliding_keys_and_rehash_overrides() {
     }
 }
 
+fn pending_equality() -> SchedulerMachine {
+    let program = IntProgram::prepare_scheduler_bundle_from_bytes(
+        CLASSES,
+        &[(OWNER, b"answer", b"()I"), (OWNER, b"idle", b"()I")],
+    )
+    .unwrap();
+    let mut machine = SchedulerMachine::new(program).unwrap();
+    for _ in 0..10_000 {
+        machine.step();
+        if machine.thread_frame_method_signature(1, 2)
+            != Some((b"equals", b"(Ljava/lang/Object;)Z"))
+        {
+            continue;
+        }
+        return machine;
+    }
+    panic!("fixture did not reach guest equality");
+}
+
+#[test]
+fn hashtable_completes_pending_guest_equality() {
+    let mut machine = pending_equality();
+    finish(&mut machine);
+}
+
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn hashtable_restores_pending_equality_in_a_fresh_process() {
     const TRANSFER: &str = "KILOX_HASHTABLE_CHECKPOINT";
@@ -51,37 +78,30 @@ fn hashtable_restores_pending_equality_in_a_fresh_process() {
         finish(&mut machine);
         return;
     }
-    for _ in 0..10_000 {
-        machine.step();
-        if machine.thread_frame_method_signature(1, 2)
-            != Some((b"equals", b"(Ljava/lang/Object;)Z"))
-        {
-            continue;
-        }
-        let image = machine.checkpoint().unwrap();
-        finish(&mut machine);
-        let mut child = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "hashtable_restores_pending_equality_in_a_fresh_process",
-            ])
-            .env(TRANSFER, "1")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        child.stdin.take().unwrap().write_all(&image).unwrap();
-        let output = child.wait_with_output().unwrap();
-        assert!(
-            output.status.success(),
-            "{} {}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        return;
-    }
-    panic!("fixture did not reach guest equality");
+
+    let mut machine = pending_equality();
+    let image = machine.checkpoint().unwrap();
+    finish(&mut machine);
+
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "hashtable_restores_pending_equality_in_a_fresh_process",
+        ])
+        .env(TRANSFER, "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(&image).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 fn finish(machine: &mut SchedulerMachine) {

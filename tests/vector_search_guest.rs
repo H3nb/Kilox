@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#[cfg(feature = "legacy-checkpoint")]
 use std::{
     io::{self, Read, Write},
     process::{Command, Stdio},
@@ -40,6 +41,29 @@ fn finish(mut machine: SchedulerMachine) {
     );
 }
 
+fn inside_guest_equality() -> SchedulerMachine {
+    let mut machine = machine();
+    for _ in 0..3_000 {
+        machine.step();
+        if machine.thread_frame_method_signature(1, 1)
+            == Some((b"contains", b"(Ljava/lang/Object;)Z"))
+            && machine.thread_frame_owner_name(1, 2) == Some(b"SearchKey")
+            && machine.thread_frame_method_signature(1, 2)
+                == Some((b"equals", b"(Ljava/lang/Object;)Z"))
+        {
+            return machine;
+        }
+    }
+    panic!("fixture did not reach its equality override");
+}
+
+#[test]
+fn guest_vector_equality_releases_the_monitor() {
+    let machine = inside_guest_equality();
+    finish(machine);
+}
+
+#[cfg(feature = "legacy-checkpoint")]
 #[test]
 fn guest_vector_equality_dispatch_resumes_and_releases_the_monitor() {
     const TRANSFER: &str = "KILOX_VECTOR_SEARCH_RESTORE";
@@ -53,37 +77,27 @@ fn guest_vector_equality_dispatch_resumes_and_releases_the_monitor() {
         return;
     }
 
-    for _ in 0..3_000 {
-        machine.step();
-        if machine.thread_frame_method_signature(1, 1)
-            == Some((b"contains", b"(Ljava/lang/Object;)Z"))
-            && machine.thread_frame_owner_name(1, 2) == Some(b"SearchKey")
-            && machine.thread_frame_method_signature(1, 2)
-                == Some((b"equals", b"(Ljava/lang/Object;)Z"))
-        {
-            let image = machine.checkpoint().unwrap();
-            finish(machine);
-            let mut child = Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "guest_vector_equality_dispatch_resumes_and_releases_the_monitor",
-                ])
-                .env(TRANSFER, "1")
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap();
-            child.stdin.take().unwrap().write_all(&image).unwrap();
-            let output = child.wait_with_output().unwrap();
-            assert!(
-                output.status.success(),
-                "{} {}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr),
-            );
-            return;
-        }
-    }
-    panic!("fixture did not reach its equality override");
+    let machine = inside_guest_equality();
+    let image = machine.checkpoint().unwrap();
+    finish(machine);
+
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "guest_vector_equality_dispatch_resumes_and_releases_the_monitor",
+        ])
+        .env(TRANSFER, "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(&image).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
 }

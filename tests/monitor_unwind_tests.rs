@@ -79,10 +79,14 @@ fn static_method_shares_the_class_monitor_and_unwinds_only_exited_claims() {
         .unwrap();
     assert_eq!(vm.monitor_owner(mirror), Some(1));
     assert_eq!(vm.monitor_reentry_count(mirror), Some(2)); // static method + block
-    let image = vm.checkpoint().unwrap();
-    let mut restored = machine(&[b"holder", b"contender"]);
-    restored.restore_checkpoint(&image).unwrap();
-    assert_eq!(restored.checkpoint().unwrap(), image);
+    #[cfg(feature = "legacy-checkpoint")]
+    {
+        let image = vm.checkpoint().unwrap();
+        let mut restored = machine(&[b"holder", b"contender"]);
+        restored.restore_checkpoint(&image).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), image);
+    }
+    let mut restored = vm;
     let mirror = restored
         .static_object_field(b"mirror", b"Ljava/lang/Object;")
         .unwrap();

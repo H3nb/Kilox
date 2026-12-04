@@ -29,28 +29,25 @@ fn resource_only_class_names_initialize_targets_once_and_keep_mirror_identity() 
     let open = || {
         MidletRuntime::new_from_package(jar, None, 1, Surface::new(4, 4, BLACK).unwrap()).unwrap()
     };
-    let mut vm = open();
-    vm.run(10_000).unwrap();
-    vm.request_start().unwrap();
-    let thread = vm.session().scheduler().thread_id_at(0).unwrap();
-    let mut checkpoint = None;
-    for _ in 0..10_000 {
-        let scheduler = vm.session().scheduler();
-        if scheduler.thread_frame_owner_name(thread, 1) == Some(b"LookupTarget") {
-            assert_eq!(
-                scheduler.static_field(b"initialized", b"I"),
-                Some(Value::Int(0))
-            );
-            checkpoint = Some(vm.checkpoint().unwrap());
-            break;
+    let at_initializer = || {
+        let mut vm = open();
+        vm.run(10_000).unwrap();
+        vm.request_start().unwrap();
+        let thread = vm.session().scheduler().thread_id_at(0).unwrap();
+        for _ in 0..10_000 {
+            let scheduler = vm.session().scheduler();
+            if scheduler.thread_frame_owner_name(thread, 1) == Some(b"LookupTarget") {
+                assert_eq!(
+                    scheduler.static_field(b"initialized", b"I"),
+                    Some(Value::Int(0))
+                );
+                return vm;
+            }
+            vm.step().unwrap();
         }
-        vm.step().unwrap();
-    }
-    let mut resumed = open();
-    resumed
-        .restore_checkpoint(&checkpoint.expect("stop at initializer entered by runtime name"))
-        .unwrap();
-    for runtime in [&mut vm, &mut resumed] {
+        panic!("stop at initializer entered by runtime name");
+    };
+    for mut runtime in [at_initializer(), at_initializer()] {
         runtime.run(10_000).unwrap();
         assert_eq!(runtime.state(), Some(MidletState::Active));
         assert_eq!(

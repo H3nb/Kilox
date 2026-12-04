@@ -58,10 +58,14 @@ fn named_image_loads_suite_resources_and_reports_io_failures() {
         &[0xff000000, 0xff123456, 0xffffffff]
     );
 
-    let checkpoint = source.checkpoint().unwrap();
-    let mut restored = session();
-    restored.restore_checkpoint(&checkpoint).unwrap();
-    assert_eq!(restored.checkpoint().unwrap(), checkpoint);
+    #[cfg(feature = "legacy-checkpoint")]
+    {
+        let checkpoint = source.checkpoint().unwrap();
+        let mut restored = session();
+        restored.restore_checkpoint(&checkpoint).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), checkpoint);
+    }
+    let restored = source;
     let restored_image = restored
         .scheduler()
         .static_object_field(b"image", b"Ljavax/microedition/lcdui/Image;")
