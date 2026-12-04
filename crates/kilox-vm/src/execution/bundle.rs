@@ -88,7 +88,6 @@ pub(super) fn build_class_environment_with_guest_count(
     rms_binding::register_classes(&mut environment);
     rms_enumeration::register_classes(&mut environment, classlib)?;
     class_reflection::register_classes(&mut environment);
-    timer::register(&mut environment);
     let media = allow_session_services && media::referenced(class_files);
     let media_listeners = media && media::listeners_referenced(class_files);
     boxed_integral::Kind::Long.register_if_used(&mut environment, class_files, media_listeners);
@@ -732,9 +731,6 @@ pub(super) fn build_class_environment_with_guest_count(
         })
     }) {
         data_output::ensure_field(&mut environment, &mut fields, 0)?;
-    }
-    if timer::referenced(class_files) {
-        timer::enable_fields(&mut environment, &mut fields)?;
     }
     ui::displayable::install_displayable_fields(&mut environment, &mut fields, class_files)?;
     form_binding::install_item_fields(&mut environment, &mut fields)?;
@@ -2381,7 +2377,6 @@ fn prepare_bundle_program_inner(
                                 || (c.id == ClassId::PrintStream
                                     && print_stream::has_layout(&environment))
                                 || (c.id == ClassId::Command && !c.declared_fields.is_empty())
-                                || (c.id == ClassId::Timer && timer::has_layout(&environment, c.id))
                                 || (checked_exception::is_dispatch_method(name, descriptor)
                                     && environment.is_throwable(c.id))
                         }))
@@ -2781,9 +2776,6 @@ pub(super) fn enqueue_bundle_method(
     }
     if owner == ClassId::DataInputStream {
         return data_input::enqueue(member_index, queue, pc);
-    }
-    if timer::is_class(owner) {
-        return timer::enqueue(owner, member_index, queue, pc);
     }
     if matches!(owner, ClassId::MediaManager | ClassId::PcmPlayer) {
         return media::enqueue(owner, member_index, queue, pc);

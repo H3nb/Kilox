@@ -169,9 +169,10 @@ Fase 1 (Stabilisasi, WASM, & Pembersihan Utang Terbesar)
 > **Rasional:** Memisahkan `kilox-vm` (saat ini 79.348 baris / ~70% total Rust) dari kode MIDP dan codec audio membuat codebase mudah dipahami Agen AI, mempercepat kompilasi, dan menjadi syarat wajib sebelum Save State modern dan ekspansi multi-profil.
 
 ### `P3.1` · Migrasi Batch 1 (`RecordComparator`, `StringBuffer`, `Timer`) ke `classlib/src/`
-- **File Target:** `classlib/src/java/lang/StringBuffer.java`, `classlib/src/java/util/{Timer,TimerTask}.java`, `classlib/src/javax/microedition/rms/RecordComparator.java`, `crates/kilox-vm/src/execution/{string_buffer,timer,state,bytecode}.rs`.
-- **Keputusan Implementasi:** Kerjakan **1 kelas per commit** (`RecordComparator` → `StringBuffer` → `Timer`). Hapus `ObjectBody::StringBuffer` dan kurangi varian `ClassId`.
-- **Verifikasi & DoD:** `python tools/build_classlib.py --check` dan seluruh tes `string_buffer_*`, `midp_timer_tests`, `rms_*` lulus.
+- **Status:** Selesai. Classlib, format, Clippy, dan FFI Wasm lulus. Suite workspace mencatat 895 tes lulus dan 3 benchmark diabaikan, termasuk verifikasi RMS, salinan dan monitor `StringBuffer`, serta deadline dan pembatalan `Timer`.
+- Deklarasi dan konstanta `RecordComparator` dimuat dari classlib. Identitas antarmuka RMS tetap dipakai oleh dispatch native. [JSR-118 RecordComparator, Field Detail dan Method Detail](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/rms/RecordComparator.html).
+- `StringBuffer` merutekan kapasitas, mutasi, dan penguncian melalui `char[]` serta monitor Java. Konstruktor `String(StringBuffer)` mengambil snapshot tersinkron. [JSR-139 StringBuffer, Constructor dan Method Detail](https://nikita36078.github.io/J2ME_Docs/docs/cldc-1.1/java/lang/StringBuffer.html).
+- `Timer` dan `TimerTask` menyimpan antrean di classlib. Worker Java menggunakan `Thread`, jam guest, dan `Object.wait(long)` yang deadline-nya dapat dibaca host. [JSR-118 Timer, schedule dan cancel](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/java/util/Timer.html) · [TimerTask, cancel dan scheduledExecutionTime](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/java/util/TimerTask.html).
 
 ---
 

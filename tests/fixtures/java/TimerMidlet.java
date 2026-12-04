@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package timers;
 
+import java.util.Date;
 import java.util.Timer;
 import java.util.TimerTask;
 import javax.microedition.midlet.MIDlet;
@@ -15,9 +16,24 @@ public final class TimerMidlet extends MIDlet {
     static int invalidCalls;
     static long delayTime;
     static long rateTimes;
+    static long datedFirst;
+    static long datedLast;
 
     protected void startApp() {
         timer = new Timer();
+        long now = System.currentTimeMillis();
+        if (now == 1000) {
+            timer.scheduleAtFixedRate(new TimerProbe(6), new Date(996), 2);
+            TimerProbe removed = new TimerProbe(4);
+            timer.schedule(removed, 1);
+            timer.schedule(new TimerProbe(3), new Date(1004));
+            if (!removed.cancel()) badRuns++;
+            return;
+        }
+        if (now == 2000) {
+            timer.schedule(new TimerProbe(4), new Date(9223372036854775807L));
+            return;
+        }
         timer.schedule(new TimerProbe(3), 20);
         TimerProbe delayed = new TimerProbe(1);
         timer.schedule(delayed, 2, 3);
@@ -81,6 +97,12 @@ final class TimerProbe extends TimerTask {
         } else if (kind == 5) {
             TimerMidlet.otherRuns++;
             throw null;
+        } else if (kind == 6) {
+            TimerMidlet.rateRuns++;
+            long scheduled = scheduledExecutionTime();
+            if (TimerMidlet.rateRuns == 1) TimerMidlet.datedFirst = scheduled;
+            TimerMidlet.datedLast = scheduled;
+            if (TimerMidlet.rateRuns == 3 && !cancel()) TimerMidlet.badRuns++;
         } else {
             TimerMidlet.badRuns++;
         }

@@ -8,4 +8,6 @@ public class Object {
     public int hashCode() { return 0; }
     public String toString() { return ""; }
     public final Class getClass() { return null; }
+    public final void wait(long millis) throws InterruptedException {}
+    public final void notifyAll() {}
 }

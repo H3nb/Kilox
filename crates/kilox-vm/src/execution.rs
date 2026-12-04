@@ -54,7 +54,6 @@ mod switch;
 mod system;
 mod text_field_value;
 mod thread_scheduler;
-mod timer;
 mod ui;
 mod writer;
 use crate::class_library::string::JavaString;

@@ -80,8 +80,6 @@ pub(in crate::execution) fn class_tag(class: ClassId) -> u16 {
         ClassId::Item => 63,
         ClassId::ItemStateListener => 64,
         ClassId::Choice => 65,
-        ClassId::Timer => 66,
-        ClassId::TimerTask => 67,
         ClassId::List => 68,
         ClassId::MediaManager => 69,
         ClassId::Player => 70,
@@ -290,7 +288,7 @@ pub(super) fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Opti
         29 => environment
             .class(ClassId::Command)
             .map(|_| ClassId::Command),
-        30 | 59..=76 | 85..=87 => {
+        30 | 59..=65 | 68..=76 | 85..=87 => {
             let id = match tag {
                 30 => ClassId::CommandListener,
                 59 => ClassId::Class,
@@ -300,8 +298,6 @@ pub(super) fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Opti
                 63 => ClassId::Item,
                 64 => ClassId::ItemStateListener,
                 65 => ClassId::Choice,
-                66 => ClassId::Timer,
-                67 => ClassId::TimerTask,
                 68 => ClassId::List,
                 69 => ClassId::MediaManager,
                 70 => ClassId::Player,

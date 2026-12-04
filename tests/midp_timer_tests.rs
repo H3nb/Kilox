@@ -128,3 +128,55 @@ fn timer_serializes_callbacks_and_wakes_the_sleeping_task() {
     let mut vm = with_sleeping_timer_task();
     finish(&mut vm);
 }
+
+fn start_at(wall_clock_millis: i64) -> MidletRuntime {
+    let mut vm = runtime();
+    vm.set_wall_clock_millis(wall_clock_millis);
+    assert_eq!(vm.run(4_096).unwrap(), SchedulerRunStop::Complete);
+    vm.request_start().unwrap();
+    assert_eq!(vm.run(4_096).unwrap(), SchedulerRunStop::Quiescent);
+    vm
+}
+
+#[test]
+fn date_tasks_use_the_guest_wall_clock_and_preserve_fixed_rate_catchup() {
+    let mut vm = start_at(1000);
+    check_fields(
+        &vm,
+        &[
+            (b"datedFirst", Value::Long(996)),
+            (b"datedLast", Value::Long(1000)),
+            (b"rateRuns", Value::Int(3)),
+        ],
+    );
+    assert_eq!(
+        vm.session().scheduler().next_timer_deadline(),
+        Some(4_000_000)
+    );
+    advance(&mut vm, 3, SchedulerRunStop::Quiescent);
+    check_fields(
+        &vm,
+        &[(b"onceRuns", Value::Int(0)), (b"badRuns", Value::Int(0))],
+    );
+    advance(&mut vm, 1, SchedulerRunStop::Complete);
+    check_fields(
+        &vm,
+        &[(b"onceRuns", Value::Int(1)), (b"badRuns", Value::Int(0))],
+    );
+    assert_eq!(vm.session().scheduler().next_timer_deadline(), None);
+}
+
+#[test]
+fn date_beyond_clock_horizon_waits_until_cancelled() {
+    let mut vm = start_at(2000);
+    assert_eq!(vm.session().scheduler().next_timer_deadline(), None);
+    assert_eq!(
+        vm.drive(i64::MAX as u64, 4_096).unwrap(),
+        SchedulerRunStop::Quiescent
+    );
+    check_fields(&vm, &[(b"badRuns", Value::Int(0))]);
+    vm.request_destroy(true).unwrap();
+    assert_eq!(vm.run(4_096).unwrap(), SchedulerRunStop::Complete);
+    assert_eq!(vm.session().scheduler().next_timer_deadline(), None);
+    assert_eq!(vm.state(), Some(MidletState::Destroyed));
+}

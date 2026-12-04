@@ -445,7 +445,6 @@ impl ClassEnvironment {
                         && !data_input::is_class(component.id)
                         && !data_output::is_class(component.id)
                         && !class_reflection::is_class(component.id)
-                        && !timer::is_class(component.id)
                         && !font::is_class(component.id)
                         && !matches!(component.id, ClassId::Error | ClassId::NoClassDefFoundError)
                         && !matches!(
@@ -474,11 +473,6 @@ impl ClassEnvironment {
                     self.bootstrap
                         .iter()
                         .filter(|class| class_reflection::is_class(class.id)),
-                )
-                .chain(
-                    self.bootstrap
-                        .iter()
-                        .filter(|class| timer::is_class(class.id)),
                 )
                 .chain(
                     self.bootstrap

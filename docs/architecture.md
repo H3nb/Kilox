@@ -32,7 +32,7 @@ kilox/
 │   └── kilox-desktop/     # minifb or opt-in winit windowing, cpal audio, disk RMS saves
 ├── android/              # CPU SurfaceView, input, AudioTrack and Activity host
 ├── src/lib.rs             # Thin root `kilox` facade re-exporting workspace crates
-├── classlib/              # Clean-room Java libraries (219 classes and interfaces in src/, compile-only stubs/)
+├── classlib/              # Clean-room Java libraries (224 classes and interfaces in src/, compile-only stubs/)
 │   └── kilox-classlib.jar # Reproducible 48.0 JAR built via `python tools/build_classlib.py`
 ├── assets/fonts/          # Bundled DejaVu and GNU Unifont inputs, bitmaps and upstream notices
 └── tests/                 # Integration tests & clean-room Java fixtures
@@ -40,7 +40,7 @@ kilox/
 
 ## Remaining Technical Debt (Tracked in `docs/AUDIT_EXECUTION_PLAN.md`)
 
-- **Legacy Java boundaries:** `RecordEnumeration` and `RecordFilter` get their declarations from classlib under their existing bootstrap IDs. The VM keeps the concrete enumeration state and builds its callback programs in `rms_enumeration/program.rs`. `RecordComparator`, `StringBuffer`, `Timer` and `HttpConnection` retain VM bindings. `Random`, `Hashtable`, `Vector`/`Stack` and `Layer`/`Sprite` run from classlib.
+- **Legacy Java boundaries:** Classlib declares `RecordEnumeration`, `RecordFilter`, and `RecordComparator` under their existing RMS bootstrap IDs. The VM owns concrete enumeration state and builds its callback programs in `rms_enumeration/program.rs`. `StringBuffer` stores an ordinary `char[]`. `String(StringBuffer)` takes a synchronized snapshot through `toString`. `Timer` and `TimerTask` own their queue in Java. Their worker uses guest `Thread` and `Object.wait(long)`, making pending deadlines visible through the scheduler's existing monitor waits. A later schedule can restart the worker after an empty queue. `Random`, `Hashtable`, `Vector`/`Stack`, and `Layer`/`Sprite` also run from classlib. `HttpConnection` retains its VM binding.
 
 ## Host Boundary Contract
 

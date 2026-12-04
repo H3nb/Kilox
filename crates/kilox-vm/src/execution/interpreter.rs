@@ -2080,13 +2080,6 @@ impl IntMachine {
                 .and_then(|context| context.session_services.as_deref());
             return self.step_form(current, call, instruction.pc, owns_monitor, services);
         }
-        if matches!(
-            instruction.op,
-            Op::TimerCall(_) | Op::TimerPoll | Op::TimerFinish
-        ) {
-            self.outcome = MachineOutcome::Failed(ExecutionError::SessionServiceUnavailable);
-            return Step::Failed(ExecutionError::SessionServiceUnavailable);
-        }
         if let Op::Media(call) = instruction.op {
             let services = scheduler
                 .as_ref()

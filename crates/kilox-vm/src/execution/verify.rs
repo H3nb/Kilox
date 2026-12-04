@@ -1231,35 +1231,6 @@ impl MethodProgram {
                     }
                     vec![index + 1]
                 }
-                Op::TimerCall(call) => {
-                    for parameter in call
-                        .parameters_in(environment)
-                        .into_iter()
-                        .rev()
-                        .chain([ValueType::Reference(call.owner())])
-                    {
-                        if !assignable_to(
-                            pop_type(&mut out.stack, instruction.pc)?,
-                            parameter,
-                            environment,
-                        ) {
-                            return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
-                        }
-                    }
-                    match call.result() {
-                        ReturnType::Int => out.stack.push(VerificationValue::Int),
-                        ReturnType::Long => out.stack.push(VerificationValue::Long),
-                        ReturnType::Void => {}
-                        _ => unreachable!("timer result type"),
-                    }
-                    vec![index + 1]
-                }
-                Op::TimerPoll => {
-                    out.stack
-                        .push(VerificationValue::Reference(ClassId::TimerTask));
-                    vec![index + 1]
-                }
-                Op::TimerFinish => vec![index + 1],
                 Op::ClassCall(call) => {
                     for parameter in call.parameters().iter().rev() {
                         let parameter = match call {
@@ -2380,8 +2351,6 @@ pub(super) fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::Class
         | ClassId::Math
         | ClassId::System
-        | ClassId::Timer
-        | ClassId::TimerTask
         | ClassId::MediaManager
         | ClassId::PcmPlayer
         | ClassId::Image
@@ -2629,8 +2598,6 @@ pub(super) fn exception_constructor_id(class: ClassId, root_count: usize) -> Opt
         | ClassId::InstantiationException
         | ClassId::IllegalAccessException
         | ClassId::Math
-        | ClassId::Timer
-        | ClassId::TimerTask
         | ClassId::MediaManager
         | ClassId::Player
         | ClassId::PcmPlayer
@@ -2873,8 +2840,6 @@ pub(super) fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::Math => Some("java.lang.Math"),
         ClassId::InstantiationException => Some("java.lang.InstantiationException"),
         ClassId::IllegalAccessException => Some("java.lang.IllegalAccessException"),
-        ClassId::Timer => Some("java.util.Timer"),
-        ClassId::TimerTask => Some("java.util.TimerTask"),
         ClassId::MediaManager => Some("javax.microedition.media.Manager"),
         ClassId::Player => Some("javax.microedition.media.Player"),
         ClassId::PcmPlayer => Some("kilox.internal.PcmPlayer"),

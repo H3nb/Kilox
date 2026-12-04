@@ -156,12 +156,12 @@ impl SchedulerMachine {
                 let effective_millis = if millis == 0 && nanos > 0 { 1 } else { millis };
                 let deadline = if effective_millis > 0 {
                     let base_now = now_nanos.unwrap_or(0);
-                    Some(
-                        (effective_millis as u64)
-                            .saturating_mul(1_000_000)
-                            .saturating_add(base_now)
-                            .min(MAX_VIRTUAL_NANOS),
-                    )
+                    // A timeout beyond the clock horizon has no reachable deadline.
+                    // Waking early can spin a timed wait at the horizon.
+                    (effective_millis as u64)
+                        .checked_mul(1_000_000)
+                        .and_then(|delay| delay.checked_add(base_now))
+                        .filter(|&deadline| deadline <= MAX_VIRTUAL_NANOS)
                 } else {
                     None
                 };

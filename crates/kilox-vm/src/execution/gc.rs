@@ -300,7 +300,6 @@ pub(super) fn allocation_need(
                 None
             }
         }
-        Op::TimerCall(_) => Some(AllocationNeed::Object),
         Op::Media(call) => Some(media::allocation_need(call, frame, services, machine)),
         Op::ClassCall(call) => Some(class_reflection::allocation_need(machine, frame, call)),
         Op::RmsCall(rms_binding::RmsCall::GetRecord) => rms::record_read_allocation(
@@ -775,9 +774,6 @@ impl IntMachine {
             {
                 marker.object(object.id)?;
             }
-        }
-        for task in timer::pending_tasks(&self.program, &self.objects) {
-            marker.object(task)?;
         }
         marker.frames(&self.frames)?;
         for value in &self.static_fields {

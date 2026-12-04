@@ -243,7 +243,6 @@ impl SchedulerMachine {
         }) {
             return Err(HostEventError::UnfinishedConstruction);
         }
-        let timer = timer::worker_receiver(&self.engine.program, context);
         class_init::fail_frames(
             &self.engine.program,
             &mut self.engine.class_initialization,
@@ -253,11 +252,7 @@ impl SchedulerMachine {
         context.frames.clear();
         context.blocked = None;
         context.terminal = Some(SchedulerTerminalOutcome::HostTerminated(outcome));
-        if let Some(timer) = timer {
-            self.retire_timer_worker(index, timer, true);
-        } else {
-            self.retire_java_thread(index);
-        }
+        self.retire_java_thread(index);
         self.wake_class_initialization_waiters();
         Ok(())
     }
@@ -1134,7 +1129,6 @@ impl SchedulerMachine {
             .map(|context| context.frames.len())
             .sum();
         let owns_monitor = self.owns_explicit_monitor(thread_id, &context.frames);
-        let worker = timer::worker_receiver(&self.engine.program, context);
         let current_thread = context.guest_thread.or(context.implicit_thread);
 
         self.engine.frames = std::mem::take(&mut self.contexts[context_index].frames);
@@ -1153,20 +1147,6 @@ impl SchedulerMachine {
         {
             let now = services.as_deref().map(SessionServiceHandler::now_nanos);
             self.step_java_thread(call, pc, owns_monitor, now)
-        } else if matches!(op, Op::TimerCall(_) | Op::TimerPoll | Op::TimerFinish) {
-            let now = services.as_deref().map(SessionServiceHandler::now_nanos);
-            (self.step_timer(op, pc, owns_monitor, now), false, None)
-        } else if op == Op::ReturnVoid
-            && self.engine.frames.len() == 1
-            && worker.is_some_and(|timer| self.rearm_timer_worker(timer))
-        {
-            (
-                Step::Advanced {
-                    next_pc: self.engine.pc(),
-                },
-                false,
-                None,
-            )
         } else {
             let mut scheduler_context = SchedulerInstructionContext {
                 thread_id,
@@ -1218,11 +1198,7 @@ impl SchedulerMachine {
                 self.contexts[context_index].terminal =
                     Some(SchedulerTerminalOutcome::ReturnedVoid);
                 self.finish_selected(thread_id);
-                if let Some(timer) = worker {
-                    self.retire_timer_worker(context_index, timer, false);
-                } else {
-                    self.retire_java_thread(context_index);
-                }
+                self.retire_java_thread(context_index);
                 SchedulerStep::ReturnedVoid {
                     thread_id,
                     method_id,
@@ -1321,11 +1297,7 @@ impl SchedulerMachine {
                 self.contexts[context_index].terminal =
                     Some(SchedulerTerminalOutcome::Uncaught(object));
                 self.finish_selected(thread_id);
-                if let Some(timer) = worker {
-                    self.retire_timer_worker(context_index, timer, true);
-                } else {
-                    self.retire_java_thread(context_index);
-                }
+                self.retire_java_thread(context_index);
                 SchedulerStep::Uncaught {
                     thread_id,
                     method_id,
@@ -1469,16 +1441,7 @@ impl SchedulerMachine {
                 need_timer_wake,
                 need_media_pump,
             );
-            need_timer_wake = matches!(
-                next_op,
-                Some(
-                    Op::JavaThread(_)
-                        | Op::ObjectMonitor(_)
-                        | Op::TimerCall(_)
-                        | Op::TimerPoll
-                        | Op::TimerFinish
-                )
-            );
+            need_timer_wake = matches!(next_op, Some(Op::JavaThread(_) | Op::ObjectMonitor(_)));
             need_media_pump = self.engine.uses_media
                 && (matches!(next_op, Some(Op::Media(_)))
                     || matches!(

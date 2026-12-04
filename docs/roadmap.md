@@ -23,7 +23,7 @@ Development is organized around concrete, observable milestones. Use the [AI exe
   - Register-hoisted `hot_loop.rs` / `hot_ops.rs` fast path, `IntFrame` buffer pooling, and GC preflight memoization (commercial smoke sweep: 69.4% → 87.8% passing 60 ticks, 62.8% → 78.4% rendering frames).
   - Durable disk RMS saves (`RecordSlot`) and host-neutral audio (`kilox-audio`: `rustysynth` SF2 MIDI + PCM mixer) wired to `cpal` in `kilox-desktop`.
   - Shared `kilox-3d` software rasterizer powering JSR-184 M3G 1.1, JSR-239 OpenGL ES 1.1/EGL + `java.nio`, and Mascot Capsule Micro3D v3 (bounded MBAC v5).
-  - Clean-room `classlib/src/` expansion to 219 classes and interfaces (Nokia UI 1.1 2D, LCDUI widgets, JSR-120 WMA, JSR-135 controls, GCF connections, and vendor shims).
+  - Clean-room `classlib/src/` expansion to 224 classes and interfaces (including CLDC `StringBuffer`, MIDP timers, and vendor shims).
   - Owned `Send + 'static` runtime and Rust embedding facade, with a host RMS storage contract and optional filesystem adapters.
   - ARM64 Android CPU embedding tested on hardware with a clean-room MIDlet, lifecycle, input, RMS, and streaming PCM.
   - Split VM and MIDP crates, retired legacy VM checkpoints, and migrated Random, Hashtable, Vector/Stack and Layer/Sprite to Java.
