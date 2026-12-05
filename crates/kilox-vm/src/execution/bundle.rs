@@ -320,7 +320,10 @@ pub(super) fn build_class_environment_with_guest_count(
         let owner = ClassId::User(class_index as u16);
         let owner_name = class.class_name_bytes().unwrap_or(b"<unknown>");
         let class_fields_start = fields.len();
-        if class_index < guest_class_count
+        // ByteArrayOutputStream's layout has always shared the bundle field quota.
+        let counts_toward_limit =
+            class_index < guest_class_count || owner_name == b"java/io/ByteArrayOutputStream";
+        if counts_toward_limit
             && class.fields.len() > limits.fields.saturating_sub(class_fields_start)
         {
             return Err(error(
@@ -640,78 +643,12 @@ pub(super) fn build_class_environment_with_guest_count(
         list::register_constant(&mut environment, &mut fields)?;
     }
     font::register_constants(class_files, &mut environment, &mut fields)?;
-    let allocates_byte_array_output = class_files.iter().enumerate().any(|(index, class)| {
-        let references_class = class.constant_pool.iter().any(|constant| {
-            matches!(constant, Constant::Class { name_index }
-                if class.utf8_bytes(*name_index)
-                    == Some(b"java/io/ByteArrayOutputStream".as_slice()))
-        });
-        references_class
-            && class.methods.iter().any(|member| {
-                let (Some(code), Some(descriptor)) = (
-                    member.code.as_ref(),
-                    class.utf8_bytes(member.descriptor_index),
-                ) else {
-                    return false;
-                };
-                let Some((parameters, return_type)) =
-                    parse_reference_descriptor_in(descriptor, &environment)
-                else {
-                    return false;
-                };
-                MethodProgram::decode_typed_with_admission(
-                    code,
-                    parameters,
-                    return_type,
-                    ClassId::User(index as u16),
-                    class.utf8_bytes(member.name_index) == Some(b"<init>".as_slice()),
-                    OpcodeAdmission {
-                        calls: true,
-                        references: true,
-                        monitors: true,
-                        large_methods: midlet,
-                    },
-                    member.access_flags & ACC_STATIC != 0,
-                )
-                .is_ok_and(|method| {
-                    method.instructions.iter().any(|instruction| {
-                        matches!(instruction.op, Op::New(cp)
-                            if referenced_class_name(class, cp, instruction.pc).ok()
-                                == Some(b"java/io/ByteArrayOutputStream".as_slice()))
-                    })
-                })
-            })
-    });
-    if print_stream::has_standard(&environment)
-        || allocates_byte_array_output
-        || environment
-            .users
-            .iter()
-            .any(|class| environment.is_class_assignable(class.id, ClassId::ByteArrayOutputStream))
-        || fields.iter().any(|field| {
-            matches!(
-                field.value_type,
-                ValueType::Reference(ClassId::ByteArrayOutputStream)
-            )
-        })
-    {
+    if print_stream::has_standard(&environment) {
         byte_io::ensure_fields(&mut environment, &mut fields, 0)?;
     } else {
         rebuild_instance_layouts(&mut environment, &mut fields)?;
     }
     print_stream::install_fields(&mut environment, &mut fields)?;
-    if media
-        || class_files.iter().any(|class| {
-            class.constant_pool.iter().any(|constant| {
-                matches!(
-                    constant, Constant::Class { name_index }
-                        if class.utf8_bytes(*name_index) == Some(byte_input::BUFFER_NAME)
-                )
-            })
-        })
-    {
-        byte_input::ensure_fields(&mut environment, &mut fields, 0)?;
-    }
     if class_files.iter().any(|class| {
         class.constant_pool.iter().any(|constant| {
             matches!(
@@ -1368,9 +1305,6 @@ fn prepare_bundle_program_inner(
                             instruction.pc,
                             PrepareErrorKind::InvalidClassReference,
                         ));
-                    }
-                    if byte_io::is_class(allocated) {
-                        byte_io::ensure_fields(&mut environment, &mut fields, instruction.pc)?;
                     }
                     instruction.op = Op::AllocateObject(allocated);
                     active_classes.insert(allocated);
@@ -2364,10 +2298,8 @@ fn prepare_bundle_program_inner(
                                         | ClassId::RecordEnumerationImpl
                                 )
                                 || (c.id == ClassId::Thread && !c.declared_fields.is_empty())
-                                || (c.id == ClassId::ByteArrayOutputStream
+                                || (c.id == ClassId::StandardOutputSink
                                     && !c.declared_fields.is_empty())
-                                || (c.id == ClassId::ByteArrayInputStream
-                                    && byte_input::has_layout(&environment))
                                 || (c.id == ClassId::DataInputStream
                                     && data_input::has_layout(&environment))
                                 || (c.id == ClassId::InputStreamReader

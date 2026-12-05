@@ -624,12 +624,12 @@ pub(super) fn install_standard(vm: &mut IntMachine) -> Result<(), ExecutionError
         vm.program.fields[class.declared_fields[1]].slot,
     ];
     for slot in slots {
-        let sink = vm.allocate_object(ClassId::ByteArrayOutputStream)?;
+        let sink = vm.allocate_object(ClassId::StandardOutputSink)?;
         let storage = vm.allocate_array(
             ClassId::ByteArray,
             byte_array_output::DEFAULT_BUFFER_CAPACITY as usize,
         )?;
-        vm.commit_stream(sink, Some(storage), 0);
+        vm.commit_stream(sink, Some(storage), 0)?;
         heap_object_mut(&mut vm.objects, sink)
             .unwrap()
             .construction_complete = true;
@@ -649,24 +649,6 @@ pub(super) fn standard_error_field(
     environment
         .resolve_field(fields, SYSTEM, b"err", STREAM_DESCRIPTOR)
         .filter(|&field| fields[field].is_static)
-}
-
-pub(super) fn is_standard_sink(vm: &IntMachine, receiver: ObjectId) -> bool {
-    STANDARD_NAMES.into_iter().any(|name| {
-        let Some(Value::Object(stream)) =
-            vm.static_field_for_class(SYSTEM_NAME, name, STREAM_DESCRIPTOR)
-        else {
-            return false;
-        };
-        let Some(Value::Object(sink)) = heap_object(&vm.objects, stream)
-            .and_then(ObjectRecord::instance_fields)
-            .and_then(|fields| fields.first())
-            .copied()
-        else {
-            return false;
-        };
-        sink == receiver
-    })
 }
 
 fn standard_bytes<'a>(vm: &'a IntMachine, name: &[u8]) -> Option<&'a [i8]> {

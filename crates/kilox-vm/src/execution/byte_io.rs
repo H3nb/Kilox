@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Memory-only CLDC 1.1 output streams. Instance fields own all guest state.
+//! OutputStream defaults and the bounded host diagnostics sink.
 
 use super::*;
 use crate::class_library::byte_array_output::{self as buffer, BufferError, BufferWrite};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum IoMethod {
+enum IoMethod {
     OutputConstructor,
-    Constructor,
-    SizedConstructor,
     WriteArray,
     DefaultWriteRange,
     AbstractWriteByte,
@@ -17,16 +15,10 @@ pub(super) enum IoMethod {
     Close,
     WriteByte,
     WriteRange,
-    Size,
-    Reset,
-    Copy,
-    Text,
 }
 
 const METHODS: &[IoMethod] = &[
     IoMethod::OutputConstructor,
-    IoMethod::Constructor,
-    IoMethod::SizedConstructor,
     IoMethod::WriteArray,
     IoMethod::DefaultWriteRange,
     IoMethod::AbstractWriteByte,
@@ -35,10 +27,6 @@ const METHODS: &[IoMethod] = &[
     IoMethod::Close,
     IoMethod::WriteByte,
     IoMethod::WriteRange,
-    IoMethod::Size,
-    IoMethod::Reset,
-    IoMethod::Copy,
-    IoMethod::Text,
 ];
 
 impl IoMethod {
@@ -50,48 +38,34 @@ impl IoMethod {
             | Self::BaseFlush
             | Self::BaseClose
             | Self::AbstractWriteByte => ClassId::OutputStream,
-            _ => ClassId::ByteArrayOutputStream,
+            _ => ClassId::StandardOutputSink,
         }
     }
     fn signature(self) -> (&'static [u8], &'static [u8]) {
         match self {
-            Self::OutputConstructor | Self::Constructor => (b"<init>", b"()V"),
-            Self::SizedConstructor => (b"<init>", b"(I)V"),
+            Self::OutputConstructor => (b"<init>", b"()V"),
             Self::WriteArray => (b"write", b"([B)V"),
             Self::DefaultWriteRange | Self::WriteRange => (b"write", b"([BII)V"),
             Self::AbstractWriteByte | Self::WriteByte => (b"write", b"(I)V"),
             Self::BaseFlush => (b"flush", b"()V"),
             Self::BaseClose | Self::Close => (b"close", b"()V"),
-            Self::Size => (b"size", b"()I"),
-            Self::Reset => (b"reset", b"()V"),
-            Self::Copy => (b"toByteArray", b"()[B"),
-            Self::Text => (b"toString", b"()Ljava/lang/String;"),
         }
     }
     fn constructor(self) -> bool {
-        matches!(
-            self,
-            Self::OutputConstructor | Self::Constructor | Self::SizedConstructor
-        )
+        self == Self::OutputConstructor
     }
     fn call(self) -> Option<IoCall> {
         Some(match self {
             Self::WriteByte => IoCall::WriteByte,
             Self::WriteRange => IoCall::WriteRange,
             Self::Close => IoCall::Close,
-            Self::Size => IoCall::Size,
-            Self::Reset => IoCall::Reset,
-            Self::Copy => IoCall::Copy,
             _ => return None,
         })
     }
 }
 
 pub(super) fn is_class(class: ClassId) -> bool {
-    matches!(
-        class,
-        ClassId::OutputStream | ClassId::ByteArrayOutputStream
-    )
+    matches!(class, ClassId::OutputStream | ClassId::StandardOutputSink)
 }
 
 pub(super) fn uses(program: &IntProgram) -> bool {
@@ -114,8 +88,8 @@ pub(super) fn register_classes(environment: &mut ClassEnvironment) {
             true,
         ),
         (
-            ClassId::ByteArrayOutputStream,
-            b"java/io/ByteArrayOutputStream".as_slice(),
+            ClassId::StandardOutputSink,
+            b"org/kilox/internal/StandardOutputSink".as_slice(),
             ClassId::OutputStream,
             false,
         ),
@@ -137,11 +111,8 @@ pub(super) fn register_classes(environment: &mut ClassEnvironment) {
     }
     for &method in METHODS {
         let (name, descriptor) = method.signature();
-        environment
-            .class_mut(method.owner())
-            .unwrap()
-            .methods
-            .push(MethodDeclaration {
+        if let Some(class) = environment.class_mut(method.owner()) {
+            class.methods.push(MethodDeclaration {
                 name: name.to_vec(),
                 descriptor: descriptor.to_vec(),
                 access_flags: if method == IoMethod::AbstractWriteByte {
@@ -151,6 +122,7 @@ pub(super) fn register_classes(environment: &mut ClassEnvironment) {
                 },
                 program_method: None,
             });
+        }
     }
 }
 
@@ -160,8 +132,8 @@ pub(super) fn ensure_fields(
     pc: usize,
 ) -> Result<(), PrepareError> {
     if !environment
-        .class(ClassId::ByteArrayOutputStream)
-        .unwrap()
+        .class(ClassId::StandardOutputSink)
+        .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?
         .declared_fields
         .is_empty()
     {
@@ -189,7 +161,7 @@ pub(super) fn ensure_fields(
     for (slot, &(name, descriptor, value_type)) in specifications.iter().enumerate() {
         ids.push(fields.len());
         fields.push(FieldProgram {
-            owner: ClassId::ByteArrayOutputStream,
+            owner: ClassId::StandardOutputSink,
             name: name.to_vec(),
             descriptor: descriptor.to_vec(),
             value_type,
@@ -200,8 +172,8 @@ pub(super) fn ensure_fields(
         });
     }
     let class = environment
-        .class_mut(ClassId::ByteArrayOutputStream)
-        .unwrap();
+        .class_mut(ClassId::StandardOutputSink)
+        .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
     class.declared_fields = ids.clone();
     class.instance_layout = ids;
     class.instance_field_count = specifications.len();
@@ -254,7 +226,7 @@ pub(super) fn enqueue_builtin(
     if kind == IoMethod::AbstractWriteByte {
         return Err(error(pc, PrepareErrorKind::UnresolvedMethod));
     }
-    if kind.owner() == ClassId::ByteArrayOutputStream {
+    if kind.owner() == ClassId::StandardOutputSink {
         ensure_fields(queue.environment, queue.fields, pc)?;
         if kind == IoMethod::Close {
             ensure_closed_field(queue.environment, queue.fields, pc)?;
@@ -266,7 +238,12 @@ pub(super) fn enqueue_builtin(
         .try_reserve(1)
         .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
     queue.methods.push(None);
-    queue.environment.class_mut(owner).unwrap().methods[index].program_method = Some(id);
+    queue
+        .environment
+        .class_mut(owner)
+        .and_then(|class| class.methods.get_mut(index))
+        .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?
+        .program_method = Some(id);
     let method = build_method(kind, queue, pc)?;
     queue.methods[id] = Some(method);
     Ok(id)
@@ -291,8 +268,7 @@ pub(super) fn virtual_site(
                 || stream == ClassId::Throwable && queue.environment.is_throwable(class.id)
                 || matches!(
                     class.id,
-                    ClassId::ByteArrayInputStream
-                        | ClassId::ByteArrayOutputStream
+                    ClassId::StandardOutputSink
                         | ClassId::DataInputStream
                         | ClassId::DataOutputStream
                         | ClassId::PrintStream
@@ -314,7 +290,10 @@ pub(super) fn virtual_site(
     let mut targets = Vec::new();
     let mut concrete_receiver = false;
     for receiver in receivers {
-        let info = queue.environment.class(receiver).unwrap();
+        let info = queue
+            .environment
+            .class(receiver)
+            .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
         if info.is_abstract
             || info.is_interface
             || !queue.environment.is_assignable(receiver, stream)
@@ -337,7 +316,11 @@ pub(super) fn virtual_site(
         {
             continue;
         }
-        let declaration = &queue.environment.class(owner).unwrap().methods[index];
+        let declaration = queue
+            .environment
+            .class(owner)
+            .and_then(|class| class.methods.get(index))
+            .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
         if declaration.access_flags & 0x0400 != 0 {
             continue;
         }
@@ -358,7 +341,11 @@ pub(super) fn virtual_site(
     let id = queue.call_sites.len();
     queue.call_sites.push(CallSiteProgram {
         owner: stream,
-        kind: if queue.environment.class(stream).unwrap().is_interface {
+        kind: if queue
+            .environment
+            .class(stream)
+            .is_some_and(|class| class.is_interface)
+        {
             CallKind::Interface
         } else {
             CallKind::Virtual
@@ -379,62 +366,12 @@ fn build_method(
 ) -> Result<MethodProgram, PrepareError> {
     let (name, descriptor) = kind.signature();
     if kind.constructor() {
-        let parent = if kind == IoMethod::OutputConstructor {
-            1
-        } else {
-            let index = queue
-                .environment
-                .class(ClassId::OutputStream)
-                .unwrap()
-                .methods
-                .iter()
-                .position(|method| method.name == b"<init>")
-                .unwrap();
-            enqueue_builtin(ClassId::OutputStream, index, queue, pc)?
-        };
-        let mut method = bootstrap_super_constructor(kind.owner(), parent);
-        method.descriptor = descriptor.to_vec();
-        if kind == IoMethod::SizedConstructor {
-            method.parameters.push(ValueType::Int);
-            method.max_locals = 2;
-        }
-        if kind != IoMethod::OutputConstructor {
-            method.instructions.insert(
-                2,
-                Instruction {
-                    pc: 4,
-                    op: Op::ByteIoInit(kind),
-                },
-            );
-            method.instructions[3].pc = 5;
-            method.code_len = 6;
-        }
-        return Ok(method);
+        return Ok(bootstrap_super_constructor(ClassId::OutputStream, 1));
     }
-    let (parameters, return_type) =
-        parse_reference_descriptor_in(descriptor, queue.environment).unwrap();
+    let (parameters, return_type) = parse_reference_descriptor_in(descriptor, queue.environment)
+        .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
     let ops = match kind {
         IoMethod::BaseFlush | IoMethod::BaseClose => vec![Op::ReturnVoid],
-        IoMethod::Text => {
-            let fields = &queue
-                .environment
-                .class(ClassId::ByteArrayOutputStream)
-                .expect("registered byte array output stream")
-                .declared_fields;
-            let (buf, count) = (fields[0], fields[1]);
-            let string = strings::constructor_target(b"([BII)V", queue.methods, pc)?;
-            vec![
-                Op::AllocateObject(ClassId::String),
-                Op::Duplicate,
-                Op::LoadReference(0),
-                Op::GetField(buf, ClassId::ByteArrayOutputStream),
-                Op::Push(0),
-                Op::LoadReference(0),
-                Op::GetField(count, ClassId::ByteArrayOutputStream),
-                Op::Call(string),
-                Op::ReturnReference,
-            ]
-        }
         IoMethod::WriteArray => {
             let site = virtual_site(queue, ClassId::OutputStream, b"write", b"([BII)V", pc)?;
             vec![
@@ -481,7 +418,10 @@ fn build_method(
                     _ => unreachable!(),
                 });
             }
-            ops.push(Op::ByteIo(kind.call().unwrap()));
+            let call = kind
+                .call()
+                .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
+            ops.push(Op::ByteIo(call));
             ops.push(match return_type {
                 ReturnType::Int => Op::ReturnInt,
                 ReturnType::Reference(_) => Op::ReturnReference,
@@ -498,7 +438,7 @@ fn build_method(
             .map(|(pc, op)| Instruction { pc, op })
             .collect(),
         code_len: length,
-        max_stack: if kind == IoMethod::Text { 5 } else { 4 },
+        max_stack: 4,
         max_locals: if kind == IoMethod::DefaultWriteRange {
             6
         } else {
@@ -525,9 +465,6 @@ pub(super) enum IoCall {
     WriteByte,
     WriteRange,
     Close,
-    Size,
-    Reset,
-    Copy,
     CheckRange,
 }
 impl IoCall {
@@ -541,7 +478,7 @@ impl IoCall {
         if self == Self::CheckRange {
             ClassId::OutputStream
         } else {
-            ClassId::ByteArrayOutputStream
+            ClassId::StandardOutputSink
         }
     }
     pub(super) fn parameters(self) -> &'static [ValueType] {
@@ -559,8 +496,6 @@ impl IoCall {
     pub(super) fn result(self) -> Option<ValueType> {
         match self {
             Self::Input(call) | Self::PackageInput(call) => call.result(),
-            Self::Size => Some(ValueType::Int),
-            Self::Copy => Some(ValueType::Reference(ClassId::ByteArray)),
             _ => None,
         }
     }
@@ -592,7 +527,7 @@ fn stream_slots(program: &IntProgram) -> Result<(usize, usize), ExecutionError> 
     let slot = |name: &[u8]| {
         fields
             .iter()
-            .find(|field| field.owner == ClassId::ByteArrayOutputStream && field.name == name)
+            .find(|field| field.owner == ClassId::StandardOutputSink && field.name == name)
             .map(|field| field.slot)
             .ok_or(ExecutionError::InvalidHeapState)
     };
@@ -601,7 +536,7 @@ fn stream_slots(program: &IntProgram) -> Result<(usize, usize), ExecutionError> 
 
 fn closed_slot(environment: &ClassEnvironment) -> Option<usize> {
     let layout = &environment
-        .class(ClassId::ByteArrayOutputStream)?
+        .class(ClassId::StandardOutputSink)?
         .instance_layout;
     (layout.len() == 3).then_some(2)
 }
@@ -625,7 +560,7 @@ fn ensure_closed_field(
         .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
     let field = fields.len();
     fields.push(FieldProgram {
-        owner: ClassId::ByteArrayOutputStream,
+        owner: ClassId::StandardOutputSink,
         name: b"closed".to_vec(),
         descriptor: b"Z".to_vec(),
         value_type: ValueType::Int,
@@ -636,8 +571,8 @@ fn ensure_closed_field(
     });
     // This VM-owned bit is present only in programs that link byte-array close.
     let class = environment
-        .class_mut(ClassId::ByteArrayOutputStream)
-        .unwrap();
+        .class_mut(ClassId::StandardOutputSink)
+        .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
     class.instance_layout.push(field);
     class.instance_field_count += 1;
     rebuild_instance_layouts(environment, fields)
@@ -650,7 +585,7 @@ impl IntMachine {
         if !self
             .program
             .class_environment
-            .is_class_assignable(object.class, ClassId::ByteArrayOutputStream)
+            .is_class_assignable(object.class, ClassId::StandardOutputSink)
         {
             return Err(ExecutionError::UnsupportedClassOperation.into());
         }
@@ -668,42 +603,15 @@ impl IntMachine {
         receiver: ObjectId,
         buffer: Option<ObjectId>,
         count: i32,
-    ) {
-        let (buf_slot, count_slot) = stream_slots(&self.program).expect("validated stream fields");
-        let ObjectBody::Instance(fields) = &mut heap_object_mut(&mut self.objects, receiver)
-            .expect("validated receiver")
-            .body
-        else {
-            unreachable!()
-        };
+    ) -> Result<(), ExecutionError> {
+        let (buf_slot, count_slot) = stream_slots(&self.program)?;
+        let fields = heap_object_mut(&mut self.objects, receiver)
+            .and_then(ObjectRecord::instance_fields_mut)
+            .ok_or(ExecutionError::InvalidHeapState)?;
         if let Some(buffer) = buffer {
             fields[buf_slot] = Value::Object(buffer);
         }
         fields[count_slot] = Value::Int(count);
-    }
-
-    pub(super) fn initialize_byte_io(
-        &mut self,
-        current: usize,
-        constructor: IoMethod,
-    ) -> Result<(), IoFault> {
-        let frame = &self.frames[current];
-        let receiver = frame
-            .invocation_receiver
-            .ok_or(ExecutionError::InvalidConstructorState)?;
-        self.stream_fields(receiver)?;
-        let capacity = if constructor == IoMethod::SizedConstructor {
-            integer(frame.locals[1].expect("capacity argument"))
-        } else {
-            buffer::DEFAULT_BUFFER_CAPACITY
-        };
-        if capacity < 0 {
-            return Err(IoFault::Guest(ClassId::IllegalArgumentException));
-        }
-        self.array_allocation_budget(ArrayKind::Byte, capacity as usize)?;
-        let values = buffer::new_buffer(capacity)?;
-        let id = self.install_byte_array(values)?;
-        self.commit_stream(receiver, Some(id), 0);
         Ok(())
     }
 
@@ -722,7 +630,10 @@ impl IntMachine {
         length: i32,
     ) -> Result<(ObjectId, i32, i32), IoFault> {
         let id = self.byte_array_reference(array)?;
-        let size = self.byte_array(id).expect("checked byte array").len();
+        let size = self
+            .byte_array(id)
+            .ok_or(ExecutionError::InvalidHeapState)?
+            .len();
         if offset < 0
             || length < 0
             || offset as usize > size
@@ -777,35 +688,17 @@ impl IntMachine {
         } else if call == IoCall::Close {
             return Err(ExecutionError::InvalidHeapState.into());
         }
-        match call {
-            IoCall::Size => return Ok(Some(Value::Int(count))),
-            IoCall::Reset => {
-                self.commit_stream(receiver, None, 0);
-                return Ok(None);
-            }
-            _ => {}
-        }
-        // Protected fields are mutable guest state. Typed but inconsistent
-        // Native copy/write fails explicitly for that storage.
         let Value::Object(buffer_id) = storage else {
-            return Err(ExecutionError::UnsupportedClassOperation.into());
+            return Err(ExecutionError::InvalidHeapState.into());
         };
         let current_buffer = self
             .byte_array(buffer_id)
             .ok_or(ExecutionError::InvalidHeapState)?;
         buffer::size(current_buffer, count)?;
-        if call == IoCall::Copy {
-            self.array_allocation_budget(ArrayKind::Byte, count as usize)?;
-            let values = buffer::to_byte_array(self.byte_array(buffer_id).unwrap(), count)?;
-            let copy = self.install_byte_array(values)?;
-            return Ok(Some(Value::Object(copy)));
-        }
         let additional = range.map_or(1, |(_, _, length)| length as usize);
         let old_length = current_buffer.len();
-        let is_standard_sink = matches!(call, IoCall::WriteByte | IoCall::WriteRange)
-            && print_stream::is_standard_sink(self, receiver);
         let mut effective_count = count;
-        if is_standard_sink {
+        {
             let cap = print_stream::MAX_STANDARD_SINK_BYTES;
             if (count as usize).saturating_add(additional) > cap {
                 effective_count = 0;
@@ -818,22 +711,17 @@ impl IntMachine {
                                 .array_allocation_budget(ArrayKind::Byte, required)
                                 .is_ok()) => {}
                 Ok(_) | Err(BufferError::LimitExceeded) => {
-                    self.wrap_standard_sink_write(receiver, buffer_id, old_length, range, args[1]);
+                    self.wrap_standard_sink_write(receiver, buffer_id, old_length, range, args[1])?;
                     return Ok(None);
                 }
                 Err(other) => return Err(other.into()),
-            }
-        } else {
-            let required = buffer::required_buffer_length(old_length, count, additional)?;
-            if required != old_length {
-                self.array_allocation_budget(ArrayKind::Byte, required)?;
             }
         }
         let destination = self
             .objects
             .iter()
             .position(|object| object.id == buffer_id)
-            .unwrap();
+            .ok_or(ExecutionError::InvalidHeapState)?;
         let write = if let Some((source, offset, length)) = range {
             if source == buffer_id {
                 let ObjectBody::ByteArray(values) = &mut self.objects[destination].body else {
@@ -845,7 +733,7 @@ impl IntMachine {
                     .objects
                     .iter()
                     .position(|object| object.id == source)
-                    .unwrap();
+                    .ok_or(ExecutionError::InvalidHeapState)?;
                 let (before, after) = self.objects.split_at_mut(destination.max(source));
                 let (destination, source) = if destination < source {
                     (&mut before[destination], &after[0])
@@ -866,10 +754,10 @@ impl IntMachine {
             buffer::write_byte(values, effective_count, integer(args[1]))?
         };
         match write {
-            BufferWrite::InPlace { count } => self.commit_stream(receiver, None, count),
+            BufferWrite::InPlace { count } => self.commit_stream(receiver, None, count)?,
             BufferWrite::Replacement { buffer, count } => {
                 let id = self.install_byte_array(buffer)?;
-                self.commit_stream(receiver, Some(id), count);
+                self.commit_stream(receiver, Some(id), count)?;
             }
         }
         Ok(None)
@@ -882,7 +770,7 @@ impl IntMachine {
         old_length: usize,
         range: Option<(ObjectId, i32, i32)>,
         byte_arg: Value,
-    ) {
+    ) -> Result<(), ExecutionError> {
         let tail = range
             .map_or(1, |(_, _, length)| length as usize)
             .min(old_length);
@@ -890,7 +778,7 @@ impl IntMachine {
             .objects
             .iter()
             .position(|object| object.id == buffer_id)
-            .unwrap();
+            .ok_or(ExecutionError::InvalidHeapState)?;
         if let Some((source, offset, length)) = range {
             let src_start = offset as usize + length as usize - tail;
             if source == buffer_id {
@@ -903,7 +791,7 @@ impl IntMachine {
                     .objects
                     .iter()
                     .position(|object| object.id == source)
-                    .unwrap();
+                    .ok_or(ExecutionError::InvalidHeapState)?;
                 let (before, after) = self.objects.split_at_mut(destination.max(source_pos));
                 let (dst_obj, src_obj) = if destination < source_pos {
                     (&mut before[destination], &after[0])
@@ -923,7 +811,7 @@ impl IntMachine {
             };
             values[0] = integer(byte_arg) as i8;
         }
-        self.commit_stream(receiver, None, tail as i32);
+        self.commit_stream(receiver, None, tail as i32)
     }
 
     pub(super) fn step_byte_io(
@@ -962,21 +850,6 @@ pub(super) fn allocation_need(
     objects: &[ObjectRecord],
 ) -> gc::AllocationNeed {
     let operation = program.methods[frame.method].instructions[frame.position].op;
-    if let Op::ByteIoInit(kind) = operation {
-        let size = if kind == IoMethod::SizedConstructor {
-            frame
-                .locals
-                .get(1)
-                .copied()
-                .flatten()
-                .map(integer)
-                .unwrap_or(0)
-                .max(0) as usize
-        } else {
-            buffer::DEFAULT_BUFFER_CAPACITY as usize
-        };
-        return gc::AllocationNeed::Array(size);
-    }
     let call = match operation {
         Op::ByteIo(call) => call,
         Op::CallInstance(site) => {
@@ -1029,7 +902,6 @@ pub(super) fn allocation_need(
         return gc::AllocationNeed::Object;
     }
     let needed = match call {
-        IoCall::Copy => *count as usize,
         IoCall::WriteByte => buffer::required_buffer_length(size, *count, 1)
             .ok()
             .filter(|n| *n != size)
@@ -1159,50 +1031,50 @@ mod tests {
             },
         );
 
-        let baos_name = add_constant(&mut class, Constant::Utf8(b"java/io/ByteArrayOutputStream"));
-        let baos = add_constant(
-            &mut class,
-            Constant::Class {
-                name_index: baos_name,
-            },
-        );
-        let baos_init = add_constant(&mut class, Constant::Utf8(b"<init>"));
-        let baos_init_descriptor = add_constant(&mut class, Constant::Utf8(b"()V"));
-        let baos_init_signature = add_constant(
-            &mut class,
-            Constant::NameAndType {
-                name_index: baos_init,
-                descriptor_index: baos_init_descriptor,
-            },
-        );
-        let baos_constructor = add_constant(
-            &mut class,
-            Constant::Methodref {
-                class_index: baos,
-                name_and_type_index: baos_init_signature,
-            },
-        );
-        let byte_write_name = add_constant(&mut class, Constant::Utf8(b"write"));
-        let byte_write_descriptor = add_constant(&mut class, Constant::Utf8(b"(I)V"));
-        let byte_write_signature = add_constant(
-            &mut class,
-            Constant::NameAndType {
-                name_index: byte_write_name,
-                descriptor_index: byte_write_descriptor,
-            },
-        );
-        let byte_write = add_constant(
-            &mut class,
-            Constant::Methodref {
-                class_index: stream,
-                name_and_type_index: byte_write_signature,
-            },
-        );
-
         let [owner_hi, owner_lo] = owner.to_be_bytes();
         let [init_hi, init_lo] = constructor.to_be_bytes();
         let [write_hi, write_lo] = write.to_be_bytes();
         let mut instructions = if allocate_baos {
+            let baos_name =
+                add_constant(&mut class, Constant::Utf8(b"java/io/ByteArrayOutputStream"));
+            let baos = add_constant(
+                &mut class,
+                Constant::Class {
+                    name_index: baos_name,
+                },
+            );
+            let baos_init = add_constant(&mut class, Constant::Utf8(b"<init>"));
+            let baos_init_descriptor = add_constant(&mut class, Constant::Utf8(b"()V"));
+            let baos_init_signature = add_constant(
+                &mut class,
+                Constant::NameAndType {
+                    name_index: baos_init,
+                    descriptor_index: baos_init_descriptor,
+                },
+            );
+            let baos_constructor = add_constant(
+                &mut class,
+                Constant::Methodref {
+                    class_index: baos,
+                    name_and_type_index: baos_init_signature,
+                },
+            );
+            let byte_write_name = add_constant(&mut class, Constant::Utf8(b"write"));
+            let byte_write_descriptor = add_constant(&mut class, Constant::Utf8(b"(I)V"));
+            let byte_write_signature = add_constant(
+                &mut class,
+                Constant::NameAndType {
+                    name_index: byte_write_name,
+                    descriptor_index: byte_write_descriptor,
+                },
+            );
+            let byte_write = add_constant(
+                &mut class,
+                Constant::Methodref {
+                    class_index: stream,
+                    name_and_type_index: byte_write_signature,
+                },
+            );
             let [baos_hi, baos_lo] = baos.to_be_bytes();
             let [ctor_hi, ctor_lo] = baos_constructor.to_be_bytes();
             let [write_hi, write_lo] = byte_write.to_be_bytes();
@@ -1258,10 +1130,8 @@ mod tests {
             assert_eq!(program.fields.len(), MAX_FIELDS - 1);
             assert!(program
                 .class_environment
-                .class(ClassId::ByteArrayOutputStream)
-                .unwrap()
-                .instance_layout
-                .is_empty());
+                .id_for_name(b"java/io/ByteArrayOutputStream")
+                .is_none());
 
             let mut machine = IntMachine::new(program);
             assert_eq!(
@@ -1276,15 +1146,17 @@ mod tests {
     #[test]
     fn direct_baos_allocation_keeps_virtual_output_dispatch() {
         let program = output_stream_program(4, true, WriteOverload::Byte);
-        assert_eq!(
-            program
-                .class_environment
-                .class(ClassId::ByteArrayOutputStream)
-                .unwrap()
-                .instance_layout
-                .len(),
-            2
-        );
+        let stream = program
+            .class_environment
+            .id_for_name(b"java/io/ByteArrayOutputStream")
+            .unwrap();
+        let class = program.class_environment.class(stream).unwrap();
+        let field_names: Vec<_> = class
+            .instance_layout
+            .iter()
+            .map(|&slot| program.fields[slot].name.as_slice())
+            .collect();
+        assert_eq!(field_names, [b"buf".as_slice(), b"count", b"closed"]);
 
         let mut machine = IntMachine::new(program);
         assert_eq!(
@@ -1422,32 +1294,41 @@ mod tests {
     }
 
     #[test]
-    fn native_growth_object_exhaustion_keeps_old_bytes_fields_and_identity() {
+    fn growth_object_exhaustion_keeps_old_bytes_fields_and_identity() {
         let program = IntProgram::prepare_class_bundle_from_jar(
             include_bytes!("../../../../tests/fixtures/byte-array-output-45_3.jar"),
             b"ByteArrayOutputProof",
-            b"aliasesAndCopies",
+            b"pressureAndRetainedAliases",
             b"()I",
         )
         .unwrap();
         let mut vm = IntMachine::new(program);
-        let receiver = vm.allocate_object(ClassId::ByteArrayOutputStream).unwrap();
-        let buffer = vm.install_byte_array(vec![7]).unwrap();
-        vm.commit_stream(receiver, Some(buffer), 1);
-        while vm.objects.len() < MAX_OBJECTS {
-            vm.allocate_array(ClassId::ByteArray, 0).unwrap();
+        for _ in 0..2_000 {
+            let frame = vm.frames.last().unwrap();
+            let method = &vm.program.methods[frame.method];
+            if method.name == b"bufferFor"
+                && method.instructions[frame.position].op == Op::NewArray(ArrayKind::Byte)
+            {
+                assert_eq!(frame.stack.last(), Some(&Value::Int(2)));
+                while vm.objects.len() < MAX_OBJECTS {
+                    vm.allocate_array(ClassId::ByteArray, 0).unwrap();
+                }
+                let before = vm.objects.clone();
+                let next_id = vm.next_object_id;
+                assert_eq!(
+                    vm.step_with_scheduler_context_inner(0, None),
+                    Step::Failed(ExecutionError::ObjectLimitExceeded)
+                );
+                assert_eq!(vm.objects, before);
+                assert_eq!(vm.next_object_id, next_id);
+                return;
+            }
+            assert!(matches!(
+                vm.step(),
+                Step::Advanced { .. } | Step::GarbageCollected { .. }
+            ));
         }
-        let before = vm.objects.clone();
-        let next_id = vm.next_object_id;
-        assert!(matches!(
-            vm.call_byte_io(
-                IoCall::WriteByte,
-                &[Value::Object(receiver), Value::Int(511)]
-            ),
-            Err(IoFault::Host(ExecutionError::ObjectLimitExceeded))
-        ));
-        assert_eq!(vm.objects, before);
-        assert_eq!(vm.next_object_id, next_id);
+        panic!("output stream growth did not reach its allocation");
     }
 
     #[test]
@@ -1465,7 +1346,7 @@ mod tests {
             .map(|class| class.fields.len())
             .sum::<usize>();
         let int = add_constant(&mut classes[0], Constant::Utf8(b"I"));
-        for name in names.iter().take(MAX_FIELDS - 2 - initial) {
+        for name in names.iter().take(MAX_FIELDS - 3 - initial) {
             let name_index = add_constant(&mut classes[0], Constant::Utf8(name));
             classes[0].fields.push(Member {
                 access_flags: 2,
@@ -1530,7 +1411,7 @@ mod tests {
             .instance_fields()
             .unwrap()[0]
         else {
-            unreachable!("standard out ByteArrayOutputStream");
+            unreachable!("standard output sink");
         };
         let chunk = vec![b'x' as i8; 4096];
         let chunk_id = machine.engine.install_byte_array(chunk).unwrap();

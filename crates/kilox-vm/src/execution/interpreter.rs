@@ -2822,8 +2822,6 @@ impl IntMachine {
             }
         }
         let io_init = match instruction.op {
-            Op::ByteIoInit(kind) => Some(self.initialize_byte_io(current, kind)),
-            Op::ByteInputInit(kind) => Some(self.initialize_byte_input(current, kind)),
             _ => None,
         };
         if let Some(result) = io_init {

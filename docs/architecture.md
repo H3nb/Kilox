@@ -41,6 +41,7 @@ kilox/
 ## Remaining Technical Debt (Tracked in `docs/AUDIT_EXECUTION_PLAN.md`)
 
 - **Legacy Java boundaries:** Classlib declares `RecordEnumeration`, `RecordFilter`, and `RecordComparator` under their existing RMS bootstrap IDs. The VM owns concrete enumeration state and builds its callback programs in `rms_enumeration/program.rs`. `StringBuffer` stores an ordinary `char[]`. `String(StringBuffer)` takes a synchronized snapshot through `toString`. `Timer` and `TimerTask` own their queue in Java. Their worker uses guest `Thread` and `Object.wait(long)`, making pending deadlines visible through the scheduler's existing monitor waits. A later schedule can restart the worker after an empty queue. `Random`, `Hashtable`, `Vector`/`Stack`, and `Layer`/`Sprite` also run from classlib. `HttpConnection` retains its VM binding.
+- **Array streams:** Classlib owns byte-array stream fields and copies. `ByteArrayOutputStream` uses native hooks for the existing 1 MiB buffer policy and the checked `IOException` on a closed write. Standard output and error keep a separate bounded VM diagnostics sink.
 
 ## Host Boundary Contract
 

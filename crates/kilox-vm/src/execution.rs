@@ -58,7 +58,7 @@ mod ui;
 mod writer;
 use crate::class_library::string::JavaString;
 use crate::graphics::{image::RasterImage, GraphicsState};
-use byte_io::{IoCall, IoFault, IoMethod};
+use byte_io::{IoCall, IoFault};
 pub use choice::ChoiceGroupKind;
 use class_reflection::ClassCall;
 use command::{CommandCall, CommandConstructor};

@@ -5,6 +5,7 @@ package java.lang;
 public final class String {
     public String() {}
     public String(StringBuffer buffer) {}
+    public String(byte[] value, int offset, int count) {}
     public String(char[] value, int offset, int count) {}
     public int length() { return 0; }
     public char charAt(int index) { return 0; }

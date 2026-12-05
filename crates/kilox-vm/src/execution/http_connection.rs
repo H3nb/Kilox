@@ -647,7 +647,6 @@ pub(super) fn ensure_fields(
 ) -> Result<usize, PrepareError> {
     ensure_class_fields(environment, fields, IMPLEMENTATION, CONNECTION_FIELDS, pc)?;
     ensure_class_fields(environment, fields, INPUT_STREAM, INPUT_FIELDS, pc)?;
-    byte_input::ensure_fields(environment, fields, pc)?;
     data_input::ensure_field(environment, fields, pc)?;
     let mut static_slot = 0;
     ensure_static_fields(

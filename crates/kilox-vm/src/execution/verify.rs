@@ -825,26 +825,6 @@ impl MethodProgram {
                     }
                     vec![index + 1]
                 }
-                Op::ByteIoInit(kind) => {
-                    if !self.constructor
-                        || self.owner != ClassId::ByteArrayOutputStream
-                        || !out.constructor_super_initialized
-                        || !matches!(kind, IoMethod::Constructor | IoMethod::SizedConstructor)
-                    {
-                        return Err(error(instruction.pc, PrepareErrorKind::InvalidConstructor));
-                    }
-                    vec![index + 1]
-                }
-                Op::ByteInputInit(kind) => {
-                    if !self.constructor
-                        || self.owner != ClassId::ByteArrayInputStream
-                        || !out.constructor_super_initialized
-                        || self.parameters != kind.parameters()
-                    {
-                        return Err(error(instruction.pc, PrepareErrorKind::InvalidConstructor));
-                    }
-                    vec![index + 1]
-                }
                 Op::ThreadInit(kind) => {
                     if !self.constructor
                         || self.owner != ClassId::Thread
@@ -2371,13 +2351,13 @@ pub(super) fn superclass(class: ClassId) -> Option<ClassId> {
         ClassId::AlertType | ClassId::Choice | ClassId::ItemStateListener => Some(ClassId::Object),
         ClassId::Command | ClassId::CommandListener | ClassId::RecordStore => Some(ClassId::Object),
         ClassId::OutputStream => Some(ClassId::Object),
-        ClassId::ByteArrayOutputStream => Some(ClassId::OutputStream),
+        ClassId::StandardOutputSink => Some(ClassId::OutputStream),
         ClassId::InputStream | ClassId::Reader | ClassId::Writer => Some(ClassId::Object),
         ClassId::HttpInputStream => Some(ClassId::InputStream),
         ClassId::InputStreamReader => Some(ClassId::Reader),
         ClassId::Reference => Some(ClassId::Object),
         ClassId::WeakReference => Some(ClassId::Reference),
-        ClassId::ByteArrayInputStream | ClassId::PackageInputStream => Some(ClassId::InputStream),
+        ClassId::PackageInputStream => Some(ClassId::InputStream),
         ClassId::DataInputStream => Some(ClassId::InputStream),
         ClassId::DataOutputStream => Some(ClassId::OutputStream),
         ClassId::PrintStream => Some(ClassId::OutputStream),
@@ -2580,9 +2560,8 @@ pub(super) fn exception_constructor_id(class: ClassId, root_count: usize) -> Opt
         | ClassId::Command
         | ClassId::CommandListener
         | ClassId::OutputStream
-        | ClassId::ByteArrayOutputStream
+        | ClassId::StandardOutputSink
         | ClassId::InputStream
-        | ClassId::ByteArrayInputStream
         | ClassId::PackageInputStream
         | ClassId::Reader
         | ClassId::InputStreamReader
@@ -2911,12 +2890,11 @@ pub(super) fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::Command => Some("javax.microedition.lcdui.Command"),
         ClassId::CommandListener => Some("javax.microedition.lcdui.CommandListener"),
         ClassId::OutputStream => Some("java.io.OutputStream"),
-        ClassId::ByteArrayOutputStream => Some("java.io.ByteArrayOutputStream"),
+        ClassId::StandardOutputSink => Some("org.kilox.internal.StandardOutputSink"),
         ClassId::InputStream => Some("java.io.InputStream"),
         ClassId::Reader => Some("java.io.Reader"),
         ClassId::InputStreamReader => Some("java.io.InputStreamReader"),
         ClassId::Writer => Some("java.io.Writer"),
-        ClassId::ByteArrayInputStream => Some("java.io.ByteArrayInputStream"),
         ClassId::PackageInputStream => Some("org.kilox.internal.PackageInputStream"),
         ClassId::DataInput => Some("java.io.DataInput"),
         ClassId::DataInputStream => Some("java.io.DataInputStream"),

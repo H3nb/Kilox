@@ -81,6 +81,8 @@ impl DerefMut for Renderer3dSlot {
 pub(super) enum NativeId {
     RuntimeFreeMemory,
     RuntimeTotalMemory,
+    ByteArrayOutputCapacity,
+    ByteArrayOutputClosed,
     NokiaCreateImage,
     NokiaSetArgbColor,
     NokiaGetAlphaComponent,
@@ -150,6 +152,12 @@ impl NativeId {
         const MASCOT_FIGURE: &[u8] = b"com/mascotcapsule/micro3d/v3/Figure";
         const MASCOT_ACTION: &[u8] = b"com/mascotcapsule/micro3d/v3/ActionTable";
         match (owner, name, descriptor) {
+            (b"java/io/ByteArrayOutputStream", b"boundedCapacity", b"(IJ)I") => {
+                Some(Self::ByteArrayOutputCapacity)
+            }
+            (b"java/io/ByteArrayOutputStream", b"closedWrite", b"()V") => {
+                Some(Self::ByteArrayOutputClosed)
+            }
             (b"java/io/OutputStreamWriter", b"legacyEncoding", b"(Ljava/lang/String;)I") => {
                 Some(Self::ResolveLegacyEncoding)
             }
@@ -343,6 +351,7 @@ impl NativeId {
     pub(super) fn result(self) -> Option<ValueType> {
         match self {
             Self::NokiaSetArgbColor
+            | Self::ByteArrayOutputClosed
             | Self::NokiaDrawImage
             | Self::NokiaDrawTriangle
             | Self::NokiaFillPolygon
@@ -376,6 +385,7 @@ impl NativeId {
             }
             Self::FloatParse => Some(ValueType::Float),
             Self::NokiaGetAlphaComponent
+            | Self::ByteArrayOutputCapacity
             | Self::ResolveInputStreamEncoding
             | Self::ResolveLegacyEncoding
             | Self::EncodeLegacyChar
@@ -521,6 +531,21 @@ pub(super) fn invoke(
             Ok(Some(Value::Long(out_of_memory::heap_memory(machine).0)))
         }
         NativeId::RuntimeFreeMemory => Ok(Some(Value::Long(out_of_memory::heap_memory(machine).1))),
+        NativeId::ByteArrayOutputClosed => Err(LcduiFault::Guest(ClassId::IoException)),
+        NativeId::ByteArrayOutputCapacity => {
+            use crate::class_library::byte_array_output::MAX_BUFFER_BYTES;
+            let locals = &machine.frames[frame_index].locals;
+            let [Some(Value::Int(current)), Some(Value::Long(required)), ..] = locals.as_slice()
+            else {
+                return Err(ExecutionError::InvalidHeapState.into());
+            };
+            let limit = MAX_BUFFER_BYTES as i64;
+            if *required > limit {
+                return Err(ExecutionError::ArrayLimitExceeded.into());
+            }
+            let capacity = (i64::from(*current) * 2).min(limit).max(*required);
+            Ok(Some(Value::Int(capacity as i32)))
+        }
         NativeId::NokiaCreateImage => nokia::create_image(machine, frame_index),
         NativeId::NokiaSetArgbColor => nokia::set_argb_color(machine, frame_index),
         NativeId::NokiaGetAlphaComponent => nokia::get_alpha_component(machine, frame_index),

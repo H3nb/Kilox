@@ -139,10 +139,10 @@ pub(super) fn allocation_need(
             }
             Some(AllocationNeed::Object)
         }
-        Op::ByteIo(_) | Op::ByteIoInit(_) if machine.uses_byte_io => {
+        Op::ByteIo(_) if machine.uses_byte_io => {
             Some(byte_io::allocation_need(program, frame, objects))
         }
-        Op::ByteIo(IoCall::Input(_)) | Op::ByteInputInit(_) => Some(AllocationNeed::Object),
+        Op::ByteIo(IoCall::Input(_)) => Some(AllocationNeed::Object),
         Op::DataInputDecode(data_input::Decode::ModifiedUtf) => {
             let bytes = match frame.stack.last() {
                 Some(Value::Object(id)) => {
@@ -993,58 +993,32 @@ mod tests {
         for _ in 0..2_000 {
             let frame = machine.frames.last().unwrap();
             let instruction = &machine.program.methods[frame.method].instructions[frame.position];
-            if let Op::CallInstance(site_id) = &instruction.op {
-                let site = &machine.program.call_sites[*site_id];
-                if site.name == b"write" && site.descriptor == b"(I)V" {
-                    let start = frame.stack.len() - site.parameters.len() - 1;
-                    let Some(Value::Object(receiver)) = frame.stack.get(start) else {
-                        panic!("write receiver");
-                    };
-                    let object = heap_object(&machine.objects, *receiver).unwrap();
-                    let targets_byte_io = site
-                        .target_for(object.class)
-                        .and_then(|target| machine.program.methods.get(target))
-                        .and_then(byte_io::native_call)
-                        .is_some();
-                    let count = machine
-                        .instance_field_for_class(
-                            *receiver,
-                            b"java/io/ByteArrayOutputStream",
-                            b"count",
-                            b"I",
-                        )
-                        .unwrap();
-                    let buffer = machine
-                        .instance_field_for_class(
-                            *receiver,
-                            b"java/io/ByteArrayOutputStream",
-                            b"buf",
-                            b"[B",
-                        )
-                        .unwrap();
-                    if targets_byte_io
-                        && count == Value::Int(1)
-                        && matches!(buffer, Value::Object(id) if machine.byte_array(id).is_some_and(|bytes| bytes.len() == 1))
-                    {
-                        let actual = allocation_need(&machine, frame, None);
-                        let byte_io =
-                            byte_io::allocation_need(&machine.program, frame, &machine.objects);
-                        let describe = |need: Option<&AllocationNeed>| match need {
-                            None => "None".to_owned(),
-                            Some(AllocationNeed::Object) => "Object".to_owned(),
-                            Some(AllocationNeed::Array(bytes)) => format!("Array({bytes})"),
-                            Some(_) => "Other".to_owned(),
-                        };
-                        assert!(
-                            matches!(actual, Some(AllocationNeed::Array(2))),
-                            "gc={}, byte_io={}, callsite={:?}",
-                            describe(actual.as_ref()),
-                            describe(Some(&byte_io)),
-                            site
-                        );
-                        return;
-                    }
-                }
+            let method = &machine.program.methods[frame.method];
+            if method.name == b"bufferFor" && instruction.op == Op::NewArray(ArrayKind::Byte) {
+                let Some(Value::Object(receiver)) = frame.locals[0] else {
+                    panic!("write receiver");
+                };
+                let count = machine.instance_field_for_class(
+                    receiver,
+                    b"java/io/ByteArrayOutputStream",
+                    b"count",
+                    b"I",
+                );
+                let buffer = machine.instance_field_for_class(
+                    receiver,
+                    b"java/io/ByteArrayOutputStream",
+                    b"buf",
+                    b"[B",
+                );
+                assert_eq!(count, Some(Value::Int(1)));
+                assert!(
+                    matches!(buffer, Some(Value::Object(id)) if machine.byte_array(id) == Some([7].as_slice()))
+                );
+                assert!(matches!(
+                    allocation_need(&machine, frame, None),
+                    Some(AllocationNeed::Array(2))
+                ));
+                return;
             }
             assert!(matches!(
                 machine.step(),

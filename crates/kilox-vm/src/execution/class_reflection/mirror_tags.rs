@@ -38,7 +38,7 @@ pub(in crate::execution) fn class_tag(class: ClassId) -> u16 {
         ClassId::ObjectArray => 28,
         ClassId::String => 25,
         ClassId::OutputStream => 26,
-        ClassId::ByteArrayOutputStream => 27,
+        ClassId::StandardOutputSink => 27,
         ClassId::IndexOutOfBoundsException => 11,
         ClassId::ArrayIndexOutOfBoundsException => 12,
         ClassId::NegativeArraySizeException => 13,
@@ -67,7 +67,6 @@ pub(in crate::execution) fn class_tag(class: ClassId) -> u16 {
         ClassId::IoException => 50,
         ClassId::EofException => 51,
         ClassId::InputStream => 52,
-        ClassId::ByteArrayInputStream => 53,
         ClassId::PackageInputStream => 96,
         ClassId::DataInputStream => 54,
         ClassId::DataInput => 55,
@@ -165,7 +164,7 @@ pub(super) fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Opti
             let id = if tag == 26 {
                 ClassId::OutputStream
             } else {
-                ClassId::ByteArrayOutputStream
+                ClassId::StandardOutputSink
             };
             environment.class(id).map(|_| id)
         }
@@ -258,7 +257,6 @@ pub(super) fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Opti
                 50 => ClassId::IoException,
                 51 => ClassId::EofException,
                 52 => ClassId::InputStream,
-                53 => ClassId::ByteArrayInputStream,
                 54 => ClassId::DataInputStream,
                 55 => ClassId::DataInput,
                 56 => ClassId::UtfDataFormatException,

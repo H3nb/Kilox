@@ -1,44 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! CLDC byte input over guest-owned byte arrays and virtual InputStream methods.
+//! InputStream defaults and dispatch to package-resource streams.
 
-use super::{byte_io::integer, *};
+use super::*;
 
 const BASE: ClassId = ClassId::InputStream;
-const BUFFER: ClassId = ClassId::ByteArrayInputStream;
 const PACKAGE: ClassId = ClassId::PackageInputStream;
-pub(super) const BUFFER_NAME: &[u8] = b"java/io/ByteArrayInputStream";
 const ARRAY: ValueType = ValueType::Reference(ClassId::ByteArray);
 const RANGE: &[ValueType] = &[ARRAY, ValueType::Int, ValueType::Int];
-const FIELDS: &[(&[u8], &[u8], ValueType)] = &[
-    (b"buf", b"[B", ARRAY),
-    (b"pos", b"I", ValueType::Int),
-    (b"mark", b"I", ValueType::Int),
-    (b"count", b"I", ValueType::Int),
-];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Constructor {
-    Whole,
-    Range,
-}
-
-impl Constructor {
-    fn resolve(descriptor: &[u8]) -> Option<Self> {
-        match descriptor {
-            b"([B)V" => Some(Self::Whole),
-            b"([BII)V" => Some(Self::Range),
-            _ => None,
-        }
-    }
-
-    pub(super) fn parameters(self) -> &'static [ValueType] {
-        match self {
-            Self::Whole => &[ARRAY],
-            Self::Range => RANGE,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Call {
     Read,
@@ -66,7 +34,7 @@ impl Call {
             | Self::BaseMarkSupported
             | Self::BaseReset
             | Self::CheckRange => BASE,
-            _ => BUFFER,
+            _ => PACKAGE,
         }
     }
 
@@ -107,13 +75,12 @@ const COMMON: &[(&[u8], &[u8], Call, Call)] = &[
 ];
 
 pub(super) fn is_class(class: ClassId) -> bool {
-    matches!(class, BASE | BUFFER | PACKAGE)
+    matches!(class, BASE | PACKAGE)
 }
 
 pub(super) fn uses(program: &IntProgram) -> bool {
     program.class_environment.class(PACKAGE).is_some()
         || program_references_class(program, is_class)
-        || program.fields.iter().any(|field| field.owner == BUFFER)
         || program.class_environment.users.iter().any(|class| {
             program
                 .class_environment
@@ -122,24 +89,15 @@ pub(super) fn uses(program: &IntProgram) -> bool {
 }
 
 pub(super) fn register_classes(environment: &mut ClassEnvironment, package_resources: bool) {
-    for (id, name, parent) in [
-        (BASE, b"java/io/InputStream".as_slice(), ClassId::Object),
-        (BUFFER, BUFFER_NAME, BASE),
-    ]
-    .into_iter()
-    .chain(package_resources.then_some((PACKAGE, super::package_input::NAME, BASE)))
+    for (id, name, parent) in [(BASE, b"java/io/InputStream".as_slice(), ClassId::Object)]
+        .into_iter()
+        .chain(package_resources.then_some((PACKAGE, super::package_input::NAME, BASE)))
     {
         let methods = if id == BASE {
             vec![
                 (b"<init>".as_slice(), b"()V".as_slice(), 1),
                 (b"read", b"()I", 0x0401),
                 (b"read", b"([B)I", 1),
-            ]
-        } else if id == BUFFER {
-            vec![
-                (b"<init>".as_slice(), b"([B)V".as_slice(), 1),
-                (b"<init>", b"([BII)V", 1),
-                (b"read", b"()I", 1),
             ]
         } else {
             vec![(b"read".as_slice(), b"()I".as_slice(), 1)]
@@ -167,11 +125,7 @@ pub(super) fn register_classes(environment: &mut ClassEnvironment, package_resou
             id,
             name: name.to_vec(),
             superclass: Some(parent),
-            access_flags: match id {
-                BASE => 0x0401,
-                PACKAGE => 0x0010,
-                _ => 1,
-            },
+            access_flags: if id == BASE { 0x0401 } else { 0x0010 },
             interfaces: Vec::new(),
             is_interface: false,
             is_abstract: id == BASE,
@@ -183,57 +137,14 @@ pub(super) fn register_classes(environment: &mut ClassEnvironment, package_resou
     }
 }
 
-pub(super) fn has_layout(environment: &ClassEnvironment) -> bool {
-    environment
-        .class(BUFFER)
-        .is_some_and(|class| class.instance_layout.len() == FIELDS.len())
-}
-
-pub(super) fn ensure_fields(
-    environment: &mut ClassEnvironment,
-    fields: &mut Vec<FieldProgram>,
-    pc: usize,
-) -> Result<(), PrepareError> {
-    if has_layout(environment) {
-        return Ok(());
-    }
-    if fields.len() + FIELDS.len() > environment.bundle_limits().fields {
-        return Err(error(
-            pc,
-            PrepareErrorKind::UnsupportedMethod("field count limit"),
-        ));
-    }
-    fields
-        .try_reserve(FIELDS.len())
-        .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
-    let start = fields.len();
-    for (slot, &(name, descriptor, value_type)) in FIELDS.iter().enumerate() {
-        fields.push(FieldProgram {
-            owner: BUFFER,
-            name: name.to_vec(),
-            descriptor: descriptor.to_vec(),
-            value_type,
-            constant_value: None,
-            access_flags: 0x0004,
-            is_static: false,
-            slot,
-        });
-    }
-    let class = environment.class_mut(BUFFER).expect("byte input class");
-    class.instance_layout = (start..fields.len()).collect();
-    class.declared_fields.clone_from(&class.instance_layout);
-    class.instance_field_count = FIELDS.len();
-    rebuild_instance_layouts(environment, fields)
-}
-
 fn resolve_call(owner: ClassId, name: &[u8], descriptor: &[u8]) -> Option<IoCall> {
     if !is_class(owner) {
         return None;
     }
     let call = match (owner, name, descriptor) {
-        (BUFFER | PACKAGE, b"read", b"()I") => Some(Call::Read),
-        (BUFFER | PACKAGE, b"read", b"([BII)I") => Some(Call::ReadRange),
-        (BUFFER | PACKAGE, b"skip", b"(J)J") => Some(Call::Skip),
+        (PACKAGE, b"read", b"()I") => Some(Call::Read),
+        (PACKAGE, b"read", b"([BII)I") => Some(Call::ReadRange),
+        (PACKAGE, b"skip", b"(J)J") => Some(Call::Skip),
         _ => COMMON
             .iter()
             .find(|&&(member, desc, ..)| name == member && descriptor == desc)
@@ -268,16 +179,18 @@ pub(super) fn enqueue_builtin(
     if declaration.access_flags & 0x0400 != 0 {
         return Err(error(pc, PrepareErrorKind::UnresolvedMethod));
     }
-    if owner == BUFFER {
-        ensure_fields(queue.environment, queue.fields, pc)?;
-    }
     queue
         .methods
         .try_reserve(1)
         .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
     let id = queue.methods.len();
     queue.methods.push(None);
-    queue.environment.class_mut(owner).unwrap().methods[index].program_method = Some(id);
+    queue
+        .environment
+        .class_mut(owner)
+        .and_then(|class| class.methods.get_mut(index))
+        .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?
+        .program_method = Some(id);
     queue.methods[id] = Some(build(owner, &declaration, queue, pc)?);
     Ok(id)
 }
@@ -290,29 +203,11 @@ fn build(
 ) -> Result<MethodProgram, PrepareError> {
     let name = declaration.name.as_slice();
     let descriptor = declaration.descriptor.as_slice();
-    if name == b"<init>" {
-        if owner == BASE {
-            return Ok(bootstrap_super_constructor(BASE, 1));
-        }
-        let kind = Constructor::resolve(descriptor).expect("input constructor");
-        let parent = enqueue_builtin(BASE, 0, queue, pc)?;
-        let mut method = bootstrap_super_constructor(BUFFER, parent);
-        method.descriptor = descriptor.to_vec();
-        method.parameters = kind.parameters().to_vec();
-        method.max_locals = 1 + method.parameters.len();
-        method.instructions.insert(
-            2,
-            Instruction {
-                pc: 4,
-                op: Op::ByteInputInit(kind),
-            },
-        );
-        method.instructions[3].pc = 5;
-        method.code_len = 6;
-        return Ok(method);
+    if owner == BASE && name == b"<init>" {
+        return Ok(bootstrap_super_constructor(BASE, 1));
     }
-    let (parameters, return_type) =
-        parse_reference_descriptor_in(descriptor, queue.environment).unwrap();
+    let (parameters, return_type) = parse_reference_descriptor_in(descriptor, queue.environment)
+        .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
     let mut max_locals = parameter_local_slots(&parameters, true);
     let mut handlers = Vec::new();
     let ops = if let Some(call) = resolve_call(owner, name, descriptor) {
@@ -500,147 +395,28 @@ fn default_skip(site: usize) -> Vec<Op> {
 }
 
 impl IntMachine {
-    pub(super) fn initialize_byte_input(
-        &mut self,
-        frame: usize,
-        kind: Constructor,
-    ) -> Result<(), IoFault> {
-        let frame = &self.frames[frame];
-        let receiver = frame
-            .invocation_receiver
-            .ok_or(ExecutionError::InvalidConstructorState)?;
-        let array = frame.locals[1].ok_or(ExecutionError::InvalidConstructorState)?;
-        let (id, start, length) = match kind {
-            Constructor::Whole => {
-                let id = self.byte_array_reference(array)?;
-                (
-                    id,
-                    0,
-                    self.byte_array(id).expect("checked byte array").len() as i32,
-                )
-            }
-            Constructor::Range => self.byte_array_range(
-                array,
-                integer(frame.locals[2].unwrap()),
-                integer(frame.locals[3].unwrap()),
-            )?,
-        };
-        let fields = self.input_fields_mut(receiver)?;
-        fields.copy_from_slice(&[
-            Value::Object(id),
-            Value::Int(start),
-            Value::Int(0),
-            Value::Int(start + length),
-        ]);
-        Ok(())
-    }
-
-    fn input_fields_mut(&mut self, id: ObjectId) -> Result<&mut [Value], IoFault> {
-        let environment = &self.program.class_environment;
-        let object =
-            heap_object_mut(&mut self.objects, id).ok_or(ExecutionError::InvalidHeapState)?;
-        if !has_layout(environment) || !environment.is_class_assignable(object.class, BUFFER) {
-            return Err(ExecutionError::InvalidHeapState.into());
-        }
-        object
-            .instance_fields_mut()
-            .and_then(|fields| fields.get_mut(..FIELDS.len()))
-            .ok_or(ExecutionError::InvalidHeapState.into())
-    }
-
     pub(super) fn call_byte_input(
-        &mut self,
+        &self,
         call: Call,
         args: &[Value],
     ) -> Result<Option<Value>, IoFault> {
-        let receiver = match args[0] {
-            Value::Object(id) => id,
-            Value::Null => return Err(IoFault::Guest(ClassId::NullPointerException)),
+        match args.first() {
+            Some(Value::Object(_)) => {}
+            Some(Value::Null) => return Err(IoFault::Guest(ClassId::NullPointerException)),
             _ => return Err(ExecutionError::InvalidHeapState.into()),
-        };
-        let range = if matches!(call, Call::CheckRange | Call::ReadRange) {
-            Some(self.byte_array_range(args[1], integer(args[2]), integer(args[3]))?)
-        } else {
-            None
-        };
+        }
         match call {
-            Call::CheckRange | Call::Close | Call::BaseClose | Call::BaseMark => return Ok(None),
-            Call::BaseAvailable | Call::BaseMarkSupported => return Ok(Some(Value::Int(0))),
-            Call::MarkSupported => return Ok(Some(Value::Int(1))),
-            Call::BaseReset => return Err(IoFault::Guest(ClassId::IoException)),
-            _ => {}
-        }
-        let fields = self.input_fields_mut(receiver)?;
-        let [array, Value::Int(pos), Value::Int(mark), Value::Int(count)] = *fields else {
-            return Err(ExecutionError::InvalidHeapState.into());
-        };
-        let source = self.byte_array_reference(array)?;
-        if pos < 0
-            || mark < 0
-            || pos > count
-            || mark > count
-            || count as usize > self.byte_array(source).expect("checked byte array").len()
-        {
-            return Err(ExecutionError::UnsupportedClassOperation.into());
-        }
-        let remaining = (count - pos) as usize;
-        let pos = pos as usize;
-        let mut next = pos;
-        let result = match call {
-            Call::Read if remaining == 0 => Some(Value::Int(-1)),
-            Call::Read => {
-                next += 1;
-                Some(Value::Int(i32::from(
-                    self.byte_array(source).unwrap()[pos] as u8,
-                )))
-            }
-            Call::ReadRange if remaining == 0 => Some(Value::Int(-1)),
-            Call::ReadRange => {
-                let (destination, offset, requested) = range.expect("checked input range");
-                let offset = offset as usize;
-                let length = remaining.min(requested as usize);
-                let from = object_index(&self.objects, source).expect("live byte array");
-                let to = object_index(&self.objects, destination).expect("live byte array");
-                if from == to {
-                    let ObjectBody::ByteArray(bytes) = &mut self.objects[from].body else {
-                        unreachable!()
-                    };
-                    bytes.copy_within(pos..pos + length, offset);
-                } else {
-                    let (source, destination) = distinct_objects_mut(&mut self.objects, from, to);
-                    let (ObjectBody::ByteArray(source), ObjectBody::ByteArray(destination)) =
-                        (&source.body, &mut destination.body)
-                    else {
-                        unreachable!()
-                    };
-                    destination[offset..offset + length]
-                        .copy_from_slice(&source[pos..pos + length]);
-                }
-                next += length;
-                Some(Value::Int(length as i32))
-            }
-            Call::Skip => {
-                let Value::Long(requested) = args[1] else {
-                    unreachable!("verified skip argument")
+            Call::CheckRange => {
+                let [_, array, Value::Int(offset), Value::Int(length)] = *args else {
+                    return Err(ExecutionError::InvalidHeapState.into());
                 };
-                let amount = requested.clamp(0, remaining as i64);
-                next += amount as usize;
-                Some(Value::Long(amount))
+                self.byte_array_range(array, offset, length)?;
+                Ok(None)
             }
-            Call::Available => Some(Value::Int(remaining as i32)),
-            Call::Mark => {
-                self.input_fields_mut(receiver)?[2] = Value::Int(pos as i32);
-                None
-            }
-            Call::Reset => {
-                next = mark as usize;
-                None
-            }
-            _ => unreachable!("byte-array input operation"),
-        };
-        if next != pos {
-            self.input_fields_mut(receiver)?[1] = Value::Int(next as i32);
+            Call::BaseClose | Call::BaseMark => Ok(None),
+            Call::BaseAvailable | Call::BaseMarkSupported => Ok(Some(Value::Int(0))),
+            Call::BaseReset => Err(IoFault::Guest(ClassId::IoException)),
+            _ => Err(ExecutionError::InvalidHeapState.into()),
         }
-        Ok(result)
     }
 }
