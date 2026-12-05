@@ -68,11 +68,7 @@ pub(in crate::execution) fn class_tag(class: ClassId) -> u16 {
         ClassId::EofException => 51,
         ClassId::InputStream => 52,
         ClassId::PackageInputStream => 96,
-        ClassId::DataInputStream => 54,
-        ClassId::DataInput => 55,
         ClassId::UtfDataFormatException => 56,
-        ClassId::DataOutputStream => 57,
-        ClassId::DataOutput => 58,
         ClassId::Class => 59,
         ClassId::ClassNotFoundException => 60,
         ClassId::Screen => 62,
@@ -252,16 +248,12 @@ pub(super) fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Opti
             };
             environment.class(class).map(|_| class)
         }
-        50..=58 => {
+        50..=52 | 56 => {
             let class = match tag {
                 50 => ClassId::IoException,
                 51 => ClassId::EofException,
                 52 => ClassId::InputStream,
-                54 => ClassId::DataInputStream,
-                55 => ClassId::DataInput,
-                56 => ClassId::UtfDataFormatException,
-                57 => ClassId::DataOutputStream,
-                _ => ClassId::DataOutput,
+                _ => ClassId::UtfDataFormatException,
             };
             environment.class(class).map(|_| class)
         }

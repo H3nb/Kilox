@@ -24,6 +24,8 @@ const STREAM_CONNECTION_NAME: &[u8] = b"javax/microedition/io/StreamConnection";
 const CONTENT_CONNECTION_NAME: &[u8] = b"javax/microedition/io/ContentConnection";
 const HTTP_CONNECTION_NAME: &[u8] = b"javax/microedition/io/HttpConnection";
 const IMPLEMENTATION_NAME: &[u8] = b"kilox/internal/HttpConnectionImpl";
+pub(super) const DATA_INPUT_STREAM: &[u8] = b"java/io/DataInputStream";
+pub(super) const DATA_OUTPUT_STREAM: &[u8] = b"java/io/DataOutputStream";
 const CONNECTOR_NAME: &[u8] = b"javax/microedition/io/Connector";
 const INPUT_STREAM_NAME: &[u8] = b"kilox/internal/HttpInputStream";
 pub(super) const NOT_FOUND_NAME: &[u8] = b"javax/microedition/io/ConnectionNotFoundException";
@@ -296,17 +298,17 @@ impl Call {
         }
     }
 
-    pub(super) fn result(self) -> Option<ValueType> {
+    pub(super) fn result(self, environment: &ClassEnvironment) -> Option<ValueType> {
         use ValueType::{Int, Long, Reference as Ref};
         Some(match self {
             Self::OpenDefault | Self::OpenMode | Self::OpenModeTimeout => Ref(CONNECTION),
             Self::OpenInputStream | Self::ConnectorOpenInputStream => Ref(ClassId::InputStream),
             Self::OpenDataInputStream | Self::ConnectorOpenDataInputStream => {
-                Ref(ClassId::DataInputStream)
+                Ref(environment.id_for_name(DATA_INPUT_STREAM)?)
             }
             Self::OpenOutputStream | Self::ConnectorOpenOutputStream => Ref(ClassId::OutputStream),
             Self::OpenDataOutputStream | Self::ConnectorOpenDataOutputStream => {
-                Ref(ClassId::DataOutputStream)
+                Ref(environment.id_for_name(DATA_OUTPUT_STREAM)?)
             }
             Self::GetLength
             | Self::GetHeaderFieldDate
@@ -647,7 +649,6 @@ pub(super) fn ensure_fields(
 ) -> Result<usize, PrepareError> {
     ensure_class_fields(environment, fields, IMPLEMENTATION, CONNECTION_FIELDS, pc)?;
     ensure_class_fields(environment, fields, INPUT_STREAM, INPUT_FIELDS, pc)?;
-    data_input::ensure_field(environment, fields, pc)?;
     let mut static_slot = 0;
     ensure_static_fields(
         environment,
@@ -836,7 +837,10 @@ pub(super) fn enqueue_builtin(
         local += parameter.local_slots();
         stack_words += parameter.local_slots();
     }
-    stack_words = stack_words.max(call.result().map_or(0, ValueType::local_slots));
+    stack_words = stack_words.max(
+        call.result(queue.environment)
+            .map_or(0, ValueType::local_slots),
+    );
     instructions.push(Instruction {
         pc: instructions.len(),
         op: Op::HttpCall(call),
@@ -1681,7 +1685,14 @@ fn step_connection(
                 stream.construction_complete = true;
             }
             let result = if call == Call::OpenDataInputStream {
-                let data_id = match machine.allocate_object(ClassId::DataInputStream) {
+                let Some(class) = machine
+                    .program
+                    .class_environment
+                    .id_for_name(DATA_INPUT_STREAM)
+                else {
+                    return fail_machine(machine, ExecutionError::InvalidHeapState);
+                };
+                let data_id = match machine.allocate_object(class) {
                     Ok(id) => id,
                     Err(reason) => return fail_machine(machine, reason),
                 };

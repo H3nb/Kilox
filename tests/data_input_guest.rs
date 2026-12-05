@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use kilox::execution::{
-    IntProgram, SchedulerMachine, SchedulerRunStop, SchedulerStep, SchedulerTerminalOutcome,
+    IntProgram, SchedulerMachine, SchedulerRunStop, SchedulerStep, SchedulerTerminalOutcome, Value,
 };
 
 const CLASS: &[u8] = include_bytes!("fixtures/compiled/BinaryInputProof.class");
@@ -14,11 +14,14 @@ fn scheduler() -> SchedulerMachine {
 }
 
 fn reading_int(vm: &SchedulerMachine) -> bool {
-    vm.static_object_field(b"retained", b"Ljava/io/DataInput;")
-        .is_some()
-        && vm.thread_frame_method_signature(1, 1)
-            == Some((b"readInt".as_slice(), b"()I".as_slice()))
-        && vm.thread_frame_pc(1, 1) == Some(5)
+    let Some(stream) = vm.static_object_field(b"retained", b"Ljava/io/DataInput;") else {
+        return false;
+    };
+    let Some(source) = vm.instance_object_field(stream, b"in", b"Ljava/io/InputStream;") else {
+        return false;
+    };
+    vm.thread_frame_method_signature(1, 1) == Some((b"readInt".as_slice(), b"()I".as_slice()))
+        && vm.instance_field(source, b"pos", b"I") == Some(Value::Int(9))
 }
 
 fn finish(vm: &mut SchedulerMachine) {

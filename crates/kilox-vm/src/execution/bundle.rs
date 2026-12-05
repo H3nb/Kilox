@@ -75,8 +75,6 @@ pub(super) fn build_class_environment_with_guest_count(
     if writer::referenced(class_files) {
         writer::register(&mut environment);
     }
-    data_input::register(&mut environment);
-    data_output::register(&mut environment);
     if http_referenced {
         http_connection::register_classes(&mut environment);
     }
@@ -649,26 +647,6 @@ pub(super) fn build_class_environment_with_guest_count(
         rebuild_instance_layouts(&mut environment, &mut fields)?;
     }
     print_stream::install_fields(&mut environment, &mut fields)?;
-    if class_files.iter().any(|class| {
-        class.constant_pool.iter().any(|constant| {
-            matches!(
-                constant, Constant::Class { name_index }
-                    if class.utf8_bytes(*name_index) == Some(data_input::STREAM_NAME)
-            )
-        })
-    }) {
-        data_input::ensure_field(&mut environment, &mut fields, 0)?;
-    }
-    if class_files.iter().any(|class| {
-        class.constant_pool.iter().any(|constant| {
-            matches!(
-                constant, Constant::Class { name_index }
-                    if class.utf8_bytes(*name_index) == Some(data_output::STREAM_NAME)
-            )
-        })
-    }) {
-        data_output::ensure_field(&mut environment, &mut fields, 0)?;
-    }
     ui::displayable::install_displayable_fields(&mut environment, &mut fields, class_files)?;
     form_binding::install_item_fields(&mut environment, &mut fields)?;
     rms_enumeration::install_constants(
@@ -2300,12 +2278,8 @@ fn prepare_bundle_program_inner(
                                 || (c.id == ClassId::Thread && !c.declared_fields.is_empty())
                                 || (c.id == ClassId::StandardOutputSink
                                     && !c.declared_fields.is_empty())
-                                || (c.id == ClassId::DataInputStream
-                                    && data_input::has_layout(&environment))
                                 || (c.id == ClassId::InputStreamReader
                                     && input_stream_reader::has_layout(&environment))
-                                || (c.id == ClassId::DataOutputStream
-                                    && data_output::has_layout(&environment))
                                 || (c.id == ClassId::PrintStream
                                     && print_stream::has_layout(&environment))
                                 || (c.id == ClassId::Command && !c.declared_fields.is_empty())
@@ -2706,14 +2680,8 @@ pub(super) fn enqueue_bundle_method(
     if reference::is_class(owner) {
         return reference::enqueue(owner, member_index, queue, pc);
     }
-    if owner == ClassId::DataInputStream {
-        return data_input::enqueue(member_index, queue, pc);
-    }
     if matches!(owner, ClassId::MediaManager | ClassId::PcmPlayer) {
         return media::enqueue(owner, member_index, queue, pc);
-    }
-    if owner == ClassId::DataOutputStream {
-        return data_output::enqueue(member_index, queue, pc);
     }
     if owner == ClassId::PrintStream {
         return print_stream::enqueue(member_index, queue, pc);

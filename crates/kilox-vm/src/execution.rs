@@ -16,8 +16,6 @@ mod choice;
 mod class_init;
 mod class_reflection;
 mod command;
-mod data_input;
-mod data_output;
 mod double_text;
 mod font;
 mod form;

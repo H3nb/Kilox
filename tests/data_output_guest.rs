@@ -14,15 +14,17 @@ fn scheduler() -> SchedulerMachine {
 }
 
 fn writing_int(vm: &SchedulerMachine) -> bool {
-    vm.static_object_field(b"retained", b"Ljava/io/ByteArrayOutputStream;")
-        .is_some()
-        && vm.thread_frame_method_signature(1, 1)
-            == Some((b"writeInt".as_slice(), b"(I)V".as_slice()))
-        && vm.thread_frame_pc(1, 1) == Some(8)
+    let Some(sink) = vm.static_object_field(b"retained", b"Ljava/io/ByteArrayOutputStream;") else {
+        return false;
+    };
+    vm.thread_frame_method_signature(1, 1) == Some((b"writeInt".as_slice(), b"(I)V".as_slice()))
+        && vm.instance_field(sink, b"count", b"I") == Some(Value::Int(8))
 }
 
 fn finish(vm: &mut SchedulerMachine) {
-    for _ in 0..8_000 {
+    // The fixture verifies rejection of a 32 Ki-unit string. Java counts its
+    // encoded length under the scheduler before issuing any output writes.
+    for _ in 0..900_000 {
         if vm.static_field(b"didClose", b"I") == Some(Value::Int(1)) {
             break;
         }

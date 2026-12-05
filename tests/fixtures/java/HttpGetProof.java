@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Original behavior fixture; compiled against local API declarations that are not packaged.
+import java.io.DataInputStream;
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import javax.microedition.io.Connection;
@@ -72,6 +74,20 @@ public final class HttpGetProof {
         input.close();
         connection.close();
         return first + rest;
+    }
+
+    public static int readDataBody() throws IOException {
+        HttpConnection connection = (HttpConnection) Connector.open("http://example.test/data");
+        DataInputStream stream = connection.openDataInputStream();
+        connection.close();
+        if (stream.readInt() != 0x11223344 || stream.readUnsignedByte() != 0x55) return -1;
+        try {
+            stream.readUnsignedByte();
+            return -2;
+        } catch (EOFException expected) {
+            stream.close();
+            return 42;
+        }
     }
 
     public static int setupDoesNotRequest() throws IOException {

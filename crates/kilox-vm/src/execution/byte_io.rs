@@ -266,13 +266,8 @@ pub(super) fn virtual_site(
         .chain(queue.environment.bootstrap.iter().filter(|class| {
             object_method
                 || stream == ClassId::Throwable && queue.environment.is_throwable(class.id)
-                || matches!(
-                    class.id,
-                    ClassId::StandardOutputSink
-                        | ClassId::DataInputStream
-                        | ClassId::DataOutputStream
-                        | ClassId::PrintStream
-                ) && !class.declared_fields.is_empty()
+                || matches!(class.id, ClassId::StandardOutputSink | ClassId::PrintStream)
+                    && !class.declared_fields.is_empty()
                 || class.id == ClassId::PackageInputStream
                 || class.id == ClassId::HttpInputStream
                 || class.id == ClassId::InputStreamReader

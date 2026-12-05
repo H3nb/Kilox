@@ -143,18 +143,6 @@ pub(super) fn allocation_need(
             Some(byte_io::allocation_need(program, frame, objects))
         }
         Op::ByteIo(IoCall::Input(_)) => Some(AllocationNeed::Object),
-        Op::DataInputDecode(data_input::Decode::ModifiedUtf) => {
-            let bytes = match frame.stack.last() {
-                Some(Value::Object(id)) => {
-                    machine.byte_array(*id).map_or(0, |array| array.len() * 2)
-                }
-                _ => 0,
-            };
-            Some(AllocationNeed::String(bytes))
-        }
-        Op::DataOutputEncode(data_output::Encode::ModifiedUtf) => {
-            Some(data_output::allocation_need(machine, frame))
-        }
         Op::MidletAppProperty(_) => {
             let start = frame.stack.len().checked_sub(2)?;
             let receiver = frame.stack[start];

@@ -425,13 +425,6 @@ impl ClassEnvironment {
             .bootstrap
             .iter()
             .filter(|class| input_stream_reader::is_class(class.id));
-        let data_input_types = self.bootstrap.iter().filter(|class| {
-            data_input::is_class(class.id) || class.id == ClassId::UtfDataFormatException
-        });
-        let data_output_types = self
-            .bootstrap
-            .iter()
-            .filter(|class| data_output::is_class(class.id));
         // Append new platform components to preserve existing typed-array tags.
         // Math starts with descriptor-driven arrays to preserve nested tags too.
         for component in
@@ -442,8 +435,6 @@ impl ClassEnvironment {
                     !checked_exception::is_class(component.id)
                         && !http_connection::is_class(component.id)
                         && !byte_input::is_class(component.id)
-                        && !data_input::is_class(component.id)
-                        && !data_output::is_class(component.id)
                         && !class_reflection::is_class(component.id)
                         && !font::is_class(component.id)
                         && !matches!(component.id, ClassId::Error | ClassId::NoClassDefFoundError)
@@ -466,8 +457,11 @@ impl ClassEnvironment {
                 .chain(number_format_exception)
                 .chain(io_exceptions)
                 .chain(input_streams)
-                .chain(data_input_types)
-                .chain(data_output_types)
+                .chain(
+                    self.bootstrap
+                        .iter()
+                        .filter(|class| class.id == ClassId::UtfDataFormatException),
+                )
                 .chain(input_stream_reader)
                 .chain(
                     self.bootstrap

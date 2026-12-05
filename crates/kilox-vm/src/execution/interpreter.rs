@@ -2791,24 +2791,17 @@ impl IntMachine {
                 services,
             );
         }
-        if matches!(
-            instruction.op,
-            Op::DataInputDecode(_) | Op::DataOutputEncode(_) | Op::PrintEncode(_)
-        ) {
-            let value = *self.frames[current]
-                .stack
-                .last()
-                .expect("validated decode argument");
-            let conversion = match instruction.op {
-                Op::DataInputDecode(kind) => self.decode_data_input(kind, value),
-                Op::DataOutputEncode(kind) => self.encode_data_output(kind, value),
-                Op::PrintEncode(kind) => self.encode_print(kind, value),
-                _ => unreachable!(),
+        if let Op::PrintEncode(kind) = instruction.op {
+            let Some(value) = self.frames[current].stack.last().copied() else {
+                let reason = ExecutionError::InvalidHeapState;
+                self.outcome = MachineOutcome::Failed(reason);
+                return Step::Failed(reason);
             };
-            match conversion {
+            match self.encode_print(kind, value) {
                 Ok(decoded) => {
                     let frame = &mut self.frames[current];
-                    *frame.stack.last_mut().unwrap() = decoded;
+                    frame.stack.pop();
+                    frame.stack.push(decoded);
                     frame.position += 1;
                     return Step::Advanced { next_pc: self.pc() };
                 }
@@ -2816,24 +2809,6 @@ impl IntMachine {
                     return self.throw_implicit_exception(class, instruction.pc, owns_monitor);
                 }
                 Err(StringFault::Host(reason)) => {
-                    self.outcome = MachineOutcome::Failed(reason);
-                    return Step::Failed(reason);
-                }
-            }
-        }
-        let io_init = match instruction.op {
-            _ => None,
-        };
-        if let Some(result) = io_init {
-            match result {
-                Ok(()) => {
-                    self.frames[current].position += 1;
-                    return Step::Advanced { next_pc: self.pc() };
-                }
-                Err(IoFault::Guest(class)) => {
-                    return self.throw_implicit_exception(class, instruction.pc, owns_monitor);
-                }
-                Err(IoFault::Host(reason)) => {
                     self.outcome = MachineOutcome::Failed(reason);
                     return Step::Failed(reason);
                 }

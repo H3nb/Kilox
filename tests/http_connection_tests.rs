@@ -87,6 +87,16 @@ fn guest_open_get_response_and_stream_use_explicit_transport() {
 }
 
 #[test]
+fn http_data_input_reads_primitives_and_guest_eof() {
+    let mut vm = session(b"readDataBody");
+    let (transport, calls) = transport(BODY, Some("http://example.test/data"));
+    vm.set_http_transport(transport);
+    assert_eq!(vm.run(20_000), SchedulerRunStop::Complete);
+    assert_returned(&vm, 42);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
 fn opening_and_reading_url_parts_do_not_issue_a_request() {
     let mut vm = session(b"setupDoesNotRequest");
     let (transport, calls) = transport(BODY, None);

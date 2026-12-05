@@ -989,37 +989,9 @@ impl MethodProgram {
                             return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                         }
                     }
-                    if let Some(result) = call.result() {
+                    if let Some(result) = call.result(environment) {
                         out.stack.push(verification_value_type(result));
                     }
-                    vec![index + 1]
-                }
-                Op::DataInputDecode(kind) => {
-                    let (input, output) = kind.types();
-                    if self.owner != ClassId::DataInputStream
-                        || !assignable_to(
-                            pop_type(&mut out.stack, instruction.pc)?,
-                            input,
-                            environment,
-                        )
-                    {
-                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
-                    }
-                    out.stack.push(verification_value_type(output));
-                    vec![index + 1]
-                }
-                Op::DataOutputEncode(kind) => {
-                    let (input, output) = kind.types();
-                    if self.owner != ClassId::DataOutputStream
-                        || !assignable_to(
-                            pop_type(&mut out.stack, instruction.pc)?,
-                            input,
-                            environment,
-                        )
-                    {
-                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
-                    }
-                    out.stack.push(verification_value_type(output));
                     vec![index + 1]
                 }
                 Op::PrintEncode(kind) => {
@@ -2300,8 +2272,6 @@ pub(super) fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::StreamConnection
         | ClassId::ContentConnection
         | ClassId::HttpConnection
-        | ClassId::DataInput
-        | ClassId::DataOutput
         | ClassId::Player
         | ClassId::PlayerListener
         | ClassId::Controllable
@@ -2358,8 +2328,6 @@ pub(super) fn superclass(class: ClassId) -> Option<ClassId> {
         ClassId::Reference => Some(ClassId::Object),
         ClassId::WeakReference => Some(ClassId::Reference),
         ClassId::PackageInputStream => Some(ClassId::InputStream),
-        ClassId::DataInputStream => Some(ClassId::InputStream),
-        ClassId::DataOutputStream => Some(ClassId::OutputStream),
         ClassId::PrintStream => Some(ClassId::OutputStream),
         ClassId::RecordStoreException => Some(ClassId::Exception),
         ClassId::RecordStoreNotFoundException
@@ -2566,10 +2534,6 @@ pub(super) fn exception_constructor_id(class: ClassId, root_count: usize) -> Opt
         | ClassId::Reader
         | ClassId::InputStreamReader
         | ClassId::Writer
-        | ClassId::DataInput
-        | ClassId::DataInputStream
-        | ClassId::DataOutput
-        | ClassId::DataOutputStream
         | ClassId::PrintStream
         | ClassId::System
         | ClassId::Class
@@ -2896,10 +2860,6 @@ pub(super) fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::InputStreamReader => Some("java.io.InputStreamReader"),
         ClassId::Writer => Some("java.io.Writer"),
         ClassId::PackageInputStream => Some("org.kilox.internal.PackageInputStream"),
-        ClassId::DataInput => Some("java.io.DataInput"),
-        ClassId::DataInputStream => Some("java.io.DataInputStream"),
-        ClassId::DataOutput => Some("java.io.DataOutput"),
-        ClassId::DataOutputStream => Some("java.io.DataOutputStream"),
         ClassId::PrintStream => Some("java.io.PrintStream"),
         ClassId::System => Some("java.lang.System"),
         ClassId::RecordStore => Some("javax.microedition.rms.RecordStore"),

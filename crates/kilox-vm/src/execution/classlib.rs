@@ -61,6 +61,17 @@ pub(super) fn collect_needed_classes(
         enqueue_references(class, &mut seen, &mut worklist);
     }
 
+    if super::http_connection::referenced(guest_classes) {
+        for name in [
+            super::http_connection::DATA_INPUT_STREAM,
+            super::http_connection::DATA_OUTPUT_STREAM,
+        ] {
+            if seen.insert(name.to_vec()) {
+                worklist.push_back(name.to_vec());
+            }
+        }
+    }
+
     let mut loaded: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
     while let Some(name) = worklist.pop_front() {
         if guest_names.contains(&name)
