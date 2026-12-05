@@ -219,7 +219,7 @@ impl IntMachine {
         );
         let mut machine = Self::without_frames(program);
         machine.frames.push(frame);
-        if let Err(reason) = print_stream::install_standard(&mut machine)
+        if let Err(reason) = standard_streams::install_standard(&mut machine)
             .and_then(|()| machine.reserve_out_of_memory())
         {
             machine.outcome = MachineOutcome::Failed(reason);
@@ -2790,29 +2790,6 @@ impl IntMachine {
                 owns_monitor,
                 services,
             );
-        }
-        if let Op::PrintEncode(kind) = instruction.op {
-            let Some(value) = self.frames[current].stack.last().copied() else {
-                let reason = ExecutionError::InvalidHeapState;
-                self.outcome = MachineOutcome::Failed(reason);
-                return Step::Failed(reason);
-            };
-            match self.encode_print(kind, value) {
-                Ok(decoded) => {
-                    let frame = &mut self.frames[current];
-                    frame.stack.pop();
-                    frame.stack.push(decoded);
-                    frame.position += 1;
-                    return Step::Advanced { next_pc: self.pc() };
-                }
-                Err(StringFault::Guest(class)) => {
-                    return self.throw_implicit_exception(class, instruction.pc, owns_monitor);
-                }
-                Err(StringFault::Host(reason)) => {
-                    self.outcome = MachineOutcome::Failed(reason);
-                    return Step::Failed(reason);
-                }
-            }
         }
         if let Op::ThreadInit(constructor) = instruction.op {
             let Some(receiver) = self.frames[current].invocation_receiver else {

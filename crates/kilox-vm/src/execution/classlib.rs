@@ -72,6 +72,12 @@ pub(super) fn collect_needed_classes(
         }
     }
 
+    if super::standard_streams::trace_may_need_stream(guest_classes) {
+        let name = super::standard_streams::STREAM_NAME;
+        if seen.insert(name.to_vec()) {
+            worklist.push_back(name.to_vec());
+        }
+    }
     let mut loaded: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
     while let Some(name) = worklist.pop_front() {
         if guest_names.contains(&name)

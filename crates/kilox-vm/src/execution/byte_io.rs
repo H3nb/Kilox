@@ -69,7 +69,7 @@ pub(super) fn is_class(class: ClassId) -> bool {
 }
 
 pub(super) fn uses(program: &IntProgram) -> bool {
-    print_stream::has_standard(&program.class_environment)
+    standard_streams::has_standard(&program.class_environment)
         || program_references_class(program, is_class)
         || program.fields.iter().any(|field| is_class(field.owner))
         || program.class_environment.users.iter().any(|class| {
@@ -266,12 +266,9 @@ pub(super) fn virtual_site(
         .chain(queue.environment.bootstrap.iter().filter(|class| {
             object_method
                 || stream == ClassId::Throwable && queue.environment.is_throwable(class.id)
-                || matches!(class.id, ClassId::StandardOutputSink | ClassId::PrintStream)
-                    && !class.declared_fields.is_empty()
+                || class.id == ClassId::StandardOutputSink && !class.declared_fields.is_empty()
                 || class.id == ClassId::PackageInputStream
                 || class.id == ClassId::HttpInputStream
-                || class.id == ClassId::InputStreamReader
-                    && super::input_stream_reader::has_layout(queue.environment)
         }))
         .chain(
             queue
@@ -694,7 +691,7 @@ impl IntMachine {
         let old_length = current_buffer.len();
         let mut effective_count = count;
         {
-            let cap = print_stream::MAX_STANDARD_SINK_BYTES;
+            let cap = standard_streams::MAX_STANDARD_SINK_BYTES;
             if (count as usize).saturating_add(additional) > cap {
                 effective_count = 0;
             }
@@ -1424,6 +1421,8 @@ mod tests {
                 )
                 .is_ok());
         }
-        assert!(machine.standard_output().unwrap().len() <= print_stream::MAX_STANDARD_SINK_BYTES);
+        assert!(
+            machine.standard_output().unwrap().len() <= standard_streams::MAX_STANDARD_SINK_BYTES
+        );
     }
 }

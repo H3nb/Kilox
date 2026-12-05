@@ -158,11 +158,6 @@ pub(super) fn allocation_need(
                 .map(|value| AllocationNeed::String(value.encode_utf16().count() * 2))
         }
         Op::MidletPlatformRequest(_) => Some(AllocationNeed::Object),
-        Op::PrintEncode(kind) => Some(print_stream::allocation_need(
-            machine,
-            kind,
-            *frame.stack.last()?,
-        )),
         Op::ThrowableTraceFrame => checked_exception::trace_frame_allocation_need(machine, frame),
         Op::StringLiteral(index) => {
             if machine

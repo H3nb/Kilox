@@ -152,6 +152,12 @@ impl NativeId {
         const MASCOT_FIGURE: &[u8] = b"com/mascotcapsule/micro3d/v3/Figure";
         const MASCOT_ACTION: &[u8] = b"com/mascotcapsule/micro3d/v3/ActionTable";
         match (owner, name, descriptor) {
+            (b"java/io/InputStreamReader", b"encodingCode", b"(Ljava/lang/String;)I") => {
+                Some(Self::ResolveInputStreamEncoding)
+            }
+            (b"java/io/InputStreamReader", b"decodeStep", b"(III)J") => {
+                Some(Self::DecodeLegacyStep)
+            }
             (b"java/io/ByteArrayOutputStream", b"boundedCapacity", b"(IJ)I") => {
                 Some(Self::ByteArrayOutputCapacity)
             }
@@ -415,46 +421,6 @@ impl NativeId {
     }
 }
 
-pub(super) fn inline_static_target(
-    id: NativeId,
-    name: &[u8],
-    descriptor: &[u8],
-    environment: &ClassEnvironment,
-    methods: &mut Vec<Option<MethodProgram>>,
-    pc: usize,
-) -> Result<usize, PrepareError> {
-    if let Some(existing) = methods.iter().position(|method| {
-        method.as_ref().is_some_and(|m| {
-            m.instructions
-                .first()
-                .is_some_and(|i| i.op == Op::NativeCall(id))
-        })
-    }) {
-        return Ok(existing);
-    }
-    let (parameters, return_type) = parse_reference_descriptor_in(descriptor, environment)
-        .ok_or_else(|| error(pc, PrepareErrorKind::InvalidMethodReference))?;
-    let decl = MethodDeclaration {
-        name: name.to_vec(),
-        descriptor: descriptor.to_vec(),
-        access_flags: 0x0009,
-        program_method: None,
-    };
-    methods
-        .try_reserve(1)
-        .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
-    let method_id = methods.len();
-    methods.push(Some(build_method_program(
-        id,
-        ClassId::Midlet,
-        &decl,
-        parameters,
-        return_type,
-        true,
-    )));
-    Ok(method_id)
-}
-
 pub(super) fn build_method_program(
     id: NativeId,
     owner: ClassId,
@@ -602,7 +568,7 @@ pub(super) fn invoke(
             })?;
             let units = text.as_units();
             let value = match id {
-                NativeId::ResolveInputStreamEncoding => input_stream_reader::encoding_code(units),
+                NativeId::ResolveInputStreamEncoding => legacy_charset::reader_encoding_code(units),
                 NativeId::ResolveLegacyEncoding => legacy_charset::code(units).unwrap_or(-1),
                 _ => services.map_or(0, |service| service.check_permission(units)),
             };
@@ -613,9 +579,9 @@ pub(super) fn invoke(
             let [Some(Value::Int(code)), Some(Value::Int(value)), ..] = locals.as_slice() else {
                 return Err(ExecutionError::InvalidHeapState.into());
             };
-            let encoding =
-                legacy_charset::encoding(*code).ok_or(ExecutionError::InvalidHeapState)?;
             if id == NativeId::EncodeLegacyChar {
+                let encoding =
+                    legacy_charset::encoding(*code).ok_or(ExecutionError::InvalidHeapState)?;
                 return Ok(Some(Value::Int(legacy_charset::encode_char(
                     *value as u16,
                     encoding,
@@ -624,9 +590,9 @@ pub(super) fn invoke(
             let Some(Some(Value::Int(next))) = locals.get(2) else {
                 return Err(ExecutionError::InvalidHeapState.into());
             };
-            Ok(Some(Value::Long(legacy_charset::stream_step(
-                encoding, *value, *next,
-            ))))
+            let result = legacy_charset::reader_step(*code, *value, *next)
+                .ok_or(ExecutionError::InvalidHeapState)?;
+            Ok(Some(Value::Long(result)))
         }
         NativeId::FloatParse => {
             let input = machine.frames[frame_index].locals[0].unwrap_or(Value::Null);

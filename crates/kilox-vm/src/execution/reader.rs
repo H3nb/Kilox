@@ -60,13 +60,11 @@ pub(super) fn register(environment: &mut ClassEnvironment) {
 pub(super) fn install_lock(
     environment: &mut ClassEnvironment,
     fields: &mut Vec<FieldProgram>,
-    input_stream_reader_referenced: bool,
 ) -> Result<(), PrepareError> {
     if !environment
         .users
         .iter()
         .any(|class| environment.is_class_assignable(class.id, CLASS))
-        && !input_stream_reader_referenced
     {
         return Ok(());
     }
@@ -90,7 +88,9 @@ pub(super) fn install_lock(
         is_static: false,
         slot: 0,
     });
-    let class = environment.class_mut(CLASS).expect("Reader class");
+    let class = environment
+        .class_mut(CLASS)
+        .ok_or_else(|| error(0, PrepareErrorKind::InvalidClassReference))?;
     class.declared_fields.push(id);
     class.instance_layout.push(id);
     class.instance_field_count = 1;
@@ -122,8 +122,8 @@ pub(super) fn enqueue(
     queue
         .environment
         .class_mut(CLASS)
-        .expect("Reader class")
-        .methods[index]
+        .and_then(|class| class.methods.get_mut(index))
+        .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?
         .program_method = Some(id);
     queue.methods[id] = Some(build(declaration, queue, pc)?);
     Ok(id)
@@ -136,7 +136,7 @@ fn build(
 ) -> Result<MethodProgram, PrepareError> {
     let (parameters, return_type) =
         parse_reference_descriptor_in(&declaration.descriptor, queue.environment)
-            .expect("Reader method descriptor");
+            .ok_or_else(|| error(pc, PrepareErrorKind::InvalidMethodReference))?;
     let mut max_locals = parameter_local_slots(&parameters, true);
     let mut max_stack = 4;
     let mut handlers = Vec::new();

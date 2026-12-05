@@ -71,7 +71,6 @@ pub(super) fn build_class_environment_with_guest_count(
         allow_session_services && class_reflection::resource_referenced(class_files),
     );
     reader::register(&mut environment);
-    input_stream_reader::register(&mut environment);
     if writer::referenced(class_files) {
         writer::register(&mut environment);
     }
@@ -95,7 +94,7 @@ pub(super) fn build_class_environment_with_guest_count(
     if media {
         media::register(&mut environment, media_listeners);
     }
-    print_stream::register(&mut environment, class_files)?;
+    standard_streams::register(&mut environment, class_files)?;
     let command_referenced = command::referenced_in_bundle(class_files);
     let command_object_referenced = command::command_object_referenced_in_bundle(class_files);
     let lists = midlet && form::references(class_files, &[list::NAME]);
@@ -610,17 +609,7 @@ pub(super) fn build_class_environment_with_guest_count(
     }
 
     boxed_integral::install_fields(&mut environment, &mut fields, static_slot)?;
-    let input_stream_reader_referenced = input_stream_reader::referenced(class_files);
-    reader::install_lock(
-        &mut environment,
-        &mut fields,
-        input_stream_reader_referenced,
-    )?;
-    input_stream_reader::install_fields(
-        &mut environment,
-        &mut fields,
-        input_stream_reader_referenced,
-    )?;
+    reader::install_lock(&mut environment, &mut fields)?;
     writer::install_lock(&mut environment, &mut fields)?;
     reference::install_field(&mut environment, &mut fields)?;
     let thread_referenced = java_thread::thread_class_referenced_in_bundle(class_files)
@@ -641,12 +630,12 @@ pub(super) fn build_class_environment_with_guest_count(
         list::register_constant(&mut environment, &mut fields)?;
     }
     font::register_constants(class_files, &mut environment, &mut fields)?;
-    if print_stream::has_standard(&environment) {
+    if standard_streams::has_standard(&environment) {
         byte_io::ensure_fields(&mut environment, &mut fields, 0)?;
     } else {
         rebuild_instance_layouts(&mut environment, &mut fields)?;
     }
-    print_stream::install_fields(&mut environment, &mut fields)?;
+    standard_streams::install_fields(&mut environment, &mut fields)?;
     ui::displayable::install_displayable_fields(&mut environment, &mut fields, class_files)?;
     form_binding::install_item_fields(&mut environment, &mut fields)?;
     rms_enumeration::install_constants(
@@ -2278,10 +2267,6 @@ fn prepare_bundle_program_inner(
                                 || (c.id == ClassId::Thread && !c.declared_fields.is_empty())
                                 || (c.id == ClassId::StandardOutputSink
                                     && !c.declared_fields.is_empty())
-                                || (c.id == ClassId::InputStreamReader
-                                    && input_stream_reader::has_layout(&environment))
-                                || (c.id == ClassId::PrintStream
-                                    && print_stream::has_layout(&environment))
                                 || (c.id == ClassId::Command && !c.declared_fields.is_empty())
                                 || (checked_exception::is_dispatch_method(name, descriptor)
                                     && environment.is_throwable(c.id))
@@ -2665,9 +2650,6 @@ pub(super) fn enqueue_bundle_method(
     if byte_input::is_class(owner) {
         return byte_input::enqueue_builtin(owner, member_index, queue, pc);
     }
-    if owner == ClassId::InputStreamReader {
-        return input_stream_reader::enqueue(member_index, queue, pc);
-    }
     if owner == ClassId::RecordEnumerationImpl {
         return rms_enumeration::enqueue_builtin(member_index, queue, pc);
     }
@@ -2682,9 +2664,6 @@ pub(super) fn enqueue_bundle_method(
     }
     if matches!(owner, ClassId::MediaManager | ClassId::PcmPlayer) {
         return media::enqueue(owner, member_index, queue, pc);
-    }
-    if owner == ClassId::PrintStream {
-        return print_stream::enqueue(member_index, queue, pc);
     }
     if checked_exception::is_class(owner) || owner == ClassId::Throwable {
         return checked_exception::enqueue(owner, member_index, queue, pc);

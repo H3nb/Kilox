@@ -236,15 +236,15 @@ pub(super) fn enqueue(
                 DESCRIPTION_DESCRIPTOR,
                 pc,
             )?;
-            let println = byte_io::virtual_site(
-                queue,
-                ClassId::PrintStream,
-                b"println",
-                b"(Ljava/lang/String;)V",
-                pc,
-            )?;
-            let error_field = print_stream::standard_error_field(queue.environment, queue.fields)
-                .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedField))?;
+            let stream = queue
+                .environment
+                .id_for_name(standard_streams::STREAM_NAME)
+                .ok_or_else(|| error(pc, PrepareErrorKind::InvalidClassReference))?;
+            let println =
+                byte_io::virtual_site(queue, stream, b"println", b"(Ljava/lang/String;)V", pc)?;
+            let error_field =
+                standard_streams::standard_error_field(queue.environment, queue.fields)
+                    .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedField))?;
             print_stack_trace(error_field, to_string, println)
         } else {
             return Err(error(pc, PrepareErrorKind::UnresolvedMethod));

@@ -2,13 +2,69 @@
 //! WHATWG legacy charset mappings shared by strings and character streams.
 
 use encoding_rs::{
-    DecoderResult, EncoderResult, Encoding, GBK, SHIFT_JIS, WINDOWS_1251, WINDOWS_1252,
+    DecoderResult, EncoderResult, Encoding, GBK, SHIFT_JIS, UTF_8, WINDOWS_1251, WINDOWS_1252,
 };
 
 pub(super) const FIRST: i32 = 5;
 pub(super) const NEED_BYTE: i32 = -2;
 const EMPTY: i32 = -1;
 const LOW_SURROGATE: i32 = 1 << 25;
+
+const ENC_ISO8859_1: i32 = 0;
+const ENC_UTF8: i32 = 1;
+const ENC_US_ASCII: i32 = 2;
+const ENC_UTF16BE: i32 = 3;
+const ENC_UTF16LE: i32 = 4;
+
+pub(super) fn reader_encoding_code(units: &[u16]) -> i32 {
+    if let Some(code) = code(units) {
+        return code;
+    }
+    let matches_ascii = |expected: &[u8]| {
+        units.len() == expected.len()
+            && units
+                .iter()
+                .zip(expected)
+                .all(|(&u, &b)| u <= 0x7f && (u as u8).eq_ignore_ascii_case(&b))
+    };
+    if matches_ascii(b"ISO-8859-1")
+        || matches_ascii(b"ISO8859-1")
+        || matches_ascii(b"ISO8859_1")
+        || matches_ascii(b"ISO_8859_1")
+        || matches_ascii(b"8859_1")
+        || matches_ascii(b"8859-1")
+        || matches_ascii(b"LATIN1")
+        || matches_ascii(b"ISO-LATIN-1")
+        || matches_ascii(b"CP819")
+        || matches_ascii(b"IBM819")
+    {
+        ENC_ISO8859_1
+    } else if matches_ascii(b"UTF-8") || matches_ascii(b"UTF8") || matches_ascii(b"UTF_8") {
+        ENC_UTF8
+    } else if matches_ascii(b"US-ASCII")
+        || matches_ascii(b"ASCII")
+        || matches_ascii(b"ASCII7")
+        || matches_ascii(b"ANSI_X3.4-1968")
+        || matches_ascii(b"ISO646-US")
+        || matches_ascii(b"CP367")
+        || matches_ascii(b"IBM367")
+    {
+        ENC_US_ASCII
+    } else if matches_ascii(b"UTF-16BE")
+        || matches_ascii(b"UTF-16")
+        || matches_ascii(b"UTF16")
+        || matches_ascii(b"UTF_16")
+        || matches_ascii(b"UNICODEBIGUNMARKED")
+        || matches_ascii(b"ISO-10646-UCS-2")
+        || matches_ascii(b"UCS-2")
+    {
+        ENC_UTF16BE
+    } else if matches_ascii(b"UTF-16LE") || matches_ascii(b"UNICODELITTLEUNMARKED") {
+        ENC_UTF16LE
+    } else {
+        -1
+    }
+}
 
 pub(super) fn code(name: &[u16]) -> Option<i32> {
     let matches = |label: &[u8]| {
@@ -83,8 +139,36 @@ pub(super) fn encode_char(unit: u16, encoding: &'static Encoding) -> i32 {
 
 /// Reads at most one UTF-16 unit. The high word holds up to three buffered
 /// bytes or a low surrogate. The low word is the unit, EOF, or NEED_BYTE.
-pub(super) fn stream_step(encoding: &'static Encoding, state: i32, next: i32) -> i64 {
-    let pack = |state: i32, unit: i32| (i64::from(state) << 32) | i64::from(unit as u32);
+fn pack(state: i32, unit: i32) -> i64 {
+    (i64::from(state) << 32) | i64::from(unit as u32)
+}
+
+pub(super) fn reader_step(code: i32, state: i32, next: i32) -> Option<i64> {
+    Some(match code {
+        ENC_ISO8859_1 => pack(EMPTY, next),
+        ENC_UTF8 => stream_step(UTF_8, state, next),
+        ENC_US_ASCII => pack(EMPTY, if next >= 128 { 0xfffd } else { next }),
+        ENC_UTF16BE | ENC_UTF16LE => {
+            if next == NEED_BYTE {
+                pack(state, NEED_BYTE)
+            } else if next == EMPTY {
+                pack(EMPTY, if state == EMPTY { EMPTY } else { 0xfffd })
+            } else if state == EMPTY {
+                pack(next, NEED_BYTE)
+            } else {
+                let unit = if code == ENC_UTF16LE {
+                    (next << 8) | state
+                } else {
+                    (state << 8) | next
+                };
+                pack(EMPTY, unit)
+            }
+        }
+        _ => stream_step(encoding(code)?, state, next),
+    })
+}
+
+fn stream_step(encoding: &'static Encoding, state: i32, next: i32) -> i64 {
     if state >= LOW_SURROGATE {
         return pack(EMPTY, state - LOW_SURROGATE);
     }

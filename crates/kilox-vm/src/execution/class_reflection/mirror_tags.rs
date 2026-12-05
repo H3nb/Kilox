@@ -90,12 +90,10 @@ pub(in crate::execution) fn class_tag(class: ClassId) -> u16 {
         ClassId::BoxedLong => 88,
         ClassId::BoxedInteger => 89,
         ClassId::BoxedByte => 119,
-        ClassId::PrintStream => 90,
         ClassId::System => 91,
         ClassId::Enumeration => 93,
         ClassId::NoSuchElementException => 94,
         ClassId::Reader => 95,
-        ClassId::InputStreamReader => 97,
         ClassId::Reference => 99,
         ClassId::WeakReference => 100,
         ClassId::RecordEnumeration => 120,
@@ -191,34 +189,7 @@ pub(super) fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Opti
         119 => environment
             .class(ClassId::BoxedByte)
             .map(|_| ClassId::BoxedByte),
-        90 | 91 => {
-            let class = if tag == 90 {
-                ClassId::PrintStream
-            } else {
-                ClassId::System
-            };
-            environment.class(class).map(|_| class)
-        }
-        95 => environment.class(ClassId::Reader).map(|_| ClassId::Reader),
-        97 => environment
-            .class(ClassId::InputStreamReader)
-            .map(|_| ClassId::InputStreamReader),
-        99 => environment
-            .class(ClassId::Reference)
-            .map(|_| ClassId::Reference),
-        100 => environment
-            .class(ClassId::WeakReference)
-            .map(|_| ClassId::WeakReference),
-        120..=123 => {
-            let id = match tag {
-                120 => ClassId::RecordEnumeration,
-                121 => ClassId::RecordEnumerationImpl,
-                122 => ClassId::RecordFilter,
-                123 => ClassId::RecordComparator,
-                _ => unreachable!(),
-            };
-            environment.class(id).map(|_| id)
-        }
+        91 => environment.class(ClassId::System).map(|_| ClassId::System),
         98 => environment.class(ClassId::Writer).map(|_| ClassId::Writer),
         101..=108 | 110..=112 => {
             let class = match tag {

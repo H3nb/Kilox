@@ -74,7 +74,7 @@ impl SchedulerMachine {
         if list::uses(&engine.program) {
             list::install_constant(&mut engine)?;
         }
-        print_stream::install_standard(&mut engine)
+        standard_streams::install_standard(&mut engine)
             .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
         engine
             .reserve_out_of_memory()

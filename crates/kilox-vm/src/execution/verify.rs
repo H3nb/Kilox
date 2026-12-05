@@ -994,20 +994,6 @@ impl MethodProgram {
                     }
                     vec![index + 1]
                 }
-                Op::PrintEncode(kind) => {
-                    if self.owner != ClassId::PrintStream
-                        || !assignable_to(
-                            pop_type(&mut out.stack, instruction.pc)?,
-                            kind.input(),
-                            environment,
-                        )
-                    {
-                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
-                    }
-                    out.stack
-                        .push(VerificationValue::Reference(ClassId::ByteArray));
-                    vec![index + 1]
-                }
                 Op::ThrowableTraceLength => {
                     if !assignable_to(
                         pop_type(&mut out.stack, instruction.pc)?,
@@ -2324,11 +2310,9 @@ pub(super) fn superclass(class: ClassId) -> Option<ClassId> {
         ClassId::StandardOutputSink => Some(ClassId::OutputStream),
         ClassId::InputStream | ClassId::Reader | ClassId::Writer => Some(ClassId::Object),
         ClassId::HttpInputStream => Some(ClassId::InputStream),
-        ClassId::InputStreamReader => Some(ClassId::Reader),
         ClassId::Reference => Some(ClassId::Object),
         ClassId::WeakReference => Some(ClassId::Reference),
         ClassId::PackageInputStream => Some(ClassId::InputStream),
-        ClassId::PrintStream => Some(ClassId::OutputStream),
         ClassId::RecordStoreException => Some(ClassId::Exception),
         ClassId::RecordStoreNotFoundException
         | ClassId::RecordStoreNotOpenException
@@ -2385,7 +2369,6 @@ pub(super) fn class_id_for_name(name: &[u8], guest_name: &[u8]) -> Option<ClassI
         math::CLASS_NAME => Some(ClassId::Math),
         b"java/lang/Runnable" => Some(ClassId::Runnable),
         b"java/lang/String" => Some(ClassId::String),
-        b"java/io/InputStreamReader" => Some(ClassId::InputStreamReader),
         b"java/io/Writer" => Some(ClassId::Writer),
         b"javax/microedition/io/Connection" => Some(ClassId::Connection),
         b"javax/microedition/io/InputConnection" => Some(ClassId::InputConnection),
@@ -2532,9 +2515,7 @@ pub(super) fn exception_constructor_id(class: ClassId, root_count: usize) -> Opt
         | ClassId::InputStream
         | ClassId::PackageInputStream
         | ClassId::Reader
-        | ClassId::InputStreamReader
         | ClassId::Writer
-        | ClassId::PrintStream
         | ClassId::System
         | ClassId::Class
         | ClassId::ClassNotFoundException
@@ -2857,10 +2838,8 @@ pub(super) fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::StandardOutputSink => Some("org.kilox.internal.StandardOutputSink"),
         ClassId::InputStream => Some("java.io.InputStream"),
         ClassId::Reader => Some("java.io.Reader"),
-        ClassId::InputStreamReader => Some("java.io.InputStreamReader"),
         ClassId::Writer => Some("java.io.Writer"),
         ClassId::PackageInputStream => Some("org.kilox.internal.PackageInputStream"),
-        ClassId::PrintStream => Some("java.io.PrintStream"),
         ClassId::System => Some("java.lang.System"),
         ClassId::RecordStore => Some("javax.microedition.rms.RecordStore"),
         ClassId::RecordStoreException => Some("javax.microedition.rms.RecordStoreException"),

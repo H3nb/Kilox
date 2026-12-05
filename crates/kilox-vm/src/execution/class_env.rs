@@ -421,10 +421,6 @@ impl ClassEnvironment {
             .bootstrap
             .iter()
             .filter(|class| byte_input::is_class(class.id));
-        let input_stream_reader = self
-            .bootstrap
-            .iter()
-            .filter(|class| input_stream_reader::is_class(class.id));
         // Append new platform components to preserve existing typed-array tags.
         // Math starts with descriptor-driven arrays to preserve nested tags too.
         for component in
@@ -443,14 +439,12 @@ impl ClassEnvironment {
                             ClassId::NumberFormatException
                                 | ClassId::Math
                                 | ClassId::Reader
-                                | ClassId::InputStreamReader
                                 | ClassId::Writer
                                 | ClassId::Reference
                                 | ClassId::WeakReference
                                 | ClassId::BoxedLong
                                 | ClassId::BoxedInteger
                                 | ClassId::BoxedByte
-                                | ClassId::PrintStream
                                 | ClassId::System
                         )
                 })
@@ -462,7 +456,6 @@ impl ClassEnvironment {
                         .iter()
                         .filter(|class| class.id == ClassId::UtfDataFormatException),
                 )
-                .chain(input_stream_reader)
                 .chain(
                     self.bootstrap
                         .iter()
@@ -489,7 +482,7 @@ impl ClassEnvironment {
                 .chain(
                     self.bootstrap
                         .iter()
-                        .filter(|class| matches!(class.id, ClassId::PrintStream | ClassId::System)),
+                        .filter(|class| class.id == ClassId::System),
                 )
                 .chain(
                     self.bootstrap

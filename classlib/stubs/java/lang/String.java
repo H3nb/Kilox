@@ -14,6 +14,10 @@ public final class String {
     public String substring(int beginIndex, int endIndex) { return ""; }
     public boolean startsWith(String prefix) { return false; }
     public String toUpperCase() { return ""; }
+    public byte[] getBytes() { return null; }
+    public static String valueOf(boolean value) { return ""; }
+    public static String valueOf(char value) { return ""; }
+    public static String valueOf(char[] value) { return ""; }
     public static String valueOf(int value) { return ""; }
     public static String valueOf(long value) { return ""; }
 }
