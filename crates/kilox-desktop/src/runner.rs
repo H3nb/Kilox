@@ -5,9 +5,8 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::time::{Duration, Instant};
 
-use kilox::execution::SchedulerRunStop;
 use kilox::presentation::Presentation;
-use kilox::session::{KeyInput, MidletError, MidletRuntime, MidletState, PointerInput, TimedInput};
+use kilox::session::{KeyInput, MidletRuntime, MidletState, PointerInput, TimedInput};
 use kilox::surface::Point;
 use minifb::{Key, KeyRepeat, MouseButton, MouseMode, Window, WindowOptions};
 
@@ -19,8 +18,8 @@ use crate::runtime_log::RuntimeLog;
 use crate::save;
 use crate::session::{
     boot_midlet, count_non_black_pixels, enqueue_pointer, format_runtime_error, open_runtime,
-    read_jar_bounded, scale_nanos, try_activate_softkey_command, visible_command_labels, write_png,
-    write_ppm, DesktopSession, OpenRuntimeParams, MAX_SPEED_MULTIPLIER, MIN_SPEED_MULTIPLIER,
+    read_jar_bounded, try_activate_softkey_command, visible_command_labels, write_png, write_ppm,
+    DesktopSession, OpenRuntimeParams, MAX_SPEED_MULTIPLIER, MIN_SPEED_MULTIPLIER,
 };
 
 pub fn run(config: &RunConfig) -> Result<(), String> {
@@ -277,18 +276,11 @@ fn run_window(
                 &mut last_pointer,
             );
 
-            let speed = session.speed_multiplier();
-            drive_window_frame_scaled(
-                session.runtime_mut(),
-                config.step_budget,
-                &mut last_tick,
-                frame_work_budget,
-                speed,
-            )
-            .map_err(|err| {
-                format_runtime_error("MIDlet stopped with fault", &err, session.runtime())
-            })?;
-            session.poll_diagnostics();
+            session
+                .drive_frame_budgeted(config.step_budget, &mut last_tick, frame_work_budget)
+                .map_err(|err| {
+                    format_runtime_error("MIDlet stopped with fault", &err, session.runtime())
+                })?;
             log.sample(session.runtime());
             if session.runtime().state() == Some(MidletState::Destroyed) {
                 eprintln!("MIDlet notified exit (Destroyed).");
@@ -401,60 +393,8 @@ pub(crate) fn drive_window_frame(
     step_budget: usize,
     last_tick: &mut Instant,
     work_budget: Duration,
-) -> Result<(), MidletError> {
-    drive_window_frame_scaled(runtime, step_budget, last_tick, work_budget, 1.0)
-}
-
-fn drive_window_frame_scaled(
-    runtime: &mut MidletRuntime,
-    step_budget: usize,
-    last_tick: &mut Instant,
-    work_budget: Duration,
-    speed_multiplier: f32,
-) -> Result<(), MidletError> {
-    let mut now = Instant::now();
-    let work_until = now + work_budget;
-    let mut advance_clock = true;
-    loop {
-        let stop = if advance_clock {
-            let elapsed = now.duration_since(*last_tick);
-            *last_tick = now;
-            advance_clock = false;
-            let raw_nanos = u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX);
-            let scaled = scale_nanos(raw_nanos, speed_multiplier);
-            runtime.drive(scaled, step_budget)?
-        } else {
-            runtime.run(step_budget)?
-        };
-        now = Instant::now();
-        if now >= work_until || runtime.state() == Some(MidletState::Destroyed) {
-            return Ok(());
-        }
-        match stop {
-            SchedulerRunStop::BudgetExhausted => {}
-            SchedulerRunStop::Quiescent | SchedulerRunStop::Complete => {
-                let session = runtime.session();
-                let Some(deadline) = session.scheduler().next_timer_deadline() else {
-                    return Ok(());
-                };
-                let delay =
-                    Duration::from_nanos(deadline.saturating_sub(session.timeline().now_nanos()));
-                if delay.is_zero() || delay >= work_until.duration_since(*last_tick) {
-                    return Ok(());
-                }
-                let wait = (*last_tick + delay).saturating_duration_since(now);
-                if !wait.is_zero() {
-                    std::thread::sleep(wait);
-                    now = Instant::now();
-                    if now >= work_until {
-                        return Ok(());
-                    }
-                }
-                advance_clock = true;
-            }
-            _ => return Ok(()),
-        }
-    }
+) -> Result<(), kilox::session::MidletError> {
+    crate::session::drive_runtime_frame_budgeted(runtime, step_budget, last_tick, work_budget, 1.0)
 }
 
 pub(crate) fn dispatch_key_repeat(

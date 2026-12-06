@@ -55,7 +55,9 @@ struct KiloxGuiApp {
     sweep: SweepViewState,
     held_keys: BTreeSet<Key>,
     command_keys: BTreeSet<i32>,
-    last_tick: Instant,
+    last_frame_instant: Instant,
+    last_vm_tick: Instant,
+    next_vm_frame: Instant,
     fps_ema: f32,
     launch_error: Option<String>,
 }
@@ -64,6 +66,7 @@ impl KiloxGuiApp {
     fn new(initial_jar: Option<PathBuf>) -> Self {
         let prefs = DesktopPrefs::load();
         let library = LibraryViewState::new(&prefs);
+        let now = Instant::now();
         Self {
             prefs,
             tab: ActiveTab::Library,
@@ -75,7 +78,9 @@ impl KiloxGuiApp {
             sweep: SweepViewState::default(),
             held_keys: BTreeSet::new(),
             command_keys: BTreeSet::new(),
-            last_tick: Instant::now(),
+            last_frame_instant: now,
+            last_vm_tick: now,
+            next_vm_frame: now,
             fps_ema: 60.0,
             launch_error: None,
         }
@@ -234,7 +239,10 @@ impl KiloxGuiApp {
         self.dev_panels.reset_for_new_session();
         self.player = Some(active);
         self.tab = ActiveTab::Player;
-        self.last_tick = Instant::now();
+        let now = Instant::now();
+        self.last_frame_instant = now;
+        self.last_vm_tick = now;
+        self.next_vm_frame = now;
         self.launch_error = None;
     }
 
@@ -322,9 +330,9 @@ impl GuiController for KiloxGuiApp {
     fn tick(&mut self, now: Instant) {
         self.sweep.poll();
 
-        let elapsed = now.saturating_duration_since(self.last_tick);
-        self.last_tick = now;
-        let secs = elapsed.as_secs_f32();
+        let frame_elapsed = now.saturating_duration_since(self.last_frame_instant);
+        self.last_frame_instant = now;
+        let secs = frame_elapsed.as_secs_f32();
         if secs > 0.0005 && secs < 0.5 {
             self.fps_ema = self.fps_ema * 0.9 + (1.0 / secs) * 0.1;
         }
@@ -336,8 +344,21 @@ impl GuiController for KiloxGuiApp {
             || player.fault_banner.is_some()
             || player.session.runtime().state() == Some(MidletState::Destroyed)
         {
+            self.last_vm_tick = now;
+            self.next_vm_frame = now;
             return;
         }
+
+        // Decouple VM stepping from spurious UI-only repaints (e.g. mouse hover/resize)
+        // so busy-loop games are never starved by 1ms micro-ticks.
+        if now + Duration::from_millis(2) < self.next_vm_frame {
+            return;
+        }
+        let frame_interval = Duration::from_nanos(1_000_000_000u64 / u64::from(player.fps.max(1)));
+        self.next_vm_frame = now + frame_interval;
+        // Reserve ~25% of the frame interval for egui tessellation & GPU submission so
+        // the host smoothly hits 60 Hz while giving busy games ~12.5 ms of VM work/frame.
+        let work_budget = frame_interval * 3 / 4;
 
         if let Some(audio) = &player.audio {
             if let Err(err) = audio.poll_delivery(player.session.runtime_mut()) {
@@ -354,25 +375,32 @@ impl GuiController for KiloxGuiApp {
             .watch_manager
             .apply_frozen_values(player.session.runtime_mut());
 
-        // Clamp delta so dragging the window or alt-tabbing does not cause a huge time jump.
-        let clamped_nanos = elapsed
-            .min(Duration::from_millis(50))
-            .as_nanos()
-            .min(u128::from(u64::MAX)) as u64;
-        if let Err(err) = player
-            .session
-            .drive_scaled(clamped_nanos, player.step_budget)
-        {
-            let msg =
-                format_runtime_error("MIDlet stopped with fault", &err, player.session.runtime());
-            let now_ms = player.session.runtime().session().timeline().now_nanos() / 1_000_000;
-            player
-                .session
-                .diagnostics_mut()
-                .push(now_ms, ConsoleChannel::Vm, msg.clone());
-            player.fault_banner = Some(msg);
-            player.paused = true;
-            return;
+        let vm_start = Instant::now();
+        match player.session.drive_frame_budgeted(
+            player.step_budget,
+            &mut self.last_vm_tick,
+            work_budget,
+        ) {
+            Ok(steps) => {
+                player.last_frame_steps = steps;
+                player.last_frame_vm_ms = vm_start.elapsed().as_secs_f32() * 1000.0;
+                player.mark_screen_dirty();
+            }
+            Err(err) => {
+                let msg = format_runtime_error(
+                    "MIDlet stopped with fault",
+                    &err,
+                    player.session.runtime(),
+                );
+                let now_ms = player.session.runtime().session().timeline().now_nanos() / 1_000_000;
+                player
+                    .session
+                    .diagnostics_mut()
+                    .push(now_ms, ConsoleChannel::Vm, msg.clone());
+                player.fault_banner = Some(msg);
+                player.paused = true;
+                return;
+            }
         }
 
         if player.session.runtime().state() == Some(MidletState::Destroyed) {
@@ -424,9 +452,14 @@ impl GuiController for KiloxGuiApp {
                         self.prefs.dev_mode = !self.prefs.dev_mode;
                         self.prefs.save();
                     }
-                    if self.player.is_some() {
+                    if let Some(player) = &self.player {
                         ui.separator();
-                        ui.weak(format!("{:.0} FPS", self.fps_ema));
+                        ui.weak(format!(
+                            "{:.0} FPS | {}k steps/f ({:.1}ms)",
+                            self.fps_ema,
+                            player.last_frame_steps / 1000,
+                            player.last_frame_vm_ms
+                        ));
                     }
                 });
             });
@@ -455,6 +488,9 @@ impl GuiController for KiloxGuiApp {
                             &mut player.watch_manager,
                             &player.digest_hex,
                             self.fps_ema,
+                            player.last_frame_steps,
+                            player.last_frame_vm_ms,
+                            player.paused,
                         );
                     });
             }
@@ -549,6 +585,24 @@ impl GuiController for KiloxGuiApp {
         });
     }
 
+    fn handles_game_key(&self, code: KeyCode) -> bool {
+        if code == KeyCode::F11 {
+            return true;
+        }
+        if self.tab != ActiveTab::Player || self.player.is_none() {
+            return false;
+        }
+        matches!(
+            code,
+            KeyCode::KeyP | KeyCode::F5 | KeyCode::F6 | KeyCode::F7 | KeyCode::F8
+        ) || map_winit_key(code).is_some()
+    }
+
+    fn target_frame_interval(&self) -> Duration {
+        let fps = self.player.as_ref().map_or(60, |p| p.fps.max(1));
+        Duration::from_nanos(1_000_000_000u64 / u64::from(fps))
+    }
+
     fn on_key_event(&mut self, code: KeyCode, pressed: bool, repeat: bool) {
         if pressed && !repeat && code == KeyCode::F11 {
             self.prefs.dev_mode = !self.prefs.dev_mode;
@@ -566,6 +620,9 @@ impl GuiController for KiloxGuiApp {
             match code {
                 KeyCode::KeyP => {
                     player.toggle_pause();
+                    let now = Instant::now();
+                    self.last_vm_tick = now;
+                    self.next_vm_frame = now;
                     return;
                 }
                 KeyCode::F5 => {
@@ -585,6 +642,10 @@ impl GuiController for KiloxGuiApp {
                     {
                         Ok(true) => {
                             player.fault_banner = None;
+                            player.mark_screen_dirty();
+                            let now = Instant::now();
+                            self.last_vm_tick = now;
+                            self.next_vm_frame = now;
                             player.status_toast = Some("Rewound to checkpoint".to_owned());
                         }
                         Ok(false) => {

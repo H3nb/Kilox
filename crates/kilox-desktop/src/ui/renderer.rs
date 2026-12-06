@@ -34,9 +34,11 @@ pub(super) trait GuiController {
     fn resident_screen_source(&self) -> Option<(&PublishedScreen, bool)>;
     fn set_resident_texture(&mut self, tex: Option<(egui::TextureId, (u32, u32))>);
     fn render_ui(&mut self, ui: &mut egui::Ui);
+    fn handles_game_key(&self, code: KeyCode) -> bool;
     fn on_key_event(&mut self, code: KeyCode, pressed: bool, repeat: bool);
     fn on_dropped_file(&mut self, path: PathBuf);
     fn wants_continuous_repaint(&self) -> bool;
+    fn target_frame_interval(&self) -> Duration;
 }
 
 struct RegisteredResidentTexture {
@@ -142,7 +144,7 @@ impl GpuSurfaceState {
             present_mode,
             alpha_mode,
             view_formats: Vec::new(),
-            desired_maximum_frame_latency: 2,
+            desired_maximum_frame_latency: 1,
         };
         surface.configure(&device, &config);
 
@@ -398,8 +400,32 @@ impl<C: GuiController> ApplicationHandler for HostApp<C> {
             return;
         };
 
+        // Route mapped J2ME keys straight to the active MIDlet unless a text field
+        // currently owns keyboard input, preventing toolbar buttons from stealing
+        // Enter/Space/Arrow keys.
+        if let WindowEvent::KeyboardInput {
+            event:
+                KeyEvent {
+                    physical_key: PhysicalKey::Code(code),
+                    state,
+                    repeat,
+                    ..
+                },
+            ..
+        } = &event
+        {
+            if !gpu.egui_ctx.text_edit_focused() && self.controller.handles_game_key(*code) {
+                let pressed = *state == ElementState::Pressed;
+                self.controller.on_key_event(*code, pressed, *repeat);
+                if !self.controller.wants_continuous_repaint() {
+                    gpu.window.request_redraw();
+                }
+                return;
+            }
+        }
+
         let response = gpu.egui_winit.on_window_event(&gpu.window, &event);
-        if response.repaint {
+        if response.repaint && !self.controller.wants_continuous_repaint() {
             gpu.window.request_redraw();
         }
 
@@ -417,23 +443,11 @@ impl<C: GuiController> ApplicationHandler for HostApp<C> {
                 self.controller.on_dropped_file(path);
                 gpu.window.request_redraw();
             }
-            WindowEvent::KeyboardInput {
-                event:
-                    KeyEvent {
-                        physical_key: PhysicalKey::Code(code),
-                        state,
-                        repeat,
-                        ..
-                    },
-                ..
-            } if !gpu.egui_ctx.egui_wants_keyboard_input() => {
-                let pressed = state == ElementState::Pressed;
-                self.controller.on_key_event(code, pressed, repeat);
-                gpu.window.request_redraw();
-            }
             WindowEvent::RedrawRequested => {
-                let now = Instant::now();
-                self.controller.tick(now);
+                let frame_start = Instant::now();
+                let interval = self.controller.target_frame_interval();
+                self.next_frame = frame_start + interval;
+                self.controller.tick(frame_start);
                 let title = self.controller.title();
                 if title != self.last_title {
                     gpu.window.set_title(&title);
@@ -452,10 +466,11 @@ impl<C: GuiController> ApplicationHandler for HostApp<C> {
         if self.controller.wants_continuous_repaint() {
             let now = Instant::now();
             if now >= self.next_frame {
-                self.next_frame = now + Duration::from_millis(16);
                 gpu.window.request_redraw();
+                event_loop.set_control_flow(ControlFlow::Wait);
+            } else {
+                event_loop.set_control_flow(ControlFlow::WaitUntil(self.next_frame));
             }
-            event_loop.set_control_flow(ControlFlow::WaitUntil(self.next_frame));
         } else {
             event_loop.set_control_flow(ControlFlow::Wait);
         }

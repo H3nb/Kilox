@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use kilox::session::{KeyInput, MidletState, PointerInput};
 use kilox::surface::Point;
@@ -59,7 +60,10 @@ pub(super) struct ActivePlayer {
     pub resident_screen: Option<PublishedScreen>,
     pub resident_texture: Option<(egui::TextureId, (u32, u32))>,
     screen_texture: Option<egui::TextureHandle>,
-    rgba_scratch: Vec<u8>,
+    screen_dirty: bool,
+    last_texture_filter: bool,
+    pub last_frame_steps: u64,
+    pub last_frame_vm_ms: f32,
     virtual_held_keys: BTreeSet<i32>,
     pointer_down: bool,
     last_pointer: Option<Point>,
@@ -105,7 +109,10 @@ impl ActivePlayer {
             resident_screen,
             resident_texture: None,
             screen_texture: None,
-            rgba_scratch: Vec::new(),
+            screen_dirty: true,
+            last_texture_filter: true,
+            last_frame_steps: 0,
+            last_frame_vm_ms: 0.0,
             virtual_held_keys: BTreeSet::new(),
             pointer_down: false,
             last_pointer: None,
@@ -113,6 +120,10 @@ impl ActivePlayer {
             watch_manager,
             editing_config: None,
         }
+    }
+
+    pub(super) fn mark_screen_dirty(&mut self) {
+        self.screen_dirty = true;
     }
 
     pub(super) fn toggle_pause(&mut self) {
@@ -135,21 +146,32 @@ impl ActivePlayer {
         if was_paused {
             self.session.runtime_mut().resume();
         }
-        let frame_nanos = 1_000_000_000u64 / u64::from(self.fps.max(1));
         self.watch_manager
             .apply_frozen_values(self.session.runtime_mut());
-        if let Err(err) = self.session.drive_scaled(frame_nanos, self.step_budget) {
-            let msg = crate::session::format_runtime_error(
-                "MIDlet stopped with fault",
-                &err,
-                self.session.runtime(),
-            );
-            let now_ms = self.session.runtime().session().timeline().now_nanos() / 1_000_000;
-            self.session
-                .diagnostics_mut()
-                .push(now_ms, ConsoleChannel::Vm, msg.clone());
-            self.fault_banner = Some(msg);
-            self.paused = true;
+        let start = std::time::Instant::now();
+        match self.session.step_single_frame_budgeted(
+            self.fps,
+            self.step_budget,
+            Duration::from_millis(25),
+        ) {
+            Ok(steps) => {
+                self.last_frame_steps = steps;
+                self.last_frame_vm_ms = start.elapsed().as_secs_f32() * 1000.0;
+                self.screen_dirty = true;
+            }
+            Err(err) => {
+                let msg = crate::session::format_runtime_error(
+                    "MIDlet stopped with fault",
+                    &err,
+                    self.session.runtime(),
+                );
+                let now_ms = self.session.runtime().session().timeline().now_nanos() / 1_000_000;
+                self.session
+                    .diagnostics_mut()
+                    .push(now_ms, ConsoleChannel::Vm, msg.clone());
+                self.fault_banner = Some(msg);
+                self.paused = true;
+            }
         }
         if was_paused {
             self.session.runtime_mut().pause();
@@ -200,6 +222,7 @@ impl ActivePlayer {
         {
             Ok(()) => {
                 self.fault_banner = None;
+                self.screen_dirty = true;
                 self.status_toast = Some(format!("Loaded Slot {slot}"));
             }
             Err(err) => self.status_toast = Some(err),
@@ -207,21 +230,28 @@ impl ActivePlayer {
     }
 
     pub(super) fn sync_screen_texture(&mut self, ctx: &egui::Context, nearest: bool) {
+        if !self.screen_dirty
+            && self.screen_texture.is_some()
+            && self.last_texture_filter == nearest
+        {
+            return;
+        }
         let Some(surface) = self.session.runtime().session().presented_surface() else {
             return;
         };
         let (w, h) = surface.dimensions();
-        let pixel_count = (w as usize).saturating_mul(h as usize);
-        self.rgba_scratch.clear();
-        self.rgba_scratch.reserve(pixel_count.saturating_mul(4));
-        for &argb in surface.pixels() {
-            self.rgba_scratch.push(((argb >> 16) & 0xff) as u8);
-            self.rgba_scratch.push(((argb >> 8) & 0xff) as u8);
-            self.rgba_scratch.push((argb & 0xff) as u8);
-            self.rgba_scratch.push(0xff);
-        }
-        let image =
-            egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &self.rgba_scratch);
+        let pixels: Vec<egui::Color32> = surface
+            .pixels()
+            .iter()
+            .map(|&argb| {
+                egui::Color32::from_rgb(
+                    ((argb >> 16) & 0xff) as u8,
+                    ((argb >> 8) & 0xff) as u8,
+                    (argb & 0xff) as u8,
+                )
+            })
+            .collect();
+        let image = egui::ColorImage::new([w as usize, h as usize], pixels);
         let opts = if nearest {
             egui::TextureOptions::NEAREST
         } else {
@@ -233,6 +263,8 @@ impl ActivePlayer {
                 self.screen_texture = Some(ctx.load_texture("midlet_screen", image, opts));
             }
         }
+        self.screen_dirty = false;
+        self.last_texture_filter = nearest;
     }
 
     pub(super) fn show(
@@ -300,6 +332,7 @@ impl ActivePlayer {
                 match self.session.restore_quick_checkpoint(self.audio.as_mut()) {
                     Ok(true) => {
                         self.fault_banner = None;
+                        self.screen_dirty = true;
                         self.status_toast = Some("Rewound to checkpoint".to_owned());
                     }
                     Ok(false) => {
@@ -540,6 +573,13 @@ impl ActivePlayer {
                         let hud_lines = self.watch_manager.hud_lines(self.session.runtime());
                         if !hud_lines.is_empty() {
                             draw_watch_hud(ui, rect, &hud_lines);
+                        }
+                        if response.clicked() || response.is_pointer_button_down_on() {
+                            ui.ctx().memory_mut(|m| {
+                                if let Some(id) = m.focused() {
+                                    m.surrender_focus(id);
+                                }
+                            });
                         }
                         self.handle_viewport_pointer(&response, logical_dims);
                     }

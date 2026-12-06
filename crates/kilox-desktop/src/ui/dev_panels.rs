@@ -2,11 +2,15 @@
 //! Integrated developer workbench panels: live filterable console log and
 //! structured VM/Thread/RMS inspector.
 
+use std::time::{Duration, Instant};
+
 use crate::diagnostics::{ConsoleChannel, DiagnosticsHub, TelemetrySnapshot};
 use crate::session::DesktopSession;
 use crate::watch::WatchManager;
 
 use super::watch_panel::WatchAndHeapPanelState;
+
+const TELEMETRY_REFRESH_INTERVAL: Duration = Duration::from_millis(200);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum InspectorTab {
@@ -27,6 +31,7 @@ pub(super) struct DevPanelsState {
     show_audio: bool,
     show_rms: bool,
     show_host: bool,
+    cached_telemetry: Option<(Instant, TelemetrySnapshot)>,
     watch_and_heap: WatchAndHeapPanelState,
 }
 
@@ -42,6 +47,7 @@ impl Default for DevPanelsState {
             show_audio: true,
             show_rms: true,
             show_host: true,
+            cached_telemetry: None,
             watch_and_heap: WatchAndHeapPanelState::default(),
         }
     }
@@ -49,6 +55,7 @@ impl Default for DevPanelsState {
 
 impl DevPanelsState {
     pub(super) fn reset_for_new_session(&mut self) {
+        self.cached_telemetry = None;
         self.watch_and_heap.reset_for_new_session();
     }
     pub(super) fn show_console(&mut self, ui: &mut egui::Ui, hub: &mut DiagnosticsHub) {
@@ -112,6 +119,7 @@ impl DevPanelsState {
             });
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn show_inspector(
         &mut self,
         ui: &mut egui::Ui,
@@ -119,8 +127,23 @@ impl DevPanelsState {
         watches: &mut WatchManager,
         digest_hex: &str,
         host_fps: f32,
+        last_frame_steps: u64,
+        last_frame_vm_ms: f32,
+        paused: bool,
     ) {
-        let telemetry = session.telemetry();
+        let now = Instant::now();
+        let needs_refresh = paused
+            || self.cached_telemetry.as_ref().is_none_or(|(at, _)| {
+                now.saturating_duration_since(*at) >= TELEMETRY_REFRESH_INTERVAL
+            });
+        if needs_refresh {
+            self.cached_telemetry = Some((now, session.telemetry()));
+        }
+        let telemetry = self
+            .cached_telemetry
+            .as_ref()
+            .map(|(_, snap)| snap.clone())
+            .unwrap_or_else(|| session.telemetry());
 
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.inspector_tab, InspectorTab::Telemetry, "Stats");
@@ -147,7 +170,9 @@ impl DevPanelsState {
             .id_salt("dev_inspector_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| match self.inspector_tab {
-                InspectorTab::Telemetry => show_telemetry_tab(ui, &telemetry, host_fps),
+                InspectorTab::Telemetry => {
+                    show_telemetry_tab(ui, &telemetry, host_fps, last_frame_steps, last_frame_vm_ms)
+                }
                 InspectorTab::Threads => show_threads_tab(ui, &telemetry),
                 InspectorTab::Rms => show_rms_tab(ui, &telemetry),
                 InspectorTab::Watch => {
@@ -188,13 +213,24 @@ impl DevPanelsState {
     }
 }
 
-fn show_telemetry_tab(ui: &mut egui::Ui, t: &TelemetrySnapshot, host_fps: f32) {
+fn show_telemetry_tab(
+    ui: &mut egui::Ui,
+    t: &TelemetrySnapshot,
+    host_fps: f32,
+    last_frame_steps: u64,
+    last_frame_vm_ms: f32,
+) {
     egui::Grid::new("telemetry_grid")
         .num_columns(2)
         .spacing([12.0, 4.0])
         .striped(true)
         .show(ui, |ui| {
             kv_row(ui, "Host FPS", format!("{host_fps:.1}"));
+            kv_row(
+                ui,
+                "VM Throughput",
+                format!("{last_frame_steps} steps/f ({last_frame_vm_ms:.1} ms)"),
+            );
             kv_row(ui, "Virtual Time", format!("{} ms", t.virtual_time_ms));
             kv_row(ui, "MIDlet State", t.state.clone());
             kv_row(

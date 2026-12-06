@@ -2,7 +2,12 @@
 //! Interactive RAM Watch, Cheat-Engine-style Value Scanner, and Heap Object Graph
 //! Explorer panels for the Kilox Desktop Dev Workbench.
 
-use kilox::execution::{HeapObjectKind, InspectedValue, PrimitiveScanQuery, WatchAddress};
+use std::time::{Duration, Instant};
+
+use kilox::execution::{
+    HeapObjectKind, HeapObjectSummary, InspectedValue, PrimitiveScanQuery, StaticFieldEntry,
+    WatchAddress,
+};
 use kilox::session::MidletRuntime;
 
 use crate::watch::{
@@ -11,6 +16,7 @@ use crate::watch::{
 
 const MAX_DISPLAYED_SCAN_HITS: usize = 80;
 const ARRAY_PAGE_SIZE: usize = 48;
+const HEAP_LIST_REFRESH_INTERVAL: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HeapSubView {
@@ -75,6 +81,8 @@ pub(super) struct WatchAndHeapPanelState {
     inspected_id: Option<u64>,
     inspect_history: Vec<u64>,
     array_page_offset: usize,
+    cached_statics: Option<(Instant, bool, Vec<StaticFieldEntry>)>,
+    cached_objects: Option<(Instant, bool, Vec<HeapObjectSummary>)>,
 }
 
 impl Default for WatchAndHeapPanelState {
@@ -97,6 +105,8 @@ impl Default for WatchAndHeapPanelState {
             inspected_id: None,
             inspect_history: Vec::new(),
             array_page_offset: 0,
+            cached_statics: None,
+            cached_objects: None,
         }
     }
 }
@@ -109,6 +119,8 @@ impl WatchAndHeapPanelState {
         self.inspected_id = None;
         self.inspect_history.clear();
         self.array_page_offset = 0;
+        self.cached_statics = None;
+        self.cached_objects = None;
     }
 
     pub(super) fn show_watch_tab(
@@ -425,17 +437,38 @@ impl WatchAndHeapPanelState {
         runtime: &MidletRuntime,
         watches: &mut WatchManager,
     ) {
+        let mut force_refresh = false;
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.heap_search)
                     .hint_text("Filter class / field...")
-                    .desired_width(140.0),
+                    .desired_width(120.0),
             );
-            ui.checkbox(&mut self.heap_guest_only, "Guest only");
+            ui.checkbox(&mut self.heap_guest_only, "Guest");
+            if ui.small_button("Refresh").clicked() {
+                force_refresh = true;
+            }
         });
         ui.add_space(4.0);
 
-        let statics = runtime.inspect_static_fields(self.heap_guest_only);
+        let now = Instant::now();
+        let stale = force_refresh
+            || self.cached_statics.as_ref().is_none_or(|(at, guest, _)| {
+                *guest != self.heap_guest_only
+                    || now.saturating_duration_since(*at) >= HEAP_LIST_REFRESH_INTERVAL
+            });
+        if stale {
+            self.cached_statics = Some((
+                now,
+                self.heap_guest_only,
+                runtime.inspect_static_fields(self.heap_guest_only),
+            ));
+        }
+        let statics = self
+            .cached_statics
+            .as_ref()
+            .map(|(_, _, list)| list.as_slice())
+            .unwrap_or(&[]);
         let needle = self.heap_search.trim().to_ascii_lowercase();
         let mut jump: Option<u64> = None;
 
@@ -492,14 +525,15 @@ impl WatchAndHeapPanelState {
     }
 
     fn show_objects_view(&mut self, ui: &mut egui::Ui, runtime: &MidletRuntime) {
+        let mut force_refresh = false;
         ui.horizontal_wrapped(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.heap_search)
                     .hint_text("Filter class or #id...")
-                    .desired_width(120.0),
+                    .desired_width(110.0),
             );
             egui::ComboBox::from_id_salt("heap_kind_combo")
-                .width(78.0)
+                .width(74.0)
                 .selected_text(self.heap_kind.label())
                 .show_ui(ui, |ui| {
                     for kind in [
@@ -513,10 +547,30 @@ impl WatchAndHeapPanelState {
                     }
                 });
             ui.checkbox(&mut self.heap_guest_only, "Guest");
+            if ui.small_button("Refresh").clicked() {
+                force_refresh = true;
+            }
         });
         ui.add_space(4.0);
 
-        let objects = runtime.inspect_heap_objects(self.heap_guest_only, 400);
+        let now = Instant::now();
+        let stale = force_refresh
+            || self.cached_objects.as_ref().is_none_or(|(at, guest, _)| {
+                *guest != self.heap_guest_only
+                    || now.saturating_duration_since(*at) >= HEAP_LIST_REFRESH_INTERVAL
+            });
+        if stale {
+            self.cached_objects = Some((
+                now,
+                self.heap_guest_only,
+                runtime.inspect_heap_objects(self.heap_guest_only, 400),
+            ));
+        }
+        let objects = self
+            .cached_objects
+            .as_ref()
+            .map(|(_, _, list)| list.as_slice())
+            .unwrap_or(&[]);
         let needle = self.heap_search.trim().to_ascii_lowercase();
         let mut jump: Option<u64> = None;
 

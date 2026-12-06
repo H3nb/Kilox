@@ -6,7 +6,7 @@
 use std::fs::{self, File};
 use std::io::{BufWriter, Read};
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use kilox::archive::{ArchiveLimits, PackageArchive};
 use kilox::execution::SchedulerRunStop;
@@ -292,6 +292,59 @@ impl DesktopSession {
         res
     }
 
+    /// Drives as many `step_budget` slices as fit inside `work_budget` (or until
+    /// the guest goes quiescent), waking short mid-frame timers and advancing the
+    /// virtual clock once per frame rather than splitting into micro-ticks.
+    ///
+    /// Returns the total number of VM instructions executed during this frame.
+    pub fn drive_frame_budgeted(
+        &mut self,
+        step_budget: usize,
+        last_tick: &mut Instant,
+        work_budget: Duration,
+    ) -> Result<u64, MidletError> {
+        let steps_before = self.runtime.session().scheduler().executed_steps();
+        let speed = self.speed_multiplier;
+        let result = drive_runtime_frame_budgeted(
+            &mut self.runtime,
+            step_budget,
+            last_tick,
+            work_budget,
+            speed,
+        );
+        self.diagnostics.poll_guest_streams(&self.runtime);
+        result?;
+        let steps_after = self.runtime.session().scheduler().executed_steps();
+        Ok(steps_after.saturating_sub(steps_before))
+    }
+
+    /// Advances exactly one logical frame (`1s / fps`) while looping through
+    /// `BudgetExhausted` slices (up to `work_budget`) so heavy MIDlets actually
+    /// complete a full frame when single-stepping in the debugger.
+    #[cfg(feature = "gui")]
+    pub fn step_single_frame_budgeted(
+        &mut self,
+        fps: u32,
+        step_budget: usize,
+        work_budget: Duration,
+    ) -> Result<u64, MidletError> {
+        let steps_before = self.runtime.session().scheduler().executed_steps();
+        let frame_nanos = 1_000_000_000u64 / u64::from(fps.max(1));
+        let scaled = scale_nanos(frame_nanos, self.speed_multiplier);
+        let work_until = Instant::now() + work_budget;
+
+        let mut stop = self.runtime.drive(scaled, step_budget)?;
+        while stop == SchedulerRunStop::BudgetExhausted
+            && Instant::now() < work_until
+            && self.runtime.state() != Some(MidletState::Destroyed)
+        {
+            stop = self.runtime.run(step_budget)?;
+        }
+        self.diagnostics.poll_guest_streams(&self.runtime);
+        let steps_after = self.runtime.session().scheduler().executed_steps();
+        Ok(steps_after.saturating_sub(steps_before))
+    }
+
     /// Captures an atomic binary snapshot of the entire runtime.
     pub fn save_snapshot_bytes(&mut self) -> Result<Vec<u8>, String> {
         let bytes = self
@@ -385,6 +438,71 @@ pub fn scale_nanos(elapsed_nanos: u64, speed_multiplier: f32) -> u64 {
         u64::MAX
     } else {
         scaled.round() as u64
+    }
+}
+
+/// Shared multi-slice frame driver used by CLI (`minifb`), GPU window (`winit`),
+/// and the `egui` GUI so all desktop hosts give busy MIDlets full CPU budget per
+/// frame without starving timers or splitting `currentTimeMillis()` into micro-ticks.
+pub fn drive_runtime_frame_budgeted(
+    runtime: &mut MidletRuntime,
+    step_budget: usize,
+    last_tick: &mut Instant,
+    work_budget: Duration,
+    speed_multiplier: f32,
+) -> Result<(), MidletError> {
+    let mut now = Instant::now();
+    let work_until = now + work_budget;
+    let mut advance_clock = true;
+    loop {
+        let stop = if advance_clock {
+            let elapsed = now
+                .saturating_duration_since(*last_tick)
+                .min(Duration::from_millis(50));
+            *last_tick = now;
+            advance_clock = false;
+            let raw_nanos = u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX);
+            let scaled = scale_nanos(raw_nanos, speed_multiplier);
+            runtime.drive(scaled, step_budget)?
+        } else {
+            runtime.run(step_budget)?
+        };
+        now = Instant::now();
+        if now >= work_until || runtime.state() == Some(MidletState::Destroyed) {
+            return Ok(());
+        }
+        match stop {
+            SchedulerRunStop::BudgetExhausted => {}
+            SchedulerRunStop::Quiescent | SchedulerRunStop::Complete => {
+                let session = runtime.session();
+                let Some(deadline) = session.scheduler().next_timer_deadline() else {
+                    return Ok(());
+                };
+                let virtual_delay_ns = deadline.saturating_sub(session.timeline().now_nanos());
+                if virtual_delay_ns == 0 {
+                    return Ok(());
+                }
+                let host_delay = Duration::from_nanos(
+                    ((virtual_delay_ns as f64) / f64::from(speed_multiplier.max(0.01)))
+                        .min(u64::MAX as f64) as u64,
+                );
+                if host_delay.is_zero()
+                    || host_delay >= work_until.saturating_duration_since(*last_tick)
+                {
+                    return Ok(());
+                }
+                let wait = (*last_tick + host_delay).saturating_duration_since(now);
+                if !wait.is_zero() {
+                    std::thread::sleep(wait);
+                    now = Instant::now();
+                    if now >= work_until {
+                        return Ok(());
+                    }
+                }
+                advance_clock = true;
+            }
+            _ => return Ok(()),
+        }
     }
 }
 
@@ -730,6 +848,38 @@ mod tests {
         assert_eq!(
             u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]),
             6
+        );
+    }
+
+    #[test]
+    fn budgeted_frame_driver_executes_multiple_slices_for_busy_midlet() {
+        let jar_path = fixture_path("embedding-budget-48_0.jar");
+        let jar_bytes = fs::read(&jar_path).expect("budget fixture should exist");
+        let runtime = open_runtime(&OpenRuntimeParams {
+            jar_bytes: &jar_bytes,
+            jad_bytes: None,
+            jar_display_name: "embedding-budget-48_0.jar",
+            midlet_number: 1,
+            main_class: None,
+            width: 240,
+            height: 320,
+            limits: MidletLimits::frontend_defaults(),
+            device_profile: DeviceProfile::SonyEricssonK800i,
+        })
+        .expect("budget runtime should open");
+
+        let mut session = DesktopSession::from_runtime(runtime, false);
+        session.boot(50_000).expect("budget fixture should boot");
+
+        // With a tiny per-slice step budget (500 steps) and a 10 ms frame budget,
+        // drive_frame_budgeted must loop past BudgetExhausted instead of stopping at 1 slice.
+        let mut last_tick = Instant::now() - Duration::from_millis(16);
+        let steps = session
+            .drive_frame_budgeted(500, &mut last_tick, Duration::from_millis(10))
+            .expect("budgeted frame drive should succeed");
+        assert!(
+            steps > 500,
+            "expected budgeted frame driver to execute multiple slices (got {steps} steps)"
         );
     }
 }
