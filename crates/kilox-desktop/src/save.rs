@@ -33,7 +33,7 @@ pub fn data_root_dir() -> Option<PathBuf> {
     }
 }
 
-fn digest_hex(digest: &[u8; 32]) -> String {
+pub(crate) fn digest_hex(digest: &[u8; 32]) -> String {
     let mut hex = String::with_capacity(64);
     for byte in digest {
         let _ = write!(hex, "{byte:02x}");

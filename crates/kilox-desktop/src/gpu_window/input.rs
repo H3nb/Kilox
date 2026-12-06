@@ -5,7 +5,7 @@ use kilox::surface::Point;
 use minifb::Key;
 use winit::keyboard::KeyCode;
 
-pub(super) fn map_key(code: KeyCode) -> Option<Key> {
+pub(crate) fn map_key(code: KeyCode) -> Option<Key> {
     Some(match code {
         KeyCode::ArrowUp => Key::Up,
         KeyCode::ArrowDown => Key::Down,

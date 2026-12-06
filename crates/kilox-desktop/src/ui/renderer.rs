@@ -1,0 +1,374 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Safe `winit` + `wgpu` + `egui-wgpu` host window shell for the Kilox desktop GUI.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use egui_wgpu::{Renderer as EguiRenderer, RendererOptions, ScreenDescriptor};
+use egui_winit::State as EguiWinitState;
+use kilox_wgpu::{create_instance_with, wgpu};
+use winit::application::ApplicationHandler;
+use winit::dpi::{LogicalSize, PhysicalSize};
+use winit::event::{ElementState, KeyEvent, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::window::{Window, WindowId};
+
+/// Callbacks implemented by the GUI state controller (`ui/mod.rs`).
+pub(super) trait GuiController {
+    fn title(&self) -> String;
+    fn tick(&mut self, now: Instant);
+    fn render_ui(&mut self, ui: &mut egui::Ui);
+    fn on_key_event(&mut self, code: KeyCode, pressed: bool, repeat: bool);
+    fn on_dropped_file(&mut self, path: PathBuf);
+    fn wants_continuous_repaint(&self) -> bool;
+}
+
+struct GpuSurfaceState {
+    surface: wgpu::Surface<'static>,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    config: wgpu::SurfaceConfiguration,
+    egui_renderer: EguiRenderer,
+    egui_winit: EguiWinitState,
+    egui_ctx: egui::Context,
+    window: Arc<Window>,
+}
+
+impl GpuSurfaceState {
+    fn new(event_loop: &ActiveEventLoop, title: &str) -> Result<Self, String> {
+        let attrs = Window::default_attributes()
+            .with_title(title)
+            .with_inner_size(LogicalSize::new(1120.0, 760.0))
+            .with_min_inner_size(LogicalSize::new(680.0, 520.0));
+        let window = Arc::new(
+            event_loop
+                .create_window(attrs)
+                .map_err(|err| format!("failed to create GUI window: {err}"))?,
+        );
+
+        let descriptor = wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(
+            event_loop.owned_display_handle(),
+        ));
+        let instance = create_instance_with(descriptor)
+            .map_err(|err| format!("failed to initialize GPU instance: {err}"))?;
+        let surface = instance
+            .create_surface(Arc::clone(&window))
+            .map_err(|err| format!("failed to create GPU surface: {err}"))?;
+
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: Some(&surface),
+            force_fallback_adapter: false,
+        }))
+        .or_else(|_| {
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::LowPower,
+                compatible_surface: Some(&surface),
+                force_fallback_adapter: true,
+            }))
+        })
+        .map_err(|err| format!("no compatible graphics adapter found: {err}"))?;
+
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("kilox-gui-device"),
+            required_features: wgpu::Features::empty(),
+            required_limits:
+                wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits()),
+            ..Default::default()
+        }))
+        .map_err(|err| format!("failed to open graphics device: {err}"))?;
+
+        let caps = surface.get_capabilities(&adapter);
+        let format = caps
+            .formats
+            .iter()
+            .copied()
+            .find(wgpu::TextureFormat::is_srgb)
+            .or_else(|| caps.formats.first().copied())
+            .ok_or_else(|| "graphics surface reports no supported texture formats".to_owned())?;
+
+        let present_mode = if caps.present_modes.contains(&wgpu::PresentMode::Fifo) {
+            wgpu::PresentMode::Fifo
+        } else {
+            caps.present_modes
+                .first()
+                .copied()
+                .unwrap_or(wgpu::PresentMode::Fifo)
+        };
+        let alpha_mode = caps
+            .alpha_modes
+            .first()
+            .copied()
+            .unwrap_or(wgpu::CompositeAlphaMode::Opaque);
+
+        let size = window.inner_size();
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            width: size.width.max(1),
+            height: size.height.max(1),
+            present_mode,
+            alpha_mode,
+            view_formats: Vec::new(),
+            desired_maximum_frame_latency: 2,
+        };
+        surface.configure(&device, &config);
+
+        let egui_ctx = egui::Context::default();
+        configure_theme(&egui_ctx);
+
+        let max_texture_side = usize::try_from(device.limits().max_texture_dimension_2d).ok();
+        let egui_winit = EguiWinitState::new(
+            egui_ctx.clone(),
+            egui::ViewportId::ROOT,
+            &window,
+            Some(window.scale_factor() as f32),
+            window.theme(),
+            max_texture_side,
+        );
+        let egui_renderer = EguiRenderer::new(&device, format, RendererOptions::default());
+
+        Ok(Self {
+            surface,
+            device,
+            queue,
+            config,
+            egui_renderer,
+            egui_winit,
+            egui_ctx,
+            window,
+        })
+    }
+
+    fn resize(&mut self, size: PhysicalSize<u32>) {
+        if size.width == 0 || size.height == 0 {
+            return;
+        }
+        self.config.width = size.width;
+        self.config.height = size.height;
+        self.surface.configure(&self.device, &self.config);
+    }
+
+    fn render<C: GuiController>(&mut self, controller: &mut C) {
+        if self.config.width == 0 || self.config.height == 0 {
+            return;
+        }
+
+        let raw_input = self.egui_winit.take_egui_input(&self.window);
+        let full_output = self.egui_ctx.run_ui(raw_input, |ui| {
+            controller.render_ui(ui);
+        });
+        self.egui_winit
+            .handle_platform_output(&self.window, full_output.platform_output);
+
+        let screen_descriptor = ScreenDescriptor {
+            size_in_pixels: [self.config.width, self.config.height],
+            pixels_per_point: full_output.pixels_per_point,
+        };
+        let tris = self
+            .egui_ctx
+            .tessellate(full_output.shapes, full_output.pixels_per_point);
+
+        for (id, delta) in &full_output.textures_delta.set {
+            self.egui_renderer
+                .update_texture(&self.device, &self.queue, *id, delta);
+        }
+
+        let frame = match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(tex)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(tex) => tex,
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                self.surface.configure(&self.device, &self.config);
+                return;
+            }
+            wgpu::CurrentSurfaceTexture::Timeout
+            | wgpu::CurrentSurfaceTexture::Occluded
+            | wgpu::CurrentSurfaceTexture::Validation => return,
+        };
+
+        let view = frame
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("kilox-gui-encoder"),
+            });
+
+        let extra_cmds = self.egui_renderer.update_buffers(
+            &self.device,
+            &self.queue,
+            &mut encoder,
+            &tris,
+            &screen_descriptor,
+        );
+
+        {
+            let render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("kilox-gui-pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: 0.08,
+                            g: 0.09,
+                            b: 0.11,
+                            a: 1.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                occlusion_query_set: None,
+                timestamp_writes: None,
+                multiview_mask: None,
+            });
+            let mut render_pass = render_pass.forget_lifetime();
+            self.egui_renderer
+                .render(&mut render_pass, &tris, &screen_descriptor);
+        }
+
+        self.queue.submit(
+            extra_cmds
+                .into_iter()
+                .chain(std::iter::once(encoder.finish())),
+        );
+        frame.present();
+
+        for id in &full_output.textures_delta.free {
+            self.egui_renderer.free_texture(id);
+        }
+    }
+}
+
+fn configure_theme(ctx: &egui::Context) {
+    let mut visuals = egui::Visuals::dark();
+    visuals.window_corner_radius = egui::CornerRadius::same(8);
+    visuals.panel_fill = egui::Color32::from_rgb(20, 22, 28);
+    visuals.extreme_bg_color = egui::Color32::from_rgb(13, 15, 20);
+    visuals.selection.bg_fill = egui::Color32::from_rgb(46, 114, 198);
+    ctx.set_visuals(visuals);
+}
+
+struct HostApp<C: GuiController> {
+    controller: C,
+    gpu: Option<GpuSurfaceState>,
+    init_error: Option<String>,
+    last_title: String,
+    next_frame: Instant,
+}
+
+impl<C: GuiController> ApplicationHandler for HostApp<C> {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.gpu.is_some() {
+            return;
+        }
+        let title = self.controller.title();
+        match GpuSurfaceState::new(event_loop, &title) {
+            Ok(gpu) => {
+                self.last_title = title;
+                gpu.window.request_redraw();
+                self.gpu = Some(gpu);
+            }
+            Err(err) => {
+                self.init_error = Some(err);
+                event_loop.exit();
+            }
+        }
+    }
+
+    fn window_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        _window_id: WindowId,
+        event: WindowEvent,
+    ) {
+        let Some(gpu) = self.gpu.as_mut() else {
+            return;
+        };
+
+        let response = gpu.egui_winit.on_window_event(&gpu.window, &event);
+        if response.repaint {
+            gpu.window.request_redraw();
+        }
+
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Resized(size) => {
+                gpu.resize(size);
+                gpu.window.request_redraw();
+            }
+            WindowEvent::ScaleFactorChanged { .. } => {
+                gpu.resize(gpu.window.inner_size());
+                gpu.window.request_redraw();
+            }
+            WindowEvent::DroppedFile(path) => {
+                self.controller.on_dropped_file(path);
+                gpu.window.request_redraw();
+            }
+            WindowEvent::KeyboardInput {
+                event:
+                    KeyEvent {
+                        physical_key: PhysicalKey::Code(code),
+                        state,
+                        repeat,
+                        ..
+                    },
+                ..
+            } if !gpu.egui_ctx.egui_wants_keyboard_input() => {
+                let pressed = state == ElementState::Pressed;
+                self.controller.on_key_event(code, pressed, repeat);
+                gpu.window.request_redraw();
+            }
+            WindowEvent::RedrawRequested => {
+                let now = Instant::now();
+                self.controller.tick(now);
+                let title = self.controller.title();
+                if title != self.last_title {
+                    gpu.window.set_title(&title);
+                    self.last_title = title;
+                }
+                gpu.render(&mut self.controller);
+            }
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(gpu) = self.gpu.as_ref() else {
+            return;
+        };
+        if self.controller.wants_continuous_repaint() {
+            let now = Instant::now();
+            if now >= self.next_frame {
+                self.next_frame = now + Duration::from_millis(16);
+                gpu.window.request_redraw();
+            }
+            event_loop.set_control_flow(ControlFlow::WaitUntil(self.next_frame));
+        } else {
+            event_loop.set_control_flow(ControlFlow::Wait);
+        }
+    }
+}
+
+pub(super) fn run_host_loop<C: GuiController>(controller: C) -> Result<(), String> {
+    let event_loop = EventLoop::new().map_err(|err| format!("GUI event loop failed: {err}"))?;
+    let mut app = HostApp {
+        controller,
+        gpu: None,
+        init_error: None,
+        last_title: String::new(),
+        next_frame: Instant::now(),
+    };
+    event_loop
+        .run_app(&mut app)
+        .map_err(|err| format!("GUI event loop exited with error: {err}"))?;
+    if let Some(err) = app.init_error {
+        return Err(err);
+    }
+    Ok(())
+}

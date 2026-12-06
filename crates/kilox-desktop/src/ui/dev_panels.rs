@@ -1,0 +1,272 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Integrated developer workbench panels: live filterable console log and
+//! structured VM/Thread/RMS inspector.
+
+use crate::diagnostics::{ConsoleChannel, DiagnosticsHub, TelemetrySnapshot};
+use crate::session::DesktopSession;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InspectorTab {
+    Telemetry,
+    Threads,
+    Rms,
+}
+
+pub(super) struct DevPanelsState {
+    inspector_tab: InspectorTab,
+    console_search: String,
+    auto_scroll: bool,
+    show_stdout: bool,
+    show_stderr: bool,
+    show_vm: bool,
+    show_audio: bool,
+    show_rms: bool,
+    show_host: bool,
+}
+
+impl Default for DevPanelsState {
+    fn default() -> Self {
+        Self {
+            inspector_tab: InspectorTab::Telemetry,
+            console_search: String::new(),
+            auto_scroll: true,
+            show_stdout: true,
+            show_stderr: true,
+            show_vm: true,
+            show_audio: true,
+            show_rms: true,
+            show_host: true,
+        }
+    }
+}
+
+impl DevPanelsState {
+    pub(super) fn show_console(&mut self, ui: &mut egui::Ui, hub: &mut DiagnosticsHub) {
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Console");
+            ui.separator();
+            ui.toggle_value(&mut self.show_stdout, "OUT");
+            ui.toggle_value(&mut self.show_stderr, "ERR");
+            ui.toggle_value(&mut self.show_vm, "VM");
+            ui.toggle_value(&mut self.show_audio, "AUD");
+            ui.toggle_value(&mut self.show_rms, "RMS");
+            ui.toggle_value(&mut self.show_host, "HOST");
+            ui.separator();
+            ui.add(
+                egui::TextEdit::singleline(&mut self.console_search)
+                    .hint_text("Filter log...")
+                    .desired_width(160.0),
+            );
+            ui.checkbox(&mut self.auto_scroll, "Auto-scroll");
+            if ui.small_button("Copy").clicked() {
+                let mut text = String::new();
+                for entry in hub.entries() {
+                    if self.matches_entry(entry.channel, &entry.message) {
+                        text.push_str(&format!(
+                            "[{:>7} ms][{}] {}\n",
+                            entry.timestamp_ms, entry.channel, entry.message
+                        ));
+                    }
+                }
+                ui.ctx().copy_text(text);
+            }
+            if ui.small_button("Clear").clicked() {
+                hub.clear();
+            }
+            ui.weak(format!("{} lines", hub.entries().len()));
+        });
+        ui.separator();
+
+        egui::ScrollArea::vertical()
+            .id_salt("dev_console_scroll")
+            .stick_to_bottom(self.auto_scroll)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for entry in hub.entries() {
+                    if !self.matches_entry(entry.channel, &entry.message) {
+                        continue;
+                    }
+                    let color = channel_color(entry.channel);
+                    ui.horizontal(|ui| {
+                        ui.monospace(
+                            egui::RichText::new(format!("[{:>6}ms]", entry.timestamp_ms)).weak(),
+                        );
+                        ui.monospace(
+                            egui::RichText::new(format!("[{:>4}]", entry.channel.tag()))
+                                .color(color)
+                                .strong(),
+                        );
+                        ui.monospace(egui::RichText::new(&entry.message).color(color));
+                    });
+                }
+            });
+    }
+
+    pub(super) fn show_inspector(
+        &mut self,
+        ui: &mut egui::Ui,
+        session: &mut DesktopSession,
+        host_fps: f32,
+    ) {
+        let telemetry = session.telemetry();
+
+        ui.horizontal(|ui| {
+            ui.selectable_value(
+                &mut self.inspector_tab,
+                InspectorTab::Telemetry,
+                "Telemetry",
+            );
+            ui.selectable_value(
+                &mut self.inspector_tab,
+                InspectorTab::Threads,
+                format!("Threads ({})", telemetry.threads.len()),
+            );
+            ui.selectable_value(
+                &mut self.inspector_tab,
+                InspectorTab::Rms,
+                format!("RMS ({})", telemetry.rms_stores.len()),
+            );
+        });
+        ui.separator();
+
+        egui::ScrollArea::vertical()
+            .id_salt("dev_inspector_scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| match self.inspector_tab {
+                InspectorTab::Telemetry => show_telemetry_tab(ui, &telemetry, host_fps),
+                InspectorTab::Threads => show_threads_tab(ui, &telemetry),
+                InspectorTab::Rms => show_rms_tab(ui, &telemetry),
+            });
+    }
+
+    fn matches_entry(&self, channel: ConsoleChannel, message: &str) -> bool {
+        let enabled = match channel {
+            ConsoleChannel::Stdout => self.show_stdout,
+            ConsoleChannel::Stderr => self.show_stderr,
+            ConsoleChannel::Vm => self.show_vm,
+            ConsoleChannel::Audio => self.show_audio,
+            ConsoleChannel::Rms => self.show_rms,
+            ConsoleChannel::Host => self.show_host,
+        };
+        if !enabled {
+            return false;
+        }
+        let needle = self.console_search.trim();
+        needle.is_empty()
+            || message
+                .to_ascii_lowercase()
+                .contains(&needle.to_ascii_lowercase())
+    }
+}
+
+fn show_telemetry_tab(ui: &mut egui::Ui, t: &TelemetrySnapshot, host_fps: f32) {
+    egui::Grid::new("telemetry_grid")
+        .num_columns(2)
+        .spacing([12.0, 4.0])
+        .striped(true)
+        .show(ui, |ui| {
+            kv_row(ui, "Host FPS", format!("{host_fps:.1}"));
+            kv_row(ui, "Virtual Time", format!("{} ms", t.virtual_time_ms));
+            kv_row(ui, "MIDlet State", t.state.clone());
+            kv_row(
+                ui,
+                "Displayable",
+                t.display_class
+                    .clone()
+                    .unwrap_or_else(|| "<none>".to_owned()),
+            );
+            kv_row(ui, "Painting", t.is_painting.to_string());
+            if let Some(owner) = t.display_monitor_owner {
+                kv_row(ui, "Display Lock", format!("Thread #{owner}"));
+            }
+            kv_row(ui, "Heap Objects", t.object_count.to_string());
+            kv_row(ui, "Executed Steps", t.executed_steps.to_string());
+            kv_row(
+                ui,
+                "GC Collections",
+                format!(
+                    "{} (reclaimed {})",
+                    t.gc_collections, t.gc_reclaimed_objects
+                ),
+            );
+            kv_row(ui, "Total Threads", t.thread_count.to_string());
+            kv_row(
+                ui,
+                "Commands",
+                if t.visible_commands.is_empty() {
+                    "<none>".to_owned()
+                } else {
+                    t.visible_commands.join(" / ")
+                },
+            );
+        });
+}
+
+fn show_threads_tab(ui: &mut egui::Ui, t: &TelemetrySnapshot) {
+    if t.threads.is_empty() {
+        ui.weak("No active guest threads.");
+        return;
+    }
+    for thread in &t.threads {
+        let header = format!(
+            "Thread #{} {}{}",
+            thread.id,
+            thread.state,
+            if thread.is_selected { " [ACTIVE]" } else { "" }
+        );
+        egui::CollapsingHeader::new(header)
+            .default_open(thread.is_selected || thread.uncaught_exception.is_some())
+            .show(ui, |ui| {
+                if let Some(exc) = &thread.uncaught_exception {
+                    ui.colored_label(
+                        egui::Color32::from_rgb(255, 130, 130),
+                        format!("Uncaught: {exc}"),
+                    );
+                }
+                if thread.stack_frames.is_empty() {
+                    ui.weak("  <no frames>");
+                } else {
+                    for frame in &thread.stack_frames {
+                        ui.monospace(egui::RichText::new(frame).small());
+                    }
+                }
+            });
+    }
+}
+
+fn show_rms_tab(ui: &mut egui::Ui, t: &TelemetrySnapshot) {
+    ui.horizontal(|ui| {
+        ui.label(format!("Available quota: {} bytes", t.rms_available_bytes));
+    });
+    ui.add_space(4.0);
+    if t.rms_stores.is_empty() {
+        ui.weak("No RecordStores created by this MIDlet yet.");
+        return;
+    }
+    for store in &t.rms_stores {
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.strong(&store.name);
+            ui.small(format!(
+                "{} records | {} bytes | v{}",
+                store.record_count, store.size_bytes, store.version
+            ));
+        });
+    }
+}
+
+fn kv_row(ui: &mut egui::Ui, label: &str, value: String) {
+    ui.weak(label);
+    ui.monospace(value);
+    ui.end_row();
+}
+
+fn channel_color(channel: ConsoleChannel) -> egui::Color32 {
+    match channel {
+        ConsoleChannel::Stdout => egui::Color32::from_rgb(215, 225, 235),
+        ConsoleChannel::Stderr => egui::Color32::from_rgb(255, 130, 130),
+        ConsoleChannel::Vm => egui::Color32::from_rgb(255, 210, 120),
+        ConsoleChannel::Audio => egui::Color32::from_rgb(160, 215, 255),
+        ConsoleChannel::Rms => egui::Color32::from_rgb(160, 240, 180),
+        ConsoleChannel::Host => egui::Color32::from_rgb(185, 175, 255),
+    }
+}

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Desktop frontend and parallel headless test runner for the Kilox Java ME VM.
+//! Desktop frontend (GUI + CLI) and parallel headless test runner for the Kilox Java ME VM.
 
 #![forbid(unsafe_code)]
 
@@ -11,11 +11,15 @@ mod gpu_3d;
 #[cfg(feature = "wgpu")]
 mod gpu_window;
 mod keymap;
+#[cfg(feature = "gui")]
+mod library;
 mod runner;
 mod runtime_log;
 mod save;
 mod session;
 mod sweep;
+#[cfg(feature = "gui")]
+mod ui;
 
 use std::process::ExitCode;
 
@@ -35,6 +39,8 @@ fn main() -> ExitCode {
             println!("{text}");
             Ok(())
         }
+        #[cfg(feature = "gui")]
+        CliCommand::Gui(initial_jar) => ui::run_gui(initial_jar),
         CliCommand::Run(config) => runner::run(&config),
         CliCommand::Sweep(config) => sweep::run_sweep_cli(&config),
     };

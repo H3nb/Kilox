@@ -7,15 +7,21 @@ The goal is a clean, high-performance, modular VM core that can power **desktop,
 ## Project Status (on `dev`)
 
 - **Core VM & MIDP runtime (13-crate Rust workspace + `classlib/`):** `kilox-classfile`, `kilox-host`, `kilox-graphics`, `kilox-3d`, `kilox-audio`, `kilox-vm`, `kilox-midp`, `kilox-ffi`, `kilox-desktop`, `kilox-wgpu`, `kilox-android`, `kilox-libretro`, and thin root facade `kilox`, paired with 243 clean-room Java classes and interfaces in `classlib/src/` (including CLDC `StringBuffer`, `java.io` streams, `Random`/`Vector`/`Stack`/`Hashtable`, MIDP `Timer`, `RecordEnumeration`, high-level LCDUI widgets, `Layer`/`Sprite`/`TiledLayer`/`LayerManager`, M3G 1.1, OpenGL ES 1.1/EGL, Mascot Capsule v3, Nokia UI 1.1, and JSR extensions).
-- **Desktop runner (`crates/kilox-desktop`) & FFI facade (`crates/kilox-ffi`):** Desktop runner opens `.jar`/`.jad` MIDlets with scaled output, keyboard/softkey/pointer controls, disk RMS saves, `cpal` + SF2 MIDI/PCM audio, and `--smoke-ticks` diagnostics; `kilox-ffi` exposes a `'static + Send`, zero-`std::fs` `KiloxEngine` ready for Android/iOS/WASM hosts.
+- **Desktop app (`crates/kilox-desktop`) & FFI facade (`crates/kilox-ffi`):** Desktop defaults to an interactive `egui` + `wgpu` GUI (Library launcher, Player with virtual keypad/softkeys, save-state slots, speed control, live Dev Console/Threads/RMS Inspector, and visual parallel Batch Sweep) while keeping direct CLI launch (`--smoke-ticks`, `--console`, `--dump-png`/`--dump-ppm`), `kilox-desktop sweep` parallel headless testing, and `--no-default-features` lean CLI builds; `kilox-ffi` exposes a `'static + Send`, zero-`std::fs` `KiloxEngine` ready for Android/iOS/WASM hosts.
 - **Android embedding demo:** The bundled clean-room MIDlets exercise the JNI binding, CPU display and optional Vulkan HD rendering, touch and keypad input, app-private RMS, and streaming PCM. [Build and test the Android app](android/README.md).
 - **Active priorities.** Follow the [AI execution plan](docs/KILOX_AI_EXECUTION_PLAN.md) for task order and the [audit execution plan](docs/AUDIT_EXECUTION_PLAN.md) for findings, acceptance criteria, and closure evidence.
 
 ## Quick Commands
 
 ```sh
-# Run a MIDlet JAR in the desktop window
+# Launch the interactive desktop GUI (Library + Player + Dev Workbench + Batch Sweep)
+cargo run -p kilox-desktop
+
+# Run a MIDlet JAR directly from CLI (add --console for live stdout/stderr streaming)
 cargo run -p kilox-desktop -- path/to/game.jar
+
+# Run parallel headless batch testing across a folder of JARs with JSON report & thumbnails
+cargo run --release -p kilox-desktop --no-default-features -- sweep path/to/roms -r -j 8 --ticks 120 --report sweep.json --thumbs thumbs/
 
 # Build the experimental Libretro core library
 cargo build --locked --release -p kilox-libretro

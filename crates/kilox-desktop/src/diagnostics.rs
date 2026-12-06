@@ -195,6 +195,16 @@ impl DiagnosticsHub {
         }
     }
 
+    #[cfg(feature = "gui")]
+    pub fn entries(&self) -> &VecDeque<ConsoleEntry> {
+        &self.entries
+    }
+
+    #[cfg(feature = "gui")]
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
     /// Returns up to the last `max_lines` lines for a specific channel.
     pub fn tail_channel(&self, channel: ConsoleChannel, max_lines: usize) -> Vec<String> {
         if max_lines == 0 {

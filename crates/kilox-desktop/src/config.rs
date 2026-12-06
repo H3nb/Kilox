@@ -67,6 +67,8 @@ pub struct RunConfig {
 
 #[derive(Debug, Clone)]
 pub enum CliCommand {
+    #[cfg(feature = "gui")]
+    Gui(Option<PathBuf>),
     Run(RunConfig),
     Sweep(SweepConfig),
     Help(&'static str),
@@ -79,9 +81,39 @@ impl CliCommand {
     {
         let mut iter = args.into_iter();
         let Some(first) = iter.next() else {
-            return Err(format!("missing path to .jar file\n\n{}", usage()));
+            #[cfg(feature = "gui")]
+            {
+                return Ok(Self::Gui(None));
+            }
+            #[cfg(not(feature = "gui"))]
+            {
+                return Err(format!("missing path to .jar file\n\n{}", usage()));
+            }
         };
         match first.as_str() {
+            "ui" => {
+                #[cfg(feature = "gui")]
+                {
+                    let initial = iter.next();
+                    if let Some(flag) = initial.as_deref() {
+                        if matches!(flag, "-h" | "--help") {
+                            return Ok(Self::Help(usage()));
+                        }
+                    }
+                    if let Some(extra) = iter.next() {
+                        return Err(format!("unexpected extra argument '{extra}' after 'ui'"));
+                    }
+                    Ok(Self::Gui(initial.map(PathBuf::from)))
+                }
+                #[cfg(not(feature = "gui"))]
+                {
+                    let _ = iter;
+                    Err(
+                        "GUI mode requires a build with --features gui (enabled by default)"
+                            .to_owned(),
+                    )
+                }
+            }
             "sweep" => match parse_sweep_config(iter)? {
                 Some(cfg) => Ok(Self::Sweep(cfg)),
                 None => Ok(Self::Help(sweep_usage())),
@@ -99,7 +131,9 @@ impl CliCommand {
 }
 
 pub fn usage() -> &'static str {
-    "Usage: kilox-desktop <path/to/app.jar> [options]\n\
+    "Usage: kilox-desktop                                (launch interactive GUI)\n\
+     \x20      kilox-desktop ui [path/to/app.jar]           (launch GUI, optionally opening a JAR)\n\
+     \x20      kilox-desktop <path/to/app.jar> [options]    (direct CLI window or headless smoke)\n\
      \x20      kilox-desktop sweep <jar-or-dir> [options]   (parallel headless batch testing)\n\
      \n\
      Options:\n\
@@ -680,6 +714,22 @@ mod tests {
                 assert_eq!(cfg.dump_png, Some(PathBuf::from("frame.png")));
             }
             other => panic!("expected Run command, got {other:?}"),
+        }
+
+        let empty = CliCommand::parse(std::iter::empty::<String>());
+        let explicit_ui = CliCommand::parse(["ui", "demo.jar"].map(str::to_owned));
+        #[cfg(feature = "gui")]
+        {
+            assert!(matches!(empty, Ok(CliCommand::Gui(None))));
+            assert!(matches!(
+                explicit_ui,
+                Ok(CliCommand::Gui(Some(ref p))) if p.as_os_str() == "demo.jar"
+            ));
+        }
+        #[cfg(not(feature = "gui"))]
+        {
+            assert!(empty.is_err());
+            assert!(explicit_ui.is_err());
         }
     }
 }

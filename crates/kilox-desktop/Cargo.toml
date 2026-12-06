@@ -11,7 +11,9 @@ categories = ["emulators", "games"]
 publish = false
 
 [features]
+default = ["gui"]
 wgpu = ["dep:kilox-wgpu", "dep:winit", "dep:pollster"]
+gui = ["wgpu", "dep:egui", "dep:egui-wgpu", "dep:egui-winit", "dep:rfd"]
 
 [dependencies]
 kilox = { path = "../..", default-features = false, features = ["fs"] }
@@ -24,3 +26,7 @@ serde_json = "1.0.154"
 kilox-wgpu = { path = "../kilox-wgpu", optional = true }
 winit = { version = "=0.30.13", optional = true }
 pollster = { version = "=0.4.0", optional = true }
+egui = { version = "0.35.0", optional = true }
+egui-wgpu = { version = "0.35.0", optional = true, default-features = false, features = ["winit"] }
+egui-winit = { version = "0.35.0", optional = true, default-features = false, features = ["clipboard"] }
+rfd = { version = "0.17.2", optional = true }

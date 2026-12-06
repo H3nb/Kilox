@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Desktop GPU window lifecycle and input delivery.
 
-mod input;
+pub(crate) mod input;
 mod surface;
 
 use std::{
