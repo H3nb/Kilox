@@ -21,8 +21,9 @@ use crate::library::{
     save_slot_paths, save_slot_size, DesktopPrefs, GameProfileConfig, RESOLUTION_PRESETS,
     SAVE_SLOT_COUNT,
 };
+use crate::replay::{InputRecorder, InputRecording, InputReplayer};
 use crate::save::digest_hex;
-use crate::session::{visible_command_labels, write_png, DesktopSession};
+use crate::session::{surface_frame_hash, visible_command_labels, write_png, DesktopSession};
 use crate::watch::WatchManager;
 
 use super::library_view::show_game_profile_editor;
@@ -39,6 +40,8 @@ const SPEED_PRESETS: &[(f32, &str)] = &[
 pub(super) enum PlayerAction {
     Reload,
     ApplyConfig(GameProfileConfig),
+    StartRecordingFresh,
+    StartReplay(InputRecording),
     ToggleMute,
     CloseSession,
 }
@@ -69,6 +72,8 @@ pub(super) struct ActivePlayer {
     last_pointer: Option<Point>,
     pub show_save_slots: bool,
     pub watch_manager: WatchManager,
+    pub recorder: Option<InputRecorder>,
+    pub replayer: Option<InputReplayer>,
     editing_config: Option<GameProfileConfig>,
 }
 
@@ -118,8 +123,58 @@ impl ActivePlayer {
             last_pointer: None,
             show_save_slots: false,
             watch_manager,
+            recorder: None,
+            replayer: None,
             editing_config: None,
         }
+    }
+
+    pub(super) fn start_recording(&mut self) {
+        let (w, h) = self
+            .session
+            .runtime()
+            .session()
+            .presented_surface()
+            .map(|s| s.dimensions())
+            .unwrap_or((self.config.width, self.config.height));
+        let jar_name = self
+            .jar_path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned());
+        self.replayer = None;
+        self.recorder = Some(InputRecorder::new(
+            jar_name,
+            Some(self.digest_hex.clone()),
+            w,
+            h,
+            self.fps,
+        ));
+        self.status_toast = Some("Recording inputs from tick 0...".to_owned());
+    }
+
+    pub(super) fn send_key(&mut self, event: KeyInput) {
+        if let Some(rec) = &mut self.recorder {
+            rec.record_key(event);
+        }
+        self.session.enqueue_key(event);
+    }
+
+    pub(super) fn send_softkey(&mut self, slot: usize) -> bool {
+        if self.session.activate_softkey(slot) {
+            if let Some(rec) = &mut self.recorder {
+                rec.record_softkey(slot);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn send_pointer(&mut self, event: PointerInput) {
+        if let Some(rec) = &mut self.recorder {
+            rec.record_pointer(event);
+        }
+        self.session.enqueue_pointer(event);
     }
 
     pub(super) fn mark_screen_dirty(&mut self) {
@@ -346,6 +401,50 @@ impl ActivePlayer {
                 .clicked()
             {
                 self.show_save_slots = !self.show_save_slots;
+            }
+
+            ui.separator();
+            // Deterministic TAS Input Recorder / Replay
+            if let Some(rec) = &self.recorder {
+                let label = format!(
+                    "Stop Rec (t={}, {} ev)",
+                    rec.current_tick(),
+                    rec.event_count()
+                );
+                if ui
+                    .button(
+                        egui::RichText::new(label).color(egui::Color32::from_rgb(255, 110, 110)),
+                    )
+                    .on_hover_text("Stop recording and save deterministic .krec.json")
+                    .clicked()
+                {
+                    self.stop_and_save_recording();
+                }
+            } else if ui
+                .button("Rec")
+                .on_hover_text("Reload from tick 0 and record deterministic inputs (.krec.json)")
+                .clicked()
+            {
+                action = Some(PlayerAction::StartRecordingFresh);
+            }
+            if let Some(rep) = &self.replayer {
+                let (cur, total) = rep.progress();
+                if ui
+                    .button(format!("Stop Replay ({cur}/{total})"))
+                    .on_hover_text("Abort deterministic input replay")
+                    .clicked()
+                {
+                    self.replayer = None;
+                    self.status_toast = Some("Replay stopped".to_owned());
+                }
+            } else if ui
+                .button("Replay")
+                .on_hover_text("Load a .krec.json file and replay deterministically from tick 0")
+                .clicked()
+            {
+                if let Some(recording) = self.pick_replay_file() {
+                    action = Some(PlayerAction::StartReplay(recording));
+                }
             }
 
             ui.separator();
@@ -601,10 +700,11 @@ impl ActivePlayer {
                                     egui::Button::new(left_label),
                                 )
                                 .clicked()
-                                && !self.session.activate_softkey(0)
+                                && self.replayer.is_none()
+                                && !self.send_softkey(0)
                             {
-                                self.session.enqueue_key(KeyInput::Pressed(KEY_SOFT_LEFT));
-                                self.session.enqueue_key(KeyInput::Released(KEY_SOFT_LEFT));
+                                self.send_key(KeyInput::Pressed(KEY_SOFT_LEFT));
+                                self.send_key(KeyInput::Released(KEY_SOFT_LEFT));
                             }
                             if cols[1]
                                 .add_sized(
@@ -612,10 +712,11 @@ impl ActivePlayer {
                                     egui::Button::new(right_label),
                                 )
                                 .clicked()
-                                && !self.session.activate_softkey(1)
+                                && self.replayer.is_none()
+                                && !self.send_softkey(1)
                             {
-                                self.session.enqueue_key(KeyInput::Pressed(KEY_SOFT_RIGHT));
-                                self.session.enqueue_key(KeyInput::Released(KEY_SOFT_RIGHT));
+                                self.send_key(KeyInput::Pressed(KEY_SOFT_RIGHT));
+                                self.send_key(KeyInput::Released(KEY_SOFT_RIGHT));
                             }
                         });
                     });
@@ -666,24 +767,27 @@ impl ActivePlayer {
             }
         };
 
+        if self.replayer.is_some() {
+            return;
+        }
         let is_down = response.is_pointer_button_down_on();
         let pos = response.interact_pointer_pos().map(map_pos);
         match (is_down, self.pointer_down, pos) {
             (true, false, Some(pt)) => {
                 self.pointer_down = true;
                 self.last_pointer = Some(pt);
-                self.session.enqueue_pointer(PointerInput::Pressed(pt));
+                self.send_pointer(PointerInput::Pressed(pt));
             }
             (true, true, Some(pt)) if self.last_pointer != Some(pt) => {
                 self.last_pointer = Some(pt);
-                self.session.enqueue_pointer(PointerInput::Dragged(pt));
+                self.send_pointer(PointerInput::Dragged(pt));
             }
             (false, true, pt) => {
                 self.pointer_down = false;
                 let release_pt = pt.or(self.last_pointer);
                 self.last_pointer = None;
                 if let Some(p) = release_pt {
-                    self.session.enqueue_pointer(PointerInput::Released(p));
+                    self.send_pointer(PointerInput::Released(p));
                 }
             }
             _ => {}
@@ -763,18 +867,21 @@ impl ActivePlayer {
             size,
             egui::Button::new(label).sense(egui::Sense::click_and_drag()),
         );
+        if self.replayer.is_some() {
+            return;
+        }
         let down = resp.is_pointer_button_down_on();
         if down && self.virtual_held_keys.insert(code) {
             let activated = match code {
-                KEY_SOFT_LEFT => self.session.activate_softkey(0),
-                KEY_SOFT_RIGHT => self.session.activate_softkey(1),
+                KEY_SOFT_LEFT => self.send_softkey(0),
+                KEY_SOFT_RIGHT => self.send_softkey(1),
                 _ => false,
             };
             if !activated {
-                self.session.enqueue_key(KeyInput::Pressed(code));
+                self.send_key(KeyInput::Pressed(code));
             }
         } else if !down && self.virtual_held_keys.remove(&code) {
-            self.session.enqueue_key(KeyInput::Released(code));
+            self.send_key(KeyInput::Released(code));
         }
     }
 
@@ -803,6 +910,52 @@ impl ActivePlayer {
                 self.status_toast = Some(format!("Screenshot saved to {}", path.display()));
             }
             Err(err) => self.status_toast = Some(err),
+        }
+    }
+
+    fn stop_and_save_recording(&mut self) {
+        let Some(rec) = self.recorder.take() else {
+            return;
+        };
+        let hash = self
+            .session
+            .runtime()
+            .session()
+            .presented_surface()
+            .map(surface_frame_hash);
+        let recording = rec.finish(hash);
+        let default_name = format!("{}.krec.json", self.title.replace(' ', "_"));
+        let Some(path) = rfd::FileDialog::new()
+            .set_file_name(default_name)
+            .add_filter("Kilox Replay (.krec.json)", &["json"])
+            .save_file()
+        else {
+            self.status_toast = Some("Recording discarded".to_owned());
+            return;
+        };
+        match recording.save(&path) {
+            Ok(()) => {
+                self.status_toast = Some(format!(
+                    "Saved replay ({} ticks, {} ev) to {}",
+                    recording.total_ticks,
+                    recording.events.len(),
+                    path.display()
+                ));
+            }
+            Err(err) => self.status_toast = Some(err),
+        }
+    }
+
+    fn pick_replay_file(&mut self) -> Option<InputRecording> {
+        let path = rfd::FileDialog::new()
+            .add_filter("Kilox Replay (.krec.json)", &["json"])
+            .pick_file()?;
+        match InputRecording::load(&path) {
+            Ok(rec) => Some(rec),
+            Err(err) => {
+                self.status_toast = Some(err);
+                None
+            }
         }
     }
 }

@@ -14,12 +14,14 @@ use crate::audio::DesktopAudio;
 use crate::config::{Renderer, RunConfig};
 use crate::diagnostics::{ConsoleChannel, DiagnosticsHub};
 use crate::keymap::{key_transition, map_key, softkey_slot, KeyEvents};
+use crate::replay::{InputRecorder, InputRecording, InputReplayer};
 use crate::runtime_log::RuntimeLog;
 use crate::save;
 use crate::session::{
     boot_midlet, count_non_black_pixels, enqueue_pointer, format_runtime_error, open_runtime,
-    read_jar_bounded, try_activate_softkey_command, visible_command_labels, write_png, write_ppm,
-    DesktopSession, OpenRuntimeParams, MAX_SPEED_MULTIPLIER, MIN_SPEED_MULTIPLIER,
+    read_jar_bounded, surface_frame_hash, try_activate_softkey_command, visible_command_labels,
+    write_png, write_ppm, DesktopSession, OpenRuntimeParams, MAX_SPEED_MULTIPLIER,
+    MIN_SPEED_MULTIPLIER,
 };
 
 pub fn run(config: &RunConfig) -> Result<(), String> {
@@ -113,8 +115,15 @@ fn run_smoke(
     ticks: u32,
     log: &mut RuntimeLog,
 ) -> Result<(), String> {
+    let mut replayer = match &config.replay_path {
+        Some(path) => Some(InputReplayer::new(InputRecording::load(path)?)),
+        None => None,
+    };
     let frame_nanos = 1_000_000_000u64 / u64::from(config.fps);
     for tick in 0..ticks {
+        if let Some(rep) = &mut replayer {
+            rep.apply_tick(tick, session);
+        }
         if let Err(err) = session.drive_scaled(frame_nanos, config.step_budget) {
             return Err(format_runtime_error(
                 &format!("runtime fault at tick {tick}"),
@@ -134,12 +143,25 @@ fn run_smoke(
     };
     let (w, h) = surface.dimensions();
     let non_black = count_non_black_pixels(surface);
+    let frame_hash = surface_frame_hash(surface);
     let commands = visible_command_labels(session.runtime());
     println!(
-        "Smoke run complete: ticks={ticks}, state={:?}, screen={w}x{h}, non_black_pixels={non_black}/{}, commands={commands:?}",
+        "Smoke run complete: ticks={ticks}, state={:?}, screen={w}x{h}, non_black_pixels={non_black}/{}, hash=0x{frame_hash:016x}, commands={commands:?}",
         session.runtime().state(),
         surface.pixels().len()
     );
+    if let Some(expected) = replayer
+        .as_ref()
+        .and_then(|r| r.recording().expected_final_frame_hash)
+    {
+        if expected == frame_hash {
+            println!("Replay golden frame hash MATCHED (0x{frame_hash:016x})");
+        } else {
+            eprintln!(
+                "warning: replay frame hash mismatch (expected 0x{expected:016x}, got 0x{frame_hash:016x})"
+            );
+        }
+    }
 
     if let Some(ppm_path) = &config.dump_ppm {
         write_ppm(ppm_path, surface)?;
@@ -195,6 +217,20 @@ fn run_window(
 
     let mut audio = DesktopAudio::start(config)?;
     let mut last_tick = Instant::now();
+    let mut recorder = config.record_path.as_ref().map(|_| {
+        InputRecorder::new(
+            Some(title_base.to_owned()),
+            Some(save::digest_hex(session.runtime().package_digest())),
+            config.width,
+            config.height,
+            config.fps,
+        )
+    });
+    let mut replayer = match &config.replay_path {
+        Some(path) => Some(InputReplayer::new(InputRecording::load(path)?)),
+        None => None,
+    };
+    let mut replay_tick = 0u32;
 
     eprintln!(
         "Kilox desktop running '{}' ({}x{} @ {}x scale). P: pause, F5/F8: quick save/load, F6/F7: speed, Esc: quit.",
@@ -258,33 +294,52 @@ fn run_window(
             if let Some(audio_sink) = &audio {
                 audio_sink.poll_delivery(session.runtime_mut())?;
             }
-            for &key in &held_keys {
-                if window.is_key_down(key)
-                    && !edges.iter().any(|&(edge, _)| edge == key)
-                    && window.is_key_pressed(key, KeyRepeat::Yes)
-                {
-                    dispatch_key_repeat(session.runtime_mut(), key, &command_keys);
+            if let Some(rep) = &mut replayer {
+                rep.apply_tick(replay_tick, session);
+                replay_tick = replay_tick.saturating_add(1);
+            } else {
+                for &key in &held_keys {
+                    if window.is_key_down(key)
+                        && !edges.iter().any(|&(edge, _)| edge == key)
+                        && window.is_key_pressed(key, KeyRepeat::Yes)
+                    {
+                        dispatch_key_repeat(session.runtime_mut(), key, &command_keys);
+                    }
                 }
+                dispatch_keyboard_with_recorder(
+                    session.runtime_mut(),
+                    edges,
+                    &mut held_keys,
+                    &mut command_keys,
+                    recorder.as_mut(),
+                );
+                dispatch_pointer(
+                    session.runtime_mut(),
+                    &window,
+                    &presentation,
+                    &mut pointer_down,
+                    &mut last_pointer,
+                    recorder.as_mut(),
+                );
             }
-            dispatch_keyboard(
-                session.runtime_mut(),
-                edges,
-                &mut held_keys,
-                &mut command_keys,
-            );
-            dispatch_pointer(
-                session.runtime_mut(),
-                &window,
-                &presentation,
-                &mut pointer_down,
-                &mut last_pointer,
-            );
 
-            session
-                .drive_frame_budgeted(config.step_budget, &mut last_tick, frame_work_budget)
-                .map_err(|err| {
-                    format_runtime_error("MIDlet stopped with fault", &err, session.runtime())
-                })?;
+            if replayer.is_some() {
+                let frame_nanos = 1_000_000_000u64 / u64::from(config.fps.max(1));
+                session
+                    .drive_scaled(frame_nanos, config.step_budget)
+                    .map_err(|err| {
+                        format_runtime_error("MIDlet stopped with fault", &err, session.runtime())
+                    })?;
+            } else {
+                session
+                    .drive_frame_budgeted(config.step_budget, &mut last_tick, frame_work_budget)
+                    .map_err(|err| {
+                        format_runtime_error("MIDlet stopped with fault", &err, session.runtime())
+                    })?;
+            }
+            if let Some(rec) = &mut recorder {
+                rec.advance_tick();
+            }
             log.sample(session.runtime());
             if session.runtime().state() == Some(MidletState::Destroyed) {
                 eprintln!("MIDlet notified exit (Destroyed).");
@@ -353,6 +408,22 @@ fn run_window(
         }
     }
 
+    if let (Some(path), Some(rec)) = (&config.record_path, recorder) {
+        let hash = session
+            .runtime()
+            .session()
+            .presented_surface()
+            .map(surface_frame_hash);
+        let recording = rec.finish(hash);
+        recording.save(path)?;
+        eprintln!(
+            "Saved input recording ({} ticks, {} events) to {}",
+            recording.total_ticks,
+            recording.events.len(),
+            path.display()
+        );
+    }
+
     Ok(())
 }
 
@@ -415,11 +486,22 @@ pub(crate) fn dispatch_key_repeat(
     }
 }
 
+#[cfg(feature = "wgpu")]
 pub(crate) fn dispatch_keyboard(
     runtime: &mut MidletRuntime,
     edges: impl IntoIterator<Item = (Key, bool)>,
     held_keys: &mut BTreeSet<Key>,
     command_keys: &mut BTreeSet<i32>,
+) {
+    dispatch_keyboard_with_recorder(runtime, edges, held_keys, command_keys, None);
+}
+
+fn dispatch_keyboard_with_recorder(
+    runtime: &mut MidletRuntime,
+    edges: impl IntoIterator<Item = (Key, bool)>,
+    held_keys: &mut BTreeSet<Key>,
+    command_keys: &mut BTreeSet<i32>,
+    mut recorder: Option<&mut InputRecorder>,
 ) {
     let now = runtime.session().timeline().now_nanos();
     for (key, pressed) in edges {
@@ -431,6 +513,11 @@ pub(crate) fn dispatch_keyboard(
                 if softkey_slot(code)
                     .is_some_and(|slot| try_activate_softkey_command(runtime, slot)) =>
             {
+                if let Some(slot) = softkey_slot(code) {
+                    if let Some(rec) = recorder.as_deref_mut() {
+                        rec.record_softkey(slot);
+                    }
+                }
                 command_keys.insert(code);
                 continue;
             }
@@ -438,6 +525,9 @@ pub(crate) fn dispatch_keyboard(
                 continue;
             }
             _ => {}
+        }
+        if let Some(rec) = recorder.as_deref_mut() {
+            rec.record_key(event);
         }
         let _ = runtime.enqueue_input(TimedInput {
             at_nanos: now,
@@ -452,6 +542,7 @@ fn dispatch_pointer(
     presentation: &Presentation,
     pointer_down: &mut bool,
     last_pointer: &mut Option<Point>,
+    recorder: Option<&mut InputRecorder>,
 ) {
     let is_down = window.get_mouse_down(MouseButton::Left);
     let logical_point = window.get_mouse_pos(MouseMode::Discard).and_then(|(x, y)| {
@@ -481,6 +572,9 @@ fn dispatch_pointer(
     };
 
     if let Some(pointer_event) = event {
+        if let Some(rec) = recorder {
+            rec.record_pointer(pointer_event);
+        }
         enqueue_pointer(runtime, pointer_event);
     }
 }

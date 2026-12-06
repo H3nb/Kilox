@@ -47,7 +47,7 @@ pub(super) struct ClasslibCatalog<'a> {
 }
 
 impl<'a> ClasslibCatalog<'a> {
-    fn names(&self) -> impl Iterator<Item = &str> {
+    pub(super) fn names(&self) -> impl Iterator<Item = &str> {
         self.archives.iter().flat_map(PackageArchive::names)
     }
 

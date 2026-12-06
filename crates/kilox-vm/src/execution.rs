@@ -137,6 +137,7 @@ pub use inspect::{
     InspectedValue, PrimitiveScanHit, PrimitiveScanQuery, PrimitiveValue, StaticFieldEntry,
     WatchAddress,
 };
+pub use program_inspection::supported_standard_classes;
 pub use state::{
     ExecutionError, HostObjectHandle, IntFrame, IntMachine, ObjectId, SchedulerActivationError,
     SchedulerFailure, SchedulerHostPrecondition, SchedulerMachine, SchedulerRunStop, SchedulerStep,

@@ -1,6 +1,78 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use std::collections::BTreeSet;
+
 use super::*;
+
+/// Returns the deterministic set of all JVM internal class names (e.g.
+/// `"java/lang/String"`, `"javax/microedition/m3g/World"`) supported by
+/// Kilox's built-in VM runtime plus the supplied [`ClasslibBundle`] profile
+/// archives.
+///
+/// Used by static API coverage auditing tools to identify missing JSR or
+/// vendor classes without duplicating hardcoded allowlists.
+pub fn supported_standard_classes(bundles: &[ClasslibBundle]) -> BTreeSet<String> {
+    let mut env = ClassEnvironment::bootstrap();
+    byte_io::register_classes(&mut env);
+    byte_input::register_classes(&mut env, true);
+    reader::register(&mut env);
+    writer::register(&mut env);
+    http_connection::register_classes(&mut env);
+    command::register_classes(&mut env);
+    rms_binding::register_classes(&mut env);
+    class_reflection::register_classes(&mut env);
+    media::register(&mut env, true);
+    env.enable_ui();
+    form_binding::register_classes(&mut env, true);
+    env.enable_midlet();
+    env.enable_midlet_state_change_exception();
+    env.enable_enumeration();
+    env.enable_connection_not_found_exception();
+
+    let mut classes = BTreeSet::new();
+    for name in env.by_name.keys() {
+        if !name.starts_with(b"[") {
+            if let Ok(text) = std::str::from_utf8(name) {
+                classes.insert(text.to_owned());
+            }
+        }
+    }
+
+    // Conditionally-registered or static-opcode VM built-ins (activated on
+    // demand when a guest bundle references them).
+    for name in [
+        "java/lang/System",
+        "java/lang/Float",
+        "java/lang/Double",
+        "java/lang/Long",
+        "java/lang/Integer",
+        "java/lang/Byte",
+        "java/lang/Error",
+        "java/lang/NoClassDefFoundError",
+        "java/lang/SecurityException",
+        "java/lang/InstantiationException",
+        "java/lang/IllegalAccessException",
+        "java/lang/ref/Reference",
+        "java/lang/ref/WeakReference",
+        "java/io/IOException",
+        "java/io/EOFException",
+        "java/io/UTFDataFormatException",
+        "java/io/PrintStream",
+        "java/util/NoSuchElementException",
+    ] {
+        classes.insert(name.to_owned());
+    }
+
+    if let Ok(catalog) = classlib::open(bundles) {
+        for entry in catalog.names() {
+            if let Some(internal) = entry.strip_suffix(".class") {
+                classes.insert(internal.to_owned());
+            }
+        }
+    }
+
+    classes
+}
 
 pub(super) fn program_references_class(program: &IntProgram, matches: fn(ClassId) -> bool) -> bool {
     let matches_type = |value_type| match value_type {

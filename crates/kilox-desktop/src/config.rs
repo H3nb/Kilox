@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use kilox::execution::TraceMask;
 use kilox::session::{DeviceProfile, MidletHeapLimits, MidletHeapProfile, MidletLimits};
 
+use crate::audit::{audit_usage, parse_audit_config, AuditConfig};
 use crate::diagnose::{diagnose_usage, parse_diagnose_config, DiagnoseConfig};
 use crate::sweep::config::{parse_sweep_config, sweep_usage};
 use crate::sweep::SweepConfig;
@@ -66,6 +67,8 @@ pub struct RunConfig {
     pub log_path: Option<PathBuf>,
     pub console: bool,
     pub trace_mask: TraceMask,
+    pub record_path: Option<PathBuf>,
+    pub replay_path: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -75,6 +78,7 @@ pub enum CliCommand {
     Run(RunConfig),
     Sweep(SweepConfig),
     Diagnose(DiagnoseConfig),
+    Audit(AuditConfig),
     Help(&'static str),
 }
 
@@ -126,6 +130,10 @@ impl CliCommand {
                 Some(cfg) => Ok(Self::Diagnose(cfg)),
                 None => Ok(Self::Help(diagnose_usage())),
             },
+            "audit" => match parse_audit_config(iter)? {
+                Some(cfg) => Ok(Self::Audit(cfg)),
+                None => Ok(Self::Help(audit_usage())),
+            },
             "run" => match RunConfig::parse(iter)? {
                 Some(cfg) => Ok(Self::Run(cfg)),
                 None => Ok(Self::Help(usage())),
@@ -144,6 +152,7 @@ pub fn usage() -> &'static str {
      \x20      kilox-desktop <path/to/app.jar> [options]    (direct CLI window or headless smoke)\n\
      \x20      kilox-desktop sweep <jar-or-dir> [options]   (parallel headless batch testing)\n\
      \x20      kilox-desktop diagnose <app.jar> [options]   (single-command AI/dev triage bundle)\n\
+     \x20      kilox-desktop audit <jar-or-dir> [options] (static API coverage matrix)\n\
      \n\
      Options:\n\
        --jad <path>         Optional JAD descriptor file\n\
@@ -178,6 +187,8 @@ pub fn usage() -> &'static str {
        --dump-png <path>    Save the final screen frame as a PNG image\n\
        --console            Stream guest System.out and System.err live to the terminal\n\
        --trace <cats>       Opt-in VM diagnostic trace (all|exceptions|probes|api|lcdui|media|rms|net|3d)\n\
+       --record <path>      Record inputs from software window to a .krec.json replay file\n\
+       --replay <path>      Replay deterministic inputs from a .krec.json file\n\
        --log <path>         Create a runtime log with periodic guest thread snapshots\n\
        -h, --help           Show this help message\n\
      \n\
@@ -234,6 +245,8 @@ impl RunConfig {
         let mut log_path = None;
         let mut console = false;
         let mut trace_mask = TraceMask::EMPTY;
+        let mut record_path: Option<PathBuf> = None;
+        let mut replay_path: Option<PathBuf> = None;
 
         while let Some(arg) = iter.next() {
             match arg.as_str() {
@@ -375,6 +388,14 @@ impl RunConfig {
                     let value = next_value(&mut iter, "--trace")?;
                     trace_mask = TraceMask::parse_spec(&value)?;
                 }
+                "--record" => {
+                    let value = next_value(&mut iter, "--record")?;
+                    record_path = Some(PathBuf::from(value));
+                }
+                "--replay" => {
+                    let value = next_value(&mut iter, "--replay")?;
+                    replay_path = Some(PathBuf::from(value));
+                }
                 "--log" => log_path = Some(PathBuf::from(next_value(&mut iter, &arg)?)),
                 flag if flag.starts_with('-') => {
                     return Err(format!("unknown option '{flag}'\n\n{}", usage()));
@@ -427,6 +448,8 @@ impl RunConfig {
             log_path,
             console,
             trace_mask,
+            record_path,
+            replay_path,
         };
         config.validate_window_options()?;
         Ok(Some(config))
@@ -726,6 +749,10 @@ mod tests {
                 "--console",
                 "--trace",
                 "exceptions,probes",
+                "--record",
+                "take1.krec.json",
+                "--replay",
+                "golden.krec.json",
                 "--dump-png",
                 "frame.png",
             ]
@@ -739,9 +766,23 @@ mod tests {
                     cfg.trace_mask,
                     TraceMask::EXCEPTIONS.union(TraceMask::PROBES)
                 );
+                assert_eq!(cfg.record_path, Some(PathBuf::from("take1.krec.json")));
+                assert_eq!(cfg.replay_path, Some(PathBuf::from("golden.krec.json")));
                 assert_eq!(cfg.dump_png, Some(PathBuf::from("frame.png")));
             }
             other => panic!("expected Run command, got {other:?}"),
+        }
+
+        let audit_cmd =
+            CliCommand::parse(["audit", "roms", "-r", "--top", "15"].map(str::to_owned))
+                .expect("audit command should parse");
+        match audit_cmd {
+            CliCommand::Audit(cfg) => {
+                assert_eq!(cfg.target, PathBuf::from("roms"));
+                assert!(cfg.recursive);
+                assert_eq!(cfg.top, 15);
+            }
+            other => panic!("expected Audit command, got {other:?}"),
         }
 
         let empty = CliCommand::parse(std::iter::empty::<String>());

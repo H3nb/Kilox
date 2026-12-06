@@ -25,10 +25,12 @@ use crate::diagnostics::ConsoleChannel;
 use crate::gpu_window::input::map_key as map_winit_key;
 use crate::keymap::{key_transition, map_key, softkey_slot};
 use crate::library::{DesktopPrefs, GameProfileConfig};
+use crate::replay::InputReplayer;
 use crate::save;
 use crate::session::{
-    extract_suite_metadata, format_runtime_error, open_runtime, read_jar_bounded, DesktopSession,
-    OpenRuntimeParams, MAX_SPEED_MULTIPLIER, MIN_SPEED_MULTIPLIER,
+    extract_suite_metadata, format_runtime_error, open_runtime, read_jar_bounded,
+    surface_frame_hash, DesktopSession, OpenRuntimeParams, MAX_SPEED_MULTIPLIER,
+    MIN_SPEED_MULTIPLIER,
 };
 
 use self::dev_panels::DevPanelsState;
@@ -376,15 +378,52 @@ impl GuiController for KiloxGuiApp {
             .apply_frozen_values(player.session.runtime_mut());
 
         let vm_start = Instant::now();
-        match player.session.drive_frame_budgeted(
-            player.step_budget,
-            &mut self.last_vm_tick,
-            work_budget,
-        ) {
+        let fixed_step_mode = player.replayer.is_some() || player.recorder.is_some();
+        if let Some(rep) = &mut player.replayer {
+            rep.apply_next_tick(&mut player.session);
+        }
+        let step_result = if fixed_step_mode {
+            self.last_vm_tick = now;
+            player
+                .session
+                .step_single_frame_budgeted(player.fps, player.step_budget, work_budget)
+        } else {
+            player.session.drive_frame_budgeted(
+                player.step_budget,
+                &mut self.last_vm_tick,
+                work_budget,
+            )
+        };
+        match step_result {
             Ok(steps) => {
                 player.last_frame_steps = steps;
                 player.last_frame_vm_ms = vm_start.elapsed().as_secs_f32() * 1000.0;
                 player.mark_screen_dirty();
+                if let Some(rec) = &mut player.recorder {
+                    rec.advance_tick();
+                }
+                if let Some(rep) = &player.replayer {
+                    if rep.is_finished() {
+                        let expected = rep.recording().expected_final_frame_hash;
+                        let actual = player
+                            .session
+                            .runtime()
+                            .session()
+                            .presented_surface()
+                            .map(surface_frame_hash);
+                        let msg = match (expected, actual) {
+                            (Some(exp), Some(act)) if exp == act => {
+                                format!("Replay finished — golden hash MATCHED (0x{act:016x})")
+                            }
+                            (Some(exp), Some(act)) => {
+                                format!("Replay finished — hash mismatch (exp 0x{exp:016x}, got 0x{act:016x})")
+                            }
+                            _ => "Replay finished".to_owned(),
+                        };
+                        player.status_toast = Some(msg);
+                        player.replayer = None;
+                    }
+                }
             }
             Err(err) => {
                 let msg = format_runtime_error(
@@ -557,6 +596,31 @@ impl GuiController for KiloxGuiApp {
                                 self.launch_midlet(jar, jad, Some(new_cfg));
                             }
                         }
+                        Some(PlayerAction::StartRecordingFresh) => {
+                            if let Some(p) = &self.player {
+                                let jar = p.jar_path.clone();
+                                let jad = p.jad_path.clone();
+                                self.launch_midlet(jar, jad, None);
+                                if let Some(fresh) = &mut self.player {
+                                    fresh.start_recording();
+                                }
+                            }
+                        }
+                        Some(PlayerAction::StartReplay(recording)) => {
+                            if let Some(p) = &self.player {
+                                let jar = p.jar_path.clone();
+                                let jad = p.jad_path.clone();
+                                let total = recording.total_ticks;
+                                let evs = recording.events.len();
+                                self.launch_midlet(jar, jad, None);
+                                if let Some(fresh) = &mut self.player {
+                                    fresh.replayer = Some(InputReplayer::new(recording));
+                                    fresh.status_toast = Some(format!(
+                                        "Replaying {total} ticks ({evs} events) from tick 0..."
+                                    ));
+                                }
+                            }
+                        }
                         Some(PlayerAction::ToggleMute) => self.toggle_mute(),
                         Some(PlayerAction::CloseSession) => {
                             self.player = None;
@@ -668,7 +732,7 @@ impl GuiController for KiloxGuiApp {
             }
         }
 
-        if player.paused {
+        if player.paused || player.replayer.is_some() {
             return;
         }
         let Some(key) = map_winit_key(code) else {
@@ -685,8 +749,7 @@ impl GuiController for KiloxGuiApp {
         };
         match event {
             KeyInput::Pressed(midp_code)
-                if softkey_slot(midp_code)
-                    .is_some_and(|slot| player.session.activate_softkey(slot)) =>
+                if softkey_slot(midp_code).is_some_and(|slot| player.send_softkey(slot)) =>
             {
                 self.command_keys.insert(midp_code);
                 return;
@@ -696,7 +759,7 @@ impl GuiController for KiloxGuiApp {
             }
             _ => {}
         }
-        player.session.enqueue_key(event);
+        player.send_key(event);
     }
 
     fn on_dropped_file(&mut self, path: PathBuf) {

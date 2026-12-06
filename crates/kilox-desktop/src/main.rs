@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod audio;
+mod audit;
 mod config;
 mod diagnose;
 mod diagnostics;
@@ -14,6 +15,7 @@ mod gpu_window;
 mod keymap;
 #[cfg(feature = "gui")]
 mod library;
+mod replay;
 mod runner;
 mod runtime_log;
 mod save;
@@ -47,6 +49,7 @@ fn main() -> ExitCode {
         CliCommand::Run(config) => runner::run(&config),
         CliCommand::Sweep(config) => sweep::run_sweep_cli(&config),
         CliCommand::Diagnose(config) => diagnose::run_diagnose_cli(&config),
+        CliCommand::Audit(config) => audit::run_audit_cli(&config),
     };
 
     if let Err(message) = result {

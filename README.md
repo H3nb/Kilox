@@ -20,8 +20,11 @@ cargo run -p kilox-desktop
 # Run a MIDlet JAR directly from CLI (add --console and/or --trace all for live VM diagnostics)
 cargo run -p kilox-desktop -- path/to/game.jar --trace exceptions,probes
 
-# Run a single-command AI/dev triage bundle (static API audit, VM trace, hotspots, contact sheet)
+# Run a single-command AI/dev triage bundle (static API audit, VM trace, hotspots, contact sheet, optional --replay)
 cargo run --release -p kilox-desktop --no-default-features -- diagnose path/to/game.jar --out-dir triage/
+
+# Scan a folder of JARs for static API usage & top missing JSR/vendor classes (zero execution)
+cargo run --release -p kilox-desktop --no-default-features -- audit path/to/roms -r --out coverage.json
 
 # Run parallel headless batch testing across a folder of JARs with JSON report & thumbnails
 cargo run --release -p kilox-desktop --no-default-features -- sweep path/to/roms -r -j 8 --ticks 120 --report sweep.json --thumbs thumbs/

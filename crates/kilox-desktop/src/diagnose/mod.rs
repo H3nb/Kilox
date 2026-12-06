@@ -26,6 +26,7 @@ use crate::config::{
     parse_range_usize, DEFAULT_FPS, DEFAULT_HEIGHT, DEFAULT_STEP_BUDGET, DEFAULT_WIDTH,
 };
 use crate::diagnostics::{capture_telemetry, ConsoleChannel, TelemetrySnapshot};
+use crate::replay::{InputRecording, InputReplayer};
 use crate::session::{
     count_non_black_pixels, extract_fault_summary, open_runtime_detailed, read_jar_bounded,
     surface_frame_hash, visible_command_labels, write_png, DesktopSession, FaultSummary,
@@ -80,6 +81,7 @@ pub struct DiagnoseConfig {
     pub device_profile: DeviceProfile,
     pub limits: MidletLimits,
     pub input_macro: InputMacro,
+    pub replay_path: Option<PathBuf>,
     pub frames_at: Vec<u32>,
     pub out_dir: Option<PathBuf>,
     pub json_stdout: bool,
@@ -167,6 +169,7 @@ pub struct DiagnosisReport {
     pub final_non_black_pixels: usize,
     pub total_pixels: usize,
     pub final_frame_hash: u64,
+    pub replay_hash_match: Option<bool>,
     pub checkpoints: Vec<FrameCheckpoint>,
     pub stall_diagnosis: StallDiagnosis,
     pub final_telemetry: Option<TelemetrySnapshot>,
@@ -194,6 +197,7 @@ pub fn diagnose_usage() -> &'static str {
        --timeout-ms <ms>      Wall-clock timeout in ms (default: 20000)\n\
        --device <profile>     k800i | generic | nokia-s40 | nokia-touch | siemens (default: k800i)\n\
        --input <macro>        Scripted input schedule, e.g. '30:fire,60:down,90:soft1'\n\
+       --replay <path>        Deterministic .krec.json input recording to replay\n\
        --frames-at <list>     Comma-separated ticks to capture (default: 1,30,60,120,180)\n\
        --out-dir <dir>        Write diagnosis.json, frame_NNNN.png, and contact_sheet.png\n\
        --json                 Print full JSON diagnosis to stdout\n\
@@ -213,6 +217,7 @@ where
     let mut midlet_number = 1u16;
     let mut main_class: Option<String> = None;
     let mut ticks = DEFAULT_DIAGNOSE_TICKS;
+    let mut ticks_explicit = false;
     let mut fps = DEFAULT_FPS;
     let mut width = DEFAULT_WIDTH;
     let mut height = DEFAULT_HEIGHT;
@@ -223,6 +228,7 @@ where
     let mut heap_profile = defaults.heap.profile;
     let mut archive = defaults.archive;
     let mut input_macro = InputMacro::default();
+    let mut replay_path: Option<PathBuf> = None;
     let mut frames_at: Option<Vec<u32>> = None;
     let mut out_dir: Option<PathBuf> = None;
     let mut json_stdout = false;
@@ -243,7 +249,10 @@ where
             "--class" => {
                 main_class = Some(next_value(&mut iter, "--class")?.replace('.', "/"));
             }
-            "--ticks" => ticks = parse_range_u32(&next_value(&mut iter, &arg)?, &arg, 1, 100_000)?,
+            "--ticks" => {
+                ticks = parse_range_u32(&next_value(&mut iter, &arg)?, &arg, 1, 100_000)?;
+                ticks_explicit = true;
+            }
             "--fps" => fps = parse_range_u32(&next_value(&mut iter, &arg)?, &arg, 1, 120)?,
             "--width" => width = parse_range_u32(&next_value(&mut iter, &arg)?, &arg, 1, 1024)?,
             "--height" => height = parse_range_u32(&next_value(&mut iter, &arg)?, &arg, 1, 1024)?,
@@ -262,6 +271,9 @@ where
             "--input" => {
                 let raw = next_value(&mut iter, &arg)?;
                 input_macro = InputMacro::parse(&raw)?;
+            }
+            "--replay" => {
+                replay_path = Some(PathBuf::from(next_value(&mut iter, &arg)?));
             }
             "--frames-at" => {
                 let raw = next_value(&mut iter, &arg)?;
@@ -314,6 +326,16 @@ where
         }
     }
 
+    if !ticks_explicit {
+        if let Some(path) = &replay_path {
+            if let Ok(rec) = InputRecording::load(path) {
+                if rec.total_ticks > 0 {
+                    ticks = rec.total_ticks;
+                }
+            }
+        }
+    }
+
     let frames_at = frames_at.unwrap_or_else(|| {
         let mut defaults: Vec<u32> = [1, 30, 60, 120, ticks]
             .into_iter()
@@ -339,6 +361,7 @@ where
         device_profile,
         limits: MidletLimits { archive, heap },
         input_macro,
+        replay_path,
         frames_at,
         out_dir,
         json_stdout,
@@ -400,6 +423,7 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
                 final_non_black_pixels: 0,
                 total_pixels,
                 final_frame_hash: 0,
+                replay_hash_match: None,
                 checkpoints: Vec::new(),
                 stall_diagnosis: StallDiagnosis {
                     kind: StallKind::LoadFailed,
@@ -445,6 +469,7 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
             final_non_black_pixels: 0,
             total_pixels,
             final_frame_hash: 0,
+            replay_hash_match: None,
             checkpoints: Vec::new(),
             stall_diagnosis: StallDiagnosis {
                 kind: StallKind::Faulted,
@@ -488,12 +513,20 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
     let mut timed_out = false;
     let mut exited_cleanly = false;
 
+    let mut replayer = match &config.replay_path {
+        Some(path) => Some(InputReplayer::new(InputRecording::load(path)?)),
+        None => None,
+    };
+
     for tick in 0..config.ticks {
         if total_started.elapsed() >= timeout {
             timed_out = true;
             break;
         }
         config.input_macro.apply_tick(tick, &mut session);
+        if let Some(rep) = &mut replayer {
+            rep.apply_tick(tick, &mut session);
+        }
         match session.drive_scaled(frame_nanos, config.step_budget) {
             Ok(stop) => {
                 if stop == SchedulerRunStop::BudgetExhausted {
@@ -594,6 +627,11 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
         hotspots,
     );
 
+    let replay_hash_match = replayer
+        .as_ref()
+        .and_then(|r| r.recording().expected_final_frame_hash)
+        .map(|expected| expected == final_frame_hash);
+
     let mut report = DiagnosisReport {
         schema_version: 1,
         outcome: outcome.to_owned(),
@@ -608,6 +646,7 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
         final_non_black_pixels,
         total_pixels,
         final_frame_hash,
+        replay_hash_match,
         checkpoints,
         stall_diagnosis,
         final_telemetry: Some(final_telemetry),
@@ -948,13 +987,18 @@ fn format_human_report(r: &DiagnosisReport) -> String {
     }
     let _ = writeln!(
         out,
-        "Rendering: ticks={} first_non_black={:?} changes={} non_black={}/{} hash=0x{:016x}",
+        "Rendering: ticks={} first_non_black={:?} changes={} non_black={}/{} hash=0x{:016x}{}",
         r.ticks_completed,
         r.first_non_black_tick,
         r.frame_changes,
         r.final_non_black_pixels,
         r.total_pixels,
-        r.final_frame_hash
+        r.final_frame_hash,
+        match r.replay_hash_match {
+            Some(true) => " [REPLAY HASH MATCH]",
+            Some(false) => " [REPLAY HASH MISMATCH]",
+            None => "",
+        }
     );
     let _ = writeln!(
         out,
@@ -1089,5 +1133,51 @@ mod tests {
             sig.contains("MissingManifest"),
             "expected granular MissingManifest signature, got '{sig}'"
         );
+    }
+
+    #[test]
+    fn diagnose_replays_krec_json_and_verifies_golden_frame_hash() {
+        let base_cfg = parse_diagnose_config([
+            fixture_path("m3g-world.jar").to_string_lossy().into_owned(),
+            "--ticks".to_owned(),
+            "6".to_owned(),
+        ])
+        .expect("base diagnose config")
+        .expect("not help");
+        let base_report = run_diagnose(&base_cfg).expect("base diagnose run");
+        assert_eq!(base_report.outcome, "rendered");
+
+        let replay_path = std::env::temp_dir().join(format!(
+            "kilox-diagnose-replay-{}.krec.json",
+            std::process::id()
+        ));
+        let recording = InputRecording {
+            schema_version: crate::replay::REPLAY_SCHEMA_VERSION,
+            jar_name: Some("m3g-world.jar".to_owned()),
+            package_digest: None,
+            width: 240,
+            height: 320,
+            fps: 60,
+            total_ticks: 6,
+            expected_final_frame_hash: Some(base_report.final_frame_hash),
+            events: Vec::new(),
+        };
+        recording.save(&replay_path).expect("save replay");
+
+        let replay_cfg = parse_diagnose_config([
+            fixture_path("m3g-world.jar").to_string_lossy().into_owned(),
+            "--replay".to_owned(),
+            replay_path.to_string_lossy().into_owned(),
+        ])
+        .expect("replay diagnose config")
+        .expect("not help");
+        assert_eq!(replay_cfg.ticks, 6);
+
+        let replay_report = run_diagnose(&replay_cfg).expect("replay diagnose run");
+        let _ = fs::remove_file(&replay_path);
+
+        assert_eq!(replay_report.ticks_completed, 6);
+        assert_eq!(replay_report.final_frame_hash, base_report.final_frame_hash);
+        assert_eq!(replay_report.replay_hash_match, Some(true));
     }
 }

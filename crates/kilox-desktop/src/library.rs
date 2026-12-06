@@ -106,6 +106,8 @@ impl GameProfileConfig {
             log_path: None,
             console: false,
             trace_mask: TraceMask::EMPTY,
+            record_path: None,
+            replay_path: None,
         }
     }
 }
