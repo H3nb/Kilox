@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Opt-in desktop diagnostics for runtime faults and stalled guest threads.
+//! Opt-in desktop file log for runtime faults and periodic guest thread snapshots.
 
 use std::fmt::Write as _;
 use std::fs::File;
 use std::io::Write as _;
 
-use kilox::execution::{SchedulerTerminalOutcome, SchedulerThreadState};
 use kilox::session::MidletRuntime;
 
 use crate::config::RunConfig;
+use crate::diagnostics::capture_telemetry;
 
 const SNAPSHOT_INTERVAL_NS: u64 = 2_000_000_000;
-const MAX_STACK_FRAMES: usize = 12;
 
 pub(crate) struct RuntimeLog {
     file: Option<File>,
@@ -70,61 +69,29 @@ impl RuntimeLog {
         if self.file.is_none() {
             return;
         }
-        let session = runtime.session();
-        let now = session.timeline().now_nanos();
+        let now = runtime.session().timeline().now_nanos();
         self.next_snapshot = now.saturating_add(SNAPSHOT_INTERVAL_NS);
-        let scheduler = session.scheduler();
-        let display = scheduler.current_displayable();
-        let display_class = display
-            .and_then(|handle| scheduler.object_class_name(handle))
-            .map(String::from_utf8_lossy);
+        let snap = capture_telemetry(runtime);
         let mut text = format!(
-            "\n{} ms {reason}: state={:?} display={display_class:?} painting={} objects={}\n",
-            now / 1_000_000,
-            runtime.state(),
-            session.is_painting(),
-            scheduler.object_count(),
+            "\n{} ms {reason}: state={} display={:?} painting={} objects={} steps={} gc={}\n",
+            snap.virtual_time_ms,
+            snap.state,
+            snap.display_class,
+            snap.is_painting,
+            snap.object_count,
+            snap.executed_steps,
+            snap.gc_collections,
         );
-        if let Some(handle) = display {
-            if let Some(owner) = scheduler.monitor_owner(handle) {
-                let _ = writeln!(
-                    text,
-                    "  display monitor={:?} owner=thread {owner}",
-                    handle.logical_id()
-                );
-            }
+        if let Some(owner) = snap.display_monitor_owner {
+            let _ = writeln!(text, "  display monitor owner=thread {owner}");
         }
-        for id in scheduler.thread_ids() {
-            let Some(state) = scheduler.thread_state(id) else {
-                continue;
-            };
-            if matches!(state, SchedulerThreadState::Terminated(outcome) if !matches!(outcome, SchedulerTerminalOutcome::Uncaught(_)))
-            {
-                continue;
+        for thread in &snap.threads {
+            let _ = writeln!(text, "  thread {} {}", thread.id, thread.state);
+            if let Some(exception) = &thread.uncaught_exception {
+                let _ = writeln!(text, "    exception={exception:?}");
             }
-            let _ = writeln!(text, "  thread {id} {state:?}");
-            if let Some(exception) = scheduler.thread_uncaught_exception(id) {
-                let class = scheduler
-                    .object_class_name(exception)
-                    .map(String::from_utf8_lossy)
-                    .or_else(|| scheduler.exception_class_name(exception).map(Into::into));
-                let _ = writeln!(text, "    exception={class:?}");
-            }
-            let depth = scheduler.thread_frames(id).map_or(0, <[_]>::len);
-            for index in (depth.saturating_sub(MAX_STACK_FRAMES)..depth).rev() {
-                if let (Some(owner), Some((method, desc)), Some(pc)) = (
-                    scheduler.thread_frame_owner_name(id, index),
-                    scheduler.thread_frame_method_signature(id, index),
-                    scheduler.thread_frame_pc(id, index),
-                ) {
-                    let _ = writeln!(
-                        text,
-                        "    {}.{}{} pc={pc}",
-                        String::from_utf8_lossy(owner),
-                        String::from_utf8_lossy(method),
-                        String::from_utf8_lossy(desc)
-                    );
-                }
+            for frame in &thread.stack_frames {
+                let _ = writeln!(text, "    {frame}");
             }
         }
         self.write(&text);

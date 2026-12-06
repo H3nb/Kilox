@@ -30,10 +30,11 @@ use crate::{
     audio::DesktopAudio,
     config::{Filter, Renderer, RunConfig, Shader},
     runner::{
-        boot_with_log, dispatch_key_repeat, dispatch_keyboard, drive_window_frame, enqueue_pointer,
-        format_runtime_error, print_guest_stderr,
+        boot_with_log, dispatch_key_repeat, dispatch_keyboard, drive_window_frame,
+        print_guest_stderr,
     },
     runtime_log::RuntimeLog,
+    session::{enqueue_pointer, format_runtime_error},
 };
 
 use self::{

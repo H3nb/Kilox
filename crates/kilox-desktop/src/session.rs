@@ -1,0 +1,735 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Reusable desktop MIDlet session controller: loading, booting, virtual-clock
+//! speed scaling, atomic snapshots, quick checkpoints, frame export, and fault
+//! formatting shared by CLI, parallel sweep, and GUI frontends.
+
+use std::fs::{self, File};
+use std::io::{BufWriter, Read};
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use kilox::archive::{ArchiveLimits, PackageArchive};
+use kilox::execution::SchedulerRunStop;
+use kilox::session::{
+    DeviceProfile, KeyInput, MidletError, MidletLimits, MidletRuntime, MidletState, PointerInput,
+    TimedInput, TimelineError,
+};
+use kilox::surface::Surface;
+use serde::{Deserialize, Serialize};
+
+use crate::audio::DesktopAudio;
+use crate::diagnostics::{capture_telemetry, ConsoleChannel, DiagnosticsHub, TelemetrySnapshot};
+
+const STARTUP_TICKS_LIMIT: u32 = 2_000;
+pub const MIN_SPEED_MULTIPLIER: f32 = 0.25;
+pub const MAX_SPEED_MULTIPLIER: f32 = 8.0;
+
+/// Lightweight suite metadata read from `META-INF/MANIFEST.MF` (with optional JAD).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuiteMetadata {
+    pub name: Option<String>,
+    pub vendor: Option<String>,
+    pub version: Option<String>,
+    pub icon_path: Option<String>,
+}
+
+/// Structured summary of an uncaught guest fault or VM execution error.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FaultSummary {
+    pub message: String,
+    pub exception_class: Option<String>,
+    pub top_frame: Option<String>,
+}
+
+/// Reads bounded JAR bytes from disk against the configured archive limit.
+pub fn read_jar_bounded(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
+    let mut jar_bytes = Vec::new();
+    File::open(path)
+        .and_then(|file| {
+            file.take((limit as u64).saturating_add(1))
+                .read_to_end(&mut jar_bytes)
+        })
+        .map_err(|err| format!("failed to read JAR '{}': {err}", path.display()))?;
+    if jar_bytes.len() > limit {
+        return Err(format!(
+            "JAR '{}' exceeds the configured --jar-mib limit",
+            path.display()
+        ));
+    }
+    Ok(jar_bytes)
+}
+
+/// Extracts `MIDlet-Name`, `MIDlet-Vendor`, `MIDlet-Version`, and `MIDlet-Icon`
+/// from a JAR archive using Kilox's lenient suite manifest parser.
+pub fn extract_suite_metadata(jar_bytes: &[u8], limits: ArchiveLimits) -> SuiteMetadata {
+    let Ok(archive) = PackageArchive::open_with_limits(jar_bytes, limits) else {
+        return SuiteMetadata::default();
+    };
+    let Ok(Some(manifest)) = archive.lenient_suite_manifest_main() else {
+        return SuiteMetadata::default();
+    };
+    let mut icon_path = manifest
+        .get("MIDlet-Icon")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    if icon_path.is_none() {
+        if let Some(midlet1) = manifest.get("MIDlet-1") {
+            let mut parts = midlet1.split(',');
+            let _name = parts.next();
+            if let Some(icon) = parts.next().map(str::trim).filter(|s| !s.is_empty()) {
+                icon_path = Some(icon.to_owned());
+            }
+        }
+    }
+    SuiteMetadata {
+        name: manifest
+            .get("MIDlet-Name")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned),
+        vendor: manifest
+            .get("MIDlet-Vendor")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned),
+        version: manifest
+            .get("MIDlet-Version")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned),
+        icon_path,
+    }
+}
+
+/// Parameters required to instantiate a `MidletRuntime` from raw package bytes.
+pub struct OpenRuntimeParams<'a> {
+    pub jar_bytes: &'a [u8],
+    pub jad_bytes: Option<&'a [u8]>,
+    pub jar_display_name: &'a str,
+    pub midlet_number: u16,
+    pub main_class: Option<&'a str>,
+    pub width: u32,
+    pub height: u32,
+    pub limits: MidletLimits,
+    pub device_profile: DeviceProfile,
+}
+
+/// Opens and configures a `MidletRuntime` without booting guest bytecode yet.
+pub fn open_runtime(params: &OpenRuntimeParams<'_>) -> Result<MidletRuntime, String> {
+    let logical_surface = Surface::new(params.width, params.height, 0xff00_0000)
+        .map_err(|err| format!("invalid logical screen dimensions: {err}"))?;
+
+    let result = match params.main_class {
+        Some(class_name) => MidletRuntime::new_with_limits(
+            params.jar_bytes,
+            class_name.as_bytes(),
+            logical_surface,
+            params.limits,
+        ),
+        None => MidletRuntime::new_from_package_with_limits(
+            params.jar_bytes,
+            params.jad_bytes,
+            params.midlet_number,
+            logical_surface,
+            params.limits,
+        ),
+    };
+
+    let mut runtime = result.map_err(|err| {
+        format_load_error(
+            &err,
+            params.jar_bytes,
+            params.jar_display_name,
+            params.main_class.is_some(),
+            params.limits.archive,
+        )
+    })?;
+    runtime.set_device_profile(params.device_profile);
+    runtime.set_aac_playback_supported(true);
+    Ok(runtime)
+}
+
+/// Seeds the guest wall clock from host Unix time and executes the MIDlet
+/// constructor plus initial `startApp()` slice.
+pub fn boot_midlet(runtime: &mut MidletRuntime, budget: usize) -> Result<(), String> {
+    seed_wall_clock(runtime);
+
+    // 1. Run constructor until MIDlet reaches initial Paused state.
+    for _ in 0..STARTUP_TICKS_LIMIT {
+        if runtime.state().is_some() {
+            break;
+        }
+        let stop = match runtime.run(budget) {
+            Ok(stop) => stop,
+            Err(err) => {
+                return Err(format_runtime_error(
+                    "MIDlet constructor failed",
+                    &err,
+                    runtime,
+                ));
+            }
+        };
+        if stop == SchedulerRunStop::Quiescent && runtime.state().is_none() {
+            if let Err(err) = runtime.drive(16_666_667, budget) {
+                return Err(format_runtime_error(
+                    "MIDlet constructor failed",
+                    &err,
+                    runtime,
+                ));
+            }
+        }
+    }
+
+    match runtime.state() {
+        Some(MidletState::Paused) => {
+            runtime
+                .request_start()
+                .map_err(|err| format!("failed to request startApp(): {err:?}"))?;
+        }
+        Some(MidletState::Active) => {}
+        Some(MidletState::Destroyed) => {
+            return Err("MIDlet destroyed itself during construction".to_owned());
+        }
+        Some(_) => {}
+        None => {
+            return Err(
+                "MIDlet constructor did not finish within startup budget (try increasing --budget)"
+                    .to_owned(),
+            );
+        }
+    }
+
+    // 2. Drive one initial tick so startApp() can paint its first frame.
+    if let Err(err) = runtime.run(budget) {
+        return Err(format_runtime_error(
+            "MIDlet startApp() failed",
+            &err,
+            runtime,
+        ));
+    }
+    Ok(())
+}
+
+/// High-level desktop session owning a live `MidletRuntime`, `DiagnosticsHub`,
+/// virtual-clock speed control, and atomic snapshot/checkpoint management.
+pub struct DesktopSession {
+    runtime: MidletRuntime,
+    diagnostics: DiagnosticsHub,
+    speed_multiplier: f32,
+    quick_checkpoint: Option<Vec<u8>>,
+}
+
+impl DesktopSession {
+    pub fn from_runtime(runtime: MidletRuntime, echo_console: bool) -> Self {
+        let mut diagnostics = DiagnosticsHub::default();
+        diagnostics.set_echo_to_terminal(echo_console);
+        Self {
+            runtime,
+            diagnostics,
+            speed_multiplier: 1.0,
+            quick_checkpoint: None,
+        }
+    }
+
+    pub fn runtime(&self) -> &MidletRuntime {
+        &self.runtime
+    }
+
+    pub fn runtime_mut(&mut self) -> &mut MidletRuntime {
+        &mut self.runtime
+    }
+
+    pub fn diagnostics(&self) -> &DiagnosticsHub {
+        &self.diagnostics
+    }
+
+    pub fn diagnostics_mut(&mut self) -> &mut DiagnosticsHub {
+        &mut self.diagnostics
+    }
+
+    pub fn poll_diagnostics(&mut self) {
+        self.diagnostics.poll_guest_streams(&self.runtime);
+    }
+
+    pub fn flush_diagnostics(&mut self) {
+        self.diagnostics.poll_guest_streams(&self.runtime);
+        let now_ms = self.runtime.session().timeline().now_nanos() / 1_000_000;
+        self.diagnostics.flush_partial_lines(now_ms);
+    }
+
+    pub fn speed_multiplier(&self) -> f32 {
+        self.speed_multiplier
+    }
+
+    pub fn set_speed_multiplier(&mut self, speed: f32) {
+        if speed.is_finite() {
+            self.speed_multiplier = speed.clamp(MIN_SPEED_MULTIPLIER, MAX_SPEED_MULTIPLIER);
+        }
+    }
+
+    /// Boots the underlying runtime and records initial guest console output.
+    pub fn boot(&mut self, step_budget: usize) -> Result<(), String> {
+        let result = boot_midlet(&mut self.runtime, step_budget);
+        self.diagnostics.poll_guest_streams(&self.runtime);
+        if let Err(err) = &result {
+            let now_ms = self.runtime.session().timeline().now_nanos() / 1_000_000;
+            self.diagnostics
+                .push(now_ms, ConsoleChannel::Vm, err.clone());
+        }
+        result
+    }
+
+    /// Scales `elapsed_nanos` by `speed_multiplier` and drives one virtual slice.
+    pub fn drive_scaled(
+        &mut self,
+        elapsed_nanos: u64,
+        step_budget: usize,
+    ) -> Result<SchedulerRunStop, MidletError> {
+        let scaled = scale_nanos(elapsed_nanos, self.speed_multiplier);
+        let res = self.runtime.drive(scaled, step_budget);
+        self.diagnostics.poll_guest_streams(&self.runtime);
+        res
+    }
+
+    /// Captures an atomic binary snapshot of the entire runtime.
+    pub fn save_snapshot_bytes(&mut self) -> Result<Vec<u8>, String> {
+        let bytes = self
+            .runtime
+            .save_snapshot()
+            .map_err(|err| format!("failed to save state snapshot: {err:?}"))?;
+        let now_ms = self.runtime.session().timeline().now_nanos() / 1_000_000;
+        self.diagnostics.push(
+            now_ms,
+            ConsoleChannel::Host,
+            format!("Saved snapshot ({} bytes)", bytes.len()),
+        );
+        Ok(bytes)
+    }
+
+    /// Restores an atomic binary snapshot, resetting host audio voices and
+    /// stream cursors cleanly.
+    pub fn restore_snapshot_bytes(
+        &mut self,
+        bytes: &[u8],
+        audio: Option<&mut DesktopAudio>,
+    ) -> Result<(), String> {
+        self.runtime
+            .restore_snapshot(bytes)
+            .map_err(|err| format!("failed to restore state snapshot: {err:?}"))?;
+        if let Some(sink) = audio {
+            sink.reset_voices();
+        }
+        self.diagnostics.reset_stream_cursors(&self.runtime);
+        let now_ms = self.runtime.session().timeline().now_nanos() / 1_000_000;
+        self.diagnostics.push(
+            now_ms,
+            ConsoleChannel::Host,
+            format!("Restored snapshot ({} bytes)", bytes.len()),
+        );
+        Ok(())
+    }
+
+    /// Saves an in-memory quick checkpoint for instant debugging rewind.
+    pub fn save_quick_checkpoint(&mut self) -> Result<usize, String> {
+        let bytes = self.save_snapshot_bytes()?;
+        let len = bytes.len();
+        self.quick_checkpoint = Some(bytes);
+        Ok(len)
+    }
+
+    /// Rewinds to the last in-memory quick checkpoint if one exists.
+    pub fn restore_quick_checkpoint(
+        &mut self,
+        audio: Option<&mut DesktopAudio>,
+    ) -> Result<bool, String> {
+        let Some(bytes) = self.quick_checkpoint.clone() else {
+            return Ok(false);
+        };
+        self.restore_snapshot_bytes(&bytes, audio)?;
+        Ok(true)
+    }
+
+    /// Enqueues a single key press/release/repeat at current virtual time.
+    pub fn enqueue_key(&mut self, key: KeyInput) {
+        let now = self.runtime.session().timeline().now_nanos();
+        let _ = self
+            .runtime
+            .enqueue_input(TimedInput { at_nanos: now, key });
+    }
+
+    /// Enqueues a pointer event at current virtual time.
+    pub fn enqueue_pointer(&mut self, event: PointerInput) {
+        enqueue_pointer(&mut self.runtime, event);
+    }
+
+    /// Activates the N-th visible MIDP command (0 = left softkey, 1 = right softkey).
+    pub fn activate_softkey(&mut self, slot: usize) -> bool {
+        try_activate_softkey_command(&mut self.runtime, slot)
+    }
+
+    /// Captures structured VM, thread, UI, and RMS telemetry.
+    pub fn telemetry(&self) -> TelemetrySnapshot {
+        capture_telemetry(&self.runtime)
+    }
+}
+
+pub fn scale_nanos(elapsed_nanos: u64, speed_multiplier: f32) -> u64 {
+    if (speed_multiplier - 1.0).abs() < f32::EPSILON {
+        return elapsed_nanos;
+    }
+    let scaled = (elapsed_nanos as f64) * f64::from(speed_multiplier);
+    if !scaled.is_finite() || scaled <= 0.0 {
+        0
+    } else if scaled >= u64::MAX as f64 {
+        u64::MAX
+    } else {
+        scaled.round() as u64
+    }
+}
+
+pub fn try_activate_softkey_command(runtime: &mut MidletRuntime, slot: usize) -> bool {
+    let target = {
+        let scheduler = runtime.session().scheduler();
+        let Some(displayable) = scheduler.current_displayable() else {
+            return false;
+        };
+        let command = scheduler.visible_commands().nth(slot).map(|cmd| cmd.handle);
+        command.map(|handle| (displayable, handle))
+    };
+    let Some((displayable, command)) = target else {
+        return false;
+    };
+    runtime.activate_command(displayable, command).is_ok()
+}
+
+pub fn enqueue_pointer(runtime: &mut MidletRuntime, event: PointerInput) {
+    let now = runtime.session().timeline().now_nanos();
+    match runtime.enqueue_pointer(now, event) {
+        Ok(()) | Err(TimelineError::PointerUnavailable | TimelineError::QueueFull) => {}
+        Err(err) => eprintln!("pointer event skipped: {err:?}"),
+    }
+}
+
+pub fn visible_command_labels(runtime: &MidletRuntime) -> Vec<String> {
+    runtime
+        .session()
+        .scheduler()
+        .visible_commands()
+        .map(|cmd| String::from_utf16_lossy(cmd.short_label))
+        .collect()
+}
+
+pub fn seed_wall_clock(runtime: &mut MidletRuntime) {
+    if let Ok(duration) = SystemTime::now().duration_since(UNIX_EPOCH) {
+        if let Ok(millis) = i64::try_from(duration.as_millis()) {
+            runtime.set_wall_clock_millis(millis);
+        }
+    }
+}
+
+/// Counts pixels with any non-zero RGB channel.
+pub fn count_non_black_pixels(surface: &Surface) -> usize {
+    surface
+        .pixels()
+        .iter()
+        .filter(|&&px| (px & 0x00ff_ffff) != 0)
+        .count()
+}
+
+/// Computes a fast deterministic 64-bit FNV-1a hash of the RGB pixel contents
+/// to detect frame changes across ticks.
+pub fn surface_frame_hash(surface: &Surface) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for &argb in surface.pixels() {
+        let rgb = argb & 0x00ff_ffff;
+        hash ^= u64::from(rgb);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+/// Saves a logical `Surface` as binary PPM (P6).
+pub fn write_ppm(path: &Path, surface: &Surface) -> Result<(), String> {
+    let (w, h) = surface.dimensions();
+    let mut out = Vec::with_capacity(32 + (w as usize) * (h as usize) * 3);
+    out.extend_from_slice(format!("P6\n{w} {h}\n255\n").as_bytes());
+    for &argb in surface.pixels() {
+        out.push(((argb >> 16) & 0xff) as u8);
+        out.push(((argb >> 8) & 0xff) as u8);
+        out.push((argb & 0xff) as u8);
+    }
+    fs::write(path, out).map_err(|err| format!("failed to write PPM '{}': {err}", path.display()))
+}
+
+/// Saves a logical `Surface` as an opaque RGB PNG image.
+pub fn write_png(path: &Path, surface: &Surface) -> Result<(), String> {
+    let (w, h) = surface.dimensions();
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)
+            .map_err(|err| format!("failed to create directory '{}': {err}", parent.display()))?;
+    }
+    let file = File::create(path)
+        .map_err(|err| format!("failed to create PNG '{}': {err}", path.display()))?;
+    let writer = BufWriter::new(file);
+    let mut encoder = png::Encoder::new(writer, w, h);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut png_writer = encoder
+        .write_header()
+        .map_err(|err| format!("failed to encode PNG header '{}': {err}", path.display()))?;
+
+    let mut rgb = Vec::with_capacity((w as usize) * (h as usize) * 3);
+    for &argb in surface.pixels() {
+        rgb.push(((argb >> 16) & 0xff) as u8);
+        rgb.push(((argb >> 8) & 0xff) as u8);
+        rgb.push((argb & 0xff) as u8);
+    }
+    png_writer
+        .write_image_data(&rgb)
+        .map_err(|err| format!("failed to write PNG pixels '{}': {err}", path.display()))?;
+    png_writer
+        .finish()
+        .map_err(|err| format!("failed to finalize PNG '{}': {err}", path.display()))
+}
+
+/// Extracts structured fault details (exception class + top frame) alongside
+/// the formatted error string for automated failure grouping.
+pub fn extract_fault_summary(
+    phase: &str,
+    err: &MidletError,
+    runtime: &MidletRuntime,
+) -> FaultSummary {
+    let message = format_runtime_error(phase, err, runtime);
+    let scheduler = runtime.session().scheduler();
+    let mut exception_class = None;
+    let mut top_frame = None;
+
+    if let Some(failure) = scheduler.failure() {
+        if let (Some(owner), Some((name, desc))) = (
+            scheduler.method_owner_name(failure.method_id),
+            scheduler.method_signature(failure.method_id),
+        ) {
+            top_frame = Some(format!(
+                "{}.{}{}@pc={}",
+                String::from_utf8_lossy(owner),
+                String::from_utf8_lossy(name),
+                String::from_utf8_lossy(desc),
+                failure.pc
+            ));
+        }
+        for tid in scheduler.thread_ids() {
+            if let Some(ex) = scheduler.thread_uncaught_exception(tid) {
+                exception_class = Some(
+                    scheduler
+                        .object_class_name(ex)
+                        .map(|b| String::from_utf8_lossy(b).into_owned())
+                        .or_else(|| scheduler.exception_class_name(ex).map(str::to_owned))
+                        .unwrap_or_else(|| "<unknown>".to_owned()),
+                );
+                if let Some(top) = scheduler
+                    .throwable_trace(ex)
+                    .and_then(|t| t.first())
+                    .and_then(|f| {
+                        let owner = scheduler.method_owner_name(f.method_id())?;
+                        let (name, desc) = scheduler.method_signature(f.method_id())?;
+                        Some(format!(
+                            "{}.{}{}@pc={}",
+                            String::from_utf8_lossy(owner),
+                            String::from_utf8_lossy(name),
+                            String::from_utf8_lossy(desc),
+                            f.pc()
+                        ))
+                    })
+                {
+                    top_frame = Some(top);
+                }
+                break;
+            }
+        }
+    }
+
+    if exception_class.is_none() {
+        exception_class = Some(format!("{err:?}"));
+    }
+
+    FaultSummary {
+        message,
+        exception_class,
+        top_frame,
+    }
+}
+
+pub fn format_runtime_error(phase: &str, err: &MidletError, runtime: &MidletRuntime) -> String {
+    let mut msg = format!("{phase}: {err:?}");
+    if let Some(detail) = kilox::execution::last_runtime_error_detail() {
+        msg.push_str(&format!("\nDetail: {detail}"));
+    }
+    let scheduler = runtime.session().scheduler();
+    if let Some(failure) = scheduler.failure() {
+        if let (Some(owner), Some((name, desc))) = (
+            scheduler.method_owner_name(failure.method_id),
+            scheduler.method_signature(failure.method_id),
+        ) {
+            msg.push_str(&format!(
+                "\nMethod: {}.{}{}(pc={})",
+                String::from_utf8_lossy(owner),
+                String::from_utf8_lossy(name),
+                String::from_utf8_lossy(desc),
+                failure.pc
+            ));
+        }
+        for tid in scheduler.thread_ids() {
+            if let Some(ex) = scheduler.thread_uncaught_exception(tid) {
+                let class_name = scheduler
+                    .object_class_name(ex)
+                    .map(|b| String::from_utf8_lossy(b).into_owned())
+                    .or_else(|| scheduler.exception_class_name(ex).map(str::to_string))
+                    .unwrap_or_else(|| "<unknown>".to_string());
+                let top = scheduler
+                    .throwable_trace(ex)
+                    .and_then(|t| t.first())
+                    .and_then(|f| {
+                        let owner = scheduler.method_owner_name(f.method_id())?;
+                        let (name, desc) = scheduler.method_signature(f.method_id())?;
+                        Some(format!(
+                            "{}.{}{}@pc={}",
+                            String::from_utf8_lossy(owner),
+                            String::from_utf8_lossy(name),
+                            String::from_utf8_lossy(desc),
+                            f.pc()
+                        ))
+                    });
+                let root = scheduler.thread_root_method(tid).and_then(|mid| {
+                    let owner = scheduler.method_owner_name(mid)?;
+                    let (name, desc) = scheduler.method_signature(mid)?;
+                    Some(format!(
+                        "{}.{}{}",
+                        String::from_utf8_lossy(owner),
+                        String::from_utf8_lossy(name),
+                        String::from_utf8_lossy(desc),
+                    ))
+                });
+                msg.push_str(&format!(
+                    "\nUncaught(thread={tid}, root={}): {class_name} at {}",
+                    root.as_deref().unwrap_or("?"),
+                    top.as_deref().unwrap_or("?"),
+                ));
+            }
+        }
+    }
+    msg
+}
+
+fn format_load_error(
+    err: &MidletError,
+    jar_bytes: &[u8],
+    jar_display_name: &str,
+    has_explicit_class: bool,
+    archive_limits: ArchiveLimits,
+) -> String {
+    let mut msg = format!("Could not load '{jar_display_name}': {err:?}");
+    if let Some(detail) = kilox::execution::last_prepare_error_detail() {
+        msg.push_str(&format!("\nDetail: {detail}"));
+    }
+    if !has_explicit_class && matches!(err, MidletError::Package(_)) {
+        if let Ok(archive) = PackageArchive::open_with_limits(jar_bytes, archive_limits) {
+            let classes: Vec<&str> = archive
+                .names()
+                .filter(|name| name.ends_with(".class"))
+                .take(8)
+                .collect();
+            if !classes.is_empty() {
+                msg.push_str(&format!(
+                    "\nHint: if this JAR has no MIDlet-1 manifest entry, pass --class <ClassName>.\n      Classes found in archive: {}",
+                    classes.join(", ")
+                ));
+            }
+        }
+    }
+    msg
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn fixture_path(name: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("tests")
+            .join("fixtures")
+            .join(name)
+    }
+
+    #[test]
+    fn speed_scaling_and_quick_checkpoint_rewind_virtual_time() {
+        let jar_path = fixture_path("android-embedding.jar");
+        let jar_bytes = fs::read(&jar_path).expect("fixture jar should exist");
+        let runtime = open_runtime(&OpenRuntimeParams {
+            jar_bytes: &jar_bytes,
+            jad_bytes: None,
+            jar_display_name: "android-embedding.jar",
+            midlet_number: 1,
+            main_class: None,
+            width: 240,
+            height: 320,
+            limits: MidletLimits::frontend_defaults(),
+            device_profile: DeviceProfile::SonyEricssonK800i,
+        })
+        .expect("fixture runtime should open");
+
+        let mut session = DesktopSession::from_runtime(runtime, false);
+        session.boot(50_000).expect("fixture should boot");
+
+        let t0 = session.runtime().session().timeline().now_nanos();
+        session.set_speed_multiplier(2.0);
+        session
+            .drive_scaled(10_000_000, 50_000)
+            .expect("scaled drive should succeed");
+        let t1 = session.runtime().session().timeline().now_nanos();
+        assert_eq!(t1 - t0, 20_000_000);
+
+        let saved_len = session
+            .save_quick_checkpoint()
+            .expect("checkpoint save should succeed");
+        assert!(saved_len > 32);
+
+        session
+            .drive_scaled(10_000_000, 50_000)
+            .expect("post-checkpoint drive should succeed");
+        assert!(session.runtime().session().timeline().now_nanos() > t1);
+
+        let restored = session
+            .restore_quick_checkpoint(None)
+            .expect("checkpoint restore should succeed");
+        assert!(restored);
+        assert_eq!(session.runtime().session().timeline().now_nanos(), t1);
+
+        let telemetry = session.telemetry();
+        assert_eq!(telemetry.virtual_time_ms, t1 / 1_000_000);
+        assert!(telemetry.object_count > 0);
+        assert!(telemetry.executed_steps > 0);
+    }
+
+    #[test]
+    fn write_png_emits_valid_png_signature_and_dimensions() {
+        let surface = Surface::new(8, 6, 0xff11_2233).expect("valid surface");
+        let out_path =
+            std::env::temp_dir().join(format!("kilox-desktop-png-test-{}.png", std::process::id()));
+        write_png(&out_path, &surface).expect("PNG write should succeed");
+        let bytes = fs::read(&out_path).expect("PNG file should exist");
+        let _ = fs::remove_file(&out_path);
+        assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+        assert_eq!(
+            u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]),
+            8
+        );
+        assert_eq!(
+            u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]),
+            6
+        );
+    }
+}

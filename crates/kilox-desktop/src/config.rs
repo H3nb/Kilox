@@ -5,6 +5,9 @@ use std::path::PathBuf;
 
 use kilox::session::{DeviceProfile, MidletHeapLimits, MidletHeapProfile, MidletLimits};
 
+use crate::sweep::config::{parse_sweep_config, sweep_usage};
+use crate::sweep::SweepConfig;
+
 pub const DEFAULT_WIDTH: u32 = 240;
 pub const DEFAULT_HEIGHT: u32 = 320;
 pub const DEFAULT_SCALE: u32 = 2;
@@ -57,11 +60,47 @@ pub struct RunConfig {
     pub no_audio: bool,
     pub smoke_ticks: Option<u32>,
     pub dump_ppm: Option<PathBuf>,
+    pub dump_png: Option<PathBuf>,
     pub log_path: Option<PathBuf>,
+    pub console: bool,
+}
+
+#[derive(Debug, Clone)]
+pub enum CliCommand {
+    Run(RunConfig),
+    Sweep(SweepConfig),
+    Help(&'static str),
+}
+
+impl CliCommand {
+    pub fn parse<I>(args: I) -> Result<Self, String>
+    where
+        I: IntoIterator<Item = String>,
+    {
+        let mut iter = args.into_iter();
+        let Some(first) = iter.next() else {
+            return Err(format!("missing path to .jar file\n\n{}", usage()));
+        };
+        match first.as_str() {
+            "sweep" => match parse_sweep_config(iter)? {
+                Some(cfg) => Ok(Self::Sweep(cfg)),
+                None => Ok(Self::Help(sweep_usage())),
+            },
+            "run" => match RunConfig::parse(iter)? {
+                Some(cfg) => Ok(Self::Run(cfg)),
+                None => Ok(Self::Help(usage())),
+            },
+            _ => match RunConfig::parse(std::iter::once(first).chain(iter))? {
+                Some(cfg) => Ok(Self::Run(cfg)),
+                None => Ok(Self::Help(usage())),
+            },
+        }
+    }
 }
 
 pub fn usage() -> &'static str {
     "Usage: kilox-desktop <path/to/app.jar> [options]\n\
+     \x20      kilox-desktop sweep <jar-or-dir> [options]   (parallel headless batch testing)\n\
      \n\
      Options:\n\
        --jad <path>         Optional JAD descriptor file\n\
@@ -77,7 +116,7 @@ pub fn usage() -> &'static str {
        --filter <mode>      nearest | linear (GPU window, default: nearest)\n\
        --shader <effect>    none | crt (GPU window, default: none)\n\
        --budget <steps>     Max VM steps per run slice (default: 50000)\n\
-       --device <profile> Device properties: k800i | generic | nokia-s40 | nokia-touch | siemens (default: k800i)\n\
+       --device <profile>   Device properties: k800i | generic | nokia-s40 | nokia-touch | siemens (default: k800i)\n\
        --heap <profile>     Heap profile: legacy | expanded | large (default: large)\n\
        --heap-objects <N>   Override simultaneous heap object records\n\
        --heap-array-mib <N> Override aggregate array payload budget (large default: 32 MiB)\n\
@@ -93,6 +132,8 @@ pub fn usage() -> &'static str {
        --no-audio           Disable audio output in desktop window mode\n\
        --smoke-ticks <N>    Run N ticks headless without opening a window\n\
        --dump-ppm <path>    Save the final screen frame as a binary PPM (P6) image\n\
+       --dump-png <path>    Save the final screen frame as a PNG image\n\
+       --console            Stream guest System.out and System.err live to the terminal\n\
        --log <path>         Create a runtime log with periodic guest thread snapshots\n\
        -h, --help           Show this help message\n\
      \n\
@@ -105,6 +146,8 @@ pub fn usage() -> &'static str {
        X / C                Game C / Game D\n\
        Mouse Left           Pointer press / drag / release on Canvas\n\
        P                    Pause / Resume VM execution\n\
+       F5 / F8              Quick save / Quick load in-memory checkpoint\n\
+       F6 / F7              Decrease / Increase emulation speed (0.25x .. 8x)\n\
        F12                  Write a thread snapshot when --log is enabled\n\
        Esc                  Quit"
 }
@@ -143,7 +186,9 @@ impl RunConfig {
         let mut no_audio = false;
         let mut smoke_ticks: Option<u32> = None;
         let mut dump_ppm: Option<PathBuf> = None;
+        let mut dump_png: Option<PathBuf> = None;
         let mut log_path = None;
+        let mut console = false;
 
         while let Some(arg) = iter.next() {
             match arg.as_str() {
@@ -162,18 +207,7 @@ impl RunConfig {
                 }
                 "--device" => {
                     let value = next_value(&mut iter, "--device")?;
-                    device_profile = match value.as_str() {
-                        "k800i" => DeviceProfile::SonyEricssonK800i,
-                        "generic" => DeviceProfile::Generic,
-                        "nokia-s40" => DeviceProfile::NokiaS40,
-                        "nokia-touch" => DeviceProfile::NokiaTouch,
-                        "siemens" => DeviceProfile::Siemens,
-                        _ => {
-                            return Err(format!(
-                                "invalid --device '{value}'. Expected k800i, generic, nokia-s40, nokia-touch or siemens"
-                            ))
-                        }
-                    };
+                    device_profile = parse_device_profile(&value)?;
                 }
                 "--width" => {
                     let value = next_value(&mut iter, "--width")?;
@@ -237,16 +271,7 @@ impl RunConfig {
                 }
                 "--heap" => {
                     let value = next_value(&mut iter, "--heap")?;
-                    heap_profile = match value.to_ascii_lowercase().as_str() {
-                        "legacy" => MidletHeapProfile::Legacy,
-                        "expanded" => MidletHeapProfile::Expanded,
-                        "large" => MidletHeapProfile::Large,
-                        _ => {
-                            return Err(format!(
-                                "invalid --heap '{value}': expected legacy, expanded, or large"
-                            ));
-                        }
-                    };
+                    heap_profile = parse_heap_profile(&value)?;
                 }
                 "--heap-objects" => {
                     heap_objects = Some(parse_positive_usize(&next_value(&mut iter, &arg)?, &arg)?);
@@ -293,6 +318,13 @@ impl RunConfig {
                 "--dump-ppm" => {
                     let value = next_value(&mut iter, "--dump-ppm")?;
                     dump_ppm = Some(PathBuf::from(value));
+                }
+                "--dump-png" => {
+                    let value = next_value(&mut iter, "--dump-png")?;
+                    dump_png = Some(PathBuf::from(value));
+                }
+                "--console" => {
+                    console = true;
                 }
                 "--log" => log_path = Some(PathBuf::from(next_value(&mut iter, &arg)?)),
                 flag if flag.starts_with('-') => {
@@ -342,7 +374,9 @@ impl RunConfig {
             no_audio,
             smoke_ticks,
             dump_ppm,
+            dump_png,
             log_path,
+            console,
         };
         config.validate_window_options()?;
         Ok(Some(config))
@@ -385,20 +419,44 @@ fn parse_positive_u16(raw: &str, flag: &str) -> Result<u16, String> {
     Ok(parsed)
 }
 
-fn parse_positive_usize(raw: &str, flag: &str) -> Result<usize, String> {
+pub(crate) fn parse_device_profile(value: &str) -> Result<DeviceProfile, String> {
+    match value {
+        "k800i" => Ok(DeviceProfile::SonyEricssonK800i),
+        "generic" => Ok(DeviceProfile::Generic),
+        "nokia-s40" => Ok(DeviceProfile::NokiaS40),
+        "nokia-touch" => Ok(DeviceProfile::NokiaTouch),
+        "siemens" => Ok(DeviceProfile::Siemens),
+        _ => Err(format!(
+            "invalid --device '{value}'. Expected k800i, generic, nokia-s40, nokia-touch or siemens"
+        )),
+    }
+}
+
+pub(crate) fn parse_heap_profile(value: &str) -> Result<MidletHeapProfile, String> {
+    match value.to_ascii_lowercase().as_str() {
+        "legacy" => Ok(MidletHeapProfile::Legacy),
+        "expanded" => Ok(MidletHeapProfile::Expanded),
+        "large" => Ok(MidletHeapProfile::Large),
+        _ => Err(format!(
+            "invalid --heap '{value}': expected legacy, expanded, or large"
+        )),
+    }
+}
+
+pub(crate) fn parse_positive_usize(raw: &str, flag: &str) -> Result<usize, String> {
     raw.parse()
         .ok()
         .filter(|&value| value > 0)
         .ok_or_else(|| format!("{flag} must be a positive integer"))
 }
 
-fn parse_mib(raw: &str, flag: &str) -> Result<usize, String> {
+pub(crate) fn parse_mib(raw: &str, flag: &str) -> Result<usize, String> {
     parse_positive_usize(raw, flag)?
         .checked_mul(MIB)
         .ok_or_else(|| format!("{flag} is too large"))
 }
 
-fn parse_range_u32(raw: &str, flag: &str, min: u32, max: u32) -> Result<u32, String> {
+pub(crate) fn parse_range_u32(raw: &str, flag: &str, min: u32, max: u32) -> Result<u32, String> {
     let parsed: u32 = raw
         .parse()
         .map_err(|_| format!("invalid integer for {flag}: '{raw}'"))?;
@@ -408,7 +466,12 @@ fn parse_range_u32(raw: &str, flag: &str, min: u32, max: u32) -> Result<u32, Str
     Ok(parsed)
 }
 
-fn parse_range_usize(raw: &str, flag: &str, min: usize, max: usize) -> Result<usize, String> {
+pub(crate) fn parse_range_usize(
+    raw: &str,
+    flag: &str,
+    min: usize,
+    max: usize,
+) -> Result<usize, String> {
     let parsed: usize = raw
         .parse()
         .map_err(|_| format!("invalid integer for {flag}: '{raw}'"))?;
@@ -571,5 +634,52 @@ mod tests {
         assert_eq!(config.limits.heap.array_bytes, 12 * MIB);
         assert_eq!(config.limits.heap.image_bytes, 16 * MIB);
         assert_eq!(config.limits.archive.archive_bytes, 72 * MIB);
+    }
+
+    #[test]
+    fn cli_command_parses_sweep_subcommand_and_run_console_options() {
+        let sweep_cmd = CliCommand::parse(
+            [
+                "sweep",
+                "roms",
+                "-r",
+                "-j",
+                "4",
+                "--ticks",
+                "90",
+                "--input",
+                "20:fire,50:down",
+                "--report",
+                "out.json",
+                "--thumbs",
+                "thumbs",
+            ]
+            .map(str::to_owned),
+        )
+        .expect("sweep command should parse");
+        match sweep_cmd {
+            CliCommand::Sweep(cfg) => {
+                assert_eq!(cfg.target, PathBuf::from("roms"));
+                assert!(cfg.recursive);
+                assert_eq!(cfg.jobs, 4);
+                assert_eq!(cfg.ticks, 90);
+                assert_eq!(cfg.input_macro.steps.len(), 2);
+                assert_eq!(cfg.report_path, Some(PathBuf::from("out.json")));
+                assert_eq!(cfg.thumbs_dir, Some(PathBuf::from("thumbs")));
+            }
+            other => panic!("expected Sweep command, got {other:?}"),
+        }
+
+        let run_cmd = CliCommand::parse(
+            ["demo.jar", "--console", "--dump-png", "frame.png"].map(str::to_owned),
+        )
+        .expect("run command should parse");
+        match run_cmd {
+            CliCommand::Run(cfg) => {
+                assert!(cfg.console);
+                assert_eq!(cfg.dump_png, Some(PathBuf::from("frame.png")));
+            }
+            other => panic!("expected Run command, got {other:?}"),
+        }
     }
 }

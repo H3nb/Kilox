@@ -1041,7 +1041,10 @@ dependencies = [
  "kilox-audio",
  "kilox-wgpu",
  "minifb",
+ "png",
  "pollster",
+ "serde",
+ "serde_json",
  "winit",
 ]
 

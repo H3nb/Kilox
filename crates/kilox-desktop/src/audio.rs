@@ -97,6 +97,11 @@ impl DesktopAudio {
         Ok(())
     }
 
+    pub fn reset_voices(&mut self) {
+        self.mixer.reset_voices();
+        self.players = InlineVoices::Empty;
+    }
+
     fn sync_mixer(
         mixer: &AudioMixer,
         runtime: &MidletRuntime,

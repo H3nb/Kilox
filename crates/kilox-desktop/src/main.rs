@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Minimal desktop frontend for the Kilox Java ME virtual machine.
+//! Desktop frontend and parallel headless test runner for the Kilox Java ME VM.
 
 #![forbid(unsafe_code)]
 
 mod audio;
 mod config;
+mod diagnostics;
 #[cfg(feature = "wgpu")]
 mod gpu_3d;
 #[cfg(feature = "wgpu")]
@@ -13,25 +14,32 @@ mod keymap;
 mod runner;
 mod runtime_log;
 mod save;
+mod session;
+mod sweep;
 
 use std::process::ExitCode;
 
-use config::{usage, RunConfig};
+use config::CliCommand;
 
 fn main() -> ExitCode {
-    let config = match RunConfig::parse(std::env::args().skip(1)) {
-        Ok(Some(config)) => config,
-        Ok(None) => {
-            println!("{}", usage());
-            return ExitCode::SUCCESS;
-        }
+    let command = match CliCommand::parse(std::env::args().skip(1)) {
+        Ok(command) => command,
         Err(message) => {
             eprintln!("error: {message}");
             return ExitCode::FAILURE;
         }
     };
 
-    if let Err(message) = runner::run(&config) {
+    let result = match command {
+        CliCommand::Help(text) => {
+            println!("{text}");
+            Ok(())
+        }
+        CliCommand::Run(config) => runner::run(&config),
+        CliCommand::Sweep(config) => sweep::run_sweep_cli(&config),
+    };
+
+    if let Err(message) = result {
         eprintln!("error: {message}");
         return ExitCode::FAILURE;
     }
