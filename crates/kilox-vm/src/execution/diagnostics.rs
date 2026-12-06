@@ -7,7 +7,8 @@
 
 use std::cell::RefCell;
 
-use crate::classfile::{ClassFile, Constant};
+use crate::archive::ArchiveError;
+use crate::classfile::{ClassFile, Constant, ParseError};
 
 use super::Op;
 
@@ -61,6 +62,45 @@ pub(super) fn record_prepare_detail(detail: impl Into<String>) {
 
 pub(super) fn fmt_name(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
+}
+
+pub(super) fn record_class_read_error(path: &str, err: ArchiveError) {
+    record_prepare_detail(format!("while reading class file '{path}': {err}"));
+}
+
+pub(super) fn record_class_parse_error(expected_name: Option<&[u8]>, err: &ParseError) {
+    if let Some(expected) = expected_name {
+        record_prepare_detail(format!(
+            "failed to parse class file '{}.class' at offset {}: {:?}",
+            fmt_name(expected),
+            err.offset,
+            err.kind
+        ));
+    }
+}
+
+pub(super) fn record_classlib_parse_error(entry_path: &str, err: &ParseError) {
+    record_prepare_detail(format!(
+        "failed to parse classlib file '{entry_path}' at offset {}: {:?}",
+        err.offset, err.kind
+    ));
+}
+
+pub(super) fn record_class_name_error(expected_name: Option<&[u8]>, declared_name: Option<&[u8]>) {
+    if let Some(expected) = expected_name {
+        let detail = match declared_name {
+            Some(declared) => format!(
+                "class file '{}.class' declares mismatched internal name '{}'",
+                fmt_name(expected),
+                fmt_name(declared)
+            ),
+            None => format!(
+                "class file '{}.class' has invalid this_class entry",
+                fmt_name(expected)
+            ),
+        };
+        record_prepare_detail(detail);
+    }
 }
 
 /// Allocation-free RAII guard that captures the failing method and instruction

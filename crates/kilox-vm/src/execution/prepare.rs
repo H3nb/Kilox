@@ -218,6 +218,7 @@ impl IntProgram {
         mode: BundleMode,
         classlibs: &[ClasslibBundle],
     ) -> Result<Self, PackageProgramError> {
+        diagnostics::clear_prepare_detail();
         let mut class_inputs = Vec::new();
         let limits = BundleLimits::for_midlet(mode == BundleMode::MidletSession);
         let mut remaining = limits.class_bytes;
@@ -232,8 +233,14 @@ impl IntProgram {
             }
             let bytes = archive
                 .read_bounded(path, remaining)
-                .map_err(PackageProgramError::Archive)?
-                .ok_or(PackageProgramError::Archive(ArchiveError::Malformed))?;
+                .map_err(|err| {
+                    diagnostics::record_class_read_error(path, err);
+                    PackageProgramError::Archive(err)
+                })?
+                .ok_or_else(|| {
+                    diagnostics::record_class_read_error(path, ArchiveError::Malformed);
+                    PackageProgramError::Archive(ArchiveError::Malformed)
+                })?;
             remaining -= bytes.len();
             class_inputs.push((bytes, name.as_bytes()));
         }
@@ -292,11 +299,16 @@ impl IntProgram {
             .try_reserve_exact(class_bytes.len())
             .map_err(|_| ReferenceProgramError::AllocationFailed)?;
         for (bytes, expected_name) in class_bytes {
-            let class = parse_class(bytes).map_err(ReferenceProgramError::ClassFile)?;
+            let class = parse_class(bytes).map_err(|err| {
+                diagnostics::record_class_parse_error(expected_name, &err);
+                ReferenceProgramError::ClassFile(err)
+            })?;
             let name = class.class_name_bytes().ok_or_else(|| {
+                diagnostics::record_class_name_error(expected_name, None);
                 ReferenceProgramError::Prepare(error(0, PrepareErrorKind::InvalidClassReference))
             })?;
             if expected_name.is_some_and(|expected| expected != name) {
+                diagnostics::record_class_name_error(expected_name, Some(name));
                 return Err(ReferenceProgramError::Prepare(error(
                     0,
                     PrepareErrorKind::InvalidClassReference,

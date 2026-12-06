@@ -16,7 +16,7 @@ use std::sync::Arc;
 use crate::archive::{ArchiveError, PackageArchive};
 use crate::classfile::{parse_class, ClassFile, Constant};
 
-use super::{error, method_reference, BundleMode, PrepareError, PrepareErrorKind};
+use super::{diagnostics, error, method_reference, BundleMode, PrepareError, PrepareErrorKind};
 
 const CLDC_CLASSLIB_JAR: &[u8] = include_bytes!("../../../../classlib/kilox-classlib-cldc.jar");
 
@@ -156,7 +156,8 @@ pub(super) fn collect_needed_classes(
             continue;
         };
         let entry_path = format!("{name_str}.class");
-        let Some(bytes) = archive.read(&entry_path).map_err(|_| {
+        let Some(bytes) = archive.read(&entry_path).map_err(|err| {
+            diagnostics::record_class_read_error(&entry_path, err);
             error(
                 0,
                 PrepareErrorKind::UnsupportedMethod("classlib read failed"),
@@ -166,7 +167,8 @@ pub(super) fn collect_needed_classes(
             continue;
         };
         let owned = bytes.into_owned();
-        let parsed = parse_class(&owned).map_err(|_| {
+        let parsed = parse_class(&owned).map_err(|err| {
+            diagnostics::record_classlib_parse_error(&entry_path, &err);
             error(
                 0,
                 PrepareErrorKind::UnsupportedMethod("invalid classlib class"),

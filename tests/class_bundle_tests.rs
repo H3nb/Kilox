@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use kilox::{
     archive::ArchiveError,
+    classfile::{ParseError, ParseErrorKind},
     execution::{
-        IntMachine, IntProgram, PackageProgramError, PrepareErrorKind, ReferenceProgramError,
-        SchedulerMachine, SchedulerRunStop, SchedulerTerminalOutcome, Value,
+        last_prepare_error_detail, IntMachine, IntProgram, PackageProgramError, PrepareErrorKind,
+        ReferenceProgramError, SchedulerMachine, SchedulerRunStop, SchedulerTerminalOutcome, Value,
     },
 };
 
@@ -110,6 +111,9 @@ fn jar_rejects_class_paths_that_disagree_with_the_class_file() {
         PackageProgramError::Program(ReferenceProgramError::Prepare(error))
             if error.kind == PrepareErrorKind::InvalidClassReference
     ));
+    let detail = last_prepare_error_detail().expect("expected class path mismatch detail");
+    assert!(detail.contains("MinimaXClass.class"), "detail: {detail}");
+    assert!(detail.contains("MinimalClass"), "detail: {detail}");
 }
 
 #[test]
@@ -134,6 +138,100 @@ fn jar_checks_remaining_class_budget_before_inflating_an_entry() {
         IntProgram::prepare_class_bundle_from_jar(&changed, b"MinimalClass", b"answer", b"()I"),
         Err(PackageProgramError::Archive(ArchiveError::LimitExceeded))
     );
+    let detail = last_prepare_error_detail().expect("expected class read detail");
+    assert!(detail.contains("data/test.class"), "detail: {detail}");
+}
+
+#[test]
+fn jar_parse_error_records_failing_class_filename() {
+    let bad_class = minimal_class_with_version(8237, 8195);
+    let jar = stored_zip(&[("broken/Bad.class", &bad_class)]);
+    let err = IntProgram::prepare_class_bundle_from_jar(&jar, b"broken/Bad", b"answer", b"()I")
+        .unwrap_err();
+    assert_eq!(
+        err,
+        PackageProgramError::Program(ReferenceProgramError::ClassFile(ParseError {
+            offset: 8,
+            kind: ParseErrorKind::UnsupportedVersion {
+                major: 8237,
+                minor: 8195,
+            },
+        }))
+    );
+    let detail = last_prepare_error_detail().expect("expected class parse detail");
+    assert!(detail.contains("broken/Bad.class"), "detail: {detail}");
+    assert!(detail.contains("offset 8"), "detail: {detail}");
+    assert!(detail.contains("UnsupportedVersion"), "detail: {detail}");
+}
+
+fn stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    for (name, data) in entries {
+        let offset = out.len() as u32;
+        let crc = crc32_ieee(data);
+        let size = data.len() as u32;
+        let name_bytes = name.as_bytes();
+        let name_len = name_bytes.len() as u16;
+
+        out.extend_from_slice(b"PK\x03\x04");
+        out.extend_from_slice(&20u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&name_len.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(name_bytes);
+        out.extend_from_slice(data);
+
+        central.extend_from_slice(b"PK\x01\x02");
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&crc.to_le_bytes());
+        central.extend_from_slice(&size.to_le_bytes());
+        central.extend_from_slice(&size.to_le_bytes());
+        central.extend_from_slice(&name_len.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u32.to_le_bytes());
+        central.extend_from_slice(&offset.to_le_bytes());
+        central.extend_from_slice(name_bytes);
+    }
+    let central_offset = out.len() as u32;
+    let central_size = central.len() as u32;
+    let count = entries.len() as u16;
+    out.extend_from_slice(&central);
+    out.extend_from_slice(b"PK\x05\x06");
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&central_size.to_le_bytes());
+    out.extend_from_slice(&central_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
+}
+
+fn crc32_ieee(bytes: &[u8]) -> u32 {
+    let mut crc = 0xffff_ffffu32;
+    for &byte in bytes {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+        }
+    }
+    !crc
 }
 
 fn package_name_offsets(name: &[u8]) -> [usize; 2] {

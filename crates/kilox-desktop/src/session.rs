@@ -12,7 +12,7 @@ use kilox::archive::{ArchiveLimits, PackageArchive};
 use kilox::execution::SchedulerRunStop;
 use kilox::session::{
     DeviceProfile, KeyInput, MidletError, MidletLimits, MidletRuntime, MidletState, PointerInput,
-    TimedInput, TimelineError,
+    SessionError, TimedInput, TimelineError,
 };
 use kilox::surface::Surface;
 use serde::{Deserialize, Serialize};
@@ -747,8 +747,13 @@ fn format_load_error(
     archive_limits: ArchiveLimits,
 ) -> String {
     let mut msg = format!("Could not load '{jar_display_name}': {err:?}");
-    if let Some(detail) = kilox::execution::last_prepare_error_detail() {
-        msg.push_str(&format!("\nDetail: {detail}"));
+    if matches!(
+        err,
+        MidletError::Session(SessionError::Program(_) | SessionError::Scheduler(_))
+    ) {
+        if let Some(detail) = kilox::execution::last_prepare_error_detail() {
+            msg.push_str(&format!("\nDetail: {detail}"));
+        }
     }
     if !has_explicit_class && matches!(err, MidletError::Package(_)) {
         if let Ok(archive) = PackageArchive::open_with_limits(jar_bytes, archive_limits) {
@@ -881,5 +886,127 @@ mod tests {
             steps > 500,
             "expected budgeted frame driver to execute multiple slices (got {steps} steps)"
         );
+    }
+
+    #[test]
+    fn open_runtime_error_reports_failing_class_filename_and_avoids_stale_detail() {
+        let mut bad_class =
+            include_bytes!("../../../tests/fixtures/compiled/MinimalClass.class").to_vec();
+        bad_class[4..6].copy_from_slice(&8195u16.to_be_bytes());
+        bad_class[6..8].copy_from_slice(&8237u16.to_be_bytes());
+        let jar_bytes = stored_zip(&[("broken/Bad.class", &bad_class)]);
+
+        let err = match open_runtime(&OpenRuntimeParams {
+            jar_bytes: &jar_bytes,
+            jad_bytes: None,
+            jar_display_name: "broken.jar",
+            midlet_number: 1,
+            main_class: Some("broken/Bad"),
+            width: 240,
+            height: 320,
+            limits: MidletLimits::frontend_defaults(),
+            device_profile: DeviceProfile::Generic,
+        }) {
+            Ok(_) => panic!("corrupt class file must fail to load"),
+            Err(err) => err,
+        };
+        assert!(
+            err.contains("broken/Bad.class"),
+            "expected failing class filename in error, got: {err}"
+        );
+        assert!(
+            err.contains("UnsupportedVersion"),
+            "expected parse error kind in error, got: {err}"
+        );
+
+        // A subsequent non-prepare load error on the same thread must not reuse stale detail.
+        let invalid_zip_err = match open_runtime(&OpenRuntimeParams {
+            jar_bytes: b"not-a-zip",
+            jad_bytes: None,
+            jar_display_name: "invalid.jar",
+            midlet_number: 1,
+            main_class: None,
+            width: 240,
+            height: 320,
+            limits: MidletLimits::frontend_defaults(),
+            device_profile: DeviceProfile::Generic,
+        }) {
+            Ok(_) => panic!("invalid zip must fail to load"),
+            Err(err) => err,
+        };
+        assert!(
+            !invalid_zip_err.contains("broken/Bad.class"),
+            "stale prepare detail leaked into unrelated load error: {invalid_zip_err}"
+        );
+    }
+
+    fn stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut central = Vec::new();
+        for (name, data) in entries {
+            let offset = out.len() as u32;
+            let crc = crc32_ieee(data);
+            let size = data.len() as u32;
+            let name_bytes = name.as_bytes();
+            let name_len = name_bytes.len() as u16;
+
+            out.extend_from_slice(b"PK\x03\x04");
+            out.extend_from_slice(&20u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&crc.to_le_bytes());
+            out.extend_from_slice(&size.to_le_bytes());
+            out.extend_from_slice(&size.to_le_bytes());
+            out.extend_from_slice(&name_len.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(name_bytes);
+            out.extend_from_slice(data);
+
+            central.extend_from_slice(b"PK\x01\x02");
+            central.extend_from_slice(&20u16.to_le_bytes());
+            central.extend_from_slice(&20u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&crc.to_le_bytes());
+            central.extend_from_slice(&size.to_le_bytes());
+            central.extend_from_slice(&size.to_le_bytes());
+            central.extend_from_slice(&name_len.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u32.to_le_bytes());
+            central.extend_from_slice(&offset.to_le_bytes());
+            central.extend_from_slice(name_bytes);
+        }
+        let central_offset = out.len() as u32;
+        let central_size = central.len() as u32;
+        let count = entries.len() as u16;
+        out.extend_from_slice(&central);
+        out.extend_from_slice(b"PK\x05\x06");
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&central_size.to_le_bytes());
+        out.extend_from_slice(&central_offset.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out
+    }
+
+    fn crc32_ieee(bytes: &[u8]) -> u32 {
+        let mut crc = 0xffff_ffffu32;
+        for &byte in bytes {
+            crc ^= u32::from(byte);
+            for _ in 0..8 {
+                let mask = (crc & 1).wrapping_neg();
+                crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+            }
+        }
+        !crc
     }
 }
