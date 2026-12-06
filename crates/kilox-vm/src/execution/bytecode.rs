@@ -389,8 +389,6 @@ pub(super) enum ClassId {
     ChoiceGroup,
     List,
     Choice,
-    Alert,
-    AlertType,
     ItemStateListener,
     Command,
     CommandListener,

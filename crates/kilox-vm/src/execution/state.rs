@@ -317,7 +317,6 @@ pub(super) enum ObjectBody {
     ChoiceGroup(choice::ChoiceGroupState),
     List(list::State),
     Player(media::Player),
-    Alert(alert::AlertState),
     RecordStore {
         name: String,
         opens: u32,
@@ -398,7 +397,6 @@ impl ObjectRecord {
             ObjectBody::Instance(fields) => Some(fields),
             ObjectBody::Form(form) => Some(&form.fields),
             ObjectBody::List(list) => Some(&list.fields),
-            ObjectBody::Alert(alert) => Some(&alert.fields),
             ObjectBody::StringItem(item)
             | ObjectBody::TextField(form::TextFieldState { item, .. })
             | ObjectBody::ChoiceGroup(choice::ChoiceGroupState { item, .. }) => Some(&item.fields),
@@ -411,7 +409,6 @@ impl ObjectRecord {
             ObjectBody::Instance(fields) => Some(fields),
             ObjectBody::Form(form) => Some(&mut form.fields),
             ObjectBody::List(list) => Some(&mut list.fields),
-            ObjectBody::Alert(alert) => Some(&mut alert.fields),
             ObjectBody::StringItem(item)
             | ObjectBody::TextField(form::TextFieldState { item, .. })
             | ObjectBody::ChoiceGroup(choice::ChoiceGroupState { item, .. }) => {
@@ -441,7 +438,6 @@ impl ObjectRecord {
             | ObjectBody::StringItem(_)
             | ObjectBody::TextField(_)
             | ObjectBody::ChoiceGroup(_)
-            | ObjectBody::Alert(_)
             | ObjectBody::RecordStore { .. } => 0,
             ObjectBody::IntArray(values) => values.len() * 4,
             ObjectBody::ByteArray(values) => values.len(),
@@ -470,7 +466,6 @@ impl ObjectRecord {
             | ObjectBody::StringItem(_)
             | ObjectBody::TextField(_)
             | ObjectBody::ChoiceGroup(_)
-            | ObjectBody::Alert(_)
             | ObjectBody::RecordStore { .. } => None,
             ObjectBody::IntArray(values) => Some(values.len()),
             ObjectBody::ByteArray(values) => Some(values.len()),

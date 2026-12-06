@@ -142,6 +142,10 @@ pub(super) enum NativeId {
     RmsStoreVersion,
     RmsStoreListeners,
     LcduiItemNotifyDirty,
+    LcduiScreenNotifyDirty,
+    LcduiSnapshotImage,
+    LcduiEffectiveAlertTimeout,
+    LcduiAlertPlaySound,
 }
 
 impl NativeId {
@@ -374,6 +378,26 @@ impl NativeId {
                 b"notifyItemDirty",
                 b"(Ljavax/microedition/lcdui/Item;)V",
             ) => Some(Self::LcduiItemNotifyDirty),
+            (
+                b"javax/microedition/lcdui/LcduiBridge",
+                b"notifyScreenDirty",
+                b"(Ljavax/microedition/lcdui/Screen;ZZ)V",
+            ) => Some(Self::LcduiScreenNotifyDirty),
+            (
+                b"javax/microedition/lcdui/LcduiBridge",
+                b"snapshotImage",
+                b"(Ljavax/microedition/lcdui/Image;)Ljavax/microedition/lcdui/Image;",
+            ) => Some(Self::LcduiSnapshotImage),
+            (
+                b"javax/microedition/lcdui/LcduiBridge",
+                b"effectiveAlertTimeout",
+                b"(Ljavax/microedition/lcdui/Alert;I)I",
+            ) => Some(Self::LcduiEffectiveAlertTimeout),
+            (
+                b"javax/microedition/lcdui/LcduiBridge",
+                b"playAlertSound",
+                b"(Ljavax/microedition/lcdui/Display;I)Z",
+            ) => Some(Self::LcduiAlertPlaySound),
             _ => None,
         }
     }
@@ -444,8 +468,11 @@ impl NativeId {
             | Self::MediaGetPitch
             | Self::MediaMidiGetProgram
             | Self::MediaMidiGetChannelVolume
-            | Self::MediaMidiLongEvent => Some(ValueType::Int),
-            Self::LcduiItemNotifyDirty => None,
+            | Self::MediaMidiLongEvent
+            | Self::LcduiEffectiveAlertTimeout
+            | Self::LcduiAlertPlaySound => Some(ValueType::Int),
+            Self::LcduiSnapshotImage => Some(ValueType::Reference(ClassId::Image)),
+            Self::LcduiItemNotifyDirty | Self::LcduiScreenNotifyDirty => None,
         }
     }
 }
@@ -680,6 +707,10 @@ pub(super) fn invoke(
             form_items::notify_item_dirty(machine, arg);
             Ok(None)
         }
+        NativeId::LcduiScreenNotifyDirty
+        | NativeId::LcduiSnapshotImage
+        | NativeId::LcduiEffectiveAlertTimeout
+        | NativeId::LcduiAlertPlaySound => alert::invoke_native(id, machine, frame_index, services),
     }
 }
 

@@ -95,10 +95,10 @@ pub(super) fn build_class_environment_with_guest_count(
     let command_referenced = command::referenced_in_bundle(class_files);
     let command_object_referenced = command::command_object_referenced_in_bundle(class_files);
     let lists = midlet && form::references(class_files, &[list::NAME]);
-    let (form_referenced, text_fields, choices, alerts) = if midlet {
+    let (form_referenced, text_fields, choices) = if midlet {
         form::referenced_in_bundle(class_files)
     } else {
-        (false, false, false, false)
+        (false, false, false)
     };
     if midlet
         && (command_referenced
@@ -123,7 +123,7 @@ pub(super) fn build_class_environment_with_guest_count(
     {
         environment.enable_ui();
         if form_referenced || lists {
-            form_binding::register_classes(&mut environment, text_fields, choices || lists, alerts);
+            form_binding::register_classes(&mut environment, text_fields, choices || lists);
         }
         if lists {
             list::register_class(&mut environment);
@@ -617,11 +617,8 @@ pub(super) fn build_class_environment_with_guest_count(
     if thread_referenced {
         java_thread::ensure_fields(&mut environment, &mut fields, 0)?;
     }
-    if command_object_referenced || alerts || lists {
+    if command_object_referenced || lists {
         command::ensure_fields(&mut environment, &mut fields, 0)?;
-    }
-    if alerts {
-        alert_constants::register(&mut environment, &mut fields)?;
     }
     if lists {
         list::register_constant(&mut environment, &mut fields)?;
@@ -2291,8 +2288,6 @@ fn prepare_bundle_program_inner(
                                         | ClassId::TextField
                                         | ClassId::ChoiceGroup
                                         | ClassId::List
-                                        | ClassId::Alert
-                                        | ClassId::AlertType
                                         | ClassId::HttpConnectionImpl
                                         | ClassId::HttpInputStream
                                 )

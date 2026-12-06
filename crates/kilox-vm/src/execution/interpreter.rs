@@ -658,10 +658,6 @@ impl IntMachine {
                     },
                     ..Default::default()
                 }),
-                ClassId::Alert => ObjectBody::Alert(alert::AlertState {
-                    fields,
-                    ..Default::default()
-                }),
                 _ => ObjectBody::Instance(fields),
             };
         self.objects.push(ObjectRecord {

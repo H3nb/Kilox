@@ -75,7 +75,6 @@ pub(super) fn uses_strings(program: &IntProgram) -> bool {
         || media::uses_listeners(&program.class_environment)
         || form::uses_text(program)
         || form::uses_choice(program)
-        || form::uses_alerts(program)
         || program_references_class(program, |class| class == ClassId::String)
         || program
             .methods

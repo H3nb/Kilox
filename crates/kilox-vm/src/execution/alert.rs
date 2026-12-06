@@ -1,75 +1,117 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! MIDP 2.0 Alert state, timeout and raster behavior.
+//! MIDP 2.0 Alert layout, timeout, raster, and thin native bridge helpers.
 //!
-//! The guest contract follows the public MIDP 2.0 [`Alert`](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Alert.html)
-//! API. A mutable image is retained by identity and its display snapshot is
-//! captured when construction or `setImage` occurs. Alert layout and the
-//! default timeout are deterministic host policy; the API leaves these choices
-//! implementation dependent.
+//! Guest `Alert` and `AlertType` state live in `classlib/src/javax/microedition/lcdui/`
+//! as ordinary `ObjectBody::Instance` objects. This module provides field inspection,
+//! timeout calculation, screen rasterization, and native hooks for `LcduiBridge`.
 
 use super::{
     form,
-    form_binding::Call,
     form_render::{self, WrappedLines, LINE_GAP},
-    gc, *,
+    gc, natives,
+    ui::{self, displayable},
+    *,
 };
 use crate::graphics::text::BitmapFont;
 use crate::graphics::{Graphics, GraphicsState, ImageAnchor};
 use crate::surface::{Point, Surface};
 
+pub(super) const ALERT_NAME: &[u8] = b"javax/microedition/lcdui/Alert";
 pub(super) const DEFAULT_TIMEOUT: i32 = 2_000;
 pub(super) const FOREVER: i32 = -2;
 
 const IMAGE_TEXT_GAP_SLOTS: usize = 1;
 const TEXT_COLOR: u32 = 0xff00_0000;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct AlertState {
-    pub fields: Vec<Value>,
-    pub title: Option<ObjectId>,
-    pub text: Option<ObjectId>,
-    pub image: Option<ObjectId>,
-    pub image_snapshot: Option<ObjectId>,
-    pub alert_type: Option<ObjectId>,
-    pub timeout: i32,
-    pub scroll: u32,
-    pub dirty: bool,
-    /// Application commands only. MIDP's implicit DISMISS_COMMAND is not stored.
-    pub commands: Vec<ObjectId>,
-    /// `None` represents the Alert default listener.
-    pub listener: Option<ObjectId>,
+fn instance_field_slot(
+    program: &IntProgram,
+    class: ClassId,
+    name: &[u8],
+    descriptor: &[u8],
+) -> Option<usize> {
+    program
+        .fields
+        .iter()
+        .find(|f| {
+            !f.is_static
+                && f.name == name
+                && f.descriptor == descriptor
+                && program
+                    .class_environment
+                    .is_class_assignable(class, f.owner)
+        })
+        .map(|f| f.slot)
 }
 
-impl Default for AlertState {
-    fn default() -> Self {
-        Self {
-            fields: Vec::new(),
-            title: None,
-            text: None,
-            image: None,
-            image_snapshot: None,
-            alert_type: None,
-            timeout: DEFAULT_TIMEOUT,
-            scroll: 0,
-            dirty: true,
-            commands: Vec::new(),
-            listener: None,
+pub(super) fn is_alert(
+    environment: &ClassEnvironment,
+    objects: &[ObjectRecord],
+    id: ObjectId,
+) -> bool {
+    let Some(alert_class) = environment.id_for_name(ALERT_NAME) else {
+        return false;
+    };
+    heap_object(objects, id).is_some_and(|object| {
+        matches!(object.body, ObjectBody::Instance(_))
+            && environment.is_class_assignable(object.class, alert_class)
+    })
+}
+
+pub(super) fn dismiss_command_id(
+    program: &IntProgram,
+    static_fields: &[Value],
+) -> Option<ObjectId> {
+    let alert_class = program.class_environment.id_for_name(ALERT_NAME)?;
+    let field = program.fields.iter().find(|f| {
+        f.is_static
+            && f.owner == alert_class
+            && f.name == b"DISMISS_COMMAND"
+            && f.descriptor == b"Ljavax/microedition/lcdui/Command;"
+    })?;
+    match static_fields.get(field.slot).copied() {
+        Some(Value::Object(id)) => Some(id),
+        _ => None,
+    }
+}
+
+struct AlertFields {
+    title: Option<ObjectId>,
+    text: Option<ObjectId>,
+    image: Option<ObjectId>,
+    image_snapshot: Option<ObjectId>,
+    timeout: i32,
+}
+
+fn read_fields(
+    program: &IntProgram,
+    objects: &[ObjectRecord],
+    id: ObjectId,
+) -> Option<AlertFields> {
+    if !is_alert(&program.class_environment, objects, id) {
+        return None;
+    }
+    let object = heap_object(objects, id)?;
+    let fields = object.instance_fields()?;
+    let read_obj = |name: &[u8], desc: &[u8]| -> Option<ObjectId> {
+        let slot = instance_field_slot(program, object.class, name, desc)?;
+        match fields.get(slot).copied() {
+            Some(Value::Object(oid)) => Some(oid),
+            _ => None,
         }
-    }
-}
-
-pub(super) fn get(objects: &[ObjectRecord], id: ObjectId) -> Option<&AlertState> {
-    match &heap_object(objects, id)?.body {
-        ObjectBody::Alert(state) => Some(state),
-        _ => None,
-    }
-}
-
-pub(super) fn get_mut(objects: &mut [ObjectRecord], id: ObjectId) -> Option<&mut AlertState> {
-    match &mut heap_object_mut(objects, id)?.body {
-        ObjectBody::Alert(state) => Some(state),
-        _ => None,
-    }
+    };
+    let timeout = instance_field_slot(program, object.class, b"timeout", b"I")
+        .and_then(|slot| match fields.get(slot).copied() {
+            Some(Value::Int(t)) => Some(t),
+            _ => None,
+        })
+        .unwrap_or(DEFAULT_TIMEOUT);
+    Some(AlertFields {
+        title: displayable::get_title(program, objects, id),
+        text: read_obj(b"text", b"Ljava/lang/String;"),
+        image: read_obj(b"image", b"Ljavax/microedition/lcdui/Image;"),
+        image_snapshot: read_obj(b"imageSnapshot", b"Ljavax/microedition/lcdui/Image;"),
+        timeout,
+    })
 }
 
 fn image(objects: &[ObjectRecord], id: ObjectId) -> Option<&RasterImage> {
@@ -86,17 +128,6 @@ fn image(objects: &[ObjectRecord], id: ObjectId) -> Option<&RasterImage> {
 
 fn image_field(objects: &[ObjectRecord], id: Option<ObjectId>) -> Option<&RasterImage> {
     image(objects, id?)
-}
-
-fn live_class(
-    objects: &[ObjectRecord],
-    environment: &ClassEnvironment,
-    id: ObjectId,
-    expected: ClassId,
-) -> bool {
-    heap_object(objects, id).is_some_and(|object| {
-        object.construction_complete && environment.is_assignable(object.class, expected)
-    })
 }
 
 fn text_line_count(text: Option<&[u16]>, width: u32, font: BitmapFont) -> usize {
@@ -116,19 +147,19 @@ struct Layout {
     max_scroll: u32,
 }
 
-fn layout(objects: &[ObjectRecord], alert: &AlertState, screen: &Surface) -> Layout {
+fn layout(objects: &[ObjectRecord], fields: &AlertFields, screen: &Surface) -> Layout {
     let font = BitmapFont::system();
     let (screen_width, screen_height) = screen.dimensions();
-    let title = form::string(objects, alert.title);
+    let title = form::string(objects, fields.title);
     let viewport_height = form_render::content_height(screen, title);
     let content_top = screen_height.saturating_sub(viewport_height);
     let padding = form_render::side_padding(screen_width);
     let text_width = screen_width.saturating_sub(padding.saturating_mul(2));
     let line_step = font.height().saturating_add(LINE_GAP).max(1);
-    let image_height = image_field(objects, alert.image_snapshot.or(alert.image))
+    let image_height = image_field(objects, fields.image_snapshot.or(fields.image))
         .map_or(0, |image| image.surface().dimensions().1);
     let image_slots = (image_height as usize).div_ceil(line_step as usize);
-    let text_lines = text_line_count(form::string(objects, alert.text), text_width, font);
+    let text_lines = text_line_count(form::string(objects, fields.text), text_width, font);
     let text_start_slot = image_slots.saturating_add(if image_slots != 0 && text_lines != 0 {
         IMAGE_TEXT_GAP_SLOTS
     } else {
@@ -152,245 +183,50 @@ fn layout(objects: &[ObjectRecord], alert: &AlertState, screen: &Surface) -> Lay
     }
 }
 
-pub(super) fn effective_timeout(objects: &[ObjectRecord], id: ObjectId, screen: &Surface) -> i32 {
-    let Some(alert) = get(objects, id) else {
+pub(super) fn effective_timeout(
+    program: &IntProgram,
+    objects: &[ObjectRecord],
+    screen_state: Option<&ui::ScreenState>,
+    id: ObjectId,
+    screen: &Surface,
+) -> i32 {
+    let Some(fields) = read_fields(program, objects, id) else {
         return DEFAULT_TIMEOUT;
     };
-    if alert.timeout == FOREVER || alert.commands.len() > 1 {
+    let command_count = screen_state.map_or(0, |s| s.commands.len());
+    if fields.timeout == FOREVER || command_count > 1 {
         return FOREVER;
     }
-    let layout = layout(objects, alert, screen);
+    let layout = layout(objects, &fields, screen);
     if layout.total_slots > layout.visible_slots {
         FOREVER
     } else {
-        alert.timeout
-    }
-}
-
-fn nullable_object(value: Value) -> Option<ObjectId> {
-    match value {
-        Value::Null => None,
-        Value::Object(id) => Some(id),
-        _ => unreachable!("verified Alert reference parameter"),
-    }
-}
-
-fn string_argument(objects: &[ObjectRecord], value: Value) -> Result<Option<ObjectId>, LcduiFault> {
-    let id = nullable_object(value);
-    if id.is_some_and(|id| {
-        !heap_object(objects, id).is_some_and(|object| {
-            object.class == ClassId::String
-                && object.construction_complete
-                && matches!(object.body, ObjectBody::String { .. })
-        })
-    }) {
-        return Err(ExecutionError::UnsupportedClassOperation.into());
-    }
-    Ok(id)
-}
-
-fn image_argument(
-    objects: &[ObjectRecord],
-    environment: &ClassEnvironment,
-    value: Value,
-) -> Result<Option<ObjectId>, LcduiFault> {
-    let id = nullable_object(value);
-    if id.is_some_and(|id| {
-        !live_class(objects, environment, id, ClassId::Image) || image(objects, id).is_none()
-    }) {
-        return Err(ExecutionError::UnsupportedClassOperation.into());
-    }
-    Ok(id)
-}
-
-fn type_argument(
-    objects: &[ObjectRecord],
-    environment: &ClassEnvironment,
-    value: Value,
-) -> Result<Option<ObjectId>, LcduiFault> {
-    let id = nullable_object(value);
-    if id.is_some_and(|id| !live_class(objects, environment, id, ClassId::AlertType)) {
-        return Err(ExecutionError::UnsupportedClassOperation.into());
-    }
-    Ok(id)
-}
-
-impl IntMachine {
-    pub(super) fn call_alert(
-        &mut self,
-        call: Call,
-        receiver: ObjectId,
-        args: &[Value],
-        services: Option<&dyn SessionServiceHandler>,
-    ) -> Result<Option<Value>, LcduiFault> {
-        match call {
-            Call::AlertInit | Call::AlertInitContents => {
-                let title = string_argument(&self.objects, args[1])?;
-                let (text, source, alert_type) = if call == Call::AlertInitContents {
-                    (
-                        string_argument(&self.objects, args[2])?,
-                        image_argument(&self.objects, &self.program.class_environment, args[3])?,
-                        type_argument(&self.objects, &self.program.class_environment, args[4])?,
-                    )
-                } else {
-                    (None, None, None)
-                };
-                let image_snapshot = self.snapshot_image_for_display(source)?;
-                let alert =
-                    get_mut(&mut self.objects, receiver).expect("live Alert constructor receiver");
-                alert.title = title;
-                alert.text = text;
-                alert.image = source;
-                alert.image_snapshot = image_snapshot;
-                alert.alert_type = alert_type;
-                alert.timeout = DEFAULT_TIMEOUT;
-                alert.scroll = 0;
-                alert.dirty = true;
-                Ok(None)
-            }
-            Call::AlertGetDefaultTimeout => Ok(Some(Value::Int(DEFAULT_TIMEOUT))),
-            Call::AlertGetTimeout => {
-                let timeout = self.ui.as_ref().map_or_else(
-                    || get(&self.objects, receiver).expect("live Alert").timeout,
-                    |ui| effective_timeout(&self.objects, receiver, &ui.screen),
-                );
-                Ok(Some(Value::Int(timeout)))
-            }
-            Call::AlertSetTimeout => {
-                let timeout = form::int(args[1]);
-                if timeout != FOREVER && timeout <= 0 {
-                    return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
-                }
-                let alert = get_mut(&mut self.objects, receiver).expect("live Alert");
-                alert.timeout = timeout;
-                alert.dirty = true;
-                Ok(None)
-            }
-            Call::AlertGetString => Ok(Some(
-                get(&self.objects, receiver)
-                    .expect("live Alert")
-                    .text
-                    .map_or(Value::Null, Value::Object),
-            )),
-            Call::AlertSetString => {
-                let text = string_argument(&self.objects, args[1])?;
-                let alert = get_mut(&mut self.objects, receiver).expect("live Alert");
-                alert.text = text;
-                alert.scroll = 0;
-                alert.dirty = true;
-                Ok(None)
-            }
-            Call::AlertGetImage => Ok(Some(
-                get(&self.objects, receiver)
-                    .expect("live Alert")
-                    .image
-                    .map_or(Value::Null, Value::Object),
-            )),
-            Call::AlertSetImage => {
-                let source =
-                    image_argument(&self.objects, &self.program.class_environment, args[1])?;
-                let snapshot = self.snapshot_image_for_display(source)?;
-                let alert = get_mut(&mut self.objects, receiver).expect("live Alert");
-                alert.image = source;
-                alert.image_snapshot = snapshot;
-                alert.scroll = 0;
-                alert.dirty = true;
-                Ok(None)
-            }
-            Call::AlertGetType => Ok(Some(
-                get(&self.objects, receiver)
-                    .expect("live Alert")
-                    .alert_type
-                    .map_or(Value::Null, Value::Object),
-            )),
-            Call::AlertSetType => {
-                let alert_type =
-                    type_argument(&self.objects, &self.program.class_environment, args[1])?;
-                let alert = get_mut(&mut self.objects, receiver).expect("live Alert");
-                alert.alert_type = alert_type;
-                alert.dirty = true;
-                Ok(None)
-            }
-            Call::AlertTypePlaySound => {
-                let display = nullable_object(args[1])
-                    .ok_or(LcduiFault::Guest(ClassId::NullPointerException))?;
-                if !live_class(
-                    &self.objects,
-                    &self.program.class_environment,
-                    display,
-                    ClassId::Display,
-                ) {
-                    return Err(ExecutionError::UnsupportedClassOperation.into());
-                }
-                if media::uses(&self.program) {
-                    if let Some(now) = services.map(SessionServiceHandler::now_nanos) {
-                        // Distinct short alert tones keyed by AlertType platform ObjectId (2..=6).
-                        let (note, duration_ms) = match receiver.0 {
-                            2 => (84, 220), // ALARM
-                            3 => (76, 120), // CONFIRMATION
-                            4 => (52, 240), // ERROR
-                            5 => (72, 110), // INFO
-                            6 => (64, 180), // WARNING
-                            _ => (72, 120),
-                        };
-                        let _ = self.play_tone(note, duration_ms, 65, now);
-                    }
-                }
-                Ok(Some(Value::Int(1)))
-            }
-            _ => unreachable!("non-Alert form binding"),
-        }
-    }
-}
-
-pub(super) fn allocation_need(
-    call: Call,
-    frame: &IntFrame,
-    objects: &[ObjectRecord],
-) -> gc::AllocationNeed {
-    let value = match call {
-        Call::AlertInitContents => frame
-            .stack
-            .len()
-            .checked_sub(2)
-            .and_then(|index| frame.stack.get(index)),
-        Call::AlertSetImage => frame.stack.last(),
-        Call::AlertTypePlaySound => return gc::AllocationNeed::Audio(16_000 * 2 * 250 / 1_000),
-        _ => return gc::AllocationNeed::Object,
-    };
-    let Some(Value::Object(id)) = value else {
-        return gc::AllocationNeed::Object;
-    };
-    let Some(image) = image(objects, *id).filter(|image| image.is_mutable()) else {
-        return gc::AllocationNeed::Object;
-    };
-    gc::AllocationNeed::ImageBatch {
-        objects: 1,
-        bytes: image.surface().pixels().len().saturating_mul(4),
+        fields.timeout
     }
 }
 
 pub(super) fn paint(
-    objects: &mut [ObjectRecord],
+    program: &IntProgram,
+    objects: &[ObjectRecord],
     id: ObjectId,
     screen: &mut Surface,
     requested_scroll: u32,
-) -> Result<(), ExecutionError> {
-    let alert = get(objects, id).ok_or(ExecutionError::UnsupportedClassOperation)?;
-    let title = form::string(objects, alert.title);
+) -> Result<u32, ExecutionError> {
+    let fields =
+        read_fields(program, objects, id).ok_or(ExecutionError::UnsupportedClassOperation)?;
+    let title = form::string(objects, fields.title);
     let rows = std::iter::empty::<form_render::ItemRow<'_>>();
     form_render::render(screen, title, rows, 0)?;
 
-    let alert = get(objects, id).expect("live Alert");
-    let layout = layout(objects, alert, screen);
+    let layout = layout(objects, &fields, screen);
     let scroll = requested_scroll.min(layout.max_scroll);
     let scroll_pixels = scroll.saturating_mul(layout.line_step);
     let font = BitmapFont::system();
     let (screen_width, _) = screen.dimensions();
     let padding = form_render::side_padding(screen_width);
     let text_width = screen_width.saturating_sub(padding.saturating_mul(2));
-    let image = image_field(objects, alert.image_snapshot.or(alert.image));
-    let text = alert.text.and_then(|id| form::string(objects, Some(id)));
+    let image = image_field(objects, fields.image_snapshot.or(fields.image));
+    let text = fields.text.and_then(|id| form::string(objects, Some(id)));
     let top = layout.content_top;
 
     let mut state = GraphicsState::new(screen);
@@ -422,35 +258,155 @@ pub(super) fn paint(
             .map_err(|_| ExecutionError::InvalidHeapState)?;
     }
 
-    if let Some(text) = text.filter(|units| !units.is_empty()) {
-        let start_slot = layout.text_start_slot;
-        let skipped = (scroll as usize).saturating_sub(start_slot);
-        let text_y = i64::from(top) + (start_slot as i64 * i64::from(layout.line_step))
-            - i64::from(scroll_pixels)
-            + (skipped as i64 * i64::from(layout.line_step));
-        let mut y = text_y;
+    if let Some(units) = text.filter(|units| !units.is_empty()) {
         graphics.state_mut().set_color(TEXT_COLOR);
-        for range in WrappedLines::new(text, text_width, font)
-            .skip(skipped)
-            .take(layout.visible_slots.saturating_add(1))
-        {
+        for (line_index, range) in WrappedLines::new(units, text_width, font).enumerate() {
+            let slot = layout.text_start_slot.saturating_add(line_index);
+            let y = i64::from(top) + (slot as i64).saturating_mul(i64::from(layout.line_step))
+                - i64::from(scroll_pixels);
+            if y + i64::from(font.height()) <= i64::from(top) {
+                continue;
+            }
+            if y >= i64::from(top) + i64::from(layout.viewport_height) {
+                break;
+            }
             graphics
                 .draw_text(
                     font,
-                    &text[range],
+                    &units[range],
                     Point {
                         x: i32::try_from(padding).map_err(|_| ExecutionError::InvalidHeapState)?,
                         y: i32::try_from(y).map_err(|_| ExecutionError::InvalidHeapState)?,
                     },
                     0,
                 )
-                .map_err(form_render::map_text_error)?;
-            y += i64::from(layout.line_step);
+                .map_err(|_| ExecutionError::InvalidHeapState)?;
         }
     }
+    Ok(scroll)
+}
 
-    let alert = get_mut(objects, id).expect("live Alert");
-    alert.scroll = scroll;
-    alert.dirty = false;
-    Ok(())
+pub(super) fn snapshot_image_allocation(
+    frame: &IntFrame,
+    objects: &[ObjectRecord],
+) -> gc::AllocationNeed {
+    let Some(Value::Object(id)) = frame.locals.first().copied().flatten() else {
+        return gc::AllocationNeed::Object;
+    };
+    let Some(img) = image(objects, id).filter(|img| img.is_mutable()) else {
+        return gc::AllocationNeed::Object;
+    };
+    gc::AllocationNeed::ImageBatch {
+        objects: 1,
+        bytes: img.surface().pixels().len().saturating_mul(4),
+    }
+}
+
+pub(super) fn play_sound_allocation() -> gc::AllocationNeed {
+    gc::AllocationNeed::Audio(16_000 * 2 * 250 / 1_000)
+}
+
+pub(super) fn invoke_native(
+    id: natives::NativeId,
+    machine: &mut IntMachine,
+    frame_index: usize,
+    services: Option<&dyn SessionServiceHandler>,
+) -> Result<Option<Value>, LcduiFault> {
+    let frame = machine
+        .frames
+        .get(frame_index)
+        .ok_or(ExecutionError::InvalidHeapState)?;
+    let arg0 = frame.locals.first().copied().flatten();
+    let arg1 = frame.locals.get(1).copied().flatten();
+    let arg2 = frame.locals.get(2).copied().flatten();
+    match id {
+        natives::NativeId::LcduiScreenNotifyDirty => {
+            let Some(Value::Object(screen_id)) = arg0 else {
+                return Ok(None);
+            };
+            let reset_scroll = matches!(arg1, Some(Value::Int(v)) if v != 0);
+            let reset_timer = matches!(arg2, Some(Value::Int(v)) if v != 0);
+            if let Some(ui) = &mut machine.ui {
+                let state = ui.screen_state_mut(screen_id);
+                state.dirty = true;
+                state.painted_key = None;
+                if reset_scroll {
+                    state.scroll = 0;
+                }
+                if reset_timer {
+                    ui.reset_alert_timer(screen_id);
+                }
+            }
+            Ok(None)
+        }
+        natives::NativeId::LcduiSnapshotImage => {
+            let source = match arg0 {
+                Some(Value::Null) | None => None,
+                Some(Value::Object(img_id)) => {
+                    if image(&machine.objects, img_id).is_none() {
+                        return Err(ExecutionError::UnsupportedClassOperation.into());
+                    }
+                    Some(img_id)
+                }
+                _ => return Err(ExecutionError::InvalidHeapState.into()),
+            };
+            let snapshot = machine.snapshot_image_for_display(source)?;
+            Ok(Some(snapshot.map_or(Value::Null, Value::Object)))
+        }
+        natives::NativeId::LcduiEffectiveAlertTimeout => {
+            let Some(Value::Object(alert_id)) = arg0 else {
+                return Err(ExecutionError::InvalidHeapState.into());
+            };
+            let configured = match arg1 {
+                Some(Value::Int(v)) => v,
+                _ => DEFAULT_TIMEOUT,
+            };
+            let timeout = machine.ui.as_ref().map_or(configured, |ui| {
+                effective_timeout(
+                    &machine.program,
+                    &machine.objects,
+                    ui.screen_state(alert_id),
+                    alert_id,
+                    &ui.screen,
+                )
+            });
+            Ok(Some(Value::Int(timeout)))
+        }
+        natives::NativeId::LcduiAlertPlaySound => {
+            let display_id = match arg0 {
+                Some(Value::Object(did)) => did,
+                Some(Value::Null) => return Err(LcduiFault::Guest(ClassId::NullPointerException)),
+                _ => return Err(ExecutionError::UnsupportedClassOperation.into()),
+            };
+            let valid_display = heap_object(&machine.objects, display_id).is_some_and(|obj| {
+                obj.construction_complete
+                    && machine
+                        .program
+                        .class_environment
+                        .is_assignable(obj.class, ClassId::Display)
+            });
+            if !valid_display {
+                return Err(ExecutionError::UnsupportedClassOperation.into());
+            }
+            let kind = match arg1 {
+                Some(Value::Int(k)) => k,
+                _ => 3,
+            };
+            if media::uses(&machine.program) {
+                if let Some(now) = services.map(SessionServiceHandler::now_nanos) {
+                    let (note, duration_ms) = match kind {
+                        0 => (84, 220), // ALARM
+                        1 => (76, 120), // CONFIRMATION
+                        2 => (52, 240), // ERROR
+                        3 => (72, 110), // INFO
+                        4 => (64, 180), // WARNING
+                        _ => (72, 120),
+                    };
+                    let _ = machine.play_tone(note, duration_ms, 65, now);
+                }
+            }
+            Ok(Some(Value::Int(1)))
+        }
+        _ => Err(ExecutionError::InvalidHeapState.into()),
+    }
 }

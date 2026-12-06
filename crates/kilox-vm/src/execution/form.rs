@@ -20,20 +20,13 @@ const CHOICE_NAMES: &[&[u8]] = &[
     b"javax/microedition/lcdui/ChoiceGroup",
 ];
 
-const ALERT_NAMES: &[&[u8]] = &[
-    b"javax/microedition/lcdui/Alert",
-    b"javax/microedition/lcdui/AlertType",
-];
-
-pub(super) fn referenced_in_bundle(classes: &[ClassFile<'_>]) -> (bool, bool, bool, bool) {
+pub(super) fn referenced_in_bundle(classes: &[ClassFile<'_>]) -> (bool, bool, bool) {
     let text_fields = references(classes, TEXT_FIELD_NAMES);
     let choices = references(classes, CHOICE_NAMES);
-    let alerts = references(classes, ALERT_NAMES);
     (
-        text_fields || choices || alerts || references(classes, NAMES),
+        text_fields || choices || references(classes, NAMES),
         text_fields,
         choices,
-        alerts,
     )
 }
 
@@ -84,10 +77,6 @@ pub(super) fn uses_choice(program: &IntProgram) -> bool {
         .is_some()
 }
 
-pub(super) fn uses_alerts(program: &IntProgram) -> bool {
-    program.class_environment.class(ClassId::Alert).is_some()
-}
-
 pub(super) fn storage_class(environment: &ClassEnvironment, class: ClassId) -> Option<ClassId> {
     environment.class(ClassId::Form)?;
     [
@@ -95,7 +84,6 @@ pub(super) fn storage_class(environment: &ClassEnvironment, class: ClassId) -> O
         ClassId::StringItem,
         ClassId::TextField,
         ClassId::ChoiceGroup,
-        ClassId::Alert,
         ClassId::List,
     ]
     .into_iter()
@@ -430,9 +418,6 @@ pub(super) fn allocation_need(
     frame: &IntFrame,
     objects: &[ObjectRecord],
 ) -> gc::AllocationNeed {
-    if call.owner() == ClassId::Alert {
-        return alert::allocation_need(call, frame, objects);
-    }
     let requested = match (call, frame.stack.as_slice()) {
         (Call::SetMaxSize, [.., Value::Object(id), Value::Int(size)]) => field(objects, *id)
             .and_then(|field| string(objects, field.item.text))
@@ -519,7 +504,7 @@ impl IntMachine {
         &mut self,
         call: Call,
         args: &[Value],
-        services: Option<&dyn SessionServiceHandler>,
+        _services: Option<&dyn SessionServiceHandler>,
     ) -> Result<Option<Value>, LcduiFault> {
         let receiver =
             nullable_object(args[0]).ok_or(LcduiFault::Guest(ClassId::NullPointerException))?;
@@ -650,26 +635,6 @@ impl IntMachine {
             Call::ItemRemoveCommand
             | Call::ItemSetDefaultCommand
             | Call::SetItemCommandListener => Ok(None),
-            Call::AlertInit
-            | Call::AlertInitContents
-            | Call::AlertGetDefaultTimeout
-            | Call::AlertGetTimeout
-            | Call::AlertSetTimeout
-            | Call::AlertGetString
-            | Call::AlertSetString
-            | Call::AlertGetImage
-            | Call::AlertSetImage
-            | Call::AlertGetType
-            | Call::AlertSetType
-            | Call::AlertTypePlaySound => {
-                let value = self.call_alert(call, receiver, args, services)?;
-                if call == Call::AlertSetTimeout {
-                    if let Some(ui) = &mut self.ui {
-                        ui.reset_alert_timer(receiver);
-                    }
-                }
-                Ok(value)
-            }
             Call::ChoiceGroupInit
             | Call::ChoiceGroupInitElements
             | Call::ChoiceAppend

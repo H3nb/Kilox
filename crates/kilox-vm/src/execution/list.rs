@@ -92,12 +92,8 @@ pub(super) fn register_class(environment: &mut ClassEnvironment) {
     });
 }
 
-fn select_id(environment: &ClassEnvironment) -> ObjectId {
-    if environment.class(ClassId::Alert).is_some() {
-        ObjectId(alert_constants::DISMISS_COMMAND.0 + 1)
-    } else {
-        ObjectId(3)
-    }
+fn select_id(_environment: &ClassEnvironment) -> ObjectId {
+    ObjectId(3)
 }
 
 pub(super) fn register_constant(
@@ -134,13 +130,8 @@ pub(super) fn register_constant(
 
 fn select_records(environment: &ClassEnvironment) -> impl Iterator<Item = ObjectRecord> {
     let id = select_id(environment);
-    let alerts = environment.class(ClassId::Alert).is_some();
-    let label = if alerts {
-        alert_constants::EMPTY_LABEL
-    } else {
-        ObjectId(id.0 - 1)
-    };
-    let label_record = (!alerts).then(|| ObjectRecord {
+    let label = ObjectId(id.0 - 1);
+    let label_record = ObjectRecord {
         id: label,
         class: ClassId::String,
         construction_complete: true,
@@ -149,10 +140,8 @@ fn select_records(environment: &ClassEnvironment) -> impl Iterator<Item = Object
             value: JavaString::empty(),
             interned: true,
         },
-    });
-    label_record
-        .into_iter()
-        .chain([command::constant_record(id, label, 1)])
+    };
+    [label_record, command::constant_record(id, label, 1)].into_iter()
 }
 
 pub(super) fn install_constant(engine: &mut IntMachine) -> Result<(), PrepareError> {

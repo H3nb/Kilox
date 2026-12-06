@@ -7,7 +7,6 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 mod alert;
-mod alert_constants;
 mod boxed_integral;
 mod byte_input;
 mod byte_io;

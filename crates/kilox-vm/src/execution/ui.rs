@@ -216,7 +216,7 @@ impl UiCall {
         match self {
             Self::GetDisplay => &[Reference(ClassId::Midlet)],
             Self::SetCurrent => &[Reference(ClassId::Displayable)],
-            Self::SetAlert => &[Reference(ClassId::Alert), Reference(ClassId::Displayable)],
+            Self::SetAlert => &[Reference(ClassId::Screen), Reference(ClassId::Displayable)],
             Self::SetCurrentItem => &[Reference(ClassId::Item)],
             Self::CallSerially => &[Reference(ClassId::Runnable)],
             Self::RepaintRegion => &[Int, Int, Int, Int],
@@ -239,6 +239,14 @@ impl UiCall {
         if self == Self::SetTicker {
             if let Some(ticker) = displayable::ticker_class(environment) {
                 return vec![ValueType::Reference(ticker)];
+            }
+        }
+        if self == Self::SetAlert {
+            if let Some(alert_class) = environment.id_for_name(alert::ALERT_NAME) {
+                return vec![
+                    ValueType::Reference(alert_class),
+                    ValueType::Reference(ClassId::Displayable),
+                ];
             }
         }
         self.parameters().to_vec()
@@ -410,7 +418,7 @@ pub(super) fn register_methods(environment: &mut ClassEnvironment) {
         return;
     }
     let has_commands = environment.class(ClassId::Command).is_some();
-    let has_alerts = environment.class(ClassId::Alert).is_some();
+    let has_alerts = environment.id_for_name(alert::ALERT_NAME).is_some();
     let has_items = environment.class(ClassId::Item).is_some();
     let has_ticker = displayable::ticker_class(environment).is_some();
     let mut declare = |owner, name: &[u8], descriptor: &[u8], access_flags| {
@@ -703,6 +711,7 @@ pub(super) struct ScreenState {
     pub commands: Vec<ObjectId>,
     pub listener: Option<ObjectId>,
     pub scroll: u32,
+    pub dirty: bool,
     pub painted_key: Option<displayable::ScreenPaintKey>,
 }
 
@@ -810,15 +819,20 @@ impl UiState {
         }
     }
 
-    fn apply_pending_selection(&mut self, objects: &[ObjectRecord]) {
+    fn apply_pending_selection(
+        &mut self,
+        environment: &ClassEnvironment,
+        objects: &[ObjectRecord],
+    ) {
         if let Some(next) = self.pending.take() {
             let return_to = self.pending_alert_return.take();
             if let Some(id) = next {
                 self.current = Some(id);
-                self.alert = alert::get(objects, id).map(|_| AlertPresentation {
-                    return_to,
-                    timer: AlertTimer::Idle,
-                });
+                self.alert =
+                    alert::is_alert(environment, objects, id).then_some(AlertPresentation {
+                        return_to,
+                        timer: AlertTimer::Idle,
+                    });
             }
         }
     }
@@ -844,7 +858,6 @@ impl UiState {
     ) -> bool {
         self.canvas(id).is_some()
             || form::get(objects, id).is_some()
-            || alert::get(objects, id).is_some()
             || list::get(objects, id).is_some()
             || displayable::is_screen_object(environment, objects, id)
     }
@@ -881,6 +894,7 @@ impl UiState {
             commands: Vec::new(),
             listener: None,
             scroll: 0,
+            dirty: true,
             painted_key: None,
         });
         self.screens.last_mut().expect("pushed screen state")
@@ -956,7 +970,12 @@ impl IntMachine {
             UiCall::GetCurrent => Ok(Some(ui.current.map_or(Value::Null, Value::Object))),
             UiCall::SetCurrent | UiCall::SetAlert => {
                 let next = if call == UiCall::SetAlert {
-                    Some(self.ui_object(arguments[1], ClassId::Alert)?)
+                    let alert_class = self
+                        .program
+                        .class_environment
+                        .id_for_name(alert::ALERT_NAME)
+                        .ok_or(ExecutionError::UnsupportedClassOperation)?;
+                    Some(self.ui_object(arguments[1], alert_class)?)
                 } else if arguments[1] == Value::Null {
                     None
                 } else {
@@ -970,11 +989,13 @@ impl IntMachine {
                 let return_to = if call == UiCall::SetAlert {
                     Some(self.ui_object(arguments[2], ClassId::Displayable)?)
                 } else {
-                    next.filter(|&id| alert::get(&self.objects, id).is_some())
-                        .and(ui.current)
+                    next.filter(|&id| {
+                        alert::is_alert(&self.program.class_environment, &self.objects, id)
+                    })
+                    .and(ui.current)
                 };
                 if let Some(id) = return_to {
-                    if alert::get(&self.objects, id).is_some() {
+                    if alert::is_alert(&self.program.class_environment, &self.objects, id) {
                         return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
                     }
                     if !ui.knows_displayable(&self.program.class_environment, &self.objects, id) {
@@ -999,7 +1020,6 @@ impl IntMachine {
             }
             UiCall::Width | UiCall::Height => {
                 let form = form::get(&self.objects, receiver);
-                let alert = alert::get(&self.objects, receiver);
                 if !ui.knows_displayable(&self.program.class_environment, &self.objects, receiver) {
                     return Err(ExecutionError::UnsupportedClassOperation.into());
                 }
@@ -1009,11 +1029,6 @@ impl IntMachine {
                 } else {
                     if let Some(form) = form {
                         form::content_height(&self.objects, form, &ui.screen)
-                    } else if let Some(alert) = alert {
-                        form_render::content_height(
-                            &ui.screen,
-                            form::string(&self.objects, alert.title),
-                        )
                     } else if let Some(list) = list::get(&self.objects, receiver) {
                         form_render::content_height(
                             &ui.screen,
@@ -1038,7 +1053,6 @@ impl IntMachine {
                     || ui.foreground
                         && ui.current == Some(receiver)
                         && (form::get(&self.objects, receiver).is_some()
-                            || alert::get(&self.objects, receiver).is_some()
                             || list::get(&self.objects, receiver).is_some()
                             || displayable::is_screen_instance(
                                 &self.program.class_environment,
@@ -1065,6 +1079,17 @@ impl IntMachine {
                     Some(self.ui_object(arguments[1], ClassId::String)?)
                 };
                 displayable::set_title(&self.program, &mut self.objects, receiver, title);
+                if displayable::is_screen_object(
+                    &self.program.class_environment,
+                    &self.objects,
+                    receiver,
+                ) {
+                    if let Some(ui) = &mut self.ui {
+                        let screen = ui.screen_state_mut(receiver);
+                        screen.dirty = true;
+                        screen.painted_key = None;
+                    }
+                }
                 Ok(None)
             }
             UiCall::GetTicker => {
@@ -1104,13 +1129,7 @@ impl IntMachine {
                         },
                     )?)
                 };
-                if let Some(alert) = alert::get_mut(&mut self.objects, receiver) {
-                    if argument != Some(alert_constants::DISMISS_COMMAND) {
-                        let previous_modal = alert.commands.len() > 1;
-                        register_command(call, argument, &mut alert.commands, &mut alert.listener)?;
-                        alert.dirty |= previous_modal != (alert.commands.len() > 1);
-                    }
-                } else if let Some(list) = list::get_mut(&mut self.objects, receiver) {
+                if let Some(list) = list::get_mut(&mut self.objects, receiver) {
                     register_command(call, argument, &mut list.commands, &mut list.listener)?;
                     if call == UiCall::RemoveCommand && list.select == argument {
                         list.select = None;
@@ -1127,8 +1146,24 @@ impl IntMachine {
                     &self.objects,
                     receiver,
                 ) {
-                    let screen = self.ui.as_mut().expect("UI").screen_state_mut(receiver);
-                    register_command(call, argument, &mut screen.commands, &mut screen.listener)?;
+                    let is_alert =
+                        alert::is_alert(&self.program.class_environment, &self.objects, receiver);
+                    let dismiss = is_alert
+                        .then(|| alert::dismiss_command_id(&self.program, &self.static_fields))
+                        .flatten();
+                    if !(is_alert && dismiss.is_some() && argument == dismiss) {
+                        let screen = self.ui.as_mut().expect("UI").screen_state_mut(receiver);
+                        let previous_modal = screen.commands.len() > 1;
+                        register_command(
+                            call,
+                            argument,
+                            &mut screen.commands,
+                            &mut screen.listener,
+                        )?;
+                        if is_alert && previous_modal != (screen.commands.len() > 1) {
+                            screen.dirty = true;
+                        }
+                    }
                 } else {
                     let display = ui.screen.dimensions();
                     let canvas = self
@@ -1497,6 +1532,13 @@ impl<'a> DisplayList<'a> {
     }
 }
 
+struct CommandTarget<'a> {
+    id: ObjectId,
+    commands: &'a [ObjectId],
+    listener: Option<ObjectId>,
+    implicit_dismiss: Option<ObjectId>,
+}
+
 impl SchedulerMachine {
     fn visible_displayable_for_input(&self) -> Option<ObjectId> {
         let ui = self.engine.ui.as_ref()?;
@@ -1510,28 +1552,62 @@ impl SchedulerMachine {
         ui.current
     }
 
-    fn visible_command_target(&self) -> Option<(ObjectId, &[ObjectId], Option<ObjectId>)> {
+    fn visible_command_target(&self) -> Option<CommandTarget<'_>> {
         let id = self.visible_displayable_for_input()?;
-        if let Some(alert) = alert::get(&self.engine.objects, id) {
-            let commands = if alert.commands.is_empty() {
-                std::slice::from_ref(&alert_constants::DISMISS_COMMAND)
-            } else {
-                &alert.commands
-            };
-            return Some((id, commands, alert.listener));
+        if alert::is_alert(
+            &self.engine.program.class_environment,
+            &self.engine.objects,
+            id,
+        ) {
+            let ui = self.engine.ui.as_ref()?;
+            let (commands, listener) = ui
+                .screen_state(id)
+                .map_or((&[][..], None), |s| (s.commands.as_slice(), s.listener));
+            let implicit_dismiss = commands
+                .is_empty()
+                .then(|| {
+                    alert::dismiss_command_id(&self.engine.program, &self.engine.static_fields)
+                })
+                .flatten();
+            return Some(CommandTarget {
+                id,
+                commands,
+                listener,
+                implicit_dismiss,
+            });
         }
         if let Some(form) = form::get(&self.engine.objects, id) {
-            return Some((id, &form.commands, form.command_listener));
+            return Some(CommandTarget {
+                id,
+                commands: &form.commands,
+                listener: form.command_listener,
+                implicit_dismiss: None,
+            });
         }
         if let Some(list) = list::get(&self.engine.objects, id) {
-            return Some((id, &list.commands, list.listener));
+            return Some(CommandTarget {
+                id,
+                commands: &list.commands,
+                listener: list.listener,
+                implicit_dismiss: None,
+            });
         }
         let ui = self.engine.ui.as_ref()?;
         if let Some(screen) = ui.screen_state(id) {
-            return Some((id, &screen.commands, screen.listener));
+            return Some(CommandTarget {
+                id,
+                commands: &screen.commands,
+                listener: screen.listener,
+                implicit_dismiss: None,
+            });
         }
         let canvas = ui.canvas(id).filter(|canvas| canvas.shown)?;
-        Some((id, &canvas.commands, canvas.listener))
+        Some(CommandTarget {
+            id,
+            commands: &canvas.commands,
+            listener: canvas.listener,
+            implicit_dismiss: None,
+        })
     }
 
     /// The current List while it accepts host input.
@@ -1863,16 +1939,18 @@ impl SchedulerMachine {
     pub fn visible_commands(&self) -> impl Iterator<Item = DisplayCommand<'_>> {
         self.visible_command_target()
             .into_iter()
-            .flat_map(|(id, commands, _)| {
-                let list = list::get(&self.engine.objects, id);
+            .flat_map(|target| {
+                let list = list::get(&self.engine.objects, target.id);
                 let select = list.and_then(list::State::visible_select);
-                commands
+                target
+                    .commands
                     .iter()
                     .copied()
                     .filter(move |&command| {
                         !list.is_some_and(|list| list.select == Some(command) && select.is_none())
                     })
-                    .chain(select.filter(|id| !commands.contains(id)))
+                    .chain(select.filter(|id| !target.commands.contains(id)))
+                    .chain(target.implicit_dismiss)
             })
             .filter_map(|id| {
                 let data = self.engine.command_data(id)?;
@@ -1899,13 +1977,14 @@ impl SchedulerMachine {
             .engine
             .resolve_host_handle(command)
             .ok_or(SchedulerActivationError::InvalidArgument)?;
-        let (_, commands, listener) = self
+        let target = self
             .visible_command_target()
-            .filter(|(id, _, _)| *id == displayable)
+            .filter(|target| target.id == displayable)
             .ok_or(SchedulerActivationError::InvalidContext)?;
         let list = list::get(&self.engine.objects, displayable);
         if list.is_some_and(|list| list.select == Some(command) && list.visible_select().is_none())
-            || !commands.contains(&command)
+            || !target.commands.contains(&command)
+                && target.implicit_dismiss != Some(command)
                 && list.and_then(list::State::visible_select) != Some(command)
         {
             return Err(SchedulerActivationError::InvalidArgument);
@@ -1914,7 +1993,7 @@ impl SchedulerMachine {
         if ui.active.is_some() {
             return Err(SchedulerActivationError::ContextStillActive);
         }
-        let activation = if let Some(receiver) = listener {
+        let activation = if let Some(receiver) = target.listener {
             Some(self.prepare_command_delivery(receiver, command, displayable)?)
         } else if ui.alert.is_some() {
             None
@@ -2115,10 +2194,15 @@ impl SchedulerMachine {
             return false;
         };
         let allowed = self.ui_foreground_override.unwrap_or(ui.started);
-        if let Some(alert) = alert::get(&self.engine.objects, id) {
+        if alert::is_alert(
+            &self.engine.program.class_environment,
+            &self.engine.objects,
+            id,
+        ) {
             let foreground =
                 ui.desired_foreground && allowed && ui.can_show(&self.engine.objects, id);
-            return foreground != ui.foreground || foreground && alert.dirty;
+            let dirty = ui.screen_state(id).is_none_or(|s| s.dirty);
+            return foreground != ui.foreground || foreground && dirty;
         }
         if let Some(list) = list::get(&self.engine.objects, id) {
             let foreground =
@@ -2184,7 +2268,10 @@ impl SchedulerMachine {
                 // startApp may poll getCurrent before it can finish initializing the Canvas.
                 // Apply the selection here while keeping the first presentation deferred.
                 if let Some(ui) = &mut self.engine.ui {
-                    ui.apply_pending_selection(&self.engine.objects);
+                    ui.apply_pending_selection(
+                        &self.engine.program.class_environment,
+                        &self.engine.objects,
+                    );
                 }
                 return Ok(());
             }
@@ -2262,45 +2349,65 @@ impl SchedulerMachine {
     }
 
     fn pump_alert_timer(&mut self, ui: &mut UiState, now: u64) -> Result<(), ExecutionError> {
-        let Some(presentation) = &mut ui.alert else {
+        let Some(mut timer) = ui.alert.map(|presentation| presentation.timer) else {
             return Ok(());
         };
-        if presentation.timer == AlertTimer::Fired {
+        if timer == AlertTimer::Fired {
             return Ok(());
         }
         if !ui.foreground
             || !ui.desired_foreground
             || !self.ui_foreground_override.unwrap_or(ui.started)
         {
-            presentation.timer = AlertTimer::Idle;
+            if let Some(presentation) = &mut ui.alert {
+                presentation.timer = AlertTimer::Idle;
+            }
             return Ok(());
         }
         if ui.pending.is_some() {
             return Ok(());
         }
-        let id = ui.current.expect("presented Alert");
-        let state = alert::get(&self.engine.objects, id).expect("live Alert");
-        if presentation.timer == AlertTimer::Idle || state.dirty {
-            let timeout = alert::effective_timeout(&self.engine.objects, id, &ui.screen);
+        let id = ui.current.ok_or(ExecutionError::InvalidHeapState)?;
+        let screen = ui.screen_state(id);
+        let screen_dirty = screen.is_none_or(|s| s.dirty);
+        let screen_listener = screen.and_then(|s| s.listener);
+        let first_command = screen.and_then(|s| s.commands.first().copied());
+        if timer == AlertTimer::Idle || screen_dirty {
+            let timeout = alert::effective_timeout(
+                &self.engine.program,
+                &self.engine.objects,
+                screen,
+                id,
+                &ui.screen,
+            );
             if timeout == alert::FOREVER {
-                presentation.timer = AlertTimer::Modal;
+                if let Some(presentation) = &mut ui.alert {
+                    presentation.timer = AlertTimer::Modal;
+                }
                 return Ok(());
             }
-            if !matches!(presentation.timer, AlertTimer::Armed(_)) {
+            if !matches!(timer, AlertTimer::Armed(_)) {
                 let nanos = (timeout as u64) * 1_000_000;
-                presentation.timer =
-                    AlertTimer::Armed(now.saturating_add(nanos).min(MAX_VIRTUAL_NANOS));
+                timer = AlertTimer::Armed(now.saturating_add(nanos).min(MAX_VIRTUAL_NANOS));
+                if let Some(presentation) = &mut ui.alert {
+                    presentation.timer = timer;
+                }
             }
         }
-        match presentation.timer {
+        match timer {
             AlertTimer::Armed(deadline) if deadline <= now => {
-                presentation.timer = AlertTimer::Fired;
-                if let Some(listener) = state.listener {
-                    let command = state
-                        .commands
-                        .first()
-                        .copied()
-                        .unwrap_or(alert_constants::DISMISS_COMMAND);
+                if let Some(presentation) = &mut ui.alert {
+                    presentation.timer = AlertTimer::Fired;
+                }
+                if let Some(listener) = screen_listener {
+                    let command = first_command
+                        .or_else(|| {
+                            alert::dismiss_command_id(
+                                &self.engine.program,
+                                &self.engine.static_fields,
+                            )
+                        })
+                        .ok_or(ExecutionError::InvalidHeapState)?;
                     ui.active = Some(
                         self.prepare_command_delivery(listener, command, id)
                             .map_err(|_| ExecutionError::UnsupportedClassOperation)?,
@@ -2408,7 +2515,7 @@ impl SchedulerMachine {
             return Ok(());
         }
         let previous_visible = ui.current.filter(|_| ui.foreground);
-        ui.apply_pending_selection(&self.engine.objects);
+        ui.apply_pending_selection(&self.engine.program.class_environment, &self.engine.objects);
         ui.foreground = foreground;
         let Some(current) = ui.current.filter(|_| ui.foreground) else {
             while handler.ui_input().is_some() {
@@ -2416,20 +2523,42 @@ impl SchedulerMachine {
             }
             return Ok(());
         };
-        if let Some(state) = alert::get(&self.engine.objects, current) {
-            if state.dirty || previous_visible != Some(current) {
-                let scroll = state.scroll;
+        if alert::is_alert(
+            &self.engine.program.class_environment,
+            &self.engine.objects,
+            current,
+        ) {
+            let (dirty, mut scroll) = ui
+                .screen_state(current)
+                .map_or((true, 0), |s| (s.dirty, s.scroll));
+            if dirty || previous_visible != Some(current) {
                 ui.cpu_write(self.engine.renderer_3d.as_deref_mut())?;
-                alert::paint(&mut self.engine.objects, current, &mut ui.screen, scroll)?;
+                scroll = alert::paint(
+                    &self.engine.program,
+                    &self.engine.objects,
+                    current,
+                    &mut ui.screen,
+                    scroll,
+                )?;
+                let state = ui.screen_state_mut(current);
+                state.scroll = scroll;
+                state.dirty = false;
             }
             while let Some(event) = handler.ui_input() {
                 if let InputEvent::Key(KeyInput::Pressed(code)) = event {
-                    let scroll = alert::get(&self.engine.objects, current)
-                        .expect("live Alert")
-                        .scroll;
                     let requested = scroll_line(scroll, code);
                     if requested != scroll {
-                        alert::paint(&mut self.engine.objects, current, &mut ui.screen, requested)?;
+                        ui.cpu_write(self.engine.renderer_3d.as_deref_mut())?;
+                        scroll = alert::paint(
+                            &self.engine.program,
+                            &self.engine.objects,
+                            current,
+                            &mut ui.screen,
+                            requested,
+                        )?;
+                        let state = ui.screen_state_mut(current);
+                        state.scroll = scroll;
+                        state.dirty = false;
                     }
                 }
                 handler.consume_ui_input();

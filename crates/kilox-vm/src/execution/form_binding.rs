@@ -11,8 +11,6 @@ const TEXT_FIELD_NAME: &[u8] = b"javax/microedition/lcdui/TextField";
 const ITEM_STATE_LISTENER_NAME: &[u8] = b"javax/microedition/lcdui/ItemStateListener";
 const CHOICE_GROUP_NAME: &[u8] = b"javax/microedition/lcdui/ChoiceGroup";
 const CHOICE_NAME: &[u8] = b"javax/microedition/lcdui/Choice";
-const ALERT_NAME: &[u8] = b"javax/microedition/lcdui/Alert";
-const ALERT_TYPE_NAME: &[u8] = b"javax/microedition/lcdui/AlertType";
 
 const FORM_INIT: (&[u8], &[u8]) = (b"<init>", b"(Ljava/lang/String;)V");
 const STRING_ITEM_INIT: (&[u8], &[u8]) = (b"<init>", b"(Ljava/lang/String;Ljava/lang/String;)V");
@@ -118,18 +116,6 @@ const CALLS: &[Call] = &[
     Call::ChoiceSetFitPolicy,
     Call::ChoiceSetFont,
     Call::ChoiceGetFont,
-    Call::AlertInit,
-    Call::AlertInitContents,
-    Call::AlertGetDefaultTimeout,
-    Call::AlertGetTimeout,
-    Call::AlertSetTimeout,
-    Call::AlertGetString,
-    Call::AlertSetString,
-    Call::AlertGetImage,
-    Call::AlertSetImage,
-    Call::AlertGetType,
-    Call::AlertSetType,
-    Call::AlertTypePlaySound,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -203,18 +189,6 @@ pub(super) enum Call {
     ChoiceSetFitPolicy,
     ChoiceSetFont,
     ChoiceGetFont,
-    AlertInit,
-    AlertInitContents,
-    AlertGetDefaultTimeout,
-    AlertGetTimeout,
-    AlertSetTimeout,
-    AlertGetString,
-    AlertSetString,
-    AlertGetImage,
-    AlertSetImage,
-    AlertGetType,
-    AlertSetType,
-    AlertTypePlaySound,
 }
 
 impl Call {
@@ -276,18 +250,6 @@ impl Call {
             | Self::ChoiceSetFitPolicy
             | Self::ChoiceSetFont
             | Self::ChoiceGetFont => ClassId::ChoiceGroup,
-            Self::AlertInit
-            | Self::AlertInitContents
-            | Self::AlertGetDefaultTimeout
-            | Self::AlertGetTimeout
-            | Self::AlertSetTimeout
-            | Self::AlertGetString
-            | Self::AlertSetString
-            | Self::AlertGetImage
-            | Self::AlertSetImage
-            | Self::AlertGetType
-            | Self::AlertSetType => ClassId::Alert,
-            Self::AlertTypePlaySound => ClassId::AlertType,
             Self::GetLabel
             | Self::SetLabel
             | Self::ItemGetLayout
@@ -338,9 +300,10 @@ impl Call {
             Self::StringItemGetFont => (b"getFont", b"()Ljavax/microedition/lcdui/Font;"),
             Self::ItemAddCommand => (b"addCommand", b"(Ljavax/microedition/lcdui/Command;)V"),
             Self::ItemRemoveCommand => (b"removeCommand", b"(Ljavax/microedition/lcdui/Command;)V"),
-            Self::ItemSetDefaultCommand => {
-                (b"setDefaultCommand", b"(Ljavax/microedition/lcdui/Command;)V")
-            }
+            Self::ItemSetDefaultCommand => (
+                b"setDefaultCommand",
+                b"(Ljavax/microedition/lcdui/Command;)V",
+            ),
             Self::SetItemCommandListener => (
                 b"setItemCommandListener",
                 b"(Ljavax/microedition/lcdui/ItemCommandListener;)V",
@@ -369,7 +332,10 @@ impl Call {
                 b"(Ljava/lang/String;I[Ljava/lang/String;[Ljavax/microedition/lcdui/Image;)V",
             ),
             Self::ListSetTitle => (b"setTitle", b"(Ljava/lang/String;)V"),
-            Self::ListSetSelectCommand => (b"setSelectCommand", b"(Ljavax/microedition/lcdui/Command;)V"),
+            Self::ListSetSelectCommand => (
+                b"setSelectCommand",
+                b"(Ljavax/microedition/lcdui/Command;)V",
+            ),
             Self::ChoiceAppend => (
                 b"append",
                 b"(Ljava/lang/String;Ljavax/microedition/lcdui/Image;)I",
@@ -396,21 +362,6 @@ impl Call {
             Self::ChoiceSetFitPolicy => (b"setFitPolicy", b"(I)V"),
             Self::ChoiceSetFont => (b"setFont", b"(ILjavax/microedition/lcdui/Font;)V"),
             Self::ChoiceGetFont => (b"getFont", b"(I)Ljavax/microedition/lcdui/Font;"),
-            Self::AlertInit => (b"<init>", b"(Ljava/lang/String;)V"),
-            Self::AlertInitContents => (
-                b"<init>",
-                b"(Ljava/lang/String;Ljava/lang/String;Ljavax/microedition/lcdui/Image;Ljavax/microedition/lcdui/AlertType;)V",
-            ),
-            Self::AlertGetDefaultTimeout => (b"getDefaultTimeout", b"()I"),
-            Self::AlertGetTimeout => (b"getTimeout", b"()I"),
-            Self::AlertSetTimeout => (b"setTimeout", b"(I)V"),
-            Self::AlertGetString => (b"getString", b"()Ljava/lang/String;"),
-            Self::AlertSetString => (b"setString", b"(Ljava/lang/String;)V"),
-            Self::AlertGetImage => (b"getImage", b"()Ljavax/microedition/lcdui/Image;"),
-            Self::AlertSetImage => (b"setImage", b"(Ljavax/microedition/lcdui/Image;)V"),
-            Self::AlertGetType => (b"getType", b"()Ljavax/microedition/lcdui/AlertType;"),
-            Self::AlertSetType => (b"setType", b"(Ljavax/microedition/lcdui/AlertType;)V"),
-            Self::AlertTypePlaySound => (b"playSound", b"(Ljavax/microedition/lcdui/Display;)Z"),
         }
     }
 
@@ -430,23 +381,18 @@ impl Call {
             | Self::ItemGetPreferredHeight
             | Self::ItemGetMinimumWidth
             | Self::ItemGetMinimumHeight
-            | Self::StringItemGetAppearanceMode
-            | Self::AlertTypePlaySound => Some(ValueType::Int),
+            | Self::StringItemGetAppearanceMode => Some(ValueType::Int),
             Self::ChoiceAppend
             | Self::ChoiceSize
             | Self::ChoiceGetSelectedIndex
             | Self::ChoiceGetSelectedFlags
             | Self::ChoiceGetFitPolicy => Some(ValueType::Int),
-            Self::AlertGetDefaultTimeout | Self::AlertGetTimeout => Some(ValueType::Int),
-            Self::AlertGetImage => Some(ValueType::Reference(ClassId::Image)),
-            Self::AlertGetType => Some(ValueType::Reference(ClassId::AlertType)),
             Self::ChoiceGetImage => Some(ValueType::Reference(ClassId::Image)),
             Self::ChoiceIsSelected => Some(ValueType::Int),
             Self::Get => Some(ValueType::Reference(ClassId::Item)),
             Self::GetLabel | Self::GetText | Self::GetString | Self::ChoiceGetString => {
                 Some(ValueType::Reference(ClassId::String))
             }
-            Self::AlertGetString => Some(ValueType::Reference(ClassId::String)),
             Self::StringItemGetFont | Self::ChoiceGetFont => {
                 Some(ValueType::Reference(ClassId::Font))
             }
@@ -494,13 +440,7 @@ impl Call {
             | Self::ChoiceSetSelectedIndex
             | Self::ChoiceSetSelectedFlags
             | Self::ChoiceSetFitPolicy
-            | Self::ChoiceSetFont
-            | Self::AlertInit
-            | Self::AlertInitContents
-            | Self::AlertSetTimeout
-            | Self::AlertSetString
-            | Self::AlertSetImage
-            | Self::AlertSetType => None,
+            | Self::ChoiceSetFont => None,
         }
     }
 
@@ -524,8 +464,6 @@ impl Call {
                 | Self::ChoiceGroupInitElements
                 | Self::ListInit
                 | Self::ListInitElements
-                | Self::AlertInit
-                | Self::AlertInitContents
         )
     }
 }
@@ -542,8 +480,6 @@ pub(super) fn is_class(class: ClassId) -> bool {
             | ClassId::ChoiceGroup
             | ClassId::List
             | ClassId::Choice
-            | ClassId::Alert
-            | ClassId::AlertType
     )
 }
 
@@ -551,7 +487,6 @@ pub(super) fn register_classes(
     environment: &mut ClassEnvironment,
     text_fields: bool,
     choices: bool,
-    alerts: bool,
 ) {
     for (id, name, superclass, access_flags) in [
         (ClassId::Screen, SCREEN_NAME, ClassId::Displayable, 0x0401),
@@ -620,27 +555,6 @@ pub(super) fn register_classes(
             methods: Vec::new(),
         });
     }
-    if alerts {
-        for (id, name, superclass) in [
-            (ClassId::AlertType, ALERT_TYPE_NAME, ClassId::Object),
-            (ClassId::Alert, ALERT_NAME, ClassId::Screen),
-        ] {
-            environment.by_name.insert(name.to_vec(), id);
-            environment.bootstrap.push(ClassInfo {
-                id,
-                name: name.to_vec(),
-                access_flags: 0x0001,
-                superclass: Some(superclass),
-                interfaces: Vec::new(),
-                is_interface: false,
-                is_abstract: false,
-                instance_field_count: 0,
-                instance_layout: Vec::new(),
-                declared_fields: Vec::new(),
-                methods: Vec::new(),
-            });
-        }
-    }
 }
 
 pub(super) fn register_methods(environment: &mut ClassEnvironment) {
@@ -674,9 +588,6 @@ pub(super) fn register_methods(environment: &mut ClassEnvironment) {
             declare(environment, ClassId::Choice, name, descriptor, 0x0401);
         }
     }
-    if environment.class(ClassId::AlertType).is_some() {
-        declare(environment, ClassId::AlertType, b"<init>", b"()V", 0x0004);
-    }
     for &call in CALLS {
         if environment.class(call.owner()).is_none()
             || call == Call::SetItemStateListener
@@ -689,7 +600,6 @@ pub(super) fn register_methods(environment: &mut ClassEnvironment) {
                 && environment
                     .id_for_name(b"javax/microedition/lcdui/ItemCommandListener")
                     .is_none()
-            || call == Call::AlertTypePlaySound && environment.class(ClassId::Display).is_none()
             || matches!(call, Call::ChoiceSetFont | Call::ChoiceGetFont)
                 && environment.class(ClassId::Font).is_none()
         {
@@ -823,19 +733,6 @@ pub(super) fn enqueue_builtin(
                 ui::enqueue_builtin(ClassId::Displayable, index, queue, pc)?
             }
             ClassId::Item => 1,
-            ClassId::Alert => {
-                let index = queue
-                    .environment
-                    .class(ClassId::Screen)
-                    .and_then(|class| {
-                        class.methods.iter().position(|method| {
-                            method.name == b"<init>" && method.descriptor == b"()V"
-                        })
-                    })
-                    .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
-                enqueue_builtin(ClassId::Screen, index, queue, pc)?
-            }
-            ClassId::AlertType => 1,
             _ => return Err(error(pc, PrepareErrorKind::UnresolvedMethod)),
         };
         let mut method = bootstrap_super_constructor(owner, parent);
@@ -864,7 +761,6 @@ pub(super) fn enqueue_builtin(
                 | Call::TextFieldInit
                 | Call::ChoiceGroupInit
                 | Call::ChoiceGroupInitElements => ClassId::Item,
-                Call::AlertInit | Call::AlertInitContents => ClassId::Screen,
                 _ => unreachable!("non-constructor Form call"),
             };
             let parent = queue

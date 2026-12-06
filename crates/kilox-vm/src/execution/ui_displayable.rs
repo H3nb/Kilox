@@ -88,9 +88,7 @@ fn needs_displayable_title_field(
                             || name == b"getTitle" && desc == b"()Ljava/lang/String;")
                             && !matches!(
                                 owner,
-                                b"javax/microedition/lcdui/Form"
-                                    | b"javax/microedition/lcdui/List"
-                                    | b"javax/microedition/lcdui/Alert"
+                                b"javax/microedition/lcdui/Form" | b"javax/microedition/lcdui/List"
                             )
                     })
             })
@@ -166,7 +164,6 @@ pub(in crate::execution) fn install_displayable_fields(
                 ClassId::Screen,
                 ClassId::Form,
                 ClassId::List,
-                ClassId::Alert,
             ],
         );
         rebuild_instance_layouts(environment, fields)?;
@@ -174,16 +171,13 @@ pub(in crate::execution) fn install_displayable_fields(
     Ok(())
 }
 
-pub(super) fn get_title(
+pub(in crate::execution) fn get_title(
     program: &IntProgram,
     objects: &[ObjectRecord],
     receiver: ObjectId,
 ) -> Option<ObjectId> {
     if let Some(form) = form::get(objects, receiver) {
         return form.title;
-    }
-    if let Some(alert) = alert::get(objects, receiver) {
-        return alert.title;
     }
     if let Some(list) = list::get(objects, receiver) {
         return list.title;
@@ -207,11 +201,6 @@ pub(super) fn set_title(
     if let Some(form) = form::get_mut(objects, receiver) {
         form.title = title;
         form.dirty = true;
-        return;
-    }
-    if let Some(alert) = alert::get_mut(objects, receiver) {
-        alert.title = title;
-        alert.dirty = true;
         return;
     }
     if let Some(list) = list::get_mut(objects, receiver) {

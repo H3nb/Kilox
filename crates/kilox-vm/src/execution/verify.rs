@@ -2275,8 +2275,7 @@ pub(super) fn superclass(class: ClassId) -> Option<ClassId> {
         ClassId::Form | ClassId::List => Some(ClassId::Screen),
         ClassId::Item => Some(ClassId::Object),
         ClassId::StringItem | ClassId::TextField | ClassId::ChoiceGroup => Some(ClassId::Item),
-        ClassId::Alert => Some(ClassId::Screen),
-        ClassId::AlertType | ClassId::Choice | ClassId::ItemStateListener => Some(ClassId::Object),
+        ClassId::Choice | ClassId::ItemStateListener => Some(ClassId::Object),
         ClassId::Command | ClassId::CommandListener | ClassId::RecordStore => Some(ClassId::Object),
         ClassId::OutputStream => Some(ClassId::Object),
         ClassId::StandardOutputSink => Some(ClassId::OutputStream),
@@ -2474,8 +2473,6 @@ pub(super) fn exception_constructor_id(class: ClassId, root_count: usize) -> Opt
         | ClassId::ChoiceGroup
         | ClassId::List
         | ClassId::Choice
-        | ClassId::Alert
-        | ClassId::AlertType
         | ClassId::ItemStateListener
         | ClassId::Command
         | ClassId::CommandListener
@@ -2794,8 +2791,6 @@ pub(super) fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::ChoiceGroup => Some("javax.microedition.lcdui.ChoiceGroup"),
         ClassId::List => Some("javax.microedition.lcdui.List"),
         ClassId::Choice => Some("javax.microedition.lcdui.Choice"),
-        ClassId::Alert => Some("javax.microedition.lcdui.Alert"),
-        ClassId::AlertType => Some("javax.microedition.lcdui.AlertType"),
         ClassId::ItemStateListener => Some("javax.microedition.lcdui.ItemStateListener"),
         ClassId::Command => Some("javax.microedition.lcdui.Command"),
         ClassId::CommandListener => Some("javax.microedition.lcdui.CommandListener"),

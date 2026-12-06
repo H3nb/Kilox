@@ -269,7 +269,17 @@ pub(super) fn allocation_need(
             Some(rms::store_listeners_allocation(frame, objects))
         }
         Op::NativeCall(natives::NativeId::RmsStoreVersion) => Some(AllocationNeed::Object),
-        Op::NativeCall(natives::NativeId::LcduiItemNotifyDirty) => None,
+        Op::NativeCall(
+            natives::NativeId::LcduiItemNotifyDirty
+            | natives::NativeId::LcduiScreenNotifyDirty
+            | natives::NativeId::LcduiEffectiveAlertTimeout,
+        ) => None,
+        Op::NativeCall(natives::NativeId::LcduiSnapshotImage) => {
+            Some(alert::snapshot_image_allocation(frame, objects))
+        }
+        Op::NativeCall(natives::NativeId::LcduiAlertPlaySound) => {
+            Some(alert::play_sound_allocation())
+        }
         Op::NativeCall(
             natives::NativeId::RuntimeFreeMemory
             | natives::NativeId::RuntimeTotalMemory
@@ -608,22 +618,6 @@ impl<'a> Marker<'a> {
                 ObjectBody::StringItem(item)
                 | ObjectBody::TextField(form::TextFieldState { item, .. }) => {
                     for id in [item.label, item.text, item.owner].into_iter().flatten() {
-                        self.object(id)?;
-                    }
-                }
-                ObjectBody::Alert(alert) => {
-                    for id in [
-                        alert.title,
-                        alert.text,
-                        alert.image,
-                        alert.image_snapshot,
-                        alert.alert_type,
-                        alert.listener,
-                    ]
-                    .into_iter()
-                    .flatten()
-                    .chain(alert.commands.iter().copied())
-                    {
                         self.object(id)?;
                     }
                 }
