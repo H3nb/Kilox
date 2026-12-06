@@ -20,6 +20,8 @@ mod session;
 mod sweep;
 #[cfg(feature = "gui")]
 mod ui;
+#[cfg(feature = "gui")]
+mod watch;
 
 use std::process::ExitCode;
 

@@ -97,6 +97,7 @@ mod classlib;
 mod diagnostics;
 mod heap;
 mod heap_limits;
+mod inspect;
 mod interpreter;
 #[cfg(test)]
 #[path = "../tests/unit/interpreter_parity.rs"]
@@ -130,6 +131,11 @@ pub use diagnostics::{last_prepare_error_detail, last_runtime_error_detail};
 #[cfg(test)]
 use heap_limits::test_heap_limits;
 pub use heap_limits::{MidletHeapLimits, MidletHeapProfile};
+pub use inspect::{
+    HeapObjectDetail, HeapObjectKind, HeapObjectSummary, InspectError, InspectedField,
+    InspectedValue, PrimitiveScanHit, PrimitiveScanQuery, PrimitiveValue, StaticFieldEntry,
+    WatchAddress,
+};
 pub use state::{
     ExecutionError, HostObjectHandle, IntFrame, IntMachine, ObjectId, SchedulerActivationError,
     SchedulerFailure, SchedulerHostPrecondition, SchedulerMachine, SchedulerRunStop, SchedulerStep,

@@ -22,6 +22,7 @@ use crate::library::{
 };
 use crate::save::digest_hex;
 use crate::session::{visible_command_labels, write_png, DesktopSession};
+use crate::watch::WatchManager;
 
 use super::library_view::show_game_profile_editor;
 
@@ -63,6 +64,7 @@ pub(super) struct ActivePlayer {
     pointer_down: bool,
     last_pointer: Option<Point>,
     pub show_save_slots: bool,
+    pub watch_manager: WatchManager,
     editing_config: Option<GameProfileConfig>,
 }
 
@@ -81,6 +83,11 @@ impl ActivePlayer {
         let digest = digest_hex(session.runtime().package_digest());
         let fps = config.fps.max(1);
         let step_budget = config.step_budget;
+        let mut watch_manager = WatchManager {
+            entries: Vec::new(),
+            hud_enabled: true,
+        };
+        watch_manager.load_static_watches(&digest, session.runtime());
         Self {
             jar_path,
             jad_path,
@@ -103,6 +110,7 @@ impl ActivePlayer {
             pointer_down: false,
             last_pointer: None,
             show_save_slots: false,
+            watch_manager,
             editing_config: None,
         }
     }
@@ -128,6 +136,8 @@ impl ActivePlayer {
             self.session.runtime_mut().resume();
         }
         let frame_nanos = 1_000_000_000u64 / u64::from(self.fps.max(1));
+        self.watch_manager
+            .apply_frozen_values(self.session.runtime_mut());
         if let Err(err) = self.session.drive_scaled(frame_nanos, self.step_budget) {
             let msg = crate::session::format_runtime_error(
                 "MIDlet stopped with fault",
@@ -527,6 +537,10 @@ impl ActivePlayer {
                             egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
                             egui::Color32::WHITE,
                         );
+                        let hud_lines = self.watch_manager.hud_lines(self.session.runtime());
+                        if !hud_lines.is_empty() {
+                            draw_watch_hud(ui, rect, &hud_lines);
+                        }
                         self.handle_viewport_pointer(&response, logical_dims);
                     }
                     ui.add_space(4.0);
@@ -750,5 +764,35 @@ impl ActivePlayer {
             }
             Err(err) => self.status_toast = Some(err),
         }
+    }
+}
+
+fn draw_watch_hud(ui: &egui::Ui, viewport: egui::Rect, lines: &[String]) {
+    let painter = ui.painter().with_clip_rect(viewport);
+    let font = egui::FontId::monospace(12.0);
+    let line_h = 15.0_f32;
+    let max_chars = lines.iter().map(String::len).max().unwrap_or(0);
+    let box_w = ((max_chars as f32) * 7.4 + 14.0).min(viewport.width() - 8.0);
+    let box_h = (lines.len() as f32) * line_h + 8.0;
+    let hud_rect = egui::Rect::from_min_size(
+        egui::pos2(viewport.left() + 6.0, viewport.top() + 6.0),
+        egui::vec2(box_w.max(60.0), box_h),
+    );
+    painter.rect_filled(
+        hud_rect,
+        4.0,
+        egui::Color32::from_rgba_unmultiplied(10, 14, 20, 195),
+    );
+    for (idx, line) in lines.iter().enumerate() {
+        painter.text(
+            egui::pos2(
+                hud_rect.left() + 6.0,
+                hud_rect.top() + 4.0 + (idx as f32) * line_h,
+            ),
+            egui::Align2::LEFT_TOP,
+            line,
+            font.clone(),
+            egui::Color32::from_rgb(155, 240, 175),
+        );
     }
 }

@@ -7,6 +7,7 @@ mod library_view;
 mod player_view;
 mod renderer;
 mod sweep_view;
+mod watch_panel;
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -230,6 +231,7 @@ impl KiloxGuiApp {
         self.library.ensure_entry_loaded(&jar_path);
         self.held_keys.clear();
         self.command_keys.clear();
+        self.dev_panels.reset_for_new_session();
         self.player = Some(active);
         self.tab = ActiveTab::Player;
         self.last_tick = Instant::now();
@@ -347,6 +349,11 @@ impl GuiController for KiloxGuiApp {
             }
         }
 
+        // Re-apply frozen RAM Watch values right before stepping the VM frame.
+        player
+            .watch_manager
+            .apply_frozen_values(player.session.runtime_mut());
+
         // Clamp delta so dragging the window or alt-tabbing does not cause a huge time jump.
         let clamped_nanos = elapsed
             .min(Duration::from_millis(50))
@@ -439,11 +446,16 @@ impl GuiController for KiloxGuiApp {
 
                 egui::Panel::right("dev_inspector_panel")
                     .resizable(true)
-                    .default_size(290.0)
-                    .min_size(220.0)
+                    .default_size(340.0)
+                    .min_size(250.0)
                     .show(ui, |ui| {
-                        self.dev_panels
-                            .show_inspector(ui, &mut player.session, self.fps_ema);
+                        self.dev_panels.show_inspector(
+                            ui,
+                            &mut player.session,
+                            &mut player.watch_manager,
+                            &player.digest_hex,
+                            self.fps_ema,
+                        );
                     });
             }
         }

@@ -4,12 +4,17 @@
 
 use crate::diagnostics::{ConsoleChannel, DiagnosticsHub, TelemetrySnapshot};
 use crate::session::DesktopSession;
+use crate::watch::WatchManager;
+
+use super::watch_panel::WatchAndHeapPanelState;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum InspectorTab {
     Telemetry,
     Threads,
     Rms,
+    Watch,
+    Heap,
 }
 
 pub(super) struct DevPanelsState {
@@ -22,6 +27,7 @@ pub(super) struct DevPanelsState {
     show_audio: bool,
     show_rms: bool,
     show_host: bool,
+    watch_and_heap: WatchAndHeapPanelState,
 }
 
 impl Default for DevPanelsState {
@@ -36,11 +42,15 @@ impl Default for DevPanelsState {
             show_audio: true,
             show_rms: true,
             show_host: true,
+            watch_and_heap: WatchAndHeapPanelState::default(),
         }
     }
 }
 
 impl DevPanelsState {
+    pub(super) fn reset_for_new_session(&mut self) {
+        self.watch_and_heap.reset_for_new_session();
+    }
     pub(super) fn show_console(&mut self, ui: &mut egui::Ui, hub: &mut DiagnosticsHub) {
         ui.horizontal_wrapped(|ui| {
             ui.strong("Console");
@@ -106,16 +116,14 @@ impl DevPanelsState {
         &mut self,
         ui: &mut egui::Ui,
         session: &mut DesktopSession,
+        watches: &mut WatchManager,
+        digest_hex: &str,
         host_fps: f32,
     ) {
         let telemetry = session.telemetry();
 
-        ui.horizontal(|ui| {
-            ui.selectable_value(
-                &mut self.inspector_tab,
-                InspectorTab::Telemetry,
-                "Telemetry",
-            );
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut self.inspector_tab, InspectorTab::Telemetry, "Stats");
             ui.selectable_value(
                 &mut self.inspector_tab,
                 InspectorTab::Threads,
@@ -126,6 +134,12 @@ impl DevPanelsState {
                 InspectorTab::Rms,
                 format!("RMS ({})", telemetry.rms_stores.len()),
             );
+            ui.selectable_value(
+                &mut self.inspector_tab,
+                InspectorTab::Watch,
+                format!("Watch ({})", watches.entries.len()),
+            );
+            ui.selectable_value(&mut self.inspector_tab, InspectorTab::Heap, "Heap");
         });
         ui.separator();
 
@@ -136,6 +150,21 @@ impl DevPanelsState {
                 InspectorTab::Telemetry => show_telemetry_tab(ui, &telemetry, host_fps),
                 InspectorTab::Threads => show_threads_tab(ui, &telemetry),
                 InspectorTab::Rms => show_rms_tab(ui, &telemetry),
+                InspectorTab::Watch => {
+                    if let Some(oid) = self.watch_and_heap.show_watch_tab(
+                        ui,
+                        session.runtime_mut(),
+                        watches,
+                        digest_hex,
+                    ) {
+                        self.watch_and_heap.focus_object(oid);
+                        self.inspector_tab = InspectorTab::Heap;
+                    }
+                }
+                InspectorTab::Heap => {
+                    self.watch_and_heap
+                        .show_heap_tab(ui, session.runtime(), watches);
+                }
             });
     }
 

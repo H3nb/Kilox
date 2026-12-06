@@ -2,6 +2,7 @@
 //! Experimental session state for a closed package and deterministic host boundary.
 
 mod device;
+mod inspect;
 mod locale;
 mod midlet;
 pub use crate::execution::{MidletHeapLimits, MidletHeapProfile};
