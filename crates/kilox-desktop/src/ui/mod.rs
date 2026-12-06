@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use kilox::session::{KeyInput, MidletState};
+use kilox_wgpu::{PublishedScreen, WgpuRenderer3d};
 use minifb::Key;
 use winit::keyboard::KeyCode;
 
@@ -32,7 +33,7 @@ use crate::session::{
 use self::dev_panels::DevPanelsState;
 use self::library_view::{LibraryAction, LibraryViewState};
 use self::player_view::{ActivePlayer, PlayerAction};
-use self::renderer::{run_host_loop, GuiController};
+use self::renderer::{run_host_loop, GpuHostContext, GuiController};
 use self::sweep_view::SweepViewState;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +46,8 @@ enum ActiveTab {
 struct KiloxGuiApp {
     prefs: DesktopPrefs,
     tab: ActiveTab,
+    gpu: Option<GpuHostContext>,
+    pending_initial_jar: Option<PathBuf>,
     library: LibraryViewState,
     player: Option<ActivePlayer>,
     dev_panels: DevPanelsState,
@@ -60,9 +63,11 @@ impl KiloxGuiApp {
     fn new(initial_jar: Option<PathBuf>) -> Self {
         let prefs = DesktopPrefs::load();
         let library = LibraryViewState::new(&prefs);
-        let mut app = Self {
+        Self {
             prefs,
             tab: ActiveTab::Library,
+            gpu: None,
+            pending_initial_jar: initial_jar,
             library,
             player: None,
             dev_panels: DevPanelsState::default(),
@@ -72,15 +77,7 @@ impl KiloxGuiApp {
             last_tick: Instant::now(),
             fps_ema: 60.0,
             launch_error: None,
-        };
-        if let Some(jar_path) = initial_jar {
-            let jad_path = {
-                let candidate = jar_path.with_extension("jad");
-                candidate.is_file().then_some(candidate)
-            };
-            app.launch_midlet(jar_path, jad_path, None);
         }
-        app
     }
 
     fn launch_midlet(
@@ -143,12 +140,52 @@ impl KiloxGuiApp {
             }
         };
 
-        if run_cfg.renderer_3d == Renderer::Gpu {
-            if let Err(err) = crate::gpu_3d::install(&mut runtime, run_cfg.scale_3d.unwrap_or(1)) {
-                self.launch_error = Some(err);
-                return;
+        let mut resident_screen: Option<PublishedScreen> = None;
+        let render_backend_label = if run_cfg.renderer_3d == Renderer::Gpu {
+            let scale = run_cfg.scale_3d.unwrap_or(1);
+            if let Some(gpu) = &self.gpu {
+                let mut renderer = match WgpuRenderer3d::with_screen_scale(
+                    gpu.device.clone(),
+                    gpu.queue.clone(),
+                    scale,
+                ) {
+                    Ok(r) => r,
+                    Err(err) => {
+                        self.launch_error = Some(format!("GPU renderer init failed: {err}"));
+                        return;
+                    }
+                };
+                if let Err(err) =
+                    crate::gpu_3d::check_scale(&renderer, (run_cfg.width, run_cfg.height), scale)
+                {
+                    self.launch_error = Some(err);
+                    return;
+                }
+                renderer.prefer_cpu_immediate_images();
+                match renderer.enable_resident_screen() {
+                    Ok(published) => {
+                        resident_screen = Some(published);
+                    }
+                    Err(err) => {
+                        self.launch_error = Some(format!("GPU resident screen failed: {err}"));
+                        return;
+                    }
+                }
+                runtime.set_renderer_3d(Box::new(renderer));
+                format!(
+                    "GPU ({} · {}) {}x",
+                    gpu.adapter_backend, gpu.adapter_name, scale
+                )
+            } else {
+                if let Err(err) = crate::gpu_3d::install(&mut runtime, scale) {
+                    self.launch_error = Some(err);
+                    return;
+                }
+                format!("GPU (Offscreen) {scale}x")
             }
-        }
+        } else {
+            "CPU / Software".to_owned()
+        };
         save::attach_record_slot(&mut runtime, &run_cfg);
 
         let mut session = DesktopSession::from_runtime(runtime, false);
@@ -156,8 +193,8 @@ impl KiloxGuiApp {
             0,
             ConsoleChannel::Host,
             format!(
-                "Loaded '{}' ({}x{}, {:?})",
-                title, run_cfg.width, run_cfg.height, run_cfg.device_profile
+                "Loaded '{}' ({}x{}, {:?}, {})",
+                title, run_cfg.width, run_cfg.height, run_cfg.device_profile, render_backend_label
             ),
         );
 
@@ -178,10 +215,11 @@ impl KiloxGuiApp {
             jar_path.clone(),
             jad_path,
             title,
-            run_cfg.fps,
-            run_cfg.step_budget,
+            game_cfg,
+            render_backend_label,
             session,
             audio,
+            resident_screen,
         );
         if let Some(err) = boot_err {
             active.fault_banner = Some(err);
@@ -236,6 +274,33 @@ impl KiloxGuiApp {
 }
 
 impl GuiController for KiloxGuiApp {
+    fn on_gpu_ready(&mut self, gpu: GpuHostContext) {
+        self.gpu = Some(gpu);
+        if let Some(jar_path) = self.pending_initial_jar.take() {
+            let jad_path = {
+                let candidate = jar_path.with_extension("jad");
+                candidate.is_file().then_some(candidate)
+            };
+            self.launch_midlet(jar_path, jad_path, None);
+        }
+    }
+
+    fn resident_screen_source(&self) -> Option<(&PublishedScreen, bool)> {
+        if self.tab != ActiveTab::Player {
+            return None;
+        }
+        self.player
+            .as_ref()
+            .and_then(|p| p.resident_screen.as_ref())
+            .map(|screen| (screen, self.prefs.nearest_filter))
+    }
+
+    fn set_resident_texture(&mut self, tex: Option<(egui::TextureId, (u32, u32))>) {
+        if let Some(player) = &mut self.player {
+            player.resident_texture = tex;
+        }
+    }
+
     fn title(&self) -> String {
         match &self.player {
             Some(p) if self.tab == ActiveTab::Player => {
@@ -435,6 +500,14 @@ impl GuiController for KiloxGuiApp {
                                 let jar = p.jar_path.clone();
                                 let jad = p.jad_path.clone();
                                 self.launch_midlet(jar, jad, None);
+                            }
+                        }
+                        Some(PlayerAction::ApplyConfig(new_cfg)) => {
+                            if let Some(p) = &self.player {
+                                let jar = p.jar_path.clone();
+                                let jad = p.jad_path.clone();
+                                self.prefs.set_game_config(&jar, new_cfg.clone());
+                                self.launch_midlet(jar, jad, Some(new_cfg));
                             }
                         }
                         Some(PlayerAction::ToggleMute) => self.toggle_mute(),

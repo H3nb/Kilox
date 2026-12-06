@@ -119,6 +119,7 @@ pub struct DesktopPrefs {
     pub show_keypad: bool,
     pub nearest_filter: bool,
     pub muted: bool,
+    pub default_profile: GameProfileConfig,
     pub per_game: BTreeMap<String, GameProfileConfig>,
 }
 
@@ -132,6 +133,7 @@ impl Default for DesktopPrefs {
             show_keypad: true,
             nearest_filter: true,
             muted: false,
+            default_profile: GameProfileConfig::default(),
             per_game: BTreeMap::new(),
         }
     }
@@ -187,7 +189,10 @@ impl DesktopPrefs {
 
     pub fn game_config_for(&self, jar_path: &Path) -> GameProfileConfig {
         let key = normalize_game_key(jar_path);
-        self.per_game.get(&key).cloned().unwrap_or_default()
+        self.per_game
+            .get(&key)
+            .cloned()
+            .unwrap_or_else(|| self.default_profile.clone())
     }
 
     pub fn set_game_config(&mut self, jar_path: &Path, cfg: GameProfileConfig) {

@@ -30,6 +30,7 @@ pub(super) struct LibraryViewState {
     icons: HashMap<String, egui::TextureHandle>,
     search: String,
     editing_game: Option<(PathBuf, String, GameProfileConfig)>,
+    editing_defaults: Option<GameProfileConfig>,
 }
 
 impl LibraryViewState {
@@ -40,6 +41,7 @@ impl LibraryViewState {
             icons: HashMap::new(),
             search: String::new(),
             editing_game: None,
+            editing_defaults: None,
         }
     }
 
@@ -108,6 +110,21 @@ impl LibraryViewState {
             if prefs.soundfont_path.is_some() && ui.small_button("Clear SF2").clicked() {
                 prefs.soundfont_path = None;
                 prefs.save();
+            }
+            ui.separator();
+            let def = &prefs.default_profile;
+            let render_badge = if def.use_gpu_3d {
+                format!(
+                    "Default: GPU {}x ({}x{})",
+                    def.scale_3d,
+                    def.width * def.scale_3d,
+                    def.height * def.scale_3d
+                )
+            } else {
+                format!("Default: CPU ({}x{})", def.width, def.height)
+            };
+            if ui.button(render_badge).clicked() {
+                self.editing_defaults = Some(prefs.default_profile.clone());
             }
         });
 
@@ -352,6 +369,35 @@ impl LibraryViewState {
             self.editing_game = None;
         }
 
+        // Global default render & resolution modal
+        let mut save_defaults: Option<GameProfileConfig> = None;
+        let mut close_defaults = false;
+        if let Some(cfg) = &mut self.editing_defaults {
+            egui::Window::new("Default Render & Display Settings")
+                .collapsible(false)
+                .resizable(false)
+                .show(ui.ctx(), |ui| {
+                    show_game_profile_editor(ui, cfg);
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        if ui.button("Save Defaults").clicked() {
+                            save_defaults = Some(cfg.clone());
+                            close_defaults = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            close_defaults = true;
+                        }
+                    });
+                });
+        }
+        if let Some(cfg) = save_defaults {
+            prefs.default_profile = cfg;
+            prefs.save();
+        }
+        if close_defaults {
+            self.editing_defaults = None;
+        }
+
         action
     }
 
@@ -372,7 +418,12 @@ impl LibraryViewState {
 
 pub(super) fn show_game_profile_editor(ui: &mut egui::Ui, cfg: &mut GameProfileConfig) {
     ui.horizontal(|ui| {
-        ui.label("Resolution preset:");
+        ui.label("Render mode:");
+        ui.selectable_value(&mut cfg.use_gpu_3d, false, "CPU / Software");
+        ui.selectable_value(&mut cfg.use_gpu_3d, true, "GPU (wgpu)");
+    });
+    ui.horizontal(|ui| {
+        ui.label("Logical resolution:");
         egui::ComboBox::from_id_salt("res_preset")
             .selected_text(format!("{}x{}", cfg.width, cfg.height))
             .show_ui(ui, |ui| {
@@ -392,6 +443,20 @@ pub(super) fn show_game_profile_editor(ui: &mut egui::Ui, cfg: &mut GameProfileC
         ui.add(egui::DragValue::new(&mut cfg.width).range(64..=1024));
         ui.label("x");
         ui.add(egui::DragValue::new(&mut cfg.height).range(64..=1024));
+    });
+    ui.horizontal(|ui| {
+        ui.label("Render resolution:");
+        if cfg.use_gpu_3d {
+            for scale in 1..=4u32 {
+                let label = format!("{scale}x ({}x{})", cfg.width * scale, cfg.height * scale);
+                ui.selectable_value(&mut cfg.scale_3d, scale, label);
+            }
+        } else {
+            ui.weak(format!(
+                "1x ({}x{}) — switch to GPU mode for 2x–4x HD rendering",
+                cfg.width, cfg.height
+            ));
+        }
     });
     ui.horizontal(|ui| {
         ui.label("Device profile:");
@@ -414,13 +479,6 @@ pub(super) fn show_game_profile_editor(ui: &mut egui::Ui, cfg: &mut GameProfileC
                 .speed(1000)
                 .range(1_000..=65_536),
         );
-    });
-    ui.horizontal(|ui| {
-        ui.checkbox(&mut cfg.use_gpu_3d, "Hardware GPU 3D");
-        if cfg.use_gpu_3d {
-            ui.label("HD Scale:");
-            ui.add(egui::DragValue::new(&mut cfg.scale_3d).range(1..=4));
-        }
     });
     ui.checkbox(
         &mut cfg.no_save,

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Safe `winit` + `wgpu` + `egui-wgpu` host window shell for the Kilox desktop GUI.
+//! Safe `winit` + `wgpu` + `egui-wgpu` host window shell for the Kilox desktop GUI,
+//! supporting shared GPU device ownership with `kilox-wgpu` for zero-copy HD 2D/3D presentation.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -7,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use egui_wgpu::{Renderer as EguiRenderer, RendererOptions, ScreenDescriptor};
 use egui_winit::State as EguiWinitState;
-use kilox_wgpu::{create_instance_with, wgpu};
+use kilox_wgpu::{create_instance_with, request_device, wgpu, PublishedScreen};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalSize};
 use winit::event::{ElementState, KeyEvent, WindowEvent};
@@ -15,25 +16,47 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
+/// Shared GPU handles handed to the GUI controller so `WgpuRenderer3d` and
+/// `egui-wgpu` share one surface-compatible device and queue.
+#[derive(Clone)]
+pub(super) struct GpuHostContext {
+    pub device: wgpu::Device,
+    pub queue: wgpu::Queue,
+    pub adapter_name: String,
+    pub adapter_backend: String,
+}
+
 /// Callbacks implemented by the GUI state controller (`ui/mod.rs`).
 pub(super) trait GuiController {
     fn title(&self) -> String;
+    fn on_gpu_ready(&mut self, gpu: GpuHostContext);
     fn tick(&mut self, now: Instant);
+    fn resident_screen_source(&self) -> Option<(&PublishedScreen, bool)>;
+    fn set_resident_texture(&mut self, tex: Option<(egui::TextureId, (u32, u32))>);
     fn render_ui(&mut self, ui: &mut egui::Ui);
     fn on_key_event(&mut self, code: KeyCode, pressed: bool, repeat: bool);
     fn on_dropped_file(&mut self, path: PathBuf);
     fn wants_continuous_repaint(&self) -> bool;
 }
 
+struct RegisteredResidentTexture {
+    texture: wgpu::Texture,
+    filter: wgpu::FilterMode,
+    id: egui::TextureId,
+}
+
 struct GpuSurfaceState {
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
     queue: wgpu::Queue,
+    adapter_name: String,
+    adapter_backend: String,
     config: wgpu::SurfaceConfiguration,
     egui_renderer: EguiRenderer,
     egui_winit: EguiWinitState,
     egui_ctx: egui::Context,
     window: Arc<Window>,
+    resident_tex: Option<RegisteredResidentTexture>,
 }
 
 impl GpuSurfaceState {
@@ -57,28 +80,35 @@ impl GpuSurfaceState {
             .create_surface(Arc::clone(&window))
             .map_err(|err| format!("failed to create GPU surface: {err}"))?;
 
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: Some(&surface),
-            force_fallback_adapter: false,
-        }))
-        .or_else(|_| {
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::LowPower,
-                compatible_surface: Some(&surface),
-                force_fallback_adapter: true,
-            }))
-        })
-        .map_err(|err| format!("no compatible graphics adapter found: {err}"))?;
+        let (adapter, device, queue) =
+            match pollster::block_on(request_device(&instance, Some(&surface))) {
+                Ok(gpu) => gpu,
+                Err(_) => {
+                    let adapter = pollster::block_on(instance.request_adapter(
+                        &wgpu::RequestAdapterOptions {
+                            power_preference: wgpu::PowerPreference::LowPower,
+                            compatible_surface: Some(&surface),
+                            force_fallback_adapter: true,
+                        },
+                    ))
+                    .map_err(|err| format!("no compatible graphics adapter found: {err}"))?;
+                    let (device, queue) = pollster::block_on(
+                        adapter.request_device(&wgpu::DeviceDescriptor {
+                            label: Some("kilox-gui-fallback-device"),
+                            required_features: wgpu::Features::empty(),
+                            required_limits: wgpu::Limits::downlevel_defaults()
+                                .using_resolution(adapter.limits()),
+                            ..Default::default()
+                        }),
+                    )
+                    .map_err(|err| format!("failed to open fallback graphics device: {err}"))?;
+                    (adapter, device, queue)
+                }
+            };
 
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("kilox-gui-device"),
-            required_features: wgpu::Features::empty(),
-            required_limits:
-                wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits()),
-            ..Default::default()
-        }))
-        .map_err(|err| format!("failed to open graphics device: {err}"))?;
+        let adapter_info = adapter.get_info();
+        let adapter_name = adapter_info.name;
+        let adapter_backend = format!("{:?}", adapter_info.backend);
 
         let caps = surface.get_capabilities(&adapter);
         let format = caps
@@ -134,12 +164,24 @@ impl GpuSurfaceState {
             surface,
             device,
             queue,
+            adapter_name,
+            adapter_backend,
             config,
             egui_renderer,
             egui_winit,
             egui_ctx,
             window,
+            resident_tex: None,
         })
+    }
+
+    fn host_context(&self) -> GpuHostContext {
+        GpuHostContext {
+            device: self.device.clone(),
+            queue: self.queue.clone(),
+            adapter_name: self.adapter_name.clone(),
+            adapter_backend: self.adapter_backend.clone(),
+        }
     }
 
     fn resize(&mut self, size: PhysicalSize<u32>) {
@@ -151,10 +193,73 @@ impl GpuSurfaceState {
         self.surface.configure(&self.device, &self.config);
     }
 
+    fn sync_resident_texture<C: GuiController>(&mut self, controller: &mut C) {
+        let published = controller
+            .resident_screen_source()
+            .and_then(|(src, nearest)| src.texture().ok().flatten().map(|tex| (tex, nearest)));
+
+        let Some((texture, nearest)) = published else {
+            if let Some(old) = self.resident_tex.take() {
+                self.egui_renderer.free_texture(&old.id);
+            }
+            controller.set_resident_texture(None);
+            return;
+        };
+
+        let filter = if nearest {
+            wgpu::FilterMode::Nearest
+        } else {
+            wgpu::FilterMode::Linear
+        };
+        let dims = (texture.width(), texture.height());
+
+        if let Some(existing) = &mut self.resident_tex {
+            if existing.texture == texture && existing.filter == filter {
+                controller.set_resident_texture(Some((existing.id, dims)));
+                return;
+            }
+            // egui's shader expects non-sRGB-aware gamma-encoded Rgba8Unorm textures.
+            let view = texture.create_view(&wgpu::TextureViewDescriptor {
+                format: Some(wgpu::TextureFormat::Rgba8Unorm),
+                usage: Some(wgpu::TextureUsages::TEXTURE_BINDING),
+                mip_level_count: Some(1),
+                ..Default::default()
+            });
+            self.egui_renderer.update_egui_texture_from_wgpu_texture(
+                &self.device,
+                &view,
+                filter,
+                existing.id,
+            );
+            existing.texture = texture;
+            existing.filter = filter;
+            controller.set_resident_texture(Some((existing.id, dims)));
+            return;
+        }
+
+        let view = texture.create_view(&wgpu::TextureViewDescriptor {
+            format: Some(wgpu::TextureFormat::Rgba8Unorm),
+            usage: Some(wgpu::TextureUsages::TEXTURE_BINDING),
+            mip_level_count: Some(1),
+            ..Default::default()
+        });
+        let id = self
+            .egui_renderer
+            .register_native_texture(&self.device, &view, filter);
+        self.resident_tex = Some(RegisteredResidentTexture {
+            texture,
+            filter,
+            id,
+        });
+        controller.set_resident_texture(Some((id, dims)));
+    }
+
     fn render<C: GuiController>(&mut self, controller: &mut C) {
         if self.config.width == 0 || self.config.height == 0 {
             return;
         }
+
+        self.sync_resident_texture(controller);
 
         let raw_input = self.egui_winit.take_egui_input(&self.window);
         let full_output = self.egui_ctx.run_ui(raw_input, |ui| {
@@ -270,7 +375,9 @@ impl<C: GuiController> ApplicationHandler for HostApp<C> {
         let title = self.controller.title();
         match GpuSurfaceState::new(event_loop, &title) {
             Ok(gpu) => {
-                self.last_title = title;
+                self.controller.on_gpu_ready(gpu.host_context());
+                self.last_title = self.controller.title();
+                gpu.window.set_title(&self.last_title);
                 gpu.window.request_redraw();
                 self.gpu = Some(gpu);
             }

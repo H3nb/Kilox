@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 use kilox::session::{KeyInput, MidletState, PointerInput};
 use kilox::surface::Point;
+use kilox_wgpu::PublishedScreen;
 
 use crate::audio::DesktopAudio;
 use crate::diagnostics::ConsoleChannel;
@@ -15,9 +16,14 @@ use crate::keymap::{
     KEY_DOWN, KEY_FIRE, KEY_GAME_C, KEY_GAME_D, KEY_LEFT, KEY_RIGHT, KEY_SOFT_LEFT, KEY_SOFT_RIGHT,
     KEY_UP,
 };
-use crate::library::{save_slot_paths, save_slot_size, DesktopPrefs, SAVE_SLOT_COUNT};
+use crate::library::{
+    save_slot_paths, save_slot_size, DesktopPrefs, GameProfileConfig, RESOLUTION_PRESETS,
+    SAVE_SLOT_COUNT,
+};
 use crate::save::digest_hex;
 use crate::session::{visible_command_labels, write_png, DesktopSession};
+
+use super::library_view::show_game_profile_editor;
 
 const SPEED_PRESETS: &[(f32, &str)] = &[
     (0.25, "0.25x"),
@@ -30,6 +36,7 @@ const SPEED_PRESETS: &[(f32, &str)] = &[
 
 pub(super) enum PlayerAction {
     Reload,
+    ApplyConfig(GameProfileConfig),
     ToggleMute,
     CloseSession,
 }
@@ -39,6 +46,8 @@ pub(super) struct ActivePlayer {
     pub jad_path: Option<PathBuf>,
     pub title: String,
     pub digest_hex: String,
+    pub config: GameProfileConfig,
+    pub render_backend_label: String,
     pub fps: u32,
     pub step_budget: usize,
     pub session: DesktopSession,
@@ -46,43 +55,55 @@ pub(super) struct ActivePlayer {
     pub paused: bool,
     pub fault_banner: Option<String>,
     pub status_toast: Option<String>,
+    pub resident_screen: Option<PublishedScreen>,
+    pub resident_texture: Option<(egui::TextureId, (u32, u32))>,
     screen_texture: Option<egui::TextureHandle>,
     rgba_scratch: Vec<u8>,
     virtual_held_keys: BTreeSet<i32>,
     pointer_down: bool,
     last_pointer: Option<Point>,
     pub show_save_slots: bool,
+    editing_config: Option<GameProfileConfig>,
 }
 
 impl ActivePlayer {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         jar_path: PathBuf,
         jad_path: Option<PathBuf>,
         title: String,
-        fps: u32,
-        step_budget: usize,
+        config: GameProfileConfig,
+        render_backend_label: String,
         session: DesktopSession,
         audio: Option<DesktopAudio>,
+        resident_screen: Option<PublishedScreen>,
     ) -> Self {
         let digest = digest_hex(session.runtime().package_digest());
+        let fps = config.fps.max(1);
+        let step_budget = config.step_budget;
         Self {
             jar_path,
             jad_path,
             title,
             digest_hex: digest,
-            fps: fps.max(1),
+            config,
+            render_backend_label,
+            fps,
             step_budget,
             session,
             audio,
             paused: false,
             fault_banner: None,
             status_toast: None,
+            resident_screen,
+            resident_texture: None,
             screen_texture: None,
             rgba_scratch: Vec::new(),
             virtual_held_keys: BTreeSet::new(),
             pointer_down: false,
             last_pointer: None,
             show_save_slots: false,
+            editing_config: None,
         }
     }
 
@@ -139,7 +160,7 @@ impl ActivePlayer {
                     self.status_toast = Some(format!("Slot {slot} write error: {err}"));
                     return;
                 }
-                if let Some(surface) = self.session.runtime().session().presented_surface() {
+                if let Ok(Some(surface)) = self.session.runtime_mut().read_presented_surface() {
                     let _ = write_png(&thumb_path, surface);
                 }
                 self.status_toast = Some(format!(
@@ -316,6 +337,104 @@ impl ActivePlayer {
             }
         });
 
+        // Render mode & resolution control bar
+        ui.add_space(3.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.weak("Render:");
+            if ui
+                .selectable_label(!self.config.use_gpu_3d, "CPU")
+                .on_hover_text("CPU / Software rasterizer (1x logical resolution)")
+                .clicked()
+                && self.config.use_gpu_3d
+            {
+                let mut next = self.config.clone();
+                next.use_gpu_3d = false;
+                next.scale_3d = 1;
+                action = Some(PlayerAction::ApplyConfig(next));
+            }
+            if ui
+                .selectable_label(self.config.use_gpu_3d, "GPU")
+                .on_hover_text("Hardware GPU renderer (wgpu) with optional 2x–4x HD scaling")
+                .clicked()
+                && !self.config.use_gpu_3d
+            {
+                let mut next = self.config.clone();
+                next.use_gpu_3d = true;
+                action = Some(PlayerAction::ApplyConfig(next));
+            }
+
+            ui.separator();
+            ui.weak("Scale:");
+            let active_scale = if self.config.use_gpu_3d {
+                self.config.scale_3d
+            } else {
+                1
+            };
+            let scale_label = format!(
+                "{active_scale}x ({}x{})",
+                self.config.width * active_scale,
+                self.config.height * active_scale
+            );
+            egui::ComboBox::from_id_salt("player_scale_combo")
+                .width(126.0)
+                .selected_text(scale_label)
+                .show_ui(ui, |ui| {
+                    for scale in 1..=4u32 {
+                        let label = format!(
+                            "{scale}x ({}x{}){}",
+                            self.config.width * scale,
+                            self.config.height * scale,
+                            if scale > 1 { " GPU HD" } else { "" }
+                        );
+                        if ui.selectable_label(active_scale == scale, label).clicked() {
+                            let mut next = self.config.clone();
+                            next.scale_3d = scale;
+                            if scale > 1 {
+                                next.use_gpu_3d = true;
+                            }
+                            action = Some(PlayerAction::ApplyConfig(next));
+                        }
+                    }
+                });
+
+            ui.separator();
+            ui.weak("Screen:");
+            egui::ComboBox::from_id_salt("player_res_combo")
+                .width(88.0)
+                .selected_text(format!("{}x{}", self.config.width, self.config.height))
+                .show_ui(ui, |ui| {
+                    for &(w, h, label) in RESOLUTION_PRESETS {
+                        if ui
+                            .selectable_label(
+                                self.config.width == w && self.config.height == h,
+                                label,
+                            )
+                            .clicked()
+                            && (self.config.width != w || self.config.height != h)
+                        {
+                            let mut next = self.config.clone();
+                            next.width = w;
+                            next.height = h;
+                            action = Some(PlayerAction::ApplyConfig(next));
+                        }
+                    }
+                });
+
+            if ui.button("Settings...").clicked() {
+                self.editing_config = Some(self.config.clone());
+            }
+
+            ui.separator();
+            let phys_dims = self
+                .resident_texture
+                .map(|(_, dims)| dims)
+                .unwrap_or((self.config.width, self.config.height));
+            ui.weak(format!(
+                "{} | {}x{}",
+                self.render_backend_label, phys_dims.0, phys_dims.1
+            ));
+        });
+
         // Optional save-slots strip
         if self.show_save_slots {
             ui.add_space(4.0);
@@ -364,14 +483,16 @@ impl ActivePlayer {
         ui.separator();
 
         // Main center area: MIDlet viewport + optional Virtual Phone Keypad side-by-side
-        self.sync_screen_texture(ui.ctx(), prefs.nearest_filter);
+        if self.resident_texture.is_none() {
+            self.sync_screen_texture(ui.ctx(), prefs.nearest_filter);
+        }
         let logical_dims = self
             .session
             .runtime()
             .session()
             .presented_surface()
             .map(|s| s.dimensions())
-            .unwrap_or((240, 320));
+            .unwrap_or((self.config.width, self.config.height));
         let commands = visible_command_labels(self.session.runtime());
 
         ui.horizontal_top(|ui| {
@@ -390,10 +511,21 @@ impl ActivePlayer {
             ui.vertical(|ui| {
                 ui.set_width(avail_w);
                 ui.vertical_centered(|ui| {
-                    if let Some(tex) = &self.screen_texture {
-                        let response = ui.add(
-                            egui::Image::new((tex.id(), egui::vec2(draw_w, draw_h)))
-                                .sense(egui::Sense::click_and_drag()),
+                    let active_tex_id = self
+                        .resident_texture
+                        .map(|(id, _)| id)
+                        .or_else(|| self.screen_texture.as_ref().map(egui::TextureHandle::id));
+                    if let Some(tex_id) = active_tex_id {
+                        let (rect, response) = ui.allocate_exact_size(
+                            egui::vec2(draw_w, draw_h),
+                            egui::Sense::click_and_drag(),
+                        );
+                        ui.painter().rect_filled(rect, 0.0, egui::Color32::BLACK);
+                        ui.painter().image(
+                            tex_id,
+                            rect,
+                            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                            egui::Color32::WHITE,
                         );
                         self.handle_viewport_pointer(&response, logical_dims);
                     }
@@ -442,6 +574,29 @@ impl ActivePlayer {
                 self.show_virtual_keypad(ui);
             }
         });
+
+        let mut close_settings = false;
+        if let Some(cfg) = &mut self.editing_config {
+            egui::Window::new(format!("Settings: {}", self.title))
+                .collapsible(false)
+                .resizable(false)
+                .show(ui.ctx(), |ui| {
+                    show_game_profile_editor(ui, cfg);
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        if ui.button("Apply & Reload").clicked() {
+                            action = Some(PlayerAction::ApplyConfig(cfg.clone()));
+                            close_settings = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            close_settings = true;
+                        }
+                    });
+                });
+        }
+        if close_settings {
+            self.editing_config = None;
+        }
 
         action
     }
@@ -578,9 +733,16 @@ impl ActivePlayer {
         else {
             return;
         };
-        let Some(surface) = self.session.runtime().session().presented_surface() else {
-            self.status_toast = Some("No screen frame available".to_owned());
-            return;
+        let surface = match self.session.runtime_mut().read_presented_surface() {
+            Ok(Some(surface)) => surface,
+            Ok(None) => {
+                self.status_toast = Some("No screen frame available".to_owned());
+                return;
+            }
+            Err(err) => {
+                self.status_toast = Some(format!("Failed to read GPU frame: {err:?}"));
+                return;
+            }
         };
         match write_png(&path, surface) {
             Ok(()) => {
