@@ -1,0 +1,495 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Focused fast-path helpers used by `hot_loop` to keep the dispatch loop
+//! compact while preserving exact parity with `interpreter.rs`.
+
+use std::collections::VecDeque;
+
+use super::heap::ObjectHeap;
+use super::{
+    distinct_objects_mut, is_array_class, ClassEnvironment, ClassId, FieldProgram, MonitorRecord,
+    ObjectBody, ObjectId, ObjectRecord, Value, ValueType,
+};
+
+/// Mutable scheduler monitor state threaded into `IntMachine::run_hot_burst`.
+pub(super) struct HotMonitorContext<'a> {
+    pub(super) thread_id: u64,
+    pub(super) monitors: &'a mut [Option<MonitorRecord>],
+    pub(super) active_monitors: &'a mut Vec<usize>,
+    /// True when any context is waiting in `SchedulerBlock::ObjectWaitReacquire`.
+    /// Invariant across a hot burst because wait/notify always fall back.
+    pub(super) has_wait_reacquire: bool,
+}
+
+#[inline(always)]
+pub(super) fn is_incomplete(objects: &[ObjectRecord], value: Value) -> bool {
+    match value {
+        Value::UninitializedObject(_) => true,
+        Value::Object(id) => {
+            super::heap_object(objects, id).is_some_and(|object| !object.construction_complete)
+        }
+        _ => false,
+    }
+}
+
+#[inline(always)]
+fn monitor_ready_fast(object: &ObjectRecord) -> bool {
+    object.construction_complete || matches!(object.class, ClassId::User(_))
+}
+
+/// Acquires an uncontended monitor in-place. Returns `false` without mutating
+/// any state if the monitor is contended, not ready, or requires slow-path
+/// error handling.
+#[inline]
+pub(super) fn try_acquire_uncontended(
+    objects: &ObjectHeap,
+    obj_idx: usize,
+    ctx: &mut HotMonitorContext<'_>,
+) -> bool {
+    let Some(object) = objects.get(obj_idx) else {
+        return false;
+    };
+    if !monitor_ready_fast(object) {
+        return false;
+    }
+    let Some(slot) = ctx.monitors.get_mut(obj_idx) else {
+        return false;
+    };
+    match slot {
+        None => {
+            if ctx.active_monitors.len() == ctx.active_monitors.capacity()
+                && ctx.active_monitors.try_reserve(1).is_err()
+            {
+                return false;
+            }
+            *slot = Some(MonitorRecord {
+                owner_thread: Some(ctx.thread_id),
+                reentry_count: 1,
+                entry_queue: VecDeque::new(),
+            });
+            if let Err(pos) = ctx.active_monitors.binary_search(&obj_idx) {
+                ctx.active_monitors.insert(pos, obj_idx);
+            }
+            true
+        }
+        Some(monitor) if monitor.owner_thread == Some(ctx.thread_id) => {
+            let Some(next) = monitor.reentry_count.checked_add(1) else {
+                return false;
+            };
+            monitor.reentry_count = next;
+            true
+        }
+        Some(monitor) if monitor.owner_thread.is_none() && monitor.entry_queue.is_empty() => {
+            monitor.owner_thread = Some(ctx.thread_id);
+            monitor.reentry_count = 1;
+            true
+        }
+        Some(_) => false,
+    }
+}
+
+/// Releases one claim on an uncontended monitor held by `ctx.thread_id`,
+/// verifying `reentry_count >= min_reentry` (structured locking parity).
+/// Returns `false` without mutating any state if waiters must be woken or if
+/// the slow path must report `IllegalMonitorStateException`/`InvalidMonitorState`.
+#[inline]
+pub(super) fn try_release_uncontended(
+    objects: &ObjectHeap,
+    obj_idx: usize,
+    min_reentry: usize,
+    ctx: &mut HotMonitorContext<'_>,
+) -> bool {
+    let Some(object) = objects.get(obj_idx) else {
+        return false;
+    };
+    if !monitor_ready_fast(object) {
+        return false;
+    }
+    let Some(slot) = ctx.monitors.get_mut(obj_idx) else {
+        return false;
+    };
+    let Some(monitor) = slot.as_mut() else {
+        return false;
+    };
+    if monitor.owner_thread != Some(ctx.thread_id) || (monitor.reentry_count as usize) < min_reentry
+    {
+        return false;
+    }
+    if monitor.reentry_count > 1 {
+        monitor.reentry_count -= 1;
+        return true;
+    }
+    if !monitor.entry_queue.is_empty() || ctx.has_wait_reacquire {
+        return false;
+    }
+    *slot = None;
+    if let Ok(pos) = ctx.active_monitors.binary_search(&obj_idx) {
+        ctx.active_monitors.remove(pos);
+    }
+    true
+}
+
+/// Fast-path `AASTORE` for reference arrays. Returns `false` without mutating
+/// any state on null array, out-of-bounds, or `ArrayStoreException`.
+#[inline]
+pub(super) fn try_astore_ref_fast(
+    objects: &mut ObjectHeap,
+    class_env: &ClassEnvironment,
+    array_val: Value,
+    index: i32,
+    reference: Value,
+    check_incomplete: bool,
+    incomplete_clean: &mut bool,
+) -> bool {
+    let Value::Object(arr_id) = array_val else {
+        return false;
+    };
+    let Some(arr_idx) = objects.index_of(arr_id) else {
+        return false;
+    };
+    let arr_class = objects[arr_idx].class;
+    let Some(arr_len) = objects[arr_idx].array_len() else {
+        return false;
+    };
+    let idx = index as usize;
+    if idx >= arr_len {
+        return false;
+    }
+    let store_id = match reference {
+        Value::Null => ObjectId(0),
+        Value::Object(val_id) => {
+            let Some(val_idx) = objects.index_of(val_id) else {
+                return false;
+            };
+            if arr_class != ClassId::ObjectArray {
+                let Some(component) = class_env.reference_component(arr_class) else {
+                    return false;
+                };
+                let val_class = objects[val_idx].class;
+                if val_class != component && !class_env.is_assignable(val_class, component) {
+                    return false;
+                }
+            }
+            val_id
+        }
+        _ => return false,
+    };
+    let ObjectBody::ReferenceArray(values) = &mut objects[arr_idx].body else {
+        return false;
+    };
+    let previous = values[idx];
+    values[idx] = store_id;
+    if check_incomplete
+        && previous.0 != 0
+        && objects
+            .index_of(previous)
+            .is_some_and(|idx| !objects[idx].construction_complete)
+    {
+        *incomplete_clean = false;
+    }
+    true
+}
+
+/// Fast-path `PutField` for reference fields on an exact `field.owner` instance.
+/// Returns `false` without mutating any state on null, subclass, or type mismatch.
+#[inline]
+pub(super) fn try_put_field_ref_fast(
+    objects: &mut ObjectHeap,
+    class_env: &ClassEnvironment,
+    field: &FieldProgram,
+    receiver: Value,
+    value: Value,
+    check_incomplete: bool,
+    incomplete_clean: &mut bool,
+) -> bool {
+    let Value::Object(recv_id) = receiver else {
+        return false;
+    };
+    let Some(obj_idx) = objects.index_of(recv_id) else {
+        return false;
+    };
+    if objects[obj_idx].class != field.owner {
+        return false;
+    }
+    let ValueType::Reference(expected) = field.value_type else {
+        return false;
+    };
+    match value {
+        Value::Null => {}
+        Value::Object(val_id) => {
+            let Some(val_idx) = objects.index_of(val_id) else {
+                return false;
+            };
+            let val_class = objects[val_idx].class;
+            if val_class != expected
+                && expected != ClassId::Object
+                && !class_env.is_assignable(val_class, expected)
+            {
+                return false;
+            }
+        }
+        _ => return false,
+    }
+    let Some(fields) = objects[obj_idx].instance_fields_mut() else {
+        return false;
+    };
+    let cell = &mut fields[field.slot];
+    let previous = *cell;
+    *cell = value;
+    if check_incomplete && is_incomplete(objects, previous) {
+        *incomplete_clean = false;
+    }
+    true
+}
+
+/// Fast-path `System.arraycopy` for same-class arrays (all primitive arrays and
+/// exact-type reference arrays). Returns `false` without mutating any state on
+/// any exception condition or cross-type reference array copy.
+#[inline]
+pub(super) fn try_array_copy_fast(
+    objects: &mut ObjectHeap,
+    source: Value,
+    source_offset: i32,
+    destination: Value,
+    destination_offset: i32,
+    length: i32,
+) -> bool {
+    if source_offset < 0 || destination_offset < 0 || length < 0 {
+        return false;
+    }
+    let (Value::Object(src_id), Value::Object(dst_id)) = (source, destination) else {
+        return false;
+    };
+    let Some(src_idx) = objects.index_of(src_id) else {
+        return false;
+    };
+    let Some(dst_idx) = objects.index_of(dst_id) else {
+        return false;
+    };
+    let src_class = objects[src_idx].class;
+    if src_class != objects[dst_idx].class || !is_array_class(src_class) {
+        return false;
+    }
+    let Some(src_len) = objects[src_idx].array_len() else {
+        return false;
+    };
+    let Some(dst_len) = objects[dst_idx].array_len() else {
+        return false;
+    };
+    let src_off = source_offset as usize;
+    let dst_off = destination_offset as usize;
+    let len = length as usize;
+    let Some(src_end) = src_off.checked_add(len).filter(|&end| end <= src_len) else {
+        return false;
+    };
+    let Some(dst_end) = dst_off.checked_add(len).filter(|&end| end <= dst_len) else {
+        return false;
+    };
+    if src_idx == dst_idx {
+        match &mut objects[src_idx].body {
+            ObjectBody::ByteArray(v) => v.copy_within(src_off..src_end, dst_off),
+            ObjectBody::CharArray(v) => v.copy_within(src_off..src_end, dst_off),
+            ObjectBody::IntArray(v) => v.copy_within(src_off..src_end, dst_off),
+            ObjectBody::ShortArray(v) => v.copy_within(src_off..src_end, dst_off),
+            ObjectBody::BooleanArray(v) => v.copy_within(src_off..src_end, dst_off),
+            ObjectBody::LongArray(v) => v.copy_within(src_off..src_end, dst_off),
+            ObjectBody::FloatArray(v) => v.copy_within(src_off..src_end, dst_off),
+            ObjectBody::DoubleArray(v) => v.copy_within(src_off..src_end, dst_off),
+            ObjectBody::ReferenceArray(v) => v.copy_within(src_off..src_end, dst_off),
+            _ => return false,
+        }
+    } else {
+        let (src_obj, dst_obj) = distinct_objects_mut(objects, src_idx, dst_idx);
+        match (&src_obj.body, &mut dst_obj.body) {
+            (ObjectBody::ByteArray(from), ObjectBody::ByteArray(to)) => {
+                to[dst_off..dst_end].copy_from_slice(&from[src_off..src_end]);
+            }
+            (ObjectBody::CharArray(from), ObjectBody::CharArray(to)) => {
+                to[dst_off..dst_end].copy_from_slice(&from[src_off..src_end]);
+            }
+            (ObjectBody::IntArray(from), ObjectBody::IntArray(to)) => {
+                to[dst_off..dst_end].copy_from_slice(&from[src_off..src_end]);
+            }
+            (ObjectBody::ShortArray(from), ObjectBody::ShortArray(to)) => {
+                to[dst_off..dst_end].copy_from_slice(&from[src_off..src_end]);
+            }
+            (ObjectBody::BooleanArray(from), ObjectBody::BooleanArray(to)) => {
+                to[dst_off..dst_end].copy_from_slice(&from[src_off..src_end]);
+            }
+            (ObjectBody::LongArray(from), ObjectBody::LongArray(to)) => {
+                to[dst_off..dst_end].copy_from_slice(&from[src_off..src_end]);
+            }
+            (ObjectBody::FloatArray(from), ObjectBody::FloatArray(to)) => {
+                to[dst_off..dst_end].copy_from_slice(&from[src_off..src_end]);
+            }
+            (ObjectBody::DoubleArray(from), ObjectBody::DoubleArray(to)) => {
+                to[dst_off..dst_end].copy_from_slice(&from[src_off..src_end]);
+            }
+            (ObjectBody::ReferenceArray(from), ObjectBody::ReferenceArray(to)) => {
+                to[dst_off..dst_end].copy_from_slice(&from[src_off..src_end]);
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// Fast-path `String.getChars(int, int, char[], int)`. Returns `false` without
+/// mutating any state on null, invalid range, or out-of-bounds.
+#[inline]
+pub(super) fn try_string_get_chars_fast(
+    objects: &mut ObjectHeap,
+    receiver: Value,
+    src_begin: i32,
+    src_end: i32,
+    dst: Value,
+    dst_begin: i32,
+) -> bool {
+    let (Value::Object(src_id), Value::Object(dst_id)) = (receiver, dst) else {
+        return false;
+    };
+    let Some(src_idx) = objects.index_of(src_id) else {
+        return false;
+    };
+    let Some(dst_idx) = objects.index_of(dst_id) else {
+        return false;
+    };
+    if src_idx == dst_idx {
+        return false;
+    }
+    if objects[src_idx].class != ClassId::String || !objects[src_idx].construction_complete {
+        return false;
+    }
+    let (source, destination) = distinct_objects_mut(objects, src_idx, dst_idx);
+    let (ObjectBody::String { value, .. }, ObjectBody::CharArray(units)) =
+        (&source.body, &mut destination.body)
+    else {
+        return false;
+    };
+    value
+        .get_chars(src_begin, src_end, units, dst_begin)
+        .is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ready_heap(count: usize) -> ObjectHeap {
+        let mut heap = ObjectHeap::new();
+        for i in 1..=count {
+            heap.push(ObjectRecord {
+                id: ObjectId(i as u64),
+                class: ClassId::Object,
+                body: ObjectBody::Instance(Vec::new()),
+                construction_complete: true,
+                throwable_trace: None,
+            });
+        }
+        heap
+    }
+
+    #[test]
+    fn uncontended_monitor_helpers_preserve_state_on_contention_waiters_and_overflow() {
+        let heap = ready_heap(2);
+        let mut monitors = vec![None; 2];
+        let mut active = Vec::new();
+
+        // Acquire fresh monitor and re-enter once.
+        {
+            let mut ctx = HotMonitorContext {
+                thread_id: 1,
+                monitors: &mut monitors,
+                active_monitors: &mut active,
+                has_wait_reacquire: false,
+            };
+            assert!(try_acquire_uncontended(&heap, 0, &mut ctx));
+            assert!(try_acquire_uncontended(&heap, 0, &mut ctx));
+        }
+        assert_eq!(active, vec![0]);
+        assert_eq!(monitors[0].as_ref().unwrap().reentry_count, 2);
+
+        // Contention by another thread must fall back without mutating monitor state.
+        {
+            let mut ctx = HotMonitorContext {
+                thread_id: 2,
+                monitors: &mut monitors,
+                active_monitors: &mut active,
+                has_wait_reacquire: false,
+            };
+            assert!(!try_acquire_uncontended(&heap, 0, &mut ctx));
+            assert!(!try_release_uncontended(&heap, 0, 1, &mut ctx));
+        }
+        assert_eq!(monitors[0].as_ref().unwrap().owner_thread, Some(1));
+        assert_eq!(monitors[0].as_ref().unwrap().reentry_count, 2);
+
+        // Reentry > 1 can decrement even if has_wait_reacquire is true (ownership stays held).
+        {
+            let mut ctx = HotMonitorContext {
+                thread_id: 1,
+                monitors: &mut monitors,
+                active_monitors: &mut active,
+                has_wait_reacquire: true,
+            };
+            assert!(try_release_uncontended(&heap, 0, 1, &mut ctx));
+            // Final release with has_wait_reacquire must fall back to wake waiter.
+            assert!(!try_release_uncontended(&heap, 0, 1, &mut ctx));
+        }
+        assert_eq!(monitors[0].as_ref().unwrap().reentry_count, 1);
+
+        // Structured-lock min_reentry violation must fall back without mutating.
+        {
+            let mut ctx = HotMonitorContext {
+                thread_id: 1,
+                monitors: &mut monitors,
+                active_monitors: &mut active,
+                has_wait_reacquire: false,
+            };
+            assert!(!try_release_uncontended(&heap, 0, 2, &mut ctx));
+        }
+        assert_eq!(monitors[0].as_ref().unwrap().reentry_count, 1);
+
+        // Final release with non-empty entry_queue must fall back to wake contenders.
+        monitors[0].as_mut().unwrap().entry_queue.push_back(2);
+        {
+            let mut ctx = HotMonitorContext {
+                thread_id: 1,
+                monitors: &mut monitors,
+                active_monitors: &mut active,
+                has_wait_reacquire: false,
+            };
+            assert!(!try_release_uncontended(&heap, 0, 1, &mut ctx));
+        }
+        monitors[0].as_mut().unwrap().entry_queue.clear();
+
+        // Final uncontended release clears slot and removes from active_monitors.
+        {
+            let mut ctx = HotMonitorContext {
+                thread_id: 1,
+                monitors: &mut monitors,
+                active_monitors: &mut active,
+                has_wait_reacquire: false,
+            };
+            assert!(try_release_uncontended(&heap, 0, 1, &mut ctx));
+        }
+        assert!(monitors[0].is_none());
+        assert!(active.is_empty());
+
+        // Reentry overflow must fall back without wrapping.
+        monitors[1] = Some(MonitorRecord {
+            owner_thread: Some(1),
+            reentry_count: u32::MAX,
+            entry_queue: VecDeque::new(),
+        });
+        active.push(1);
+        {
+            let mut ctx = HotMonitorContext {
+                thread_id: 1,
+                monitors: &mut monitors,
+                active_monitors: &mut active,
+                has_wait_reacquire: false,
+            };
+            assert!(!try_acquire_uncontended(&heap, 1, &mut ctx));
+        }
+        assert_eq!(monitors[1].as_ref().unwrap().reentry_count, u32::MAX);
+    }
+}

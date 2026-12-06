@@ -24,6 +24,7 @@ mod form_render;
 mod game_canvas;
 mod game_canvas_binding;
 mod gc;
+mod hot_helpers;
 mod hot_loop;
 mod hot_ops;
 mod http_connection;

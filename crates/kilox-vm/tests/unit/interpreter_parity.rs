@@ -20,7 +20,7 @@ fn compare_until_return(entry: &[u8], expected: i32) -> (IntMachine, Vec<(usize,
         let hot = fast.incomplete_clean
             && fast.objects.len() < fast.heap_limits.object_records
             && fast.can_enter_hot_burst(frame)
-            && fast.run_hot_burst(1, 0) == 1;
+            && fast.run_hot_burst(1, 0, None) == 1;
         let expected_step = slow.step();
         if hot {
             if !executed_hot.contains(&(method, op)) {
@@ -171,7 +171,7 @@ fn hot_scheduler_preserves_quantum_and_state_at_slice_boundaries() {
         .enumerate()
     {
         let hot_stop = hot.run_with_session(steps, &mut FixedTime);
-        let slow_stop = slow.run(steps);
+        let slow_stop = slow.run_with(steps, |vm| vm.step_with_session(Some(&mut FixedTime)));
         assert_eq!(hot_stop, slow_stop, "slice {slice}");
         assert!(
             hot == slow,
@@ -192,4 +192,272 @@ fn hot_scheduler_preserves_quantum_and_state_at_slice_boundaries() {
         assert_eq!(hot_stop, SchedulerRunStop::BudgetExhausted);
     }
     panic!("scheduler parity fixture did not finish");
+}
+
+fn assert_scheduler_slice_parity(
+    program: IntProgram,
+    quantum: u8,
+    label: &str,
+) -> SchedulerMachine {
+    let mut hot = SchedulerMachine::new(program.clone()).unwrap();
+    let mut slow = SchedulerMachine::new(program).unwrap();
+    hot.set_quantum(quantum);
+    slow.set_quantum(quantum);
+    for (slice, steps) in [1, 2, 3, 5, 7, 13, 31, 127, 1_009]
+        .into_iter()
+        .cycle()
+        .take(4_000)
+        .enumerate()
+    {
+        let hot_stop = hot.run_with_session(steps, &mut FixedTime);
+        let slow_stop = slow.run_with(steps, |vm| vm.step_with_session(Some(&mut FixedTime)));
+        assert_eq!(
+            hot_stop, slow_stop,
+            "{label}: stop diverged at slice {slice}"
+        );
+        assert!(
+            hot == slow,
+            "{label}: scheduler VM, heap, monitor, or ready-queue state diverged at slice {slice}"
+        );
+        assert_eq!(
+            hot.priority_skips, slow.priority_skips,
+            "{label}: priority_skips diverged at slice {slice}"
+        );
+        if matches!(
+            hot_stop,
+            SchedulerRunStop::Complete
+                | SchedulerRunStop::Quiescent
+                | SchedulerRunStop::ExecutionFailed(_)
+        ) {
+            return hot;
+        }
+        assert_eq!(hot_stop, SchedulerRunStop::BudgetExhausted, "{label}");
+    }
+    panic!("{label}: parity fixture did not finish");
+}
+
+#[test]
+fn synchronized_methods_and_contention_match_slow_interpreter_every_slice() {
+    let jar = include_bytes!("../../../../tests/fixtures/synchronized-methods-45_3.jar");
+    let program = IntProgram::prepare_scheduler_bundle_from_jar(
+        jar,
+        &[
+            (b"SynchronizedMethodProof", b"owner", b"()I"),
+            (b"SynchronizedMethodProof", b"contender", b"()I"),
+        ],
+    )
+    .unwrap();
+    let vm = assert_scheduler_slice_parity(program, 5, "SynchronizedMethodProof");
+    assert_eq!(
+        vm.thread_terminal_outcome(1),
+        Some(SchedulerTerminalOutcome::Returned(41))
+    );
+    assert_eq!(
+        vm.thread_terminal_outcome(2),
+        Some(SchedulerTerminalOutcome::Returned(17))
+    );
+}
+
+#[test]
+fn string_buffer_and_contention_match_slow_interpreter_every_slice() {
+    let jar = include_bytes!("../../../../tests/fixtures/string-buffer-48_0.jar");
+    for (label, roots) in [
+        (
+            "StringBufferProof::answer",
+            &[
+                (
+                    b"StringBufferProof".as_slice(),
+                    b"answer".as_slice(),
+                    b"()I".as_slice(),
+                ),
+                (b"StringBufferProof", b"observer", b"()I"),
+            ][..],
+        ),
+        (
+            "StringBufferProof::contention",
+            &[
+                (
+                    b"StringBufferProof".as_slice(),
+                    b"startContention".as_slice(),
+                    b"()I".as_slice(),
+                ),
+                (b"StringBufferProof", b"contentionObserver", b"()I"),
+            ][..],
+        ),
+    ] {
+        let program = IntProgram::prepare_scheduler_bundle_from_jar(jar, roots).unwrap();
+        assert_scheduler_slice_parity(program, 7, label);
+    }
+}
+
+#[test]
+fn vector_and_subclass_protected_fields_match_slow_interpreter_every_slice() {
+    let proof = include_bytes!("../../../../tests/fixtures/compiled/VectorProof.class");
+    let subclass = include_bytes!("../../../../tests/fixtures/compiled/InspectableVector.class");
+    let program = IntProgram::prepare_scheduler_bundle_from_bytes(
+        &[proof, subclass],
+        &[
+            (b"VectorProof", b"answer", b"()I"),
+            (b"VectorProof", b"idle", b"()I"),
+        ],
+    )
+    .unwrap();
+    let vm = assert_scheduler_slice_parity(program, 5, "VectorProof");
+    assert_eq!(
+        vm.thread_terminal_outcome(1),
+        Some(SchedulerTerminalOutcome::Returned(42))
+    );
+}
+
+#[test]
+fn baos_and_arraycopy_fast_paths_match_slow_interpreter_every_slice() {
+    let baos_jar = include_bytes!("../../../../tests/fixtures/byte-array-output-45_3.jar");
+    for (entry_a, entry_b) in [
+        (
+            b"aliasesAndCopies".as_slice(),
+            b"selfBufferRanges".as_slice(),
+        ),
+        (b"fieldsBetweenUpdates", b"rawCountAndReset"),
+        (b"inheritedAndOverriddenWrites", b"argumentFaultsAreAtomic"),
+    ] {
+        let program = IntProgram::prepare_scheduler_bundle_from_jar(
+            baos_jar,
+            &[
+                (b"ByteArrayOutputProof", entry_a, b"()I"),
+                (b"ByteArrayOutputProof", entry_b, b"()I"),
+            ],
+        )
+        .unwrap();
+        let vm = assert_scheduler_slice_parity(
+            program,
+            7,
+            &format!(
+                "ByteArrayOutputProof::{}+{}",
+                String::from_utf8_lossy(entry_a),
+                String::from_utf8_lossy(entry_b)
+            ),
+        );
+        assert_eq!(
+            vm.thread_terminal_outcome(1),
+            Some(SchedulerTerminalOutcome::Returned(42))
+        );
+        assert_eq!(
+            vm.thread_terminal_outcome(2),
+            Some(SchedulerTerminalOutcome::Returned(42))
+        );
+    }
+
+    let arraycopy_jar = include_bytes!("../../../../tests/fixtures/arraycopy-45_3.jar");
+    for (entry_a, entry_b) in [
+        (b"shiftRight".as_slice(), b"distinctBytes".as_slice()),
+        (b"shiftLeft", b"overlapBytes"),
+        (b"distinctInts", b"failures"),
+        (b"wideDispatch", b"failures"),
+    ] {
+        let program = IntProgram::prepare_scheduler_bundle_from_jar(
+            arraycopy_jar,
+            &[
+                (b"ArrayCopyProof", entry_a, b"()I"),
+                (b"ArrayCopyProof", entry_b, b"()I"),
+            ],
+        )
+        .unwrap();
+        assert_scheduler_slice_parity(
+            program,
+            7,
+            &format!(
+                "ArrayCopyProof::{}+{}",
+                String::from_utf8_lossy(entry_a),
+                String::from_utf8_lossy(entry_b)
+            ),
+        );
+    }
+}
+
+#[test]
+fn classlib_hot_ops_lower_synchronized_fields_arrays_and_monitors() {
+    let baos_jar = include_bytes!("../../../../tests/fixtures/byte-array-output-45_3.jar");
+    let baos_prog = IntProgram::prepare_class_bundle_from_jar(
+        baos_jar,
+        b"ByteArrayOutputProof",
+        b"aliasesAndCopies",
+        b"()I",
+    )
+    .unwrap();
+    let baos_hot = hot_ops::compile_program(&baos_prog);
+    assert!(
+        baos_hot
+            .iter()
+            .any(|m| m.return_kind == hot_ops::FastReturnKind::SyncInstance),
+        "synchronized BAOS methods must lower to SyncInstance fast returns"
+    );
+    assert!(
+        baos_hot
+            .iter()
+            .flat_map(|m| m.ops.iter())
+            .any(|op| matches!(op, hot_ops::HotOp::ArrayCopyFast)),
+        "System.arraycopy must lower to HotOp::ArrayCopyFast"
+    );
+    assert!(
+        baos_hot
+            .iter()
+            .flat_map(|m| m.ops.iter())
+            .any(|op| matches!(op, hot_ops::HotOp::PutFieldRefFast(_))),
+        "ByteArrayOutputStream.buf store must lower to HotOp::PutFieldRefFast"
+    );
+    assert!(
+        baos_hot
+            .iter()
+            .flat_map(|m| m.ops.iter())
+            .any(|op| matches!(op, hot_ops::HotOp::DupX1)),
+        "post-increment field store must lower to HotOp::DupX1"
+    );
+
+    let sb_jar = include_bytes!("../../../../tests/fixtures/string-buffer-48_0.jar");
+    let sb_prog = IntProgram::prepare_scheduler_bundle_from_jar(
+        sb_jar,
+        &[
+            (b"StringBufferProof", b"answer", b"()I"),
+            (b"StringBufferProof", b"observer", b"()I"),
+        ],
+    )
+    .unwrap();
+    let sb_hot = hot_ops::compile_program(&sb_prog);
+    assert!(
+        sb_hot
+            .iter()
+            .flat_map(|m| m.ops.iter())
+            .any(|op| matches!(op, hot_ops::HotOp::StringGetChars)),
+        "String.getChars must lower to HotOp::StringGetChars"
+    );
+    assert!(
+        sb_hot
+            .iter()
+            .flat_map(|m| m.ops.iter())
+            .any(|op| matches!(op, hot_ops::HotOp::MonitorEnter))
+            && sb_hot
+                .iter()
+                .flat_map(|m| m.ops.iter())
+                .any(|op| matches!(op, hot_ops::HotOp::MonitorExit)),
+        "synchronized blocks must lower to HotOp::MonitorEnter/MonitorExit"
+    );
+
+    let proof = include_bytes!("../../../../tests/fixtures/compiled/VectorProof.class");
+    let subclass = include_bytes!("../../../../tests/fixtures/compiled/InspectableVector.class");
+    let vec_prog = IntProgram::prepare_scheduler_bundle_from_bytes(
+        &[proof, subclass],
+        &[
+            (b"VectorProof", b"answer", b"()I"),
+            (b"VectorProof", b"idle", b"()I"),
+        ],
+    )
+    .unwrap();
+    let vec_hot = hot_ops::compile_program(&vec_prog);
+    assert!(
+        vec_hot
+            .iter()
+            .flat_map(|m| m.ops.iter())
+            .any(|op| matches!(op, hot_ops::HotOp::AStoreRef)),
+        "Vector reference array store must lower to HotOp::AStoreRef"
+    );
 }

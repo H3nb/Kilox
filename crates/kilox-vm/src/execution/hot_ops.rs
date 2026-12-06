@@ -8,11 +8,11 @@
 use std::sync::Arc;
 
 use super::{
-    byte_io, class_init, http_connection, ui, uses_implicit_monitor, ArrayKind, CallKind, ClassId,
-    Comparison, IntProgram, MethodProgram, Op, StringCall, ValueType,
+    boxed_integral, byte_io, class_init, http_connection, protected_field_receiver, ui,
+    uses_implicit_monitor, ArrayKind, CallKind, ClassId, Comparison, IntProgram, MethodProgram, Op,
+    StringCall, ValueType,
 };
 
-const ACC_PROTECTED: u16 = 0x0004;
 pub(super) const NO_INIT_CLASS: u16 = u16::MAX;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +46,7 @@ pub(super) enum HotOp {
     Pop2,
     Dup,
     Dup2,
+    DupX1,
     Swap,
 
     // 32-bit integer arithmetic & bitwise
@@ -145,6 +146,8 @@ pub(super) enum HotOp {
     AStoreLong,
     AStoreFloat,
     AStoreDouble,
+    AStoreRef,
+    ArrayCopyFast,
 
     // Static & instance fields (pre-resolved slots + O(1) owner class check)
     GetStaticFast {
@@ -163,12 +166,20 @@ pub(super) enum HotOp {
         slot: u16,
         owner_class: u16,
     },
+    PutFieldRefFast(u32),
 
-    // Pure static/virtual Java method calls & non-sync inner-frame returns
+    // Type checks, boxed primitives, monitors, calls, strings & returns
+    CheckCast(ClassId),
+    InstanceOf(ClassId),
+    BoxedIntValue,
+    StringLiteralCached(u32),
     CallStaticFast(u32),
     CallVirtualFast(u32),
+    MonitorEnter,
+    MonitorExit,
     StringLength,
     StringCharAt,
+    StringGetChars,
     ReturnInt,
     ReturnLong,
     ReturnFloat,
@@ -235,11 +246,18 @@ pub(super) enum HotOp {
 
 const _: () = assert!(std::mem::size_of::<HotOp>() <= 8);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FastReturnKind {
+    None,
+    Plain,
+    SyncInstance,
+}
+
 #[derive(Debug)]
 pub(super) struct HotMethod {
     pub(super) ops: Box<[HotOp]>,
     pub(super) wide_consts: Box<[u64]>,
-    pub(super) can_fast_return: bool,
+    pub(super) return_kind: FastReturnKind,
     pub(super) owner_class: u16,
 }
 
@@ -301,7 +319,7 @@ fn compile_method(program: &IntProgram, method: &MethodProgram) -> HotMethod {
     let mut ops = Vec::with_capacity(len);
     let mut wide_consts = Vec::new();
     for instr in &method.instructions {
-        let hot = lower_op(program, instr.op, &mut wide_consts);
+        let hot = lower_op(program, method.owner, instr.op, &mut wide_consts);
         ops.push(hot);
     }
 
@@ -339,18 +357,30 @@ fn compile_method(program: &IntProgram, method: &MethodProgram) -> HotMethod {
     } else {
         NO_INIT_CLASS
     };
-    let can_fast_return =
-        !method.constructor && !uses_implicit_monitor(method) && !class_init::driver(method);
+    let return_kind = if method.constructor || class_init::driver(method) {
+        FastReturnKind::None
+    } else if !uses_implicit_monitor(method) {
+        FastReturnKind::Plain
+    } else if !method.is_static {
+        FastReturnKind::SyncInstance
+    } else {
+        FastReturnKind::None
+    };
 
     HotMethod {
         ops: ops.into_boxed_slice(),
         wide_consts: wide_consts.into_boxed_slice(),
-        can_fast_return,
+        return_kind,
         owner_class,
     }
 }
 
-fn lower_op(program: &IntProgram, op: Op, wide_consts: &mut Vec<u64>) -> HotOp {
+fn lower_op(
+    program: &IntProgram,
+    caller_owner: ClassId,
+    op: Op,
+    wide_consts: &mut Vec<u64>,
+) -> HotOp {
     match op {
         Op::Nop => HotOp::Nop,
         Op::Push(v) => HotOp::PushInt(v),
@@ -392,6 +422,10 @@ fn lower_op(program: &IntProgram, op: Op, wide_consts: &mut Vec<u64>) -> HotOp {
         Op::Pop2 => HotOp::Pop2,
         Op::Duplicate => HotOp::Dup,
         Op::Duplicate2 => HotOp::Dup2,
+        Op::DuplicateUnder {
+            words: 1,
+            beneath: 1,
+        } => HotOp::DupX1,
         Op::Swap => HotOp::Swap,
         Op::Add => HotOp::AddI,
         Op::Subtract => HotOp::SubI,
@@ -508,8 +542,9 @@ fn lower_op(program: &IntProgram, op: Op, wide_consts: &mut Vec<u64>) -> HotOp {
             ArrayKind::Long => HotOp::AStoreLong,
             ArrayKind::Float => HotOp::AStoreFloat,
             ArrayKind::Double => HotOp::AStoreDouble,
-            ArrayKind::Reference => HotOp::Fallback,
+            ArrayKind::Reference => HotOp::AStoreRef,
         },
+        Op::ArrayCopy => HotOp::ArrayCopyFast,
         Op::GetStatic(field_id) => {
             let field = &program.fields[field_id];
             if http_connection::static_string(field).is_some() {
@@ -556,7 +591,12 @@ fn lower_op(program: &IntProgram, op: Op, wide_consts: &mut Vec<u64>) -> HotOp {
         }
         Op::GetField(field_id, symbolic_owner) => {
             let field = &program.fields[field_id];
-            if field.access_flags & ACC_PROTECTED != 0 {
+            if !protected_field_receiver(
+                &program.class_environment,
+                field,
+                caller_owner,
+                symbolic_owner,
+            ) {
                 return HotOp::Fallback;
             }
             let (Ok(slot), ClassId::User(owner_class)) =
@@ -568,41 +608,70 @@ fn lower_op(program: &IntProgram, op: Op, wide_consts: &mut Vec<u64>) -> HotOp {
         }
         Op::PutField(field_id, symbolic_owner) => {
             let field = &program.fields[field_id];
-            if field.access_flags & ACC_PROTECTED != 0
-                || !is_identity_store_type(&field.descriptor)
-                || !matches!(
-                    field.value_type,
-                    ValueType::Int | ValueType::Long | ValueType::Float | ValueType::Double
-                )
-            {
+            if !protected_field_receiver(
+                &program.class_environment,
+                field,
+                caller_owner,
+                symbolic_owner,
+            ) {
                 return HotOp::Fallback;
             }
-            let (Ok(slot), ClassId::User(owner_class)) =
-                (u16::try_from(field.slot), symbolic_owner)
-            else {
-                return HotOp::Fallback;
-            };
-            HotOp::PutFieldPrimFast { slot, owner_class }
+            if matches!(
+                field.value_type,
+                ValueType::Int | ValueType::Long | ValueType::Float | ValueType::Double
+            ) {
+                if !is_identity_store_type(&field.descriptor) {
+                    return HotOp::Fallback;
+                }
+                let (Ok(slot), ClassId::User(owner_class)) =
+                    (u16::try_from(field.slot), symbolic_owner)
+                else {
+                    return HotOp::Fallback;
+                };
+                return HotOp::PutFieldPrimFast { slot, owner_class };
+            }
+            if matches!(field.value_type, ValueType::Reference(_))
+                && symbolic_owner == field.owner
+                && matches!(field.owner, ClassId::User(_))
+            {
+                return u32::try_from(field_id).map_or(HotOp::Fallback, HotOp::PutFieldRefFast);
+            }
+            HotOp::Fallback
         }
+        Op::CheckCast(target) => HotOp::CheckCast(target),
+        Op::InstanceOf(target) => HotOp::InstanceOf(target),
+        Op::BoxedIntegral(boxed_integral::Call::Instance(
+            boxed_integral::Kind::Int,
+            boxed_integral::InstanceCall::IntValue,
+        )) => HotOp::BoxedIntValue,
+        Op::StringLiteral(idx) => {
+            u32::try_from(idx).map_or(HotOp::Fallback, HotOp::StringLiteralCached)
+        }
+        Op::MonitorEnter => HotOp::MonitorEnter,
+        Op::MonitorExit => HotOp::MonitorExit,
         Op::StringCall(StringCall::Length) => HotOp::StringLength,
         Op::StringCall(StringCall::CharAt) => HotOp::StringCharAt,
+        Op::StringCall(StringCall::GetChars) => HotOp::StringGetChars,
         Op::CallInstance(site_id) => {
             let Some(site) = program.call_sites.get(site_id) else {
                 return HotOp::Fallback;
             };
-            if !matches!(site.kind, CallKind::Virtual | CallKind::Interface)
-                || site.targets.is_empty()
-            {
+            let kind_ok = match site.kind {
+                CallKind::Virtual | CallKind::Interface => !site.targets.is_empty(),
+                CallKind::Special => site.targets.len() == 1,
+            };
+            if !kind_ok {
                 return HotOp::Fallback;
             }
             let all_pure = site.targets.iter().all(|&(cls, target)| {
                 let Some(callee) = program.methods.get(target) else {
                     return false;
                 };
-                program.class_environment.is_assignable(cls, site.owner)
+                let class_ok = site.kind == CallKind::Special
+                    || program.class_environment.is_assignable(cls, site.owner);
+                class_ok
                     && !callee.is_static
                     && !callee.constructor
-                    && !uses_implicit_monitor(callee)
                     && callee.native_hook.is_none()
                     && callee.name == site.name
                     && callee.descriptor == site.descriptor

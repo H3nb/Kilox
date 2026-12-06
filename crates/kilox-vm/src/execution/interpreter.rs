@@ -932,8 +932,12 @@ impl IntMachine {
     }
 
     pub(super) fn finish_exited_frame(&mut self, returning: IntFrame) {
+        self.finish_exited_frame_inner(returning, true);
+    }
+
+    pub(super) fn finish_exited_frame_inner(&mut self, returning: IntFrame, record_monitor: bool) {
         let method = &self.program.methods[returning.method];
-        if self.has_synchronized_methods {
+        if record_monitor && self.has_synchronized_methods {
             if let Some(monitor) = monitors::frame_monitor(&self.program, &self.objects, &returning)
             {
                 self.exited_method_monitors.push(monitor);

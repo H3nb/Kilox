@@ -1417,6 +1417,9 @@ impl SchedulerMachine {
                             .filter(|c| c.id != thread_id && c.terminal.is_none())
                             .map(|c| c.frames.len())
                             .sum();
+                        let has_wait_reacquire = self.contexts.iter().any(|c| {
+                            matches!(c.blocked, Some(SchedulerBlock::ObjectWaitReacquire { .. }))
+                        });
                         let single_thread = self.ready.is_empty();
                         let burst_limit = if single_thread {
                             limit - steps
@@ -1426,7 +1429,17 @@ impl SchedulerMachine {
 
                         self.engine.frames =
                             std::mem::take(&mut self.contexts[context_index].frames);
-                        let ran = self.engine.run_hot_burst(burst_limit, reserved_frames);
+                        let mut monitor_ctx = hot_helpers::HotMonitorContext {
+                            thread_id,
+                            monitors: &mut self.monitors,
+                            active_monitors: &mut self.active_monitors,
+                            has_wait_reacquire,
+                        };
+                        let ran = self.engine.run_hot_burst(
+                            burst_limit,
+                            reserved_frames,
+                            Some(&mut monitor_ctx),
+                        );
                         self.contexts[context_index].frames =
                             std::mem::take(&mut self.engine.frames);
 

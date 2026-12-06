@@ -50,7 +50,30 @@ Directly compares Kilox's register-hoisted `hot_loop` compute throughput against
 | `sync_baos (4,384 sync calls)` | 10 / 50 | 148,783 | 9.417 | 10.443 | 8.1% | **15.80** | 0.06x |
 | `sync_vector (4,160 sync calls)` | 10 / 50 | 134,213 | 9.496 | 10.657 | 7.0% | **14.13** | 0.05x |
 
-**Key finding for `P5.2`:** Uncontended `synchronized` classlib methods (`Vector`, `ByteArrayOutputStream`, `StringBuffer`) drop effective bytecode throughput by **9x–19x** relative to `hot_loop` compute because monitor entry/exit forces exits out of `run_hot_burst()` back into the slow scheduler loop. Fast-path uncontended monitor acquisition/release in the interpreter loop is the single highest-leverage CPU optimization available.
+**Key finding for `P5.2`:** Uncontended `synchronized` classlib methods (`Vector`, `ByteArrayOutputStream`, `StringBuffer`) dropped effective bytecode throughput by **9x–19x** relative to `hot_loop` compute because monitor entry/exit, `protected` field accesses, `CallKind::Special` private helpers, `dup_x1`, `AASTORE`, reference `PutField`, `System.arraycopy`, `String.getChars`, `checkcast`, and `Integer.intValue()` forced exits out of `run_hot_burst()` back into the slow scheduler loop.
+
+### `P5.2` / Audit `E.4e` — Dual-Interpreter Evaluation & Measured Before/After
+
+**Architecture decision (keep two-tier fast burst + canonical slow fallback):**
+- Retaining the register-hoisted 8-byte `HotOp` burst loop (`hot_ops.rs` + `hot_loop.rs` + `hot_helpers.rs`) paired with the canonical single-step fallback (`interpreter.rs`) is strictly superior to collapsing `hot_loop.rs` into `interpreter.rs`:
+  1. `hot_ops.rs` lowers wide `Op` streams into compact 8-byte `HotOp`s (`size_of::<HotOp>() <= 8`) with safe 2-op/3-op peephole superinstructions, pre-resolved field slots, and O(1) class-init guards. Collapsing into wide `Op` single-stepping would regress pure compute far beyond the `<= 5%` budget.
+  2. Duplicating allocating/UI/media/host-service ops into `hot_loop.rs` would bloat the hot dispatch loop and hurt instruction-cache locality.
+  3. Keeping `interpreter.rs` as the canonical reference enables automated lock-step slice-parity testing (`hot.run_with_session(...) == slow.step_with_session(...)` at prime slice boundaries in `crates/kilox-vm/tests/unit/interpreter_parity.rs`).
+
+**Changes applied (`hot_helpers.rs`, `hot_ops.rs`, `hot_loop.rs`, `scheduler.rs`):**
+- Threaded scheduler monitor context (`HotMonitorContext`) into `run_hot_burst()` for uncontended `synchronized` instance calls/returns (`FastReturnKind::SyncInstance`) and explicit `monitorenter`/`monitorexit` with full structured-locking parity and atomic fallback on contention, waiters, or `ObjectWaitReacquire`.
+- Lowered `CallKind::Special` (private helper calls like `bufferFor`/`grow`), verified `protected` `GetField`/`PutField`, reference `PutFieldRefFast`, `AStoreRef`, `ArrayCopyFast`, `StringGetChars`, `DupX1`, `CheckCast`, `InstanceOf`, `BoxedIntValue`, and `StringLiteralCached` while keeping `HotOp <= 8` bytes.
+
+**Before (`P5.1`, commit `0fc8f04`) vs After (`P5.2`, `--release`, same hardware/command):**
+
+| Workload | Before Median (ms) | After Median (ms) | Before MIPS | After MIPS | Speedup |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `compute_alu_array (hot_loop)` | 6.793 | **6.017** | 264.08 | **298.16** | **1.13x** (+12.9%, bar `<= 5%` regression) |
+| `sync_baos (4,384 sync calls)` | 9.417 | **1.430** | 15.80 | **104.01** | **6.58x** |
+| `sync_vector (4,160 sync calls)` | 9.496 | **1.417** | 14.13 | **94.69** | **6.70x** |
+| `sync_string_buffer (2,464 sync calls)` | 4.399 | **1.680** | 28.32 | **74.17** | **2.62x** |
+| `Bounded heap GC churn (512 cap)` | 7.355 | **4.697** | — | — | **1.57x** |
+| `3D M3G Software 1x (m3g-hd-screen)` | 6.105 | **5.909** | — | — | **1.03x** (`163.8 -> 169.2 FPS`) |
 
 ---
 

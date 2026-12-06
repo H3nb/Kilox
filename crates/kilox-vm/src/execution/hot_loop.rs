@@ -6,23 +6,13 @@
 //! superinstructions. Control returns to the scheduler whenever a slow,
 //! trapping, allocating, or synchronization instruction is reached.
 
-use super::hot_ops::{HotOp, NO_INIT_CLASS};
+use super::hot_helpers::{self, is_incomplete, HotMonitorContext};
+use super::hot_ops::{FastReturnKind, HotOp, NO_INIT_CLASS};
 use super::{
-    compare_floating, double_result, float_result, heap_object, runtime_value_assignable,
-    store_runtime_local, ClassId, IntFrame, IntMachine, ObjectBody, ObjectRecord, Value,
-    MAX_FRAMES,
+    compare_floating, double_result, float_result, monitors, runtime_value_assignable,
+    store_runtime_local, uses_implicit_monitor, CallKind, ClassId, IntFrame, IntMachine,
+    ObjectBody, ObjectRecord, Value, MAX_FRAMES,
 };
-
-#[inline(always)]
-fn is_incomplete(objects: &[ObjectRecord], value: Value) -> bool {
-    match value {
-        Value::UninitializedObject(_) => true,
-        Value::Object(id) => {
-            heap_object(objects, id).is_some_and(|object| !object.construction_complete)
-        }
-        _ => false,
-    }
-}
 
 #[inline(always)]
 fn store_word_fast(
@@ -87,12 +77,18 @@ impl IntMachine {
     /// - `!self.frames.is_empty()`
     /// - `self.incomplete_clean` is true
     /// - `self.objects.len() < self.heap_limits.object_records`
-    pub(super) fn run_hot_burst(&mut self, max_steps: usize, reserved_frames: usize) -> usize {
+    pub(super) fn run_hot_burst(
+        &mut self,
+        max_steps: usize,
+        reserved_frames: usize,
+        mut monitor_ctx: Option<&mut HotMonitorContext<'_>>,
+    ) -> usize {
         if max_steps == 0 {
             return 0;
         }
         let mut remaining = max_steps;
         let check_incomplete = self.incomplete_scan_from < self.next_object_id;
+        let has_monitor_ctx = monitor_ctx.is_some();
         // 2-slot object-ID -> objects-index cache, valid throughout this burst
         // because hot ops never allocate or compact `self.objects`.
 
@@ -116,17 +112,28 @@ impl IntMachine {
                 self.frames[current].stack.resize(max_stack, Value::Int(0));
             }
 
+            let program = &self.program;
+            let class_env = &program.class_environment;
+            let fields = program.fields.as_slice();
+            let literal_string_ids = self.literal_string_ids.as_slice();
             let hot_methods = &self.hot_methods;
             let hot_method = &hot_methods[method_id];
             let ops = hot_method.ops.as_ref();
             let wide_consts = hot_method.wide_consts.as_ref();
-            let can_fast_return = hot_method.can_fast_return;
-            let switches = self.program.methods[method_id].switches.as_slice();
+            let return_kind = hot_method.return_kind;
+            let switches = program.methods[method_id].switches.as_slice();
             let static_fields = self.static_fields.as_mut_slice();
             let user_class_initialized = self.user_class_initialized.as_slice();
+            let has_synchronized_methods = self.has_synchronized_methods;
+            let (outer_frames, current_slice) = self.frames.split_at_mut(current);
+            let frame = &mut current_slice[0];
+            let current_frame_monitor = if uses_implicit_monitor(&program.methods[method_id]) {
+                monitors::frame_monitor(program, &self.objects, frame)
+            } else {
+                None
+            };
             let objects = &mut self.objects;
             let incomplete_clean = &mut self.incomplete_clean;
-            let frame = &mut self.frames[current];
             let stack = frame.stack.as_mut_slice();
             let locals = frame.locals.as_mut_slice();
 
@@ -267,6 +274,19 @@ impl IntMachine {
                             stack[sp + 1] = top;
                             sp += 2;
                         }
+                        pos += 1;
+                        remaining -= 1;
+                    }
+                    HotOp::DupX1 => {
+                        let a = stack[sp - 1];
+                        let b = stack[sp - 2];
+                        if a.is_wide() || b.is_wide() {
+                            break;
+                        }
+                        stack[sp - 2] = a;
+                        stack[sp - 1] = b;
+                        stack[sp] = a;
+                        sp += 1;
                         pos += 1;
                         remaining -= 1;
                     }
@@ -1219,6 +1239,48 @@ impl IntMachine {
                         pos += 1;
                         remaining -= 1;
                     }
+                    HotOp::AStoreRef => {
+                        let Value::Int(index) = stack[sp - 2] else {
+                            break;
+                        };
+                        if !hot_helpers::try_astore_ref_fast(
+                            objects,
+                            class_env,
+                            stack[sp - 3],
+                            index,
+                            stack[sp - 1],
+                            check_incomplete,
+                            incomplete_clean,
+                        ) {
+                            break;
+                        }
+                        sp -= 3;
+                        pos += 1;
+                        remaining -= 1;
+                        if !*incomplete_clean {
+                            break;
+                        }
+                    }
+                    HotOp::ArrayCopyFast => {
+                        let (Value::Int(src_off), Value::Int(dst_off), Value::Int(len)) =
+                            (stack[sp - 4], stack[sp - 2], stack[sp - 1])
+                        else {
+                            break;
+                        };
+                        if !hot_helpers::try_array_copy_fast(
+                            objects,
+                            stack[sp - 5],
+                            src_off,
+                            stack[sp - 3],
+                            dst_off,
+                            len,
+                        ) {
+                            break;
+                        }
+                        sp -= 5;
+                        pos += 1;
+                        remaining -= 1;
+                    }
 
                     // Statics & instance fields
                     HotOp::GetStaticFast { slot, owner_class } => {
@@ -1283,8 +1345,143 @@ impl IntMachine {
                         pos += 1;
                         remaining -= 1;
                     }
+                    HotOp::PutFieldRefFast(field_id) => {
+                        if !hot_helpers::try_put_field_ref_fast(
+                            objects,
+                            class_env,
+                            &fields[field_id as usize],
+                            stack[sp - 2],
+                            stack[sp - 1],
+                            check_incomplete,
+                            incomplete_clean,
+                        ) {
+                            break;
+                        }
+                        sp -= 2;
+                        pos += 1;
+                        remaining -= 1;
+                        if !*incomplete_clean {
+                            break;
+                        }
+                    }
 
-                    // Pure static/virtual calls, fast String reads & inner-frame returns
+                    // Type checks, boxed primitives, monitors, calls, strings & returns
+                    HotOp::CheckCast(target) => {
+                        match stack[sp - 1] {
+                            Value::Null => {}
+                            Value::Object(id) => {
+                                let Some(obj_idx) = objects.index_of(id) else {
+                                    break;
+                                };
+                                let obj_class = objects[obj_idx].class;
+                                if obj_class != target
+                                    && !class_env.is_assignable(obj_class, target)
+                                {
+                                    break;
+                                }
+                            }
+                            _ => break,
+                        }
+                        pos += 1;
+                        remaining -= 1;
+                    }
+                    HotOp::InstanceOf(target) => {
+                        let is_instance = match stack[sp - 1] {
+                            Value::Null => false,
+                            Value::Object(id) => {
+                                let Some(obj_idx) = objects.index_of(id) else {
+                                    break;
+                                };
+                                let obj_class = objects[obj_idx].class;
+                                obj_class == target || class_env.is_assignable(obj_class, target)
+                            }
+                            _ => break,
+                        };
+                        stack[sp - 1] = Value::Int(i32::from(is_instance));
+                        pos += 1;
+                        remaining -= 1;
+                    }
+                    HotOp::BoxedIntValue => {
+                        let Value::Object(id) = stack[sp - 1] else {
+                            break;
+                        };
+                        let Some(obj_idx) = objects.index_of(id) else {
+                            break;
+                        };
+                        let obj = &objects[obj_idx];
+                        if obj.class != ClassId::BoxedInteger || !obj.construction_complete {
+                            break;
+                        }
+                        let Some([Value::Int(v)]) = obj.instance_fields() else {
+                            break;
+                        };
+                        stack[sp - 1] = Value::Int(*v);
+                        pos += 1;
+                        remaining -= 1;
+                    }
+                    HotOp::StringLiteralCached(idx) => {
+                        let Some(Some(id)) = literal_string_ids.get(idx as usize) else {
+                            break;
+                        };
+                        let Some(obj_idx) = objects.index_of(*id) else {
+                            break;
+                        };
+                        if !matches!(
+                            objects[obj_idx].body,
+                            ObjectBody::String { interned: true, .. }
+                        ) {
+                            break;
+                        }
+                        stack[sp] = Value::Object(*id);
+                        sp += 1;
+                        pos += 1;
+                        remaining -= 1;
+                    }
+                    HotOp::MonitorEnter => {
+                        let Some(ctx) = monitor_ctx.as_deref_mut() else {
+                            break;
+                        };
+                        let Value::Object(id) = stack[sp - 1] else {
+                            break;
+                        };
+                        let Some(obj_idx) = objects.index_of(id) else {
+                            break;
+                        };
+                        if !hot_helpers::try_acquire_uncontended(objects, obj_idx, ctx) {
+                            break;
+                        }
+                        sp -= 1;
+                        pos += 1;
+                        remaining -= 1;
+                    }
+                    HotOp::MonitorExit => {
+                        let Some(ctx) = monitor_ctx.as_deref_mut() else {
+                            break;
+                        };
+                        let Value::Object(id) = stack[sp - 1] else {
+                            break;
+                        };
+                        let Some(obj_idx) = objects.index_of(id) else {
+                            break;
+                        };
+                        let implicit_claims = if has_synchronized_methods {
+                            monitors::claim_count(program, outer_frames, &objects[obj_idx])
+                                + usize::from(current_frame_monitor == Some(id))
+                        } else {
+                            0
+                        };
+                        if !hot_helpers::try_release_uncontended(
+                            objects,
+                            obj_idx,
+                            implicit_claims + 1,
+                            ctx,
+                        ) {
+                            break;
+                        }
+                        sp -= 1;
+                        pos += 1;
+                        remaining -= 1;
+                    }
                     HotOp::StringLength => {
                         let Value::Object(id) = stack[sp - 1] else {
                             break;
@@ -1330,6 +1527,26 @@ impl IntMachine {
                         pos += 1;
                         remaining -= 1;
                     }
+                    HotOp::StringGetChars => {
+                        let (Value::Int(src_begin), Value::Int(src_end), Value::Int(dst_begin)) =
+                            (stack[sp - 4], stack[sp - 3], stack[sp - 1])
+                        else {
+                            break;
+                        };
+                        if !hot_helpers::try_string_get_chars_fast(
+                            objects,
+                            stack[sp - 5],
+                            src_begin,
+                            src_end,
+                            stack[sp - 2],
+                            dst_begin,
+                        ) {
+                            break;
+                        }
+                        sp -= 5;
+                        pos += 1;
+                        remaining -= 1;
+                    }
                     HotOp::CallStaticFast(target) => {
                         let callee_hot = &hot_methods[target as usize];
                         if callee_hot.owner_class != NO_INIT_CLASS
@@ -1355,19 +1572,43 @@ impl IntMachine {
                     | HotOp::ReturnFloat
                     | HotOp::ReturnDouble
                     | HotOp::ReturnRef => {
-                        if current == 0 || !can_fast_return {
+                        if current == 0 {
                             break;
                         }
-                        sp -= 1;
-                        frame_action = FrameAction::Return(Some(stack[sp]));
-                        break;
+                        match return_kind {
+                            FastReturnKind::None => break,
+                            FastReturnKind::Plain => {
+                                sp -= 1;
+                                frame_action = FrameAction::Return(Some(stack[sp]));
+                                break;
+                            }
+                            FastReturnKind::SyncInstance => {
+                                if !has_monitor_ctx {
+                                    break;
+                                }
+                                frame_action = FrameAction::ReturnSync { has_value: true };
+                                break;
+                            }
+                        }
                     }
                     HotOp::ReturnVoid => {
-                        if current == 0 || !can_fast_return {
+                        if current == 0 {
                             break;
                         }
-                        frame_action = FrameAction::Return(None);
-                        break;
+                        match return_kind {
+                            FastReturnKind::None => break,
+                            FastReturnKind::Plain => {
+                                frame_action = FrameAction::Return(None);
+                                break;
+                            }
+                            FastReturnKind::SyncInstance => {
+                                if !has_monitor_ctx {
+                                    break;
+                                }
+                                frame_action = FrameAction::ReturnSync { has_value: false };
+                                break;
+                            }
+                        }
                     }
 
                     // Universal 2-instruction peephole superinstructions
@@ -1932,7 +2173,17 @@ impl IntMachine {
                     let Some(obj_idx) = self.objects.index_of(receiver_id) else {
                         break 'method_loop;
                     };
-                    let Some(target) = site.target_for(self.objects[obj_idx].class) else {
+                    let receiver_class = self.objects[obj_idx].class;
+                    if site.kind == CallKind::Special
+                        && receiver_class != site.owner
+                        && !self
+                            .program
+                            .class_environment
+                            .is_assignable(receiver_class, site.owner)
+                    {
+                        break 'method_loop;
+                    }
+                    let Some(target) = site.target_for(receiver_class) else {
                         break 'method_loop;
                     };
                     let callee = &self.program.methods[target];
@@ -1946,6 +2197,14 @@ impl IntMachine {
                         )
                     }) {
                         break 'method_loop;
+                    }
+                    if uses_implicit_monitor(callee) {
+                        let Some(ctx) = monitor_ctx.as_deref_mut() else {
+                            break 'method_loop;
+                        };
+                        if !hot_helpers::try_acquire_uncontended(&self.objects, obj_idx, ctx) {
+                            break 'method_loop;
+                        }
                     }
                     let call_pc = self.program.methods[method_id].instructions[pos].pc;
                     let scratch = self.frame_scratch.pop();
@@ -1964,7 +2223,46 @@ impl IntMachine {
                 }
                 FrameAction::Return(ret_val) => {
                     let returning = self.frames.pop().expect("non-empty frame stack");
-                    self.finish_exited_frame(returning);
+                    self.finish_exited_frame_inner(returning, false);
+                    if let Some(val) = ret_val {
+                        self.frames
+                            .last_mut()
+                            .expect("caller frame exists")
+                            .stack
+                            .push(val);
+                    }
+                    remaining -= 1;
+                }
+                FrameAction::ReturnSync { has_value } => {
+                    let Some(ctx) = monitor_ctx.as_deref_mut() else {
+                        break 'method_loop;
+                    };
+                    let Some(receiver_id) = self.frames[current].invocation_receiver else {
+                        break 'method_loop;
+                    };
+                    let Some(obj_idx) = self.objects.index_of(receiver_id) else {
+                        break 'method_loop;
+                    };
+                    let remaining_claims = monitors::claim_count(
+                        &self.program,
+                        &self.frames[..current],
+                        &self.objects[obj_idx],
+                    );
+                    if !hot_helpers::try_release_uncontended(
+                        &self.objects,
+                        obj_idx,
+                        remaining_claims + 1,
+                        ctx,
+                    ) {
+                        break 'method_loop;
+                    }
+                    let ret_val = if has_value {
+                        self.frames[current].stack.pop()
+                    } else {
+                        None
+                    };
+                    let returning = self.frames.pop().expect("non-empty frame stack");
+                    self.finish_exited_frame_inner(returning, false);
                     if let Some(val) = ret_val {
                         self.frames
                             .last_mut()
@@ -1986,4 +2284,5 @@ enum FrameAction {
     CallStatic(usize),
     CallVirtual(usize),
     Return(Option<Value>),
+    ReturnSync { has_value: bool },
 }
