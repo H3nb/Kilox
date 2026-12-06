@@ -282,11 +282,18 @@ fn platform_request_and_gcf_share_one_connection_not_found_exception() {
 
 #[test]
 fn sprite_reference_keeps_unrelated_display_bootstrap_dormant() {
-    let program = IntProgram::prepare_class_bundle_from_jar(
+    let bundles = [
+        ClasslibBundle::Cldc,
+        ClasslibBundle::StaticArchive(include_bytes!(
+            "../../../../classlib/kilox-classlib-midp.jar"
+        )),
+    ];
+    let program = IntProgram::prepare_class_bundle_from_jar_with_classlibs(
         include_bytes!("../../../../tests/fixtures/sprite-layer-45_3.jar"),
         b"SpriteLayerProof",
         b"run",
         b"()I",
+        &bundles,
     )
     .unwrap();
     let environment = &program.class_environment;

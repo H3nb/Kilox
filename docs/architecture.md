@@ -33,7 +33,9 @@ kilox/
 ├── android/              # CPU SurfaceView, input, AudioTrack and Activity host
 ├── src/lib.rs             # Thin root `kilox` facade re-exporting workspace crates
 ├── classlib/              # Clean-room Java libraries (234 classes and interfaces in src/, compile-only stubs/)
-│   └── kilox-classlib.jar # Reproducible 48.0 JAR built via `python tools/build_classlib.py`
+│   ├── kilox-classlib-cldc.jar      # Reproducible 48.0 CLDC 1.1 bundle (embedded in kilox-vm)
+│   ├── kilox-classlib-midp.jar      # Reproducible 48.0 MIDP/JSR/vendor bundle (supplied by kilox-midp)
+│   └── kilox-classlib-shared-3d.jar # Reproducible 48.0 Mascot Capsule V3 bundle (shared across MIDP/DoJa)
 ├── assets/fonts/          # Bundled DejaVu and GNU Unifont inputs, bitmaps and upstream notices
 └── tests/                 # Integration tests & clean-room Java fixtures
 ```

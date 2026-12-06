@@ -1,16 +1,25 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Package the original retained M3G and Canvas preview as a MIDlet suite."""
 
+import os
 from pathlib import Path
 from subprocess import run
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile, ZipInfo
 
 root = Path(__file__).resolve().parent
-classlib = root.parents[1] / "classlib/kilox-classlib.jar"
+classlib_dir = root.parents[1] / "classlib"
+classpath = os.pathsep.join(
+    str(classlib_dir / name)
+    for name in (
+        "kilox-classlib-cldc.jar",
+        "kilox-classlib-midp.jar",
+        "kilox-classlib-shared-3d.jar",
+    )
+)
 source = root / "m3g-world/m3gprobe/M3gWorldProof.java"
 lcdui = Path("javax/microedition/lcdui")
-stubs = classlib.parent / "stubs"
+stubs = classlib_dir / "stubs"
 api = [
     root / "api-canvas" / lcdui / "Display.java",
     root / "api-canvas" / lcdui / "Displayable.java",
@@ -30,7 +39,7 @@ manifest = (
 )
 
 with TemporaryDirectory() as output:
-    run(["javac", "--release", "8", "-g:none", "-classpath", classlib, "-d", output, source, *api], check=True)
+    run(["javac", "--release", "8", "-g:none", "-classpath", classpath, "-d", output, source, *api], check=True)
     with ZipFile(root / "m3g-world.jar", "w", allowZip64=False) as jar:
         jar.writestr(ZipInfo("META-INF/MANIFEST.MF"), manifest)
         for compiled in sorted((Path(output) / "m3gprobe").glob("*.class")):

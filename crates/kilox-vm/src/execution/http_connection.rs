@@ -1262,6 +1262,7 @@ mod tests {
             &roots,
             &[],
             super::BundleMode::Session,
+            &[super::ClasslibBundle::Cldc],
         )
         .is_ok());
     }

@@ -1,30 +1,89 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! On-demand loader for clean-room Java CLDC/MIDP classes bundled in `classlib/kilox-classlib.jar`.
+//! On-demand loader for clean-room Java classlib profile archives.
+//!
+//! `kilox-vm` embeds only the pure CLDC 1.1 bundle (`kilox-classlib-cldc.jar`).
+//! Profile crates (such as `kilox-midp`, and future `kilox-doja` / `kilox-wipi`)
+//! pass an ordered list of [`ClasslibBundle`] archives during program preparation.
 //!
 //! Ordinary bundles admit their transitive symbolic dependencies. Package
-//! sessions that use name-based reflection also admit the bootstrap catalog.
+//! sessions that use name-based reflection also admit the catalog from the
+//! supplied profile archives.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
 
-use crate::archive::PackageArchive;
+use crate::archive::{ArchiveError, PackageArchive};
 use crate::classfile::{parse_class, ClassFile, Constant};
 
 use super::{error, method_reference, BundleMode, PrepareError, PrepareErrorKind};
 
-const CLASSLIB_JAR: &[u8] = include_bytes!("../../../../classlib/kilox-classlib.jar");
+const CLDC_CLASSLIB_JAR: &[u8] = include_bytes!("../../../../classlib/kilox-classlib-cldc.jar");
 
-pub(super) fn open() -> Result<PackageArchive<'static>, PrepareError> {
-    PackageArchive::open(CLASSLIB_JAR).map_err(|_| {
+/// Archive source for a classlib bundle passed by a profile crate to `kilox-vm`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ClasslibBundle {
+    /// Core CLDC 1.1 library (`java.*`, `org.kilox.internal.*`) embedded in `kilox-vm`.
+    Cldc,
+    /// Static embedded profile JAR bytes (e.g. `midp`, `shared-3d`, future `doja`/`wipi`).
+    StaticArchive(&'static [u8]),
+    /// Owned profile JAR bytes (`'static + Send`).
+    OwnedArchive(Arc<[u8]>),
+}
+
+impl ClasslibBundle {
+    fn as_bytes(&self) -> &[u8] {
+        match self {
+            Self::Cldc => CLDC_CLASSLIB_JAR,
+            Self::StaticArchive(bytes) => bytes,
+            Self::OwnedArchive(bytes) => bytes,
+        }
+    }
+}
+
+pub(super) struct ClasslibCatalog<'a> {
+    archives: Vec<PackageArchive<'a>>,
+}
+
+impl<'a> ClasslibCatalog<'a> {
+    fn names(&self) -> impl Iterator<Item = &str> {
+        self.archives.iter().flat_map(PackageArchive::names)
+    }
+
+    fn read(&self, entry_path: &str) -> Result<Option<Cow<'a, [u8]>>, ArchiveError> {
+        for archive in &self.archives {
+            if let Some(bytes) = archive.read(entry_path)? {
+                return Ok(Some(bytes));
+            }
+        }
+        Ok(None)
+    }
+}
+
+pub(super) fn open(bundles: &[ClasslibBundle]) -> Result<ClasslibCatalog<'_>, PrepareError> {
+    let mut archives = Vec::new();
+    archives.try_reserve_exact(bundles.len()).map_err(|_| {
         error(
             0,
-            PrepareErrorKind::UnsupportedMethod("invalid embedded classlib"),
+            PrepareErrorKind::UnsupportedMethod("classlib allocation"),
         )
-    })
+    })?;
+    for bundle in bundles {
+        let archive = PackageArchive::open(bundle.as_bytes()).map_err(|_| {
+            error(
+                0,
+                PrepareErrorKind::UnsupportedMethod("invalid embedded classlib"),
+            )
+        })?;
+        archives.push(archive);
+    }
+    Ok(ClasslibCatalog { archives })
 }
 
 /// Returns the admitted embedded class files in deterministic name order.
 pub(super) fn collect_needed_classes(
-    archive: &PackageArchive<'_>,
+    archive: &ClasslibCatalog<'_>,
     guest_classes: &[ClassFile<'_>],
     mode: BundleMode,
 ) -> Result<Vec<Vec<u8>>, PrepareError> {

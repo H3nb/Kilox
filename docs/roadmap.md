@@ -26,8 +26,8 @@ Development is organized around concrete, observable milestones. Use the [AI exe
   - Clean-room `classlib/src/` expansion to 234 classes and interfaces (including CLDC `StringBuffer`, `java.io` streams, MIDP `Timer`, `RecordEnumeration`, and vendor shims).
   - Owned `Send + 'static` runtime, `kilox-ffi` embedding facade, `kilox-libretro` C ABI core, host RMS storage contract, and `kilox-audio` media decoder relocation.
   - ARM64 Android CPU embedding tested on hardware with a clean-room MIDlet, lifecycle, input, RMS, and streaming PCM.
-  - Split VM and MIDP crates, retired legacy VM checkpoints, and shrunk `kilox-vm` (~55.4k LOC) by migrating collections, streams, timers, and `RecordEnumeration` to Java.
-- **Next:** Split `classlib/` into profile bundles (`P3.4`), establish the release benchmark baseline (`P5.1`), wire remaining LCDUI widgets (`P3.5`), and verify Ubuntu CI (`A.1`).
+  - Split VM and MIDP crates, split `classlib/` into `cldc`/`midp`/`shared-3d` profile bundles, retired legacy VM checkpoints, and shrunk `kilox-vm` (~55.4k LOC) by migrating collections, streams, timers, and `RecordEnumeration` to Java.
+- **Next:** Establish the release benchmark baseline (`P5.1`), wire remaining LCDUI widgets (`P3.5`), implement modern save states (`P5.3`), and verify Ubuntu CI (`A.1`).
 
 ## Phase 6 — Optional Host GPU Backend (Near Term)
 

@@ -40,10 +40,10 @@ Phase 3 (Shrink kilox-vm Toward Pure CLDC 1.1) — IN PROGRESS
   P3.1 (StringBuffer, Timer, RecordComparator) — DONE
   P3.2 (Relocate media decoders to kilox-audio) — DONE
   P3.3 (java.io streams & RecordEnumeration + panic cleanup) — DONE
-  P3.4 (Split classlib bundles: cldc, midp, shared-3d) ◄── NEXT
+  P3.4 (Split classlib bundles: cldc, midp, shared-3d) — DONE
     │
     ▼
-  P5.1 (Reproducible Benchmark Baseline / Audit A.2)   ← Moved early to measure P3.5/P5.2 impact
+  P5.1 (Reproducible Benchmark Baseline / Audit A.2) ◄── NEXT  ← Moved early to measure P3.5/P5.2 impact
     │
     ▼
   P3.5 (Pragmatic LCDUI: wire TextBox/Gauge/CustomItem/DateField + clean data widgets;
@@ -137,13 +137,10 @@ These items are independent of feature phases and should be closed whenever the 
 
 ---
 
-### `P3.4` · Split `classlib/` Bundles (`cldc`, `midp`, `shared-3d`) ◄── NEXT
-- **Target files:** `tools/build_classlib.py`, `classlib/`, `crates/kilox-vm/src/execution/{classlib,bundle,prepare}.rs`, `crates/kilox-midp/`.
-- **Implementation:**
-  1. Split deterministic classlib output into three reproducible bundles: `cldc` (`java.*`, `org.kilox.internal`), `midp` (`javax.microedition.*` and MIDP vendor packages), and `shared-3d` (`com.mascotcapsule.*`).
-  2. Update the `kilox-vm` loader to accept a profile-provided list of classlib archives from `kilox-midp` (pluggable profile foundation).
-  3. Keep `byte_io.rs` and `http_connection.rs` out of scope for this task so the diff stays atomic.
-- **Verification & DoD:** `python tools/build_classlib.py --check`, `fmt`, `clippy`, `wasm32`, `aarch64-linux-android`, and `cargo test --locked --workspace` pass.
+### `P3.4` · Split `classlib/` Bundles (`cldc`, `midp`, `shared-3d`)
+- **Status:** Done (899 passing, 0 failed, 3 GPU benchmarks ignored; `fmt`, `clippy`, `wasm32`, and `aarch64-linux-android` passing).
+- **Reproducible profile JARs:** `tools/build_classlib.py` compiles `classlib/src/` into three disjoint CLDC 1.1 (v48.0) archives and enforces zero `javax/`/`com/` constant-pool references in `cldc`: `kilox-classlib-cldc.jar` (44 classes, 68,687 bytes), `kilox-classlib-midp.jar` (177 classes, 299,520 bytes), and `kilox-classlib-shared-3d.jar` (13 classes, 32,984 bytes). Removed the legacy monolithic `kilox-classlib.jar`.
+- **Pluggable profile loader:** `kilox-vm` embeds only `kilox-classlib-cldc.jar` and accepts ordered `&[ClasslibBundle]` (`Cldc`, `StaticArchive`, `OwnedArchive`, `'static + Send`, `#[non_exhaustive]`) via `IntProgram::prepare_*_with_classlibs`. `kilox-midp` embeds `midp` + `shared-3d` and passes `midp_classlib_bundles()` (`[cldc, midp, shared-3d]`) when preparing sessions. Regressions verify CLDC isolation, `shared-3d` isolation, `OwnedArchive` loading, and typed rejection of corrupt bundles.
 
 ---
 

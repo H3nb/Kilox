@@ -11,6 +11,19 @@ pub use kilox_vm::execution;
 
 pub mod session;
 
+const MIDP_CLASSLIB_JAR: &[u8] = include_bytes!("../../../classlib/kilox-classlib-midp.jar");
+const SHARED_3D_CLASSLIB_JAR: &[u8] =
+    include_bytes!("../../../classlib/kilox-classlib-shared-3d.jar");
+
+/// Ordered classlib profile archives supplied by `kilox-midp` (`cldc`, `midp`, `shared-3d`).
+pub fn midp_classlib_bundles() -> [execution::ClasslibBundle; 3] {
+    [
+        execution::ClasslibBundle::Cldc,
+        execution::ClasslibBundle::StaticArchive(MIDP_CLASSLIB_JAR),
+        execution::ClasslibBundle::StaticArchive(SHARED_3D_CLASSLIB_JAR),
+    ]
+}
+
 /// Standard IEEE 802.3 CRC-32 checksum (bit-for-bit compatible with ZIP/PNG CRC-32).
 pub(crate) fn crc32_ieee(bytes: &[u8]) -> u32 {
     let mut crc = 0xffff_ffffu32;

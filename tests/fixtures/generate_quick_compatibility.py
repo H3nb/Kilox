@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Build the clean-room charset, profile, repeat and vendor MIDlet probe."""
 
+import os
 from pathlib import Path
 from subprocess import run
 from tempfile import TemporaryDirectory
@@ -8,6 +9,14 @@ from zipfile import ZipFile, ZipInfo
 
 root = Path(__file__).resolve().parent
 classlib = root.parents[1] / "classlib"
+classpath = os.pathsep.join(
+    str(classlib / name)
+    for name in (
+        "kilox-classlib-cldc.jar",
+        "kilox-classlib-midp.jar",
+        "kilox-classlib-shared-3d.jar",
+    )
+)
 lcdui = Path("javax/microedition/lcdui")
 sources = [
     root / "java/QuickCompatibilityMidlet.java",
@@ -29,7 +38,7 @@ manifest = (
 )
 
 with TemporaryDirectory() as output:
-    run(["javac", "--release", "8", "-g:none", "-classpath", classlib / "kilox-classlib.jar",
+    run(["javac", "--release", "8", "-g:none", "-classpath", classpath,
          "-d", output, *sources], check=True)
     with ZipFile(root / "quick-compatibility.jar", "w", allowZip64=False) as jar:
         jar.writestr(ZipInfo("META-INF/MANIFEST.MF"), manifest)

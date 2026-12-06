@@ -5,8 +5,14 @@ const JAR: &[u8] = include_bytes!("fixtures/sprite-collision-45_3.jar");
 
 fn prepare() -> IntMachine {
     IntMachine::new(
-        IntProgram::prepare_class_bundle_from_jar(JAR, b"SpriteCollisionProof", b"run", b"()I")
-            .unwrap(),
+        IntProgram::prepare_class_bundle_from_jar_with_classlibs(
+            JAR,
+            b"SpriteCollisionProof",
+            b"run",
+            b"()I",
+            &kilox::midp_classlib_bundles(),
+        )
+        .unwrap(),
     )
 }
 

@@ -111,10 +111,11 @@ impl HeadlessSession {
         surface: Surface,
     ) -> Result<Self, SessionError> {
         let archive = OwnedPackageArchive::open(jar).map_err(SessionError::Archive)?;
-        let program = IntProgram::prepare_session_bundle_from_archive(
+        let program = IntProgram::prepare_session_bundle_from_archive_with_classlibs(
             &archive.as_archive(),
             roots,
             callbacks,
+            &crate::midp_classlib_bundles(),
         )
         .map_err(SessionError::Program)?;
         Self::from_archive(archive, program, surface)
@@ -132,10 +133,11 @@ impl HeadlessSession {
         surface: Surface,
     ) -> Result<Self, SessionError> {
         let archive = OwnedPackageArchive::open(jar).map_err(SessionError::Archive)?;
-        let program = IntProgram::prepare_constructor_bundle_from_archive(
+        let program = IntProgram::prepare_constructor_bundle_from_archive_with_classlibs(
             &archive.as_archive(),
             receiver_class,
             callbacks,
+            &crate::midp_classlib_bundles(),
         )
         .map_err(SessionError::Program)?;
         Self::from_archive(archive, program, surface)
@@ -163,8 +165,12 @@ impl HeadlessSession {
         let archive = OwnedPackageArchive::open_with_limits(jar, limits.archive)
             .map_err(SessionError::Archive)?;
         let borrowed = archive.as_archive();
-        let program = IntProgram::prepare_midlet_bundle_from_archive(&borrowed, receiver_class)
-            .map_err(SessionError::Program)?;
+        let program = IntProgram::prepare_midlet_bundle_from_archive_with_classlibs(
+            &borrowed,
+            receiver_class,
+            &crate::midp_classlib_bundles(),
+        )
+        .map_err(SessionError::Program)?;
         let app_properties = if program.uses_midlet_app_property() {
             borrowed
                 .manifest_main()
@@ -186,8 +192,12 @@ impl HeadlessSession {
         manifest: &ManifestMain,
         descriptor: Option<&ApplicationDescriptor<'_>>,
     ) -> Result<Self, SessionError> {
-        let program = IntProgram::prepare_midlet_bundle_from_archive(&archive, receiver_class)
-            .map_err(SessionError::Program)?;
+        let program = IntProgram::prepare_midlet_bundle_from_archive_with_classlibs(
+            &archive,
+            receiver_class,
+            &crate::midp_classlib_bundles(),
+        )
+        .map_err(SessionError::Program)?;
         let app_properties = if program.uses_midlet_app_property() {
             AppProperties::new(manifest, descriptor)
         } else {

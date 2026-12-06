@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Compile clean-room Java classlib sources into reproducible CLDC 1.1 (48.0) JAR.
+"""Compile clean-room Java classlib sources into reproducible CLDC 1.1 (48.0) profile JARs.
+
+Produces three disjoint, deterministic bundles under `classlib/`:
+  - `kilox-classlib-cldc.jar`       (`java.*`, `org.kilox.internal.*`)
+  - `kilox-classlib-midp.jar`       (`javax.*`, MIDP vendor packages)
+  - `kilox-classlib-shared-3d.jar`  (`com.mascotcapsule.*`)
 
 Usage:
-    python tools/build_classlib.py          # Rebuild classlib/kilox-classlib.jar
-    python tools/build_classlib.py --check  # Verify committed JAR matches sources
+    python tools/build_classlib.py          # Rebuild all classlib bundle JARs
+    python tools/build_classlib.py --check  # Verify committed JARs match sources
 """
 
 from io import BytesIO
@@ -18,7 +23,26 @@ from zipfile import ZIP_STORED, ZipFile, ZipInfo
 ROOT = Path(__file__).resolve().parent.parent
 STUBS_DIR = ROOT / "classlib" / "stubs"
 SRC_DIR = ROOT / "classlib" / "src"
-OUT_JAR = ROOT / "classlib" / "kilox-classlib.jar"
+LEGACY_MONOLITH_JAR = ROOT / "classlib" / "kilox-classlib.jar"
+
+BUNDLES: tuple[tuple[str, Path], ...] = (
+    ("cldc", ROOT / "classlib" / "kilox-classlib-cldc.jar"),
+    ("midp", ROOT / "classlib" / "kilox-classlib-midp.jar"),
+    ("shared-3d", ROOT / "classlib" / "kilox-classlib-shared-3d.jar"),
+)
+
+CLDC_PREFIXES = ("java/", "org/kilox/internal/")
+SHARED_3D_PREFIXES = ("com/mascotcapsule/",)
+MIDP_PREFIXES = (
+    "javax/",
+    "com/nokia/",
+    "com/siemens/",
+    "com/vodafone/",
+    "com/motorola/",
+    "com/samsung/",
+    "com/sprintpcs/",
+    "com/mitsubishielectric/",
+)
 
 # Constant-pool tags supported by CLDC 1.1 / JVMS 2nd ed.
 ALLOWED_CP_TAGS = {1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}
@@ -26,8 +50,19 @@ DROP_CLASS_ATTRS = {b"SourceFile", b"InnerClasses", b"NestHost", b"NestMembers"}
 DROP_CODE_ATTRS = {b"StackMapTable", b"LineNumberTable", b"LocalVariableTable"}
 
 
-def normalize_classfile(data: bytes, rel_name: str) -> bytes:
-    """Validate CLDC-1.1 constant pool, strip Java 6+ StackMapTable, and stamp 48.0."""
+def classify_bundle(rel_class: str) -> str:
+    """Assign each compiled class path to exactly one profile bundle."""
+    if rel_class.startswith(CLDC_PREFIXES):
+        return "cldc"
+    if rel_class.startswith(SHARED_3D_PREFIXES):
+        return "shared-3d"
+    if rel_class.startswith(MIDP_PREFIXES):
+        return "midp"
+    raise ValueError(f"Unclassified classlib entry (update BUNDLES prefixes): {rel_class}")
+
+
+def normalize_classfile(data: bytes, rel_name: str, bundle: str) -> bytes:
+    """Validate CLDC-1.1 constant pool, enforce CLDC isolation, strip Java 6+ attrs, stamp 48.0."""
     pos = 0
 
     def read_u1() -> int:
@@ -57,6 +92,7 @@ def normalize_classfile(data: bytes, rel_name: str) -> bytes:
     cp_start = pos
     cp_count = read_u2()
     utf8_pool: dict[int, bytes] = {}
+    class_name_indices: list[int] = []
     idx = 1
     while idx < cp_count:
         tag = read_u1()
@@ -71,10 +107,22 @@ def normalize_classfile(data: bytes, rel_name: str) -> bytes:
         elif tag in (5, 6):
             pos += 8
             idx += 1  # Long / Double occupy two slots
-        elif tag in (7, 8):
+        elif tag == 7:  # Class
+            class_name_indices.append(read_u2())
+        elif tag == 8:  # String
             pos += 2
         idx += 1
     cp_bytes = data[cp_start:pos]
+
+    if bundle == "cldc":
+        for name_idx in class_name_indices:
+            target = utf8_pool.get(name_idx, b"").lstrip(b"[")
+            if target.startswith(b"L") and target.endswith(b";"):
+                target = target[1:-1]
+            if target.startswith((b"javax/", b"com/")):
+                raise ValueError(
+                    f"{rel_name}: cldc bundle must not reference profile class {target.decode('ascii', 'replace')}"
+                )
 
     # access_flags, this_class, super_class, interfaces
     header_start = pos
@@ -151,15 +199,20 @@ def strip_code_attributes(body: bytes, utf8_pool: dict[int, bytes]) -> bytes:
     return prefix + struct.pack(">H", len(kept)) + b"".join(kept)
 
 
-def build_jar_bytes() -> bytes:
+def build_bundle_jars() -> dict[str, tuple[bytes, int]]:
     stub_sources = sorted(STUBS_DIR.rglob("*.java"))
     real_sources = sorted(SRC_DIR.rglob("*.java"))
     if not real_sources:
         raise RuntimeError(f"No .java sources found under {SRC_DIR}")
 
-    real_rel_classes = {
-        src.relative_to(SRC_DIR).with_suffix(".class").as_posix() for src in real_sources
-    }
+    grouped: dict[str, list[str]] = {name: [] for name, _ in BUNDLES}
+    for src in real_sources:
+        rel_class = src.relative_to(SRC_DIR).with_suffix(".class").as_posix()
+        grouped[classify_bundle(rel_class)].append(rel_class)
+
+    for bundle_name, entries in grouped.items():
+        if not entries:
+            raise RuntimeError(f"Classlib bundle '{bundle_name}' has no classes")
 
     with tempfile.TemporaryDirectory(prefix="kilox-classlib-") as tmp:
         out_dir = Path(tmp) / "classes"
@@ -186,34 +239,54 @@ def build_jar_bytes() -> bytes:
             sys.stderr.write(proc.stderr)
             raise RuntimeError(f"javac failed with exit code {proc.returncode}")
 
-        buf = BytesIO()
-        with ZipFile(buf, "w", allowZip64=False) as archive:
-            for rel_class in sorted(real_rel_classes):
-                class_path = out_dir / rel_class
-                if not class_path.exists():
-                    raise RuntimeError(f"Expected compiled class missing: {rel_class}")
-                normalized = normalize_classfile(class_path.read_bytes(), rel_class)
-                info = ZipInfo(rel_class, date_time=(1980, 1, 1, 0, 0, 0))
-                info.create_system = 0
-                archive.writestr(info, normalized, compress_type=ZIP_STORED)
-        return buf.getvalue()
+        built: dict[str, tuple[bytes, int]] = {}
+        for bundle_name, _ in BUNDLES:
+            buf = BytesIO()
+            entries = sorted(grouped[bundle_name])
+            with ZipFile(buf, "w", allowZip64=False) as archive:
+                for rel_class in entries:
+                    class_path = out_dir / rel_class
+                    if not class_path.exists():
+                        raise RuntimeError(f"Expected compiled class missing: {rel_class}")
+                    normalized = normalize_classfile(class_path.read_bytes(), rel_class, bundle_name)
+                    info = ZipInfo(rel_class, date_time=(1980, 1, 1, 0, 0, 0))
+                    info.create_system = 0
+                    archive.writestr(info, normalized, compress_type=ZIP_STORED)
+            built[bundle_name] = (buf.getvalue(), len(entries))
+        return built
 
 
 def main() -> int:
     check_only = "--check" in sys.argv[1:]
-    jar_bytes = build_jar_bytes()
+    built = build_bundle_jars()
+
     if check_only:
-        if not OUT_JAR.exists():
-            sys.stderr.write(f"Missing {OUT_JAR}; run python tools/build_classlib.py\n")
+        if LEGACY_MONOLITH_JAR.exists():
+            sys.stderr.write(
+                f"Legacy monolith {LEGACY_MONOLITH_JAR} should be removed; run python tools/build_classlib.py\n"
+            )
             return 1
-        if OUT_JAR.read_bytes() != jar_bytes:
-            sys.stderr.write(f"{OUT_JAR} is out of date; run python tools/build_classlib.py\n")
-            return 1
-        print(f"OK: {OUT_JAR.relative_to(ROOT)} matches classlib/src ({len(jar_bytes)} bytes)")
+        for bundle_name, out_jar in BUNDLES:
+            jar_bytes, count = built[bundle_name]
+            if not out_jar.exists():
+                sys.stderr.write(f"Missing {out_jar}; run python tools/build_classlib.py\n")
+                return 1
+            if out_jar.read_bytes() != jar_bytes:
+                sys.stderr.write(f"{out_jar} is out of date; run python tools/build_classlib.py\n")
+                return 1
+            print(
+                f"OK: {out_jar.relative_to(ROOT)} matches classlib/src "
+                f"({count} classes, {len(jar_bytes)} bytes)"
+            )
         return 0
 
-    OUT_JAR.write_bytes(jar_bytes)
-    print(f"Built {OUT_JAR.relative_to(ROOT)} ({len(jar_bytes)} bytes)")
+    if LEGACY_MONOLITH_JAR.exists():
+        LEGACY_MONOLITH_JAR.unlink()
+
+    for bundle_name, out_jar in BUNDLES:
+        jar_bytes, count = built[bundle_name]
+        out_jar.write_bytes(jar_bytes)
+        print(f"Built {out_jar.relative_to(ROOT)} ({count} classes, {len(jar_bytes)} bytes)")
     return 0
 
 

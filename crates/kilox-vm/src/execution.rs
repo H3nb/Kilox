@@ -117,6 +117,7 @@ use types::*;
 use verify::*;
 
 pub use class_env::IntProgram;
+pub use classlib::ClasslibBundle;
 pub use diagnostics::{last_prepare_error_detail, last_runtime_error_detail};
 #[cfg(test)]
 use heap_limits::test_heap_limits;

@@ -18,12 +18,29 @@ impl IntProgram {
         entry_name: &[u8],
         entry_descriptor: &[u8],
     ) -> Result<Self, ReferenceProgramError> {
+        Self::prepare_class_bundle_from_bytes_with_classlibs(
+            class_files,
+            entry_class,
+            entry_name,
+            entry_descriptor,
+            &[ClasslibBundle::Cldc],
+        )
+    }
+
+    pub fn prepare_class_bundle_from_bytes_with_classlibs(
+        class_files: &[&[u8]],
+        entry_class: &[u8],
+        entry_name: &[u8],
+        entry_descriptor: &[u8],
+        classlibs: &[ClasslibBundle],
+    ) -> Result<Self, ReferenceProgramError> {
         let roots = [(entry_class, entry_name, entry_descriptor)];
         Self::prepare_class_bundle_inner(
             class_files.iter().map(|bytes| (*bytes, None)),
             &roots,
             &[],
             BundleMode::Singleton,
+            classlibs,
         )
     }
 
@@ -32,11 +49,24 @@ impl IntProgram {
         class_files: &[&[u8]],
         entries: &[(&[u8], &[u8], &[u8])],
     ) -> Result<Self, ReferenceProgramError> {
+        Self::prepare_scheduler_bundle_from_bytes_with_classlibs(
+            class_files,
+            entries,
+            &[ClasslibBundle::Cldc],
+        )
+    }
+
+    pub fn prepare_scheduler_bundle_from_bytes_with_classlibs(
+        class_files: &[&[u8]],
+        entries: &[(&[u8], &[u8], &[u8])],
+        classlibs: &[ClasslibBundle],
+    ) -> Result<Self, ReferenceProgramError> {
         Self::prepare_class_bundle_inner(
             class_files.iter().map(|bytes| (*bytes, None)),
             entries,
             &[],
             BundleMode::Scheduler,
+            classlibs,
         )
     }
 
@@ -49,12 +79,29 @@ impl IntProgram {
         entry_name: &[u8],
         entry_descriptor: &[u8],
     ) -> Result<Self, PackageProgramError> {
+        Self::prepare_class_bundle_from_jar_with_classlibs(
+            jar,
+            entry_class,
+            entry_name,
+            entry_descriptor,
+            &[ClasslibBundle::Cldc],
+        )
+    }
+
+    pub fn prepare_class_bundle_from_jar_with_classlibs(
+        jar: &[u8],
+        entry_class: &[u8],
+        entry_name: &[u8],
+        entry_descriptor: &[u8],
+        classlibs: &[ClasslibBundle],
+    ) -> Result<Self, PackageProgramError> {
         let archive = PackageArchive::open(jar).map_err(PackageProgramError::Archive)?;
         Self::prepare_jar_bundle_inner(
             &archive,
             &[(entry_class, entry_name, entry_descriptor)],
             &[],
             BundleMode::Singleton,
+            classlibs,
         )
     }
 
@@ -63,8 +110,20 @@ impl IntProgram {
         jar: &[u8],
         entries: &[(&[u8], &[u8], &[u8])],
     ) -> Result<Self, PackageProgramError> {
+        Self::prepare_scheduler_bundle_from_jar_with_classlibs(
+            jar,
+            entries,
+            &[ClasslibBundle::Cldc],
+        )
+    }
+
+    pub fn prepare_scheduler_bundle_from_jar_with_classlibs(
+        jar: &[u8],
+        entries: &[(&[u8], &[u8], &[u8])],
+        classlibs: &[ClasslibBundle],
+    ) -> Result<Self, PackageProgramError> {
         let archive = PackageArchive::open(jar).map_err(PackageProgramError::Archive)?;
-        Self::prepare_jar_bundle_inner(&archive, entries, &[], BundleMode::Scheduler)
+        Self::prepare_jar_bundle_inner(&archive, entries, &[], BundleMode::Scheduler, classlibs)
     }
 
     pub fn prepare_session_bundle_from_archive(
@@ -72,7 +131,21 @@ impl IntProgram {
         entries: &[(&[u8], &[u8], &[u8])],
         callbacks: &[CallbackEntry<'_>],
     ) -> Result<Self, PackageProgramError> {
-        Self::prepare_jar_bundle_inner(archive, entries, callbacks, BundleMode::Session)
+        Self::prepare_session_bundle_from_archive_with_classlibs(
+            archive,
+            entries,
+            callbacks,
+            &[ClasslibBundle::Cldc],
+        )
+    }
+
+    pub fn prepare_session_bundle_from_archive_with_classlibs(
+        archive: &PackageArchive<'_>,
+        entries: &[(&[u8], &[u8], &[u8])],
+        callbacks: &[CallbackEntry<'_>],
+        classlibs: &[ClasslibBundle],
+    ) -> Result<Self, PackageProgramError> {
+        Self::prepare_jar_bundle_inner(archive, entries, callbacks, BundleMode::Session, classlibs)
     }
 
     pub fn prepare_constructor_bundle_from_archive(
@@ -80,17 +153,44 @@ impl IntProgram {
         receiver_class: &[u8],
         callbacks: &[CallbackEntry<'_>],
     ) -> Result<Self, PackageProgramError> {
+        Self::prepare_constructor_bundle_from_archive_with_classlibs(
+            archive,
+            receiver_class,
+            callbacks,
+            &[ClasslibBundle::Cldc],
+        )
+    }
+
+    pub fn prepare_constructor_bundle_from_archive_with_classlibs(
+        archive: &PackageArchive<'_>,
+        receiver_class: &[u8],
+        callbacks: &[CallbackEntry<'_>],
+        classlibs: &[ClasslibBundle],
+    ) -> Result<Self, PackageProgramError> {
         Self::prepare_jar_bundle_inner(
             archive,
             &[(receiver_class, b"<init>", b"()V")],
             callbacks,
             BundleMode::ConstructorSession,
+            classlibs,
         )
     }
 
     pub fn prepare_midlet_bundle_from_archive(
         archive: &PackageArchive<'_>,
         receiver_class: &[u8],
+    ) -> Result<Self, PackageProgramError> {
+        Self::prepare_midlet_bundle_from_archive_with_classlibs(
+            archive,
+            receiver_class,
+            &[ClasslibBundle::Cldc],
+        )
+    }
+
+    pub fn prepare_midlet_bundle_from_archive_with_classlibs(
+        archive: &PackageArchive<'_>,
+        receiver_class: &[u8],
+        classlibs: &[ClasslibBundle],
     ) -> Result<Self, PackageProgramError> {
         let callbacks = [
             (b"startApp".as_slice(), b"()V".as_slice()),
@@ -107,6 +207,7 @@ impl IntProgram {
             &[(receiver_class, b"<init>", b"()V")],
             &callbacks,
             BundleMode::MidletSession,
+            classlibs,
         )
     }
 
@@ -115,6 +216,7 @@ impl IntProgram {
         roots: &[(&[u8], &[u8], &[u8])],
         callbacks: &[CallbackEntry<'_>],
         mode: BundleMode,
+        classlibs: &[ClasslibBundle],
     ) -> Result<Self, PackageProgramError> {
         let mut class_inputs = Vec::new();
         let limits = BundleLimits::for_midlet(mode == BundleMode::MidletSession);
@@ -142,6 +244,7 @@ impl IntProgram {
             roots,
             callbacks,
             mode,
+            classlibs,
         )
         .map_err(PackageProgramError::Program)
     }
@@ -151,6 +254,7 @@ impl IntProgram {
         roots: &[(&[u8], &[u8], &[u8])],
         callbacks: &[CallbackEntry<'_>],
         mode: BundleMode,
+        classlibs: &[ClasslibBundle],
     ) -> Result<Self, ReferenceProgramError> {
         diagnostics::clear_prepare_detail();
         let limits = BundleLimits::for_midlet(mode == BundleMode::MidletSession);
@@ -214,7 +318,7 @@ impl IntProgram {
                 PrepareErrorKind::UnsupportedMethod("duplicate callback entry"),
             )));
         }
-        prepare_bundle_program(&classes, roots, &callback_order, mode)
+        prepare_bundle_program_with_classlibs(&classes, roots, &callback_order, mode, classlibs)
             .map_err(ReferenceProgramError::Prepare)
     }
 

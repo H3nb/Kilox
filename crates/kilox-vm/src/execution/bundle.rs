@@ -15,7 +15,6 @@ pub(super) fn build_class_environment(
         allow_session_services,
         midlet,
         string_literals,
-        &classlib::open()?,
     )
 }
 
@@ -25,7 +24,6 @@ pub(super) fn build_class_environment_with_guest_count(
     allow_session_services: bool,
     midlet: bool,
     string_literals: &mut Vec<JavaString>,
-    _classlib: &PackageArchive<'_>,
 ) -> Result<(ClassEnvironment, Vec<FieldProgram>), PrepareError> {
     const ACC_PUBLIC: u16 = 0x0001;
     const ACC_PRIVATE: u16 = 0x0002;
@@ -690,7 +688,23 @@ pub(super) fn prepare_bundle_program(
     callbacks: &[CallbackEntry<'_>],
     mode: BundleMode,
 ) -> Result<IntProgram, PrepareError> {
-    let classlib = classlib::open()?;
+    prepare_bundle_program_with_classlibs(
+        class_files,
+        roots,
+        callbacks,
+        mode,
+        &[ClasslibBundle::Cldc],
+    )
+}
+
+pub(super) fn prepare_bundle_program_with_classlibs(
+    class_files: &[ClassFile<'_>],
+    roots: &[(&[u8], &[u8], &[u8])],
+    callbacks: &[CallbackEntry<'_>],
+    mode: BundleMode,
+    classlibs: &[ClasslibBundle],
+) -> Result<IntProgram, PrepareError> {
+    let classlib = classlib::open(classlibs)?;
     let classlib_buffers = classlib::collect_needed_classes(&classlib, class_files, mode)?;
     if classlib_buffers.is_empty() {
         return prepare_bundle_program_inner(
@@ -699,7 +713,6 @@ pub(super) fn prepare_bundle_program(
             roots,
             callbacks,
             mode,
-            &classlib,
         );
     }
     let mut all_classes: Vec<ClassFile<'_>> =
@@ -714,14 +727,7 @@ pub(super) fn prepare_bundle_program(
         })?;
         all_classes.push(parsed);
     }
-    prepare_bundle_program_inner(
-        &all_classes,
-        class_files.len(),
-        roots,
-        callbacks,
-        mode,
-        &classlib,
-    )
+    prepare_bundle_program_inner(&all_classes, class_files.len(), roots, callbacks, mode)
 }
 
 fn prepare_bundle_program_inner(
@@ -730,7 +736,6 @@ fn prepare_bundle_program_inner(
     roots: &[(&[u8], &[u8], &[u8])],
     callbacks: &[CallbackEntry<'_>],
     mode: BundleMode,
-    classlib: &PackageArchive<'_>,
 ) -> Result<IntProgram, PrepareError> {
     const ACC_PUBLIC: u16 = 0x0001;
     const ACC_PRIVATE: u16 = 0x0002;
@@ -761,7 +766,6 @@ fn prepare_bundle_program_inner(
         allow_session_services,
         midlet,
         &mut string_literals,
-        classlib,
     )?;
     let thread_referenced = java_thread::thread_class_referenced_in_bundle(class_files)
         || environment

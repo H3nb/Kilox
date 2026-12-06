@@ -2,11 +2,14 @@
 //! End-to-end tests proving clean-room Java `classlib/` classes load on demand
 //! and execute through Kilox's bytecode interpreter and generic NativeRegistry.
 
+use std::sync::Arc;
+
 use kilox::{
     execution::{
-        last_prepare_error_detail, IntMachine, IntProgram, PrepareError, PrepareErrorKind,
-        ReferenceProgramError, Step, Value,
+        last_prepare_error_detail, ClasslibBundle, IntMachine, IntProgram, PackageProgramError,
+        PrepareError, PrepareErrorKind, ReferenceProgramError, Step, Value,
     },
+    midp_classlib_bundles,
     session::{KeyInput, MidletHeapProfile, MidletRuntime, MidletState, TimedInput},
     surface::Surface,
 };
@@ -678,4 +681,112 @@ fn class_for_name_resolves_unreferenced_classlib_classes() {
         scheduler.static_field(b"missingThrew", b"I"),
         Some(Value::Int(42))
     );
+}
+
+#[test]
+fn cldc_only_bundle_isolates_midp_and_shared_3d_classes() {
+    fn assert_send_static<T: Send + 'static>() {}
+    assert_send_static::<ClasslibBundle>();
+
+    let sprite_jar = include_bytes!("fixtures/sprite-layer-45_3.jar");
+    assert!(
+        IntProgram::prepare_class_bundle_from_jar(sprite_jar, b"SpriteLayerProof", b"run", b"()I")
+            .is_err(),
+        "CLDC-only kilox-vm must not implicitly admit MIDP Sprite/Layer classes"
+    );
+
+    let midp_program = IntProgram::prepare_class_bundle_from_jar_with_classlibs(
+        sprite_jar,
+        b"SpriteLayerProof",
+        b"run",
+        b"()I",
+        &midp_classlib_bundles(),
+    )
+    .unwrap();
+    let mut vm = IntMachine::new(midp_program);
+    assert_eq!(vm.run(20_000), Some(42));
+
+    let cldc_program = IntProgram::prepare_class_bundle_from_bytes(
+        &[CORE_PROOF_CLASS],
+        b"ClasslibCoreProof",
+        b"verifyRuntimeAndDate",
+        b"()I",
+    )
+    .unwrap();
+    let mut cldc_vm = IntMachine::new(cldc_program);
+    assert_eq!(cldc_vm.run(20_000), Some(42));
+
+    // Shared-3D (Mascot Capsule) lives in its own bundle, separate from cldc and midp.
+    let mut jar = rawzip::ZipArchiveWriter::new(Vec::new());
+    let (entry, config) = jar.new_file("MascotContractProbe.class").start().unwrap();
+    let mut writer = config.wrap(entry);
+    std::io::Write::write_all(
+        &mut writer,
+        include_bytes!("fixtures/compiled/MascotContractProbe.class"),
+    )
+    .unwrap();
+    let (entry, descriptor) = writer.finish().unwrap();
+    entry.finish(descriptor).unwrap();
+    let mascot_jar = jar.finish().unwrap();
+    let mascot_archive = kilox::archive::PackageArchive::open(&mascot_jar).unwrap();
+
+    let cldc_and_midp_only = [
+        ClasslibBundle::Cldc,
+        ClasslibBundle::StaticArchive(include_bytes!("../classlib/kilox-classlib-midp.jar")),
+    ];
+    assert!(
+        IntProgram::prepare_midlet_bundle_from_archive_with_classlibs(
+            &mascot_archive,
+            b"MascotContractProbe",
+            &cldc_and_midp_only,
+        )
+        .is_err(),
+        "cldc + midp without shared-3d must not resolve com.mascotcapsule.* classes"
+    );
+    assert!(
+        IntProgram::prepare_midlet_bundle_from_archive_with_classlibs(
+            &mascot_archive,
+            b"MascotContractProbe",
+            &midp_classlib_bundles(),
+        )
+        .is_ok(),
+        "midp_classlib_bundles() includes shared-3d and prepares MascotContractProbe"
+    );
+}
+
+#[test]
+fn owned_and_invalid_profile_classlib_bundles_are_handled_safely() {
+    let sprite_jar = include_bytes!("fixtures/sprite-layer-45_3.jar");
+    let midp_owned =
+        Arc::<[u8]>::from(include_bytes!("../classlib/kilox-classlib-midp.jar").as_slice());
+    let owned_program = IntProgram::prepare_class_bundle_from_jar_with_classlibs(
+        sprite_jar,
+        b"SpriteLayerProof",
+        b"run",
+        b"()I",
+        &[
+            ClasslibBundle::Cldc,
+            ClasslibBundle::OwnedArchive(midp_owned),
+        ],
+    )
+    .unwrap();
+    let mut vm = IntMachine::new(owned_program);
+    assert_eq!(vm.run(20_000), Some(42));
+
+    let corrupt = Arc::<[u8]>::from(b"not a zip archive".as_slice());
+    let err = IntProgram::prepare_class_bundle_from_jar_with_classlibs(
+        sprite_jar,
+        b"SpriteLayerProof",
+        b"run",
+        b"()I",
+        &[ClasslibBundle::Cldc, ClasslibBundle::OwnedArchive(corrupt)],
+    )
+    .unwrap_err();
+    assert!(matches!(
+        err,
+        PackageProgramError::Program(ReferenceProgramError::Prepare(PrepareError {
+            kind: PrepareErrorKind::UnsupportedMethod("invalid embedded classlib"),
+            ..
+        }))
+    ));
 }

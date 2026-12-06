@@ -6,7 +6,14 @@ const WHITE: u32 = 0xffff_ffff;
 
 fn prepare(entry: &[u8]) -> IntMachine {
     IntMachine::new(
-        IntProgram::prepare_class_bundle_from_jar(JAR, b"SpriteLayerProof", entry, b"()I").unwrap(),
+        IntProgram::prepare_class_bundle_from_jar_with_classlibs(
+            JAR,
+            b"SpriteLayerProof",
+            entry,
+            b"()I",
+            &kilox::midp_classlib_bundles(),
+        )
+        .unwrap(),
     )
 }
 
