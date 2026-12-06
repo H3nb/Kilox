@@ -5,6 +5,7 @@
 
 mod audio;
 mod config;
+mod diagnose;
 mod diagnostics;
 #[cfg(feature = "wgpu")]
 mod gpu_3d;
@@ -45,6 +46,7 @@ fn main() -> ExitCode {
         CliCommand::Gui(initial_jar) => ui::run_gui(initial_jar),
         CliCommand::Run(config) => runner::run(&config),
         CliCommand::Sweep(config) => sweep::run_sweep_cli(&config),
+        CliCommand::Diagnose(config) => diagnose::run_diagnose_cli(&config),
     };
 
     if let Err(message) = result {

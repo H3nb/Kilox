@@ -335,6 +335,12 @@ impl SweepViewState {
                             egui::Color32::from_rgb(255, 130, 130),
                             format!("-{} regressed", diff.regressions.len()),
                         );
+                        if !diff.visual_changes.is_empty() {
+                            ui.colored_label(
+                                egui::Color32::from_rgb(250, 210, 110),
+                                format!("{} visual changed", diff.visual_changes.len()),
+                            );
+                        }
                         ui.weak(format!(
                             "({} added, {} removed)",
                             diff.added.len(),
@@ -488,6 +494,7 @@ impl SweepViewState {
             input_macro,
             report_path: None,
             diff_path: None,
+            diff_images_dir: None,
             thumbs_dir: None,
         };
 

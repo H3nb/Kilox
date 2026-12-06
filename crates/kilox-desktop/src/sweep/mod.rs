@@ -18,7 +18,7 @@ use kilox::session::{DeviceProfile, MidletLimits, MidletState};
 
 use crate::diagnostics::ConsoleChannel;
 use crate::session::{
-    count_non_black_pixels, extract_fault_summary, extract_suite_metadata, open_runtime,
+    count_non_black_pixels, extract_fault_summary, extract_suite_metadata, open_runtime_detailed,
     read_jar_bounded, surface_frame_hash, visible_command_labels, write_png, DesktopSession,
     OpenRuntimeParams,
 };
@@ -49,6 +49,7 @@ pub struct SweepConfig {
     pub input_macro: InputMacro,
     pub report_path: Option<PathBuf>,
     pub diff_path: Option<PathBuf>,
+    pub diff_images_dir: Option<PathBuf>,
     pub thumbs_dir: Option<PathBuf>,
 }
 
@@ -263,7 +264,8 @@ pub fn run_sweep_cli(config: &SweepConfig) -> Result<(), String> {
     print!("{}", report.format_summary());
 
     if let Some(base) = &baseline {
-        let diff = SweepDiff::compare(base, &report);
+        let diff =
+            SweepDiff::compare_with_visual_dir(base, &report, config.diff_images_dir.as_deref());
         print!("{}", diff.format_summary());
     }
 
@@ -359,7 +361,7 @@ fn run_one_jar(item: &DiscoveredJar, config: &SweepConfig, started: Instant) -> 
 
     let meta = extract_suite_metadata(&jar_bytes, config.limits.archive);
 
-    let runtime = match open_runtime(&OpenRuntimeParams {
+    let runtime = match open_runtime_detailed(&OpenRuntimeParams {
         jar_bytes: &jar_bytes,
         jad_bytes: jad_bytes.as_deref(),
         jar_display_name: &item.relative_path,
@@ -371,7 +373,7 @@ fn run_one_jar(item: &DiscoveredJar, config: &SweepConfig, started: Instant) -> 
         device_profile: config.device_profile,
     }) {
         Ok(rt) => rt,
-        Err(err) => {
+        Err(detail) => {
             return make_error_entry(
                 item,
                 meta.name,
@@ -380,8 +382,8 @@ fn run_one_jar(item: &DiscoveredJar, config: &SweepConfig, started: Instant) -> 
                 0,
                 started,
                 total_pixels,
-                err,
-                Some("PackageLoadError".to_owned()),
+                detail.message,
+                Some(detail.signature),
                 None,
                 Vec::new(),
                 Vec::new(),
@@ -390,7 +392,7 @@ fn run_one_jar(item: &DiscoveredJar, config: &SweepConfig, started: Instant) -> 
     };
 
     let mut session = DesktopSession::from_runtime(runtime, false);
-    if let Err(err) = session.boot(config.step_budget) {
+    if let Err(fault) = session.boot_detailed(config.step_budget) {
         session.flush_diagnostics();
         return make_error_entry(
             item,
@@ -400,9 +402,9 @@ fn run_one_jar(item: &DiscoveredJar, config: &SweepConfig, started: Instant) -> 
             0,
             started,
             total_pixels,
-            err,
-            Some("BootFault".to_owned()),
-            None,
+            fault.message,
+            fault.exception_class,
+            fault.top_frame,
             session
                 .diagnostics()
                 .tail_channel(ConsoleChannel::Stdout, TAIL_LINES),
@@ -627,6 +629,7 @@ mod tests {
             input_macro: InputMacro::parse("2:fire").expect("valid macro"),
             report_path: Some(report_path.clone()),
             diff_path: None,
+            diff_images_dir: None,
             thumbs_dir: Some(thumbs_dir.clone()),
         };
 

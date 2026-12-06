@@ -7,7 +7,11 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 
+use kilox::graphics::image::RasterImage;
+use kilox::surface::Surface;
 use serde::{Deserialize, Serialize};
+
+use crate::session::write_png;
 
 pub const SWEEP_REPORT_SCHEMA_VERSION: u32 = 1;
 
@@ -251,40 +255,94 @@ pub struct StatusChange {
     pub after: SweepStatus,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct VisualChange {
+    pub relative_path: String,
+    pub before_hash: u64,
+    pub after_hash: u64,
+    pub before_non_black: usize,
+    pub after_non_black: usize,
+    pub pixel_diff_percent: Option<f32>,
+    pub diff_image_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct SweepDiff {
     pub improvements: Vec<StatusChange>,
     pub regressions: Vec<StatusChange>,
     pub lateral_changes: Vec<StatusChange>,
+    pub visual_changes: Vec<VisualChange>,
     pub added: Vec<String>,
     pub removed: Vec<String>,
 }
 
 impl SweepDiff {
+    #[cfg(any(feature = "gui", test))]
     pub fn compare(baseline: &SweepReport, current: &SweepReport) -> Self {
-        let base_map: BTreeMap<&str, SweepStatus> = baseline
+        Self::compare_with_visual_dir(baseline, current, None)
+    }
+
+    /// Compares `baseline` against `current`, detecting status regressions,
+    /// improvements, and visual pixel changes among `Rendered` entries. When
+    /// `diff_images_dir` is provided and both entries have PNG thumbnails on
+    /// disk, writes a side-by-side `Before | After | Diff` PNG for each visual
+    /// change.
+    pub fn compare_with_visual_dir(
+        baseline: &SweepReport,
+        current: &SweepReport,
+        diff_images_dir: Option<&Path>,
+    ) -> Self {
+        let base_map: BTreeMap<&str, &SweepEntry> = baseline
             .entries
             .iter()
-            .map(|e| (e.relative_path.as_str(), e.status))
+            .map(|e| (e.relative_path.as_str(), e))
             .collect();
-        let curr_map: BTreeMap<&str, SweepStatus> = current
+        let curr_map: BTreeMap<&str, &SweepEntry> = current
             .entries
             .iter()
-            .map(|e| (e.relative_path.as_str(), e.status))
+            .map(|e| (e.relative_path.as_str(), e))
             .collect();
 
+        if let Some(dir) = diff_images_dir {
+            let _ = fs::create_dir_all(dir);
+        }
+
         let mut diff = Self::default();
-        for (&path, &after) in &curr_map {
+        for (&path, &curr_entry) in &curr_map {
             match base_map.get(path) {
                 None => diff.added.push(path.to_owned()),
-                Some(&before) if before == after => {}
-                Some(&before) => {
+                Some(&base_entry) if base_entry.status == curr_entry.status => {
+                    if base_entry.status == SweepStatus::Rendered
+                        && base_entry.frame_hash != curr_entry.frame_hash
+                    {
+                        let (pixel_diff_percent, diff_image_path) = compute_visual_diff(
+                            path,
+                            base_entry.thumbnail_path.as_deref(),
+                            curr_entry.thumbnail_path.as_deref(),
+                            diff_images_dir,
+                        );
+                        diff.visual_changes.push(VisualChange {
+                            relative_path: path.to_owned(),
+                            before_hash: base_entry.frame_hash,
+                            after_hash: curr_entry.frame_hash,
+                            before_non_black: base_entry.non_black_pixels,
+                            after_non_black: curr_entry.non_black_pixels,
+                            pixel_diff_percent,
+                            diff_image_path,
+                        });
+                    }
+                }
+                Some(&base_entry) => {
                     let change = StatusChange {
                         relative_path: path.to_owned(),
-                        before,
-                        after,
+                        before: base_entry.status,
+                        after: curr_entry.status,
                     };
-                    match after.health_rank().cmp(&before.health_rank()) {
+                    match curr_entry
+                        .status
+                        .health_rank()
+                        .cmp(&base_entry.status.health_rank())
+                    {
                         std::cmp::Ordering::Greater => diff.improvements.push(change),
                         std::cmp::Ordering::Less => diff.regressions.push(change),
                         std::cmp::Ordering::Equal => diff.lateral_changes.push(change),
@@ -304,10 +362,11 @@ impl SweepDiff {
         let mut out = String::new();
         let _ = writeln!(
             out,
-            "\n=== A/B Diff vs Baseline: +{} improved, -{} regressed, ~{} lateral ({} added, {} removed) ===",
+            "\n=== A/B Diff vs Baseline: +{} improved, -{} regressed, ~{} lateral, {} visual changed ({} added, {} removed) ===",
             self.improvements.len(),
             self.regressions.len(),
             self.lateral_changes.len(),
+            self.visual_changes.len(),
             self.added.len(),
             self.removed.len()
         );
@@ -335,8 +394,105 @@ impl SweepDiff {
                 );
             }
         }
+        if !self.visual_changes.is_empty() {
+            let _ = writeln!(out, "  Visual Changes (Rendered hash differs):");
+            for vc in &self.visual_changes {
+                let pct = vc
+                    .pixel_diff_percent
+                    .map(|p| format!("{p:.2}% pixels diff"))
+                    .unwrap_or_else(|| {
+                        format!(
+                            "non-black {} -> {}",
+                            vc.before_non_black, vc.after_non_black
+                        )
+                    });
+                let img = vc
+                    .diff_image_path
+                    .as_deref()
+                    .map(|p| format!(" [diff: {p}]"))
+                    .unwrap_or_default();
+                let _ = writeln!(out, "    * {}: {pct}{img}", vc.relative_path);
+            }
+        }
         out
     }
+}
+
+fn compute_visual_diff(
+    relative_path: &str,
+    before_thumb: Option<&str>,
+    after_thumb: Option<&str>,
+    diff_images_dir: Option<&Path>,
+) -> (Option<f32>, Option<String>) {
+    let (Some(before_path), Some(after_path)) = (before_thumb, after_thumb) else {
+        return (None, None);
+    };
+    let (Ok(before_bytes), Ok(after_bytes)) = (fs::read(before_path), fs::read(after_path)) else {
+        return (None, None);
+    };
+    let (Ok(before_img), Ok(after_img)) = (
+        RasterImage::from_encoded(&before_bytes),
+        RasterImage::from_encoded(&after_bytes),
+    ) else {
+        return (None, None);
+    };
+    let (bw, bh) = before_img.surface().dimensions();
+    let (aw, ah) = after_img.surface().dimensions();
+    if bw != aw || bh != ah || bw == 0 || bh == 0 {
+        return (Some(100.0), None);
+    }
+    let bp = before_img.surface().pixels();
+    let ap = after_img.surface().pixels();
+    let total = bp.len().max(1);
+    let mut changed = 0usize;
+    for (&b, &a) in bp.iter().zip(ap.iter()) {
+        if (b & 0x00ff_ffff) != (a & 0x00ff_ffff) {
+            changed += 1;
+        }
+    }
+    let pct = (changed as f32) * 100.0 / (total as f32);
+
+    let diff_path = diff_images_dir.and_then(|dir| {
+        let gap = 4u32;
+        let out_w = bw.checked_mul(3)?.checked_add(gap * 2)?;
+        let mut sheet = Surface::new(out_w, bh, 0xff20_242c).ok()?;
+        let out_pixels = sheet.pixels_mut();
+        for y in 0..bh as usize {
+            for x in 0..bw as usize {
+                let src_idx = y * (bw as usize) + x;
+                let b_px = bp[src_idx] | 0xff00_0000;
+                let a_px = ap[src_idx] | 0xff00_0000;
+                let d_px = if (b_px & 0x00ff_ffff) != (a_px & 0x00ff_ffff) {
+                    0xffff_2840
+                } else {
+                    // Dim matching pixels so differences stand out cleanly.
+                    let r = ((a_px >> 16) & 0xff) / 4;
+                    let g = ((a_px >> 8) & 0xff) / 4;
+                    let b = (a_px & 0xff) / 4;
+                    0xff00_0000 | (r << 16) | (g << 8) | b
+                };
+                let row = y * (out_w as usize);
+                out_pixels[row + x] = b_px;
+                out_pixels[row + (bw + gap) as usize + x] = a_px;
+                out_pixels[row + ((bw + gap) * 2) as usize + x] = d_px;
+            }
+        }
+        let sanitized: String = relative_path
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let path = dir.join(format!("{sanitized}_diff.png"));
+        write_png(&path, &sheet).ok()?;
+        Some(path.to_string_lossy().into_owned())
+    });
+
+    (Some(pct), diff_path)
 }
 
 fn summarize(entries: &[SweepEntry], total_wall_ms: u64, jobs: usize) -> SweepSummary {
@@ -490,5 +646,48 @@ mod tests {
         assert_eq!(diff.improvements[0].relative_path, "b.jar");
         assert_eq!(diff.added, vec!["new.jar"]);
         assert_eq!(diff.removed, vec!["old.jar"]);
+    }
+
+    #[test]
+    fn visual_diff_computes_pixel_percentage_and_writes_side_by_side_png() {
+        let dir =
+            std::env::temp_dir().join(format!("kilox-desktop-visdiff-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+
+        let before_png = dir.join("before.png");
+        let after_png = dir.join("after.png");
+        let diff_dir = dir.join("diffs");
+
+        let s_before = Surface::new(4, 4, 0xff10_2030).expect("before surface");
+        let mut s_after = Surface::new(4, 4, 0xff10_2030).expect("after surface");
+        // Change 4 out of 16 pixels (25%).
+        for px in s_after.pixels_mut().iter_mut().take(4) {
+            *px = 0xff00_ff00;
+        }
+        write_png(&before_png, &s_before).expect("write before");
+        write_png(&after_png, &s_after).expect("write after");
+
+        let mut e1 = stub_entry("game.jar", SweepStatus::Rendered, None);
+        e1.frame_hash = 111;
+        e1.thumbnail_path = Some(before_png.to_string_lossy().into_owned());
+        let mut e2 = stub_entry("game.jar", SweepStatus::Rendered, None);
+        e2.frame_hash = 222;
+        e2.thumbnail_path = Some(after_png.to_string_lossy().into_owned());
+
+        let base = SweepReport::build(stub_meta(), vec![e1], 100, 1);
+        let curr = SweepReport::build(stub_meta(), vec![e2], 100, 1);
+        let diff = SweepDiff::compare_with_visual_dir(&base, &curr, Some(&diff_dir));
+
+        assert_eq!(diff.visual_changes.len(), 1);
+        let vc = &diff.visual_changes[0];
+        assert!((vc.pixel_diff_percent.unwrap_or(0.0) - 25.0).abs() < 0.01);
+        let diff_img = vc
+            .diff_image_path
+            .as_ref()
+            .expect("side-by-side diff PNG should be written");
+        assert!(Path::new(diff_img).is_file());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

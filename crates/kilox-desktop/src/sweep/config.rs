@@ -33,6 +33,7 @@ pub fn sweep_usage() -> &'static str {
        --input <macro>        Scripted input schedule, e.g. '30:fire,60:down,90:soft1'\n\
        --report <path.json>   Write full machine-readable JSON sweep report\n\
        --diff <base.json>     Compare results against a previous JSON sweep report\n\
+       --diff-images <dir>    Write Before|After|Diff PNGs for visual changes vs --diff\n\
        --thumbs <dir>         Save final PNG thumbnails for each completed JAR\n\
        --heap <profile>       legacy | expanded | large (default: large)\n\
        --heap-objects <N>     Override simultaneous heap object records\n\
@@ -77,6 +78,7 @@ where
     let mut input_macro = InputMacro::default();
     let mut report_path: Option<PathBuf> = None;
     let mut diff_path: Option<PathBuf> = None;
+    let mut diff_images_dir: Option<PathBuf> = None;
     let mut thumbs_dir: Option<PathBuf> = None;
 
     while let Some(arg) = iter.next() {
@@ -129,6 +131,9 @@ where
             }
             "--report" => report_path = Some(PathBuf::from(next_value(&mut iter, "--report")?)),
             "--diff" => diff_path = Some(PathBuf::from(next_value(&mut iter, "--diff")?)),
+            "--diff-images" => {
+                diff_images_dir = Some(PathBuf::from(next_value(&mut iter, "--diff-images")?))
+            }
             "--thumbs" => thumbs_dir = Some(PathBuf::from(next_value(&mut iter, "--thumbs")?)),
             "--heap" => heap_profile = parse_heap_profile(&next_value(&mut iter, "--heap")?)?,
             "--heap-objects" => {
@@ -201,6 +206,7 @@ where
         input_macro,
         report_path,
         diff_path,
+        diff_images_dir,
         thumbs_dir,
     }))
 }

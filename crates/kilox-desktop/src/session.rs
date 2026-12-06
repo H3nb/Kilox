@@ -12,7 +12,7 @@ use kilox::archive::{ArchiveLimits, PackageArchive};
 use kilox::execution::SchedulerRunStop;
 use kilox::session::{
     DeviceProfile, KeyInput, MidletError, MidletLimits, MidletRuntime, MidletState, PointerInput,
-    SessionError, TimedInput, TimelineError,
+    TimedInput, TimelineError,
 };
 use kilox::surface::Surface;
 use serde::{Deserialize, Serialize};
@@ -38,7 +38,17 @@ pub struct SuiteMetadata {
 pub struct FaultSummary {
     pub message: String,
     pub exception_class: Option<String>,
+    pub exception_message: Option<String>,
     pub top_frame: Option<String>,
+    pub stack_trace: Vec<String>,
+}
+
+/// Structured load/preparation error pairing a concise grouping signature with
+/// the full human-readable diagnostic message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadErrorDetail {
+    pub signature: String,
+    pub message: String,
 }
 
 /// Reads bounded JAR bytes from disk against the configured archive limit.
@@ -117,8 +127,19 @@ pub struct OpenRuntimeParams<'a> {
 
 /// Opens and configures a `MidletRuntime` without booting guest bytecode yet.
 pub fn open_runtime(params: &OpenRuntimeParams<'_>) -> Result<MidletRuntime, String> {
-    let logical_surface = Surface::new(params.width, params.height, 0xff00_0000)
-        .map_err(|err| format!("invalid logical screen dimensions: {err}"))?;
+    open_runtime_detailed(params).map_err(|detail| detail.message)
+}
+
+/// Opens and configures a `MidletRuntime`, returning both a granular failure
+/// signature (for sweep bucketing & AI triage) and the full error message.
+pub fn open_runtime_detailed(
+    params: &OpenRuntimeParams<'_>,
+) -> Result<MidletRuntime, LoadErrorDetail> {
+    let logical_surface =
+        Surface::new(params.width, params.height, 0xff00_0000).map_err(|err| LoadErrorDetail {
+            signature: "InvalidDimensions".to_owned(),
+            message: format!("invalid logical screen dimensions: {err}"),
+        })?;
 
     let result = match params.main_class {
         Some(class_name) => MidletRuntime::new_with_limits(
@@ -137,22 +158,59 @@ pub fn open_runtime(params: &OpenRuntimeParams<'_>) -> Result<MidletRuntime, Str
     };
 
     let mut runtime = result.map_err(|err| {
-        format_load_error(
+        let prepare_detail = matches!(
+            err,
+            MidletError::Session(
+                kilox::session::SessionError::Program(_)
+                    | kilox::session::SessionError::Scheduler(_)
+            )
+        )
+        .then(kilox::execution::last_prepare_error_detail)
+        .flatten();
+        let signature = classify_load_error(&err, prepare_detail.as_deref());
+        let message = format_load_error(
             &err,
+            prepare_detail.as_deref(),
             params.jar_bytes,
             params.jar_display_name,
             params.main_class.is_some(),
             params.limits.archive,
-        )
+        );
+        LoadErrorDetail { signature, message }
     })?;
     runtime.set_device_profile(params.device_profile);
     runtime.set_aac_playback_supported(true);
     Ok(runtime)
 }
 
+/// Classifies a package/preparation `MidletError` into a compact, actionable
+/// grouping signature (preserving exact missing class/method/opcode details).
+pub fn classify_load_error(err: &MidletError, prepare_detail: Option<&str>) -> String {
+    if let Some(detail) = prepare_detail.map(str::trim).filter(|s| !s.is_empty()) {
+        let first_line = detail.lines().next().unwrap_or(detail);
+        let short = truncate_chars(first_line, 140);
+        return format!("Prepare: {short}");
+    }
+    truncate_chars(&format!("{err:?}"), 140)
+}
+
+fn truncate_chars(s: &str, max_chars: usize) -> String {
+    if s.chars().count() <= max_chars {
+        s.to_owned()
+    } else {
+        let mut out: String = s.chars().take(max_chars).collect();
+        out.push_str("...");
+        out
+    }
+}
+
 /// Seeds the guest wall clock from host Unix time and executes the MIDlet
-/// constructor plus initial `startApp()` slice.
-pub fn boot_midlet(runtime: &mut MidletRuntime, budget: usize) -> Result<(), String> {
+/// constructor plus initial `startApp()` slice, returning a structured fault
+/// summary on failure.
+pub fn boot_midlet_detailed(
+    runtime: &mut MidletRuntime,
+    budget: usize,
+) -> Result<(), FaultSummary> {
     seed_wall_clock(runtime);
 
     // 1. Run constructor until MIDlet reaches initial Paused state.
@@ -163,7 +221,7 @@ pub fn boot_midlet(runtime: &mut MidletRuntime, budget: usize) -> Result<(), Str
         let stop = match runtime.run(budget) {
             Ok(stop) => stop,
             Err(err) => {
-                return Err(format_runtime_error(
+                return Err(extract_fault_summary(
                     "MIDlet constructor failed",
                     &err,
                     runtime,
@@ -172,7 +230,7 @@ pub fn boot_midlet(runtime: &mut MidletRuntime, budget: usize) -> Result<(), Str
         };
         if stop == SchedulerRunStop::Quiescent && runtime.state().is_none() {
             if let Err(err) = runtime.drive(16_666_667, budget) {
-                return Err(format_runtime_error(
+                return Err(extract_fault_summary(
                     "MIDlet constructor failed",
                     &err,
                     runtime,
@@ -183,32 +241,51 @@ pub fn boot_midlet(runtime: &mut MidletRuntime, budget: usize) -> Result<(), Str
 
     match runtime.state() {
         Some(MidletState::Paused) => {
-            runtime
-                .request_start()
-                .map_err(|err| format!("failed to request startApp(): {err:?}"))?;
+            runtime.request_start().map_err(|err| FaultSummary {
+                message: format!("failed to request startApp(): {err:?}"),
+                exception_class: Some(format!("RequestStart({err:?})")),
+                exception_message: None,
+                top_frame: None,
+                stack_trace: Vec::new(),
+            })?;
         }
         Some(MidletState::Active) => {}
         Some(MidletState::Destroyed) => {
-            return Err("MIDlet destroyed itself during construction".to_owned());
+            return Err(FaultSummary {
+                message: "MIDlet destroyed itself during construction".to_owned(),
+                exception_class: Some("DestroyedInConstructor".to_owned()),
+                exception_message: None,
+                top_frame: None,
+                stack_trace: Vec::new(),
+            });
         }
         Some(_) => {}
         None => {
-            return Err(
-                "MIDlet constructor did not finish within startup budget (try increasing --budget)"
-                    .to_owned(),
-            );
+            return Err(FaultSummary {
+                message: "MIDlet constructor did not finish within startup budget (try increasing --budget)".to_owned(),
+                exception_class: Some("ConstructorBudgetExceeded".to_owned()),
+                exception_message: None,
+                top_frame: None,
+                stack_trace: Vec::new(),
+            });
         }
     }
 
     // 2. Drive one initial tick so startApp() can paint its first frame.
     if let Err(err) = runtime.run(budget) {
-        return Err(format_runtime_error(
+        return Err(extract_fault_summary(
             "MIDlet startApp() failed",
             &err,
             runtime,
         ));
     }
     Ok(())
+}
+
+/// Seeds the guest wall clock from host Unix time and executes the MIDlet
+/// constructor plus initial `startApp()` slice.
+pub fn boot_midlet(runtime: &mut MidletRuntime, budget: usize) -> Result<(), String> {
+    boot_midlet_detailed(runtime, budget).map_err(|fault| fault.message)
 }
 
 /// High-level desktop session owning a live `MidletRuntime`, `DiagnosticsHub`,
@@ -269,13 +346,20 @@ impl DesktopSession {
     }
 
     /// Boots the underlying runtime and records initial guest console output.
+    #[cfg(any(feature = "gui", test))]
     pub fn boot(&mut self, step_budget: usize) -> Result<(), String> {
-        let result = boot_midlet(&mut self.runtime, step_budget);
+        self.boot_detailed(step_budget)
+            .map_err(|fault| fault.message)
+    }
+
+    /// Boots the underlying runtime, returning a structured fault summary on failure.
+    pub fn boot_detailed(&mut self, step_budget: usize) -> Result<(), FaultSummary> {
+        let result = boot_midlet_detailed(&mut self.runtime, step_budget);
         self.diagnostics.poll_guest_streams(&self.runtime);
-        if let Err(err) = &result {
+        if let Err(fault) = &result {
             let now_ms = self.runtime.session().timeline().now_nanos() / 1_000_000;
             self.diagnostics
-                .push(now_ms, ConsoleChannel::Vm, err.clone());
+                .push(now_ms, ConsoleChannel::Vm, fault.message.clone());
         }
         result
     }
@@ -611,8 +695,8 @@ pub fn write_png(path: &Path, surface: &Surface) -> Result<(), String> {
         .map_err(|err| format!("failed to finalize PNG '{}': {err}", path.display()))
 }
 
-/// Extracts structured fault details (exception class + top frame) alongside
-/// the formatted error string for automated failure grouping.
+/// Extracts structured fault details (exception class, message, and full stack
+/// trace) alongside the formatted error string for automated failure grouping.
 pub fn extract_fault_summary(
     phase: &str,
     err: &MidletError,
@@ -621,7 +705,9 @@ pub fn extract_fault_summary(
     let message = format_runtime_error(phase, err, runtime);
     let scheduler = runtime.session().scheduler();
     let mut exception_class = None;
+    let mut exception_message = None;
     let mut top_frame = None;
+    let mut stack_trace = Vec::new();
 
     if let Some(failure) = scheduler.failure() {
         if let (Some(owner), Some((name, desc))) = (
@@ -645,22 +731,39 @@ pub fn extract_fault_summary(
                         .or_else(|| scheduler.exception_class_name(ex).map(str::to_owned))
                         .unwrap_or_else(|| "<unknown>".to_owned()),
                 );
-                if let Some(top) = scheduler
-                    .throwable_trace(ex)
-                    .and_then(|t| t.first())
-                    .and_then(|f| {
-                        let owner = scheduler.method_owner_name(f.method_id())?;
-                        let (name, desc) = scheduler.method_signature(f.method_id())?;
-                        Some(format!(
-                            "{}.{}{}@pc={}",
-                            String::from_utf8_lossy(owner),
-                            String::from_utf8_lossy(name),
-                            String::from_utf8_lossy(desc),
-                            f.pc()
-                        ))
-                    })
-                {
-                    top_frame = Some(top);
+                if let Some(detail) = runtime.inspect_object(ex.logical_id(), 0, 0) {
+                    for field in &detail.fields {
+                        if field.name == "detailMessage" || field.name == "message" {
+                            if let kilox::execution::InspectedValue::ObjectRef {
+                                object_id, ..
+                            } = field.value
+                            {
+                                if let Some(str_obj) = runtime.inspect_object(object_id, 0, 0) {
+                                    exception_message = str_obj.string_value;
+                                }
+                            }
+                            break;
+                        }
+                    }
+                }
+                if let Some(trace) = scheduler.throwable_trace(ex) {
+                    for frame in trace.iter().take(24) {
+                        if let (Some(owner), Some((name, desc))) = (
+                            scheduler.method_owner_name(frame.method_id()),
+                            scheduler.method_signature(frame.method_id()),
+                        ) {
+                            stack_trace.push(format!(
+                                "{}.{}{}@pc={}",
+                                String::from_utf8_lossy(owner),
+                                String::from_utf8_lossy(name),
+                                String::from_utf8_lossy(desc),
+                                frame.pc()
+                            ));
+                        }
+                    }
+                    if let Some(first) = stack_trace.first() {
+                        top_frame = Some(first.clone());
+                    }
                 }
                 break;
             }
@@ -668,13 +771,20 @@ pub fn extract_fault_summary(
     }
 
     if exception_class.is_none() {
-        exception_class = Some(format!("{err:?}"));
+        if let Some(detail) = kilox::execution::last_runtime_error_detail() {
+            let first = detail.lines().next().unwrap_or(&detail);
+            exception_class = Some(truncate_chars(&format!("{err:?}: {first}"), 140));
+        } else {
+            exception_class = Some(truncate_chars(&format!("{err:?}"), 140));
+        }
     }
 
     FaultSummary {
         message,
         exception_class,
+        exception_message,
         top_frame,
+        stack_trace,
     }
 }
 
@@ -741,19 +851,15 @@ pub fn format_runtime_error(phase: &str, err: &MidletError, runtime: &MidletRunt
 
 fn format_load_error(
     err: &MidletError,
+    prepare_detail: Option<&str>,
     jar_bytes: &[u8],
     jar_display_name: &str,
     has_explicit_class: bool,
     archive_limits: ArchiveLimits,
 ) -> String {
     let mut msg = format!("Could not load '{jar_display_name}': {err:?}");
-    if matches!(
-        err,
-        MidletError::Session(SessionError::Program(_) | SessionError::Scheduler(_))
-    ) {
-        if let Some(detail) = kilox::execution::last_prepare_error_detail() {
-            msg.push_str(&format!("\nDetail: {detail}"));
-        }
+    if let Some(detail) = prepare_detail {
+        msg.push_str(&format!("\nDetail: {detail}"));
     }
     if !has_explicit_class && matches!(err, MidletError::Package(_)) {
         if let Ok(archive) = PackageArchive::open_with_limits(jar_bytes, archive_limits) {

@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use kilox::session::{DeviceProfile, MidletHeapLimits, MidletHeapProfile, MidletLimits};
 
+use crate::diagnose::{diagnose_usage, parse_diagnose_config, DiagnoseConfig};
 use crate::sweep::config::{parse_sweep_config, sweep_usage};
 use crate::sweep::SweepConfig;
 
@@ -71,6 +72,7 @@ pub enum CliCommand {
     Gui(Option<PathBuf>),
     Run(RunConfig),
     Sweep(SweepConfig),
+    Diagnose(DiagnoseConfig),
     Help(&'static str),
 }
 
@@ -118,6 +120,10 @@ impl CliCommand {
                 Some(cfg) => Ok(Self::Sweep(cfg)),
                 None => Ok(Self::Help(sweep_usage())),
             },
+            "diagnose" => match parse_diagnose_config(iter)? {
+                Some(cfg) => Ok(Self::Diagnose(cfg)),
+                None => Ok(Self::Help(diagnose_usage())),
+            },
             "run" => match RunConfig::parse(iter)? {
                 Some(cfg) => Ok(Self::Run(cfg)),
                 None => Ok(Self::Help(usage())),
@@ -135,6 +141,7 @@ pub fn usage() -> &'static str {
      \x20      kilox-desktop ui [path/to/app.jar]           (launch GUI, optionally opening a JAR)\n\
      \x20      kilox-desktop <path/to/app.jar> [options]    (direct CLI window or headless smoke)\n\
      \x20      kilox-desktop sweep <jar-or-dir> [options]   (parallel headless batch testing)\n\
+     \x20      kilox-desktop diagnose <app.jar> [options]   (single-command AI/dev triage bundle)\n\
      \n\
      Options:\n\
        --jad <path>         Optional JAD descriptor file\n\
