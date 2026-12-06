@@ -10,7 +10,8 @@ public class Figure {
     int postureFrame;
     private Texture[] textures;
     private int textureIndex;
-    int patternMask = 1;
+    int patternMask;
+    boolean patternExplicit;
 
     public Figure(byte[] data) {
         if (data == null) throw new NullPointerException();
@@ -27,7 +28,8 @@ public class Figure {
         postureFrame = 0;
         textures = null;
         textureIndex = 0;
-        patternMask = 1;
+        patternMask = 0;
+        patternExplicit = false;
     }
 
     public final void setPosture(ActionTable act, int action, int frame) {
@@ -37,6 +39,28 @@ public class Figure {
         postureTable = act.table;
         postureAction = action;
         postureFrame = frame;
+        patternExplicit = false;
+    }
+
+    final Object texturePayload() {
+        if (textures == null || textures.length == 0) {
+            return null;
+        }
+        if (textures.length == 1) {
+            byte[] bmp = textures[0].bitmap;
+            if (bmp == null) throw new IllegalArgumentException("Disposed model texture");
+            return bmp;
+        }
+        byte[][] all = new byte[textures.length][];
+        for (int i = 0; i < textures.length; i++) {
+            byte[] bmp = textures[i].bitmap;
+            if (bmp == null) throw new IllegalArgumentException("Disposed model texture");
+            all[i] = bmp;
+        }
+        if (textureIndex > 0 && textureIndex < all.length) {
+            all[0] = all[textureIndex];
+        }
+        return all;
     }
 
     public final Texture getTexture() {
@@ -83,9 +107,12 @@ public class Figure {
     public final void setPattern(int mask) {
         int patterns = getNumPattern();
         if (model == null || patterns <= 0) throw new IllegalArgumentException();
-        int allowed = patterns >= 31 ? 0x7fffffff : ((1 << patterns) - 1);
-        if ((mask & ~allowed) != 0) throw new IllegalArgumentException();
+        if (patterns < 32) {
+            int allowed = patterns == 31 ? 0x7fffffff : ((1 << patterns) - 1);
+            if ((mask & ~allowed) != 0) throw new IllegalArgumentException();
+        }
         patternMask = mask;
+        patternExplicit = true;
     }
 
     private static native int[] load(byte[] data);

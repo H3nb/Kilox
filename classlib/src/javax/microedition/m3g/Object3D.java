@@ -95,18 +95,75 @@ public abstract class Object3D {
     }
 
     public final int animate(int time) {
-        // Animate own tracks.
+        // Animate own tracks with JSR-184 AnimationController weight accumulation.
         if (trackCount > 0) {
+            boolean[] visited = new boolean[trackCount];
             for (int i = 0; i < trackCount; i++) {
-                AnimationTrack track = tracks[i];
-                AnimationController ctrl = track.getController();
-                if (ctrl == null || !ctrl.isActive(time)) {
+                if (visited[i]) {
                     continue;
                 }
-                KeyframeSequence seq = track.getKeyframeSequence();
-                float[] sampled = new float[seq.getComponentCount()];
-                seq.sample(ctrl.getPosition(time), sampled);
-                applyAnimatedProperty(track.getTargetProperty(), sampled);
+                AnimationTrack first = tracks[i];
+                int prop = first.getTargetProperty();
+                float[] accum = null;
+                float[] firstQuat = null;
+                boolean anyApplied = false;
+                for (int j = i; j < trackCount; j++) {
+                    AnimationTrack track = tracks[j];
+                    if (track.getTargetProperty() != prop) {
+                        continue;
+                    }
+                    visited[j] = true;
+                    AnimationController ctrl = track.getController();
+                    if (ctrl == null || !ctrl.isActive(time)) {
+                        continue;
+                    }
+                    float weight = ctrl.getWeight();
+                    if (weight <= 0.0f) {
+                        continue;
+                    }
+                    KeyframeSequence seq = track.getKeyframeSequence();
+                    int comps = seq.getComponentCount();
+                    float[] sampled = new float[comps];
+                    seq.sample(ctrl.getPosition(time), sampled);
+                    if (accum == null) {
+                        accum = new float[comps];
+                    }
+                    int n = Math.min(accum.length, comps);
+                    if (prop == AnimationTrack.ORIENTATION && n == 4) {
+                        float sign = 1.0f;
+                        if (firstQuat == null) {
+                            firstQuat = new float[] { sampled[0], sampled[1], sampled[2], sampled[3] };
+                        } else {
+                            float dot = firstQuat[0] * sampled[0] + firstQuat[1] * sampled[1]
+                                + firstQuat[2] * sampled[2] + firstQuat[3] * sampled[3];
+                            if (dot < 0.0f) {
+                                sign = -1.0f;
+                            }
+                        }
+                        for (int c = 0; c < 4; c++) {
+                            accum[c] += sampled[c] * sign * weight;
+                        }
+                    } else {
+                        for (int c = 0; c < n; c++) {
+                            accum[c] += sampled[c] * weight;
+                        }
+                    }
+                    anyApplied = true;
+                }
+                if (anyApplied && accum != null) {
+                    if (prop == AnimationTrack.ORIENTATION && accum.length == 4) {
+                        double len = Math.sqrt((double) accum[0] * accum[0] + (double) accum[1] * accum[1]
+                            + (double) accum[2] * accum[2] + (double) accum[3] * accum[3]);
+                        if (len > 1e-12) {
+                            float inv = (float) (1.0 / len);
+                            accum[0] *= inv;
+                            accum[1] *= inv;
+                            accum[2] *= inv;
+                            accum[3] *= inv;
+                        }
+                    }
+                    applyAnimatedProperty(prop, accum);
+                }
             }
         }
         // Recursively animate referenced child objects (Scene graph / Appearance / Material / etc.).

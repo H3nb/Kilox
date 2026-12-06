@@ -221,3 +221,53 @@ fn mascot_contracts_and_release_drain() {
         expect(runtime, b"lookAtContractOk", 1);
     }
 }
+
+#[test]
+fn mascot_v5_multi_pattern_multi_texture_flat_and_mtra_v5_dynamic_polygons_work() {
+    let mut jar = rawzip::ZipArchiveWriter::new(Vec::new());
+    let entries: [(&str, &[u8]); 2] = [
+        (
+            "META-INF/MANIFEST.MF",
+            b"Manifest-Version: 1.0\nMIDlet-Name: Micro3D V5 Probe\nMIDlet-Version: 1.0\nMIDlet-Vendor: Kilox Tests\nMicroEdition-Configuration: CLDC-1.1\nMicroEdition-Profile: MIDP-2.0\nMIDlet-1: Micro3D V5 Probe, , MascotV5Probe\n\n",
+        ),
+        (
+            "MascotV5Probe.class",
+            include_bytes!("fixtures/compiled/MascotV5Probe.class"),
+        ),
+    ];
+    for (name, bytes) in entries {
+        let (entry, config) = jar.new_file(name).start().unwrap();
+        let mut writer = config.wrap(entry);
+        writer.write_all(bytes).unwrap();
+        let (entry, descriptor) = writer.finish().unwrap();
+        entry.finish(descriptor).unwrap();
+    }
+    let suite = jar.finish().unwrap();
+
+    let mut rt = MidletRuntime::new_from_package_with_limits(
+        &suite,
+        None,
+        1,
+        Surface::new(32, 32, 0).unwrap(),
+        MidletHeapProfile::Large.into(),
+    )
+    .unwrap_or_else(|error| panic!("{error:?}, {:?}", last_prepare_error_detail()));
+    assert_eq!(rt.run(2_000).unwrap(), SchedulerRunStop::Complete);
+    rt.request_start().unwrap();
+    assert_eq!(
+        rt.drive(5_000_000, 100_000),
+        Ok(SchedulerRunStop::Complete),
+        "{:?}",
+        last_runtime_error_detail()
+    );
+    expect(&rt, b"done", 1);
+    expect(&rt, b"numPatterns", 3);
+    expect(&rt, b"numActions", 1);
+    expect(&rt, b"pat0CommonFlat", 0xff00_00ff);
+    expect(&rt, b"pat1Tex0Frame0", 0xffff_0000);
+    expect(&rt, b"pat2Tex1Frame0", 0xff00_0000);
+    expect(&rt, b"pat1Tex0Frame1", 0xff00_0000);
+    expect(&rt, b"pat2Tex1Frame1", 0xff00_ff00);
+    expect(&rt, b"overridePat1", 0xffff_0000);
+    expect(&rt, b"overridePat2", 0xff00_ff00);
+}

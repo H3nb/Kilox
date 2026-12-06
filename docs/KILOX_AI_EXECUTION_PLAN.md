@@ -157,13 +157,18 @@ These items are independent of feature phases and should be closed whenever the 
 ### Priority 1 — High-Impact Real-Game Compatibility
 
 #### `P4.3` · JSR-184 (M3G 1.1) & Mascot Capsule Micro3D V3 (Closes Audit `E.1`)
-- **Primary references:** Original Japanese HI Corporation docs for Mascot Capsule V3 (never community translations) and JSR-184 M3G 1.1 specification.
-- **Target files:** `classlib/src/javax/microedition/m3g/*.java`, `classlib/src/com/mascotcapsule/micro3d/v3/*.java`, `crates/kilox-3d/src/mascot/`, `crates/kilox-vm/src/execution/natives/{m3g,mascot}.rs`, `crates/kilox-wgpu/src/render3d/`.
-- **Implementation (Driven by clean-room black-box 3D game tests):**
-  1. **M3G 1.1:** Fix verified defects in `SkinnedMesh` (bone transforms & weights), `MorphingMesh`, `RayIntersection` (3D picking), `Sprite3D` (scaled/unscaled), and `Loader` edge cases (compression, cross-references, animations). Maintain pixel parity between `SoftwareRenderer3d` and `WgpuRenderer3d`.
-  2. **Mascot Capsule V3 (`E.1`):** Expand verified MBAC/MTRA binary variant coverage, `ActionTable` keyframe interpolation, sphere/environment mapping, toon shading, and color-key transparency. Record any ambiguous or unverified handset details honestly.
-  3. **Clean-room rule:** Reproduce every defect found in black-box game testing as an independent clean-room fixture in `tests/`.
-- **Verification & DoD:** Shared M3G & Mascot Capsule regression suites pass identically on software and `wgpu` backends.
+- **Status:** Done.
+- **Primary references:** Original Japanese HI Corporation `BAC6`/`TRA4` Ver 2.1 manuals and Mascot Capsule V3 Javadoc (`Figure`, `Graphics3D`, `Effect3D`), plus JSR-184 M3G 1.1 specification.
+- **M3G 1.1 fixes (`classlib/src/javax/microedition/m3g/`):**
+  - `SkinnedMesh`: added weighted 3x3 inverse-transpose normal skinning, nearest-integer position quantization, skeleton-descendant validation, duplicate-entry merging, and normalized weights in `getBoneVertices()`.
+  - `MorphingMesh`: added normal, vertex color (3/4-component clamped `[0, 255]`), and multi-unit texture-coordinate morphing plus JSR-184 `MORPH_WEIGHTS` zero-padding for shorter animation tracks.
+  - `Group.pick` / `RayIntersection`: added barycentric `texS`/`texT` interpolation with `Texture2D` transforms, vertex normal interpolation, null-`Appearance` skip, `PolygonMode` culling/winding (with mirrored-transform parity), and camera-space `Sprite3D` picking with `CompositingMode.alphaThreshold` and depth ordering vs `Mesh`.
+  - `M3gSpriteQuad` / `Object3D` / `Loader`: added null-`Appearance` guard on `Sprite3D`, `AnimationController.getWeight()` suppression and multi-track blending in `Object3D.animate()`, and relative URI normalization (`\` / `.` / `..`) in `Loader.resolveUri()`.
+- **Mascot Capsule V3 (`E.1`, `crates/kilox-3d/src/mascot/`, `classlib/src/com/mascotcapsule/micro3d/v3/`, `natives/mascot.rs`):**
+  - Expanded packed MBAC v5 (`model.rs`) to decode the variable-length pattern/texture count table (`w20 = num_textures`, `w22 = num_patterns`, `w24 = num_colors`), multi-pattern models, multi-texture models, RGB24 palette flat polygons, and mixed flat+textured continuous bitstreams (`3,299/3,299` real MBAC v5 files matched to the exact byte).
+  - Implemented real MTRA v4/v5 (`action.rs`) 28-byte header + 7 bone track types (`0..=6`, `Scale -> Roll -> Rotate -> Translate`) + v5 dynamic-polygon visibility keyframes (`485/485` MTRA v5 + `2/2` MTRA v4 files matched to the exact byte), preserving legacy matrix-track compatibility.
+  - Wired per-polygon pattern filtering (`Figure.setPattern` `(1 << (n - 1))` + MTRA v5 dynamic polygons), multi-texture `Figure.setTexture(Texture[])` slot binding, and deterministic `BTreeMap` batching for per-polygon `doubleFace`, `blendMode` (`normal`/`half`/`add`/`sub`), `colorKey`, `lighting`, and `sphereMap` flags.
+- **Verification:** Clean-room guest probes [`M3gSpecFixesProbe.java`](../tests/fixtures/java/M3gSpecFixesProbe.java) (`tests/m3g_loader_anim_tests.rs`) and [`MascotV5Probe.java`](../tests/fixtures/java/MascotV5Probe.java) (`tests/mascot_guest_tests.rs`), unit suites in `kilox-3d`, and shared software + `wgpu` parity tests in [`fixed_function.rs`](../crates/kilox-3d/tests/support/fixed_function.rs) (`mascot_blending_and_colorkey`, `lights`, `second_texture`). Black-box interactive 545-JAR 3D sweep (`442` M3G, `86` Mascot Capsule, `11` M3G+Mascot, `6` Fishlabs): **`496/545` (91.0%)** rendered (`M3G` `399/442`, `Mascot Capsule` improved `62/86 -> 81/86` [94.2%, 0 timeouts, 0 MBAC/MTRA load errors], `M3G+Mascot` improved `3/11 -> 11/11` [100.0%], `Fishlabs` `5/6`).
 
 #### `P4.4` · Nokia UI 1.0–2.0 (Non-OS) & Multi-Touch (Closes Audit `E.3`)
 - **Primary references:** [Nokia UI API 1.0–2.0](https://nikita36078.github.io/J2ME_Docs/docs/nokiaapi2/index.html) and original Nokia UI 1.1 docs.

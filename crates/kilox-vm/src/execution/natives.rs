@@ -282,9 +282,11 @@ impl NativeId {
             (MASCOT_TEXTURE, b"validBitmap", b"([B)Z") => Some(Self::MascotValidBitmap),
             (MASCOT_FIGURE, b"load", b"([B)[I") => Some(Self::MascotLoadFigure),
             (MASCOT_ACTION, b"load", b"([B)[I") => Some(Self::MascotLoadActionTable),
-            (MASCOT, b"drawModel", b"(Ljavax/microedition/lcdui/Graphics;[F[I[I[III[B[BZ)Z") => {
-                Some(Self::MascotDrawFigure)
-            }
+            (
+                MASCOT,
+                b"drawModel",
+                b"(Ljavax/microedition/lcdui/Graphics;[F[I[I[IIILjava/lang/Object;[BZ)Z",
+            ) => Some(Self::MascotDrawFigure),
             (MASCOT, b"drawBatch", b"(Ljavax/microedition/lcdui/Graphics;[F[I[I[I[I[I[B[BZ)Z") => {
                 Some(Self::MascotDraw)
             }

@@ -848,10 +848,50 @@ public class Loader {
     }
 
     private static String resolveUri(String baseDir, String uri) {
-        if (uri.startsWith("/")) {
-            return uri;
+        int uLen = uri.length();
+        StringBuffer normBuf = new StringBuffer(uLen);
+        for (int i = 0; i < uLen; i++) {
+            char ch = uri.charAt(i);
+            normBuf.append(ch == '\\' ? '/' : ch);
         }
-        return new StringBuffer().append(baseDir).append(uri).toString();
+        String normalized = normBuf.toString();
+        String combined = normalized.startsWith("/")
+            ? normalized
+            : new StringBuffer().append(baseDir).append(normalized).toString();
+        String[] parts = new String[32];
+        int depth = 0;
+        int start = 0;
+        int len = combined.length();
+        while (start <= len) {
+            int end = start;
+            while (end < len && combined.charAt(end) != '/') {
+                end++;
+            }
+            if (end > start) {
+                String seg = combined.substring(start, end);
+                if ("..".equals(seg)) {
+                    if (depth > 0) {
+                        depth--;
+                    }
+                } else if (!".".equals(seg)) {
+                    if (depth == parts.length) {
+                        String[] next = new String[parts.length * 2];
+                        System.arraycopy(parts, 0, next, 0, depth);
+                        parts = next;
+                    }
+                    parts[depth++] = seg;
+                }
+            }
+            if (end >= len) {
+                break;
+            }
+            start = end + 1;
+        }
+        StringBuffer out = new StringBuffer();
+        for (int i = 0; i < depth; i++) {
+            out.append('/').append(parts[i]);
+        }
+        return out.length() == 0 ? "/" : out.toString();
     }
 
     private static byte[] readAllBytes(InputStream in) throws IOException {

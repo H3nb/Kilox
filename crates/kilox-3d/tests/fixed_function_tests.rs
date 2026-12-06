@@ -27,6 +27,7 @@ fn sampler_and_projective_mipmaps() {
 #[test]
 fn vertex_lighting_and_toon_bands() {
     fixed_function::lights(&mut SoftwareRenderer3d::new());
+    fixed_function::mascot_blending_and_colorkey(&mut SoftwareRenderer3d::new());
 }
 
 /// ES 1.1 section 3.4.1 uses half-open segments. The strip's shared

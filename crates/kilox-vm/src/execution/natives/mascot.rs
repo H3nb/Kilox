@@ -161,17 +161,20 @@ fn draw(
         .first_chunk()
         .ok_or(ExecutionError::InvalidHeapState)?;
     let batches = if model {
-        let tex_info = prepare_texture_info(machine, texture)?;
-        let base_tex = tex_info.map(|info| {
-            let key = texture_cache_key(info.object_id, false);
-            let mut unit = TextureUnitState::new(key);
-            unit.wrap_s = WrapMode::Clamp;
-            unit.wrap_t = WrapMode::Clamp;
-            PrimitiveTexture {
-                unit,
-                dimensions: info.dimensions,
-            }
-        });
+        let tex_infos = prepare_texture_infos(machine, texture)?;
+        let base_textures: Vec<PrimitiveTexture> = tex_infos
+            .iter()
+            .map(|info| {
+                let key = texture_cache_key(info.object_id, false);
+                let mut unit = TextureUnitState::new(key);
+                unit.wrap_s = WrapMode::Clamp;
+                unit.wrap_t = WrapMode::Clamp;
+                PrimitiveTexture {
+                    unit,
+                    dimensions: info.dimensions,
+                }
+            })
+            .collect();
         let posture = if normals != Value::Null {
             let table = ints(machine, normals)?;
             let Value::Int(action) = coordinates else {
@@ -196,50 +199,59 @@ fn draw(
             ints(machine, vertices)?,
             target.size,
             translation,
-            base_tex,
+            &base_textures,
             sphere,
             posture,
         ) else {
             return Ok(false);
         };
-        if let Some(info) = tex_info {
-            let mut need_opaque = false;
-            let mut need_keyed = false;
+        if !tex_infos.is_empty() {
+            let mut needed = vec![(false, false); tex_infos.len()];
             for batch in &mut batches {
                 let keyed = batch.uses_color_key();
-                if let Some(ref mut unit) = batch.pipeline.textures[0] {
-                    unit.texture = texture_cache_key(info.object_id, keyed);
-                    if keyed {
-                        need_keyed = true;
-                    } else {
-                        need_opaque = true;
+                if let (Some(slot), Some(ref mut unit)) =
+                    (batch.texture_slot(), &mut batch.pipeline.textures[0])
+                {
+                    if let Some(info) = tex_infos.get(slot) {
+                        unit.texture = texture_cache_key(info.object_id, keyed);
+                        if keyed {
+                            needed[slot].1 = true;
+                        } else {
+                            needed[slot].0 = true;
+                        }
                     }
                 }
             }
-            let mut parsed_bitmap = None;
-            for (needed, keyed) in [(need_opaque, false), (need_keyed, true)] {
-                if !needed {
+            for (slot, &(need_opaque, need_keyed)) in needed.iter().enumerate() {
+                if !need_opaque && !need_keyed {
                     continue;
                 }
-                let key = texture_cache_key(info.object_id, keyed);
-                if !renderer.has_texture(key) {
-                    if parsed_bitmap.is_none() {
-                        let ObjectBody::ByteArray(bytes) = body(machine, texture)? else {
-                            return Err(ExecutionError::InvalidHeapState);
-                        };
-                        parsed_bitmap =
-                            Some(Bitmap::parse(bytes).ok_or(ExecutionError::InvalidHeapState)?);
+                let info = tex_infos[slot];
+                let mut parsed_bitmap = None;
+                for (need, keyed) in [(need_opaque, false), (need_keyed, true)] {
+                    if !need {
+                        continue;
                     }
-                    if let Some(ref parsed) = parsed_bitmap {
-                        let pixels = parsed.rgba(keyed);
-                        renderer.sync_texture(TextureUpload {
-                            key,
-                            width: info.dimensions.0,
-                            height: info.dimensions.1,
-                            format: TextureFormat3d::Rgba32,
-                            pixels: &pixels,
-                            generate_mipmaps: false,
-                        })?;
+                    let key = texture_cache_key(info.object_id, keyed);
+                    if !renderer.has_texture(key) {
+                        if parsed_bitmap.is_none() {
+                            let ObjectBody::ByteArray(bytes) = body(machine, info.value)? else {
+                                return Err(ExecutionError::InvalidHeapState);
+                            };
+                            parsed_bitmap =
+                                Some(Bitmap::parse(bytes).ok_or(ExecutionError::InvalidHeapState)?);
+                        }
+                        if let Some(ref parsed) = parsed_bitmap {
+                            let pixels = parsed.rgba(keyed);
+                            renderer.sync_texture(TextureUpload {
+                                key,
+                                width: info.dimensions.0,
+                                height: info.dimensions.1,
+                                format: TextureFormat3d::Rgba32,
+                                pixels: &pixels,
+                                generate_mipmaps: false,
+                            })?;
+                        }
                     }
                 }
             }
@@ -274,6 +286,7 @@ fn draw(
 /// Cached texture heap object id and dimensions parsed from a Mascot BMP payload.
 #[derive(Clone, Copy)]
 struct TextureInfo {
+    value: Value,
     object_id: u64,
     dimensions: (u32, u32),
 }
@@ -285,7 +298,7 @@ fn texture_cache_key(bitmap: u64, color_key: bool) -> TextureKey {
     }
 }
 
-fn prepare_texture_info(
+fn prepare_single_texture_info(
     machine: &IntMachine,
     bitmap: Value,
 ) -> Result<Option<TextureInfo>, ExecutionError> {
@@ -295,11 +308,41 @@ fn prepare_texture_info(
     let ObjectBody::ByteArray(bytes) = body(machine, bitmap)? else {
         return Err(ExecutionError::InvalidHeapState);
     };
-    let bitmap = Bitmap::parse(bytes).ok_or(ExecutionError::InvalidHeapState)?;
+    let parsed = Bitmap::parse(bytes).ok_or(ExecutionError::InvalidHeapState)?;
     Ok(Some(TextureInfo {
+        value: bitmap,
         object_id: object.0,
-        dimensions: bitmap.dimensions(),
+        dimensions: parsed.dimensions(),
     }))
+}
+
+fn prepare_texture_infos(
+    machine: &IntMachine,
+    textures: Value,
+) -> Result<Vec<TextureInfo>, ExecutionError> {
+    let Value::Object(_) = textures else {
+        return Ok(Vec::new());
+    };
+    match body(machine, textures)? {
+        ObjectBody::ByteArray(_) => Ok(prepare_single_texture_info(machine, textures)?
+            .into_iter()
+            .collect()),
+        ObjectBody::ReferenceArray(elements) => {
+            let mut out = Vec::with_capacity(elements.len());
+            for &elem in elements {
+                if elem.0 == 0 {
+                    return Err(ExecutionError::InvalidHeapState);
+                }
+                if let Some(info) = prepare_single_texture_info(machine, Value::Object(elem))? {
+                    out.push(info);
+                } else {
+                    return Err(ExecutionError::InvalidHeapState);
+                }
+            }
+            Ok(out)
+        }
+        _ => Err(ExecutionError::InvalidHeapState),
+    }
 }
 
 fn command_clip(clip: Rect, translation: Point, [left, top, right, bottom]: [i32; 4]) -> Rect {

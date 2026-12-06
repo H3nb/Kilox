@@ -62,6 +62,7 @@ fn shared_fixed_function_pixels() {
         fixed_function::second_texture(&mut gpu);
         fixed_function::lights(&mut gpu);
         fixed_function::polygon_slope(&mut gpu);
+        fixed_function::mascot_blending_and_colorkey(&mut gpu);
     }
 }
 

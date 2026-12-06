@@ -4,7 +4,7 @@
 
 use crate::math::{mat4_mul, mat4_mul_point3, vec3_normalize, vec3_sub};
 
-const V5_HEADER: usize = 34;
+const V5_BASE_HEADER: usize = 26;
 const NODE_BYTES: usize = 28;
 const TRAILER: usize = 20;
 
@@ -13,16 +13,26 @@ const TRAILER: usize = 20;
 pub const MODEL_HEADER_WORDS: usize = 8;
 /// Words stored per bone: `[vertex_count, parent_or_neg1, m00..m23]`
 pub const BONE_WORDS: usize = 14;
-/// Model header `flags` bit indicating trailing per-polygon textured material flags (`tex_tris + tex_quads` words).
+/// Model header `flags` bit indicating trailing per-polygon textured material words
+/// (`tex_tris + tex_quads` words: `(pattern << 24) | (tex_idx << 16) | (mat & 0xffff)`).
 pub const MODEL_FLAG_POLY_MATERIALS: i32 = 1;
+/// Model header `flags` bit indicating trailing per-polygon flat material words after
+/// textured materials (`flat_tris + flat_quads` words: `(pattern << 24) | (mat & 0xffff)`).
+pub const MODEL_FLAG_FLAT_MATERIALS: i32 = 2;
+
+struct PackedV5Pattern {
+    flat_tris: usize,
+    flat_quads: usize,
+    tex_counts: Vec<(usize, usize)>,
+}
 
 enum MbacVariant<'a> {
-    /// Standard v5 bit-packed vertex + polygon streams (`vertex_format == 2, polygon_format == 3`).
+    /// Standard v5 bit-packed vertex + polygon streams (`vertex_format == 2, polygon_format == 3`),
+    /// supporting single/multi-pattern, single/multi-texture, flat-colored, textured, and mixed models.
     PackedV5 {
-        material_bits: usize,
-        index_bits: usize,
-        uv_bits: usize,
+        num_colors: usize,
         normal_encoding: u8,
+        patterns: Vec<PackedV5Pattern>,
         vertex_data: &'a [i8],
         polygon_data: &'a [i8],
         nodes: &'a [[i8; NODE_BYTES]],
@@ -82,90 +92,102 @@ impl<'a> Mbac<'a> {
         let node_count = word(data, 14)?;
         let flat_tris = word(data, 16)?;
         let flat_quads = word(data, 18)?;
-        let num_patterns = word(data, 20)?;
-        let num_textures = word(data, 22)?;
+        let num_textures = word(data, 20)?;
+        let num_patterns = word(data, 22)?;
+        let num_colors = word(data, 24)?;
         if vertices == 0
             || node_count == 0
             || num_patterns == 0
-            || flat_tris != 0
-            || flat_quads != 0
-            || tex_tris + tex_quads == 0
-            || num_textures == 0
-            || word(data, 24) != Some(0)
-            || word(data, 26) != Some(0)
-            || word(data, 28) != Some(0)
-            || word(data, 30) != Some(tex_tris)
-            || word(data, 32) != Some(tex_quads)
+            || tex_tris + tex_quads + flat_tris + flat_quads == 0
+            || (tex_tris + tex_quads > 0 && num_textures == 0)
+            || (flat_tris + flat_quads > 0 && num_colors == 0)
         {
             return None;
         }
-        let decoded_words = compute_decoded_words(vertices, node_count, tex_tris, tex_quads, 0, 0)?;
+
+        // Parse per-pattern polygon count table starting at byte 26.
+        let pat_entry_bytes = 4usize.checked_add(num_textures.checked_mul(4)?)?;
+        let pat_table_bytes = num_patterns.checked_mul(pat_entry_bytes)?;
+        let vertex_start = V5_BASE_HEADER.checked_add(pat_table_bytes)?;
+        if vertex_start > data.len() {
+            return None;
+        }
+        let mut patterns = Vec::with_capacity(num_patterns);
+        let (mut sum_f3, mut sum_f4, mut sum_t3, mut sum_t4) = (0usize, 0usize, 0usize, 0usize);
+        for pi in 0..num_patterns {
+            let off = V5_BASE_HEADER + pi * pat_entry_bytes;
+            let pf3 = word(data, off)?;
+            let pf4 = word(data, off + 2)?;
+            sum_f3 = sum_f3.checked_add(pf3)?;
+            sum_f4 = sum_f4.checked_add(pf4)?;
+            let mut tex_counts = Vec::with_capacity(num_textures);
+            for ti in 0..num_textures {
+                let toff = off + 4 + ti * 4;
+                let pt3 = word(data, toff)?;
+                let pt4 = word(data, toff + 2)?;
+                sum_t3 = sum_t3.checked_add(pt3)?;
+                sum_t4 = sum_t4.checked_add(pt4)?;
+                tex_counts.push((pt3, pt4));
+            }
+            patterns.push(PackedV5Pattern {
+                flat_tris: pf3,
+                flat_quads: pf4,
+                tex_counts,
+            });
+        }
+        if (sum_f3, sum_f4, sum_t3, sum_t4) != (flat_tris, flat_quads, tex_tris, tex_quads) {
+            return None;
+        }
+
+        let has_flat_materials = flat_tris + flat_quads > 0;
+        let decoded_words = compute_decoded_words(
+            vertices,
+            node_count,
+            tex_tris,
+            tex_quads,
+            flat_tris,
+            flat_quads,
+            has_flat_materials,
+        )?;
         let index_bits = (vertices - 1).checked_ilog2().map_or(0, |b| b + 1) as usize;
         let node_bytes = node_count.checked_mul(NODE_BYTES)?;
         let nodes_start = data.len().checked_sub(TRAILER.checked_add(node_bytes)?)?;
-        let mut layout = None;
-        'search: for uv_bits in (1..=8usize).rev() {
-            for material_bits in 1..=32usize {
-                let Some(tri_stride) = material_bits
-                    .checked_add(3usize.checked_mul(index_bits.checked_add(uv_bits * 2)?)?)
-                else {
-                    continue;
-                };
-                let Some(quad_stride) = material_bits
-                    .checked_add(4usize.checked_mul(index_bits.checked_add(uv_bits * 2)?)?)
-                else {
-                    continue;
-                };
-                let Some(tri_bits) = tex_tris.checked_mul(tri_stride) else {
-                    continue;
-                };
-                let Some(quad_bits) = tex_quads.checked_mul(quad_stride) else {
-                    continue;
-                };
-                let Some(polygon_bits) = tri_bits.checked_add(quad_bits) else {
-                    continue;
-                };
-                let Some(polygons_start) = nodes_start.checked_sub(polygon_bits.div_ceil(8)) else {
-                    continue;
-                };
-                let Some(vertex_end) = polygons_start.checked_sub(4) else {
-                    continue;
-                };
-                if vertex_end < V5_HEADER {
-                    continue;
-                }
-                if data.get(vertex_end..polygons_start)
-                    != Some(&[material_bits as i8, index_bits as i8, uv_bits as i8, 0])
-                {
-                    continue;
-                }
-                let Some(vertex_data) = data.get(V5_HEADER..vertex_end) else {
-                    continue;
-                };
-                if validate_packed_v5_vertex_stream(vertex_data, vertices, normals as u8) {
-                    layout = Some((material_bits, uv_bits, vertex_data, polygons_start));
-                    break 'search;
-                }
-            }
+        if nodes_start < vertex_start {
+            return None;
         }
-        let (material_bits, uv_bits, vertex_data, polygons_start) = layout?;
+
+        let stream = data.get(vertex_start..nodes_start)?;
+        let vertex_bytes = find_packed_v5_vertex_stream_len(stream, vertices, normals as u8)?;
+        let vertex_data = stream.get(..vertex_bytes)?;
+        let polygon_data = stream.get(vertex_bytes..)?;
+        if !validate_packed_v5_polygon_stream(
+            polygon_data,
+            index_bits,
+            flat_tris,
+            flat_quads,
+            num_colors,
+            tex_tris,
+            tex_quads,
+        ) {
+            return None;
+        }
+
         let nodes_end = data.len() - TRAILER;
         Some(Self {
             vertices,
             tex_tris,
             tex_quads,
-            flat_tris: 0,
-            flat_quads: 0,
+            flat_tris,
+            flat_quads,
             num_patterns,
             num_bones: node_count,
             decoded_words,
             variant: MbacVariant::PackedV5 {
-                material_bits,
-                index_bits,
-                uv_bits,
+                num_colors,
                 normal_encoding: normals as u8,
+                patterns,
                 vertex_data,
-                polygon_data: data.get(polygons_start..nodes_start)?,
+                polygon_data,
                 nodes: data[nodes_start..nodes_end].as_chunks::<NODE_BYTES>().0,
             },
         })
@@ -241,7 +263,7 @@ impl<'a> Mbac<'a> {
         cursor += f4_bytes;
 
         let decoded_words = compute_decoded_words(
-            vertices, num_bones, tex_tris, tex_quads, flat_tris, flat_quads,
+            vertices, num_bones, tex_tris, tex_quads, flat_tris, flat_quads, false,
         )?;
         let node_bytes = num_bones.checked_mul(NODE_BYTES)?;
         let node_slice = data.get(cursor..cursor.checked_add(node_bytes)?)?;
@@ -277,18 +299,16 @@ impl<'a> Mbac<'a> {
     pub fn decode(&self) -> Option<Vec<i32>> {
         match &self.variant {
             MbacVariant::PackedV5 {
-                material_bits,
-                index_bits,
-                uv_bits,
+                num_colors,
                 normal_encoding,
+                patterns,
                 vertex_data,
                 polygon_data,
                 nodes,
             } => self.decode_packed_v5(
-                *material_bits,
-                *index_bits,
-                *uv_bits,
+                *num_colors,
                 *normal_encoding,
+                patterns,
                 vertex_data,
                 polygon_data,
                 nodes,
@@ -318,10 +338,9 @@ impl<'a> Mbac<'a> {
     #[allow(clippy::too_many_arguments)]
     fn decode_packed_v5(
         &self,
-        material_bits: usize,
-        index_bits: usize,
-        uv_bits: usize,
+        num_colors: usize,
         normal_encoding: u8,
+        patterns: &[PackedV5Pattern],
         vertex_data: &[i8],
         polygon_data: &[i8],
         nodes: &[[i8; NODE_BYTES]],
@@ -332,6 +351,9 @@ impl<'a> Mbac<'a> {
             parse_and_validate_bones(nodes, &local_vertices)?;
 
         let mut reader = Bits::new(polygon_data);
+        let mut flat_tris_out = Vec::with_capacity(self.flat_tris * 4);
+        let mut flat_quads_out = Vec::with_capacity(self.flat_quads * 5);
+        let mut flat_materials = Vec::with_capacity(self.flat_tris + self.flat_quads);
         let mut corners = Vec::with_capacity(self.tex_tris * 3 + self.tex_quads * 4);
         let mut tex_materials = Vec::with_capacity(self.tex_tris + self.tex_quads);
         let mut normals = if authored_normals.is_none() {
@@ -339,33 +361,119 @@ impl<'a> Mbac<'a> {
         } else {
             Vec::new()
         };
-        for n in 0..self.tex_tris + self.tex_quads {
-            tex_materials.push(reader.read(material_bits)? as i32);
-            let face_size = if n < self.tex_tris { 3 } else { 4 };
-            let mut indices = [0usize; 4];
-            for index in &mut indices[..face_size] {
-                *index = reader.read(index_bits)? as usize;
-                if *index >= self.vertices {
+
+        if self.flat_tris + self.flat_quads > 0 {
+            let mat_f_bits = reader.read(8)? as usize;
+            let idx_bits = reader.read(8)? as usize;
+            let _col_bits = reader.read(8)? as usize;
+            let col_id_bits = reader.read(8)? as usize;
+            let _extra = reader.read(8)?;
+
+            let mut palette = Vec::with_capacity(num_colors);
+            for _ in 0..num_colors {
+                let r = reader.read(8)?;
+                let g = reader.read(8)?;
+                let b = reader.read(8)?;
+                palette.push(((r << 16) | (g << 8) | b) as i32);
+            }
+
+            let mut flat_tri_pats = Vec::with_capacity(self.flat_tris);
+            let mut flat_quad_pats = Vec::with_capacity(self.flat_quads);
+            for (pat_idx, pat) in patterns.iter().enumerate() {
+                flat_tri_pats.resize(flat_tri_pats.len() + pat.flat_tris, pat_idx as u32);
+                flat_quad_pats.resize(flat_quad_pats.len() + pat.flat_quads, pat_idx as u32);
+            }
+
+            for &pat in &flat_tri_pats {
+                let mat = reader.read(mat_f_bits)? & 0xffff;
+                let a = reader.read(idx_bits)? as usize;
+                let b = reader.read(idx_bits)? as usize;
+                let c = reader.read(idx_bits)? as usize;
+                if a >= self.vertices || b >= self.vertices || c >= self.vertices {
                     return None;
                 }
+                let col_idx = reader.read(col_id_bits)? as usize;
+                let color = *palette.get(col_idx)?;
+                flat_tris_out.extend([color, a as i32, b as i32, c as i32]);
+                flat_materials.push((((pat & 0xff) << 24) | mat) as i32);
+                if !normals.is_empty() {
+                    accumulate_normal(&bind_vertices, &mut normals, [a, b, c]);
+                }
             }
-            for &index in &indices[..face_size] {
-                let u = reader.read(uv_bits)?;
-                let v = reader.read(uv_bits)?;
-                corners.push(((index as u32) << 16 | u << 8 | v) as i32);
+            for &pat in &flat_quad_pats {
+                let mat = reader.read(mat_f_bits)? & 0xffff;
+                let a = reader.read(idx_bits)? as usize;
+                let b = reader.read(idx_bits)? as usize;
+                let c = reader.read(idx_bits)? as usize;
+                let d = reader.read(idx_bits)? as usize;
+                if a >= self.vertices
+                    || b >= self.vertices
+                    || c >= self.vertices
+                    || d >= self.vertices
+                {
+                    return None;
+                }
+                let col_idx = reader.read(col_id_bits)? as usize;
+                let color = *palette.get(col_idx)?;
+                flat_quads_out.extend([color, a as i32, b as i32, c as i32, d as i32]);
+                flat_materials.push((((pat & 0xff) << 24) | mat) as i32);
+                if !normals.is_empty() {
+                    accumulate_normal(&bind_vertices, &mut normals, [a, b, c]);
+                    accumulate_normal(&bind_vertices, &mut normals, [c, b, d]);
+                }
             }
-            if !normals.is_empty() {
-                accumulate_normal(
-                    &bind_vertices,
-                    &mut normals,
-                    [indices[0], indices[1], indices[2]],
-                );
-                if face_size == 4 {
+        }
+
+        if self.tex_tris + self.tex_quads > 0 {
+            let mat_t_bits = reader.read(8)? as usize;
+            let idx_bits = reader.read(8)? as usize;
+            let uv_bits = reader.read(8)? as usize;
+            let _extra = reader.read(8)?;
+
+            let mut tex_tri_meta = Vec::with_capacity(self.tex_tris);
+            let mut tex_quad_meta = Vec::with_capacity(self.tex_quads);
+            for (pat_idx, pat) in patterns.iter().enumerate() {
+                for (tex_idx, &(pt3, pt4)) in pat.tex_counts.iter().enumerate() {
+                    let meta = ((pat_idx as u32 & 0xff) << 24) | ((tex_idx as u32 & 0xff) << 16);
+                    tex_tri_meta.resize(tex_tri_meta.len() + pt3, meta);
+                    tex_quad_meta.resize(tex_quad_meta.len() + pt4, meta);
+                }
+            }
+
+            for n in 0..self.tex_tris + self.tex_quads {
+                let mat = reader.read(mat_t_bits)? & 0xffff;
+                let meta = if n < self.tex_tris {
+                    tex_tri_meta[n]
+                } else {
+                    tex_quad_meta[n - self.tex_tris]
+                };
+                tex_materials.push((meta | mat) as i32);
+                let face_size = if n < self.tex_tris { 3 } else { 4 };
+                let mut indices = [0usize; 4];
+                for index in &mut indices[..face_size] {
+                    *index = reader.read(idx_bits)? as usize;
+                    if *index >= self.vertices {
+                        return None;
+                    }
+                }
+                for &index in &indices[..face_size] {
+                    let u = reader.read(uv_bits)?;
+                    let v = reader.read(uv_bits)?;
+                    corners.push(((index as u32) << 16 | u << 8 | v) as i32);
+                }
+                if !normals.is_empty() {
                     accumulate_normal(
                         &bind_vertices,
                         &mut normals,
-                        [indices[2], indices[1], indices[3]],
+                        [indices[0], indices[1], indices[2]],
                     );
+                    if face_size == 4 {
+                        accumulate_normal(
+                            &bind_vertices,
+                            &mut normals,
+                            [indices[2], indices[1], indices[3]],
+                        );
+                    }
                 }
             }
         }
@@ -374,15 +482,20 @@ impl<'a> Mbac<'a> {
             Some(authored) => authored,
             None => bind_normals_to_local(&bones, &bind_transforms, &normals),
         };
+        let mut flags = MODEL_FLAG_POLY_MATERIALS;
+        if !flat_materials.is_empty() {
+            flags |= MODEL_FLAG_FLAT_MATERIALS;
+        }
         self.pack_decoded(
             &local_vertices,
             &packed_normals,
             &bones,
             &corners,
-            &[],
-            &[],
+            &flat_tris_out,
+            &flat_quads_out,
             &tex_materials,
-            MODEL_FLAG_POLY_MATERIALS,
+            &flat_materials,
+            flags,
         )
     }
 
@@ -503,6 +616,7 @@ impl<'a> Mbac<'a> {
             &flat_tris,
             &flat_quads,
             &tex_materials,
+            &[],
             flags,
         )
     }
@@ -517,6 +631,7 @@ impl<'a> Mbac<'a> {
         flat_tris: &[i32],
         flat_quads: &[i32],
         tex_materials: &[i32],
+        flat_materials: &[i32],
         flags: i32,
     ) -> Option<Vec<i32>> {
         let mut decoded = Vec::new();
@@ -538,6 +653,7 @@ impl<'a> Mbac<'a> {
         decoded.extend_from_slice(flat_tris);
         decoded.extend_from_slice(flat_quads);
         decoded.extend_from_slice(tex_materials);
+        decoded.extend_from_slice(flat_materials);
         (decoded.len() == self.decoded_words).then_some(decoded)
     }
 }
@@ -603,58 +719,135 @@ fn decode_packed_v5_vertices(
     }
 }
 
-fn validate_packed_v5_vertex_stream(
-    vertex_data: &[i8],
+fn find_packed_v5_vertex_stream_len(
+    stream: &[i8],
     vertices: usize,
     normal_encoding: u8,
-) -> bool {
-    let mut reader = Bits::new(vertex_data);
+) -> Option<usize> {
+    let mut reader = Bits::new(stream);
     let mut decoded = 0usize;
-    let total_bits = vertex_data.len() * 8;
+    let total_bits = stream.len().checked_mul(8)?;
     while decoded < vertices {
-        let Some(run) = reader.read(8) else {
-            return false;
-        };
-        let run = run as usize;
+        let run = reader.read(8)? as usize;
         let count = (run & 63) + 1;
         if count > vertices - decoded {
-            return false;
+            return None;
         }
         let width = [8, 10, 13, 16][run >> 6];
-        let Some(skip) = count.checked_mul(width * 3) else {
-            return false;
-        };
-        if reader
-            .at
-            .checked_add(skip)
-            .is_none_or(|end| end > total_bits)
-        {
-            return false;
+        let skip = count.checked_mul(width * 3)?;
+        let next = reader.at.checked_add(skip)?;
+        if next > total_bits {
+            return None;
         }
-        reader.at += skip;
+        reader.at = next;
         decoded += count;
     }
     reader.at = reader.at.div_ceil(8) * 8;
     match normal_encoding {
-        0 => reader.at / 8 == vertex_data.len(),
+        0 => Some(reader.at / 8),
         2 => {
             for _ in 0..vertices {
-                let Some(x) = reader.signed(7) else {
-                    return false;
-                };
+                let x = reader.signed(7)?;
                 let extra = if x == -64 { 3 } else { 8 };
-                let Some(next) = reader.at.checked_add(extra) else {
-                    return false;
-                };
+                let next = reader.at.checked_add(extra)?;
                 if next > total_bits {
-                    return false;
+                    return None;
                 }
                 reader.at = next;
             }
-            reader.at.div_ceil(8) == vertex_data.len()
+            Some(reader.at.div_ceil(8))
         }
-        _ => false,
+        _ => None,
     }
+}
+
+fn validate_packed_v5_polygon_stream(
+    polygon_data: &[i8],
+    expected_index_bits: usize,
+    flat_tris: usize,
+    flat_quads: usize,
+    num_colors: usize,
+    tex_tris: usize,
+    tex_quads: usize,
+) -> bool {
+    validate_packed_v5_polygon_stream_inner(
+        polygon_data,
+        expected_index_bits,
+        flat_tris,
+        flat_quads,
+        num_colors,
+        tex_tris,
+        tex_quads,
+    )
+    .is_some()
+}
+
+fn validate_packed_v5_polygon_stream_inner(
+    polygon_data: &[i8],
+    expected_index_bits: usize,
+    flat_tris: usize,
+    flat_quads: usize,
+    num_colors: usize,
+    tex_tris: usize,
+    tex_quads: usize,
+) -> Option<()> {
+    let mut reader = Bits::new(polygon_data);
+    let total_bits = polygon_data.len().checked_mul(8)?;
+    if flat_tris + flat_quads > 0 {
+        let mat_f_bits = reader.read(8)? as usize;
+        let idx_bits = reader.read(8)? as usize;
+        let col_bits = reader.read(8)? as usize;
+        let col_id_bits = reader.read(8)? as usize;
+        let extra = reader.read(8)?;
+        if !(1..=32).contains(&mat_f_bits)
+            || idx_bits != expected_index_bits
+            || col_bits != 8
+            || !(1..=16).contains(&col_id_bits)
+            || extra != 0
+        {
+            return None;
+        }
+        let pal_bits = num_colors.checked_mul(24)?;
+        let tri_stride = mat_f_bits
+            .checked_add(idx_bits.checked_mul(3)?)?
+            .checked_add(col_id_bits)?;
+        let quad_stride = mat_f_bits
+            .checked_add(idx_bits.checked_mul(4)?)?
+            .checked_add(col_id_bits)?;
+        let skip = pal_bits
+            .checked_add(flat_tris.checked_mul(tri_stride)?)?
+            .checked_add(flat_quads.checked_mul(quad_stride)?)?;
+        let next = reader.at.checked_add(skip)?;
+        if next > total_bits {
+            return None;
+        }
+        reader.at = next;
+    }
+    if tex_tris + tex_quads > 0 {
+        let mat_t_bits = reader.read(8)? as usize;
+        let idx_bits = reader.read(8)? as usize;
+        let uv_bits = reader.read(8)? as usize;
+        let extra = reader.read(8)?;
+        if !(1..=32).contains(&mat_t_bits)
+            || idx_bits != expected_index_bits
+            || !(1..=8).contains(&uv_bits)
+            || extra != 0
+        {
+            return None;
+        }
+        let corner_bits = idx_bits.checked_add(uv_bits.checked_mul(2)?)?;
+        let tri_stride = mat_t_bits.checked_add(corner_bits.checked_mul(3)?)?;
+        let quad_stride = mat_t_bits.checked_add(corner_bits.checked_mul(4)?)?;
+        let skip = tex_tris
+            .checked_mul(tri_stride)?
+            .checked_add(tex_quads.checked_mul(quad_stride)?)?;
+        let next = reader.at.checked_add(skip)?;
+        if next > total_bits {
+            return None;
+        }
+        reader.at = next;
+    }
+    (reader.at.div_ceil(8) == polygon_data.len()).then_some(())
 }
 
 fn compute_decoded_words(
@@ -664,8 +857,9 @@ fn compute_decoded_words(
     tex_quads: usize,
     flat_tris: usize,
     flat_quads: usize,
+    has_flat_materials: bool,
 ) -> Option<usize> {
-    let total = MODEL_HEADER_WORDS
+    let mut total = MODEL_HEADER_WORDS
         .checked_add(vertices.checked_mul(6)?)?
         .checked_add(num_bones.checked_mul(BONE_WORDS)?)?
         .checked_add(tex_tris.checked_mul(3)?)?
@@ -673,6 +867,9 @@ fn compute_decoded_words(
         .checked_add(flat_tris.checked_mul(4)?)?
         .checked_add(flat_quads.checked_mul(5)?)?
         .checked_add(tex_tris.checked_add(tex_quads)?)?;
+    if has_flat_materials {
+        total = total.checked_add(flat_tris.checked_add(flat_quads)?)?;
+    }
     i32::try_from(total).ok()?;
     total.checked_mul(std::mem::size_of::<i32>())?;
     Some(total)
@@ -902,8 +1099,8 @@ mod tests {
 
     #[test]
     fn mbac_decoded_words_matches_decode_and_rejects_overflow() {
-        assert!(compute_decoded_words(usize::MAX, 1, 0, 0, 0, 0).is_none());
-        assert!(compute_decoded_words(i32::MAX as usize / 6, 1, 0, 0, 0, 0).is_none());
+        assert!(compute_decoded_words(usize::MAX, 1, 0, 0, 0, 0, false).is_none());
+        assert!(compute_decoded_words(i32::MAX as usize / 6, 1, 0, 0, 0, 0, false).is_none());
 
         // Minimal valid uncompressed v4 model: 3 vertices, 1 flat tri, 1 bone rotated 90 deg around Z.
         let mut bytes = Vec::new();
@@ -971,7 +1168,7 @@ mod tests {
         ] {
             bytes.extend_from_slice(&w.to_le_bytes());
         }
-        assert_eq!(bytes.len(), V5_HEADER);
+        assert_eq!(bytes.len(), V5_BASE_HEADER + 8);
         // Vertices: 1 run of 4 vertices at 8-bit width (run = 3)
         bytes.push(3);
         bytes.extend_from_slice(&[
@@ -1020,7 +1217,7 @@ mod tests {
 
         // Corrupt polygon header (index_bits mismatch -> must fail)
         let mut bad = i8_bytes;
-        let hdr_at = V5_HEADER + 13;
+        let hdr_at = V5_BASE_HEADER + 8 + 13;
         bad[hdr_at + 1] = 3;
         assert!(Mbac::parse(&bad).is_none());
     }
@@ -1040,7 +1237,7 @@ mod tests {
         ] {
             bytes.extend_from_slice(&w.to_le_bytes());
         }
-        assert_eq!(bytes.len(), V5_HEADER);
+        assert_eq!(bytes.len(), V5_BASE_HEADER + 8);
 
         // Vertices: 1 run of 8 vertices at 8-bit width (run = 7)
         bytes.push(7);
@@ -1121,5 +1318,101 @@ mod tests {
         let mut padded = i8_bytes;
         padded.insert(poly_hdr_at, 0);
         assert!(Mbac::parse(&padded).is_none());
+    }
+
+    #[test]
+    fn packed_v5_decodes_mixed_flat_textured_multi_pattern_and_multi_texture() {
+        // 4 vertices (ib=2), 2 tex_tris (1 per texture), 1 flat_tri, 2 patterns, 2 textures, 2 colors, 1 bone.
+        // Pattern 0: flat_tris=1, flat_quads=0, tex0=(1,0), tex1=(0,0)
+        // Pattern 1: flat_tris=0, flat_quads=0, tex0=(0,0), tex1=(1,0)
+        let mut bytes = vec![b'M', b'B', 5, 0, 2, 0, 3, 1];
+        for w in [
+            4u16, // vertices
+            2,    // tex_tris
+            0,    // tex_quads
+            1,    // bones
+            1,    // flat_tris
+            0,    // flat_quads
+            2,    // num_textures
+            2,    // num_patterns
+            2,    // num_colors
+            // Pattern 0: flat(1,0), tex0(1,0), tex1(0,0)
+            1, 0, 1, 0, 0, 0, // Pattern 1: flat(0,0), tex0(0,0), tex1(1,0)
+            0, 0, 0, 0, 1, 0,
+        ] {
+            bytes.extend_from_slice(&w.to_le_bytes());
+        }
+        // Vertices: 1 run of 4 vertices at 8-bit width
+        bytes.push(3);
+        bytes.extend_from_slice(&[0, 0, 0, 4, 0, 0, 0, 4, 0, 4, 4, 0]);
+
+        // Continuous polygon bitstream: flat header + RGB24 palette + flat tri + tex header + 2 tex tris
+        let mut poly = Vec::new();
+        let mut pbit = 0usize;
+        // Flat header: [mat_f_bits=6, idx_bits=2, col_bits=8, col_id_bits=8, extra=0]
+        for b in [6u32, 2, 8, 8, 0] {
+            write_bits(&mut poly, &mut pbit, 8, b);
+        }
+        // Palette: color 0 = red (0xff, 0x00, 0x00), color 1 = blue (0x00, 0x10, 0xff)
+        for b in [0xffu32, 0x00, 0x00, 0x00, 0x10, 0xff] {
+            write_bits(&mut poly, &mut pbit, 8, b);
+        }
+        // Flat tri 0 (pattern 0): mat=0x11 (lit + double-sided), verts=(0,1,2), col_idx=1 (blue)
+        write_bits(&mut poly, &mut pbit, 6, 0x11);
+        for vi in [0u32, 1, 2] {
+            write_bits(&mut poly, &mut pbit, 2, vi);
+        }
+        write_bits(&mut poly, &mut pbit, 8, 1);
+
+        // Textured header (unaligned directly after flat tri): [mat_t_bits=7, idx_bits=2, uv_bits=8, 0]
+        for b in [7u32, 2, 8, 0] {
+            write_bits(&mut poly, &mut pbit, 8, b);
+        }
+        // Tex tri 0 (pattern 0, tex 0): mat=0x21 (lit + double-sided)
+        write_bits(&mut poly, &mut pbit, 7, 0x21);
+        for vi in [0u32, 1, 2] {
+            write_bits(&mut poly, &mut pbit, 2, vi);
+        }
+        for (u, v) in [(0u32, 0u32), (8, 0), (0, 8)] {
+            write_bits(&mut poly, &mut pbit, 8, u);
+            write_bits(&mut poly, &mut pbit, 8, v);
+        }
+        // Tex tri 1 (pattern 1, tex 1): mat=0x35 (lit + colorkey + add + double-sided)
+        write_bits(&mut poly, &mut pbit, 7, 0x35);
+        for vi in [1u32, 3, 2] {
+            write_bits(&mut poly, &mut pbit, 2, vi);
+        }
+        for (u, v) in [(8u32, 0u32), (8, 8), (0, 8)] {
+            write_bits(&mut poly, &mut pbit, 8, u);
+            write_bits(&mut poly, &mut pbit, 8, v);
+        }
+        bytes.extend_from_slice(&poly);
+
+        // 1 bone (count=4, parent=-1, identity)
+        for w in [4i16, -1, 4096, 0, 0, 0, 0, 4096, 0, 0, 0, 0, 4096, 0] {
+            bytes.extend_from_slice(&w.to_le_bytes());
+        }
+        bytes.extend_from_slice(&[0u8; TRAILER]);
+
+        let i8_bytes: Vec<i8> = bytes.iter().map(|&b| b as i8).collect();
+        let mbac = Mbac::parse(&i8_bytes).expect("valid mixed multi-pattern/texture packed v5");
+        let decoded = mbac.decode().expect("decode succeeds");
+        assert_eq!(mbac.decoded_words(), decoded.len());
+        assert_eq!(decoded[5], 2); // num_patterns
+        assert_eq!(
+            decoded[7],
+            MODEL_FLAG_POLY_MATERIALS | MODEL_FLAG_FLAT_MATERIALS
+        );
+
+        let n = decoded.len();
+        // Trailing flat_materials (1 word): pattern 0, mat 0x11
+        assert_eq!(decoded[n - 1], 0x11);
+        // Preceding tex_materials (2 words):
+        // tri 0 -> pattern 0, tex 0, mat 0x21
+        assert_eq!(decoded[n - 3] as u32, 0x0000_0021);
+        // tri 1 -> pattern 1, tex 1, mat 0x35
+        assert_eq!(decoded[n - 2] as u32, 0x0101_0035);
+        // Preceding flat tri (4 words): color 0x0000_10ff, verts 0, 1, 2
+        assert_eq!(&decoded[n - 7..n - 3], &[0x0000_10ff, 0, 1, 2]);
     }
 }

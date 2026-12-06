@@ -18,7 +18,11 @@ final class M3gSpriteQuad {
     static Appearance prepare(
         Sprite3D sprite, Transform modelView, Transform projection, int viewportWidth, int viewportHeight
     ) {
+        Appearance spriteAppearance = sprite.getAppearance();
         Image2D image = sprite.getImage();
+        if (spriteAppearance == null || image == null) {
+            return null;
+        }
         int cropX = sprite.getCropX();
         int cropY = sprite.getCropY();
         int width = Math.abs(sprite.getCropWidth());

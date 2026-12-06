@@ -193,3 +193,145 @@ MIDlet-1: UserParam, , M3gUserParamProbe\n\n";
     assert_eq!(vm.run(20_000), Ok(SchedulerRunStop::Complete));
     assert_eq!(static_int(&vm, b"paramOk"), 42);
 }
+
+#[test]
+fn m3g_p43_skinning_morphing_picking_sprite_anim_and_extref_work() {
+    use std::io::Write;
+
+    fn adler32(data: &[u8]) -> u32 {
+        let mut s1 = 1u32;
+        let mut s2 = 0u32;
+        for &b in data {
+            s1 = (s1 + u32::from(b)) % 65_521;
+            s2 = (s2 + s1) % 65_521;
+        }
+        (s2 << 16) | s1
+    }
+
+    fn push_section(out: &mut Vec<u8>, payload: &[u8]) {
+        let start = out.len();
+        out.push(0);
+        let total_len = (13 + payload.len()) as u32;
+        out.extend_from_slice(&total_len.to_le_bytes());
+        out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        out.extend_from_slice(payload);
+        let checksum = adler32(&out[start..]);
+        out.extend_from_slice(&checksum.to_le_bytes());
+    }
+
+    fn build_m3g(has_ext: bool, sections: &[&[u8]]) -> Vec<u8> {
+        let mut header_obj = vec![0u8];
+        header_obj.extend_from_slice(&12u32.to_le_bytes());
+        header_obj.extend_from_slice(&[1, 0, u8::from(has_ext)]);
+        let sec_total: usize = sections.iter().map(|s| 13 + s.len()).sum();
+        let total_file_size = (12 + (13 + 17) + sec_total) as u32;
+        header_obj.extend_from_slice(&total_file_size.to_le_bytes());
+        header_obj.extend_from_slice(&total_file_size.to_le_bytes());
+        header_obj.push(0);
+
+        let mut m3g = vec![
+            0xAB, b'J', b'S', b'R', b'1', b'8', b'4', 0xBB, 0x0D, 0x0A, 0x1A, 0x0A,
+        ];
+        push_section(&mut m3g, &header_obj);
+        for sec in sections {
+            push_section(&mut m3g, sec);
+        }
+        m3g
+    }
+
+    // Build /tex.m3g: 1x1 RGB Image2D (type 10).
+    let mut img_body = Vec::new();
+    img_body.extend_from_slice(&0u32.to_le_bytes()); // userID
+    img_body.extend_from_slice(&0u32.to_le_bytes()); // tracks
+    img_body.extend_from_slice(&0u32.to_le_bytes()); // userParams
+    img_body.push(99); // Image2D.RGB
+    img_body.push(0); // immutable
+    img_body.extend_from_slice(&1u32.to_le_bytes()); // width=1
+    img_body.extend_from_slice(&1u32.to_le_bytes()); // height=1
+    img_body.extend_from_slice(&0u32.to_le_bytes()); // palLen=0
+    img_body.extend_from_slice(&3u32.to_le_bytes()); // pxLen=3
+    img_body.extend_from_slice(&[0xff, 0x80, 0x40]);
+    let mut tex_sec = vec![10u8];
+    tex_sec.extend_from_slice(&(img_body.len() as u32).to_le_bytes());
+    tex_sec.extend_from_slice(&img_body);
+    let tex_m3g = build_m3g(false, &[&tex_sec]);
+
+    // Build /sub/extref.m3g: Section 1 has ExternalReference (type 255) = "..\\tex.m3g\0"
+    // and Section 2 has Texture2D (type 17) referencing object index 2 (the ExternalReference).
+    let uri = b"..\\tex.m3g\0";
+    let mut ext_sec = vec![255u8];
+    ext_sec.extend_from_slice(&(uri.len() as u32).to_le_bytes());
+    ext_sec.extend_from_slice(uri);
+
+    let mut t2d_body = Vec::new();
+    t2d_body.extend_from_slice(&0u32.to_le_bytes()); // userID
+    t2d_body.extend_from_slice(&0u32.to_le_bytes()); // tracks
+    t2d_body.extend_from_slice(&0u32.to_le_bytes()); // userParams
+    t2d_body.extend_from_slice(&[0, 0]); // Transformable: !hasComp, !hasGen
+    t2d_body.extend_from_slice(&2u32.to_le_bytes()); // image ref = slot 2 (ExternalReference)
+    t2d_body.extend_from_slice(&[0, 0, 0]); // blendColor RGB
+    t2d_body.push(227); // Texture2D.FUNC_MODULATE
+    t2d_body.push(241); // WRAP_REPEAT
+    t2d_body.push(241); // WRAP_REPEAT
+    t2d_body.push(208); // FILTER_BASE_LEVEL
+    t2d_body.push(210); // FILTER_NEAREST
+    let mut t2d_sec = vec![17u8];
+    t2d_sec.extend_from_slice(&(t2d_body.len() as u32).to_le_bytes());
+    t2d_sec.extend_from_slice(&t2d_body);
+    let extref_m3g = build_m3g(true, &[&ext_sec, &t2d_sec]);
+
+    let manifest = b"Manifest-Version: 1.0\n\
+MIDlet-Name: M3G P4.3 Spec Fixes Probe\n\
+MIDlet-Version: 1.0\n\
+MIDlet-Vendor: Kilox Tests\n\
+MicroEdition-Configuration: CLDC-1.1\n\
+MicroEdition-Profile: MIDP-2.0\n\
+MIDlet-1: M3G Spec Fixes, , M3gSpecFixesProbe\n\n";
+    let entries: &[(&str, &[u8])] = &[
+        ("META-INF/MANIFEST.MF", manifest),
+        (
+            "M3gSpecFixesProbe.class",
+            include_bytes!("fixtures/compiled/M3gSpecFixesProbe.class"),
+        ),
+        ("tex.m3g", &tex_m3g),
+        ("sub/extref.m3g", &extref_m3g),
+    ];
+    let mut zip = rawzip::ZipArchiveWriter::new(Vec::new());
+    for &(name, data) in entries {
+        let (entry, config) = zip.new_file(name).start().unwrap();
+        let mut writer = config.wrap(entry);
+        writer.write_all(data).unwrap();
+        let (entry, descriptor) = writer.finish().unwrap();
+        entry.finish(descriptor).unwrap();
+    }
+    let suite = zip.finish().unwrap();
+
+    let mut vm = MidletRuntime::new_from_package_with_limits(
+        &suite,
+        None,
+        1,
+        Surface::new(32, 32, 0).unwrap(),
+        MidletHeapProfile::Large.into(),
+    )
+    .unwrap();
+    assert_eq!(vm.run(2_000), Ok(SchedulerRunStop::Complete));
+    vm.request_start().unwrap();
+    let mut stop = Ok(SchedulerRunStop::BudgetExhausted);
+    for _ in 0..30 {
+        stop = vm.run(200_000);
+        if stop != Ok(SchedulerRunStop::BudgetExhausted) {
+            break;
+        }
+    }
+    assert_eq!(stop, Ok(SchedulerRunStop::Complete));
+    assert_eq!(static_int(&vm, b"skinnedBoneVerticesOk"), 1);
+    assert_eq!(static_int(&vm, b"skinnedNormalsOk"), 1);
+    assert_eq!(static_int(&vm, b"morphAttrsOk"), 1);
+    assert_eq!(static_int(&vm, b"morphAnimShortOk"), 1);
+    assert_eq!(static_int(&vm, b"pickMeshTexNormCullOk"), 1);
+    assert_eq!(static_int(&vm, b"pickSpriteOk"), 1);
+    assert_eq!(static_int(&vm, b"nullSpriteRenderOk"), 1);
+    assert_eq!(static_int(&vm, b"animWeightBlendOk"), 1);
+    assert_eq!(static_int(&vm, b"loaderExtRefOk"), 1);
+    assert_eq!(static_int(&vm, b"allOk"), 42);
+}

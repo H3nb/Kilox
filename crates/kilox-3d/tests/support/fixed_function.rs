@@ -658,3 +658,95 @@ pub fn polygon_slope(renderer: &mut dyn Renderer3d) {
     let expected = 0.5 + 3.5 / 32.0 - 1.0 / 16.0;
     assert!((f32::from_bits(depth[35]) - expected).abs() < 1e-6);
 }
+
+pub fn mascot_blending_and_colorkey(renderer: &mut dyn Renderer3d) {
+    let tex_a = TextureKey {
+        id: TextureId::Mascot {
+            bitmap: 201,
+            color_key: true,
+        },
+        version: 0,
+    };
+    let tex_b = TextureKey {
+        id: TextureId::Mascot {
+            bitmap: 202,
+            color_key: false,
+        },
+        version: 0,
+    };
+    // 2x1 color-key texture: left texel transparent (alpha 0), right texel solid red.
+    renderer
+        .sync_texture(TextureUpload {
+            key: tex_a,
+            width: 2,
+            height: 1,
+            pixels: &[0, 0, 0, 0, 200, 0, 0, 255],
+            format: TextureFormat3d::Rgba32,
+            generate_mipmaps: false,
+        })
+        .unwrap();
+    // 1x1 opaque green texture for additive/subtractive blending.
+    renderer
+        .sync_texture(TextureUpload {
+            key: tex_b,
+            width: 1,
+            height: 1,
+            pixels: &[0, 100, 0, 255],
+            format: TextureFormat3d::Rgba32,
+            generate_mipmaps: false,
+        })
+        .unwrap();
+
+    let mut image = surface(0xff10_2040);
+    let mut depth = [1.0f32.to_bits(); (SIZE * SIZE) as usize];
+    let uv = [[0., 0.], [1., 0.], [0., 1.], [1., 1.]];
+    let mut quad = batch(PrimitiveKind::TriangleStrip, &QUAD, [255; 4]);
+    quad.tex_coords[0] = Some(TextureCoords3d::Uv(&uv));
+
+    // Pass 1: Color-keyed quad — left half keeps background 0xff10_2040, right half draws red.
+    let mut st = state();
+    st.depth_test = true;
+    st.depth_write = true;
+    st.alpha_test = Some((CompareFunc::Greater, 0.0));
+    let mut u0 = TextureUnitState::new(tex_a);
+    u0.wrap_s = WrapMode::Clamp;
+    u0.wrap_t = WrapMode::Clamp;
+    st.textures = [Some(u0), None];
+    renderer
+        .draw_into(TARGET, &mut image, Some(&mut depth), full(), &st, &quad)
+        .unwrap();
+    assert_eq!(pixel(&image, 1, 4), 0xff10_2040);
+    assert_eq!(pixel(&image, 6, 4), 0xffc8_0000);
+
+    // Pass 2: Additive blend (PATTR_BLEND_ADD) with depth_write=false adds green onto both halves.
+    st.alpha_test = None;
+    st.depth_write = false;
+    st.depth_func = CompareFunc::Lequal;
+    st.textures = [Some(TextureUnitState::new(tex_b)), None];
+    st.blend = Some(BlendFunc {
+        src_alpha: BlendFactor::Zero,
+        dst_alpha: BlendFactor::One,
+        ..BlendFunc::simple(BlendFactor::One, BlendFactor::One, BlendEquation::Add)
+    });
+    renderer
+        .draw_into(TARGET, &mut image, Some(&mut depth), full(), &st, &quad)
+        .unwrap();
+    assert_rounded(pixel(&image, 1, 4), 0xff10_8440);
+    assert_rounded(pixel(&image, 6, 4), 0xffc8_6400);
+
+    // Pass 3: Subtractive blend (PATTR_BLEND_SUB = ReverseSubtract) subtracts green back out.
+    st.blend = Some(BlendFunc {
+        src_alpha: BlendFactor::Zero,
+        dst_alpha: BlendFactor::One,
+        ..BlendFunc::simple(
+            BlendFactor::One,
+            BlendFactor::One,
+            BlendEquation::ReverseSubtract,
+        )
+    });
+    renderer
+        .draw_into(TARGET, &mut image, Some(&mut depth), full(), &st, &quad)
+        .unwrap();
+    assert_rounded(pixel(&image, 1, 4), 0xff10_2040);
+    assert_rounded(pixel(&image, 6, 4), 0xffc8_0000);
+}

@@ -11,6 +11,7 @@ final class MascotDraw {
     final int postureFrame;
     final int[] vertices, normals, coordinates, colors;
     final byte[] texture, sphere;
+    final Object modelTextures;
     MascotDraw next;
 
     MascotDraw(Texture image, int x, int y, FigureLayout layout, Effect3D effect, int command, int count,
@@ -51,6 +52,7 @@ final class MascotDraw {
             this.colors = copy(colors, 0, colorSize);
         }
         texture = usesTexture ? image.bitmap : null;
+        modelTextures = null;
         Texture env = effect.getSphereTexture();
         sphere = env == null ? null : env.bitmap;
         layout.write(state, x, y);
@@ -66,14 +68,15 @@ final class MascotDraw {
         postureAction = figure.postureAction;
         postureFrame = figure.postureFrame;
         vertices = normals = coordinates = colors = null;
-        Texture image = figure.getTexture();
-        if (image != null && image.bitmap == null) throw new IllegalArgumentException("Disposed model texture");
-        texture = image == null ? null : image.bitmap;
+        texture = null;
+        modelTextures = figure.texturePayload();
         Texture env = effect.getSphereTexture();
         sphere = env == null ? null : env.bitmap;
         layout.write(state, x, y);
         effect.write(state);
-        state[32] = (effect.getLight() == null ? 0 : PATTR_LIGHTING) | (sphere == null ? 0 : PATTR_SPHERE_MAP);
+        state[32] = (effect.getLight() == null ? 0 : PATTR_LIGHTING)
+                | (sphere == null ? 0 : PATTR_SPHERE_MAP)
+                | (figure.patternExplicit ? 0x80 : 0);
         state[33] = figure.patternMask;
     }
 
