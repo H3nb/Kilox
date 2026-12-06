@@ -2,7 +2,7 @@
 
 **Version:** 2.1 (2026-12-06)
 
-**Current baseline:** 13-crate Rust workspace (~92,200 LOC in `crates/*/src/`, `kilox-vm` at 55,415 LOC), 234 clean-room Java sources in `classlib/src/`, verified against primary specifications for CLDC 1.1 (JSR-139), MIDP 2.0/2.1 (JSR-118), JSR-120/205, JSR-82, JSR-135, JSR-184, JSR-239, Nokia UI 1.0–2.0, and HI Corporation Micro3D V3.
+**Current baseline:** 13-crate Rust workspace (~97,700 LOC in `crates/*/src/`, `kilox-vm` at 58,123 LOC across 92 files), 243 clean-room Java sources in `classlib/src/`, verified against primary specifications for CLDC 1.1 (JSR-139), MIDP 2.0/2.1 (JSR-118), JSR-120/205, JSR-82, JSR-135, JSR-184, JSR-239, Nokia UI 1.0–2.0, and HI Corporation Micro3D V3.
 
 **Long-term target:** Cross-platform Java ME VM (Desktop, Android/iOS, Console, Web/WASM, Libretro/RetroArch) with a pure **CLDC 1.0/1.1** core and pluggable profiles (**MIDP 2.0/2.1** first, followed by **DoJa/Star** and **WIPI-Java** after MIDP matures; CLDC 8 and native WIPI-C are out of scope).
 
@@ -36,20 +36,17 @@ Phase 1 (Foundation, WASM, & Major Debt Cleanup) — DONE
 Phase 2 (Cross-Platform Core & Quick Compatibility Wins) — DONE
   P2.1–P2.3 (kilox-libretro + C ABI validation) · P2.4 (Charsets, DeviceProfile, keyRepeated, shims)
 
-Phase 3 (Shrink kilox-vm Toward Pure CLDC 1.1) — IN PROGRESS
+Phase 3 (Shrink kilox-vm Toward Pure CLDC 1.1) — DONE
   P3.1 (StringBuffer, Timer, RecordComparator) — DONE
   P3.2 (Relocate media decoders to kilox-audio) — DONE
   P3.3 (java.io streams & RecordEnumeration + panic cleanup) — DONE
   P3.4 (Split classlib bundles: cldc, midp, shared-3d) — DONE
+  P3.5 (Pragmatic LCDUI: TextBox/Gauge/DateField/CustomItem wired + Alert/AlertType/Choice/ChoiceGroup/List/StringItem/TextField migrated to classlib) — DONE
     │
     ▼
-  P5.1 (Reproducible Benchmark Baseline / Audit A.2) ◄── NEXT  ← Moved early to measure P3.5/P5.2 impact
+  P5.1 (Reproducible Benchmark Baseline / Audit A.2) ◄── NEXT
     │
-    ▼
-  P3.5 (Pragmatic LCDUI: TextBox/Gauge/DateField/CustomItem wired — Priority 1 DONE;
-        optional Alert/List/ChoiceGroup ObjectBody cleanup deferred/on-demand)
-    │
-    ├──► P5.3 (Modern Save/Load State + retro_serialize) ← Unblocked once ObjectBody stabilizes
+    ├──► P5.3 (Modern Save/Load State + retro_serialize) ← Unblocked now that ObjectBody is stabilized
     │
     ▼
 Phase 4 (Real-Workload Compatibility First; Speculative APIs On-Demand)
@@ -122,7 +119,7 @@ These items are independent of feature phases and should be closed whenever the 
 
 ## PHASE 3 — Shrinking `kilox-vm` Toward a Pure CLDC 1.1 Core
 
-> **Rationale:** Separating MIDP libraries and media decoders from `kilox-vm` reduces VM complexity (`79,348 → 55,415 LOC` so far), speeds compilation, and prepares a stable core for modern save states (`P5.3`) and future pluggable profiles (`P5.4`).
+> **Rationale:** Separating MIDP libraries and media decoders from `kilox-vm` reduces VM complexity (`79,348 → 58,123 LOC` including new LCDUI widget rendering/input wiring), speeds compilation, and stabilizes `ObjectBody` for modern save states (`P5.3`) and future pluggable profiles (`P5.4`).
 
 ### `P3.1` · Batch 1 Migration (`RecordComparator`, `StringBuffer`, `Timer`) to `classlib/src/`
 - **Status:** Done (895 passing, 3 benchmarks ignored). Migrated `RecordComparator` declarations/constants ([JSR-118 RecordComparator](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/rms/RecordComparator.html)), `StringBuffer` over `char[]` with synchronized `String(StringBuffer)` snapshot ([JSR-139 StringBuffer](https://nikita36078.github.io/J2ME_Docs/docs/cldc-1.1/java/lang/StringBuffer.html)), and `Timer`/`TimerTask` backed by guest `Thread` and `Object.wait(long)` ([JSR-118 Timer](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/java/util/Timer.html)).
@@ -145,9 +142,9 @@ These items are independent of feature phases and should be closed whenever the 
 ---
 
 ### `P3.5` · Pragmatic LCDUI Wiring & Clean Widget Migration
-- **Status:** Priority 1 Done (901 passing, 0 failed, 3 GPU benchmarks ignored; `classlib` reproducible at 235 classes: `cldc` 44 / `midp` 178 / `shared-3d` 13; `fmt`, `clippy`, `wasm32`, and `aarch64-linux-android` passing). Priority 2 (optional migration of legacy `Alert`/`List`/`ChoiceGroup` out of `ObjectBody`) remains optional/on-demand; `Display`, `Canvas`, `Graphics`, `Image`, and `Font` remain thin native handles by design.
-- **`TextBox` (`ui_displayable.rs`, `ui.rs`):** Wired `PASSWORD` masking, `UNEDITABLE` styling, vertical scrolling, direct keypad editing (printable ASCII + Backspace/Clear with constraint & `maxSize` checks), and host `visible_text_box` / `edit_text_box` across `kilox-vm` and `kilox-midp`. [MIDP 2.0 `TextBox`](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/TextBox.html).
-- **`Gauge`, `DateField`, `ImageItem`, `Spacer`, & `CustomItem` (`form_items.rs`, `form_render.rs`, `LcduiBridge.java`):** Added zero-allocation `NativeId::LcduiItemNotifyDirty` (`LcduiBridge.notifyItemDirty`) so guest mutations repaint immediately; rendered definite/indefinite `Gauge` bars with Left/Right stepping, `ItemStateListener`, and `set_gauge_value`; rendered timezone-aware Gregorian `DateField` rows with `edit_date_field` + `ItemStateListener`; rendered `ImageItem` & `Spacer`; wired full `CustomItem` lifecycle (`showNotify`/`hideNotify`), `_kiloxMeasure` (`getMin*`/`getPref*`/`sizeChanged`), clipped screen-`Graphics` `paint(g, w, h)` via `OwnedCallbackArgument::GraphicsSize`, `repaint()`/`invalidate()`, and key + local-translated pointer dispatch. Verified in [lcdui_widgets_tests.rs](../tests/lcdui_widgets_tests.rs). [MIDP 2.0 `CustomItem`](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/CustomItem.html) · [MIDP 2.0 `Gauge`](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Gauge.html) · [MIDP 2.0 `DateField`](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/DateField.html).
+- **Status:** Done (901 passing, 0 failed, 3 GPU benchmarks ignored; `classlib` reproducible at 243 classes: `cldc` 44 / `midp` 186 / `shared-3d` 13; `fmt`, `clippy`, `wasm32`, and `aarch64-linux-android` passing). `Display`, `Canvas`, `Graphics`, `Image`, `Font`, and `Form` remain thin native handles by design; zero high-level LCDUI widgets remain in `ObjectBody`.
+- **Priority 1 — `TextBox`, `Gauge`, `DateField`, `ImageItem`, `Spacer`, & `CustomItem`:** Wired `TextBox` (`ui_displayable.rs`, `ui.rs`: `PASSWORD` masking, `UNEDITABLE` styling, vertical scrolling, keypad editing, `visible_text_box` / `edit_text_box`), `Gauge` (definite/indefinite bars, Left/Right stepping, `ItemStateListener`, `set_gauge_value`), `DateField` (timezone-aware Gregorian rows, `edit_date_field`), `ImageItem`, `Spacer`, and full `CustomItem` lifecycle (`showNotify`/`hideNotify`, `_kiloxMeasure`, clipped `paint(g, w, h)`, `repaint()`/`invalidate()`, key + local-translated pointer dispatch) via `LcduiBridge.notifyItemDirty`. Verified in [lcdui_widgets_tests.rs](../tests/lcdui_widgets_tests.rs). [MIDP 2.0 `TextBox`](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/TextBox.html) · [MIDP 2.0 `CustomItem`](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/CustomItem.html) · [MIDP 2.0 `Gauge`](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Gauge.html) · [MIDP 2.0 `DateField`](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/DateField.html).
+- **Priority 2 — `Alert`/`AlertType`, `Choice`/`ChoiceGroup`/`List`, `StringItem`, & `TextField` (`-1,398` net Rust LOC):** Migrated all five remaining widget families into `classlib/src/javax/microedition/lcdui/` (`Alert`, `AlertType`, `Choice`, `ChoiceData`, `ChoiceGroup`, `List`, `StringItem`, `TextField`, deduplicating `TextBox` validation). Removed `ObjectBody::{Alert, ChoiceGroup, List, StringItem, TextField}`, `ClassId::{Alert, AlertType, Choice, ChoiceGroup, List, StringItem, TextField}`, 65 hardcoded `form_binding::Call` variants, `alert_constants.rs`, `command::constant_record`, and the last hardcoded UI constant installation in `scheduler.rs`, leaving `alert.rs`, `choice.rs`, `list.rs`, and `form.rs` panic-free and preserving all host inspection/interaction APIs (`visible_list`, `select_list_element`, `visible_choice_groups`, `select_choice`, `visible_text_fields`, `edit_text_field`). [MIDP 2.0 `Alert`](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Alert.html) · [MIDP 2.0 `Choice`](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Choice.html) · [MIDP 2.0 `List`](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/List.html) · [MIDP 2.0 `TextField`](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/TextField.html).
 
 ---
 
