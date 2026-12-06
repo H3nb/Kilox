@@ -116,13 +116,39 @@ impl IntMachine {
     ) -> Result<Option<Value>, StringFault> {
         match call {
             SystemCall::GetProperty => {
-                let key = self.string_value(argument)?.as_units();
-                if key.is_empty() {
+                let trace_props = self.trace_enabled(TraceCategory::Property);
+                let key_units = self.string_value(argument)?.as_units();
+                if key_units.is_empty() {
+                    if trace_props {
+                        self.record_trace(
+                            TraceCategory::Property,
+                            None,
+                            "System.getProperty(\"\") -> IllegalArgumentException".to_owned(),
+                        );
+                    }
                     return Err(StringFault::Guest(ClassId::IllegalArgumentException));
                 }
-                let Some(text) = property(&self.program.class_environment, services, key) else {
+                let trace_key = trace_props
+                    .then(|| trace::truncate_preview(&String::from_utf16_lossy(key_units)));
+                let Some(text) = property(&self.program.class_environment, services, key_units)
+                else {
+                    if let Some(key_text) = trace_key {
+                        self.record_trace(
+                            TraceCategory::Property,
+                            None,
+                            format!("System.getProperty(\"{key_text}\") -> null"),
+                        );
+                    }
                     return Ok(Some(Value::Null));
                 };
+                if let Some(key_text) = trace_key {
+                    let val_text = trace::truncate_preview(&String::from_utf8_lossy(text));
+                    self.record_trace(
+                        TraceCategory::Property,
+                        None,
+                        format!("System.getProperty(\"{key_text}\") -> \"{val_text}\""),
+                    );
+                }
                 self.string_budget(text.len() * 2)?;
                 let value = JavaString::from_modified_utf8(text)?;
                 self.allocate_string(value, false)

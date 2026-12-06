@@ -58,6 +58,7 @@ impl IntMachine {
             renderer_3d: None,
             gc_collections: 0,
             gc_reclaimed_objects: 0,
+            trace: None,
         }
     }
 
@@ -341,6 +342,7 @@ impl IntMachine {
             renderer_3d: None,
             gc_collections: 0,
             gc_reclaimed_objects: 0,
+            trace: None,
         }
     }
 
@@ -1312,8 +1314,12 @@ impl IntMachine {
         owns_monitor: bool,
     ) -> Step {
         let object = heap_object(&self.objects, id).expect("verified Throwable identity exists");
-        debug_assert!(self.program.class_environment.is_throwable(object.class));
-        let route = self.exception_route(object.class, throwing_pc);
+        let thrown_class = object.class;
+        debug_assert!(self.program.class_environment.is_throwable(thrown_class));
+        let route = self.exception_route(thrown_class, throwing_pc);
+        if self.trace_enabled(TraceCategory::ExceptionCaught) {
+            self.trace_throw(id, thrown_class, throwing_pc, route.handler);
+        }
         if route.handler.is_none() && owns_monitor {
             self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedMonitorTermination);
             return Step::Failed(ExecutionError::UnsupportedMonitorTermination);
@@ -1945,6 +1951,23 @@ impl IntMachine {
                     return Step::Failed(reason);
                 }
             };
+            if self.trace_enabled(TraceCategory::Property) {
+                let key_text = self
+                    .trace_value_string_preview(key)
+                    .unwrap_or_else(|| "<non-string>".to_owned());
+                let val_text = match value {
+                    Value::Null => "null".to_owned(),
+                    _ => self
+                        .trace_value_string_preview(value)
+                        .map_or_else(|| "<obj>".to_owned(), |s| format!("\"{s}\"")),
+                };
+                self.record_trace_at_frame(
+                    TraceCategory::Property,
+                    current,
+                    Some(instruction.pc),
+                    format!("MIDlet.getAppProperty(\"{key_text}\") -> {val_text}"),
+                );
+            }
             let frame = &mut self.frames[current];
             frame.stack.truncate(start);
             frame.stack.push(value);

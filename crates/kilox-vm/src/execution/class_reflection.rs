@@ -727,6 +727,23 @@ impl IntMachine {
             }
         }
         let result = target.and_then(|class| self.class_mirror(class));
+        if self.trace_enabled(TraceCategory::Reflection) {
+            let name_val = self.frames[current].stack[start];
+            let name_text = self
+                .trace_value_string_preview(name_val)
+                .unwrap_or_else(|| "null".to_owned());
+            let outcome = match &result {
+                Ok(_) => "ok".to_owned(),
+                Err(StringFault::Guest(class)) => self.trace_class_name(*class),
+                Err(StringFault::Host(err)) => format!("host error: {err:?}"),
+            };
+            self.record_trace_at_frame(
+                TraceCategory::Reflection,
+                current,
+                Some(pc),
+                format!("Class.forName(\"{name_text}\") -> {outcome}"),
+            );
+        }
         self.complete_class_call(current, start, pc, owns_monitor, result)
     }
 

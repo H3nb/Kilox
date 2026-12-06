@@ -601,6 +601,7 @@ pub struct IntMachine {
     pub(super) renderer_3d: Option<natives::Renderer3dSlot>,
     pub(super) gc_collections: u64,
     pub(super) gc_reclaimed_objects: u64,
+    pub(super) trace: Option<trace::DiagnosticTrace>,
 }
 
 impl PartialEq for IntMachine {

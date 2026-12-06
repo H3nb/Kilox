@@ -36,7 +36,17 @@ pub(super) fn invoke(
             let ObjectBody::ByteArray(bytes) = body(machine, arg(0)?)? else {
                 return Err(ExecutionError::InvalidHeapState.into());
             };
-            i32::from(Bitmap::parse(bytes).is_some())
+            let valid = Bitmap::parse(bytes).is_some();
+            if !valid && machine.trace_enabled(TraceCategory::Graphics3d) {
+                let len = bytes.len();
+                machine.record_trace_at_frame(
+                    TraceCategory::Graphics3d,
+                    frame,
+                    None,
+                    format!("Mascot Capsule Texture bitmap parse failed ({len}B)"),
+                );
+            }
+            i32::from(valid)
         }
         NativeId::MascotLoadFigure => return load_figure(machine, arg(0)?),
         NativeId::MascotLoadActionTable => return load_action_table(machine, arg(0)?),
@@ -72,6 +82,14 @@ fn load_figure(machine: &mut IntMachine, data: Value) -> Result<Option<Value>, L
         return Err(ExecutionError::InvalidHeapState.into());
     };
     let Some(model) = Mbac::parse(bytes) else {
+        if machine.trace_enabled(TraceCategory::Graphics3d) {
+            let len = bytes.len();
+            machine.record_trace(
+                TraceCategory::Graphics3d,
+                None,
+                format!("Mascot Capsule Figure MBAC parse failed ({len}B)"),
+            );
+        }
         return Ok(Some(Value::Null));
     };
     if model.decoded_words() > ArrayKind::Int.element_limit(machine.heap_limits) {
@@ -89,6 +107,14 @@ fn load_action_table(machine: &mut IntMachine, data: Value) -> Result<Option<Val
         return Err(ExecutionError::InvalidHeapState.into());
     };
     let Some(table) = Mtra::parse(bytes) else {
+        if machine.trace_enabled(TraceCategory::Graphics3d) {
+            let len = bytes.len();
+            machine.record_trace(
+                TraceCategory::Graphics3d,
+                None,
+                format!("Mascot Capsule ActionTable MTRA parse failed ({len}B)"),
+            );
+        }
         return Ok(Some(Value::Null));
     };
     if table.decoded_words() > ArrayKind::Int.element_limit(machine.heap_limits) {

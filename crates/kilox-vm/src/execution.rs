@@ -111,6 +111,7 @@ mod state;
 #[cfg(test)]
 #[path = "../tests/unit/execution.rs"]
 mod tests;
+mod trace;
 mod types;
 mod verify;
 
@@ -141,6 +142,7 @@ pub use state::{
     SchedulerFailure, SchedulerHostPrecondition, SchedulerMachine, SchedulerRunStop, SchedulerStep,
     SchedulerTerminalOutcome, SchedulerThreadState, Step, ThrowableTraceFrame, Value,
 };
+pub use trace::{TraceCategory, TraceEvent, TraceMask, DEFAULT_TRACE_CAPACITY};
 pub use types::{
     CallbackArgument, CallbackEntry, HostBindingError, HostEventError, HostIdentity,
     HostIdentityError, HostIdentityProvider, HostOperation, HostPreconditionFailure, HostRequest,

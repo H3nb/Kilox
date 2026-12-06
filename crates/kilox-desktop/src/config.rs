@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use kilox::execution::TraceMask;
 use kilox::session::{DeviceProfile, MidletHeapLimits, MidletHeapProfile, MidletLimits};
 
 use crate::diagnose::{diagnose_usage, parse_diagnose_config, DiagnoseConfig};
@@ -64,6 +65,7 @@ pub struct RunConfig {
     pub dump_png: Option<PathBuf>,
     pub log_path: Option<PathBuf>,
     pub console: bool,
+    pub trace_mask: TraceMask,
 }
 
 #[derive(Debug, Clone)]
@@ -175,6 +177,7 @@ pub fn usage() -> &'static str {
        --dump-ppm <path>    Save the final screen frame as a binary PPM (P6) image\n\
        --dump-png <path>    Save the final screen frame as a PNG image\n\
        --console            Stream guest System.out and System.err live to the terminal\n\
+       --trace <cats>       Opt-in VM diagnostic trace (all|exceptions|probes|api|lcdui|media|rms|net|3d)\n\
        --log <path>         Create a runtime log with periodic guest thread snapshots\n\
        -h, --help           Show this help message\n\
      \n\
@@ -230,6 +233,7 @@ impl RunConfig {
         let mut dump_png: Option<PathBuf> = None;
         let mut log_path = None;
         let mut console = false;
+        let mut trace_mask = TraceMask::EMPTY;
 
         while let Some(arg) = iter.next() {
             match arg.as_str() {
@@ -367,6 +371,10 @@ impl RunConfig {
                 "--console" => {
                     console = true;
                 }
+                "--trace" => {
+                    let value = next_value(&mut iter, "--trace")?;
+                    trace_mask = TraceMask::parse_spec(&value)?;
+                }
                 "--log" => log_path = Some(PathBuf::from(next_value(&mut iter, &arg)?)),
                 flag if flag.starts_with('-') => {
                     return Err(format!("unknown option '{flag}'\n\n{}", usage()));
@@ -418,6 +426,7 @@ impl RunConfig {
             dump_png,
             log_path,
             console,
+            trace_mask,
         };
         config.validate_window_options()?;
         Ok(Some(config))
@@ -712,12 +721,24 @@ mod tests {
         }
 
         let run_cmd = CliCommand::parse(
-            ["demo.jar", "--console", "--dump-png", "frame.png"].map(str::to_owned),
+            [
+                "demo.jar",
+                "--console",
+                "--trace",
+                "exceptions,probes",
+                "--dump-png",
+                "frame.png",
+            ]
+            .map(str::to_owned),
         )
         .expect("run command should parse");
         match run_cmd {
             CliCommand::Run(cfg) => {
                 assert!(cfg.console);
+                assert_eq!(
+                    cfg.trace_mask,
+                    TraceMask::EXCEPTIONS.union(TraceMask::PROBES)
+                );
                 assert_eq!(cfg.dump_png, Some(PathBuf::from("frame.png")));
             }
             other => panic!("expected Run command, got {other:?}"),

@@ -17,8 +17,11 @@ The goal is a clean, high-performance, modular VM core that can power **desktop,
 # Launch the interactive desktop GUI (Library + Player + Dev Workbench + Batch Sweep)
 cargo run -p kilox-desktop
 
-# Run a MIDlet JAR directly from CLI (add --console for live stdout/stderr streaming)
-cargo run -p kilox-desktop -- path/to/game.jar
+# Run a MIDlet JAR directly from CLI (add --console and/or --trace all for live VM diagnostics)
+cargo run -p kilox-desktop -- path/to/game.jar --trace exceptions,probes
+
+# Run a single-command AI/dev triage bundle (static API audit, VM trace, hotspots, contact sheet)
+cargo run --release -p kilox-desktop --no-default-features -- diagnose path/to/game.jar --out-dir triage/
 
 # Run parallel headless batch testing across a folder of JARs with JSON report & thumbnails
 cargo run --release -p kilox-desktop --no-default-features -- sweep path/to/roms -r -j 8 --ticks 120 --report sweep.json --thumbs thumbs/

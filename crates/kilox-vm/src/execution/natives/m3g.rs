@@ -96,6 +96,17 @@ pub(super) fn bind_target(
             _ => return Err(ExecutionError::InvalidHeapState.into()),
         };
         if dims.0 > 1024 || dims.1 > 1024 {
+            if machine.trace_enabled(TraceCategory::Graphics3d) {
+                machine.record_trace_at_frame(
+                    TraceCategory::Graphics3d,
+                    frame_index,
+                    None,
+                    format!(
+                        "M3G bindTarget rejected target {}x{} (exceeds 1024x1024)",
+                        dims.0, dims.1
+                    ),
+                );
+            }
             return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
         }
         match target_kind {

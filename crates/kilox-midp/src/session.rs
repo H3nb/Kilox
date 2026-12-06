@@ -12,6 +12,7 @@ mod record_slot;
 mod resource_streams;
 mod snapshot;
 mod timeline;
+mod trace;
 mod wall_clock;
 pub use crate::execution::{CallbackArgument, CallbackEntry};
 pub use kilox_host::InputEvent;

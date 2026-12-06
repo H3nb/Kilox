@@ -998,20 +998,47 @@ fn step_open(
     let parsed = match parse_http_url(&url) {
         Ok(parsed) => parsed,
         Err(UrlError::UnsupportedScheme) => {
-            return machine.throw_implicit_exception(NOT_FOUND, pc, owns_monitor)
+            if machine.trace_enabled(TraceCategory::Network) {
+                let preview = trace::truncate_preview(&url);
+                machine.record_trace_at_frame(
+                    TraceCategory::Network,
+                    current,
+                    Some(pc),
+                    format!("Connector.open(\"{preview}\") -> ConnectionNotFoundException"),
+                );
+            }
+            return machine.throw_implicit_exception(NOT_FOUND, pc, owns_monitor);
         }
         Err(UrlError::Invalid) => {
+            if machine.trace_enabled(TraceCategory::Network) {
+                let preview = trace::truncate_preview(&url);
+                machine.record_trace_at_frame(
+                    TraceCategory::Network,
+                    current,
+                    Some(pc),
+                    format!("Connector.open(\"{preview}\") -> IllegalArgumentException"),
+                );
+            }
             return machine.throw_implicit_exception(
                 ClassId::IllegalArgumentException,
                 pc,
                 owns_monitor,
-            )
+            );
         }
     };
     if matches!(
         call,
         Call::ConnectorOpenOutputStream | Call::ConnectorOpenDataOutputStream
     ) {
+        if machine.trace_enabled(TraceCategory::Network) {
+            let preview = trace::truncate_preview(&url);
+            machine.record_trace_at_frame(
+                TraceCategory::Network,
+                current,
+                Some(pc),
+                format!("Connector.openOutputStream(\"{preview}\") -> IOException"),
+            );
+        }
         return machine.throw_implicit_exception(ClassId::IoException, pc, owns_monitor);
     }
     let mode = match call {
@@ -1053,6 +1080,15 @@ fn step_open(
     fields[6] = Value::Int(0);
     object.construction_complete = true;
     let _ = parsed;
+    if machine.trace_enabled(TraceCategory::Network) {
+        let preview = trace::truncate_preview(&url);
+        machine.record_trace_at_frame(
+            TraceCategory::Network,
+            current,
+            Some(pc),
+            format!("Connector.open(\"{preview}\", mode={mode}) -> ok"),
+        );
+    }
     if matches!(
         call,
         Call::ConnectorOpenInputStream | Call::ConnectorOpenDataInputStream

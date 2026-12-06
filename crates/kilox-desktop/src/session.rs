@@ -10,6 +10,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use kilox::archive::{ArchiveLimits, PackageArchive};
 use kilox::execution::SchedulerRunStop;
+#[cfg(feature = "gui")]
+use kilox::execution::TraceMask;
 use kilox::session::{
     DeviceProfile, KeyInput, MidletError, MidletLimits, MidletRuntime, MidletState, PointerInput,
     TimedInput, TimelineError,
@@ -295,6 +297,7 @@ pub struct DesktopSession {
     diagnostics: DiagnosticsHub,
     speed_multiplier: f32,
     quick_checkpoint: Option<Vec<u8>>,
+    mirror_trace_to_console: bool,
 }
 
 impl DesktopSession {
@@ -306,6 +309,7 @@ impl DesktopSession {
             diagnostics,
             speed_multiplier: 1.0,
             quick_checkpoint: None,
+            mirror_trace_to_console: true,
         }
     }
 
@@ -325,12 +329,28 @@ impl DesktopSession {
         &mut self.diagnostics
     }
 
+    pub fn set_trace_console_mirror(&mut self, enabled: bool) {
+        self.mirror_trace_to_console = enabled;
+    }
+
+    #[cfg(feature = "gui")]
+    pub fn set_trace_mask(&mut self, mask: TraceMask, capacity: usize) {
+        self.runtime.set_trace_mask(mask, capacity);
+    }
+
+    #[cfg(feature = "gui")]
+    pub fn trace_mask(&self) -> TraceMask {
+        self.runtime.trace_mask()
+    }
+
     pub fn poll_diagnostics(&mut self) {
-        self.diagnostics.poll_guest_streams(&self.runtime);
+        self.diagnostics
+            .poll_runtime(&mut self.runtime, self.mirror_trace_to_console);
     }
 
     pub fn flush_diagnostics(&mut self) {
-        self.diagnostics.poll_guest_streams(&self.runtime);
+        self.diagnostics
+            .poll_runtime(&mut self.runtime, self.mirror_trace_to_console);
         let now_ms = self.runtime.session().timeline().now_nanos() / 1_000_000;
         self.diagnostics.flush_partial_lines(now_ms);
     }
@@ -355,7 +375,8 @@ impl DesktopSession {
     /// Boots the underlying runtime, returning a structured fault summary on failure.
     pub fn boot_detailed(&mut self, step_budget: usize) -> Result<(), FaultSummary> {
         let result = boot_midlet_detailed(&mut self.runtime, step_budget);
-        self.diagnostics.poll_guest_streams(&self.runtime);
+        self.diagnostics
+            .poll_runtime(&mut self.runtime, self.mirror_trace_to_console);
         if let Err(fault) = &result {
             let now_ms = self.runtime.session().timeline().now_nanos() / 1_000_000;
             self.diagnostics
@@ -372,7 +393,8 @@ impl DesktopSession {
     ) -> Result<SchedulerRunStop, MidletError> {
         let scaled = scale_nanos(elapsed_nanos, self.speed_multiplier);
         let res = self.runtime.drive(scaled, step_budget);
-        self.diagnostics.poll_guest_streams(&self.runtime);
+        self.diagnostics
+            .poll_runtime(&mut self.runtime, self.mirror_trace_to_console);
         res
     }
 
@@ -396,7 +418,8 @@ impl DesktopSession {
             work_budget,
             speed,
         );
-        self.diagnostics.poll_guest_streams(&self.runtime);
+        self.diagnostics
+            .poll_runtime(&mut self.runtime, self.mirror_trace_to_console);
         result?;
         let steps_after = self.runtime.session().scheduler().executed_steps();
         Ok(steps_after.saturating_sub(steps_before))
@@ -424,7 +447,8 @@ impl DesktopSession {
         {
             stop = self.runtime.run(step_budget)?;
         }
-        self.diagnostics.poll_guest_streams(&self.runtime);
+        self.diagnostics
+            .poll_runtime(&mut self.runtime, self.mirror_trace_to_console);
         let steps_after = self.runtime.session().scheduler().executed_steps();
         Ok(steps_after.saturating_sub(steps_before))
     }

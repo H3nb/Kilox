@@ -1877,7 +1877,47 @@ impl IntMachine {
         let start = stack.len() - call.operands().len();
         let mut arguments = [Value::Null; 4];
         arguments[..call.operands().len()].copy_from_slice(&stack[start..]);
-        match self.call_media(call, arguments, services) {
+        let outcome = self.call_media(call, arguments, services);
+        if self.trace_enabled(TraceCategory::Media)
+            && matches!(
+                call,
+                Call::CreateLocator | Call::CreateStream | Call::CreateDataSource
+            )
+        {
+            let desc = match call {
+                Call::CreateLocator => {
+                    let loc = self
+                        .trace_value_string_preview(arguments[0])
+                        .unwrap_or_else(|| "null".to_owned());
+                    format!("Manager.createPlayer(\"{loc}\")")
+                }
+                Call::CreateStream => {
+                    let mime = self
+                        .trace_value_string_preview(arguments[1])
+                        .unwrap_or_else(|| "null".to_owned());
+                    let len = match arguments[3] {
+                        Value::Int(n) => n,
+                        _ => -1,
+                    };
+                    format!("Manager.createPlayer(stream, \"{mime}\", {len}B)")
+                }
+                Call::CreateDataSource => "Manager.createPlayer(DataSource)".to_owned(),
+                _ => String::new(),
+            };
+            let result_str = match &outcome {
+                Ok(Some(Value::Object(id))) => format!("ok(#{})", id.logical_id()),
+                Ok(_) => "ok".to_owned(),
+                Err(StringFault::Guest(class)) => self.trace_class_name(*class),
+                Err(StringFault::Host(err)) => format!("host error: {err:?}"),
+            };
+            self.record_trace_at_frame(
+                TraceCategory::Media,
+                current,
+                Some(pc),
+                format!("{desc} -> {result_str}"),
+            );
+        }
+        match outcome {
             Ok(result) => {
                 let frame = &mut self.frames[current];
                 frame.stack.truncate(start);

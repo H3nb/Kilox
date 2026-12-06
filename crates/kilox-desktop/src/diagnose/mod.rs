@@ -6,6 +6,7 @@
 //! stack traces, and automatic hang/deadlock/busy-loop classification.
 
 mod contact_sheet;
+mod trace_summary;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -15,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use kilox::archive::{ArchiveLimits, PackageArchive};
 use kilox::classfile::{parse_class, Constant};
-use kilox::execution::{SchedulerRunStop, SchedulerThreadState};
+use kilox::execution::{SchedulerRunStop, SchedulerThreadState, TraceEvent, TraceMask};
 use kilox::session::{DeviceProfile, MidletHeapLimits, MidletLimits, MidletState};
 use kilox::surface::Surface;
 use serde::{Deserialize, Serialize};
@@ -33,6 +34,10 @@ use crate::session::{
 use crate::sweep::macro_script::InputMacro;
 
 use self::contact_sheet::write_contact_sheet;
+pub use self::trace_summary::TraceSummary;
+use self::trace_summary::{append_human_trace, summarize_trace};
+
+const DIAGNOSE_TRACE_CAPACITY: usize = 4_096;
 
 const DEFAULT_DIAGNOSE_TICKS: u32 = 180;
 const DEFAULT_DIAGNOSE_TIMEOUT_MS: u64 = 20_000;
@@ -78,6 +83,7 @@ pub struct DiagnoseConfig {
     pub frames_at: Vec<u32>,
     pub out_dir: Option<PathBuf>,
     pub json_stdout: bool,
+    pub trace_mask: TraceMask,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -166,6 +172,7 @@ pub struct DiagnosisReport {
     pub final_telemetry: Option<TelemetrySnapshot>,
     pub stdout_tail: Vec<String>,
     pub stderr_tail: Vec<String>,
+    pub trace: TraceSummary,
     pub artifacts: TriageArtifacts,
 }
 
@@ -190,6 +197,7 @@ pub fn diagnose_usage() -> &'static str {
        --frames-at <list>     Comma-separated ticks to capture (default: 1,30,60,120,180)\n\
        --out-dir <dir>        Write diagnosis.json, frame_NNNN.png, and contact_sheet.png\n\
        --json                 Print full JSON diagnosis to stdout\n\
+       --trace <cats>         VM trace mask (default: all; use 'none' to disable)\n\
        --heap <profile>       legacy | expanded | large (default: large)\n\
        --jar-mib <N>          JAR input size limit in MiB (default: 64)\n\
        -h, --help             Show this help message"
@@ -218,6 +226,7 @@ where
     let mut frames_at: Option<Vec<u32>> = None;
     let mut out_dir: Option<PathBuf> = None;
     let mut json_stdout = false;
+    let mut trace_mask = TraceMask::ALL;
 
     while let Some(arg) = iter.next() {
         match arg.as_str() {
@@ -273,6 +282,7 @@ where
             }
             "--out-dir" => out_dir = Some(PathBuf::from(next_value(&mut iter, &arg)?)),
             "--json" => json_stdout = true,
+            "--trace" => trace_mask = TraceMask::parse_spec(&next_value(&mut iter, &arg)?)?,
             "--heap" => heap_profile = parse_heap_profile(&next_value(&mut iter, &arg)?)?,
             "--jar-mib" => archive.archive_bytes = parse_mib(&next_value(&mut iter, &arg)?, &arg)?,
             "--jar-entries" => {
@@ -332,6 +342,7 @@ where
         frames_at,
         out_dir,
         json_stdout,
+        trace_mask,
     }))
 }
 
@@ -356,7 +367,7 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
     );
 
     let jar_display = config.jar_path.to_string_lossy();
-    let runtime = match open_runtime_detailed(&OpenRuntimeParams {
+    let mut runtime = match open_runtime_detailed(&OpenRuntimeParams {
         jar_bytes: &jar_bytes,
         jad_bytes: jad_bytes.as_deref(),
         jar_display_name: &jar_display,
@@ -399,6 +410,7 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
                 final_telemetry: None,
                 stdout_tail: Vec::new(),
                 stderr_tail: Vec::new(),
+                trace: TraceSummary::default(),
                 artifacts: TriageArtifacts::default(),
             };
             write_artifacts_if_requested(config, &mut report, &[])?;
@@ -406,10 +418,17 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
         }
     };
 
+    if !config.trace_mask.is_empty() {
+        runtime.set_trace_mask(config.trace_mask, DIAGNOSE_TRACE_CAPACITY);
+    }
     let mut session = DesktopSession::from_runtime(runtime, false);
+    session.set_trace_console_mirror(false);
+    let mut collected_trace: Vec<TraceEvent> = Vec::new();
     let boot_started = Instant::now();
     if let Err(fault) = session.boot_detailed(config.step_budget) {
         session.flush_diagnostics();
+        collected_trace.extend(session.runtime_mut().drain_trace_events());
+        let trace_dropped = session.runtime().trace_dropped_count();
         let telemetry = capture_telemetry(session.runtime());
         let sig = fault_signature(&fault);
         let mut report = DiagnosisReport {
@@ -440,11 +459,13 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
             stderr_tail: session
                 .diagnostics()
                 .tail_channel(ConsoleChannel::Stderr, TAIL_LINES),
+            trace: summarize_trace(config.trace_mask, &collected_trace, trace_dropped),
             artifacts: TriageArtifacts::default(),
         };
         write_artifacts_if_requested(config, &mut report, &[])?;
         return Ok(report);
     }
+    collected_trace.extend(session.runtime_mut().drain_trace_events());
     let boot_elapsed_ms = elapsed_ms(boot_started);
 
     let frame_nanos = 1_000_000_000u64 / u64::from(config.fps.max(1));
@@ -533,6 +554,8 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
     }
 
     session.flush_diagnostics();
+    collected_trace.extend(session.runtime_mut().drain_trace_events());
+    let trace_dropped = session.runtime().trace_dropped_count();
     let final_telemetry = capture_telemetry(session.runtime());
     let (final_non_black_pixels, final_frame_hash) = session
         .runtime()
@@ -594,6 +617,7 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
         stderr_tail: session
             .diagnostics()
             .tail_channel(ConsoleChannel::Stderr, TAIL_LINES),
+        trace: summarize_trace(config.trace_mask, &collected_trace, trace_dropped),
         artifacts: TriageArtifacts::default(),
     };
 
@@ -947,6 +971,7 @@ fn format_human_report(r: &DiagnosisReport) -> String {
             );
         }
     }
+    append_human_trace(&mut out, &r.trace);
     if let Some(fault) = &r.fault {
         let _ = writeln!(out, "\nFault:\n{}", fault.message);
         if let Some(msg) = &fault.exception_message {
@@ -1018,6 +1043,12 @@ mod tests {
             .detected_apis
             .iter()
             .any(|api| api == "jsr184_m3g"));
+        assert!(report.trace.enabled);
+        assert!(report
+            .trace
+            .events
+            .iter()
+            .any(|ev| ev.category == "lcdui" && ev.summary.starts_with("Display.setCurrent(")));
         assert_eq!(report.checkpoints.len(), 3);
         let sheet = report
             .artifacts

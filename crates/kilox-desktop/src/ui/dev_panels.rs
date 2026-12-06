@@ -4,7 +4,9 @@
 
 use std::time::{Duration, Instant};
 
-use crate::diagnostics::{ConsoleChannel, DiagnosticsHub, TelemetrySnapshot};
+use kilox::execution::{TraceMask, DEFAULT_TRACE_CAPACITY};
+
+use crate::diagnostics::{ConsoleChannel, TelemetrySnapshot};
 use crate::session::DesktopSession;
 use crate::watch::WatchManager;
 
@@ -58,7 +60,13 @@ impl DevPanelsState {
         self.cached_telemetry = None;
         self.watch_and_heap.reset_for_new_session();
     }
-    pub(super) fn show_console(&mut self, ui: &mut egui::Ui, hub: &mut DiagnosticsHub) {
+    pub(super) fn show_console(&mut self, ui: &mut egui::Ui, session: &mut DesktopSession) {
+        let mut trace_mask = session.trace_mask();
+        let mut trace_exc = trace_mask.contains(TraceMask::EXCEPTIONS);
+        let mut trace_probes = trace_mask.contains(TraceMask::PROBES);
+        let mut trace_api = trace_mask.contains(TraceMask::API);
+        let mut trace_changed = false;
+
         ui.horizontal_wrapped(|ui| {
             ui.strong("Console");
             ui.separator();
@@ -69,15 +77,38 @@ impl DevPanelsState {
             ui.toggle_value(&mut self.show_rms, "RMS");
             ui.toggle_value(&mut self.show_host, "HOST");
             ui.separator();
+            ui.weak("Trace:");
+            if ui
+                .toggle_value(&mut trace_exc, "Exc")
+                .on_hover_text("Trace caught & uncaught VM exceptions")
+                .changed()
+            {
+                trace_changed = true;
+            }
+            if ui
+                .toggle_value(&mut trace_probes, "Probes")
+                .on_hover_text("Trace System.getProperty, MIDlet.getAppProperty, and Class.forName")
+                .changed()
+            {
+                trace_changed = true;
+            }
+            if ui
+                .toggle_value(&mut trace_api, "API")
+                .on_hover_text("Trace Display.setCurrent, MMAPI, RMS, Connector, and 3D warnings")
+                .changed()
+            {
+                trace_changed = true;
+            }
+            ui.separator();
             ui.add(
                 egui::TextEdit::singleline(&mut self.console_search)
                     .hint_text("Filter log...")
-                    .desired_width(160.0),
+                    .desired_width(150.0),
             );
             ui.checkbox(&mut self.auto_scroll, "Auto-scroll");
             if ui.small_button("Copy").clicked() {
                 let mut text = String::new();
-                for entry in hub.entries() {
+                for entry in session.diagnostics().entries() {
                     if self.matches_entry(entry.channel, &entry.message) {
                         text.push_str(&format!(
                             "[{:>7} ms][{}] {}\n",
@@ -88,10 +119,23 @@ impl DevPanelsState {
                 ui.ctx().copy_text(text);
             }
             if ui.small_button("Clear").clicked() {
-                hub.clear();
+                session.diagnostics_mut().clear();
             }
-            ui.weak(format!("{} lines", hub.entries().len()));
+            ui.weak(format!("{} lines", session.diagnostics().entries().len()));
         });
+        if trace_changed {
+            trace_mask = TraceMask::EMPTY;
+            if trace_exc {
+                trace_mask = trace_mask.union(TraceMask::EXCEPTIONS);
+            }
+            if trace_probes {
+                trace_mask = trace_mask.union(TraceMask::PROBES);
+            }
+            if trace_api {
+                trace_mask = trace_mask.union(TraceMask::API);
+            }
+            session.set_trace_mask(trace_mask, DEFAULT_TRACE_CAPACITY);
+        }
         ui.separator();
 
         egui::ScrollArea::vertical()
@@ -99,7 +143,7 @@ impl DevPanelsState {
             .stick_to_bottom(self.auto_scroll)
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                for entry in hub.entries() {
+                for entry in session.diagnostics().entries() {
                     if !self.matches_entry(entry.channel, &entry.message) {
                         continue;
                     }

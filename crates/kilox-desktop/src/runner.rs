@@ -64,8 +64,12 @@ fn run_session(config: &RunConfig, log: &mut RuntimeLog) -> Result<(), String> {
         return Err("--3d gpu requires a build with --features wgpu".to_owned());
     }
     save::attach_record_slot(&mut runtime, config);
+    if !config.trace_mask.is_empty() {
+        runtime.set_trace_mask(config.trace_mask, kilox::execution::DEFAULT_TRACE_CAPACITY);
+    }
 
-    let mut session = DesktopSession::from_runtime(runtime, config.console);
+    let echo_console = config.console || !config.trace_mask.is_empty();
+    let mut session = DesktopSession::from_runtime(runtime, echo_console);
     if !shared_gpu {
         boot_with_log(session.runtime_mut(), config, log)?;
         session.poll_diagnostics();

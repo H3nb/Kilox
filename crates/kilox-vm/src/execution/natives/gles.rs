@@ -39,7 +39,17 @@ pub(super) fn invoke(
                 output[1] = info.size.1 as i32;
                 info.kind
             }
-            None => 0,
+            None => {
+                if machine.trace_enabled(TraceCategory::Graphics3d) {
+                    machine.record_trace_at_frame(
+                        TraceCategory::Graphics3d,
+                        frame,
+                        None,
+                        "GLES targetInfo returned unsupported target (0)".to_owned(),
+                    );
+                }
+                0
+            }
         },
         NativeId::GlesSameTarget => i32::from(
             target::place(machine, args[0])
@@ -49,8 +59,30 @@ pub(super) fn invoke(
         NativeId::GlesCanDraw => i32::from(target::Info::resolve(machine, args[0]).is_some()),
         NativeId::GlesCopy => i32::from(target::copy(machine, &args)?),
         NativeId::GlesRead => i32::from(target::read(machine, &args)?),
-        NativeId::GlesClear => i32::from(clear(machine, &args)?),
-        NativeId::GlesDraw => i32::from(draw(machine, &args)?),
+        NativeId::GlesClear => {
+            let ok = clear(machine, &args)?;
+            if !ok && machine.trace_enabled(TraceCategory::Graphics3d) {
+                machine.record_trace_at_frame(
+                    TraceCategory::Graphics3d,
+                    frame,
+                    None,
+                    "GLES clear returned false (invalid target or state)".to_owned(),
+                );
+            }
+            i32::from(ok)
+        }
+        NativeId::GlesDraw => {
+            let ok = draw(machine, &args)?;
+            if !ok && machine.trace_enabled(TraceCategory::Graphics3d) {
+                machine.record_trace_at_frame(
+                    TraceCategory::Graphics3d,
+                    frame,
+                    None,
+                    "GLES draw returned false (invalid target or batch)".to_owned(),
+                );
+            }
+            i32::from(ok)
+        }
         NativeId::GlesDownsample => {
             texture::downsample(machine, &args)?;
             return Ok(None);

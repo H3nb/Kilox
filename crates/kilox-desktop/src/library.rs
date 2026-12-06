@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use kilox::archive::{ArchiveLimits, PackageArchive};
+use kilox::execution::TraceMask;
 use kilox::graphics::image::RasterImage;
 use kilox::session::{DeviceProfile, MidletLimits};
 use serde::{Deserialize, Serialize};
@@ -104,6 +105,7 @@ impl GameProfileConfig {
             dump_png: None,
             log_path: None,
             console: false,
+            trace_mask: TraceMask::EMPTY,
         }
     }
 }

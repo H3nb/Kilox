@@ -86,6 +86,43 @@ impl IntMachine {
             .and_then(|context| context.session_services.take())
             .ok_or(RmsFault::Host(ExecutionError::SessionServiceUnavailable))
             .and_then(|services| self.call_rms(call, &args[..count], services));
+        if self.trace_enabled(TraceCategory::Rms)
+            && matches!(
+                call,
+                RmsCall::OpenRecordStore
+                    | RmsCall::OpenRecordStoreAuth
+                    | RmsCall::OpenRecordStoreShared
+                    | RmsCall::DeleteRecordStore
+            )
+        {
+            let name = self
+                .trace_value_string_preview(args[0])
+                .unwrap_or_else(|| "null".to_owned());
+            let action = match call {
+                RmsCall::OpenRecordStore | RmsCall::OpenRecordStoreAuth => {
+                    let create = matches!(args[1], Value::Int(v) if v != 0);
+                    format!("RecordStore.openRecordStore(\"{name}\", create={create})")
+                }
+                RmsCall::OpenRecordStoreShared => {
+                    format!("RecordStore.openRecordStore(\"{name}\", shared)")
+                }
+                RmsCall::DeleteRecordStore => {
+                    format!("RecordStore.deleteRecordStore(\"{name}\")")
+                }
+                _ => String::new(),
+            };
+            let outcome = match &result {
+                Ok(_) => "ok".to_owned(),
+                Err(RmsFault::Guest(class)) => self.trace_class_name(*class),
+                Err(RmsFault::Host(err)) => format!("host error: {err:?}"),
+            };
+            self.record_trace_at_frame(
+                TraceCategory::Rms,
+                current,
+                Some(pc),
+                format!("{action} -> {outcome}"),
+            );
+        }
         match result {
             Ok(value) => {
                 let frame = &mut self.frames[current];

@@ -5,7 +5,7 @@
 use std::collections::VecDeque;
 use std::fmt;
 
-use kilox::execution::{SchedulerTerminalOutcome, SchedulerThreadState};
+use kilox::execution::{SchedulerTerminalOutcome, SchedulerThreadState, TraceCategory, TraceEvent};
 use kilox::session::{MidletRuntime, MidletState};
 use serde::{Deserialize, Serialize};
 
@@ -175,6 +175,49 @@ impl DiagnosticsHub {
         if !stderr_delta.is_empty() {
             self.ingest_stream_bytes(now_ms, ConsoleChannel::Stderr, &stderr_delta);
         }
+    }
+
+    /// Drains opt-in VM diagnostic trace events (if enabled) into the console ring buffer.
+    pub fn poll_trace_events(&mut self, runtime: &mut MidletRuntime) {
+        if runtime.trace_mask().is_empty() {
+            return;
+        }
+        let now_ms = runtime.session().timeline().now_nanos() / 1_000_000;
+        let events = runtime.drain_trace_events();
+        for event in events {
+            self.push_trace_event(now_ms, &event);
+        }
+    }
+
+    /// Polls both guest stdout/stderr streams and opt-in VM diagnostic trace events.
+    pub fn poll_runtime(&mut self, runtime: &mut MidletRuntime, mirror_trace: bool) {
+        self.poll_guest_streams(runtime);
+        if mirror_trace {
+            self.poll_trace_events(runtime);
+        }
+    }
+
+    fn push_trace_event(&mut self, timestamp_ms: u64, event: &TraceEvent) {
+        let channel = match event.category {
+            TraceCategory::Media => ConsoleChannel::Audio,
+            TraceCategory::Rms => ConsoleChannel::Rms,
+            _ => ConsoleChannel::Vm,
+        };
+        let location = match (&event.method, event.pc) {
+            (Some(method), Some(pc)) => format!(" ({method}@{pc})"),
+            (Some(method), None) => format!(" ({method})"),
+            _ => String::new(),
+        };
+        self.push(
+            timestamp_ms,
+            channel,
+            format!(
+                "[trace:{}] {}{}",
+                event.category.label(),
+                event.summary,
+                location
+            ),
+        );
     }
 
     /// Flushes any trailing partial lines that did not end with `\n`.

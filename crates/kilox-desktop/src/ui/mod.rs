@@ -473,8 +473,7 @@ impl GuiController for KiloxGuiApp {
                     .default_size(190.0)
                     .min_size(110.0)
                     .show(ui, |ui| {
-                        self.dev_panels
-                            .show_console(ui, player.session.diagnostics_mut());
+                        self.dev_panels.show_console(ui, &mut player.session);
                     });
 
                 egui::Panel::right("dev_inspector_panel")

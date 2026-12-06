@@ -1005,6 +1005,20 @@ impl IntMachine {
                 ui.pending = Some(next);
                 ui.pending_alert_return = return_to;
                 ui.desired_foreground = next.is_some();
+                if self.trace_enabled(TraceCategory::Lcdui) {
+                    let target = next
+                        .map_or_else(|| "null".to_owned(), |id| self.trace_object_class_name(id));
+                    let summary = if call == UiCall::SetAlert {
+                        let ret = return_to.map_or_else(
+                            || "null".to_owned(),
+                            |id| self.trace_object_class_name(id),
+                        );
+                        format!("Display.setCurrent(alert={target}, next={ret})")
+                    } else {
+                        format!("Display.setCurrent({target})")
+                    };
+                    self.record_trace(TraceCategory::Lcdui, None, summary);
+                }
                 Ok(None)
             }
             UiCall::SetCurrentItem => {
@@ -1014,6 +1028,14 @@ impl IntMachine {
                     ui.pending = Some(Some(owner));
                     ui.pending_alert_return = None;
                     ui.desired_foreground = true;
+                    if self.trace_enabled(TraceCategory::Lcdui) {
+                        let owner_name = self.trace_object_class_name(owner);
+                        self.record_trace(
+                            TraceCategory::Lcdui,
+                            None,
+                            format!("Display.setCurrentItem(form={owner_name})"),
+                        );
+                    }
                 }
                 Ok(None)
             }
