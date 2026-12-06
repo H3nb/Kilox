@@ -18,11 +18,32 @@ impl DeviceProfile {
         self != Self::NokiaS40
     }
 
+    pub(crate) fn multitouch_supported(self) -> bool {
+        self == Self::NokiaTouch
+    }
+
     pub(crate) fn system_property(self, key: &[u16]) -> Option<&'static [u8]> {
         let matches = |name: &str| key.iter().copied().eq(name.encode_utf16());
-        if matches("com.nokia.mid.ui.version") && matches!(self, Self::NokiaS40 | Self::NokiaTouch)
-        {
-            return Some(b"1.1");
+        if matches("com.nokia.mid.ui.version") {
+            return match self {
+                Self::NokiaS40 => Some(b"1.4"),
+                Self::NokiaTouch => Some(b"1.6"),
+                _ => None,
+            };
+        }
+        if matches!(self, Self::NokiaS40 | Self::NokiaTouch) {
+            if matches("com.nokia.mid.ui.softnotification")
+                || matches("com.nokia.mid.ui.categorybar")
+            {
+                return Some(b"false");
+            }
+            if matches("com.nokia.mid.ui.gestures") || matches("com.nokia.mid.ui.multipointtouch") {
+                return Some(if self == Self::NokiaTouch {
+                    b"true"
+                } else {
+                    b"false"
+                });
+            }
         }
         if matches("microedition.platform") {
             match self {
@@ -53,25 +74,45 @@ mod tests {
 
     #[test]
     fn profiles_report_vendor_properties_only_on_matching_devices() {
-        for (profile, platform, nokia) in [
-            (DeviceProfile::Generic, None, false),
+        for (profile, platform, nokia_ver, touch) in [
+            (DeviceProfile::Generic, None, None, None),
             (
                 DeviceProfile::SonyEricssonK800i,
                 Some(b"SonyEricssonK800".as_slice()),
-                false,
+                None,
+                None,
             ),
-            (DeviceProfile::NokiaS40, Some(b"NokiaS40".as_slice()), true),
+            (
+                DeviceProfile::NokiaS40,
+                Some(b"NokiaS40".as_slice()),
+                Some(b"1.4".as_slice()),
+                Some(b"false".as_slice()),
+            ),
             (
                 DeviceProfile::NokiaTouch,
                 Some(b"NokiaS40Touch".as_slice()),
-                true,
+                Some(b"1.6".as_slice()),
+                Some(b"true".as_slice()),
             ),
-            (DeviceProfile::Siemens, Some(b"Siemens".as_slice()), false),
+            (
+                DeviceProfile::Siemens,
+                Some(b"Siemens".as_slice()),
+                None,
+                None,
+            ),
         ] {
             assert_eq!(prop(profile, "microedition.platform"), platform);
+            assert_eq!(prop(profile, "com.nokia.mid.ui.version"), nokia_ver);
+            assert_eq!(prop(profile, "com.nokia.mid.ui.gestures"), touch);
+            assert_eq!(prop(profile, "com.nokia.mid.ui.multipointtouch"), touch);
+            let expected_os_stub = nokia_ver.map(|_| b"false".as_slice());
             assert_eq!(
-                prop(profile, "com.nokia.mid.ui.version"),
-                nokia.then_some(b"1.1".as_slice())
+                prop(profile, "com.nokia.mid.ui.softnotification"),
+                expected_os_stub
+            );
+            assert_eq!(
+                prop(profile, "com.nokia.mid.ui.categorybar"),
+                expected_os_stub
             );
         }
     }

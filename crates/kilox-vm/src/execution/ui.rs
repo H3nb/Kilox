@@ -2461,6 +2461,7 @@ impl SchedulerMachine {
         handler: &mut dyn SessionServiceHandler,
     ) -> Result<(), ExecutionError> {
         let mut completed_input = false;
+        let mut completed_nokia_touch = false;
         if let Some(active) = ui.active {
             let terminal = self.thread_terminal_outcome(active.context);
             let Some(terminal) = terminal else {
@@ -2474,6 +2475,7 @@ impl SchedulerMachine {
                 return Ok(());
             };
             // The completion record also supplies the bounded input/paint alternation.
+            completed_nokia_touch = active.kind == nokia_touch::NOKIA_TOUCH_EVENT;
             completed_input = matches!(
                 active.kind,
                 3 | 4 | COMMAND_EVENT | ITEM_STATE_EVENT | CUSTOM_ITEM_EVENT
@@ -2804,10 +2806,71 @@ impl SchedulerMachine {
             if completed_input && dirty.is_some() {
                 break;
             }
+            natives::record_user_activity(&mut self.engine, handler.now_nanos());
             let key = match event {
                 InputEvent::Key(key) => key,
                 InputEvent::Pointer(pointer) if handler.pointer_supported() => {
+                    if !completed_nokia_touch
+                        && handler.multitouch_supported()
+                        && self.dispatch_nokia_touch(
+                            ui,
+                            current,
+                            0,
+                            pointer,
+                            handler.now_nanos(),
+                        )?
+                    {
+                        return Ok(());
+                    }
+                    completed_nokia_touch = false;
                     let (kind, point) = match pointer {
+                        PointerInput::Pressed(point) => (POINTER_PRESSED, point),
+                        PointerInput::Dragged(point) => (POINTER_DRAGGED, point),
+                        PointerInput::Released(point) => (POINTER_RELEASED, point),
+                        _ => {
+                            handler.consume_ui_input();
+                            continue;
+                        }
+                    };
+                    let class = heap_object(&self.engine.objects, current)
+                        .expect("live Canvas")
+                        .class;
+                    let (name, descriptor) = callback_signature(kind).expect("pointer signature");
+                    if prepared_callback(&self.engine.program, class, name, descriptor).is_some() {
+                        self.start_ui_callback(
+                            ui,
+                            current,
+                            kind,
+                            OwnedCallbackArgument::IntPair(point.x, point.y),
+                        )?;
+                        handler.consume_ui_input();
+                        return Ok(());
+                    }
+                    handler.consume_ui_input();
+                    continue;
+                }
+                InputEvent::MultiPointer(mp) if handler.pointer_supported() => {
+                    if !completed_nokia_touch
+                        && handler.multitouch_supported()
+                        && self.dispatch_nokia_touch(
+                            ui,
+                            current,
+                            mp.pointer_id,
+                            mp.pointer,
+                            handler.now_nanos(),
+                        )?
+                    {
+                        if mp.pointer_id != 0 {
+                            handler.consume_ui_input();
+                        }
+                        return Ok(());
+                    }
+                    completed_nokia_touch = false;
+                    if mp.pointer_id != 0 {
+                        handler.consume_ui_input();
+                        continue;
+                    }
+                    let (kind, point) = match mp.pointer {
                         PointerInput::Pressed(point) => (POINTER_PRESSED, point),
                         PointerInput::Dragged(point) => (POINTER_DRAGGED, point),
                         PointerInput::Released(point) => (POINTER_RELEASED, point),

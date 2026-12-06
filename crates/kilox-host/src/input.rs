@@ -27,10 +27,18 @@ pub enum PointerInput {
     Released(Point),
 }
 
+/// A host multi-touch pointer transition in logical Canvas coordinates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MultiPointerInput {
+    pub pointer_id: i32,
+    pub pointer: PointerInput,
+}
+
 /// Unified host input event delivered to the VM UI/Canvas subsystem.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum InputEvent {
     Key(KeyInput),
     Pointer(PointerInput),
+    MultiPointer(MultiPointerInput),
 }

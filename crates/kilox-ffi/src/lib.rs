@@ -15,6 +15,7 @@ use std::fmt;
 pub use kilox::session::DeviceProfile;
 pub use kilox::snapshot::{SnapshotError, SNAPSHOT_SCHEMA_VERSION};
 pub use kilox_audio::SoundBank;
+pub use kilox_host::{DeviceFeedback, HostClipboard, MultiPointerInput};
 
 use kilox::execution::{
     ExecutionError, HostObjectHandle, SchedulerActivationError, SchedulerHostPrecondition,
@@ -59,6 +60,10 @@ pub struct EngineConfig {
     pub sound_bank: Option<SoundBank>,
     /// Optional 3D backend. The VM otherwise uses its software renderer.
     pub renderer_3d: Option<Box<dyn Renderer3d>>,
+    /// Optional host callback for Nokia `DeviceControl` light and vibration feedback.
+    pub device_feedback: Option<Box<dyn DeviceFeedback>>,
+    /// Optional host callback for Nokia `Clipboard.copyToClipboard`.
+    pub clipboard: Option<Box<dyn HostClipboard>>,
 }
 
 impl Default for EngineConfig {
@@ -73,6 +78,8 @@ impl Default for EngineConfig {
             record_storage: None,
             sound_bank: None,
             renderer_3d: None,
+            device_feedback: None,
+            clipboard: None,
         }
     }
 }
@@ -352,6 +359,12 @@ impl KiloxEngine {
         if let Some(renderer) = config.renderer_3d {
             runtime.set_renderer_3d(renderer);
         }
+        if let Some(feedback) = config.device_feedback {
+            runtime.set_device_feedback_box(feedback);
+        }
+        if let Some(clipboard) = config.clipboard {
+            runtime.set_clipboard_box(clipboard);
+        }
         let sample_rate_hz = config.audio_sample_rate_hz.max(8_000);
         let mixer = AudioMixer::new_buffered(sample_rate_hz, config.sound_bank);
         let renderer = mixer.renderer();
@@ -449,6 +462,26 @@ impl KiloxEngine {
     /// Installs the policy for guest `platformRequest` calls, including during startup.
     pub fn set_platform_request_policy(&mut self, policy: impl PlatformRequestPolicy + 'static) {
         self.runtime.set_platform_request_policy(policy);
+    }
+
+    /// Installs an optional host callback for Nokia `DeviceControl` light and vibration feedback.
+    pub fn set_device_feedback(&mut self, feedback: impl DeviceFeedback + 'static) {
+        self.runtime.set_device_feedback(feedback);
+    }
+
+    /// Removes any attached device feedback callback.
+    pub fn clear_device_feedback(&mut self) {
+        self.runtime.clear_device_feedback();
+    }
+
+    /// Installs an optional host callback for Nokia `Clipboard.copyToClipboard`.
+    pub fn set_clipboard(&mut self, clipboard: impl HostClipboard + 'static) {
+        self.runtime.set_clipboard(clipboard);
+    }
+
+    /// Removes any attached clipboard callback.
+    pub fn clear_clipboard(&mut self) {
+        self.runtime.clear_clipboard();
     }
 
     /// Returns the latest guest platform request awaiting an after-exit decision.
@@ -591,6 +624,36 @@ impl KiloxEngine {
         };
         self.runtime
             .enqueue_pointer(now, pointer)
+            .map_err(FfiError::Timeline)
+    }
+
+    /// Enqueues a logical multi-touch pointer transition for `pointer_id` at `(x, y)`.
+    ///
+    /// Pointer `0` also drives standard MIDP `Canvas.pointer*` callbacks, while all
+    /// pointers drive Nokia `MultipointTouch` and `GestureRegistrationManager` on
+    /// `DeviceProfile::NokiaTouch`.
+    pub fn send_multi_pointer(
+        &mut self,
+        pointer_id: i32,
+        x: i32,
+        y: i32,
+        action: PointerAction,
+    ) -> Result<(), FfiError> {
+        let now = self.runtime.session().timeline().now_nanos();
+        let point = Point { x, y };
+        let pointer = match action {
+            PointerAction::Pressed => PointerInput::Pressed(point),
+            PointerAction::Dragged => PointerInput::Dragged(point),
+            PointerAction::Released => PointerInput::Released(point),
+        };
+        self.runtime
+            .enqueue_multi_pointer(
+                now,
+                MultiPointerInput {
+                    pointer_id,
+                    pointer,
+                },
+            )
             .map_err(FfiError::Timeline)
     }
 

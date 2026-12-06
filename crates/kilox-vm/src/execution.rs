@@ -36,6 +36,7 @@ mod list;
 mod math;
 mod media;
 mod multi_array;
+mod nokia_touch;
 mod object_methods;
 mod out_of_memory;
 mod package_input;

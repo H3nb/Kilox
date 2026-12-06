@@ -104,6 +104,10 @@ pub(super) enum NativeId {
     NokiaDeviceStartVibra,
     NokiaDeviceStopVibra,
     NokiaDeviceFlashLights,
+    NokiaDeviceGetUserInactivityTime,
+    NokiaDeviceResetUserInactivityTime,
+    NokiaClipboardCopy,
+    NokiaTouchIsSupported,
     ResolveInputStreamEncoding,
     ResolveLegacyEncoding,
     DecodeLegacyStep,
@@ -239,6 +243,18 @@ impl NativeId {
             (DEVICE_CONTROL, b"startVibra", b"(IJ)V") => Some(Self::NokiaDeviceStartVibra),
             (DEVICE_CONTROL, b"stopVibra", b"()V") => Some(Self::NokiaDeviceStopVibra),
             (DEVICE_CONTROL, b"flashLights", b"(J)V") => Some(Self::NokiaDeviceFlashLights),
+            (DEVICE_CONTROL, b"getUserInactivityTime", b"()I") => {
+                Some(Self::NokiaDeviceGetUserInactivityTime)
+            }
+            (DEVICE_CONTROL, b"resetUserInactivityTime", b"()V") => {
+                Some(Self::NokiaDeviceResetUserInactivityTime)
+            }
+            (b"com/nokia/mid/ui/Clipboard", b"copyToClipboard", b"(Ljava/lang/String;)V") => {
+                Some(Self::NokiaClipboardCopy)
+            }
+            (b"com/nokia/mid/ui/NokiaTouchDispatcher", b"nativeIsMultitouchSupported", b"()Z") => {
+                Some(Self::NokiaTouchIsSupported)
+            }
             (M3G_G3D, b"nativeBindTarget", b"(Ljavax/microedition/lcdui/Graphics;III[BZI[I)V") => {
                 Some(Self::M3gBindTarget)
             }
@@ -426,6 +442,8 @@ impl NativeId {
             | Self::NokiaDeviceStartVibra
             | Self::NokiaDeviceStopVibra
             | Self::NokiaDeviceFlashLights
+            | Self::NokiaDeviceResetUserInactivityTime
+            | Self::NokiaClipboardCopy
             | Self::M3gBindTarget
             | Self::M3gReleaseTarget
             | Self::M3gClear
@@ -452,6 +470,8 @@ impl NativeId {
                 .map(ValueType::Reference),
             Self::FloatParse => Some(ValueType::Float),
             Self::NokiaGetAlphaComponent
+            | Self::NokiaDeviceGetUserInactivityTime
+            | Self::NokiaTouchIsSupported
             | Self::ByteArrayOutputCapacity
             | Self::ResolveInputStreamEncoding
             | Self::ResolveLegacyEncoding
@@ -587,31 +607,22 @@ pub(super) fn invoke(
         NativeId::NokiaDrawShortPixels => nokia::draw_short_pixels(machine, frame_index),
         NativeId::NokiaGetIntPixels => nokia::get_int_pixels(machine, frame_index),
         NativeId::NokiaGetShortPixels => nokia::get_short_pixels(machine, frame_index),
-        NativeId::NokiaDeviceSetLights => invoke_nokia_set_lights(machine, frame_index),
+        NativeId::NokiaDeviceSetLights => nokia::device_set_lights(machine, frame_index, services),
         NativeId::NokiaDeviceStartVibra => {
-            let locals = &machine.frames[frame_index].locals;
-            let Some(Value::Int(freq)) = locals.first().copied().flatten() else {
-                return Err(ExecutionError::InvalidHeapState.into());
-            };
-            let Some(Value::Long(duration)) = locals.get(1).copied().flatten() else {
-                return Err(ExecutionError::InvalidHeapState.into());
-            };
-            if !(0..=100).contains(&freq) || duration < 0 {
-                return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
-            }
-            Ok(None)
+            nokia::device_start_vibra(machine, frame_index, services)
         }
-        NativeId::NokiaDeviceStopVibra => Ok(None),
+        NativeId::NokiaDeviceStopVibra => nokia::device_stop_vibra(services),
         NativeId::NokiaDeviceFlashLights => {
-            let locals = &machine.frames[frame_index].locals;
-            let Some(Value::Long(duration)) = locals.first().copied().flatten() else {
-                return Err(ExecutionError::InvalidHeapState.into());
-            };
-            if duration < 0 {
-                return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
-            }
-            Ok(None)
+            nokia::device_flash_lights(machine, frame_index, services)
         }
+        NativeId::NokiaDeviceGetUserInactivityTime => {
+            nokia::device_get_user_inactivity_time(machine, services)
+        }
+        NativeId::NokiaDeviceResetUserInactivityTime => {
+            nokia::device_reset_user_inactivity_time(machine, services)
+        }
+        NativeId::NokiaClipboardCopy => nokia::clipboard_copy(machine, frame_index, services),
+        NativeId::NokiaTouchIsSupported => nokia::multitouch_supported(services),
         NativeId::ResolveInputStreamEncoding
         | NativeId::ResolveLegacyEncoding
         | NativeId::MidletCheckPermission => {
@@ -946,49 +957,10 @@ fn invoke_nokia_sound_data(
     Ok(Some(player))
 }
 
-fn invoke_nokia_set_lights(
-    machine: &mut IntMachine,
-    frame_index: usize,
-) -> Result<Option<Value>, LcduiFault> {
-    let locals = &machine.frames[frame_index].locals;
-    let Some(Value::Int(light)) = locals.first().copied().flatten() else {
-        return Err(ExecutionError::InvalidHeapState.into());
-    };
-    let Some(Value::Int(level)) = locals.get(1).copied().flatten() else {
-        return Err(ExecutionError::InvalidHeapState.into());
-    };
-    if light != 0 || !(0..=100).contains(&level) {
-        return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
-    }
-    if let Some(slot) = device_backlight_slot(&machine.program) {
-        if let Some(target) = machine.static_fields.get_mut(slot) {
-            *target = Value::Int(level + 1);
-        }
-    }
-    Ok(None)
-}
-
-const DEVICE_CONTROL_CLASS: &[u8] = b"com/nokia/mid/ui/DeviceControl";
-const DEVICE_BACKLIGHT_FIELD: &[u8] = b"backlightLevelPlusOne";
-
-fn is_device_backlight_field(program: &IntProgram, field: &FieldProgram) -> bool {
-    field.is_static
-        && field.name == DEVICE_BACKLIGHT_FIELD
-        && program.class_environment.id_for_name(DEVICE_CONTROL_CLASS) == Some(field.owner)
-}
-
-fn device_backlight_slot(program: &IntProgram) -> Option<usize> {
-    program
-        .fields
-        .iter()
-        .find(|field| is_device_backlight_field(program, field))
-        .map(|field| field.slot)
-}
-
 pub(super) fn device_backlight_level(program: &IntProgram, statics: &[Value]) -> Option<u8> {
-    let slot = device_backlight_slot(program)?;
-    match statics.get(slot)? {
-        Value::Int(encoded) if (1..=101).contains(encoded) => Some((*encoded - 1) as u8),
-        _ => None,
-    }
+    nokia::device_backlight_level(program, statics)
+}
+
+pub(super) fn record_user_activity(machine: &mut IntMachine, now_nanos: u64) {
+    nokia::record_user_activity(machine, now_nanos);
 }

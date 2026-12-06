@@ -197,6 +197,18 @@ pub trait SessionServiceHandler {
     fn pointer_supported(&self) -> bool {
         true
     }
+    /// Whether Nokia multipoint touch and gesture recognition are supported on this device profile.
+    fn multitouch_supported(&self) -> bool {
+        false
+    }
+    /// Optional host callback for Nokia `DeviceControl` light and vibration feedback.
+    fn device_feedback(&self) -> Option<&dyn kilox_host::DeviceFeedback> {
+        None
+    }
+    /// Optional host callback for Nokia `Clipboard.copyToClipboard`.
+    fn host_clipboard(&self) -> Option<&dyn kilox_host::HostClipboard> {
+        None
+    }
     /// Returns the MIDP permission status without requesting user interaction.
     fn check_permission(&self, _permission: &[u16]) -> i32 {
         0

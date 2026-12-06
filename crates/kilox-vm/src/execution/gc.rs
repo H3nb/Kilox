@@ -285,7 +285,11 @@ pub(super) fn allocation_need(
             | natives::NativeId::RuntimeTotalMemory
             | natives::NativeId::DecodeLegacyStep
             | natives::NativeId::EncodeLegacyChar
-            | natives::NativeId::MidletCheckPermission,
+            | natives::NativeId::MidletCheckPermission
+            | natives::NativeId::NokiaDeviceGetUserInactivityTime
+            | natives::NativeId::NokiaDeviceResetUserInactivityTime
+            | natives::NativeId::NokiaClipboardCopy
+            | natives::NativeId::NokiaTouchIsSupported,
         ) => None,
         Op::NativeCall(_) => Some(AllocationNeed::Object),
         Op::FloatText(_) => Some(AllocationNeed::String(32 * 2)),

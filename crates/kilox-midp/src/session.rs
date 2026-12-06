@@ -17,9 +17,9 @@ mod wall_clock;
 pub use crate::execution::{CallbackArgument, CallbackEntry};
 pub use kilox_host::InputEvent;
 pub use kilox_host::{
-    HttpRequest, HttpResponse, HttpTransport, HttpTransportError, PlatformRequest,
-    PlatformRequestDisposition, PlatformRequestError, PlatformRequestPolicy, RecordStorage,
-    RecordStorageError,
+    DeviceFeedback, HostClipboard, HttpRequest, HttpResponse, HttpTransport, HttpTransportError,
+    PlatformRequest, PlatformRequestDisposition, PlatformRequestError, PlatformRequestPolicy,
+    RecordStorage, RecordStorageError,
 };
 pub use kilox_vm::records::{RecordError, SessionRecords};
 pub use midlet::{
@@ -31,7 +31,9 @@ pub use pacing::SpeedError;
 pub use record_slot::RecordSlot;
 pub use record_slot::RecordSlotError;
 pub use resource_streams::ResourceStreamError;
-pub use timeline::{KeyInput, PointerInput, SessionTimeline, TimedInput, TimelineError};
+pub use timeline::{
+    KeyInput, MultiPointerInput, PointerInput, SessionTimeline, TimedInput, TimelineError,
+};
 
 use std::borrow::Cow;
 
@@ -88,6 +90,8 @@ pub struct HeadlessSession {
     streams: ResourceStreams,
     http_transport: Option<Box<dyn HttpTransport + Send>>,
     platform_request_policy: Option<Box<dyn PlatformRequestPolicy + Send>>,
+    device_feedback: Option<Box<dyn kilox_host::DeviceFeedback>>,
+    host_clipboard: Option<Box<dyn kilox_host::HostClipboard>>,
     pending_platform_request: Option<PlatformRequest>,
     next_platform_request_sequence: u64,
     pacing: Pacing,
@@ -270,6 +274,8 @@ impl HeadlessSession {
             streams: ResourceStreams::default(),
             http_transport: None,
             platform_request_policy: None,
+            device_feedback: None,
+            host_clipboard: None,
             pending_platform_request: None,
             next_platform_request_sequence: 1,
             pacing: Pacing::default(),
@@ -321,6 +327,36 @@ impl HeadlessSession {
             policy.cancel_pending_requests();
         }
         self.platform_request_policy = None;
+    }
+
+    /// Attaches an optional host callback for Nokia `DeviceControl` light/vibra feedback.
+    pub fn set_device_feedback<F: kilox_host::DeviceFeedback + 'static>(&mut self, feedback: F) {
+        self.device_feedback = Some(Box::new(feedback));
+    }
+
+    /// Attaches a boxed host callback for Nokia `DeviceControl` light/vibra feedback.
+    pub fn set_device_feedback_box(&mut self, feedback: Box<dyn kilox_host::DeviceFeedback>) {
+        self.device_feedback = Some(feedback);
+    }
+
+    /// Removes the attached device feedback callback.
+    pub fn clear_device_feedback(&mut self) {
+        self.device_feedback = None;
+    }
+
+    /// Attaches an optional host callback for Nokia `Clipboard.copyToClipboard`.
+    pub fn set_clipboard<C: kilox_host::HostClipboard + 'static>(&mut self, clipboard: C) {
+        self.host_clipboard = Some(Box::new(clipboard));
+    }
+
+    /// Attaches a boxed host callback for Nokia `Clipboard.copyToClipboard`.
+    pub fn set_clipboard_box(&mut self, clipboard: Box<dyn kilox_host::HostClipboard>) {
+        self.host_clipboard = Some(clipboard);
+    }
+
+    /// Removes the attached host clipboard callback.
+    pub fn clear_clipboard(&mut self) {
+        self.host_clipboard = None;
     }
 
     /// Returns the latest request waiting for MIDlet-suite exit.
@@ -671,6 +707,18 @@ impl HeadlessSession {
         self.timeline.enqueue_pointer(at_nanos, input)
     }
 
+    /// Queues a multi-touch pointer event on the same virtual timeline as keys and pointers.
+    pub fn enqueue_multi_pointer(
+        &mut self,
+        at_nanos: u64,
+        input: MultiPointerInput,
+    ) -> Result<(), TimelineError> {
+        if self.surface.is_some() {
+            return Err(TimelineError::PointerUnavailable);
+        }
+        self.timeline.enqueue_multi_pointer(at_nanos, input)
+    }
+
     /// Takes one due input, leaving it queued while paused.
     pub fn pop_ready_input(&mut self) -> Option<TimedInput> {
         if self.paused {
@@ -941,6 +989,8 @@ impl HeadlessSession {
             wall_clock: self.wall_clock,
             http_transport: self.http_transport.as_deref_mut(),
             platform_request_policy: self.platform_request_policy.as_deref(),
+            device_feedback: self.device_feedback.as_deref(),
+            host_clipboard: self.host_clipboard.as_deref(),
             pending_platform_request: &mut self.pending_platform_request,
             next_platform_request_sequence: &mut self.next_platform_request_sequence,
             midlet,
@@ -977,6 +1027,8 @@ impl HeadlessSession {
             wall_clock: self.wall_clock,
             http_transport: self.http_transport.as_deref_mut(),
             platform_request_policy: self.platform_request_policy.as_deref(),
+            device_feedback: self.device_feedback.as_deref(),
+            host_clipboard: self.host_clipboard.as_deref(),
             pending_platform_request: &mut self.pending_platform_request,
             next_platform_request_sequence: &mut self.next_platform_request_sequence,
             midlet,
@@ -1024,6 +1076,8 @@ struct ServiceState<'a, 'jar, 'transport> {
     wall_clock: Option<WallClock>,
     http_transport: Option<&'transport mut (dyn HttpTransport + Send + 'static)>,
     platform_request_policy: Option<&'a (dyn PlatformRequestPolicy + Send + 'static)>,
+    device_feedback: Option<&'a (dyn kilox_host::DeviceFeedback + 'static)>,
+    host_clipboard: Option<&'a (dyn kilox_host::HostClipboard + 'static)>,
     pending_platform_request: &'a mut Option<PlatformRequest>,
     next_platform_request_sequence: &'a mut u64,
     midlet: Option<&'a mut midlet::Lifecycle>,
@@ -1047,6 +1101,18 @@ fn apply_rms_mutation(
 impl SessionServiceHandler for ServiceState<'_, '_, '_> {
     fn pointer_supported(&self) -> bool {
         self.device_profile.pointer_supported()
+    }
+
+    fn multitouch_supported(&self) -> bool {
+        self.device_profile.multitouch_supported()
+    }
+
+    fn device_feedback(&self) -> Option<&dyn kilox_host::DeviceFeedback> {
+        self.device_feedback
+    }
+
+    fn host_clipboard(&self) -> Option<&dyn kilox_host::HostClipboard> {
+        self.host_clipboard
     }
 
     fn key_repeat_supported(&self) -> bool {

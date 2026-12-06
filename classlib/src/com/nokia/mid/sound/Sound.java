@@ -18,6 +18,7 @@ public class Sound {
 
     private int state;
     private int gain;
+    private boolean hasPlayed;
     private SoundListener listener;
     private Player player;
     private SoundPlayerListener playerListener;
@@ -25,35 +26,39 @@ public class Sound {
     public Sound(byte[] data, int type) {
         this.state = SOUND_UNINITIALIZED;
         this.gain = 255;
+        this.hasPlayed = false;
         init(data, type);
     }
 
     public Sound(int freq, long duration) {
         this.state = SOUND_UNINITIALIZED;
         this.gain = 255;
+        this.hasPlayed = false;
         init(freq, duration);
     }
 
     public void init(byte[] data, int type) {
+        release();
         if (data == null) {
             throw new NullPointerException();
         }
         if (type != FORMAT_TONE && type != FORMAT_WAV) {
             throw new IllegalArgumentException();
         }
-        closeCurrentPlayer();
         Player created = nativeCreateDataPlayer(data, type);
         attachPlayer(created);
+        this.hasPlayed = false;
         setState(SOUND_STOPPED);
     }
 
     public void init(int freq, long duration) {
+        release();
         if (freq < 0 || duration <= 0L) {
             throw new IllegalArgumentException();
         }
-        closeCurrentPlayer();
         Player created = nativeCreateFreqPlayer(freq, duration);
         attachPlayer(created);
+        this.hasPlayed = false;
         setState(SOUND_STOPPED);
     }
 
@@ -65,13 +70,19 @@ public class Sound {
             return;
         }
         try {
-            if (this.player.getState() == Player.STARTED) {
-                this.player.stop();
+            if (this.state == SOUND_PLAYING || this.player.getState() == Player.STARTED) {
+                try {
+                    this.player.stop();
+                } catch (MediaException ignored) {
+                } catch (IllegalStateException ignored) {
+                }
+                setState(SOUND_STOPPED);
             }
             this.player.setMediaTime(0L);
             this.player.setLoopCount(loop == 0 ? -1 : loop);
             applyGain();
             this.player.start();
+            this.hasPlayed = true;
             setState(SOUND_PLAYING);
         } catch (MediaException ignored) {
             setState(SOUND_STOPPED);
@@ -94,7 +105,7 @@ public class Sound {
     }
 
     public void resume() {
-        if (this.state == SOUND_STOPPED && this.player != null) {
+        if (this.state == SOUND_STOPPED && this.hasPlayed && this.player != null) {
             try {
                 applyGain();
                 this.player.start();
@@ -106,7 +117,11 @@ public class Sound {
     }
 
     public void release() {
+        if (this.state == SOUND_PLAYING) {
+            stop();
+        }
         closeCurrentPlayer();
+        this.hasPlayed = false;
         if (this.state != SOUND_UNINITIALIZED) {
             setState(SOUND_UNINITIALIZED);
         }
@@ -136,7 +151,10 @@ public class Sound {
     }
 
     public static int getConcurrentSoundCount(int type) {
-        return (type == FORMAT_TONE || type == FORMAT_WAV) ? 1 : 0;
+        if (type == FORMAT_TONE || type == FORMAT_WAV) {
+            return 1;
+        }
+        throw new IllegalArgumentException();
     }
 
     public static int[] getSupportedFormats() {
@@ -148,6 +166,7 @@ public class Sound {
             return;
         }
         if (PlayerListener.END_OF_MEDIA.equals(event) && source.getState() != Player.STARTED) {
+            this.hasPlayed = false;
             setState(SOUND_STOPPED);
         }
     }
@@ -192,7 +211,7 @@ public class Sound {
         try {
             VolumeControl vc = (VolumeControl) current.getControl("VolumeControl");
             if (vc != null) {
-                int level = (this.gain * 100 + 127) / 255;
+                int level = this.gain == 0 ? 0 : Math.max(1, (this.gain * 100 + 127) / 255);
                 vc.setLevel(level);
             }
         } catch (IllegalStateException ignored) {

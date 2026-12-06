@@ -2,7 +2,7 @@
 use std::collections::VecDeque;
 
 use crate::execution::MAX_VIRTUAL_NANOS;
-pub use kilox_host::{InputEvent, KeyInput, PointerInput, TimedInput};
+pub use kilox_host::{InputEvent, KeyInput, MultiPointerInput, PointerInput, TimedInput};
 const MAX_PENDING: usize = 128;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct QueuedInput {
@@ -57,6 +57,14 @@ impl SessionTimeline {
         pointer: PointerInput,
     ) -> Result<(), TimelineError> {
         self.enqueue_event(at_nanos, InputEvent::Pointer(pointer))
+    }
+
+    pub(super) fn enqueue_multi_pointer(
+        &mut self,
+        at_nanos: u64,
+        pointer: MultiPointerInput,
+    ) -> Result<(), TimelineError> {
+        self.enqueue_event(at_nanos, InputEvent::MultiPointer(pointer))
     }
 
     fn enqueue_event(&mut self, at_nanos: u64, event: InputEvent) -> Result<(), TimelineError> {
@@ -149,6 +157,30 @@ impl SessionTimeline {
                     enc.write_u8(5)?;
                     enc.write_point(point)?;
                 }
+                InputEvent::MultiPointer(MultiPointerInput {
+                    pointer_id,
+                    pointer: PointerInput::Pressed(point),
+                }) => {
+                    enc.write_u8(6)?;
+                    enc.write_i32(pointer_id)?;
+                    enc.write_point(point)?;
+                }
+                InputEvent::MultiPointer(MultiPointerInput {
+                    pointer_id,
+                    pointer: PointerInput::Dragged(point),
+                }) => {
+                    enc.write_u8(7)?;
+                    enc.write_i32(pointer_id)?;
+                    enc.write_point(point)?;
+                }
+                InputEvent::MultiPointer(MultiPointerInput {
+                    pointer_id,
+                    pointer: PointerInput::Released(point),
+                }) => {
+                    enc.write_u8(8)?;
+                    enc.write_i32(pointer_id)?;
+                    enc.write_point(point)?;
+                }
                 _ => return Err(kilox_vm::snapshot::SnapshotError::InvalidState),
             }
         }
@@ -181,6 +213,18 @@ impl SessionTimeline {
                 3 => InputEvent::Pointer(PointerInput::Pressed(dec.read_point()?)),
                 4 => InputEvent::Pointer(PointerInput::Dragged(dec.read_point()?)),
                 5 => InputEvent::Pointer(PointerInput::Released(dec.read_point()?)),
+                6 => InputEvent::MultiPointer(MultiPointerInput {
+                    pointer_id: dec.read_i32()?,
+                    pointer: PointerInput::Pressed(dec.read_point()?),
+                }),
+                7 => InputEvent::MultiPointer(MultiPointerInput {
+                    pointer_id: dec.read_i32()?,
+                    pointer: PointerInput::Dragged(dec.read_point()?),
+                }),
+                8 => InputEvent::MultiPointer(MultiPointerInput {
+                    pointer_id: dec.read_i32()?,
+                    pointer: PointerInput::Released(dec.read_point()?),
+                }),
                 _ => return Err(kilox_vm::snapshot::SnapshotError::CorruptData),
             };
             pending.push_back(QueuedInput { at_nanos, event });

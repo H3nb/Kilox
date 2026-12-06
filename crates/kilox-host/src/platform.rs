@@ -39,3 +39,29 @@ pub enum PlatformRequestError {
     StaleRequest,
     MidletNotExited,
 }
+
+/// Optional host callback for guest light and vibration feedback (e.g., Nokia `DeviceControl`).
+pub trait DeviceFeedback: Send {
+    /// Sets device light `light` (0 = display backlight, 1 = cover light) to `level` (0..=100).
+    fn set_lights(&self, _light: u8, _level: u8) {}
+
+    /// Requests a non-blocking light flash lasting `duration_ms` milliseconds.
+    fn flash_lights(&self, _duration_ms: u64) {}
+
+    /// Requests non-blocking vibration at `frequency` (0..=100) for `duration_ms` milliseconds.
+    ///
+    /// Returning `false` signals that the host explicitly lacks or disallows vibration
+    /// (causing `DeviceControl.startVibra` to throw `IllegalStateException`).
+    fn start_vibra(&self, _frequency: u8, _duration_ms: u64) -> bool {
+        true
+    }
+
+    /// Stops any active vibration started via [`Self::start_vibra`].
+    fn stop_vibra(&self) {}
+}
+
+/// Optional host callback for guest clipboard writes (e.g., Nokia `Clipboard.copyToClipboard`).
+pub trait HostClipboard: Send {
+    /// Copies `text` to the host system clipboard.
+    fn copy_text(&self, text: &str);
+}

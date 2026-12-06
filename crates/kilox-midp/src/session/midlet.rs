@@ -403,6 +403,36 @@ impl MidletRuntime {
         self.session.clear_platform_request_policy();
     }
 
+    /// Attaches an optional host callback for Nokia `DeviceControl` light/vibra feedback.
+    pub fn set_device_feedback<F: kilox_host::DeviceFeedback + 'static>(&mut self, feedback: F) {
+        self.session.set_device_feedback(feedback);
+    }
+
+    /// Attaches a boxed host callback for Nokia `DeviceControl` light/vibra feedback.
+    pub fn set_device_feedback_box(&mut self, feedback: Box<dyn kilox_host::DeviceFeedback>) {
+        self.session.set_device_feedback_box(feedback);
+    }
+
+    /// Removes the attached device feedback callback.
+    pub fn clear_device_feedback(&mut self) {
+        self.session.clear_device_feedback();
+    }
+
+    /// Attaches an optional host callback for Nokia `Clipboard.copyToClipboard`.
+    pub fn set_clipboard<C: kilox_host::HostClipboard + 'static>(&mut self, clipboard: C) {
+        self.session.set_clipboard(clipboard);
+    }
+
+    /// Attaches a boxed host callback for Nokia `Clipboard.copyToClipboard`.
+    pub fn set_clipboard_box(&mut self, clipboard: Box<dyn kilox_host::HostClipboard>) {
+        self.session.set_clipboard_box(clipboard);
+    }
+
+    /// Removes the attached host clipboard callback.
+    pub fn clear_clipboard(&mut self) {
+        self.session.clear_clipboard();
+    }
+
     pub fn pending_platform_request(&self) -> Option<&PlatformRequest> {
         self.session.pending_platform_request()
     }
@@ -658,6 +688,15 @@ impl MidletRuntime {
         input: super::PointerInput,
     ) -> Result<(), TimelineError> {
         self.session.enqueue_pointer(at_nanos, input)
+    }
+
+    /// Queues a host multi-touch pointer event on the same virtual timeline as keys and pointers.
+    pub fn enqueue_multi_pointer(
+        &mut self,
+        at_nanos: u64,
+        input: super::MultiPointerInput,
+    ) -> Result<(), TimelineError> {
+        self.session.enqueue_multi_pointer(at_nanos, input)
     }
 
     pub fn set_speed_percent(&mut self, percent: u16) -> Result<(), SpeedError> {

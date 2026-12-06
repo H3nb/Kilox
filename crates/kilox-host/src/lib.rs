@@ -20,10 +20,11 @@ pub mod surface;
 
 pub use audio::{LiveMidiEvent, MAX_LIVE_MIDI_BACKLOG};
 pub use draw2d::{DrawCommand2d, FontFace2d, FontSpec, ImageTransform2d, Shape2d};
-pub use input::{InputEvent, KeyInput, PointerInput, TimedInput};
+pub use input::{InputEvent, KeyInput, MultiPointerInput, PointerInput, TimedInput};
 pub use net::{HttpPermission, HttpRequest, HttpResponse, HttpTransport, HttpTransportError};
 pub use platform::{
-    PlatformRequest, PlatformRequestDisposition, PlatformRequestError, PlatformRequestPolicy,
+    DeviceFeedback, HostClipboard, PlatformRequest, PlatformRequestDisposition,
+    PlatformRequestError, PlatformRequestPolicy,
 };
 pub use presentation::Presentation;
 pub use render3d::{

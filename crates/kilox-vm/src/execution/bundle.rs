@@ -1038,6 +1038,7 @@ fn prepare_bundle_program_inner(
     let mut pointer_canvases = allow_session_services.then_some(canvas_classes);
     let mut media_listeners = media::uses_listeners(&environment);
     let mut media_cleanup = environment.class(ClassId::MediaManager).is_some();
+    let mut nokia_touch_prepared = false;
     let mut prepare_reflective_initializers = false;
     let mut reflective_initializers_prepared = false;
     loop {
@@ -1055,6 +1056,9 @@ fn prepare_bundle_program_inner(
             };
             if let Some(canvases) = pointer_canvases.take() {
                 ui::prepare_pointer_callbacks(&mut queue, &canvases)?;
+            } else if !nokia_touch_prepared {
+                nokia_touch_prepared = true;
+                nokia_touch::prepare_dispatcher(&mut queue)?;
             } else if std::mem::take(&mut media_listeners) {
                 ui::prepare_listeners(&mut queue, ClassId::PlayerListener, media::UPDATE)?;
             } else if std::mem::take(&mut media_cleanup) {

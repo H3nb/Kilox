@@ -600,3 +600,56 @@ fn save_and_load_state_resets_audio_mixer_and_restores_live_midi_timeline() {
     let _ = engine.pull_audio_pcm(&mut stereo);
     assert!(stereo.into_iter().map(i16::unsigned_abs).max().unwrap() > 100);
 }
+
+#[test]
+fn engine_send_multi_pointer_and_optional_device_feedback_clipboard_config() {
+    struct CountingFeedback(Arc<AtomicUsize>);
+    impl DeviceFeedback for CountingFeedback {
+        fn set_lights(&self, _light: u8, _level: u8) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    struct CountingClipboard(Arc<AtomicUsize>);
+    impl HostClipboard for CountingClipboard {
+        fn copy_text(&self, _text: &str) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    let fb_hits = Arc::new(AtomicUsize::new(0));
+    let clip_hits = Arc::new(AtomicUsize::new(0));
+    let config = EngineConfig {
+        device_profile: DeviceProfile::NokiaTouch,
+        device_feedback: Some(Box::new(CountingFeedback(Arc::clone(&fb_hits)))),
+        clipboard: Some(Box::new(CountingClipboard(Arc::clone(&clip_hits)))),
+        ..EngineConfig::default()
+    };
+    let mut engine =
+        KiloxEngine::prepare_runtime_for_class(CANVAS_JAR, b"CanvasSceneMidlet", 120, 160, config)
+            .unwrap();
+    assert_eq!(engine.boot(0).unwrap(), RunStatus::Complete);
+
+    // send_pointer and send_multi_pointer both enqueue cleanly without disrupting each other.
+    engine.send_pointer(10, 10, PointerAction::Pressed).unwrap();
+    engine
+        .send_multi_pointer(1, 50, 60, PointerAction::Pressed)
+        .unwrap();
+    engine
+        .send_multi_pointer(1, 70, 80, PointerAction::Dragged)
+        .unwrap();
+    engine
+        .send_multi_pointer(1, 70, 80, PointerAction::Released)
+        .unwrap();
+    engine
+        .send_pointer(10, 10, PointerAction::Released)
+        .unwrap();
+
+    // Save/load state preserves queued multi-pointer events cleanly.
+    let saved = engine.save_state().unwrap();
+    engine.step_frame(16_666_667).unwrap();
+    engine.load_state(&saved).unwrap();
+    let step = engine.step_frame(16_666_667).unwrap();
+    assert_eq!(step.state, EngineState::Active);
+    assert_eq!(fb_hits.load(Ordering::Relaxed), 0);
+    assert_eq!(clip_hits.load(Ordering::Relaxed), 0);
+}

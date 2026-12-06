@@ -128,12 +128,12 @@ fn midlet_reports_jsr_versions_and_honest_samsung_audioclip_support() {
     }
     let jar = archive.finish().unwrap();
 
-    for (profile, expected_nokia) in [
-        (DeviceProfile::Generic, 0),
-        (DeviceProfile::SonyEricssonK800i, 0),
-        (DeviceProfile::NokiaS40, 42),
-        (DeviceProfile::NokiaTouch, 42),
-        (DeviceProfile::Siemens, 0),
+    for (profile, expected_nokia, expected_touch, expected_os_stubs) in [
+        (DeviceProfile::Generic, 0, 0, 0),
+        (DeviceProfile::SonyEricssonK800i, 0, 0, 0),
+        (DeviceProfile::NokiaS40, 14, 0, 42),
+        (DeviceProfile::NokiaTouch, 16, 42, 42),
+        (DeviceProfile::Siemens, 0, 0, 0),
     ] {
         let mut vm =
             MidletRuntime::new_from_package(&jar, None, 1, Surface::new(1, 1, 0).unwrap()).unwrap();
@@ -159,6 +159,16 @@ fn midlet_reports_jsr_versions_and_honest_samsung_audioclip_support() {
         assert_eq!(
             scheduler.static_field_for_class(b"JsrPropertiesProbe", b"nokiaUiOk", b"I"),
             Some(Value::Int(expected_nokia)),
+            "profile={profile:?}"
+        );
+        assert_eq!(
+            scheduler.static_field_for_class(b"JsrPropertiesProbe", b"nokiaTouchOk", b"I"),
+            Some(Value::Int(expected_touch)),
+            "profile={profile:?}"
+        );
+        assert_eq!(
+            scheduler.static_field_for_class(b"JsrPropertiesProbe", b"nokiaOsStubsOk", b"I"),
+            Some(Value::Int(expected_os_stubs)),
             "profile={profile:?}"
         );
     }

@@ -797,9 +797,46 @@ impl SchedulerMachine {
 
         // 5. Process queued UI input (interactive Gauge, CustomItem key/pointer, Form scroll).
         while let Some(event) = handler.ui_input() {
+            natives::record_user_activity(&mut self.engine, handler.now_nanos());
             match event {
                 InputEvent::Pointer(pointer) if handler.pointer_supported() => {
                     let (name, point) = match pointer {
+                        PointerInput::Pressed(point) => (CUSTOM_POINTER_PRESSED.0, point),
+                        PointerInput::Dragged(point) => (CUSTOM_POINTER_DRAGGED.0, point),
+                        PointerInput::Released(point) => (CUSTOM_POINTER_RELEASED.0, point),
+                        _ => {
+                            handler.consume_ui_input();
+                            continue;
+                        }
+                    };
+                    let hit = slots.iter().find(|slot| {
+                        point.x >= slot.origin_x
+                            && point.y >= slot.origin_y
+                            && point.x < slot.origin_x.saturating_add(slot.width as i32)
+                            && point.y < slot.origin_y.saturating_add(slot.height as i32)
+                    });
+                    if let Some(slot) = hit {
+                        let local_x = point.x - slot.origin_x;
+                        let local_y = point.y - slot.origin_y;
+                        let started = self.start_custom_item_callback(
+                            ui,
+                            form_id,
+                            slot.id,
+                            ui::CUSTOM_ITEM_EVENT,
+                            name,
+                            OwnedCallbackArgument::IntPair(local_x, local_y),
+                        )?;
+                        handler.consume_ui_input();
+                        if started {
+                            return Ok(());
+                        }
+                        continue;
+                    }
+                }
+                InputEvent::MultiPointer(mp)
+                    if handler.pointer_supported() && mp.pointer_id == 0 =>
+                {
+                    let (name, point) = match mp.pointer {
                         PointerInput::Pressed(point) => (CUSTOM_POINTER_PRESSED.0, point),
                         PointerInput::Dragged(point) => (CUSTOM_POINTER_DRAGGED.0, point),
                         PointerInput::Released(point) => (CUSTOM_POINTER_RELEASED.0, point),
