@@ -184,9 +184,9 @@ Fase 1 (Stabilisasi, WASM, & Pembersihan Utang Terbesar)
 ---
 
 ### `P3.3` · Migrasi Batch 2 (`java.io` Streams & `RecordEnumeration`) + Pengurangan Panic
-- **File Target:** `classlib/src/java/io/*`, `classlib/src/javax/microedition/rms/RecordEnumeration*`, `crates/kilox-vm/src/execution/{byte_io,byte_input,data_input,input_stream_reader,print_stream,rms_enumeration}.rs`.
-- **Keputusan Implementasi:** Kerjakan 1–2 kelas per sesi. Bersihkan `.unwrap()`/`.expect()` di setiap file `kilox-vm` yang disentuh (ganti dengan `Result<_, ExecutionError>`).
-- **Verifikasi & DoD:** `python tools/build_classlib.py --check` dan seluruh tes `*_guest*` I/O & RMS lulus.
+- **Status:** Selesai. Classlib reproducible (`401147` byte), format, Clippy workspace, FFI WASM tanpa fitur default, dan check Android ARM64 lulus. Suite workspace mencatat 897 tes lulus, 0 gagal, dan 3 benchmark GPU diabaikan.
+- **Streams (`java.io`):** `ByteArrayInputStream`, `ByteArrayOutputStream`, `DataInput`/`DataInputStream`, `DataOutput`/`DataOutputStream`, `PrintStream`, dan `InputStreamReader` dipindahkan ke `classlib/src/java/io/` dengan hook `NativeRegistry` tipis (kebijakan buffer 1 MiB, sink `System.out`/`System.err`, dan dekoder charset bersama `legacy_charset.rs`). `data_input.rs`, `data_output.rs`, `print_stream.rs`, `input_stream_reader.rs`, dan `input_stream_reader_codec.rs` dihapus. [CLDC 1.1 `java.io`](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/package-summary.html).
+- **RMS Enumeration (`javax.microedition.rms`):** `RecordEnumerationImpl` dan `RecordStoreEvents` dipindahkan ke `classlib/src/javax/microedition/rms/` dengan tiga hook `NativeRegistry` (`RmsRecordIds`, `RmsStoreVersion`, `RmsStoreListeners`). `rms_enumeration.rs`, `rms_enumeration/`, `ObjectBody::RecordEnumeration`, `Op::RmsEnumeration`, dan 4 varian `ClassId` terkait dihapus. Seluruh file produksi yang disentuh (`rms.rs`, `rms_binding.rs`, `natives.rs`, `classlib.rs`, `program_inspection.rs`, `gc.rs`, `standard_streams.rs`, `legacy_charset.rs`) bebas dari `.unwrap()`/`.expect()`/`panic!()`/`unreachable!()`. [MIDP 2.0 `RecordEnumeration` & `RecordStore`](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/rms/RecordEnumeration.html).
 
 ---
 

@@ -260,6 +260,15 @@ pub(super) fn allocation_need(
             };
             Some(AllocationNeed::Audio(bytes))
         }
+        Op::NativeCall(natives::NativeId::RmsRecordIds) => Some(rms::record_ids_allocation(
+            frame,
+            objects,
+            services.and_then(SessionServiceHandler::rms_records),
+        )),
+        Op::NativeCall(natives::NativeId::RmsStoreListeners) => {
+            Some(rms::store_listeners_allocation(frame, objects))
+        }
+        Op::NativeCall(natives::NativeId::RmsStoreVersion) => Some(AllocationNeed::Object),
         Op::NativeCall(
             natives::NativeId::RuntimeFreeMemory
             | natives::NativeId::RuntimeTotalMemory
@@ -290,12 +299,6 @@ pub(super) fn allocation_need(
             objects,
             services.and_then(SessionServiceHandler::rms_records),
         ),
-        Op::RmsEnumeration(call) => rms_enumeration::allocation_need(
-            call,
-            frame,
-            objects,
-            services.and_then(|services| services.rms_records()),
-        ),
         Op::RmsCall(_) => Some(AllocationNeed::Object),
         Op::GameCanvasInit => {
             let (width, height) = machine.ui.as_ref()?.screen.dimensions();
@@ -318,10 +321,10 @@ pub(super) fn allocation_need(
             }
         }
         Op::NewArray(_) | Op::NewTypedArray(_) => {
-            let kind = match instruction.op {
-                Op::NewArray(kind) => kind,
-                Op::NewTypedArray(_) => ArrayKind::Reference,
-                _ => unreachable!("array allocation"),
+            let kind = if let Op::NewArray(kind) = instruction.op {
+                kind
+            } else {
+                ArrayKind::Reference
             };
             let Some(Value::Int(length)) = frame.stack.last() else {
                 return None;
@@ -427,23 +430,7 @@ pub(super) fn array_under_pressure(engine: &IntMachine, requested: usize) -> boo
 }
 
 pub(super) fn array_bytes(engine: &IntMachine) -> Option<usize> {
-    // Java arrays have fixed lengths. RMS enumeration buffers share the budget
-    // but can change during an enumeration.
-    if engine.record_enumeration_count == 0 {
-        Some(engine.fixed_array_bytes)
-    } else {
-        engine
-            .objects
-            .iter()
-            .try_fold(engine.fixed_array_bytes, |used, object| {
-                match &object.body {
-                    ObjectBody::RecordEnumeration(state) => {
-                        used.checked_add(rms_enumeration::heap_bytes(state)?)
-                    }
-                    _ => Some(used),
-                }
-            })
-    }
+    Some(engine.fixed_array_bytes)
 }
 
 pub(super) fn under_pressure(engine: &IntMachine, need: AllocationNeed) -> bool {
@@ -674,8 +661,8 @@ impl<'a> Marker<'a> {
                         self.object(id)?;
                     }
                 }
-                ObjectBody::RecordEnumeration(state) => {
-                    for id in rms_enumeration::references(state) {
+                ObjectBody::RecordStore { listeners, .. } => {
+                    for &id in listeners {
                         self.object(id)?;
                     }
                 }
@@ -690,7 +677,6 @@ impl<'a> Marker<'a> {
                 | ObjectBody::LongArray(_)
                 | ObjectBody::FloatArray(_)
                 | ObjectBody::DoubleArray(_)
-                | ObjectBody::RecordStore { .. }
                 | ObjectBody::Font(_)
                 | ObjectBody::Image(_) => {}
             }
@@ -878,15 +864,14 @@ impl IntMachine {
             }
         }
         for (object_index, referent_slot) in plan.weak_references_to_clear {
-            let Some(referent) = self
+            if let Some(referent) = self
                 .objects
                 .get_mut(object_index)
                 .and_then(ObjectRecord::instance_fields_mut)
                 .and_then(|fields| fields.get_mut(referent_slot))
-            else {
-                unreachable!("weak referent was validated while planning collection")
-            };
-            *referent = Value::Null;
+            {
+                *referent = Value::Null;
+            }
         }
         let mut index = 0;
         self.objects.retain(|object| {
@@ -896,8 +881,6 @@ impl IntMachine {
                 self.string_bytes -= object.string_bytes();
                 self.image_bytes -= object.image_bytes();
                 self.fixed_array_bytes -= object.fixed_array_bytes();
-                self.record_enumeration_count -=
-                    usize::from(matches!(object.body, ObjectBody::RecordEnumeration(_)));
             }
             keep
         });

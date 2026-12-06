@@ -57,15 +57,12 @@ pub(super) fn program_references_class(program: &IntProgram, matches: fn(ClassId
                                 || matches_type(call.result())
                         }
                         Op::RmsCall(call) => {
-                            call.parameters().iter().copied().any(matches_type)
+                            call.parameters_in(&program.class_environment)
+                                .into_iter()
+                                .any(matches_type)
                                 || call
                                     .result(&program.class_environment)
                                     .is_some_and(matches_type)
-                        }
-                        Op::RmsEnumeration(call) => {
-                            call.parameters().iter().copied().any(matches_type)
-                                || call.result().is_some_and(matches_type)
-                                || matches_type(call.receiver())
                         }
                         _ => false,
                     })

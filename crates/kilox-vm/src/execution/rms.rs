@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::rms_binding::RmsCall;
+use super::lcdui::LcduiFault;
+use super::rms_binding::{RmsCall, EVENTS_CLASS_NAME};
 use super::*;
 use crate::class_library::string::JavaString;
 use crate::records::{RecordError, SessionRecords};
@@ -59,7 +60,9 @@ fn records(services: &dyn SessionServiceHandler) -> Result<&SessionRecords, RmsF
 
 fn open_handle(objects: &[ObjectRecord], target: &str) -> Option<ObjectId> {
     objects.iter().find_map(|object| match &object.body {
-        ObjectBody::RecordStore { name, opens } if *opens != 0 && name == target => Some(object.id),
+        ObjectBody::RecordStore { name, opens, .. } if *opens != 0 && name == target => {
+            Some(object.id)
+        }
         _ => None,
     })
 }
@@ -89,28 +92,39 @@ impl IntMachine {
                 frame.stack.truncate(start);
                 frame.stack.extend(value);
                 frame.position += 1;
-                let changed_store = if matches!(
-                    call,
-                    RmsCall::AddRecord | RmsCall::SetRecord | RmsCall::DeleteRecord
-                ) {
-                    match args[0] {
-                        Value::Object(store) => Some(store),
-                        _ => unreachable!("validated RMS receiver"),
-                    }
-                } else {
-                    None
+                let changed = match call {
+                    RmsCall::AddRecord => match (args[0], value) {
+                        (Value::Object(store), Some(Value::Int(record_id))) => {
+                            Some((store, record_id, 0))
+                        }
+                        _ => None,
+                    },
+                    RmsCall::SetRecord => match (args[0], args[1]) {
+                        (Value::Object(store), Value::Int(record_id)) => {
+                            Some((store, record_id, 1))
+                        }
+                        _ => None,
+                    },
+                    RmsCall::DeleteRecord => match (args[0], args[1]) {
+                        (Value::Object(store), Value::Int(record_id)) => {
+                            Some((store, record_id, 2))
+                        }
+                        _ => None,
+                    },
+                    _ => None,
                 };
-                if let Some(store) = changed_store {
-                    rms_enumeration::record_store_changed(self, store);
-                    if !rms_enumeration::has_active_builder_ancestor_for_store(self, current, store)
-                    {
-                        let scheduler_contexts = scheduler.as_ref().map(|context| context.contexts);
-                        return self.step_rms_refresh(
-                            current,
+                if let Some((store, record_id, event)) = changed {
+                    let has_listeners = matches!(
+                        heap_object(&self.objects, store).map(|object| &object.body),
+                        Some(ObjectBody::RecordStore { listeners, .. }) if !listeners.is_empty()
+                    );
+                    if has_listeners {
+                        return self.push_rms_event_dispatch(
                             store,
+                            record_id,
+                            event,
                             pc,
                             reserved_frames,
-                            scheduler_contexts,
                         );
                     }
                 }
@@ -134,17 +148,17 @@ impl IntMachine {
             RmsCall::OpenRecordStore => {
                 let name = self.rms_name(args[0])?;
                 return self
-                    .open_rms(name, int(args[1]) != 0, services)
+                    .open_rms(name, int(args[1])? != 0, services)
                     .map(|id| Some(Value::Object(id)));
             }
             RmsCall::OpenRecordStoreAuth => {
                 let name = self.rms_name(args[0])?;
-                let authmode = int(args[2]);
+                let authmode = int(args[2])?;
                 if authmode != 0 && authmode != 1 {
                     return Err(RmsFault::Guest(ClassId::IllegalArgumentException));
                 }
                 return self
-                    .open_rms(name, int(args[1]) != 0, services)
+                    .open_rms(name, int(args[1])? != 0, services)
                     .map(|id| Some(Value::Object(id)));
             }
             RmsCall::OpenRecordStoreShared => {
@@ -180,7 +194,10 @@ impl IntMachine {
                     .class_environment
                     .id_for_name(b"[Ljava/lang/String;")
                     .ok_or(ExecutionError::UnsupportedClassOperation)?;
-                let mut elements = Vec::with_capacity(names.len());
+                let mut elements = Vec::new();
+                elements
+                    .try_reserve_exact(names.len())
+                    .map_err(|_| ExecutionError::AllocationFailed)?;
                 for store_name in names {
                     let units: Vec<u16> = store_name.encode_utf16().collect();
                     let java_str = JavaString::from_owned_units(units)
@@ -217,19 +234,46 @@ impl IntMachine {
             Value::Null => return Err(RmsFault::Guest(ClassId::NullPointerException)),
             _ => return Err(ExecutionError::InvalidHeapState.into()),
         };
+        if matches!(
+            call,
+            RmsCall::AddRecordListener | RmsCall::RemoveRecordListener
+        ) {
+            let listener = match args[1] {
+                Value::Null => return Ok(None),
+                Value::Object(id) => id,
+                _ => return Err(ExecutionError::InvalidHeapState.into()),
+            };
+            let object = heap_object_mut(&mut self.objects, receiver)
+                .ok_or(ExecutionError::InvalidHeapState)?;
+            let ObjectBody::RecordStore {
+                opens, listeners, ..
+            } = &mut object.body
+            else {
+                return Err(ExecutionError::InvalidHeapState.into());
+            };
+            match call {
+                RmsCall::AddRecordListener => {
+                    if *opens != 0 && !listeners.contains(&listener) {
+                        listeners
+                            .try_reserve(1)
+                            .map_err(|_| ExecutionError::AllocationFailed)?;
+                        listeners.push(listener);
+                    }
+                }
+                RmsCall::RemoveRecordListener => {
+                    listeners.retain(|&registered| registered != listener);
+                }
+                _ => {}
+            }
+            return Ok(None);
+        }
         let Some(ObjectRecord {
-            body: ObjectBody::RecordStore { name, opens },
+            body: ObjectBody::RecordStore { name, opens, .. },
             ..
         }) = heap_object(&self.objects, receiver)
         else {
             return Err(ExecutionError::InvalidHeapState.into());
         };
-        if matches!(
-            call,
-            RmsCall::AddRecordListener | RmsCall::RemoveRecordListener
-        ) {
-            return Ok(None);
-        }
         if *opens == 0 {
             return Err(RmsFault::Guest(ClassId::RecordStoreNotOpenException));
         }
@@ -237,23 +281,24 @@ impl IntMachine {
             return Err(RmsFault::Guest(ClassId::RecordStoreNotOpenException));
         }
         if call == RmsCall::CloseRecordStore {
-            let object = heap_object_mut(&mut self.objects, receiver).expect("open store");
-            let ObjectBody::RecordStore { opens, .. } = &mut object.body else {
-                unreachable!("open store body");
+            let object = heap_object_mut(&mut self.objects, receiver)
+                .ok_or(ExecutionError::InvalidHeapState)?;
+            let ObjectBody::RecordStore {
+                opens, listeners, ..
+            } = &mut object.body
+            else {
+                return Err(ExecutionError::InvalidHeapState.into());
             };
             *opens -= 1;
-            let closed = *opens == 0;
-            if closed {
-                rms_enumeration::close_store(self, receiver);
+            if *opens == 0 {
+                listeners.clear();
             }
             return Ok(None);
         }
         let name = name.as_str();
         match call {
             RmsCall::AddRecord => {
-                let payload = payload(&self.objects, args[1], int(args[2]), int(args[3]))?;
-                rms_enumeration::preflight_record_mutation(self, receiver)
-                    .map_err(RmsFault::Guest)?;
+                let payload = payload(&self.objects, args[1], int(args[2])?, int(args[3])?)?;
                 let id = services
                     .rms_mutate(RmsMutation::Add(name, &payload))?
                     .ok_or(ExecutionError::InvalidHeapState)?;
@@ -288,7 +333,7 @@ impl IntMachine {
                     return Err(ExecutionError::InvalidHeapState.into());
                 };
                 let bounds = || RmsFault::Guest(ClassId::ArrayIndexOutOfBoundsException);
-                let start = usize::try_from(int(args[3])).map_err(|_| bounds())?;
+                let start = usize::try_from(int(args[3])?).map_err(|_| bounds())?;
                 let end = start.checked_add(data.len()).ok_or_else(bounds)?;
                 let target = buffer.get_mut(start..end).ok_or_else(bounds)?;
                 for (destination, source) in target.iter_mut().zip(data) {
@@ -304,18 +349,14 @@ impl IntMachine {
             }
             RmsCall::SetRecord => {
                 read_record(services, name, args[1])?;
-                let payload = payload(&self.objects, args[2], int(args[3]), int(args[4]))?;
-                rms_enumeration::preflight_record_mutation(self, receiver)
-                    .map_err(RmsFault::Guest)?;
-                services.rms_mutate(RmsMutation::Set(name, int(args[1]) as u32, &payload))?;
+                let payload = payload(&self.objects, args[2], int(args[3])?, int(args[4])?)?;
+                services.rms_mutate(RmsMutation::Set(name, int(args[1])? as u32, &payload))?;
                 Ok(None)
             }
             RmsCall::DeleteRecord => {
                 read_record(services, name, args[1])?;
-                rms_enumeration::preflight_record_mutation(self, receiver)
-                    .map_err(RmsFault::Guest)?;
                 services
-                    .rms_mutate(RmsMutation::DeleteRecord(name, int(args[1]) as u32))
+                    .rms_mutate(RmsMutation::DeleteRecord(name, int(args[1])? as u32))
                     .map_err(|error| match error {
                         RmsServiceError::Record(RecordError::LimitExceeded) => {
                             RmsFault::Guest(ClassId::RecordStoreException)
@@ -356,7 +397,7 @@ impl IntMachine {
             }
             RmsCall::GetLastModified => Ok(Some(Value::Long(0))),
             RmsCall::SetMode => {
-                let authmode = int(args[1]);
+                let authmode = int(args[1])?;
                 if authmode != 0 && authmode != 1 {
                     return Err(RmsFault::Guest(ClassId::IllegalArgumentException));
                 }
@@ -374,7 +415,7 @@ impl IntMachine {
                     })?;
                 Ok(Some(Value::Object(id)))
             }
-            _ => unreachable!("static and close operations handled above"),
+            _ => Err(ExecutionError::InvalidHeapState.into()),
         }
     }
 
@@ -415,9 +456,10 @@ impl IntMachine {
             if !exists {
                 return Err(RmsFault::Guest(ClassId::RecordStoreException));
             }
-            let object = heap_object_mut(&mut self.objects, id).expect("open store");
+            let object =
+                heap_object_mut(&mut self.objects, id).ok_or(ExecutionError::InvalidHeapState)?;
             let ObjectBody::RecordStore { opens, .. } = &mut object.body else {
-                unreachable!("open store body");
+                return Err(ExecutionError::InvalidHeapState.into());
             };
             *opens = opens
                 .checked_add(1)
@@ -439,17 +481,63 @@ impl IntMachine {
             class: ClassId::RecordStore,
             construction_complete: true,
             throwable_trace: None,
-            body: ObjectBody::RecordStore { name, opens: 1 },
+            body: ObjectBody::RecordStore {
+                name,
+                opens: 1,
+                listeners: Vec::new(),
+            },
         });
         Ok(id)
     }
+
+    fn rms_event_dispatch_method(&self) -> Option<usize> {
+        let owner = self
+            .program
+            .class_environment
+            .id_for_name(EVENTS_CLASS_NAME)?;
+        self.program
+            .methods
+            .iter()
+            .position(|method| method.owner == owner && method.name == b"dispatch")
+    }
+
+    fn push_rms_event_dispatch(
+        &mut self,
+        store: ObjectId,
+        record_id: i32,
+        event: i32,
+        pc: usize,
+        reserved_frames: usize,
+    ) -> Step {
+        let Some(dispatch_method) = self.rms_event_dispatch_method() else {
+            self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
+            return Step::Failed(ExecutionError::UnsupportedClassOperation);
+        };
+        if self.frames.len().saturating_add(reserved_frames) >= MAX_FRAMES {
+            self.outcome = MachineOutcome::Failed(ExecutionError::CallDepthExceeded);
+            return Step::Failed(ExecutionError::CallDepthExceeded);
+        }
+        let frame = IntFrame::new(
+            dispatch_method,
+            &self.program.methods[dispatch_method],
+            None,
+            &[
+                Value::Object(store),
+                Value::Int(record_id),
+                Value::Int(event),
+            ],
+            Some(pc),
+        );
+        self.frames.push(frame);
+        Step::Advanced { next_pc: self.pc() }
+    }
 }
 
-fn int(value: Value) -> i32 {
-    let Value::Int(integer) = value else {
-        unreachable!("verified RMS integer");
-    };
-    integer
+fn int(value: Value) -> Result<i32, ExecutionError> {
+    match value {
+        Value::Int(integer) => Ok(integer),
+        _ => Err(ExecutionError::InvalidHeapState),
+    }
 }
 
 fn payload(
@@ -488,13 +576,164 @@ fn read_record<'a>(
     name: &str,
     id: Value,
 ) -> Result<&'a [u8], RmsFault> {
-    let id = u32::try_from(int(id))
+    let id = u32::try_from(int(id)?)
         .ok()
         .filter(|id| *id != 0)
         .ok_or(RmsFault::Guest(ClassId::InvalidRecordIdException))?;
     records(services)?
         .get(name, id)
         .ok_or(RmsFault::Guest(ClassId::InvalidRecordIdException))
+}
+
+pub(super) fn invoke_native(
+    id: natives::NativeId,
+    machine: &mut IntMachine,
+    frame_index: usize,
+    services: Option<&dyn SessionServiceHandler>,
+) -> Result<Option<Value>, LcduiFault> {
+    let locals = &machine.frames[frame_index].locals;
+    let store_id = match locals.first().copied().flatten() {
+        Some(Value::Object(id)) => id,
+        Some(Value::Null) => return Err(LcduiFault::Guest(ClassId::NullPointerException)),
+        _ => return Err(ExecutionError::InvalidHeapState.into()),
+    };
+    match id {
+        natives::NativeId::RmsStoreVersion => {
+            let require_open = match locals.get(1).copied().flatten() {
+                Some(Value::Int(flag)) => flag != 0,
+                _ => return Err(ExecutionError::InvalidHeapState.into()),
+            };
+            let Some(ObjectRecord {
+                body: ObjectBody::RecordStore { name, opens, .. },
+                ..
+            }) = heap_object(&machine.objects, store_id)
+            else {
+                return Err(ExecutionError::InvalidHeapState.into());
+            };
+            let Some(records) = services.and_then(SessionServiceHandler::rms_records) else {
+                return Err(ExecutionError::SessionServiceUnavailable.into());
+            };
+            let version = if *opens != 0 {
+                records.store_version(name).ok()
+            } else {
+                None
+            };
+            match version {
+                Some(version) => Ok(Some(Value::Long(i64::from(version)))),
+                None if require_open => {
+                    Err(LcduiFault::Guest(ClassId::RecordStoreNotOpenException))
+                }
+                None => Ok(Some(Value::Long(-1))),
+            }
+        }
+        natives::NativeId::RmsRecordIds => {
+            let Some(ObjectRecord {
+                body: ObjectBody::RecordStore { name, opens, .. },
+                ..
+            }) = heap_object(&machine.objects, store_id)
+            else {
+                return Err(ExecutionError::InvalidHeapState.into());
+            };
+            let Some(records) = services.and_then(SessionServiceHandler::rms_records) else {
+                return Err(ExecutionError::SessionServiceUnavailable.into());
+            };
+            if *opens == 0 {
+                return Err(LcduiFault::Guest(ClassId::RecordStoreNotOpenException));
+            }
+            let snapshots = records
+                .record_snapshots(name, false)
+                .map_err(|_| LcduiFault::Guest(ClassId::RecordStoreNotOpenException))?;
+            let mut ids = Vec::new();
+            ids.try_reserve_exact(snapshots.len())
+                .map_err(|_| ExecutionError::AllocationFailed)?;
+            for (record_id, _) in snapshots {
+                let id = i32::try_from(record_id).map_err(|_| ExecutionError::InvalidHeapState)?;
+                ids.push(id);
+            }
+            let array_id = machine.install_int_array(ids)?;
+            Ok(Some(Value::Object(array_id)))
+        }
+        natives::NativeId::RmsStoreListeners => {
+            let Some(ObjectRecord {
+                body: ObjectBody::RecordStore { listeners, .. },
+                ..
+            }) = heap_object(&machine.objects, store_id)
+            else {
+                return Err(ExecutionError::InvalidHeapState.into());
+            };
+            if listeners.is_empty() {
+                return Ok(Some(Value::Null));
+            }
+            let mut snapshot = Vec::new();
+            snapshot
+                .try_reserve_exact(listeners.len())
+                .map_err(|_| ExecutionError::AllocationFailed)?;
+            snapshot.extend_from_slice(listeners);
+            let array_class = machine
+                .program
+                .class_environment
+                .id_for_name(b"[Ljavax/microedition/rms/RecordListener;")
+                .ok_or(ExecutionError::UnsupportedClassOperation)?;
+            machine.array_allocation_budget(ArrayKind::Reference, snapshot.len())?;
+            machine
+                .objects
+                .try_reserve(1)
+                .map_err(|_| ExecutionError::AllocationFailed)?;
+            let array_id = machine.available_object_id()?;
+            machine.push_non_user_object(ObjectRecord {
+                id: array_id,
+                class: array_class,
+                construction_complete: true,
+                throwable_trace: None,
+                body: ObjectBody::ReferenceArray(snapshot.into_boxed_slice()),
+            });
+            Ok(Some(Value::Object(array_id)))
+        }
+        _ => Err(ExecutionError::InvalidHeapState.into()),
+    }
+}
+
+pub(super) fn record_ids_allocation(
+    frame: &IntFrame,
+    objects: &[ObjectRecord],
+    records: Option<&SessionRecords>,
+) -> gc::AllocationNeed {
+    let count = match frame.locals.first().copied().flatten() {
+        Some(Value::Object(id)) => match heap_object(objects, id).map(|object| &object.body) {
+            Some(ObjectBody::RecordStore { name, opens, .. }) if *opens != 0 => {
+                records.and_then(|records| records.record_count(name).ok())
+            }
+            _ => None,
+        },
+        _ => None,
+    };
+    match count {
+        Some(count) => {
+            gc::AllocationNeed::Array(count.saturating_mul(ArrayKind::Int.element_bytes()))
+        }
+        None => gc::AllocationNeed::Object,
+    }
+}
+
+pub(super) fn store_listeners_allocation(
+    frame: &IntFrame,
+    objects: &[ObjectRecord],
+) -> gc::AllocationNeed {
+    let count = match frame.locals.first().copied().flatten() {
+        Some(Value::Object(id)) => match heap_object(objects, id).map(|object| &object.body) {
+            Some(ObjectBody::RecordStore { listeners, .. }) if !listeners.is_empty() => {
+                Some(listeners.len())
+            }
+            _ => None,
+        },
+        _ => None,
+    };
+    match count {
+        Some(count) => {
+            gc::AllocationNeed::Array(count.saturating_mul(ArrayKind::Reference.element_bytes()))
+        }
+        None => gc::AllocationNeed::Object,
+    }
 }
 
 pub(super) fn record_read_allocation(
@@ -505,7 +744,7 @@ pub(super) fn record_read_allocation(
     let data = match frame.stack.as_slice() {
         [.., Value::Object(receiver), Value::Int(id)] if *id > 0 => {
             match &heap_object(objects, *receiver)?.body {
-                ObjectBody::RecordStore { name, opens } if *opens != 0 => {
+                ObjectBody::RecordStore { name, opens, .. } if *opens != 0 => {
                     records.and_then(|records| records.get(name, *id as u32))
                 }
                 _ => None,

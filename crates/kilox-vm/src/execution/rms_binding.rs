@@ -176,11 +176,9 @@ impl RmsCall {
             Self::ReadRecordInto => &[Int, Reference(ClassId::ByteArray), Int],
             Self::SetRecord => &[Int, Reference(ClassId::ByteArray), Int, Int],
             Self::DeleteRecordStore => &[Reference(ClassId::String)],
-            Self::EnumerateRecords => &[
-                Reference(ClassId::RecordFilter),
-                Reference(ClassId::RecordComparator),
-                Int,
-            ],
+            Self::EnumerateRecords => {
+                &[Reference(ClassId::Object), Reference(ClassId::Object), Int]
+            }
             Self::AddRecordListener | Self::RemoveRecordListener => &[Reference(ClassId::Object)],
         }
     }
@@ -191,6 +189,19 @@ impl RmsCall {
                 .id_for_name(b"javax/microedition/rms/RecordListener")
                 .unwrap_or(ClassId::Object);
             return vec![ValueType::Reference(listener)];
+        }
+        if self == Self::EnumerateRecords {
+            let filter = environment
+                .id_for_name(b"javax/microedition/rms/RecordFilter")
+                .unwrap_or(ClassId::Object);
+            let comparator = environment
+                .id_for_name(b"javax/microedition/rms/RecordComparator")
+                .unwrap_or(ClassId::Object);
+            return vec![
+                ValueType::Reference(filter),
+                ValueType::Reference(comparator),
+                ValueType::Int,
+            ];
         }
         self.parameters().to_vec()
     }
@@ -214,7 +225,9 @@ impl RmsCall {
                 .id_for_name(b"[Ljava/lang/String;")
                 .map(ValueType::Reference),
             Self::GetRecord => Some(ValueType::Reference(ClassId::ByteArray)),
-            Self::EnumerateRecords => Some(ValueType::Reference(ClassId::RecordEnumeration)),
+            Self::EnumerateRecords => environment
+                .id_for_name(b"javax/microedition/rms/RecordEnumeration")
+                .map(ValueType::Reference),
             Self::CloseRecordStore
             | Self::SetRecord
             | Self::DeleteRecord
@@ -275,42 +288,93 @@ pub(super) fn register_classes(environment: &mut ClassEnvironment) {
             methods: Vec::new(),
         });
     }
-    let store = environment
-        .class_mut(ClassId::RecordStore)
-        .expect("registered RecordStore class");
-    store.methods = [
-        (RmsCall::OpenRecordStore, 0x0009),
-        (RmsCall::OpenRecordStoreAuth, 0x0009),
-        (RmsCall::CloseRecordStore, 0x0001),
-        (RmsCall::AddRecord, 0x0001),
-        (RmsCall::GetRecord, 0x0001),
-        (RmsCall::ReadRecordInto, 0x0001),
-        (RmsCall::GetRecordSize, 0x0001),
-        (RmsCall::SetRecord, 0x0001),
-        (RmsCall::DeleteRecord, 0x0001),
-        (RmsCall::GetNumRecords, 0x0001),
-        (RmsCall::DeleteRecordStore, 0x0009),
-        (RmsCall::ListRecordStores, 0x0009),
-        (RmsCall::GetSizeAvailable, 0x0001),
-        (RmsCall::GetNextRecordId, 0x0001),
-        (RmsCall::GetSize, 0x0001),
-        (RmsCall::GetVersion, 0x0001),
-        (RmsCall::GetLastModified, 0x0001),
-        (RmsCall::GetName, 0x0001),
-        (RmsCall::SetMode, 0x0001),
-        (RmsCall::AddRecordListener, 0x0001),
-        (RmsCall::RemoveRecordListener, 0x0001),
-        (RmsCall::EnumerateRecords, 0x0001),
-    ]
-    .into_iter()
-    .map(|(call, access_flags)| {
-        let (name, descriptor) = call.signature();
-        MethodDeclaration {
-            name: name.to_vec(),
-            descriptor: descriptor.to_vec(),
-            access_flags,
-            program_method: None,
-        }
-    })
-    .collect();
+    if let Some(store) = environment.class_mut(ClassId::RecordStore) {
+        store.methods = [
+            (RmsCall::OpenRecordStore, 0x0009),
+            (RmsCall::OpenRecordStoreAuth, 0x0009),
+            (RmsCall::CloseRecordStore, 0x0001),
+            (RmsCall::AddRecord, 0x0001),
+            (RmsCall::GetRecord, 0x0001),
+            (RmsCall::ReadRecordInto, 0x0001),
+            (RmsCall::GetRecordSize, 0x0001),
+            (RmsCall::SetRecord, 0x0001),
+            (RmsCall::DeleteRecord, 0x0001),
+            (RmsCall::GetNumRecords, 0x0001),
+            (RmsCall::DeleteRecordStore, 0x0009),
+            (RmsCall::ListRecordStores, 0x0009),
+            (RmsCall::GetSizeAvailable, 0x0001),
+            (RmsCall::GetNextRecordId, 0x0001),
+            (RmsCall::GetSize, 0x0001),
+            (RmsCall::GetVersion, 0x0001),
+            (RmsCall::GetLastModified, 0x0001),
+            (RmsCall::GetName, 0x0001),
+            (RmsCall::SetMode, 0x0001),
+            (RmsCall::AddRecordListener, 0x0001),
+            (RmsCall::RemoveRecordListener, 0x0001),
+            (RmsCall::EnumerateRecords, 0x0001),
+        ]
+        .into_iter()
+        .map(|(call, access_flags)| {
+            let (name, descriptor) = call.signature();
+            MethodDeclaration {
+                name: name.to_vec(),
+                descriptor: descriptor.to_vec(),
+                access_flags,
+                program_method: None,
+            }
+        })
+        .collect();
+    }
+}
+
+pub(super) const ENUMERATION_IMPL_NAME: &[u8] = b"javax/microedition/rms/RecordEnumerationImpl";
+pub(super) const EVENTS_CLASS_NAME: &[u8] = b"javax/microedition/rms/RecordStoreEvents";
+const CREATE_DESCRIPTOR: &[u8] = b"(Ljavax/microedition/rms/RecordStore;Ljavax/microedition/rms/RecordFilter;Ljavax/microedition/rms/RecordComparator;Z)Ljavax/microedition/rms/RecordEnumeration;";
+const DISPATCH_DESCRIPTOR: &[u8] = b"(Ljavax/microedition/rms/RecordStore;II)V";
+
+fn enqueue_classlib_static(
+    queue: &mut BundleMethodQueue<'_, '_>,
+    class_name: &[u8],
+    method_name: &[u8],
+    descriptor: &[u8],
+    pc: usize,
+) -> Result<Option<usize>, PrepareError> {
+    let Some(owner) = queue.environment.id_for_name(class_name) else {
+        return Ok(None);
+    };
+    let Some(member_index) = queue.environment.class(owner).and_then(|info| {
+        info.methods
+            .iter()
+            .position(|method| method.name == method_name && method.descriptor == descriptor)
+    }) else {
+        return Err(error(pc, PrepareErrorKind::UnresolvedMethod));
+    };
+    enqueue_bundle_method(owner, member_index, queue, pc).map(Some)
+}
+
+pub(super) fn enqueue_enumeration_factory(
+    queue: &mut BundleMethodQueue<'_, '_>,
+    pc: usize,
+) -> Result<usize, PrepareError> {
+    enqueue_classlib_static(
+        queue,
+        ENUMERATION_IMPL_NAME,
+        b"create",
+        CREATE_DESCRIPTOR,
+        pc,
+    )?
+    .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))
+}
+
+pub(super) fn enqueue_event_dispatch(
+    queue: &mut BundleMethodQueue<'_, '_>,
+    pc: usize,
+) -> Result<Option<usize>, PrepareError> {
+    enqueue_classlib_static(
+        queue,
+        EVENTS_CLASS_NAME,
+        b"dispatch",
+        DISPATCH_DESCRIPTOR,
+        pc,
+    )
 }

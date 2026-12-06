@@ -301,7 +301,7 @@ mod tests {
     use crate::classfile::{parse_class, Attribute, Constant};
 
     use super::*;
-    use crate::execution::{rms_enumeration, ClassId, ReturnType, ValueType};
+    use crate::execution::{ClassId, ReturnType, ValueType};
 
     #[test]
     fn legacy_stack_map_compares_interface_references_without_asserting_a_concrete_type() {
@@ -309,9 +309,7 @@ mod tests {
             "../../../../tests/fixtures/compiled/FloatExecutionProof.class"
         ))
         .unwrap();
-        let mut environment = ClassEnvironment::test_environment();
-        let archive = crate::execution::classlib::open().unwrap();
-        rms_enumeration::register_classes(&mut environment, &archive).unwrap();
+        let environment = ClassEnvironment::test_environment();
         let code = Code {
             max_stack: 1,
             max_locals: 1,
@@ -330,10 +328,7 @@ mod tests {
         )
         .unwrap();
         for (name, expected) in [
-            (
-                b"javax/microedition/rms/RecordEnumeration".as_slice(),
-                Ok(()),
-            ),
+            (b"java/lang/Runnable".as_slice(), Ok(())),
             (
                 b"java/lang/String".as_slice(),
                 Err(PrepareErrorKind::StackMapTypeMismatch),

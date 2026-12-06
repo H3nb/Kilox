@@ -1212,30 +1212,6 @@ impl MethodProgram {
                     }
                     vec![index + 1]
                 }
-                Op::RmsEnumeration(call) => {
-                    for parameter in call.parameters().iter().rev() {
-                        if !assignable_to(
-                            pop_type(&mut out.stack, instruction.pc)?,
-                            *parameter,
-                            environment,
-                        ) {
-                            return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
-                        }
-                    }
-                    if !call.is_static()
-                        && !assignable_to(
-                            pop_type(&mut out.stack, instruction.pc)?,
-                            call.receiver(),
-                            environment,
-                        )
-                    {
-                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
-                    }
-                    if let Some(result) = call.result() {
-                        out.stack.push(verification_value_type(result));
-                    }
-                    vec![index + 1]
-                }
                 Op::Lcdui(call) => {
                     for parameter in call.parameters_in(environment).iter().rev() {
                         let value = pop_type(&mut out.stack, instruction.pc)?;
@@ -1729,7 +1705,7 @@ impl MethodProgram {
                 }
                 Op::SystemGc => vec![index + 1],
                 Op::NativeCall(id) => {
-                    if let Some(result) = id.result() {
+                    if let Some(result) = id.result_in(environment) {
                         out.stack.push(verification_value_type(result));
                     }
                     vec![index + 1]
@@ -2262,10 +2238,7 @@ pub(super) fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::PlayerListener
         | ClassId::Controllable
         | ClassId::MediaControl
-        | ClassId::VolumeControl
-        | ClassId::RecordEnumeration
-        | ClassId::RecordFilter
-        | ClassId::RecordComparator => None,
+        | ClassId::VolumeControl => None,
         ClassId::Throwable
         | ClassId::Midlet
         | ClassId::IntArray
@@ -2295,7 +2268,6 @@ pub(super) fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::Thread
         | ClassId::Display
         | ClassId::Displayable
-        | ClassId::RecordEnumerationImpl
         | ClassId::User(_) => Some(ClassId::Object),
         ClassId::Canvas => Some(ClassId::Displayable),
         ClassId::GameCanvas => Some(ClassId::Canvas),
@@ -2416,9 +2388,6 @@ pub(super) fn class_id_for_name(name: &[u8], guest_name: &[u8]) -> Option<ClassI
         b"javax/microedition/lcdui/Command" => Some(ClassId::Command),
         b"javax/microedition/lcdui/CommandListener" => Some(ClassId::CommandListener),
         b"javax/microedition/rms/RecordStore" => Some(ClassId::RecordStore),
-        b"javax/microedition/rms/RecordEnumeration" => Some(ClassId::RecordEnumeration),
-        b"javax/microedition/rms/RecordFilter" => Some(ClassId::RecordFilter),
-        b"javax/microedition/rms/RecordComparator" => Some(ClassId::RecordComparator),
         b"javax/microedition/rms/RecordStoreException" => Some(ClassId::RecordStoreException),
         b"javax/microedition/rms/RecordStoreNotFoundException" => {
             Some(ClassId::RecordStoreNotFoundException)
@@ -2535,11 +2504,7 @@ pub(super) fn exception_constructor_id(class: ClassId, root_count: usize) -> Opt
         | ClassId::RecordStoreNotFoundException
         | ClassId::RecordStoreNotOpenException
         | ClassId::RecordStoreFullException
-        | ClassId::InvalidRecordIdException
-        | ClassId::RecordEnumeration
-        | ClassId::RecordEnumerationImpl
-        | ClassId::RecordFilter
-        | ClassId::RecordComparator => None,
+        | ClassId::InvalidRecordIdException => None,
         ClassId::HttpConnectionImpl
         | ClassId::Connector
         | ClassId::HttpInputStream
@@ -2855,10 +2820,6 @@ pub(super) fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::InvalidRecordIdException => {
             Some("javax.microedition.rms.InvalidRecordIDException")
         }
-        ClassId::RecordEnumeration => Some("javax.microedition.rms.RecordEnumeration"),
-        ClassId::RecordEnumerationImpl => Some("kilox.internal.RecordEnumerationImpl"),
-        ClassId::RecordFilter => Some("javax.microedition.rms.RecordFilter"),
-        ClassId::RecordComparator => Some("javax.microedition.rms.RecordComparator"),
         ClassId::User(_) | ClassId::TypedArray(_) => None,
     }
 }

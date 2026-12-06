@@ -138,6 +138,9 @@ pub(super) enum NativeId {
     MediaMidiSetChannelVolume,
     NokiaSoundCreateFreq,
     NokiaSoundCreateData,
+    RmsRecordIds,
+    RmsStoreVersion,
+    RmsStoreListeners,
 }
 
 impl NativeId {
@@ -350,11 +353,26 @@ impl NativeId {
                 b"nativeCreateDataPlayer",
                 b"([BI)Ljavax/microedition/media/Player;",
             ) => Some(Self::NokiaSoundCreateData),
+            (
+                b"javax/microedition/rms/RecordEnumerationImpl",
+                b"recordIds",
+                b"(Ljavax/microedition/rms/RecordStore;)[I",
+            ) => Some(Self::RmsRecordIds),
+            (
+                b"javax/microedition/rms/RecordEnumerationImpl",
+                b"storeVersion",
+                b"(Ljavax/microedition/rms/RecordStore;Z)J",
+            ) => Some(Self::RmsStoreVersion),
+            (
+                b"javax/microedition/rms/RecordStoreEvents",
+                b"listeners",
+                b"(Ljavax/microedition/rms/RecordStore;)[Ljavax/microedition/rms/RecordListener;",
+            ) => Some(Self::RmsStoreListeners),
             _ => None,
         }
     }
 
-    pub(super) fn result(self) -> Option<ValueType> {
+    pub(super) fn result_in(self, environment: &ClassEnvironment) -> Option<ValueType> {
         match self {
             Self::NokiaSetArgbColor
             | Self::ByteArrayOutputClosed
@@ -378,17 +396,21 @@ impl NativeId {
             | Self::MediaMidiSetProgram
             | Self::MediaMidiShortEvent
             | Self::MediaMidiSetChannelVolume => None,
-            Self::RuntimeFreeMemory | Self::RuntimeTotalMemory | Self::DecodeLegacyStep => {
-                Some(ValueType::Long)
-            }
+            Self::RuntimeFreeMemory
+            | Self::RuntimeTotalMemory
+            | Self::DecodeLegacyStep
+            | Self::RmsStoreVersion => Some(ValueType::Long),
             Self::NokiaCreateImage => Some(ValueType::Reference(ClassId::Image)),
             Self::NokiaSoundCreateFreq | Self::NokiaSoundCreateData => {
                 Some(ValueType::Reference(ClassId::Player))
             }
             Self::M3gZlibInflate => Some(ValueType::Reference(ClassId::ByteArray)),
-            Self::MascotLoadFigure | Self::MascotLoadActionTable => {
+            Self::MascotLoadFigure | Self::MascotLoadActionTable | Self::RmsRecordIds => {
                 Some(ValueType::Reference(ClassId::IntArray))
             }
+            Self::RmsStoreListeners => environment
+                .id_for_name(b"[Ljavax/microedition/rms/RecordListener;")
+                .map(ValueType::Reference),
             Self::FloatParse => Some(ValueType::Float),
             Self::NokiaGetAlphaComponent
             | Self::ByteArrayOutputCapacity
@@ -640,6 +662,9 @@ pub(super) fn invoke(
         }
         NativeId::NokiaSoundCreateFreq => invoke_nokia_sound_freq(machine, frame_index),
         NativeId::NokiaSoundCreateData => invoke_nokia_sound_data(machine, frame_index, services),
+        NativeId::RmsRecordIds | NativeId::RmsStoreVersion | NativeId::RmsStoreListeners => {
+            rms::invoke_native(id, machine, frame_index, services)
+        }
     }
 }
 

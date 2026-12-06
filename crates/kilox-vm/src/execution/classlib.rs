@@ -80,10 +80,7 @@ pub(super) fn collect_needed_classes(
     }
     let mut loaded: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
     while let Some(name) = worklist.pop_front() {
-        if guest_names.contains(&name)
-            || loaded.contains_key(&name)
-            || super::rms_enumeration::is_fixed_interface(&name)
-        {
+        if guest_names.contains(&name) || loaded.contains_key(&name) {
             continue;
         }
         let Ok(name_str) = std::str::from_utf8(&name) else {
@@ -172,6 +169,12 @@ fn enqueue_references(
             b"javax/microedition/media/TimeBase" => Some(b"javax/microedition/media/KiloxTimeBase"),
             b"javax/microedition/media/protocol/DataSource" => {
                 Some(b"javax/microedition/media/protocol/KiloxDataSourceHelper")
+            }
+            b"javax/microedition/rms/RecordStore" => {
+                Some(b"javax/microedition/rms/RecordStoreEvents")
+            }
+            b"javax/microedition/rms/RecordEnumeration" => {
+                Some(b"javax/microedition/rms/RecordEnumerationImpl")
             }
             _ => None,
         };

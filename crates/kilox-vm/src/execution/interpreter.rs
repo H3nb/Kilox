@@ -32,7 +32,6 @@ impl IntMachine {
             string_bytes: self.string_bytes,
             image_bytes: self.image_bytes,
             fixed_array_bytes: self.fixed_array_bytes,
-            record_enumeration_count: self.record_enumeration_count,
             player_objects: self.player_objects.clone(),
             literal_string_ids: self.literal_string_ids.clone(),
             user_instance_field_slots_total: self.user_instance_field_slots_total,
@@ -317,7 +316,6 @@ impl IntMachine {
             string_bytes: 0,
             image_bytes: 0,
             fixed_array_bytes: 0,
-            record_enumeration_count: 0,
             player_objects: Vec::new(),
             literal_string_ids: vec![None; literal_count],
             user_instance_field_slots_total: Some((0, 0)),
@@ -906,8 +904,6 @@ impl IntMachine {
         self.string_bytes += record.string_bytes();
         self.image_bytes += record.image_bytes();
         self.fixed_array_bytes += record.fixed_array_bytes();
-        self.record_enumeration_count +=
-            usize::from(matches!(record.body, ObjectBody::RecordEnumeration(_)));
         self.objects.push(record);
         self.consume_object_id(id);
         self.record_non_user_heap_push();
@@ -1357,12 +1353,6 @@ impl IntMachine {
             wrapper.throwable_trace = Some(trace);
         }
         let keep = route.handler.map_or(0, |(frame, _)| frame + 1);
-        for frame_index in keep..self.frames.len() {
-            if let Some(target) = rms_enumeration::callback_failure(self, &self.frames[frame_index])
-            {
-                rms_enumeration::callback_failed(self, target);
-            }
-        }
         self.complete_unwound_guest_objects(keep);
         class_init::fail_frames(
             &self.program,
@@ -2117,16 +2107,6 @@ impl IntMachine {
         }
         if let Op::RmsCall(call) = instruction.op {
             return self.step_rms(
-                current,
-                call,
-                instruction.pc,
-                owns_monitor,
-                reserved_frames,
-                scheduler,
-            );
-        }
-        if let Op::RmsEnumeration(call) = instruction.op {
-            return self.step_rms_enumeration(
                 current,
                 call,
                 instruction.pc,

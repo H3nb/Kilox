@@ -321,8 +321,8 @@ pub(super) enum ObjectBody {
     RecordStore {
         name: String,
         opens: u32,
+        listeners: Vec<ObjectId>,
     },
-    RecordEnumeration(rms_enumeration::State),
     Graphics {
         target: GraphicsTarget,
         state: GraphicsState,
@@ -423,10 +423,7 @@ impl ObjectRecord {
 
     #[cfg(test)]
     pub(super) fn array_bytes(&self) -> Option<usize> {
-        match &self.body {
-            ObjectBody::RecordEnumeration(state) => rms_enumeration::heap_bytes(state),
-            _ => Some(self.fixed_array_bytes()),
-        }
+        Some(self.fixed_array_bytes())
     }
 
     pub(super) fn fixed_array_bytes(&self) -> usize {
@@ -445,8 +442,7 @@ impl ObjectRecord {
             | ObjectBody::TextField(_)
             | ObjectBody::ChoiceGroup(_)
             | ObjectBody::Alert(_)
-            | ObjectBody::RecordStore { .. }
-            | ObjectBody::RecordEnumeration(_) => 0,
+            | ObjectBody::RecordStore { .. } => 0,
             ObjectBody::IntArray(values) => values.len() * 4,
             ObjectBody::ByteArray(values) => values.len(),
             ObjectBody::BooleanArray(values) => values.len(),
@@ -485,7 +481,6 @@ impl ObjectRecord {
             ObjectBody::FloatArray(values) => Some(values.len()),
             ObjectBody::DoubleArray(values) => Some(values.len()),
             ObjectBody::ReferenceArray(values) => Some(values.len()),
-            ObjectBody::RecordEnumeration(_) => None,
         }
     }
 }
@@ -606,7 +601,6 @@ pub struct IntMachine {
     pub(super) string_bytes: usize,
     pub(super) image_bytes: usize,
     pub(super) fixed_array_bytes: usize,
-    pub(super) record_enumeration_count: usize,
     pub(super) player_objects: Vec<ObjectId>,
     pub(super) literal_string_ids: Vec<Option<ObjectId>>,
     pub(super) user_instance_field_slots_total: Option<(usize, usize)>,

@@ -28,6 +28,10 @@ public class ByteArrayOutputStream extends OutputStream {
     }
 
     public synchronized void write(int value) {
+        if (!closed && count < buf.length) {
+            buf[count++] = (byte) value;
+            return;
+        }
         byte[] dst = bufferFor(1);
         dst[count] = (byte) value;
         buf = dst;

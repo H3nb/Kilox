@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package javax.microedition.rms;
 
-// Declaration order is retained for the VM's legacy enumeration binding.
 public interface RecordEnumeration {
     void destroy();
     boolean hasNextElement();

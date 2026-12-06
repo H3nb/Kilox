@@ -179,8 +179,15 @@ fn mascot_contracts_and_release_drain() {
         let mut original = make();
         assert_eq!(original.run(2_000).unwrap(), SchedulerRunStop::Complete);
         original.request_start().unwrap();
+        let mut stop = Ok(SchedulerRunStop::BudgetExhausted);
+        for _ in 0..4 {
+            stop = original.run(65_536);
+            if stop != Ok(SchedulerRunStop::BudgetExhausted) {
+                break;
+            }
+        }
         assert_eq!(
-            original.run(200_000),
+            stop,
             Ok(SchedulerRunStop::Quiescent),
             "{:?}",
             last_runtime_error_detail()

@@ -25,7 +25,7 @@ pub(super) fn build_class_environment_with_guest_count(
     allow_session_services: bool,
     midlet: bool,
     string_literals: &mut Vec<JavaString>,
-    classlib: &PackageArchive<'_>,
+    _classlib: &PackageArchive<'_>,
 ) -> Result<(ClassEnvironment, Vec<FieldProgram>), PrepareError> {
     const ACC_PUBLIC: u16 = 0x0001;
     const ACC_PRIVATE: u16 = 0x0002;
@@ -83,7 +83,6 @@ pub(super) fn build_class_environment_with_guest_count(
     }
     command::register_classes(&mut environment);
     rms_binding::register_classes(&mut environment);
-    rms_enumeration::register_classes(&mut environment, classlib)?;
     class_reflection::register_classes(&mut environment);
     let media = allow_session_services && media::referenced(class_files);
     let media_listeners = media && media::listeners_referenced(class_files);
@@ -638,13 +637,6 @@ pub(super) fn build_class_environment_with_guest_count(
     standard_streams::install_fields(&mut environment, &mut fields)?;
     ui::displayable::install_displayable_fields(&mut environment, &mut fields, class_files)?;
     form_binding::install_item_fields(&mut environment, &mut fields)?;
-    rms_enumeration::install_constants(
-        &mut environment,
-        classlib,
-        class_files,
-        &mut fields,
-        string_literals,
-    )?;
     Ok((environment, fields))
 }
 
@@ -1482,11 +1474,27 @@ fn prepare_bundle_program_inner(
                                 fields: &mut fields,
                                 call_sites: &mut call_sites,
                             };
-                            instruction.op = Op::Call(rms_enumeration::enqueue_factory(
+                            instruction.op = Op::Call(rms_binding::enqueue_enumeration_factory(
                                 &mut queue,
                                 instruction.pc,
                             )?);
                         } else {
+                            if matches!(
+                                call,
+                                RmsCall::AddRecord | RmsCall::SetRecord | RmsCall::DeleteRecord
+                            ) {
+                                let mut queue = BundleMethodQueue {
+                                    class_files,
+                                    environment: &mut environment,
+                                    methods: &mut methods,
+                                    queued: &mut pending,
+                                    method_ids: &mut method_ids,
+                                    user_method_count: &mut user_method_count,
+                                    fields: &mut fields,
+                                    call_sites: &mut call_sites,
+                                };
+                                rms_binding::enqueue_event_dispatch(&mut queue, instruction.pc)?;
+                            }
                             instruction.op = Op::RmsCall(call);
                         }
                         continue;
@@ -2045,11 +2053,31 @@ fn prepare_bundle_program_inner(
                                     fields: &mut fields,
                                     call_sites: &mut call_sites,
                                 };
-                                instruction.op = Op::Call(rms_enumeration::enqueue_factory(
-                                    &mut queue,
-                                    instruction.pc,
-                                )?);
+                                instruction.op =
+                                    Op::Call(rms_binding::enqueue_enumeration_factory(
+                                        &mut queue,
+                                        instruction.pc,
+                                    )?);
                             } else {
+                                if matches!(
+                                    call,
+                                    RmsCall::AddRecord | RmsCall::SetRecord | RmsCall::DeleteRecord
+                                ) {
+                                    let mut queue = BundleMethodQueue {
+                                        class_files,
+                                        environment: &mut environment,
+                                        methods: &mut methods,
+                                        queued: &mut pending,
+                                        method_ids: &mut method_ids,
+                                        user_method_count: &mut user_method_count,
+                                        fields: &mut fields,
+                                        call_sites: &mut call_sites,
+                                    };
+                                    rms_binding::enqueue_event_dispatch(
+                                        &mut queue,
+                                        instruction.pc,
+                                    )?;
+                                }
                                 instruction.op = Op::RmsCall(call);
                             }
                             continue;
@@ -2262,7 +2290,6 @@ fn prepare_bundle_program_inner(
                                         | ClassId::AlertType
                                         | ClassId::HttpConnectionImpl
                                         | ClassId::HttpInputStream
-                                        | ClassId::RecordEnumerationImpl
                                 )
                                 || (c.id == ClassId::Thread && !c.declared_fields.is_empty())
                                 || (c.id == ClassId::StandardOutputSink
@@ -2649,9 +2676,6 @@ pub(super) fn enqueue_bundle_method(
     }
     if byte_input::is_class(owner) {
         return byte_input::enqueue_builtin(owner, member_index, queue, pc);
-    }
-    if owner == ClassId::RecordEnumerationImpl {
-        return rms_enumeration::enqueue_builtin(member_index, queue, pc);
     }
     if owner == ClassId::Reader {
         return reader::enqueue(member_index, queue, pc);
