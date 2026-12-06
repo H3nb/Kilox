@@ -27,6 +27,7 @@ public class Gauge extends Item {
 
     public void setValue(int value) {
         this.value = normalizeValue(this.maxValue, value);
+        LcduiBridge.notifyItemDirty(this);
     }
 
     public int getValue() {
@@ -46,6 +47,7 @@ public class Gauge extends Item {
         } else if (maxValue > 0 && this.value > maxValue) {
             this.value = maxValue;
         }
+        LcduiBridge.notifyItemDirty(this);
     }
 
     public int getMaxValue() {

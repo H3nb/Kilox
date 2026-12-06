@@ -46,8 +46,8 @@ Phase 3 (Shrink kilox-vm Toward Pure CLDC 1.1) — IN PROGRESS
   P5.1 (Reproducible Benchmark Baseline / Audit A.2) ◄── NEXT  ← Moved early to measure P3.5/P5.2 impact
     │
     ▼
-  P3.5 (Pragmatic LCDUI: wire TextBox/Gauge/CustomItem/DateField + clean data widgets;
-        keep Display/Canvas/Graphics/Image/Font as thin native handles)
+  P3.5 (Pragmatic LCDUI: TextBox/Gauge/DateField/CustomItem wired — Priority 1 DONE;
+        optional Alert/List/ChoiceGroup ObjectBody cleanup deferred/on-demand)
     │
     ├──► P5.3 (Modern Save/Load State + retro_serialize) ← Unblocked once ObjectBody stabilizes
     │
@@ -145,13 +145,9 @@ These items are independent of feature phases and should be closed whenever the 
 ---
 
 ### `P3.5` · Pragmatic LCDUI Wiring & Clean Widget Migration
-- **Prerequisite:** Run [P5.1](#p51--reproducible-performance-baseline-audit-a2) first so bytecode overhead is measurable before moving UI code into Java.
-- **Target files:** `classlib/src/javax/microedition/lcdui/*.java`, `crates/kilox-vm/src/execution/{ui,lcdui,form,form_binding,alert,list,choice,command,state}.rs`.
-- **Implementation (Pragmatic scope—avoid hot-path regression):**
-  1. **Priority 1 (App compatibility):** Wire the existing classlib classes `TextBox`, `Gauge`, `CustomItem`, and `DateField` fully into the `Display`/`Form` layout, rendering, and input pipeline with regression tests.
-  2. **Priority 2 (Selective `ObjectBody` cleanup):** Migrate clean data-centric widgets (`Alert`, `List`, `ChoiceGroup`, and optionally `StringItem`/`TextField`) out of `ObjectBody` one widget per session where it simplifies VM state ahead of `P5.3`.
-  3. **Explicit boundary (Do NOT migrate out of native handles):** Keep `Display`, `Canvas`, `Graphics`, `Image`, and `Font` as thin native `ObjectBody` handles—they bind directly to 2D/3D surfaces and `kilox-wgpu` HD rendering, and keeping them native avoids bytecode overhead on every draw call.
-- **Verification & DoD:** All existing LCDUI tests plus new regression tests for `TextBox`, `Gauge`, `CustomItem`, and `DateField` pass.
+- **Status:** Priority 1 Done (901 passing, 0 failed, 3 GPU benchmarks ignored; `classlib` reproducible at 235 classes: `cldc` 44 / `midp` 178 / `shared-3d` 13; `fmt`, `clippy`, `wasm32`, and `aarch64-linux-android` passing). Priority 2 (optional migration of legacy `Alert`/`List`/`ChoiceGroup` out of `ObjectBody`) remains optional/on-demand; `Display`, `Canvas`, `Graphics`, `Image`, and `Font` remain thin native handles by design.
+- **`TextBox` (`ui_displayable.rs`, `ui.rs`):** Wired `PASSWORD` masking, `UNEDITABLE` styling, vertical scrolling, direct keypad editing (printable ASCII + Backspace/Clear with constraint & `maxSize` checks), and host `visible_text_box` / `edit_text_box` across `kilox-vm` and `kilox-midp`. [MIDP 2.0 `TextBox`](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/TextBox.html).
+- **`Gauge`, `DateField`, `ImageItem`, `Spacer`, & `CustomItem` (`form_items.rs`, `form_render.rs`, `LcduiBridge.java`):** Added zero-allocation `NativeId::LcduiItemNotifyDirty` (`LcduiBridge.notifyItemDirty`) so guest mutations repaint immediately; rendered definite/indefinite `Gauge` bars with Left/Right stepping, `ItemStateListener`, and `set_gauge_value`; rendered timezone-aware Gregorian `DateField` rows with `edit_date_field` + `ItemStateListener`; rendered `ImageItem` & `Spacer`; wired full `CustomItem` lifecycle (`showNotify`/`hideNotify`), `_kiloxMeasure` (`getMin*`/`getPref*`/`sizeChanged`), clipped screen-`Graphics` `paint(g, w, h)` via `OwnedCallbackArgument::GraphicsSize`, `repaint()`/`invalidate()`, and key + local-translated pointer dispatch. Verified in [lcdui_widgets_tests.rs](../tests/lcdui_widgets_tests.rs). [MIDP 2.0 `CustomItem`](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/CustomItem.html) · [MIDP 2.0 `Gauge`](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Gauge.html) · [MIDP 2.0 `DateField`](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/DateField.html).
 
 ---
 

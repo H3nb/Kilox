@@ -10,7 +10,8 @@
 //! policy; this is not a complete LCDUI layout engine.
 
 use super::{
-    choice::ChoiceGroupKind, font::FontSpec, lcdui::LcduiFault, ui::UiState, ExecutionError,
+    choice::ChoiceGroupKind, font::FontSpec, form_items::CustomItemSlot, lcdui::LcduiFault,
+    ui::UiState, ExecutionError, ObjectId,
 };
 use crate::graphics::text::{BitmapFont, TextError};
 use crate::graphics::{Graphics, GraphicsState, ImageAnchor, ImageTransform, Region};
@@ -23,6 +24,10 @@ const LABEL_COLOR: u32 = 0xff24_3f58;
 const TEXT_COLOR: u32 = 0xff00_0000;
 const READ_ONLY_COLOR: u32 = 0xff60_6060;
 const TITLE_RULE_COLOR: u32 = 0xffa0_a0a0;
+const GAUGE_BORDER_INTERACTIVE: u32 = 0xff24_3f58;
+const GAUGE_BORDER_STATIC: u32 = 0xff80_8080;
+const GAUGE_FILL_INTERACTIVE: u32 = 0xff00_54a6;
+const GAUGE_FILL_STATIC: u32 = 0xff3a_7ca5;
 const TITLE_VERTICAL_PADDING: u32 = 4;
 const SIDE_PADDING_LIMIT: u32 = 4;
 pub(super) const LINE_GAP: u32 = 2;
@@ -95,11 +100,28 @@ pub(super) fn paint_canvas_command_row(
 }
 
 #[derive(Clone, Copy)]
+pub(super) enum WidgetRow<'a> {
+    Gauge {
+        value: i32,
+        max_value: i32,
+        interactive: bool,
+    },
+    Image(&'a Surface),
+    Spacer(u32),
+    Custom {
+        id: ObjectId,
+        width: u32,
+        height: u32,
+    },
+}
+
+#[derive(Clone, Copy)]
 pub(super) struct ItemRow<'a> {
     pub label: Option<&'a [u16]>,
     pub text: Option<&'a [u16]>,
     pub read_only: bool,
     pub choice: Option<ChoiceRow<'a>>,
+    pub widget: Option<WidgetRow<'a>>,
 }
 
 #[derive(Clone, Copy)]
@@ -121,7 +143,8 @@ pub(super) fn reveal_row<'a>(
     let font = BitmapFont::system();
     let screen_width = screen.dimensions().0;
     let width = screen_width.saturating_sub(side_padding(screen_width).saturating_mul(2));
-    let first_line = content_lines(items.take(row), width, font).count() as u32;
+    let first_line =
+        content_lines(items.take(row), width, font, font.height() + LINE_GAP).count() as u32;
     let visible = visible_line_count(
         content_height(screen, title),
         font.height(),
@@ -133,6 +156,23 @@ pub(super) fn reveal_row<'a>(
     )
 }
 
+#[derive(Clone, Copy)]
+enum WidgetLine<'a> {
+    Gauge {
+        value: i32,
+        max_value: i32,
+        interactive: bool,
+    },
+    Image(&'a Surface, u32),
+    Spacer,
+    CustomStart {
+        id: ObjectId,
+        width: u32,
+        height: u32,
+    },
+    CustomCont,
+}
+
 struct ContentLine<'a> {
     text: &'a [u16],
     color: u32,
@@ -141,6 +181,7 @@ struct ContentLine<'a> {
     image: Option<&'a Surface>,
     image_width: u32,
     ellipsis: usize,
+    widget: Option<WidgetLine<'a>>,
 }
 
 /// Renders labels and text as vertically stacked, width-wrapped rows.
@@ -153,6 +194,17 @@ pub(super) fn render<'a>(
     items: impl Iterator<Item = ItemRow<'a>> + Clone,
     requested_scroll: u32,
 ) -> Result<u32, ExecutionError> {
+    let (scroll, _) = render_with_slots(screen, title, items, requested_scroll)?;
+    Ok(scroll)
+}
+
+/// Renders a Form and records the visible screen-space slots of any `CustomItem` rows.
+pub(super) fn render_with_slots<'a>(
+    screen: &mut Surface,
+    title: Option<&'a [u16]>,
+    items: impl Iterator<Item = ItemRow<'a>> + Clone,
+    requested_scroll: u32,
+) -> Result<(u32, Vec<CustomItemSlot>), ExecutionError> {
     let font = BitmapFont::system();
     let (screen_width, screen_height) = screen.dimensions();
     let reserved_title = title.map_or(0, |_| title_row_height(font));
@@ -183,7 +235,7 @@ pub(super) fn render<'a>(
         0
     } else {
         let requested = requested_scroll as usize;
-        content_lines(items.clone(), text_width, font)
+        content_lines(items.clone(), text_width, font, line_step)
             .take(requested.saturating_add(visible_lines))
             .count()
             .saturating_sub(visible_lines)
@@ -203,7 +255,8 @@ pub(super) fn render<'a>(
         )?;
     }
 
-    for (row, line) in content_lines(items, text_width, font)
+    let mut custom_slots = Vec::new();
+    for (row, line) in content_lines(items, text_width, font, line_step)
         .skip(scroll)
         .take(visible_lines)
         .enumerate()
@@ -212,6 +265,60 @@ pub(super) fn render<'a>(
             x: horizontal_padding as i32,
             y: (content_top + row as u32 * line_step) as i32,
         };
+        if let Some(widget) = line.widget {
+            match widget {
+                WidgetLine::Gauge {
+                    value,
+                    max_value,
+                    interactive,
+                } => draw_gauge(
+                    &mut graphics,
+                    origin,
+                    text_width,
+                    font.height(),
+                    value,
+                    max_value,
+                    interactive,
+                ),
+                WidgetLine::Image(surface, reserved_h) => {
+                    let (w, h) = surface.dimensions();
+                    let draw_w = w.min(text_width);
+                    let draw_h = h
+                        .min(reserved_h)
+                        .min(screen_height.saturating_sub(origin.y as u32));
+                    if draw_w > 0 && draw_h > 0 {
+                        let _ = graphics.draw_region(
+                            surface,
+                            Region {
+                                x: 0,
+                                y: 0,
+                                width: draw_w as i32,
+                                height: draw_h as i32,
+                            },
+                            ImageTransform::None,
+                            origin,
+                            ImageAnchor::TOP_LEFT,
+                        );
+                    }
+                }
+                WidgetLine::Spacer | WidgetLine::CustomCont => {}
+                WidgetLine::CustomStart { id, width, height } => {
+                    let avail_h = screen_height.saturating_sub(origin.y as u32);
+                    let slot_w = width.min(text_width);
+                    let slot_h = height.min(avail_h);
+                    if slot_w > 0 && slot_h > 0 {
+                        custom_slots.push(CustomItemSlot {
+                            id,
+                            origin_x: origin.x,
+                            origin_y: origin.y,
+                            width: slot_w,
+                            height: slot_h,
+                        });
+                    }
+                }
+            }
+            continue;
+        }
         graphics.state_mut().set_color(line.color);
         if !line.marker.is_empty() {
             graphics
@@ -259,7 +366,70 @@ pub(super) fn render<'a>(
                 .map_err(map_text_error)?;
         }
     }
-    Ok(scroll as u32)
+    Ok((scroll as u32, custom_slots))
+}
+
+fn draw_gauge(
+    graphics: &mut Graphics<'_>,
+    origin: Point,
+    width: u32,
+    row_height: u32,
+    value: i32,
+    max_value: i32,
+    interactive: bool,
+) {
+    if width < 4 || row_height < 4 {
+        return;
+    }
+    let bar_h = row_height.saturating_sub(2).max(4);
+    let top_y = origin.y + ((row_height.saturating_sub(bar_h)) / 2) as i32;
+    let border_color = if interactive {
+        GAUGE_BORDER_INTERACTIVE
+    } else {
+        GAUGE_BORDER_STATIC
+    };
+    let fill_color = if interactive {
+        GAUGE_FILL_INTERACTIVE
+    } else {
+        GAUGE_FILL_STATIC
+    };
+    graphics.state_mut().set_color(border_color);
+    graphics.draw_rect(Region {
+        x: origin.x,
+        y: top_y,
+        width: (width - 1) as i32,
+        height: (bar_h - 1) as i32,
+    });
+    let inner_w = width.saturating_sub(4);
+    let inner_h = bar_h.saturating_sub(4).max(1);
+    let inner_x = origin.x + 2;
+    let inner_y = top_y + 2;
+    if inner_w == 0 {
+        return;
+    }
+    graphics.state_mut().set_color(fill_color);
+    if max_value > 0 {
+        let clamped = value.clamp(0, max_value) as u64;
+        let fill_w = ((u64::from(inner_w) * clamped) / (max_value as u64)) as u32;
+        if fill_w > 0 {
+            graphics.fill_rect(Region {
+                x: inner_x,
+                y: inner_y,
+                width: fill_w as i32,
+                height: inner_h as i32,
+            });
+        }
+    } else if value == 2 || value == 3 {
+        // Indefinite CONTINUOUS_RUNNING (2) or INCREMENTAL_UPDATING (3)
+        let block_w = (inner_w / 3).max(2).min(inner_w);
+        let offset = (inner_w.saturating_sub(block_w)) / 2;
+        graphics.fill_rect(Region {
+            x: inner_x + offset as i32,
+            y: inner_y,
+            width: block_w as i32,
+            height: inner_h as i32,
+        });
+    }
 }
 
 fn title_row_height(font: BitmapFont) -> u32 {
@@ -285,7 +455,9 @@ fn content_lines<'a>(
     items: impl Iterator<Item = ItemRow<'a>>,
     width: u32,
     font: BitmapFont,
+    line_step: u32,
 ) -> impl Iterator<Item = ContentLine<'a>> {
+    let step = line_step.max(1);
     items.flat_map(move |item| {
         let label = item
             .label
@@ -301,7 +473,64 @@ fn content_lines<'a>(
             };
             text_lines(units, color, width, font, item.choice)
         });
-        label.chain(value)
+        let widget = widget_lines(item.widget, step);
+        label.chain(value).chain(widget)
+    })
+}
+
+fn widget_lines<'a>(
+    widget: Option<WidgetRow<'a>>,
+    line_step: u32,
+) -> impl Iterator<Item = ContentLine<'a>> {
+    let (count, first, rest) = match widget {
+        None => (0usize, None, None),
+        Some(WidgetRow::Gauge {
+            value,
+            max_value,
+            interactive,
+        }) => (
+            1,
+            Some(WidgetLine::Gauge {
+                value,
+                max_value,
+                interactive,
+            }),
+            None,
+        ),
+        Some(WidgetRow::Image(surface)) => {
+            let h = surface.dimensions().1;
+            let rows = h.div_ceil(line_step).max(1) as usize;
+            (
+                rows,
+                Some(WidgetLine::Image(
+                    surface,
+                    (rows as u32).saturating_mul(line_step),
+                )),
+                Some(WidgetLine::Spacer),
+            )
+        }
+        Some(WidgetRow::Spacer(h)) => {
+            let rows = h.div_ceil(line_step) as usize;
+            (rows, Some(WidgetLine::Spacer), Some(WidgetLine::Spacer))
+        }
+        Some(WidgetRow::Custom { id, width, height }) => {
+            let rows = height.max(1).div_ceil(line_step).max(1) as usize;
+            (
+                rows,
+                Some(WidgetLine::CustomStart { id, width, height }),
+                Some(WidgetLine::CustomCont),
+            )
+        }
+    };
+    (0..count).map(move |idx| ContentLine {
+        text: &[],
+        color: TEXT_COLOR,
+        marker: &[],
+        marker_width: 0,
+        image: None,
+        image_width: 0,
+        ellipsis: 0,
+        widget: if idx == 0 { first } else { rest },
     })
 }
 
@@ -348,6 +577,7 @@ fn text_lines<'a>(
                 image: if row == 0 { image } else { None },
                 image_width,
                 ellipsis,
+                widget: None,
             }
         })
 }
@@ -558,6 +788,7 @@ mod tests {
             text: Some(&text),
             read_only: false,
             choice: None,
+            widget: None,
         });
         let mut screen = Surface::new(40, 18, WHITE).unwrap();
 

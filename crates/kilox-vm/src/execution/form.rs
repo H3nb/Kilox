@@ -112,6 +112,8 @@ pub(super) struct FormState {
     pub command_listener: Option<ObjectId>,
     pub scroll: u32,
     pub dirty: bool,
+    pub custom_slots: Vec<form_items::CustomItemSlot>,
+    pub shown_custom_items: Vec<ObjectId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -283,6 +285,7 @@ pub(super) fn content_height(objects: &[ObjectRecord], form: &FormState, screen:
 }
 
 pub(super) fn paint(
+    program: &IntProgram,
     objects: &mut [ObjectRecord],
     id: ObjectId,
     screen: &mut Surface,
@@ -290,50 +293,111 @@ pub(super) fn paint(
 ) -> Result<(), ExecutionError> {
     let objects_for_draw: &[ObjectRecord] = objects;
     let form = get(objects_for_draw, id).ok_or(ExecutionError::UnsupportedClassOperation)?;
-    let rows = form.items.iter().flat_map(|&id| {
-        let objects = objects_for_draw;
-        let item_state = item(objects, id);
-        let constraints = field(objects, id).map_or(0, |field| field.constraints);
-        let text = item_state.and_then(|s| {
-            string(objects, s.text).map(|units| {
-                if constraints & text_field::PASSWORD != 0 {
-                    &text_field::PASSWORD_MASK[..units.len()]
-                } else {
-                    units
-                }
+    let formatted_dates: Vec<Option<Vec<u16>>> = form
+        .items
+        .iter()
+        .map(|&item_id| {
+            form_items::date_field_info(program, objects_for_draw, item_id).map(|info| {
+                form_items::format_date_field(info.mode, info.millis, info.raw_offset_ms)
             })
-        });
-        let item_row = form_render::ItemRow {
-            label: string(objects, item_label(objects, id)),
-            text,
-            read_only: constraints & text_field::UNEDITABLE != 0 || item_state.is_none(),
-            choice: None,
-        };
-        let choice_rows = choice::get(objects, id).into_iter().flat_map(move |group| {
-            group.elements.iter().filter_map(move |element| {
-                if group.kind == choice::ChoiceGroupKind::Popup && !element.selected {
-                    return None;
-                }
-                Some(form_render::ItemRow {
-                    label: None,
-                    text: string(objects, Some(element.text)),
-                    read_only: false,
-                    choice: Some(form_render::ChoiceRow {
-                        kind: group.kind,
-                        focused: false,
-                        selected: element.selected,
-                        image: element.display_image(objects).map(RasterImage::surface),
-                        wrap: group.fit != 2,
-                    }),
+        })
+        .collect();
+    let rows = form
+        .items
+        .iter()
+        .enumerate()
+        .flat_map(|(item_index, &item_id)| {
+            let objects = objects_for_draw;
+            let item_state = item(objects, item_id);
+            let constraints = field(objects, item_id).map_or(0, |field| field.constraints);
+            let mut text = item_state.and_then(|s| {
+                string(objects, s.text).map(|units| {
+                    if constraints & text_field::PASSWORD != 0 {
+                        &text_field::PASSWORD_MASK[..units.len()]
+                    } else {
+                        units
+                    }
                 })
-            })
+            });
+            let mut widget = None;
+            let mut read_only = constraints & text_field::UNEDITABLE != 0;
+            if item_state.is_none() {
+                if let Some(gauge) = form_items::gauge_info(program, objects, item_id) {
+                    widget = Some(form_render::WidgetRow::Gauge {
+                        value: gauge.value,
+                        max_value: gauge.max_value,
+                        interactive: gauge.interactive,
+                    });
+                    read_only = !gauge.interactive;
+                } else if let Some(formatted) = formatted_dates[item_index].as_deref() {
+                    text = Some(formatted);
+                } else if let Some((surface, alt)) =
+                    form_items::image_item_content(program, objects, item_id)
+                {
+                    if let Some(surface) = surface {
+                        widget = Some(form_render::WidgetRow::Image(surface));
+                    } else {
+                        text = alt;
+                        read_only = true;
+                    }
+                } else if let Some(height) = form_items::spacer_height(program, objects, item_id) {
+                    widget = Some(form_render::WidgetRow::Spacer(height));
+                    read_only = true;
+                } else if let Some(custom) = form_items::custom_item_info(program, objects, item_id)
+                {
+                    if custom.width > 0 && custom.height > 0 {
+                        widget = Some(form_render::WidgetRow::Custom {
+                            id: item_id,
+                            width: custom.width,
+                            height: custom.height,
+                        });
+                    }
+                } else {
+                    read_only = true;
+                }
+            }
+            let item_row = form_render::ItemRow {
+                label: string(objects, item_label(objects, item_id)),
+                text,
+                read_only,
+                choice: None,
+                widget,
+            };
+            let choice_rows = choice::get(objects, item_id)
+                .into_iter()
+                .flat_map(move |group| {
+                    group.elements.iter().filter_map(move |element| {
+                        if group.kind == choice::ChoiceGroupKind::Popup && !element.selected {
+                            return None;
+                        }
+                        Some(form_render::ItemRow {
+                            label: None,
+                            text: string(objects, Some(element.text)),
+                            read_only: false,
+                            choice: Some(form_render::ChoiceRow {
+                                kind: group.kind,
+                                focused: false,
+                                selected: element.selected,
+                                image: element.display_image(objects).map(RasterImage::surface),
+                                wrap: group.fit != 2,
+                            }),
+                            widget: None,
+                        })
+                    })
+                });
+            std::iter::once(item_row).chain(choice_rows)
         });
-        std::iter::once(item_row).chain(choice_rows)
-    });
-    let scroll = form_render::render(screen, string(objects, form.title), rows, scroll)?;
-    let form = get_mut(objects, id).expect("live Form");
-    form.scroll = scroll;
-    form.dirty = false;
+    let (scroll, custom_slots) =
+        form_render::render_with_slots(screen, string(objects_for_draw, form.title), rows, scroll)?;
+    let slot_ids: Vec<ObjectId> = custom_slots.iter().map(|s| s.id).collect();
+    if let Some(form) = get_mut(objects, id) {
+        form.scroll = scroll;
+        form.dirty = false;
+        form.custom_slots = custom_slots;
+    }
+    for custom_id in slot_ids {
+        form_items::set_custom_item_dirty(program, objects, custom_id, true);
+    }
     Ok(())
 }
 

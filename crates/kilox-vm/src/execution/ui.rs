@@ -25,12 +25,14 @@ const POINTER_CALLBACKS: &[(&[u8], &[u8])] = &[
 ];
 
 const COMMAND_EVENT: u8 = 6;
-const ITEM_STATE_EVENT: u8 = 7;
+pub(super) const ITEM_STATE_EVENT: u8 = 7;
 const POINTER_PRESSED: u8 = 8;
 const POINTER_DRAGGED: u8 = 9;
 const POINTER_RELEASED: u8 = 10;
 const SERIAL_RUNNABLE_EVENT: u8 = 11;
 const KEY_REPEATED_EVENT: u8 = 12;
+pub(super) const CUSTOM_ITEM_PAINT_EVENT: u8 = 13;
+pub(super) const CUSTOM_ITEM_EVENT: u8 = 14;
 
 pub(super) fn references_call_serially(classes: &[ClassFile<'_>]) -> bool {
     classes.iter().any(|class| {
@@ -700,7 +702,8 @@ pub(super) struct ScreenState {
     pub id: ObjectId,
     pub commands: Vec<ObjectId>,
     pub listener: Option<ObjectId>,
-    pub painted_key: Option<(Option<ObjectId>, Option<ObjectId>)>,
+    pub scroll: u32,
+    pub painted_key: Option<displayable::ScreenPaintKey>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -791,7 +794,8 @@ impl UiState {
     }
 
     pub(super) fn is_painting(&self) -> bool {
-        self.active.is_some_and(|active| active.kind == 2)
+        self.active
+            .is_some_and(|active| active.kind == 2 || active.kind == CUSTOM_ITEM_PAINT_EVENT)
             || self
                 .service_batches
                 .iter()
@@ -876,6 +880,7 @@ impl UiState {
             id,
             commands: Vec::new(),
             listener: None,
+            scroll: 0,
             painted_key: None,
         });
         self.screens.last_mut().expect("pushed screen state")
@@ -1603,6 +1608,85 @@ impl SchedulerMachine {
         Ok(callback)
     }
 
+    /// Inspects the foreground TextBox when one is visible for input.
+    pub fn visible_text_box(&self) -> Option<DisplayTextField<'_>> {
+        let id = self.visible_displayable_for_input()?;
+        let info = displayable::text_box_info(&self.engine.program, &self.engine.objects, id)?;
+        let password = info.constraints & text_field_value::PASSWORD != 0;
+        Some(DisplayTextField {
+            handle: self.engine.host_handle(id),
+            label: info.title,
+            text: if password { None } else { info.text },
+            max_size: info.max_size,
+            constraints: info.constraints,
+        })
+    }
+
+    /// Commits user text into the foreground TextBox.
+    pub fn edit_text_box(
+        &mut self,
+        text_box: HostObjectHandle,
+        text: &[u16],
+    ) -> Result<bool, SchedulerActivationError> {
+        use SchedulerActivationError as Error;
+
+        if self.failure.is_some() {
+            return Err(Error::ExecutionFailed);
+        }
+        let id = self
+            .engine
+            .resolve_host_handle(text_box)
+            .ok_or(Error::InvalidReceiver)?;
+        if self.visible_displayable_for_input() != Some(id) {
+            return Err(Error::InvalidContext);
+        }
+        if self
+            .engine
+            .ui
+            .as_ref()
+            .is_some_and(|ui| ui.active.is_some())
+        {
+            return Err(Error::ContextStillActive);
+        }
+        let info = displayable::text_box_info(&self.engine.program, &self.engine.objects, id)
+            .ok_or(Error::InvalidReceiver)?;
+        if info.constraints & text_field_value::UNEDITABLE != 0
+            || text.len() > info.max_size
+            || !text_field_value::valid_text(info.constraints, text)
+        {
+            return Err(Error::InvalidArgument);
+        }
+        if info.text == Some(text) {
+            return Ok(false);
+        }
+        let value = JavaString::from_units(text).map_err(|_| Error::AllocationFailed)?;
+        let need = gc::AllocationNeed::String(text.len() * 2);
+        if gc::under_pressure(&self.engine, need) {
+            let plan = self
+                .engine
+                .plan_collection(&self.contexts, &self.monitors)
+                .map_err(|_| Error::AllocationFailed)?;
+            self.engine
+                .apply_collection(plan, &mut self.monitors, Some(&mut self.active_monitors));
+        }
+        let value_id = self
+            .engine
+            .allocate_string(value, false)
+            .map_err(|_| Error::AllocationFailed)?;
+        if !displayable::write_text_box_string(
+            &self.engine.program,
+            &mut self.engine.objects,
+            id,
+            value_id,
+        ) {
+            return Err(Error::InvalidReceiver);
+        }
+        if let Some(ui) = &mut self.engine.ui {
+            ui.screen_state_mut(id).painted_key = None;
+        }
+        Ok(true)
+    }
+
     /// Lists TextFields in the foreground Form in item order.
     pub fn visible_text_fields(&self) -> impl Iterator<Item = DisplayTextField<'_>> {
         let objects = &self.engine.objects;
@@ -1674,7 +1758,7 @@ impl SchedulerMachine {
         Ok(true)
     }
 
-    fn visible_item_form(
+    pub(super) fn visible_item_form(
         &self,
         owner: Option<ObjectId>,
     ) -> Result<ObjectId, SchedulerActivationError> {
@@ -1696,7 +1780,7 @@ impl SchedulerMachine {
         Ok(displayable)
     }
 
-    fn start_item_state_change(
+    pub(super) fn start_item_state_change(
         &mut self,
         displayable: ObjectId,
         item: ObjectId,
@@ -2249,8 +2333,10 @@ impl SchedulerMachine {
                 return Ok(());
             };
             // The completion record also supplies the bounded input/paint alternation.
-            completed_input = matches!(active.kind, 3 | 4 | COMMAND_EVENT | ITEM_STATE_EVENT)
-                || is_pointer(active.kind);
+            completed_input = matches!(
+                active.kind,
+                3 | 4 | COMMAND_EVENT | ITEM_STATE_EVENT | CUSTOM_ITEM_EVENT
+            ) || is_pointer(active.kind);
             // Terminal contexts cannot reuse a lease, even on unsupported exits.
             ui.active = None;
             if !matches!(
@@ -2275,7 +2361,7 @@ impl SchedulerMachine {
                 self.wake_service_repaints(&batch.waiters)?;
                 return Ok(());
             }
-            if active.kind == 2 {
+            if active.kind == 2 || active.kind == CUSTOM_ITEM_PAINT_EVENT {
                 ui.publish_raster(self.engine.renderer_3d.as_deref_mut())?;
             }
             if active.kind == 1 {
@@ -2317,6 +2403,9 @@ impl SchedulerMachine {
                 }
                 return Ok(());
             }
+        }
+        if self.pump_form_hide_custom_items(ui, target, foreground)? {
+            return Ok(());
         }
         let previous_visible = ui.current.filter(|_| ui.foreground);
         ui.apply_pending_selection(&self.engine.objects);
@@ -2384,45 +2473,95 @@ impl SchedulerMachine {
             }
             return Ok(());
         }
-        if let Some(form) = form::get(&self.engine.objects, current) {
-            if form.dirty || previous_visible != Some(current) {
-                let scroll = form.scroll;
-                ui.cpu_write(self.engine.renderer_3d.as_deref_mut())?;
-                form::paint(&mut self.engine.objects, current, &mut ui.screen, scroll)?;
-            }
-            while let Some(event) = handler.ui_input() {
-                if let InputEvent::Key(KeyInput::Pressed(code)) = event {
-                    let current_scroll = form::get(&self.engine.objects, current)
-                        .expect("live Form")
-                        .scroll;
-                    let requested = scroll_line(current_scroll, code);
-                    if requested != current_scroll {
-                        form::paint(&mut self.engine.objects, current, &mut ui.screen, requested)?;
-                    }
-                }
-                handler.consume_ui_input();
-            }
-            return Ok(());
+        if form::get(&self.engine.objects, current).is_some() {
+            return self.pump_form_custom_items(ui, current, previous_visible, handler);
         }
         if displayable::is_screen_instance(
             &self.engine.program.class_environment,
             &self.engine.objects,
             current,
         ) {
-            let key =
-                displayable::screen_paint_key(&self.engine.program, &self.engine.objects, current);
+            let mut scroll = ui.screen_state(current).map_or(0, |s| s.scroll);
+            let key = displayable::screen_paint_key(
+                &self.engine.program,
+                &self.engine.objects,
+                current,
+                scroll,
+            );
             let painted_key = ui.screen_state(current).and_then(|s| s.painted_key);
             if previous_visible != Some(current) || painted_key != Some(key) {
                 ui.cpu_write(self.engine.renderer_3d.as_deref_mut())?;
-                let painted = displayable::paint_screen_instance(
+                let (painted, clamped) = displayable::paint_screen_instance(
                     &self.engine.program,
                     &self.engine.objects,
                     current,
                     &mut ui.screen,
+                    scroll,
                 )?;
-                ui.screen_state_mut(current).painted_key = Some(painted);
+                let state = ui.screen_state_mut(current);
+                state.scroll = clamped;
+                state.painted_key = Some(painted);
+                scroll = clamped;
             }
-            while handler.ui_input().is_some() {
+            while let Some(event) = handler.ui_input() {
+                if let InputEvent::Key(KeyInput::Pressed(code) | KeyInput::Repeated(code)) = event {
+                    let requested = scroll_line(scroll, code);
+                    if requested != scroll {
+                        ui.cpu_write(self.engine.renderer_3d.as_deref_mut())?;
+                        let (painted, clamped) = displayable::paint_screen_instance(
+                            &self.engine.program,
+                            &self.engine.objects,
+                            current,
+                            &mut ui.screen,
+                            requested,
+                        )?;
+                        let state = ui.screen_state_mut(current);
+                        state.scroll = clamped;
+                        state.painted_key = Some(painted);
+                        scroll = clamped;
+                    } else if let Some(next_units) = displayable::text_box_key_edit(
+                        &self.engine.program,
+                        &self.engine.objects,
+                        current,
+                        code,
+                    ) {
+                        if let Ok(value) = JavaString::from_units(&next_units) {
+                            let need = gc::AllocationNeed::String(next_units.len() * 2);
+                            if gc::under_pressure(&self.engine, need) {
+                                if let Ok(plan) =
+                                    self.engine.plan_collection(&self.contexts, &self.monitors)
+                                {
+                                    self.engine.apply_collection(
+                                        plan,
+                                        &mut self.monitors,
+                                        Some(&mut self.active_monitors),
+                                    );
+                                }
+                            }
+                            if let Ok(value_id) = self.engine.allocate_string(value, false) {
+                                if displayable::write_text_box_string(
+                                    &self.engine.program,
+                                    &mut self.engine.objects,
+                                    current,
+                                    value_id,
+                                ) {
+                                    ui.cpu_write(self.engine.renderer_3d.as_deref_mut())?;
+                                    let (painted, clamped) = displayable::paint_screen_instance(
+                                        &self.engine.program,
+                                        &self.engine.objects,
+                                        current,
+                                        &mut ui.screen,
+                                        scroll,
+                                    )?;
+                                    let state = ui.screen_state_mut(current);
+                                    state.scroll = clamped;
+                                    state.painted_key = Some(painted);
+                                    scroll = clamped;
+                                }
+                            }
+                        }
+                    }
+                }
                 handler.consume_ui_input();
             }
             return Ok(());
@@ -2692,7 +2831,7 @@ impl SchedulerMachine {
     }
 }
 
-fn scroll_line(current: u32, code: i32) -> u32 {
+pub(super) fn scroll_line(current: u32, code: i32) -> u32 {
     match code {
         -1 | 50 => current.saturating_sub(1),
         -2 | 56 => current.saturating_add(1),

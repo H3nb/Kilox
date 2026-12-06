@@ -750,7 +750,12 @@ pub(super) fn select_instance_method(
 pub(super) fn is_callback_descriptor(descriptor: &[u8]) -> bool {
     matches!(
         descriptor,
-        b"()V" | b"(I)V" | b"(Z)V" | b"(II)V" | b"(Ljavax/microedition/lcdui/Graphics;)V"
+        b"()V"
+            | b"(I)V"
+            | b"(Z)V"
+            | b"(II)V"
+            | b"(Ljavax/microedition/lcdui/Graphics;)V"
+            | b"(Ljavax/microedition/lcdui/Graphics;II)V"
     )
 }
 

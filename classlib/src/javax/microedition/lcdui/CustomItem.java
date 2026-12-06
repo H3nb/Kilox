@@ -13,6 +13,11 @@ public abstract class CustomItem extends Item {
     protected static final int POINTER_DRAG = 128;
     protected static final int NONE = 0;
 
+    private int _kiloxW;
+    private int _kiloxH;
+    private boolean _kiloxMeasured;
+    private boolean _kiloxDirty = true;
+
     protected CustomItem(String label) {
         super();
         setLabel(label);
@@ -52,7 +57,38 @@ public abstract class CustomItem extends Item {
     }
 
     protected final int getInteractionModes() {
-        return KEY_PRESS | KEY_RELEASE | POINTER_PRESS | POINTER_RELEASE | POINTER_DRAG;
+        return KEY_PRESS | KEY_RELEASE | KEY_REPEAT | POINTER_PRESS | POINTER_RELEASE | POINTER_DRAG;
+    }
+
+    protected final void _kiloxMeasure(int availWidth, int availHeight) {
+        int maxW = availWidth > 0 ? availWidth : 1;
+        int maxH = availHeight > 0 ? availHeight : 1;
+        int minW = getMinContentWidth();
+        int minH = getMinContentHeight();
+        int prefW = getPrefContentWidth(-1);
+        int w = prefW > minW ? prefW : minW;
+        if (w < 1) {
+            w = 1;
+        }
+        if (w > maxW) {
+            w = maxW;
+        }
+        int prefH = getPrefContentHeight(w);
+        int h = prefH > minH ? prefH : minH;
+        if (h < 1) {
+            h = 1;
+        }
+        if (h > maxH) {
+            h = maxH;
+        }
+        boolean changed = !_kiloxMeasured || w != _kiloxW || h != _kiloxH;
+        _kiloxW = w;
+        _kiloxH = h;
+        _kiloxMeasured = true;
+        _kiloxDirty = true;
+        if (changed) {
+            sizeChanged(w, h);
+        }
     }
 
     protected abstract int getMinContentWidth();
@@ -62,13 +98,23 @@ public abstract class CustomItem extends Item {
 
     protected void sizeChanged(int w, int h) {}
 
-    protected final void invalidate() {}
+    protected final void invalidate() {
+        _kiloxMeasured = false;
+        _kiloxDirty = true;
+        LcduiBridge.notifyItemDirty(this);
+    }
 
     protected abstract void paint(Graphics g, int w, int h);
 
-    protected final void repaint() {}
+    protected final void repaint() {
+        _kiloxDirty = true;
+        LcduiBridge.notifyItemDirty(this);
+    }
 
-    protected final void repaint(int x, int y, int w, int h) {}
+    protected final void repaint(int x, int y, int w, int h) {
+        _kiloxDirty = true;
+        LcduiBridge.notifyItemDirty(this);
+    }
 
     protected boolean traverse(int dir, int viewportWidth, int viewportHeight, int[] visRect_inout) {
         return false;

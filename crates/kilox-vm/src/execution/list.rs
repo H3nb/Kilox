@@ -246,6 +246,7 @@ pub(super) fn paint(
                 wrap: state.choices.fit == 1,
                 focused: state.focus == index,
             }),
+            widget: None,
         });
     let scroll = form_render::reveal_row(screen, title, rows.clone(), state.focus, state.scroll);
     let scroll = form_render::render(screen, title, rows, scroll)?;

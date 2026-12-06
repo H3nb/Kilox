@@ -141,6 +141,7 @@ pub(super) enum NativeId {
     RmsRecordIds,
     RmsStoreVersion,
     RmsStoreListeners,
+    LcduiItemNotifyDirty,
 }
 
 impl NativeId {
@@ -368,6 +369,11 @@ impl NativeId {
                 b"listeners",
                 b"(Ljavax/microedition/rms/RecordStore;)[Ljavax/microedition/rms/RecordListener;",
             ) => Some(Self::RmsStoreListeners),
+            (
+                b"javax/microedition/lcdui/LcduiBridge",
+                b"notifyItemDirty",
+                b"(Ljavax/microedition/lcdui/Item;)V",
+            ) => Some(Self::LcduiItemNotifyDirty),
             _ => None,
         }
     }
@@ -439,6 +445,7 @@ impl NativeId {
             | Self::MediaMidiGetProgram
             | Self::MediaMidiGetChannelVolume
             | Self::MediaMidiLongEvent => Some(ValueType::Int),
+            Self::LcduiItemNotifyDirty => None,
         }
     }
 }
@@ -664,6 +671,14 @@ pub(super) fn invoke(
         NativeId::NokiaSoundCreateData => invoke_nokia_sound_data(machine, frame_index, services),
         NativeId::RmsRecordIds | NativeId::RmsStoreVersion | NativeId::RmsStoreListeners => {
             rms::invoke_native(id, machine, frame_index, services)
+        }
+        NativeId::LcduiItemNotifyDirty => {
+            let arg = machine
+                .frames
+                .get(frame_index)
+                .and_then(|frame| frame.locals.first().copied().flatten());
+            form_items::notify_item_dirty(machine, arg);
+            Ok(None)
         }
     }
 }

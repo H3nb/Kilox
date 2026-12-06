@@ -382,6 +382,42 @@ impl HeadlessSession {
         self.scheduler.edit_text_field(field, text)
     }
 
+    /// Commits user text into the foreground TextBox.
+    pub fn edit_text_box(
+        &mut self,
+        text_box: HostObjectHandle,
+        text: &[u16],
+    ) -> Result<bool, SchedulerActivationError> {
+        if self.is_paused() {
+            return Err(SchedulerActivationError::Paused);
+        }
+        self.scheduler.edit_text_box(text_box, text)
+    }
+
+    /// Updates an interactive definite Gauge on the foreground Form.
+    pub fn set_gauge_value(
+        &mut self,
+        gauge: HostObjectHandle,
+        value: i32,
+    ) -> Result<bool, SchedulerActivationError> {
+        if self.is_paused() {
+            return Err(SchedulerActivationError::Paused);
+        }
+        self.scheduler.set_gauge_value(gauge, value)
+    }
+
+    /// Updates a DateField on the foreground Form (`None` clears the date).
+    pub fn edit_date_field(
+        &mut self,
+        date_field: HostObjectHandle,
+        millis: Option<i64>,
+    ) -> Result<bool, SchedulerActivationError> {
+        if self.is_paused() {
+            return Err(SchedulerActivationError::Paused);
+        }
+        self.scheduler.edit_date_field(date_field, millis)
+    }
+
     /// Commits the user's selected state for an option in a foreground ChoiceGroup.
     ///
     /// Returns true when the option state changes. Exclusive and popup groups

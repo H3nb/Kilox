@@ -33,6 +33,7 @@ public class DateField extends Item {
 
     public void setDate(Date date) {
         this.date = date != null ? new Date(date.getTime()) : null;
+        LcduiBridge.notifyItemDirty(this);
     }
 
     public int getInputMode() {
@@ -44,5 +45,6 @@ public class DateField extends Item {
             throw new IllegalArgumentException();
         }
         this.mode = mode;
+        LcduiBridge.notifyItemDirty(this);
     }
 }

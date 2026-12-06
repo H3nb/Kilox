@@ -570,6 +570,51 @@ impl MidletRuntime {
             .map_err(MidletError::Activation)
     }
 
+    /// Commits user text in the foreground TextBox of an active MIDlet.
+    pub fn edit_text_box(
+        &mut self,
+        text_box: HostObjectHandle,
+        text: &[u16],
+    ) -> Result<bool, MidletError> {
+        self.check_request()?;
+        if self.state() != Some(MidletState::Active) {
+            return Err(MidletError::InvalidState);
+        }
+        self.session
+            .edit_text_box(text_box, text)
+            .map_err(MidletError::Activation)
+    }
+
+    /// Updates an interactive definite Gauge on the foreground Form of an active MIDlet.
+    pub fn set_gauge_value(
+        &mut self,
+        gauge: HostObjectHandle,
+        value: i32,
+    ) -> Result<bool, MidletError> {
+        self.check_request()?;
+        if self.state() != Some(MidletState::Active) {
+            return Err(MidletError::InvalidState);
+        }
+        self.session
+            .set_gauge_value(gauge, value)
+            .map_err(MidletError::Activation)
+    }
+
+    /// Updates a DateField on the foreground Form of an active MIDlet.
+    pub fn edit_date_field(
+        &mut self,
+        date_field: HostObjectHandle,
+        millis: Option<i64>,
+    ) -> Result<bool, MidletError> {
+        self.check_request()?;
+        if self.state() != Some(MidletState::Active) {
+            return Err(MidletError::InvalidState);
+        }
+        self.session
+            .edit_date_field(date_field, millis)
+            .map_err(MidletError::Activation)
+    }
+
     /// Commits a selection on the foreground Form of an active MIDlet.
     pub fn select_choice(
         &mut self,

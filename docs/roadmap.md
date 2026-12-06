@@ -23,11 +23,11 @@ Development is organized around concrete, observable milestones. Use the [AI exe
   - Register-hoisted `hot_loop.rs` / `hot_ops.rs` fast path, `IntFrame` buffer pooling, and GC preflight memoization (commercial smoke sweep: 69.4% → 87.8% passing 60 ticks, 62.8% → 78.4% rendering frames).
   - Durable disk RMS saves (`RecordSlot`) and host-neutral audio (`kilox-audio`: `rustysynth` SF2 MIDI + PCM mixer) wired to `cpal` in `kilox-desktop`.
   - Shared `kilox-3d` software rasterizer powering JSR-184 M3G 1.1, JSR-239 OpenGL ES 1.1/EGL + `java.nio`, and Mascot Capsule Micro3D v3 (bounded MBAC v5).
-  - Clean-room `classlib/src/` expansion to 234 classes and interfaces (including CLDC `StringBuffer`, `java.io` streams, MIDP `Timer`, `RecordEnumeration`, and vendor shims).
+  - Clean-room `classlib/src/` expansion to 235 classes and interfaces (including CLDC `StringBuffer`, `java.io` streams, MIDP `Timer`, `RecordEnumeration`, wired `TextBox`/`Gauge`/`DateField`/`CustomItem`, and vendor shims).
   - Owned `Send + 'static` runtime, `kilox-ffi` embedding facade, `kilox-libretro` C ABI core, host RMS storage contract, and `kilox-audio` media decoder relocation.
   - ARM64 Android CPU embedding tested on hardware with a clean-room MIDlet, lifecycle, input, RMS, and streaming PCM.
   - Split VM and MIDP crates, split `classlib/` into `cldc`/`midp`/`shared-3d` profile bundles, retired legacy VM checkpoints, and shrunk `kilox-vm` (~55.4k LOC) by migrating collections, streams, timers, and `RecordEnumeration` to Java.
-- **Next:** Establish the release benchmark baseline (`P5.1`), wire remaining LCDUI widgets (`P3.5`), implement modern save states (`P5.3`), and verify Ubuntu CI (`A.1`).
+- **Next:** Establish the release benchmark baseline (`P5.1`), implement modern save states (`P5.3`), expand real-game 3D/Nokia compatibility (`P4.3`/`P4.4`), and verify Ubuntu CI (`A.1`).
 
 ## Phase 6 — Optional Host GPU Backend (Near Term)
 

@@ -13,6 +13,7 @@ public class Spacer extends Item {
         }
         this.minWidth = minWidth;
         this.minHeight = minHeight;
+        LcduiBridge.notifyItemDirty(this);
     }
 
     public void setMinimumSize(int minWidth, int minHeight) {
@@ -21,6 +22,7 @@ public class Spacer extends Item {
         }
         this.minWidth = minWidth;
         this.minHeight = minHeight;
+        LcduiBridge.notifyItemDirty(this);
     }
 
     public void setLabel(String label) {

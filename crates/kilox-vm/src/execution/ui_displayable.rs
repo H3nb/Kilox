@@ -136,7 +136,7 @@ pub(in crate::execution) fn install_displayable_fields(
     for (name, descriptor, value_type) in specs {
         let slot = environment
             .class(ClassId::Displayable)
-            .expect("Displayable")
+            .ok_or_else(|| error(0, PrepareErrorKind::InvalidClassReference))?
             .instance_field_count;
         let id = fields.len();
         fields.push(FieldProgram {
@@ -149,7 +149,9 @@ pub(in crate::execution) fn install_displayable_fields(
             is_static: false,
             slot,
         });
-        let displayable = environment.class_mut(ClassId::Displayable).unwrap();
+        let displayable = environment
+            .class_mut(ClassId::Displayable)
+            .ok_or_else(|| error(0, PrepareErrorKind::InvalidClassReference))?;
         displayable.declared_fields.push(id);
         displayable.instance_layout.push(id);
         displayable.instance_field_count += 1;
@@ -262,34 +264,162 @@ pub(super) fn set_ticker(
     }
 }
 
+pub(super) const TEXT_BOX_NAME: &[u8] = b"javax/microedition/lcdui/TextBox";
+
+pub(super) type ScreenPaintKey = (Option<ObjectId>, Option<ObjectId>, i32, u32);
+
+pub(super) struct TextBoxInfo<'a> {
+    pub text_slot: usize,
+    pub text: Option<&'a [u16]>,
+    pub title: Option<&'a [u16]>,
+    pub max_size: usize,
+    pub constraints: i32,
+}
+
+fn instance_field_slot(
+    program: &IntProgram,
+    class: ClassId,
+    name: &[u8],
+    descriptor: &[u8],
+) -> Option<usize> {
+    program
+        .fields
+        .iter()
+        .find(|f| {
+            !f.is_static
+                && f.name == name
+                && f.descriptor == descriptor
+                && program
+                    .class_environment
+                    .is_class_assignable(class, f.owner)
+        })
+        .map(|f| f.slot)
+}
+
+pub(super) fn text_box_info<'a>(
+    program: &IntProgram,
+    objects: &'a [ObjectRecord],
+    id: ObjectId,
+) -> Option<TextBoxInfo<'a>> {
+    let text_box_class = program.class_environment.id_for_name(TEXT_BOX_NAME)?;
+    let object = heap_object(objects, id)?;
+    if !object.construction_complete
+        || !program
+            .class_environment
+            .is_class_assignable(object.class, text_box_class)
+    {
+        return None;
+    }
+    let fields = object.instance_fields()?;
+    let text_slot = instance_field_slot(program, object.class, b"text", b"Ljava/lang/String;")?;
+    let max_slot = instance_field_slot(program, object.class, b"maxSize", b"I")?;
+    let constraints_slot = instance_field_slot(program, object.class, b"constraints", b"I")?;
+    let text_id = match fields.get(text_slot).copied() {
+        Some(Value::Object(sid)) => Some(sid),
+        _ => None,
+    };
+    let max_size = match fields.get(max_slot).copied() {
+        Some(Value::Int(v)) if v > 0 => v as usize,
+        _ => return None,
+    };
+    let constraints = match fields.get(constraints_slot).copied() {
+        Some(Value::Int(v)) => v,
+        _ => 0,
+    };
+    let title = form::string(objects, get_title(program, objects, id));
+    Some(TextBoxInfo {
+        text_slot,
+        text: form::string(objects, text_id),
+        title,
+        max_size,
+        constraints,
+    })
+}
+
+pub(super) fn text_box_key_edit(
+    program: &IntProgram,
+    objects: &[ObjectRecord],
+    id: ObjectId,
+    key_code: i32,
+) -> Option<Vec<u16>> {
+    let info = text_box_info(program, objects, id)?;
+    if info.constraints & text_field_value::UNEDITABLE != 0 {
+        return None;
+    }
+    let current = info.text.unwrap_or(&[]);
+    let mut next = Vec::new();
+    match key_code {
+        // Backspace (ASCII BS) or MIDP CLEAR (-8)
+        8 | -8 => {
+            if current.is_empty() {
+                return None;
+            }
+            next.try_reserve_exact(current.len() - 1).ok()?;
+            next.extend_from_slice(&current[..current.len() - 1]);
+            if !text_field_value::valid_text(info.constraints, &next) {
+                if next == [b'-' as u16] && text_field_value::valid_text(info.constraints, &[]) {
+                    next.clear();
+                } else {
+                    return None;
+                }
+            }
+            Some(next)
+        }
+        32..=126 => {
+            if current.len() >= info.max_size {
+                return None;
+            }
+            next.try_reserve_exact(current.len() + 1).ok()?;
+            next.extend_from_slice(current);
+            next.push(key_code as u16);
+            if !text_field_value::valid_text(info.constraints, &next) {
+                return None;
+            }
+            Some(next)
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn write_text_box_string(
+    program: &IntProgram,
+    objects: &mut [ObjectRecord],
+    id: ObjectId,
+    value: ObjectId,
+) -> bool {
+    let Some(slot) = text_box_info(program, objects, id).map(|info| info.text_slot) else {
+        return false;
+    };
+    if let Some(fields) = heap_object_mut(objects, id).and_then(ObjectRecord::instance_fields_mut) {
+        if let Some(cell) = fields.get_mut(slot) {
+            *cell = Value::Object(value);
+            return true;
+        }
+    }
+    false
+}
+
 pub(super) fn screen_paint_key(
     program: &IntProgram,
     objects: &[ObjectRecord],
     id: ObjectId,
-) -> (Option<ObjectId>, Option<ObjectId>) {
+    scroll: u32,
+) -> ScreenPaintKey {
     let title_id = get_title(program, objects, id);
     let receiver_class = heap_object(objects, id).map(|object| object.class);
     let text_id = receiver_class
-        .and_then(|class| {
-            program.fields.iter().find(|f| {
-                !f.is_static
-                    && f.name == b"text"
-                    && f.descriptor == b"Ljava/lang/String;"
-                    && program
-                        .class_environment
-                        .is_class_assignable(class, f.owner)
-            })
-        })
-        .and_then(|field| {
+        .and_then(|class| instance_field_slot(program, class, b"text", b"Ljava/lang/String;"))
+        .and_then(|slot| {
             heap_object(objects, id)
                 .and_then(ObjectRecord::instance_fields)
-                .and_then(|vals| vals.get(field.slot))
+                .and_then(|vals| vals.get(slot))
                 .and_then(|v| match v {
                     Value::Object(sid) => Some(*sid),
                     _ => None,
                 })
         });
-    (title_id, text_id)
+    let constraints = text_box_info(program, objects, id).map_or(0, |info| info.constraints);
+    (title_id, text_id, constraints, scroll)
 }
 
 pub(super) fn paint_screen_instance(
@@ -297,17 +427,31 @@ pub(super) fn paint_screen_instance(
     objects: &[ObjectRecord],
     id: ObjectId,
     screen: &mut Surface,
-) -> Result<(Option<ObjectId>, Option<ObjectId>), ExecutionError> {
-    let key @ (title_id, text_id) = screen_paint_key(program, objects, id);
+    requested_scroll: u32,
+) -> Result<(ScreenPaintKey, u32), ExecutionError> {
+    let (title_id, text_id, constraints, _) =
+        screen_paint_key(program, objects, id, requested_scroll);
     let title = form::string(objects, title_id);
-    let text = form::string(objects, text_id);
+    let raw_text = form::string(objects, text_id);
+    let text = raw_text.map(|units| {
+        if constraints & text_field_value::PASSWORD != 0 {
+            let masked_len = units.len().min(text_field_value::PASSWORD_MASK.len());
+            &text_field_value::PASSWORD_MASK[..masked_len]
+        } else {
+            units
+        }
+    });
     let row = form_render::ItemRow {
         label: None,
         text,
-        read_only: false,
+        read_only: constraints & text_field_value::UNEDITABLE != 0,
         choice: None,
+        widget: None,
     };
     let rows = text.is_some().then_some(row).into_iter();
-    form_render::render(screen, title, rows, 0)?;
-    Ok(key)
+    let clamped_scroll = form_render::render(screen, title, rows, requested_scroll)?;
+    Ok((
+        (title_id, text_id, constraints, clamped_scroll),
+        clamped_scroll,
+    ))
 }

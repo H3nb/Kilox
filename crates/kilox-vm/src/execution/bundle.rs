@@ -1042,6 +1042,7 @@ fn prepare_bundle_program_inner(
         ClassId::ItemStateListener,
         form_binding::ITEM_STATE_CHANGED,
     )?;
+    form_items::prepare_custom_item_callbacks(&mut queue)?;
     if ui::references_call_serially(class_files) {
         ui::prepare_listeners(&mut queue, ClassId::Runnable, (b"run", b"()V"))?;
     }

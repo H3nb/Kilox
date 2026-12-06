@@ -40,6 +40,7 @@ public class ImageItem extends Item {
 
     public void setImage(Image img) {
         this.image = img;
+        LcduiBridge.notifyItemDirty(this);
     }
 
     public String getAltText() {
@@ -48,6 +49,7 @@ public class ImageItem extends Item {
 
     public void setAltText(String text) {
         this.altText = text;
+        LcduiBridge.notifyItemDirty(this);
     }
 
     public int getLayout() {

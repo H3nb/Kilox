@@ -20,6 +20,7 @@ mod double_text;
 mod font;
 mod form;
 mod form_binding;
+mod form_items;
 mod form_render;
 mod game_canvas;
 mod game_canvas_binding;

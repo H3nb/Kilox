@@ -269,6 +269,7 @@ pub(super) fn allocation_need(
             Some(rms::store_listeners_allocation(frame, objects))
         }
         Op::NativeCall(natives::NativeId::RmsStoreVersion) => Some(AllocationNeed::Object),
+        Op::NativeCall(natives::NativeId::LcduiItemNotifyDirty) => None,
         Op::NativeCall(
             natives::NativeId::RuntimeFreeMemory
             | natives::NativeId::RuntimeTotalMemory
@@ -598,6 +599,8 @@ impl<'a> Marker<'a> {
                         .chain(form.listener)
                         .chain(form.commands.iter().copied())
                         .chain(form.command_listener)
+                        .chain(form.shown_custom_items.iter().copied())
+                        .chain(form.custom_slots.iter().map(|slot| slot.id))
                     {
                         self.object(id)?;
                     }
