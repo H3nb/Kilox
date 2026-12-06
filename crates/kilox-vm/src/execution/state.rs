@@ -314,8 +314,6 @@ pub(super) enum ObjectBody {
     Form(form::FormState),
     StringItem(form::ItemState),
     TextField(form::TextFieldState),
-    ChoiceGroup(choice::ChoiceGroupState),
-    List(list::State),
     Player(media::Player),
     RecordStore {
         name: String,
@@ -396,10 +394,8 @@ impl ObjectRecord {
         match &self.body {
             ObjectBody::Instance(fields) => Some(fields),
             ObjectBody::Form(form) => Some(&form.fields),
-            ObjectBody::List(list) => Some(&list.fields),
             ObjectBody::StringItem(item)
-            | ObjectBody::TextField(form::TextFieldState { item, .. })
-            | ObjectBody::ChoiceGroup(choice::ChoiceGroupState { item, .. }) => Some(&item.fields),
+            | ObjectBody::TextField(form::TextFieldState { item, .. }) => Some(&item.fields),
             _ => None,
         }
     }
@@ -408,12 +404,8 @@ impl ObjectRecord {
         match &mut self.body {
             ObjectBody::Instance(fields) => Some(fields),
             ObjectBody::Form(form) => Some(&mut form.fields),
-            ObjectBody::List(list) => Some(&mut list.fields),
             ObjectBody::StringItem(item)
-            | ObjectBody::TextField(form::TextFieldState { item, .. })
-            | ObjectBody::ChoiceGroup(choice::ChoiceGroupState { item, .. }) => {
-                Some(&mut item.fields)
-            }
+            | ObjectBody::TextField(form::TextFieldState { item, .. }) => Some(&mut item.fields),
             _ => None,
         }
     }
@@ -433,11 +425,9 @@ impl ObjectRecord {
             | ObjectBody::Font(_)
             | ObjectBody::Display { .. }
             | ObjectBody::Form(_)
-            | ObjectBody::List(_)
             | ObjectBody::Player(_)
             | ObjectBody::StringItem(_)
             | ObjectBody::TextField(_)
-            | ObjectBody::ChoiceGroup(_)
             | ObjectBody::RecordStore { .. } => 0,
             ObjectBody::IntArray(values) => values.len() * 4,
             ObjectBody::ByteArray(values) => values.len(),
@@ -461,11 +451,9 @@ impl ObjectRecord {
             | ObjectBody::Font(_)
             | ObjectBody::Display { .. }
             | ObjectBody::Form(_)
-            | ObjectBody::List(_)
             | ObjectBody::Player(_)
             | ObjectBody::StringItem(_)
             | ObjectBody::TextField(_)
-            | ObjectBody::ChoiceGroup(_)
             | ObjectBody::RecordStore { .. } => None,
             ObjectBody::IntArray(values) => Some(values.len()),
             ObjectBody::ByteArray(values) => Some(values.len()),

@@ -858,7 +858,6 @@ impl UiState {
     ) -> bool {
         self.canvas(id).is_some()
             || form::get(objects, id).is_some()
-            || list::get(objects, id).is_some()
             || displayable::is_screen_object(environment, objects, id)
     }
 
@@ -1029,11 +1028,6 @@ impl IntMachine {
                 } else {
                     if let Some(form) = form {
                         form::content_height(&self.objects, form, &ui.screen)
-                    } else if let Some(list) = list::get(&self.objects, receiver) {
-                        form_render::content_height(
-                            &ui.screen,
-                            form::string(&self.objects, list.title),
-                        )
                     } else if displayable::is_screen_object(
                         &self.program.class_environment,
                         &self.objects,
@@ -1053,7 +1047,6 @@ impl IntMachine {
                     || ui.foreground
                         && ui.current == Some(receiver)
                         && (form::get(&self.objects, receiver).is_some()
-                            || list::get(&self.objects, receiver).is_some()
                             || displayable::is_screen_instance(
                                 &self.program.class_environment,
                                 &self.objects,
@@ -1129,12 +1122,7 @@ impl IntMachine {
                         },
                     )?)
                 };
-                if let Some(list) = list::get_mut(&mut self.objects, receiver) {
-                    register_command(call, argument, &mut list.commands, &mut list.listener)?;
-                    if call == UiCall::RemoveCommand && list.select == argument {
-                        list.select = None;
-                    }
-                } else if let Some(form) = form::get_mut(&mut self.objects, receiver) {
+                if let Some(form) = form::get_mut(&mut self.objects, receiver) {
                     register_command(
                         call,
                         argument,
@@ -1476,25 +1464,27 @@ pub struct DisplayChoiceGroup<'a> {
     pub handle: HostObjectHandle,
     pub label: Option<&'a [u16]>,
     pub kind: ChoiceGroupKind,
-    group: &'a choice::State,
+    choices: choice::ChoiceView<'a>,
     objects: &'a [ObjectRecord],
 }
 
 impl<'a> DisplayChoiceGroup<'a> {
     pub fn elements(&self) -> impl Iterator<Item = DisplayChoiceElement<'a>> + '_ {
-        display_choice_elements(self.group, self.objects)
+        display_choice_elements(self.choices, self.objects)
     }
 }
 
 fn display_choice_elements<'a>(
-    choices: &'a choice::State,
+    choices: choice::ChoiceView<'a>,
     objects: &'a [ObjectRecord],
 ) -> impl Iterator<Item = DisplayChoiceElement<'a>> {
-    choices.elements.iter().filter_map(move |element| {
+    (0..choices.len()).filter_map(move |index| {
         Some(DisplayChoiceElement {
-            text: form::string(objects, Some(element.text))?,
-            image: element.display_image(objects).map(RasterImage::surface),
-            selected: element.selected,
+            text: choices.element_text(objects, index)?,
+            image: choices
+                .element_image(objects, index)
+                .map(RasterImage::surface),
+            selected: choices.is_selected(index).unwrap_or(false),
         })
     })
 }
@@ -1521,14 +1511,14 @@ pub struct DisplayList<'a> {
     pub kind: DisplayListKind,
     pub focus: Option<usize>,
     pub select_command: Option<HostObjectHandle>,
-    state: &'a list::State,
+    choices: choice::ChoiceView<'a>,
     objects: &'a [ObjectRecord],
 }
 
 impl<'a> DisplayList<'a> {
     /// Lists elements in guest order with their rendered image snapshots.
     pub fn elements(&self) -> impl Iterator<Item = DisplayChoiceElement<'a>> + '_ {
-        display_choice_elements(&self.state.choices, self.objects)
+        display_choice_elements(self.choices, self.objects)
     }
 }
 
@@ -1554,28 +1544,6 @@ impl SchedulerMachine {
 
     fn visible_command_target(&self) -> Option<CommandTarget<'_>> {
         let id = self.visible_displayable_for_input()?;
-        if alert::is_alert(
-            &self.engine.program.class_environment,
-            &self.engine.objects,
-            id,
-        ) {
-            let ui = self.engine.ui.as_ref()?;
-            let (commands, listener) = ui
-                .screen_state(id)
-                .map_or((&[][..], None), |s| (s.commands.as_slice(), s.listener));
-            let implicit_dismiss = commands
-                .is_empty()
-                .then(|| {
-                    alert::dismiss_command_id(&self.engine.program, &self.engine.static_fields)
-                })
-                .flatten();
-            return Some(CommandTarget {
-                id,
-                commands,
-                listener,
-                implicit_dismiss,
-            });
-        }
         if let Some(form) = form::get(&self.engine.objects, id) {
             return Some(CommandTarget {
                 id,
@@ -1584,23 +1552,30 @@ impl SchedulerMachine {
                 implicit_dismiss: None,
             });
         }
-        if let Some(list) = list::get(&self.engine.objects, id) {
+        if displayable::is_screen_object(
+            &self.engine.program.class_environment,
+            &self.engine.objects,
+            id,
+        ) {
+            let ui = self.engine.ui.as_ref()?;
+            let (commands, listener) = ui
+                .screen_state(id)
+                .map_or((&[][..], None), |s| (s.commands.as_slice(), s.listener));
+            let implicit_dismiss = (alert::is_alert(
+                &self.engine.program.class_environment,
+                &self.engine.objects,
+                id,
+            ) && commands.is_empty())
+            .then(|| alert::dismiss_command_id(&self.engine.program, &self.engine.static_fields))
+            .flatten();
             return Some(CommandTarget {
                 id,
-                commands: &list.commands,
-                listener: list.listener,
-                implicit_dismiss: None,
+                commands,
+                listener,
+                implicit_dismiss,
             });
         }
         let ui = self.engine.ui.as_ref()?;
-        if let Some(screen) = ui.screen_state(id) {
-            return Some(CommandTarget {
-                id,
-                commands: &screen.commands,
-                listener: screen.listener,
-                implicit_dismiss: None,
-            });
-        }
         let canvas = ui.canvas(id).filter(|canvas| canvas.shown)?;
         Some(CommandTarget {
             id,
@@ -1614,7 +1589,7 @@ impl SchedulerMachine {
     pub fn visible_list(&self) -> Option<DisplayList<'_>> {
         let id = self.visible_displayable_for_input()?;
         let objects = &self.engine.objects;
-        let state = list::get(objects, id)?;
+        let state = list::view(&self.engine.program, objects, id)?;
         let kind = if state.implicit {
             DisplayListKind::Implicit
         } else if state.choices.kind == ChoiceGroupKind::Multiple {
@@ -1624,11 +1599,11 @@ impl SchedulerMachine {
         };
         Some(DisplayList {
             handle: self.engine.host_handle(id),
-            title: form::string(objects, state.title),
+            title: state.title,
             kind,
-            focus: (!state.choices.elements.is_empty()).then_some(state.focus),
+            focus: (!state.choices.is_empty()).then_some(state.focus),
             select_command: state.visible_select().map(|id| self.engine.host_handle(id)),
-            state,
+            choices: state.choices,
             objects,
         })
     }
@@ -1653,34 +1628,63 @@ impl SchedulerMachine {
         if ui.active.is_some() {
             return Err(Error::ContextStillActive);
         }
-        let activation = self.apply_list_selection(id, index)?;
-        self.engine.ui.as_mut().expect("foreground List").active = activation;
+        let listener = ui.screen_state(id).and_then(|s| s.listener);
+        let activation = self.apply_list_selection(listener, id, index)?;
+        if let Some(ui) = &mut self.engine.ui {
+            ui.screen_state_mut(id).dirty = true;
+            ui.active = activation;
+        }
         Ok(())
     }
 
     fn apply_list_selection(
         &mut self,
+        listener: Option<ObjectId>,
         id: ObjectId,
         index: usize,
     ) -> Result<Option<UiActivation>, SchedulerActivationError> {
         use SchedulerActivationError as Error;
-        let state = list::get(&self.engine.objects, id).ok_or(Error::InvalidReceiver)?;
-        let row = state
-            .choices
-            .elements
-            .get(index)
-            .ok_or(Error::InvalidArgument)?;
-        let selected = state.choices.kind != ChoiceGroupKind::Multiple || !row.selected;
-        let callback = match state.visible_select().zip(state.listener) {
+        let (selected, implicit, len, command) = {
+            let state = list::view(&self.engine.program, &self.engine.objects, id)
+                .ok_or(Error::InvalidReceiver)?;
+            let current = state
+                .choices
+                .is_selected(index)
+                .ok_or(Error::InvalidArgument)?;
+            let selected = state.choices.kind != ChoiceGroupKind::Multiple || !current;
+            (
+                selected,
+                state.implicit,
+                state.choices.len(),
+                state.visible_select(),
+            )
+        };
+        let callback = match command.zip(listener) {
             Some((command, listener)) => {
                 Some(self.prepare_command_delivery(listener, command, id)?)
             }
             None => None,
         };
-        let state = list::get_mut(&mut self.engine.objects, id).expect("live List");
-        state.focus = index;
-        state.choices.set_selection(index, selected);
-        state.choices_changed();
+        choice::set_selection(
+            &self.engine.program,
+            &mut self.engine.objects,
+            id,
+            index,
+            selected,
+        );
+        let next_focus = if implicit {
+            choice::view(&self.engine.program, &self.engine.objects, id)
+                .and_then(|c| c.selected_index())
+                .unwrap_or(0)
+        } else {
+            index.min(len.saturating_sub(1))
+        };
+        list::set_focus(
+            &self.engine.program,
+            &mut self.engine.objects,
+            id,
+            next_focus,
+        );
         Ok(callback)
     }
 
@@ -1789,18 +1793,19 @@ impl SchedulerMachine {
 
     /// Lists ChoiceGroups in the foreground Form in guest item order.
     pub fn visible_choice_groups(&self) -> impl Iterator<Item = DisplayChoiceGroup<'_>> {
+        let program = &self.engine.program;
         let objects = &self.engine.objects;
         self.visible_displayable_for_input()
             .and_then(|id| form::get(objects, id))
             .into_iter()
             .flat_map(|form| form.items.iter().copied())
             .filter_map(|id| {
-                let group = choice::group(objects, id)?;
+                let choices = choice::group_view(program, objects, id)?;
                 Some(DisplayChoiceGroup {
                     handle: self.engine.host_handle(id),
-                    label: form::string(objects, group.item.label),
-                    kind: group.choices.kind,
-                    group: &group.choices,
+                    label: form::string(objects, form::item_label(objects, id)),
+                    kind: choices.kind,
+                    choices,
                     objects,
                 })
             })
@@ -1820,10 +1825,11 @@ impl SchedulerMachine {
             .engine
             .resolve_host_handle(group)
             .ok_or(Error::InvalidReceiver)?;
-        let group = choice::group(&self.engine.objects, id).ok_or(Error::InvalidReceiver)?;
-        let displayable = self.visible_item_form(group.item.owner)?;
-        if !group
-            .choices
+        let choices = choice::group_view(&self.engine.program, &self.engine.objects, id)
+            .ok_or(Error::InvalidReceiver)?;
+        let owner = form::item_owner(&self.engine.objects, id);
+        let displayable = self.visible_item_form(owner)?;
+        if !choices
             .changes_selection(index, selected)
             .ok_or(Error::InvalidArgument)?
         {
@@ -1940,14 +1946,15 @@ impl SchedulerMachine {
         self.visible_command_target()
             .into_iter()
             .flat_map(|target| {
-                let list = list::get(&self.engine.objects, target.id);
-                let select = list.and_then(list::State::visible_select);
+                let list = list::view(&self.engine.program, &self.engine.objects, target.id);
+                let configured_select = list.as_ref().and_then(|l| l.select);
+                let select = list.as_ref().and_then(list::ListView::visible_select);
                 target
                     .commands
                     .iter()
                     .copied()
                     .filter(move |&command| {
-                        !list.is_some_and(|list| list.select == Some(command) && select.is_none())
+                        !(configured_select == Some(command) && select.is_none())
                     })
                     .chain(select.filter(|id| !target.commands.contains(id)))
                     .chain(target.implicit_dismiss)
@@ -1981,11 +1988,13 @@ impl SchedulerMachine {
             .visible_command_target()
             .filter(|target| target.id == displayable)
             .ok_or(SchedulerActivationError::InvalidContext)?;
-        let list = list::get(&self.engine.objects, displayable);
-        if list.is_some_and(|list| list.select == Some(command) && list.visible_select().is_none())
+        let list = list::view(&self.engine.program, &self.engine.objects, displayable);
+        let configured_select = list.as_ref().and_then(|l| l.select);
+        let visible_select = list.as_ref().and_then(list::ListView::visible_select);
+        if (configured_select == Some(command) && visible_select.is_none())
             || !target.commands.contains(&command)
                 && target.implicit_dismiss != Some(command)
-                && list.and_then(list::State::visible_select) != Some(command)
+                && visible_select != Some(command)
         {
             return Err(SchedulerActivationError::InvalidArgument);
         }
@@ -2198,16 +2207,15 @@ impl SchedulerMachine {
             &self.engine.program.class_environment,
             &self.engine.objects,
             id,
+        ) || list::is_list(
+            &self.engine.program.class_environment,
+            &self.engine.objects,
+            id,
         ) {
             let foreground =
                 ui.desired_foreground && allowed && ui.can_show(&self.engine.objects, id);
             let dirty = ui.screen_state(id).is_none_or(|s| s.dirty);
             return foreground != ui.foreground || foreground && dirty;
-        }
-        if let Some(list) = list::get(&self.engine.objects, id) {
-            let foreground =
-                ui.desired_foreground && allowed && ui.can_show(&self.engine.objects, id);
-            return foreground != ui.foreground || foreground && list.dirty;
         }
         if let Some(form) = form::get(&self.engine.objects, id) {
             let foreground =
@@ -2571,28 +2579,79 @@ impl SchedulerMachine {
             }
             return Ok(());
         }
-        if let Some(list) = list::get(&self.engine.objects, current) {
-            if list.dirty || previous_visible != Some(current) {
+        if list::is_list(
+            &self.engine.program.class_environment,
+            &self.engine.objects,
+            current,
+        ) {
+            let (dirty, mut scroll) = ui
+                .screen_state(current)
+                .map_or((true, 0), |s| (s.dirty, s.scroll));
+            if dirty || previous_visible != Some(current) {
                 ui.cpu_write(self.engine.renderer_3d.as_deref_mut())?;
-                list::paint(&mut self.engine.objects, current, &mut ui.screen)?;
+                scroll = list::paint(
+                    &self.engine.program,
+                    &self.engine.objects,
+                    current,
+                    &mut ui.screen,
+                    scroll,
+                )?;
+                let state = ui.screen_state_mut(current);
+                state.scroll = scroll;
+                state.dirty = false;
             }
             while let Some(event) = handler.ui_input() {
                 if let InputEvent::Key(KeyInput::Pressed(code)) = event {
-                    let state =
-                        list::get_mut(&mut self.engine.objects, current).expect("live List");
+                    let mut changed = false;
                     match code {
-                        -1 | 50 => state.move_focus(false),
-                        -2 | 56 => state.move_focus(true),
-                        -5 | 53 if !state.choices.elements.is_empty() => {
-                            let index = state.focus;
-                            ui.active = self
-                                .apply_list_selection(current, index)
-                                .map_err(|_| ExecutionError::UnsupportedClassOperation)?;
+                        -1 | 50 => {
+                            changed = list::move_focus(
+                                &self.engine.program,
+                                &mut self.engine.objects,
+                                current,
+                                false,
+                            );
+                        }
+                        -2 | 56 => {
+                            changed = list::move_focus(
+                                &self.engine.program,
+                                &mut self.engine.objects,
+                                current,
+                                true,
+                            );
+                        }
+                        -5 | 53 => {
+                            if let Some(lv) =
+                                list::view(&self.engine.program, &self.engine.objects, current)
+                            {
+                                if !lv.choices.is_empty() {
+                                    let index = lv.focus;
+                                    let listener =
+                                        ui.screen_state(current).and_then(|s| s.listener);
+                                    ui.active = self
+                                        .apply_list_selection(listener, current, index)
+                                        .map_err(|_| ExecutionError::UnsupportedClassOperation)?;
+                                    changed = true;
+                                }
+                            }
                         }
                         _ => {}
                     }
-                    if list::get(&self.engine.objects, current).is_some_and(|list| list.dirty) {
-                        list::paint(&mut self.engine.objects, current, &mut ui.screen)?;
+                    if changed {
+                        ui.screen_state_mut(current).dirty = true;
+                    }
+                    if ui.screen_state(current).is_some_and(|s| s.dirty) {
+                        ui.cpu_write(self.engine.renderer_3d.as_deref_mut())?;
+                        scroll = list::paint(
+                            &self.engine.program,
+                            &self.engine.objects,
+                            current,
+                            &mut ui.screen,
+                            scroll,
+                        )?;
+                        let state = ui.screen_state_mut(current);
+                        state.scroll = scroll;
+                        state.dirty = false;
                     }
                 }
                 handler.consume_ui_input();

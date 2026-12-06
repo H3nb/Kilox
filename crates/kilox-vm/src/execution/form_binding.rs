@@ -9,8 +9,6 @@ const ITEM_NAME: &[u8] = b"javax/microedition/lcdui/Item";
 const STRING_ITEM_NAME: &[u8] = b"javax/microedition/lcdui/StringItem";
 const TEXT_FIELD_NAME: &[u8] = b"javax/microedition/lcdui/TextField";
 const ITEM_STATE_LISTENER_NAME: &[u8] = b"javax/microedition/lcdui/ItemStateListener";
-const CHOICE_GROUP_NAME: &[u8] = b"javax/microedition/lcdui/ChoiceGroup";
-const CHOICE_NAME: &[u8] = b"javax/microedition/lcdui/Choice";
 
 const FORM_INIT: (&[u8], &[u8]) = (b"<init>", b"(Ljava/lang/String;)V");
 const STRING_ITEM_INIT: (&[u8], &[u8]) = (b"<init>", b"(Ljava/lang/String;Ljava/lang/String;)V");
@@ -19,32 +17,6 @@ const STRING_ITEM_INIT_APPEARANCE: (&[u8], &[u8]) =
 const TEXT_FIELD_INIT: (&[u8], &[u8]) = (b"<init>", b"(Ljava/lang/String;Ljava/lang/String;II)V");
 pub(super) const ITEM_STATE_CHANGED: (&[u8], &[u8]) =
     (b"itemStateChanged", b"(Ljavax/microedition/lcdui/Item;)V");
-const CHOICE_METHODS: &[(&[u8], &[u8])] = &[
-    (b"size", b"()I"),
-    (
-        b"append",
-        b"(Ljava/lang/String;Ljavax/microedition/lcdui/Image;)I",
-    ),
-    (
-        b"insert",
-        b"(ILjava/lang/String;Ljavax/microedition/lcdui/Image;)V",
-    ),
-    (
-        b"set",
-        b"(ILjava/lang/String;Ljavax/microedition/lcdui/Image;)V",
-    ),
-    (b"delete", b"(I)V"),
-    (b"deleteAll", b"()V"),
-    (b"getString", b"(I)Ljava/lang/String;"),
-    (b"getImage", b"(I)Ljavax/microedition/lcdui/Image;"),
-    (b"isSelected", b"(I)Z"),
-    (b"getSelectedIndex", b"()I"),
-    (b"setSelectedIndex", b"(IZ)V"),
-    (b"getSelectedFlags", b"([Z)I"),
-    (b"setSelectedFlags", b"([Z)V"),
-    (b"getFitPolicy", b"()I"),
-    (b"setFitPolicy", b"(I)V"),
-];
 
 const CALLS: &[Call] = &[
     Call::FormInit,
@@ -93,29 +65,6 @@ const CALLS: &[Call] = &[
     Call::TextFieldInsertString,
     Call::TextFieldInsertChars,
     Call::SetItemStateListener,
-    Call::ListInit,
-    Call::ListInitElements,
-    Call::ListSetTitle,
-    Call::ListSetSelectCommand,
-    Call::ChoiceGroupInit,
-    Call::ChoiceGroupInitElements,
-    Call::ChoiceAppend,
-    Call::ChoiceInsert,
-    Call::ChoiceSet,
-    Call::ChoiceDelete,
-    Call::ChoiceDeleteAll,
-    Call::ChoiceSize,
-    Call::ChoiceGetString,
-    Call::ChoiceGetImage,
-    Call::ChoiceIsSelected,
-    Call::ChoiceGetSelectedIndex,
-    Call::ChoiceSetSelectedIndex,
-    Call::ChoiceGetSelectedFlags,
-    Call::ChoiceSetSelectedFlags,
-    Call::ChoiceGetFitPolicy,
-    Call::ChoiceSetFitPolicy,
-    Call::ChoiceSetFont,
-    Call::ChoiceGetFont,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,29 +115,6 @@ pub(super) enum Call {
     TextFieldInsertString,
     TextFieldInsertChars,
     SetItemStateListener,
-    ListInit,
-    ListInitElements,
-    ListSetTitle,
-    ListSetSelectCommand,
-    ChoiceGroupInit,
-    ChoiceGroupInitElements,
-    ChoiceAppend,
-    ChoiceInsert,
-    ChoiceSet,
-    ChoiceDelete,
-    ChoiceDeleteAll,
-    ChoiceSize,
-    ChoiceGetString,
-    ChoiceGetImage,
-    ChoiceIsSelected,
-    ChoiceGetSelectedIndex,
-    ChoiceSetSelectedIndex,
-    ChoiceGetSelectedFlags,
-    ChoiceSetSelectedFlags,
-    ChoiceGetFitPolicy,
-    ChoiceSetFitPolicy,
-    ChoiceSetFont,
-    ChoiceGetFont,
 }
 
 impl Call {
@@ -227,29 +153,6 @@ impl Call {
             | Self::TextFieldDelete
             | Self::TextFieldInsertString
             | Self::TextFieldInsertChars => ClassId::TextField,
-            Self::ListInit
-            | Self::ListInitElements
-            | Self::ListSetTitle
-            | Self::ListSetSelectCommand => ClassId::List,
-            Self::ChoiceGroupInit
-            | Self::ChoiceGroupInitElements
-            | Self::ChoiceAppend
-            | Self::ChoiceInsert
-            | Self::ChoiceSet
-            | Self::ChoiceDelete
-            | Self::ChoiceDeleteAll
-            | Self::ChoiceSize
-            | Self::ChoiceGetString
-            | Self::ChoiceGetImage
-            | Self::ChoiceIsSelected
-            | Self::ChoiceGetSelectedIndex
-            | Self::ChoiceSetSelectedIndex
-            | Self::ChoiceGetSelectedFlags
-            | Self::ChoiceSetSelectedFlags
-            | Self::ChoiceGetFitPolicy
-            | Self::ChoiceSetFitPolicy
-            | Self::ChoiceSetFont
-            | Self::ChoiceGetFont => ClassId::ChoiceGroup,
             Self::GetLabel
             | Self::SetLabel
             | Self::ItemGetLayout
@@ -326,42 +229,6 @@ impl Call {
                 b"setItemStateListener",
                 b"(Ljavax/microedition/lcdui/ItemStateListener;)V",
             ),
-            Self::ChoiceGroupInit | Self::ListInit => (b"<init>", b"(Ljava/lang/String;I)V"),
-            Self::ChoiceGroupInitElements | Self::ListInitElements => (
-                b"<init>",
-                b"(Ljava/lang/String;I[Ljava/lang/String;[Ljavax/microedition/lcdui/Image;)V",
-            ),
-            Self::ListSetTitle => (b"setTitle", b"(Ljava/lang/String;)V"),
-            Self::ListSetSelectCommand => (
-                b"setSelectCommand",
-                b"(Ljavax/microedition/lcdui/Command;)V",
-            ),
-            Self::ChoiceAppend => (
-                b"append",
-                b"(Ljava/lang/String;Ljavax/microedition/lcdui/Image;)I",
-            ),
-            Self::ChoiceInsert => (
-                b"insert",
-                b"(ILjava/lang/String;Ljavax/microedition/lcdui/Image;)V",
-            ),
-            Self::ChoiceSet => (
-                b"set",
-                b"(ILjava/lang/String;Ljavax/microedition/lcdui/Image;)V",
-            ),
-            Self::ChoiceDelete => (b"delete", b"(I)V"),
-            Self::ChoiceDeleteAll => (b"deleteAll", b"()V"),
-            Self::ChoiceSize => (b"size", b"()I"),
-            Self::ChoiceGetString => (b"getString", b"(I)Ljava/lang/String;"),
-            Self::ChoiceGetImage => (b"getImage", b"(I)Ljavax/microedition/lcdui/Image;"),
-            Self::ChoiceIsSelected => (b"isSelected", b"(I)Z"),
-            Self::ChoiceGetSelectedIndex => (b"getSelectedIndex", b"()I"),
-            Self::ChoiceSetSelectedIndex => (b"setSelectedIndex", b"(IZ)V"),
-            Self::ChoiceGetSelectedFlags => (b"getSelectedFlags", b"([Z)I"),
-            Self::ChoiceSetSelectedFlags => (b"setSelectedFlags", b"([Z)V"),
-            Self::ChoiceGetFitPolicy => (b"getFitPolicy", b"()I"),
-            Self::ChoiceSetFitPolicy => (b"setFitPolicy", b"(I)V"),
-            Self::ChoiceSetFont => (b"setFont", b"(ILjavax/microedition/lcdui/Font;)V"),
-            Self::ChoiceGetFont => (b"getFont", b"(I)Ljavax/microedition/lcdui/Font;"),
         }
     }
 
@@ -382,20 +249,11 @@ impl Call {
             | Self::ItemGetMinimumWidth
             | Self::ItemGetMinimumHeight
             | Self::StringItemGetAppearanceMode => Some(ValueType::Int),
-            Self::ChoiceAppend
-            | Self::ChoiceSize
-            | Self::ChoiceGetSelectedIndex
-            | Self::ChoiceGetSelectedFlags
-            | Self::ChoiceGetFitPolicy => Some(ValueType::Int),
-            Self::ChoiceGetImage => Some(ValueType::Reference(ClassId::Image)),
-            Self::ChoiceIsSelected => Some(ValueType::Int),
             Self::Get => Some(ValueType::Reference(ClassId::Item)),
-            Self::GetLabel | Self::GetText | Self::GetString | Self::ChoiceGetString => {
+            Self::GetLabel | Self::GetText | Self::GetString => {
                 Some(ValueType::Reference(ClassId::String))
             }
-            Self::StringItemGetFont | Self::ChoiceGetFont => {
-                Some(ValueType::Reference(ClassId::Font))
-            }
+            Self::StringItemGetFont => Some(ValueType::Reference(ClassId::Font)),
             Self::GetMaxSize
             | Self::SetMaxSize
             | Self::TextSize
@@ -426,30 +284,12 @@ impl Call {
             | Self::TextFieldDelete
             | Self::TextFieldInsertString
             | Self::TextFieldInsertChars
-            | Self::SetItemStateListener
-            | Self::ChoiceGroupInit
-            | Self::ChoiceGroupInitElements
-            | Self::ListInit
-            | Self::ListInitElements
-            | Self::ListSetTitle
-            | Self::ListSetSelectCommand
-            | Self::ChoiceInsert
-            | Self::ChoiceSet
-            | Self::ChoiceDelete
-            | Self::ChoiceDeleteAll
-            | Self::ChoiceSetSelectedIndex
-            | Self::ChoiceSetSelectedFlags
-            | Self::ChoiceSetFitPolicy
-            | Self::ChoiceSetFont => None,
+            | Self::SetItemStateListener => None,
         }
     }
 
-    fn list_choice(self) -> bool {
-        self.owner() == ClassId::ChoiceGroup && !self.is_constructor()
-    }
-
     pub(super) fn belongs_to(self, owner: ClassId) -> bool {
-        self.owner() == owner || owner == ClassId::List && self.list_choice()
+        self.owner() == owner
     }
 
     pub(super) fn is_constructor(self) -> bool {
@@ -460,10 +300,6 @@ impl Call {
                 | Self::StringItemInit
                 | Self::StringItemInitAppearance
                 | Self::TextFieldInit
-                | Self::ChoiceGroupInit
-                | Self::ChoiceGroupInitElements
-                | Self::ListInit
-                | Self::ListInitElements
         )
     }
 }
@@ -477,17 +313,10 @@ pub(super) fn is_class(class: ClassId) -> bool {
             | ClassId::StringItem
             | ClassId::TextField
             | ClassId::ItemStateListener
-            | ClassId::ChoiceGroup
-            | ClassId::List
-            | ClassId::Choice
     )
 }
 
-pub(super) fn register_classes(
-    environment: &mut ClassEnvironment,
-    text_fields: bool,
-    choices: bool,
-) {
+pub(super) fn register_classes(environment: &mut ClassEnvironment, text_fields: bool) {
     for (id, name, superclass, access_flags) in [
         (ClassId::Screen, SCREEN_NAME, ClassId::Displayable, 0x0401),
         (ClassId::Form, FORM_NAME, ClassId::Screen, 0x0001),
@@ -501,9 +330,7 @@ pub(super) fn register_classes(
             0x0601,
         ),
     ] {
-        if !text_fields && id == ClassId::TextField
-            || !text_fields && !choices && id == ClassId::ItemStateListener
-        {
+        if !text_fields && matches!(id, ClassId::TextField | ClassId::ItemStateListener) {
             continue;
         }
         environment.by_name.insert(name.to_vec(), id);
@@ -515,40 +342,6 @@ pub(super) fn register_classes(
             interfaces: Vec::new(),
             is_interface: access_flags & 0x0200 != 0,
             is_abstract: access_flags & 0x0400 != 0,
-            instance_field_count: 0,
-            instance_layout: Vec::new(),
-            declared_fields: Vec::new(),
-            methods: Vec::new(),
-        });
-    }
-    if choices {
-        environment
-            .by_name
-            .insert(CHOICE_NAME.to_vec(), ClassId::Choice);
-        environment.bootstrap.push(ClassInfo {
-            id: ClassId::Choice,
-            name: CHOICE_NAME.to_vec(),
-            access_flags: 0x0601,
-            superclass: Some(ClassId::Object),
-            interfaces: Vec::new(),
-            is_interface: true,
-            is_abstract: true,
-            instance_field_count: 0,
-            instance_layout: Vec::new(),
-            declared_fields: Vec::new(),
-            methods: Vec::new(),
-        });
-        environment
-            .by_name
-            .insert(CHOICE_GROUP_NAME.to_vec(), ClassId::ChoiceGroup);
-        environment.bootstrap.push(ClassInfo {
-            id: ClassId::ChoiceGroup,
-            name: CHOICE_GROUP_NAME.to_vec(),
-            access_flags: 0x0001,
-            superclass: Some(ClassId::Item),
-            interfaces: vec![ClassId::Choice],
-            is_interface: false,
-            is_abstract: false,
             instance_field_count: 0,
             instance_layout: Vec::new(),
             declared_fields: Vec::new(),
@@ -583,11 +376,6 @@ pub(super) fn register_methods(environment: &mut ClassEnvironment) {
             0x0401,
         );
     }
-    if environment.class(ClassId::Choice).is_some() {
-        for &(name, descriptor) in CHOICE_METHODS {
-            declare(environment, ClassId::Choice, name, descriptor, 0x0401);
-        }
-    }
     for &call in CALLS {
         if environment.class(call.owner()).is_none()
             || call == Call::SetItemStateListener
@@ -600,16 +388,11 @@ pub(super) fn register_methods(environment: &mut ClassEnvironment) {
                 && environment
                     .id_for_name(b"javax/microedition/lcdui/ItemCommandListener")
                     .is_none()
-            || matches!(call, Call::ChoiceSetFont | Call::ChoiceGetFont)
-                && environment.class(ClassId::Font).is_none()
         {
             continue;
         }
         let (name, descriptor) = call.signature();
         declare(environment, call.owner(), name, descriptor, 0x0001);
-        if call.list_choice() && environment.class(ClassId::List).is_some() {
-            declare(environment, ClassId::List, name, descriptor, 0x0001);
-        }
     }
 }
 
@@ -671,11 +454,7 @@ pub(super) fn install_item_fields(
     inherit_bootstrap_fields(
         environment,
         ClassId::Item,
-        &[
-            ClassId::StringItem,
-            ClassId::TextField,
-            ClassId::ChoiceGroup,
-        ],
+        &[ClassId::StringItem, ClassId::TextField],
     );
     rebuild_instance_layouts(environment, fields)
 }
@@ -753,14 +532,10 @@ pub(super) fn enqueue_builtin(
             .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
         if call.is_constructor() {
             let parent_owner = match call {
-                Call::FormInit | Call::FormInitItems | Call::ListInit | Call::ListInitElements => {
-                    ClassId::Screen
+                Call::FormInit | Call::FormInitItems => ClassId::Screen,
+                Call::StringItemInit | Call::StringItemInitAppearance | Call::TextFieldInit => {
+                    ClassId::Item
                 }
-                Call::StringItemInit
-                | Call::StringItemInitAppearance
-                | Call::TextFieldInit
-                | Call::ChoiceGroupInit
-                | Call::ChoiceGroupInitElements => ClassId::Item,
                 _ => unreachable!("non-constructor Form call"),
             };
             let parent = queue

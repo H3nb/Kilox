@@ -86,10 +86,7 @@ fn needs_displayable_title_field(
                     && method_reference(class, index as u16, 0).is_ok_and(|(owner, name, desc)| {
                         (name == b"setTitle" && desc == b"(Ljava/lang/String;)V"
                             || name == b"getTitle" && desc == b"()Ljava/lang/String;")
-                            && !matches!(
-                                owner,
-                                b"javax/microedition/lcdui/Form" | b"javax/microedition/lcdui/List"
-                            )
+                            && owner != b"javax/microedition/lcdui/Form"
                     })
             })
     })
@@ -163,7 +160,6 @@ pub(in crate::execution) fn install_displayable_fields(
                 ClassId::GameCanvas,
                 ClassId::Screen,
                 ClassId::Form,
-                ClassId::List,
             ],
         );
         rebuild_instance_layouts(environment, fields)?;
@@ -178,9 +174,6 @@ pub(in crate::execution) fn get_title(
 ) -> Option<ObjectId> {
     if let Some(form) = form::get(objects, receiver) {
         return form.title;
-    }
-    if let Some(list) = list::get(objects, receiver) {
-        return list.title;
     }
     let slot = field_slot(program, ClassId::Displayable, DISPLAYABLE_TITLE_FIELD)?;
     match heap_object(objects, receiver)?
@@ -201,11 +194,6 @@ pub(super) fn set_title(
     if let Some(form) = form::get_mut(objects, receiver) {
         form.title = title;
         form.dirty = true;
-        return;
-    }
-    if let Some(list) = list::get_mut(objects, receiver) {
-        list.title = title;
-        list.dirty = true;
         return;
     }
     let Some(slot) = field_slot(program, ClassId::Displayable, DISPLAYABLE_TITLE_FIELD) else {

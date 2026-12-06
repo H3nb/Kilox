@@ -15,19 +15,10 @@ const TEXT_FIELD_NAMES: &[&[u8]] = &[
     b"javax/microedition/lcdui/TextField",
     b"javax/microedition/lcdui/ItemStateListener",
 ];
-const CHOICE_NAMES: &[&[u8]] = &[
-    b"javax/microedition/lcdui/Choice",
-    b"javax/microedition/lcdui/ChoiceGroup",
-];
 
-pub(super) fn referenced_in_bundle(classes: &[ClassFile<'_>]) -> (bool, bool, bool) {
+pub(super) fn referenced_in_bundle(classes: &[ClassFile<'_>]) -> (bool, bool) {
     let text_fields = references(classes, TEXT_FIELD_NAMES);
-    let choices = references(classes, CHOICE_NAMES);
-    (
-        text_fields || choices || references(classes, NAMES),
-        text_fields,
-        choices,
-    )
+    (text_fields || references(classes, NAMES), text_fields)
 }
 
 pub(super) fn references(classes: &[ClassFile<'_>], names: &[&[u8]]) -> bool {
@@ -70,24 +61,11 @@ pub(super) fn uses_text(program: &IntProgram) -> bool {
         .is_some()
 }
 
-pub(super) fn uses_choice(program: &IntProgram) -> bool {
-    program
-        .class_environment
-        .class(ClassId::ChoiceGroup)
-        .is_some()
-}
-
 pub(super) fn storage_class(environment: &ClassEnvironment, class: ClassId) -> Option<ClassId> {
     environment.class(ClassId::Form)?;
-    [
-        ClassId::Form,
-        ClassId::StringItem,
-        ClassId::TextField,
-        ClassId::ChoiceGroup,
-        ClassId::List,
-    ]
-    .into_iter()
-    .find(|&base| environment.is_class_assignable(class, base))
+    [ClassId::Form, ClassId::StringItem, ClassId::TextField]
+        .into_iter()
+        .find(|&base| environment.is_class_assignable(class, base))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -139,7 +117,6 @@ fn item(objects: &[ObjectRecord], id: ObjectId) -> Option<&ItemState> {
     match &heap_object(objects, id)?.body {
         ObjectBody::StringItem(state) => Some(state),
         ObjectBody::TextField(state) => Some(&state.item),
-        ObjectBody::ChoiceGroup(state) => Some(&state.item),
         _ => None,
     }
 }
@@ -148,7 +125,6 @@ fn item_mut(objects: &mut [ObjectRecord], id: ObjectId) -> &mut ItemState {
     match &mut heap_object_mut(objects, id).expect("live item").body {
         ObjectBody::StringItem(state) => state,
         ObjectBody::TextField(state) => &mut state.item,
-        ObjectBody::ChoiceGroup(state) => &mut state.item,
         _ => unreachable!("verified Item"),
     }
 }
@@ -179,7 +155,6 @@ fn set_item_owner(objects: &mut [ObjectRecord], id: ObjectId, owner: Option<Obje
     match &mut record.body {
         ObjectBody::StringItem(state) => state.owner = owner,
         ObjectBody::TextField(state) => state.item.owner = owner,
-        ObjectBody::ChoiceGroup(state) => state.item.owner = owner,
         ObjectBody::Instance(fields) => {
             if let Some(slot) = fields.first_mut() {
                 *slot = owner.map_or(Value::Null, Value::Object);
@@ -189,7 +164,7 @@ fn set_item_owner(objects: &mut [ObjectRecord], id: ObjectId, owner: Option<Obje
     }
 }
 
-fn item_label(objects: &[ObjectRecord], id: ObjectId) -> Option<ObjectId> {
+pub(super) fn item_label(objects: &[ObjectRecord], id: ObjectId) -> Option<ObjectId> {
     if let Some(state) = item(objects, id) {
         return state.label;
     }
@@ -207,7 +182,6 @@ fn set_item_label(objects: &mut [ObjectRecord], id: ObjectId, label: Option<Obje
     match &mut record.body {
         ObjectBody::StringItem(state) => state.label = label,
         ObjectBody::TextField(state) => state.item.label = label,
-        ObjectBody::ChoiceGroup(state) => state.item.label = label,
         ObjectBody::Instance(fields) => {
             if let Some(slot) = fields.get_mut(1) {
                 *slot = label.map_or(Value::Null, Value::Object);
@@ -237,7 +211,6 @@ fn set_item_layout(objects: &mut [ObjectRecord], id: ObjectId, layout: i32) {
     match &mut record.body {
         ObjectBody::StringItem(state) => state.layout = layout,
         ObjectBody::TextField(state) => state.item.layout = layout,
-        ObjectBody::ChoiceGroup(state) => state.item.layout = layout,
         ObjectBody::Instance(fields) => {
             if let Some(slot) = fields.get_mut(2) {
                 *slot = Value::Int(layout);
@@ -309,7 +282,8 @@ pub(super) fn paint(
             });
             let mut widget = None;
             let mut read_only = constraints & text_field::UNEDITABLE != 0;
-            if item_state.is_none() {
+            let choice_view = choice::group_view(program, objects, item_id);
+            if item_state.is_none() && choice_view.is_none() {
                 if let Some(gauge) = form_items::gauge_info(program, objects, item_id) {
                     widget = Some(form_render::WidgetRow::Gauge {
                         value: gauge.value,
@@ -351,28 +325,29 @@ pub(super) fn paint(
                 choice: None,
                 widget,
             };
-            let choice_rows = choice::get(objects, item_id)
-                .into_iter()
-                .flat_map(move |group| {
-                    group.elements.iter().filter_map(move |element| {
-                        if group.kind == choice::ChoiceGroupKind::Popup && !element.selected {
-                            return None;
-                        }
-                        Some(form_render::ItemRow {
-                            label: None,
-                            text: string(objects, Some(element.text)),
-                            read_only: false,
-                            choice: Some(form_render::ChoiceRow {
-                                kind: group.kind,
-                                focused: false,
-                                selected: element.selected,
-                                image: element.display_image(objects).map(RasterImage::surface),
-                                wrap: group.fit != 2,
-                            }),
-                            widget: None,
-                        })
+            let choice_rows = choice_view.into_iter().flat_map(move |group| {
+                (0..group.len()).filter_map(move |index| {
+                    let selected = group.is_selected(index).unwrap_or(false);
+                    if group.kind == choice::ChoiceGroupKind::Popup && !selected {
+                        return None;
+                    }
+                    Some(form_render::ItemRow {
+                        label: None,
+                        text: group.element_text(objects, index),
+                        read_only: false,
+                        choice: Some(form_render::ChoiceRow {
+                            kind: group.kind,
+                            focused: false,
+                            selected,
+                            image: group
+                                .element_image(objects, index)
+                                .map(RasterImage::surface),
+                            wrap: group.fit != 2,
+                        }),
+                        widget: None,
                     })
-                });
+                })
+            });
             std::iter::once(item_row).chain(choice_rows)
         });
     let (scroll, custom_slots) =
@@ -452,10 +427,9 @@ pub(super) fn allocation_need(
     }
     requested
         .and_then(|(size, len)| text_field::capacity(size).filter(|&limit| len > limit))
-        .map_or_else(
-            || choice::allocation_need(call, frame, objects),
-            |limit| gc::AllocationNeed::String(limit * 2),
-        )
+        .map_or(gc::AllocationNeed::Object, |limit| {
+            gc::AllocationNeed::String(limit * 2)
+        })
 }
 
 pub(super) fn index(value: Value, len: usize, insertion: bool) -> Result<usize, LcduiFault> {
@@ -509,10 +483,6 @@ impl IntMachine {
         let receiver =
             nullable_object(args[0]).ok_or(LcduiFault::Guest(ClassId::NullPointerException))?;
         match call {
-            Call::ListInit
-            | Call::ListInitElements
-            | Call::ListSetTitle
-            | Call::ListSetSelectCommand => self.call_list(call, receiver, args),
             Call::FormInit | Call::FormInitItems => {
                 let items = if let Some(array) = args.get(2).copied().and_then(nullable_object) {
                     self.form_initial_items(array)?
@@ -635,25 +605,6 @@ impl IntMachine {
             Call::ItemRemoveCommand
             | Call::ItemSetDefaultCommand
             | Call::SetItemCommandListener => Ok(None),
-            Call::ChoiceGroupInit
-            | Call::ChoiceGroupInitElements
-            | Call::ChoiceAppend
-            | Call::ChoiceInsert
-            | Call::ChoiceSet
-            | Call::ChoiceDelete
-            | Call::ChoiceDeleteAll
-            | Call::ChoiceSize
-            | Call::ChoiceGetString
-            | Call::ChoiceGetImage
-            | Call::ChoiceIsSelected
-            | Call::ChoiceGetSelectedIndex
-            | Call::ChoiceSetSelectedIndex
-            | Call::ChoiceGetSelectedFlags
-            | Call::ChoiceSetSelectedFlags
-            | Call::ChoiceGetFitPolicy
-            | Call::ChoiceSetFitPolicy
-            | Call::ChoiceSetFont
-            | Call::ChoiceGetFont => self.call_choice(call, receiver, args),
             Call::Size => {
                 let count = get(&self.objects, receiver).expect("live Form").items.len();
                 Ok(Some(Value::Int(count as i32)))
@@ -1115,7 +1066,6 @@ mod tests {
         let _form_class = add_class(&mut pool, b"javax/microedition/lcdui/Form");
         let _string_item_class = add_class(&mut pool, b"javax/microedition/lcdui/StringItem");
         let tf_class = add_class(&mut pool, b"javax/microedition/lcdui/TextField");
-        let list_class = add_class(&mut pool, b"javax/microedition/lcdui/List");
         let _font_class = add_class(&mut pool, b"javax/microedition/lcdui/Font");
         let _ = add_method(
             &mut pool,
@@ -1123,7 +1073,6 @@ mod tests {
             b"<init>",
             b"(Ljava/lang/String;Ljava/lang/String;II)V",
         );
-        let _ = add_method(&mut pool, list_class, b"<init>", b"(Ljava/lang/String;I)V");
         let init_n = add(&mut pool, Constant::Utf8(b"<init>"));
         let init_d = add(&mut pool, Constant::Utf8(b"()V"));
         let start_n = add(&mut pool, Constant::Utf8(b"startApp"));
@@ -1290,55 +1239,6 @@ mod tests {
                 .flatten(),
             Some(Value::Int(120))
         );
-
-        let list_id = machine.allocate_object(ClassId::List).unwrap();
-        assert!(machine
-            .call_form(
-                Call::ListInit,
-                &[Value::Object(list_id), Value::Null, Value::Int(3)],
-                None,
-            )
-            .is_ok());
-        let elem = machine
-            .allocate_string(JavaString::from_units(&units("row0")).unwrap(), false)
-            .unwrap();
-        assert!(machine
-            .call_form(
-                Call::ChoiceAppend,
-                &[Value::Object(list_id), Value::Object(elem), Value::Null],
-                None,
-            )
-            .is_ok());
-        assert_eq!(
-            machine
-                .call_form(
-                    Call::ChoiceSetFont,
-                    &[Value::Object(list_id), Value::Int(0), Value::Null],
-                    None,
-                )
-                .ok()
-                .flatten(),
-            None
-        );
-        assert_eq!(
-            machine
-                .call_form(
-                    Call::ChoiceGetFont,
-                    &[Value::Object(list_id), Value::Int(0)],
-                    None,
-                )
-                .ok()
-                .flatten(),
-            Some(Value::Null)
-        );
-        assert!(matches!(
-            machine.call_form(
-                Call::ChoiceGetFont,
-                &[Value::Object(list_id), Value::Int(1)],
-                None,
-            ),
-            Err(LcduiFault::Guest(ClassId::IndexOutOfBoundsException))
-        ));
     }
 
     fn units(text: &str) -> Vec<u16> {

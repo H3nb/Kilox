@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! MIDP Choice selection semantics shared by ChoiceGroup and List.
+//! MIDP Choice inspection and selection mutation helpers for classlib
+//! `ChoiceGroup` and `List` instances (`ObjectBody::Instance`).
 
-use super::{form::ItemState, form_binding::Call, *};
+use super::*;
 
-pub(super) const MAX_ELEMENTS: usize = 1024;
-const INVALID: LcduiFault = LcduiFault::Guest(ClassId::IllegalArgumentException);
-const NULL: LcduiFault = LcduiFault::Guest(ClassId::NullPointerException);
+pub(super) const CHOICE_GROUP_NAME: &[u8] = b"javax/microedition/lcdui/ChoiceGroup";
+const CHOICE_DATA_DESC: &[u8] = b"Ljavax/microedition/lcdui/ChoiceData;";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[repr(i32)]
@@ -27,101 +27,119 @@ impl ChoiceGroupKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub(super) struct ChoiceGroupState {
-    pub item: ItemState,
-    pub choices: State,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub(super) struct State {
+#[derive(Clone, Copy)]
+pub(super) struct ChoiceView<'a> {
     pub kind: ChoiceGroupKind,
     pub fit: i32,
-    pub elements: Vec<ChoiceElement>,
+    pub size: usize,
+    pub strings: &'a [ObjectId],
+    pub images: &'a [ObjectId],
+    pub snapshots: &'a [ObjectId],
+    pub selected: &'a [bool],
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct ChoiceElement {
-    pub text: ObjectId,
-    pub source: Option<ObjectId>,
-    pub snapshot: Option<ObjectId>,
-    pub selected: bool,
-}
-
-impl ChoiceElement {
-    fn new(text: ObjectId, source: Option<ObjectId>) -> Self {
-        Self {
-            text,
-            source,
-            snapshot: None,
-            selected: false,
-        }
+impl<'a> ChoiceView<'a> {
+    pub(super) fn len(&self) -> usize {
+        self.size.min(self.strings.len()).min(self.selected.len())
     }
 
-    pub(super) fn display_image(self, objects: &[ObjectRecord]) -> Option<&RasterImage> {
-        image(objects, self.snapshot.or(self.source)?)
-    }
-}
-
-impl State {
-    fn ensure_selection(&mut self) {
-        if self.kind == ChoiceGroupKind::Multiple
-            || self.elements.iter().any(|element| element.selected)
-        {
-            return;
-        }
-        if let Some(first) = self.elements.first_mut() {
-            first.selected = true;
-        }
+    pub(super) fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
     pub(super) fn selected_index(&self) -> Option<usize> {
         if self.kind == ChoiceGroupKind::Multiple {
             return None;
         }
-        self.elements.iter().position(|element| element.selected)
+        self.selected[..self.len()]
+            .iter()
+            .position(|&selected| selected)
+    }
+
+    pub(super) fn is_selected(&self, index: usize) -> Option<bool> {
+        (index < self.len()).then(|| self.selected[index])
     }
 
     pub(super) fn changes_selection(&self, index: usize, selected: bool) -> Option<bool> {
-        let element = self.elements.get(index)?;
-        Some((self.kind == ChoiceGroupKind::Multiple || selected) && element.selected != selected)
+        let current = self.is_selected(index)?;
+        Some((self.kind == ChoiceGroupKind::Multiple || selected) && current != selected)
     }
 
-    pub(super) fn set_selection(&mut self, index: usize, selected: bool) {
-        if self.kind == ChoiceGroupKind::Multiple {
-            self.elements[index].selected = selected;
-        } else if selected {
-            for (position, element) in self.elements.iter_mut().enumerate() {
-                element.selected = position == index;
-            }
-        }
+    pub(super) fn element_text(
+        &self,
+        objects: &'a [ObjectRecord],
+        index: usize,
+    ) -> Option<&'a [u16]> {
+        let id = *self.strings.get(index)?;
+        (id.0 != 0)
+            .then(|| form::string(objects, Some(id)))
+            .flatten()
+    }
+
+    pub(super) fn element_image(
+        &self,
+        objects: &'a [ObjectRecord],
+        index: usize,
+    ) -> Option<&'a RasterImage> {
+        let snap = self.snapshots.get(index).copied().filter(|id| id.0 != 0);
+        let src = self.images.get(index).copied().filter(|id| id.0 != 0);
+        image(objects, snap.or(src)?)
     }
 }
 
-pub(super) fn group(objects: &[ObjectRecord], id: ObjectId) -> Option<&ChoiceGroupState> {
-    match &heap_object(objects, id)?.body {
-        ObjectBody::ChoiceGroup(group) => Some(group),
+fn instance_field_slot(
+    program: &IntProgram,
+    class: ClassId,
+    name: &[u8],
+    descriptor: &[u8],
+) -> Option<usize> {
+    program
+        .fields
+        .iter()
+        .find(|f| {
+            !f.is_static
+                && f.name == name
+                && f.descriptor == descriptor
+                && program
+                    .class_environment
+                    .is_class_assignable(class, f.owner)
+        })
+        .map(|f| f.slot)
+}
+
+fn object_field(
+    program: &IntProgram,
+    class: ClassId,
+    fields: &[Value],
+    name: &[u8],
+    descriptor: &[u8],
+) -> Option<ObjectId> {
+    let slot = instance_field_slot(program, class, name, descriptor)?;
+    match fields.get(slot).copied() {
+        Some(Value::Object(id)) => Some(id),
         _ => None,
     }
 }
 
-pub(super) fn get(objects: &[ObjectRecord], id: ObjectId) -> Option<&State> {
-    match &heap_object(objects, id)?.body {
-        ObjectBody::ChoiceGroup(group) => Some(&group.choices),
-        ObjectBody::List(list) => Some(&list.choices),
+fn int_field(program: &IntProgram, class: ClassId, fields: &[Value], name: &[u8]) -> Option<i32> {
+    let slot = instance_field_slot(program, class, name, b"I")?;
+    match fields.get(slot).copied() {
+        Some(Value::Int(v)) => Some(v),
         _ => None,
     }
 }
 
-fn get_mut(objects: &mut [ObjectRecord], id: ObjectId) -> &mut State {
-    state_mut(&mut heap_object_mut(objects, id).expect("live Choice").body)
+fn reference_array(objects: &[ObjectRecord], id: ObjectId) -> Option<&[ObjectId]> {
+    match &heap_object(objects, id)?.body {
+        ObjectBody::ReferenceArray(values) => Some(values),
+        _ => None,
+    }
 }
 
-fn state_mut(body: &mut ObjectBody) -> &mut State {
-    match body {
-        ObjectBody::ChoiceGroup(group) => &mut group.choices,
-        ObjectBody::List(list) => &mut list.choices,
-        _ => unreachable!("verified Choice"),
+fn boolean_array(objects: &[ObjectRecord], id: ObjectId) -> Option<&[bool]> {
+    match &heap_object(objects, id)?.body {
+        ObjectBody::BooleanArray(values) => Some(values),
+        _ => None,
     }
 }
 
@@ -136,331 +154,163 @@ fn image(objects: &[ObjectRecord], id: ObjectId) -> Option<&RasterImage> {
     }
 }
 
-fn reference_array(objects: &[ObjectRecord], id: ObjectId) -> &[ObjectId] {
-    match &heap_object(objects, id).expect("live typed array").body {
-        ObjectBody::ReferenceArray(values) => values,
-        _ => unreachable!("verified reference array"),
-    }
-}
-
-fn mutable_images<'a>(
-    objects: &'a [ObjectRecord],
-    ids: impl Iterator<Item = ObjectId> + 'a,
-) -> impl Iterator<Item = &'a RasterImage> {
-    ids.filter_map(|id| image(objects, id).filter(|image| image.is_mutable()))
-}
-
-fn snapshot_size<'a>(images: impl Iterator<Item = &'a RasterImage>) -> (usize, usize) {
-    images.fold((0, 0), |(count, bytes), image| {
-        let pixels = image.surface().pixels().len();
-        (count + 1, bytes.saturating_add(pixels * 4))
+pub(super) fn is_choice_group(
+    environment: &ClassEnvironment,
+    objects: &[ObjectRecord],
+    id: ObjectId,
+) -> bool {
+    let Some(base) = environment.id_for_name(CHOICE_GROUP_NAME) else {
+        return false;
+    };
+    heap_object(objects, id).is_some_and(|object| {
+        object.construction_complete
+            && matches!(object.body, ObjectBody::Instance(_))
+            && environment.is_class_assignable(object.class, base)
     })
 }
 
-pub(super) fn allocation_need(
-    call: Call,
-    frame: &IntFrame,
+fn choice_data_id(
+    program: &IntProgram,
     objects: &[ObjectRecord],
-) -> gc::AllocationNeed {
-    let Some(Value::Object(id)) = frame.stack.last() else {
-        return gc::AllocationNeed::Object;
+    id: ObjectId,
+) -> Option<ObjectId> {
+    let object = heap_object(objects, id)?;
+    if !object.construction_complete {
+        return None;
+    }
+    let fields = object.instance_fields()?;
+    object_field(program, object.class, fields, b"choices", CHOICE_DATA_DESC)
+}
+
+pub(super) fn view<'a>(
+    program: &IntProgram,
+    objects: &'a [ObjectRecord],
+    id: ObjectId,
+) -> Option<ChoiceView<'a>> {
+    let data_id = choice_data_id(program, objects, id)?;
+    let data = heap_object(objects, data_id)?;
+    let fields = data.instance_fields()?;
+    let kind = ChoiceGroupKind::from_int(int_field(program, data.class, fields, b"kind")?)?;
+    let fit = int_field(program, data.class, fields, b"fitPolicy")?;
+    let size = usize::try_from(int_field(program, data.class, fields, b"size")?).ok()?;
+    if size == 0 {
+        return Some(ChoiceView {
+            kind,
+            fit,
+            size: 0,
+            strings: &[],
+            images: &[],
+            snapshots: &[],
+            selected: &[],
+        });
+    }
+    let strings_id = object_field(
+        program,
+        data.class,
+        fields,
+        b"strings",
+        b"[Ljava/lang/String;",
+    )?;
+    let images_id = object_field(
+        program,
+        data.class,
+        fields,
+        b"images",
+        b"[Ljavax/microedition/lcdui/Image;",
+    )?;
+    let snapshots_id = object_field(
+        program,
+        data.class,
+        fields,
+        b"snapshots",
+        b"[Ljavax/microedition/lcdui/Image;",
+    )?;
+    let selected_id = object_field(program, data.class, fields, b"selected", b"[Z")?;
+    Some(ChoiceView {
+        kind,
+        fit,
+        size,
+        strings: reference_array(objects, strings_id)?,
+        images: reference_array(objects, images_id)?,
+        snapshots: reference_array(objects, snapshots_id)?,
+        selected: boolean_array(objects, selected_id)?,
+    })
+}
+
+pub(super) fn group_view<'a>(
+    program: &IntProgram,
+    objects: &'a [ObjectRecord],
+    id: ObjectId,
+) -> Option<ChoiceView<'a>> {
+    if !is_choice_group(&program.class_environment, objects, id) {
+        return None;
+    }
+    view(program, objects, id)
+}
+
+pub(super) fn set_selection(
+    program: &IntProgram,
+    objects: &mut [ObjectRecord],
+    id: ObjectId,
+    index: usize,
+    selected: bool,
+) -> bool {
+    let (kind, size, selected_id) = {
+        let Some(data_id) = choice_data_id(program, objects, id) else {
+            return false;
+        };
+        let Some(data) = heap_object(objects, data_id) else {
+            return false;
+        };
+        let Some(fields) = data.instance_fields() else {
+            return false;
+        };
+        let Some(kind) =
+            int_field(program, data.class, fields, b"kind").and_then(ChoiceGroupKind::from_int)
+        else {
+            return false;
+        };
+        let Some(size) =
+            int_field(program, data.class, fields, b"size").and_then(|v| usize::try_from(v).ok())
+        else {
+            return false;
+        };
+        let Some(selected_id) = object_field(program, data.class, fields, b"selected", b"[Z")
+        else {
+            return false;
+        };
+        (kind, size, selected_id)
     };
-    let (objects, bytes) = match call {
-        Call::ChoiceGroupInitElements | Call::ListInitElements => {
-            let ids = reference_array(objects, *id);
-            if ids.len() > MAX_ELEMENTS {
-                return gc::AllocationNeed::Object;
-            }
-            snapshot_size(mutable_images(objects, ids.iter().copied()))
-        }
-        Call::ChoiceAppend | Call::ChoiceInsert | Call::ChoiceSet => {
-            snapshot_size(mutable_images(objects, std::iter::once(*id)))
-        }
-        _ => return gc::AllocationNeed::Object,
+    let Some(ObjectRecord {
+        body: ObjectBody::BooleanArray(flags),
+        ..
+    }) = heap_object_mut(objects, selected_id)
+    else {
+        return false;
     };
-    gc::AllocationNeed::ImageBatch { objects, bytes }
+    let len = size.min(flags.len());
+    if index >= len {
+        return false;
+    }
+    if kind == ChoiceGroupKind::Multiple {
+        flags[index] = selected;
+    } else if selected {
+        for (position, slot) in flags[..len].iter_mut().enumerate() {
+            *slot = position == index;
+        }
+    }
+    true
 }
 
 impl IntMachine {
-    pub(super) fn call_choice(
-        &mut self,
-        call: Call,
-        receiver: ObjectId,
-        args: &[Value],
-    ) -> Result<Option<Value>, LcduiFault> {
-        use form::{int, nullable_object};
-        let group = get(&self.objects, receiver).expect("live Choice");
-        let count = group.elements.len();
-        match call {
-            Call::ChoiceGroupInit | Call::ChoiceGroupInitElements => {
-                let kind = ChoiceGroupKind::from_int(int(args[2])).ok_or(INVALID)?;
-                let arrays = (call == Call::ChoiceGroupInitElements).then(|| (args[3], args[4]));
-                let choices = self.prepare_choices(kind, arrays)?;
-                let object =
-                    heap_object_mut(&mut self.objects, receiver).expect("allocated ChoiceGroup");
-                let ObjectBody::ChoiceGroup(group) = &mut object.body else {
-                    unreachable!("verified ChoiceGroup constructor");
-                };
-                group.item.label = nullable_object(args[1]);
-                group.choices = choices;
-                Ok(None)
-            }
-            Call::ChoiceSize => Ok(Some(Value::Int(count as i32))),
-            Call::ChoiceGetFitPolicy => Ok(Some(Value::Int(group.fit))),
-            Call::ChoiceGetSelectedIndex => Ok(Some(Value::Int(
-                group.selected_index().map_or(-1, |index| index as i32),
-            ))),
-            Call::ChoiceGetString | Call::ChoiceGetImage | Call::ChoiceIsSelected => {
-                let entry = group.elements[form::index(args[1], count, false)?];
-                let value = match call {
-                    Call::ChoiceGetString => Value::Object(entry.text),
-                    Call::ChoiceGetImage => entry.source.map_or(Value::Null, Value::Object),
-                    _ => Value::Int(i32::from(entry.selected)),
-                };
-                Ok(Some(value))
-            }
-            Call::ChoiceAppend | Call::ChoiceInsert | Call::ChoiceSet => {
-                let append = call == Call::ChoiceAppend;
-                let replace = call == Call::ChoiceSet;
-                let (index, text, image) = if append {
-                    (count, args[1], args[2])
-                } else {
-                    (form::index(args[1], count, !replace)?, args[2], args[3])
-                };
-                let mut element =
-                    ChoiceElement::new(nullable_object(text).ok_or(NULL)?, nullable_object(image));
-                if replace {
-                    element.selected = group.elements[index].selected;
-                } else {
-                    let elements = &mut get_mut(&mut self.objects, receiver).elements;
-                    if elements.len() >= MAX_ELEMENTS {
-                        return Err(ExecutionError::ArrayLimitExceeded.into());
-                    }
-                    elements
-                        .try_reserve(1)
-                        .map_err(|_| ExecutionError::AllocationFailed)?;
-                }
-                self.capture_choice_images(std::slice::from_mut(&mut element))?;
-                let group = get_mut(&mut self.objects, receiver);
-                if replace {
-                    group.elements[index] = element;
-                } else {
-                    group.elements.insert(index, element);
-                    group.ensure_selection();
-                }
-                self.invalidate_choice(receiver);
-                Ok(append.then_some(Value::Int(index as i32)))
-            }
-            Call::ChoiceDelete | Call::ChoiceDeleteAll => {
-                let index = if call == Call::ChoiceDelete {
-                    Some(form::index(args[1], count, false)?)
-                } else {
-                    None
-                };
-                let group = get_mut(&mut self.objects, receiver);
-                if let Some(index) = index {
-                    group.elements.remove(index);
-                    group.ensure_selection();
-                } else {
-                    group.elements.clear();
-                }
-                self.invalidate_choice(receiver);
-                Ok(None)
-            }
-            Call::ChoiceSetFitPolicy => {
-                let fit = int(args[1]);
-                if !(0..=2).contains(&fit) {
-                    return Err(INVALID);
-                }
-                get_mut(&mut self.objects, receiver).fit = fit;
-                self.invalidate_choice(receiver);
-                Ok(None)
-            }
-            Call::ChoiceSetSelectedIndex => {
-                let index = form::index(args[1], count, false)?;
-                self.update_choice_selection(receiver, index, int(args[2]) & 1 != 0);
-                Ok(None)
-            }
-            Call::ChoiceGetSelectedFlags | Call::ChoiceSetSelectedFlags => {
-                let flags = nullable_object(args[1]).ok_or(NULL)?;
-                self.choice_flags(receiver, flags, call, count)
-            }
-            Call::ChoiceSetFont => {
-                let _ = form::index(args[1], count, false)?;
-                self.invalidate_choice(receiver);
-                Ok(None)
-            }
-            Call::ChoiceGetFont => {
-                let _ = form::index(args[1], count, false)?;
-                Ok(Some(Value::Null))
-            }
-            _ => unreachable!("ChoiceGroup call"),
-        }
-    }
-
-    pub(super) fn prepare_choices(
-        &mut self,
-        kind: ChoiceGroupKind,
-        arrays: Option<(Value, Value)>,
-    ) -> Result<State, LcduiFault> {
-        let mut elements = match arrays {
-            Some((text, images)) => self.choice_elements_from_arrays(text, images)?,
-            None => Vec::new(),
-        };
-        self.capture_choice_images(&mut elements)?;
-        let mut choices = State {
-            kind,
-            fit: 0,
-            elements,
-        };
-        choices.ensure_selection();
-        Ok(choices)
-    }
-
-    fn choice_elements_from_arrays(
-        &self,
-        text: Value,
-        images: Value,
-    ) -> Result<Vec<ChoiceElement>, LcduiFault> {
-        let text = reference_array(&self.objects, form::nullable_object(text).ok_or(NULL)?);
-        let images = form::nullable_object(images).map(|id| reference_array(&self.objects, id));
-        if images.is_some_and(|images| images.len() != text.len()) {
-            return Err(INVALID);
-        }
-        if text.contains(&ObjectId(0)) {
-            return Err(NULL);
-        }
-        if text.len() > MAX_ELEMENTS {
-            return Err(ExecutionError::ArrayLimitExceeded.into());
-        }
-        let mut elements = Vec::new();
-        elements
-            .try_reserve_exact(text.len())
-            .map_err(|_| ExecutionError::AllocationFailed)?;
-        for (i, &label) in text.iter().enumerate() {
-            let image = images.map(|images| images[i]).filter(|id| id.0 != 0);
-            elements.push(ChoiceElement::new(label, image));
-        }
-        Ok(elements)
-    }
-
-    fn capture_choice_images(&mut self, elements: &mut [ChoiceElement]) -> Result<(), LcduiFault> {
-        let (count, bytes) = snapshot_size(mutable_images(
-            &self.objects,
-            elements.iter().filter_map(|element| element.source),
-        ));
-        if count == 0 {
-            return Ok(());
-        }
-        if self.objects.len() + count > self.heap_limits.object_records {
-            return Err(ExecutionError::ObjectLimitExceeded.into());
-        }
-        if gc::under_pressure(
-            self,
-            gc::AllocationNeed::ImageBatch {
-                objects: count,
-                bytes,
-            },
-        ) {
-            return Err(ExecutionError::ImageLimitExceeded.into());
-        }
-        self.next_object_id
-            .checked_add(count as u64)
-            .ok_or(ExecutionError::ObjectIdExhausted)?;
-        self.objects
-            .try_reserve_exact(count)
-            .map_err(|_| ExecutionError::AllocationFailed)?;
-
-        let mut snapshots = Vec::new();
-        snapshots
-            .try_reserve_exact(count)
-            .map_err(|_| ExecutionError::AllocationFailed)?;
-        for (index, element) in elements.iter().enumerate() {
-            if let Some(image) = element
-                .source
-                .and_then(|id| image(&self.objects, id))
-                .filter(|image| image.is_mutable())
-            {
-                snapshots.push((
-                    index,
-                    image
-                        .immutable_copy()
-                        .map_err(|_| ExecutionError::AllocationFailed)?,
-                ));
-            }
-        }
-
-        for (index, snapshot) in snapshots {
-            let id = self.available_object_id().expect("reserved image ID");
-            self.push_non_user_object(ObjectRecord {
-                id,
-                class: ClassId::Image,
-                construction_complete: true,
-                throwable_trace: None,
-                body: ObjectBody::Image(snapshot),
-            });
-            elements[index].snapshot = Some(id);
-        }
-        Ok(())
-    }
-
-    fn choice_flags(
-        &mut self,
-        receiver: ObjectId,
-        array: ObjectId,
-        call: Call,
-        count: usize,
-    ) -> Result<Option<Value>, LcduiFault> {
-        let choice_index = object_index(&self.objects, receiver).expect("live ChoiceGroup");
-        let array_index = object_index(&self.objects, array).expect("live flags");
-        let (choice, array) = distinct_objects_mut(&mut self.objects, choice_index, array_index);
-        let ObjectBody::BooleanArray(flags) = &mut array.body else {
-            unreachable!("verified Choice flags");
-        };
-        let group = state_mut(&mut choice.body);
-        if flags.len() < count {
-            return Err(INVALID);
-        }
-        if call == Call::ChoiceGetSelectedFlags {
-            flags.fill(false);
-            let mut selected = 0;
-            for (flag, element) in flags.iter_mut().zip(&group.elements) {
-                *flag = element.selected;
-                selected += i32::from(*flag);
-            }
-            return Ok(Some(Value::Int(selected)));
-        }
-        if group.kind == ChoiceGroupKind::Multiple {
-            for (element, &selected) in group.elements.iter_mut().zip(&**flags) {
-                element.selected = selected;
-            }
-        } else if count > 0 {
-            let index = flags[..count]
-                .iter()
-                .position(|&selected| selected)
-                .unwrap_or(0);
-            group.set_selection(index, true);
-        }
-        self.invalidate_choice(receiver);
-        Ok(None)
-    }
-
     pub(super) fn update_choice_selection(&mut self, id: ObjectId, index: usize, selected: bool) {
-        get_mut(&mut self.objects, id).set_selection(index, selected);
-        self.invalidate_choice(id);
-    }
-
-    fn invalidate_choice(&mut self, id: ObjectId) {
-        if let Some(list) = list::get_mut(&mut self.objects, id) {
-            list.choices_changed();
-        } else if let Some(owner) = group(&self.objects, id)
-            .expect("live ChoiceGroup")
-            .item
-            .owner
-        {
-            form::get_mut(&mut self.objects, owner)
-                .expect("live Form")
-                .dirty = true;
+        if !set_selection(&self.program, &mut self.objects, id, index, selected) {
+            return;
+        }
+        if let Some(owner) = form::item_owner(&self.objects, id) {
+            if let Some(form) = form::get_mut(&mut self.objects, owner) {
+                form.dirty = true;
+            }
         }
     }
 }

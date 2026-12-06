@@ -632,10 +632,6 @@ impl IntMachine {
                     value: JavaString::empty(),
                     interned: false,
                 },
-                ClassId::List => ObjectBody::List(list::State {
-                    fields,
-                    ..Default::default()
-                }),
                 ClassId::Form => ObjectBody::Form(form::FormState {
                     fields,
                     ..Default::default()
@@ -645,13 +641,6 @@ impl IntMachine {
                     ..Default::default()
                 }),
                 ClassId::TextField => ObjectBody::TextField(form::TextFieldState {
-                    item: form::ItemState {
-                        fields,
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                }),
-                ClassId::ChoiceGroup => ObjectBody::ChoiceGroup(choice::ChoiceGroupState {
                     item: form::ItemState {
                         fields,
                         ..Default::default()

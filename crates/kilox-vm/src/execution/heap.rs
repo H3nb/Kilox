@@ -190,13 +190,6 @@ impl ObjectHeap {
         self.records.try_reserve(additional)
     }
 
-    pub(super) fn try_reserve_exact(
-        &mut self,
-        additional: usize,
-    ) -> Result<(), std::collections::TryReserveError> {
-        self.records.try_reserve_exact(additional)
-    }
-
     #[inline(always)]
     pub(super) fn index_of(&self, id: ObjectId) -> Option<usize> {
         if id.0 == 0 {

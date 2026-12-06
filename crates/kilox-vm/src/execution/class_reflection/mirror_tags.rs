@@ -61,7 +61,6 @@ pub(in crate::execution) fn class_tag(class: ClassId) -> u16 {
         ClassId::Form => 41,
         ClassId::StringItem => 42,
         ClassId::TextField => 43,
-        ClassId::ChoiceGroup => 45,
         ClassId::IoException => 50,
         ClassId::EofException => 51,
         ClassId::InputStream => 52,
@@ -72,8 +71,6 @@ pub(in crate::execution) fn class_tag(class: ClassId) -> u16 {
         ClassId::Screen => 62,
         ClassId::Item => 63,
         ClassId::ItemStateListener => 64,
-        ClassId::Choice => 65,
-        ClassId::List => 68,
         ClassId::MediaManager => 69,
         ClassId::Player => 70,
         ClassId::PcmPlayer => 71,
@@ -229,19 +226,18 @@ pub(super) fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Opti
         40 => environment
             .class(ClassId::GameCanvas)
             .map(|_| ClassId::GameCanvas),
-        41..=43 | 45 => {
+        41..=43 => {
             let class = match tag {
                 41 => ClassId::Form,
                 42 => ClassId::StringItem,
-                43 => ClassId::TextField,
-                _ => ClassId::ChoiceGroup,
+                _ => ClassId::TextField,
             };
             environment.class(class).map(|_| class)
         }
         29 => environment
             .class(ClassId::Command)
             .map(|_| ClassId::Command),
-        30 | 59..=65 | 68..=76 | 85..=87 => {
+        30 | 59..=64 | 69..=76 | 85..=87 => {
             let id = match tag {
                 30 => ClassId::CommandListener,
                 59 => ClassId::Class,
@@ -250,8 +246,6 @@ pub(super) fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Opti
                 62 => ClassId::Screen,
                 63 => ClassId::Item,
                 64 => ClassId::ItemStateListener,
-                65 => ClassId::Choice,
-                68 => ClassId::List,
                 69 => ClassId::MediaManager,
                 70 => ClassId::Player,
                 71 => ClassId::PcmPlayer,

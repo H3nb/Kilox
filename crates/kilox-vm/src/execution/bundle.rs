@@ -94,16 +94,14 @@ pub(super) fn build_class_environment_with_guest_count(
     standard_streams::register(&mut environment, class_files)?;
     let command_referenced = command::referenced_in_bundle(class_files);
     let command_object_referenced = command::command_object_referenced_in_bundle(class_files);
-    let lists = midlet && form::references(class_files, &[list::NAME]);
-    let (form_referenced, text_fields, choices) = if midlet {
+    let (form_referenced, text_fields) = if midlet {
         form::referenced_in_bundle(class_files)
     } else {
-        (false, false, false)
+        (false, false)
     };
     if midlet
         && (command_referenced
             || form_referenced
-            || lists
             || class_files.iter().any(|class| {
                 class.constant_pool.iter().any(|constant| match constant {
                     Constant::Class { name_index } => {
@@ -122,11 +120,8 @@ pub(super) fn build_class_environment_with_guest_count(
             }))
     {
         environment.enable_ui();
-        if form_referenced || lists {
-            form_binding::register_classes(&mut environment, text_fields, choices || lists);
-        }
-        if lists {
-            list::register_class(&mut environment);
+        if form_referenced {
+            form_binding::register_classes(&mut environment, text_fields);
         }
     }
     if midlet {
@@ -617,11 +612,8 @@ pub(super) fn build_class_environment_with_guest_count(
     if thread_referenced {
         java_thread::ensure_fields(&mut environment, &mut fields, 0)?;
     }
-    if command_object_referenced || lists {
+    if command_object_referenced {
         command::ensure_fields(&mut environment, &mut fields, 0)?;
-    }
-    if lists {
-        list::register_constant(&mut environment, &mut fields)?;
     }
     font::register_constants(class_files, &mut environment, &mut fields)?;
     if standard_streams::has_standard(&environment) {
@@ -2286,8 +2278,6 @@ fn prepare_bundle_program_inner(
                                         | ClassId::Form
                                         | ClassId::StringItem
                                         | ClassId::TextField
-                                        | ClassId::ChoiceGroup
-                                        | ClassId::List
                                         | ClassId::HttpConnectionImpl
                                         | ClassId::HttpInputStream
                                 )

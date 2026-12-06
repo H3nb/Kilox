@@ -621,38 +621,6 @@ impl<'a> Marker<'a> {
                         self.object(id)?;
                     }
                 }
-                ObjectBody::List(state) => {
-                    for id in state
-                        .title
-                        .into_iter()
-                        .chain(state.listener)
-                        .chain(state.select)
-                        .chain(state.commands.iter().copied())
-                    {
-                        self.object(id)?;
-                    }
-                    for element in &state.choices.elements {
-                        for id in std::iter::once(element.text)
-                            .chain(element.source)
-                            .chain(element.snapshot)
-                        {
-                            self.object(id)?;
-                        }
-                    }
-                }
-                ObjectBody::ChoiceGroup(group) => {
-                    for id in [group.item.label, group.item.owner].into_iter().flatten() {
-                        self.object(id)?;
-                    }
-                    for element in &group.choices.elements {
-                        for id in [Some(element.text), element.source, element.snapshot]
-                            .into_iter()
-                            .flatten()
-                        {
-                            self.object(id)?;
-                        }
-                    }
-                }
                 ObjectBody::Player(player) => {
                     for id in media::player_references(player) {
                         self.object(id)?;

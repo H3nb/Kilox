@@ -67,10 +67,6 @@ impl SchedulerMachine {
             .transpose()
             .map_err(|_| error(0, PrepareErrorKind::InvalidClassReference))?
             .map(Value::UninitializedObject);
-        // The UI constants have fixed identities immediately after the launch receiver.
-        if list::uses(&engine.program) {
-            list::install_constant(&mut engine)?;
-        }
         standard_streams::install_standard(&mut engine)
             .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
         engine
