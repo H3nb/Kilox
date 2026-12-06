@@ -312,6 +312,12 @@ impl AudioMixer {
         mixer::delivered_midi_sequence(&self.state, handle)
     }
 
+    /// Discards all active, paused, and buffered voices so a restored VM state
+    /// starts from a clean synth and decoder timeline without dropping the renderer.
+    pub fn reset_voices(&self) {
+        mixer::reset_voices(&self.state, self.buffered.as_ref());
+    }
+
     /// Silences voices for a host pause while retaining live MIDI state for resume.
     pub fn suspend_voices(&self) -> Vec<PlaybackFailure> {
         mixer::sync_voices(

@@ -101,4 +101,60 @@ impl ResourceStreams {
             .binary_search_by_key(&(handle as u32), |stream| stream.id)
             .map_err(|_| ResourceStreamError::InvalidHandle)
     }
+
+    pub(super) fn write_snapshot(
+        &self,
+        enc: &mut kilox_vm::snapshot::Encoder<'_>,
+    ) -> Result<(), kilox_vm::snapshot::SnapshotError> {
+        enc.write_u32(self.next_id)?;
+        enc.write_usize(self.streams.len())?;
+        for stream in &self.streams {
+            enc.write_u32(stream.id)?;
+            enc.write_usize(stream.position)?;
+            enc.write_len_bytes(&stream.bytes)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn read_snapshot(
+        dec: &mut kilox_vm::snapshot::Decoder<'_>,
+    ) -> Result<Self, kilox_vm::snapshot::SnapshotError> {
+        let next_id = dec.read_u32()?;
+        if next_id == 0 || next_id > EXHAUSTED_ID {
+            return Err(kilox_vm::snapshot::SnapshotError::InvalidState);
+        }
+        let len = dec.read_usize(MAX_STREAMS)?;
+        let mut streams = Vec::new();
+        streams
+            .try_reserve_exact(len)
+            .map_err(|_| kilox_vm::snapshot::SnapshotError::AllocationFailed)?;
+        let mut expanded_bytes = 0usize;
+        let mut prev_id = 0u32;
+        for _ in 0..len {
+            let id = dec.read_u32()?;
+            if id == 0 || id <= prev_id || id >= next_id {
+                return Err(kilox_vm::snapshot::SnapshotError::InvalidState);
+            }
+            prev_id = id;
+            let position = dec.read_usize(MAX_BYTES)?;
+            let bytes = dec.read_len_bytes(MAX_BYTES.saturating_sub(expanded_bytes))?;
+            if position > bytes.len() {
+                return Err(kilox_vm::snapshot::SnapshotError::InvalidState);
+            }
+            expanded_bytes = expanded_bytes
+                .checked_add(bytes.len())
+                .filter(|&total| total <= MAX_BYTES)
+                .ok_or(kilox_vm::snapshot::SnapshotError::LimitExceeded)?;
+            streams.push(Stream {
+                id,
+                bytes,
+                position,
+            });
+        }
+        Ok(Self {
+            streams,
+            expanded_bytes,
+            next_id,
+        })
+    }
 }

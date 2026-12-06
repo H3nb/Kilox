@@ -16,7 +16,30 @@ pub(super) struct State {
     bytes: Option<Arc<Vec<u8>>>,
 }
 
-impl State {}
+impl State {
+    pub(super) fn metadata(&self) -> (&str, usize, usize, usize) {
+        (&self.path, self.length, self.position, self.mark)
+    }
+
+    pub(super) fn from_restored(
+        path: String,
+        length: usize,
+        position: usize,
+        mark: usize,
+        bytes: Arc<Vec<u8>>,
+    ) -> Option<Self> {
+        if bytes.len() != length || position > length || mark > length {
+            return None;
+        }
+        Some(Self {
+            path,
+            length,
+            position,
+            mark,
+            bytes: Some(bytes),
+        })
+    }
+}
 
 fn owned_bytes(bytes: Cow<'_, [u8]>) -> Result<Arc<Vec<u8>>, ExecutionError> {
     let bytes = match bytes {

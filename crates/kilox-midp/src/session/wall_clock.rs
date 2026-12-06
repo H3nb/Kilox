@@ -21,6 +21,14 @@ impl WallClock {
         self.millis
     }
 
+    pub(super) fn parts(self) -> (i64, u32) {
+        (self.millis, self.nanos)
+    }
+
+    pub(super) fn from_parts(millis: i64, nanos: u32) -> Option<Self> {
+        (u64::from(nanos) < NANOS_PER_MILLI).then_some(Self { millis, nanos })
+    }
+
     pub(super) fn advanced(self, elapsed_nanos: u64) -> Result<Self, TimelineError> {
         let remainder = u64::from(self.nanos) + elapsed_nanos % NANOS_PER_MILLI;
         let added_millis = elapsed_nanos / NANOS_PER_MILLI + remainder / NANOS_PER_MILLI;

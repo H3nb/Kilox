@@ -9,7 +9,7 @@ const MAX_PENDING: usize = 128;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
-pub(super) enum Kind {
+pub(in crate::execution) enum Kind {
     Started,
     Stopped,
     End,
@@ -32,14 +32,14 @@ impl Kind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Delivery {
+pub(in crate::execution) struct Delivery {
     pub kind: Kind,
     pub position: u64,
     pub listener: ObjectId,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub(super) struct Events {
+pub(in crate::execution) struct Events {
     pub listeners: Vec<ObjectId>,
     pub pending: VecDeque<Delivery>,
     pub active: Option<u64>,

@@ -10,6 +10,8 @@ pub(crate) const API_VERSION: c_uint = 1;
 pub(crate) const REGION_NTSC: c_uint = 0;
 const SET_PIXEL_FORMAT: c_uint = 10;
 const GET_LOG_INTERFACE: c_uint = 27;
+const SET_SERIALIZATION_QUIRKS: c_uint = 44;
+const SERIALIZATION_QUIRK_CORE_VARIABLE_SIZE: u64 = 1 << 2;
 const XRGB8888: c_int = 1;
 const LOG_WARN: c_int = 2;
 const LOG_ERROR: c_int = 3;
@@ -108,6 +110,16 @@ impl Callbacks {
             // XRGB8888 discriminant fits the ABI's C int representation.
             unsafe { environment(SET_PIXEL_FORMAT, (&raw mut format).cast()) }
         })
+    }
+
+    #[allow(unsafe_code)]
+    pub(crate) fn advertise_serialization_quirks(self) {
+        if let Some(environment) = self.environment {
+            let mut quirks = SERIALIZATION_QUIRK_CORE_VARIABLE_SIZE;
+            // SAFETY: SET_SERIALIZATION_QUIRKS reads/updates one live uint64_t
+            // bitmask for the duration of this synchronous callback.
+            let _ = unsafe { environment(SET_SERIALIZATION_QUIRKS, (&raw mut quirks).cast()) };
+        }
     }
 
     #[allow(unsafe_code)]

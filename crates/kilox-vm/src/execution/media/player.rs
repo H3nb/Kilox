@@ -86,7 +86,7 @@ impl MediaClip {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
-pub(super) enum Phase {
+pub(in crate::execution) enum Phase {
     Closed,
     Unrealized,
     Realized,
@@ -108,9 +108,9 @@ impl Phase {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::execution) struct Player {
-    pub(super) phase: Phase,
+    pub(in crate::execution) phase: Phase,
     pub source: Option<ObjectId>,
-    pub(super) clip: Option<MediaClip>,
+    pub(in crate::execution) clip: Option<MediaClip>,
     pub position: u64,
     pub anchor: u64,
     pub loops: i32,
@@ -121,7 +121,7 @@ pub(in crate::execution) struct Player {
     pub tempo_milli: i32,
     pub pitch_milli: i32,
     pub midi_state: Option<Box<MidiDeviceState>>,
-    pub(super) events: Events,
+    pub(in crate::execution) events: Events,
 }
 
 impl Player {

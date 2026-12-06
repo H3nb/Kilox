@@ -16,3 +16,4 @@ pub use kilox_midp::session;
 pub use kilox_vm::class_library;
 #[doc(hidden)]
 pub use kilox_vm::execution;
+pub use kilox_vm::snapshot;

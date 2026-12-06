@@ -47,6 +47,37 @@ impl Default for MidiDeviceState {
 }
 
 impl MidiDeviceState {
+    pub(in crate::execution) fn snapshot_parts(
+        &self,
+    ) -> (&[u8; 16], &[u16; 16], &[u8; 16], u64, &[LiveMidiEvent]) {
+        (
+            &self.channel_volume,
+            &self.channel_bank,
+            &self.channel_program,
+            self.next_seq,
+            &self.events,
+        )
+    }
+
+    pub(in crate::execution) fn from_snapshot_parts(
+        channel_volume: [u8; 16],
+        channel_bank: [u16; 16],
+        channel_program: [u8; 16],
+        next_seq: u64,
+        events: Vec<LiveMidiEvent>,
+    ) -> Option<Self> {
+        if next_seq == 0 || events.len() > MAX_LIVE_MIDI_BACKLOG + 1 {
+            return None;
+        }
+        Some(Self {
+            channel_volume,
+            channel_bank,
+            channel_program,
+            next_seq,
+            events,
+        })
+    }
+
     pub fn events(&self) -> &[LiveMidiEvent] {
         &self.events
     }

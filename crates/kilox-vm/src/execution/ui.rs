@@ -653,8 +653,8 @@ pub(super) fn builtin_call(method: &MethodProgram) -> Option<UiCall> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct CanvasState {
     pub id: ObjectId,
-    reported_height: Option<u32>,
-    full_screen: bool,
+    pub(super) reported_height: Option<u32>,
+    pub(super) full_screen: bool,
     pub shown: bool,
     pub dirty: Option<Rect>,
     pub commands: Vec<ObjectId>,
@@ -740,11 +740,11 @@ pub(super) struct UiState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct AlertPresentation {
     pub return_to: Option<ObjectId>,
-    timer: AlertTimer,
+    pub(super) timer: AlertTimer,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum AlertTimer {
+pub(super) enum AlertTimer {
     Idle,
     Armed(u64),
     Modal,

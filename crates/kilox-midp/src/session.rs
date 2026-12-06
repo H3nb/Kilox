@@ -9,6 +9,7 @@ pub use device::DeviceProfile;
 mod pacing;
 mod record_slot;
 mod resource_streams;
+mod snapshot;
 mod timeline;
 mod wall_clock;
 pub use crate::execution::{CallbackArgument, CallbackEntry};

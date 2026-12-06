@@ -16,10 +16,12 @@ use kilox_host::audio::{
 
 use super::{byte_io::integer, *};
 use events::Kind;
+pub(super) use events::{Delivery as EventDelivery, Events as PlayerEvents, Kind as EventKind};
 pub use midi_device::LiveMidiEvent;
-pub(super) use playback_failure::prepare_stream_cleanup;
-pub(super) use player::Player;
-use player::{MediaClip, Phase};
+pub(super) use midi_device::MidiDeviceState;
+pub(super) use playback_failure::{prepare_stream_cleanup, SourceCleanup};
+use player::Phase;
+pub(super) use player::{MediaClip, Phase as PlayerPhase, Player};
 
 const MANAGER: ClassId = ClassId::MediaManager;
 const INPUT: ClassId = ClassId::InputStream;

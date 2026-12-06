@@ -26,8 +26,8 @@ Development is organized around concrete, observable milestones. Use the [AI exe
   - Clean-room `classlib/src/` expansion to 243 classes and interfaces (including CLDC `StringBuffer`, `java.io` streams, MIDP `Timer`, `RecordEnumeration`, all high-level LCDUI widgets `Alert`/`List`/`ChoiceGroup`/`StringItem`/`TextField`/`TextBox`/`Gauge`/`DateField`/`CustomItem`, and vendor shims).
   - Owned `Send + 'static` runtime, `kilox-ffi` embedding facade, `kilox-libretro` C ABI core, host RMS storage contract, and `kilox-audio` media decoder relocation.
   - ARM64 Android CPU embedding tested on hardware with a clean-room MIDlet, lifecycle, input, RMS, and streaming PCM.
-  - Split VM and MIDP crates, split `classlib/` into `cldc`/`midp`/`shared-3d` profile bundles, retired legacy VM checkpoints, stabilized `ObjectBody` in `kilox-vm` (~58.1k LOC) by migrating collections, streams, timers, `RecordEnumeration`, and all high-level LCDUI widgets to Java, and established the reproducible release benchmark baseline (`docs/benchmarks.md`).
-- **Next:** Implement modern save states (`P5.3`), evaluate dual-interpreter unification and `synchronized` fast-path optimization (`P5.2`), expand real-game 3D/Nokia compatibility (`P4.3`/`P4.4`), and verify Ubuntu CI (`A.1`).
+  - Split VM and MIDP crates, split `classlib/` into `cldc`/`midp`/`shared-3d` profile bundles, retired legacy VM checkpoints, stabilized `ObjectBody` in `kilox-vm` (~58.1k LOC) by migrating collections, streams, timers, `RecordEnumeration`, and all high-level LCDUI widgets to Java, established the reproducible release benchmark baseline (`docs/benchmarks.md`), and shipped modern atomic save/load state (`kilox-vm/src/snapshot.rs`, `KiloxEngine`, and `kilox-libretro` `retro_serialize*`).
+- **Next:** Evaluate dual-interpreter unification and `synchronized` fast-path optimization (`P5.2`), expand real-game 3D/Nokia compatibility (`P4.3`/`P4.4`), and verify Ubuntu CI (`A.1`).
 
 ## Phase 6 — Optional Host GPU Backend (Near Term)
 

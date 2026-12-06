@@ -102,6 +102,7 @@ pub(crate) struct Game {
     command_keys: [bool; 2],
     booting: bool,
     failed: bool,
+    serialize_cache: Option<Vec<u8>>,
 }
 
 impl Game {
@@ -120,6 +121,7 @@ impl Game {
             command_keys: [false; 2],
             booting,
             failed: false,
+            serialize_cache: None,
         })
     }
 
@@ -141,6 +143,7 @@ impl Game {
     }
 
     pub(crate) fn keys(&mut self, buttons: u16) -> Result<(), FfiError> {
+        self.invalidate_serialize_cache();
         self.input.keys(buttons, |code, pressed| {
             let slot = match code {
                 -6 => 0,
@@ -162,6 +165,7 @@ impl Game {
         if self.failed {
             return Ok(());
         }
+        self.invalidate_serialize_cache();
         let result = if self.booting {
             self.engine.boot(FRAME_NANOS).map(|status| {
                 self.booting = status != RunStatus::Complete;
@@ -195,6 +199,66 @@ impl Game {
         } else {
             self.engine.pull_audio_pcm(&mut self.audio)
         }
+    }
+
+    pub(crate) fn invalidate_serialize_cache(&mut self) {
+        self.serialize_cache = None;
+    }
+
+    pub(crate) fn serialize_size(&mut self) -> Result<usize, FfiError> {
+        if self.failed {
+            return Ok(0);
+        }
+        let payload = self.ensure_serialize_cache()?;
+        Ok(payload.len().saturating_add(4))
+    }
+
+    pub(crate) fn serialize_into(&mut self, dst: &mut [u8]) -> Result<bool, FfiError> {
+        if self.failed {
+            return Ok(false);
+        }
+        let payload = self.ensure_serialize_cache()?;
+        let Ok(payload_len) = u32::try_from(payload.len()) else {
+            return Ok(false);
+        };
+        let Some(total) = payload.len().checked_add(4) else {
+            return Ok(false);
+        };
+        if dst.len() < total {
+            return Ok(false);
+        }
+        dst[..4].copy_from_slice(&payload_len.to_le_bytes());
+        dst[4..total].copy_from_slice(payload);
+        dst[total..].fill(0);
+        Ok(true)
+    }
+
+    pub(crate) fn unserialize(&mut self, src: &[u8]) -> Result<(), FfiError> {
+        let Some((len_bytes, rest)) = src.split_first_chunk::<4>() else {
+            return Err(FfiError::Snapshot(kilox_ffi::SnapshotError::CorruptData));
+        };
+        let payload_len = u32::from_le_bytes(*len_bytes) as usize;
+        let Some(payload) = rest.get(..payload_len) else {
+            return Err(FfiError::Snapshot(kilox_ffi::SnapshotError::CorruptData));
+        };
+        self.engine.load_state(payload)?;
+        self.serialize_cache = None;
+        self.booting = self.engine.is_booting();
+        self.failed = false;
+        self.input = InputState::default();
+        self.command_keys = [false; 2];
+        self.audio.fill(0);
+        Ok(())
+    }
+
+    fn ensure_serialize_cache(&mut self) -> Result<&[u8], FfiError> {
+        if self.serialize_cache.is_none() {
+            let bytes = self.engine.save_state()?;
+            self.serialize_cache = Some(bytes);
+        }
+        self.serialize_cache
+            .as_deref()
+            .ok_or(FfiError::Snapshot(kilox_ffi::SnapshotError::InvalidState))
     }
 }
 

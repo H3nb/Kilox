@@ -44,6 +44,10 @@ Y and B activate the first and second MIDP commands when available. A touchscree
 
 Reopen the JAR to apply the device profile, resolution or locale. The frame instruction budget changes during play.
 
+## Save States
+
+Kilox supports Libretro save states (`retro_serialize_size`, `retro_serialize`, and `retro_unserialize`) with variable-size snapshots (`RETRO_SERIALIZATION_QUIRK_CORE_VARIABLE_SIZE`). Loading a state restores the guest VM heap, threads, framebuffer, virtual clock, audio timeline, and RMS records (updating the attached `.rms` save slot atomically). States are bound to the JAR package digest, prepared program layout, screen resolution, and pre-1.0 schema version.
+
 ## Release smoke test
 
 On x86-64 Windows, Python can exercise the core's exported C ABI without a RetroArch installation.

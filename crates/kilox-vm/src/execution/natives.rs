@@ -55,6 +55,13 @@ impl Renderer3dSlot {
             images.retain_textures(live);
         }
     }
+
+    pub(super) fn invalidate_caches(&mut self) {
+        self.primary.invalidate_caches();
+        if let Some(images) = &mut self.immediate_images {
+            images.invalidate_caches();
+        }
+    }
 }
 
 impl std::fmt::Debug for Renderer3dSlot {

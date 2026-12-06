@@ -104,10 +104,10 @@ pub enum MidletError {
 
 #[derive(Clone, Copy)]
 pub(super) struct Lifecycle {
-    state: Option<MidletState>,
-    pending: Option<MidletOperation>,
-    notified_state: Option<MidletState>,
-    resume_requested: bool,
+    pub(super) state: Option<MidletState>,
+    pub(super) pending: Option<MidletOperation>,
+    pub(super) notified_state: Option<MidletState>,
+    pub(super) resume_requested: bool,
 }
 
 impl Lifecycle {
@@ -163,9 +163,9 @@ fn package_midlet_class(entry: &str) -> Option<&str> {
 /// require implementation.
 /// This is not a complete AMS or MIDP API.
 pub struct MidletRuntime {
-    session: HeadlessSession,
-    lifecycle: Lifecycle,
-    fault: Option<MidletFault>,
+    pub(super) session: HeadlessSession,
+    pub(super) lifecycle: Lifecycle,
+    pub(super) fault: Option<MidletFault>,
 }
 
 impl MidletRuntime {

@@ -258,6 +258,10 @@ impl BufferedStreams {
         }
     }
 
+    pub(super) fn reset(&mut self) {
+        let _ = self.streams.clear();
+    }
+
     pub(super) fn prepare(
         &mut self,
         mp3: &[Mp3VoiceInput<'_>],

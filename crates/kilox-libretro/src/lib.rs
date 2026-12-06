@@ -78,6 +78,7 @@ impl Core {
             if let Err(error) = game.keys(buttons) {
                 callbacks.error(format_args!("Kilox key input: {error}"));
             }
+            game.invalidate_serialize_cache();
             if let Err(error) =
                 game.input
                     .pointer(pointer, game.options.dimensions, |x, y, action| {
@@ -250,6 +251,7 @@ unsafe extern "C" fn retro_load_game(info: *const GameInfo) -> bool {
             if !core.callbacks.negotiate_video() {
                 return Err(LoadError::PixelFormatRejected);
             }
+            core.callbacks.advertise_serialization_quirks();
             // SAFETY: The frontend supplies a readable GameInfo and readable
             // content data/path for the duration of this export.
             let jar = unsafe { content::read(&*info) }?;
@@ -312,25 +314,73 @@ extern "C" fn retro_get_region() -> c_uint {
     abi::REGION_NTSC
 }
 
-// SAFETY: Libretro reports unavailable serialization with a size of zero.
+// SAFETY: Libretro serialization size query. Returns 0 when no game is loaded or serialization is unavailable.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 extern "C" fn retro_serialize_size() -> usize {
-    0
+    with_core(0, |core| {
+        let Some(game) = &mut core.game else {
+            return 0;
+        };
+        match game.serialize_size() {
+            Ok(size) => size,
+            Err(error) => {
+                core.callbacks
+                    .error(format_args!("Kilox serialize size: {error}"));
+                0
+            }
+        }
+    })
 }
 
-// SAFETY: Unsupported serialization does not access the frontend buffer.
+// SAFETY: The frontend supplies a writable buffer of `size` bytes for the duration of this call.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-extern "C" fn retro_serialize(_data: *mut c_void, _size: usize) -> bool {
-    false
+unsafe extern "C" fn retro_serialize(data: *mut c_void, size: usize) -> bool {
+    if data.is_null() || size == 0 || size > isize::MAX as usize {
+        return false;
+    }
+    with_core(false, |core| {
+        let Some(game) = &mut core.game else {
+            return false;
+        };
+        // SAFETY: By Libretro ABI v1, `data` points to `size` writable bytes for this call,
+        // and `u8` has alignment 1.
+        let dst = unsafe { std::slice::from_raw_parts_mut(data.cast::<u8>(), size) };
+        match game.serialize_into(dst) {
+            Ok(ok) => ok,
+            Err(error) => {
+                core.callbacks
+                    .error(format_args!("Kilox serialize: {error}"));
+                false
+            }
+        }
+    })
 }
 
-// SAFETY: Unsupported serialization does not access the frontend buffer.
+// SAFETY: The frontend supplies a readable buffer of `size` bytes for the duration of this call.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-extern "C" fn retro_unserialize(_data: *const c_void, _size: usize) -> bool {
-    false
+unsafe extern "C" fn retro_unserialize(data: *const c_void, size: usize) -> bool {
+    if data.is_null() || size == 0 || size > isize::MAX as usize {
+        return false;
+    }
+    with_core(false, |core| {
+        let Some(game) = &mut core.game else {
+            return false;
+        };
+        // SAFETY: By Libretro ABI v1, `data` points to `size` readable bytes for this call,
+        // and `u8` has alignment 1.
+        let src = unsafe { std::slice::from_raw_parts(data.cast::<u8>(), size) };
+        match game.unserialize(src) {
+            Ok(()) => true,
+            Err(error) => {
+                core.callbacks
+                    .error(format_args!("Kilox unserialize: {error}"));
+                false
+            }
+        }
+    })
 }
 
 // SAFETY: No cheat state is exposed at this ABI entry point.

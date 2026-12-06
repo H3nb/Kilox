@@ -43,6 +43,9 @@ mod reference;
 mod rms;
 mod rms_binding;
 mod screen_raster;
+mod snapshot_media_ui;
+mod snapshot_objects;
+mod snapshot_vm;
 mod stack_map;
 mod standard_streams;
 mod strings;
@@ -67,6 +70,10 @@ pub use media::{
 };
 pub use rms::{RmsMutation, RmsServiceError};
 use rms_binding::RmsCall;
+pub use snapshot_vm::{
+    read_activation_error, read_object_id, read_scheduler_failure_unchecked,
+    write_activation_error, write_object_id, write_scheduler_failure, StagedSchedulerSnapshot,
+};
 use strings::{StringCall, StringConstructor, StringFault};
 use switch::SwitchProgram;
 use system::SystemCall;

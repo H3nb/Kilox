@@ -33,6 +33,21 @@ impl Pacing {
         self.percent
     }
 
+    pub(super) fn fractions(&self) -> (u8, u8) {
+        (self.nanos_fraction, self.steps_fraction)
+    }
+
+    pub(super) fn set_fractions(&mut self, nanos_fraction: u8, steps_fraction: u8) -> bool {
+        if u16::from(nanos_fraction) >= NORMAL_PERCENT
+            || u16::from(steps_fraction) >= NORMAL_PERCENT
+        {
+            return false;
+        }
+        self.nanos_fraction = nanos_fraction;
+        self.steps_fraction = steps_fraction;
+        true
+    }
+
     pub(super) fn set_percent(&mut self, percent: u16) -> Result<(), SpeedError> {
         if !(1..=MAX_PERCENT).contains(&percent) {
             return Err(SpeedError::OutOfRange);

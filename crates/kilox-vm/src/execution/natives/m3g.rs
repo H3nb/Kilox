@@ -52,6 +52,16 @@ impl Default for M3gRuntime {
     }
 }
 
+impl M3gRuntime {
+    pub(in crate::execution) fn has_bound_target(&self) -> bool {
+        self.bound_target.is_some()
+    }
+
+    pub(in crate::execution) fn clear_bound_target(&mut self) {
+        self.bound_target = None;
+    }
+}
+
 fn ensure_runtime(machine: &mut IntMachine) -> (&mut M3gRuntime, &mut dyn Renderer3d) {
     let rt = machine.m3g_runtime.get_or_insert_with(M3gRuntime::default);
     let renderer = machine

@@ -545,3 +545,58 @@ fn end_to_end_ffi_smoke_steps_frames_input_and_audio() {
     });
     assert!(handle.join().unwrap());
 }
+
+#[test]
+fn save_and_load_state_resets_audio_mixer_and_restores_live_midi_timeline() {
+    const JAR: &[u8] = include_bytes!("../../../tests/fixtures/live-midi-burst-48_0.jar");
+    let config = EngineConfig {
+        sound_bank: Some(SoundBank::from_bytes(SOUNDFONT).unwrap()),
+        ..EngineConfig::default()
+    };
+    let mut engine = KiloxEngine::prepare_runtime(JAR, None, 1, 8, 8, config).unwrap();
+    assert_eq!(engine.boot(0).unwrap(), RunStatus::Complete);
+
+    // Save right after boot while all 608 live MIDI messages are still queued.
+    let saved = engine.save_state().unwrap();
+    assert!(!saved.is_empty());
+
+    // Pull audio to advance the mixer's delivered_seq and drain the guest queue.
+    let mut stereo = [0i16; 8192];
+    for _ in 0..4 {
+        let _ = engine.pull_audio_pcm(&mut stereo);
+        let _ = engine.step_frame(16_666_667).unwrap();
+    }
+    assert!(engine
+        .runtime
+        .session()
+        .playing_live_midi()
+        .next()
+        .unwrap()
+        .events
+        .is_empty());
+
+    // Corrupt snapshot must fail atomically without modifying state.
+    let mut corrupt = saved.clone();
+    corrupt[16] ^= 0xff;
+    assert!(matches!(
+        engine.load_state(&corrupt),
+        Err(FfiError::Snapshot(SnapshotError::ChecksumMismatch))
+    ));
+    assert!(engine
+        .runtime
+        .session()
+        .playing_live_midi()
+        .next()
+        .unwrap()
+        .events
+        .is_empty());
+
+    // Loading the valid snapshot resets mixer delivered_seq and restores all 608 events!
+    engine.load_state(&saved).unwrap();
+    let restored = engine.runtime.session().playing_live_midi().next().unwrap();
+    assert_eq!(restored.events.len(), 608);
+    let handle = restored.player.logical_id();
+    assert_eq!(engine.mixer.delivered_midi_sequence(handle), 0);
+    let _ = engine.pull_audio_pcm(&mut stereo);
+    assert!(stereo.into_iter().map(i16::unsigned_abs).max().unwrap() > 100);
+}

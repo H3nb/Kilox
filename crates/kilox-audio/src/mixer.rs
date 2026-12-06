@@ -616,6 +616,21 @@ pub(crate) fn take_playback_failures(state: &Mutex<MixerState>) -> Vec<PlaybackF
     lock_unpoisoned(state).streams.take_failures()
 }
 
+pub(crate) fn reset_voices(state: &Mutex<MixerState>, buffered: Option<&Mutex<BufferedStreams>>) {
+    let mut producer = buffered.map(lock_unpoisoned);
+    if let Some(producer) = &mut producer {
+        producer.reset();
+    }
+    let mut guard = lock_unpoisoned(state);
+    guard.pcm.clear();
+    guard.midi.clear();
+    guard.paused_midi.clear();
+    guard.live_midi.clear();
+    guard.live_midi_suspended = false;
+    let _ = guard.streams.clear();
+    guard.buffered_streams.clear();
+}
+
 pub(crate) fn sync_voices(
     state: &Arc<Mutex<MixerState>>,
     output_rate_hz: u32,

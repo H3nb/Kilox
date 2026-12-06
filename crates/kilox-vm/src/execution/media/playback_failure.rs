@@ -6,9 +6,9 @@ use super::*;
 const CLOSE: (&[u8], &[u8]) = (b"close", b"()V");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct SourceCleanup {
-    pub(super) source: ObjectId,
-    pub(super) context: Option<u64>,
+pub(in crate::execution) struct SourceCleanup {
+    pub(in crate::execution) source: ObjectId,
+    pub(in crate::execution) context: Option<u64>,
 }
 
 pub(in crate::execution) fn prepare_stream_cleanup(

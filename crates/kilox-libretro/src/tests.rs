@@ -39,6 +39,7 @@ struct Frontend {
     updated: bool,
     save_dir: Option<CString>,
     system_dir: Option<CString>,
+    serialization_quirks: Option<u64>,
 }
 
 thread_local! {
@@ -104,6 +105,12 @@ unsafe extern "C" fn environment(command: c_uint, data: *mut c_void) -> bool {
                 data.cast::<bool>()
                     .write(std::mem::take(&mut frontend.updated))
             };
+            true
+        }
+        44 => {
+            // SAFETY: SET_SERIALIZATION_QUIRKS supplies a readable/writable uint64_t bitmask.
+            let quirks = unsafe { data.cast::<u64>().read() };
+            frontend.serialization_quirks = Some(quirks);
             true
         }
         _ => false,
@@ -473,6 +480,86 @@ fn abi_plays_midi_with_a_soundfont_and_keeps_pcm_when_unavailable() {
     fs::remove_file(&primary).unwrap();
     fs::remove_file(&fallback).unwrap();
     play(false);
+}
+
+#[test]
+#[allow(unsafe_code)]
+fn abi_serializes_and_unserializes_state_including_padded_buffers_and_rejects_corruption() {
+    let _serial = ABI_TEST.lock().unwrap_or_else(|poison| poison.into_inner());
+    init_frontend(Frontend {
+        exercise_input: true,
+        ..Frontend::default()
+    });
+    assert_eq!(retro_serialize_size(), 0);
+    assert!(load_bytes(FIXTURE));
+
+    // Verify core advertised RETRO_SERIALIZATION_QUIRK_CORE_VARIABLE_SIZE (1 << 2).
+    FRONTEND.with_borrow(|frontend| {
+        assert_eq!(frontend.serialization_quirks, Some(1 << 2));
+    });
+
+    // Run 1 frame (before key press at poll 2 and pointer at poll 4..=5).
+    retro_run();
+    let early_video = FRONTEND.with_borrow(|frontend| frontend.last_video);
+    assert_eq!(early_video, [0x193049, 0x41baf2, 0x193049, 0x193049]);
+
+    let size = retro_serialize_size();
+    assert!(size > 64);
+
+    // Null and undersized buffers must fail cleanly.
+    unsafe {
+        assert!(!retro_serialize(std::ptr::null_mut(), size));
+        let mut too_small = vec![0u8; size - 1];
+        assert!(!retro_serialize(
+            too_small.as_mut_ptr().cast(),
+            too_small.len()
+        ));
+    }
+
+    // Exact-size save and oversized (padded) save must both succeed.
+    let mut exact = vec![0xAAu8; size];
+    let mut padded = vec![0xBBu8; size + 128];
+    unsafe {
+        assert!(retro_serialize(exact.as_mut_ptr().cast(), exact.len()));
+        assert!(retro_serialize(padded.as_mut_ptr().cast(), padded.len()));
+    }
+    assert!(padded[size..].iter().all(|&b| b == 0));
+
+    // Advance past key + pointer input so visible screen changes.
+    for _ in 0..10 {
+        retro_run();
+    }
+    let mutated_video = FRONTEND.with_borrow(|frontend| frontend.last_video);
+    assert_eq!(mutated_video, [0x193049, 0x41baf2, 0xeabe33, 0x43c780]);
+
+    // Corrupt snapshot must fail without altering live state.
+    let mut corrupt = exact.clone();
+    corrupt[size / 2] ^= 0x55;
+    unsafe {
+        assert!(!retro_unserialize(std::ptr::null(), size));
+        assert!(!retro_unserialize(corrupt.as_ptr().cast(), corrupt.len()));
+    }
+    FRONTEND.with_borrow_mut(|frontend| frontend.exercise_input = false);
+    retro_run();
+    FRONTEND.with_borrow(|frontend| assert_eq!(frontend.last_video, mutated_video));
+
+    // Unserialize from padded buffer and verify screen reverts to early_video!
+    unsafe {
+        assert!(retro_unserialize(padded.as_ptr().cast(), padded.len()));
+    }
+    retro_run();
+    FRONTEND.with_borrow(|frontend| assert_eq!(frontend.last_video, early_video));
+
+    // Also unserialize from exact buffer and verify identical behavior.
+    unsafe {
+        assert!(retro_unserialize(exact.as_ptr().cast(), exact.len()));
+    }
+    retro_run();
+    FRONTEND.with_borrow(|frontend| assert_eq!(frontend.last_video, early_video));
+
+    retro_unload_game();
+    assert_eq!(retro_serialize_size(), 0);
+    retro_deinit();
 }
 
 #[allow(unsafe_code)]

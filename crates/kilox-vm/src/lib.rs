@@ -13,3 +13,4 @@ pub mod class_library;
 #[doc(hidden)]
 pub mod execution;
 pub mod records;
+pub mod snapshot;

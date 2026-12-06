@@ -91,6 +91,14 @@ impl FontSpec {
         })
     }
 
+    pub(super) fn parts(self) -> (u8, u8, u8) {
+        (self.face, self.style, self.size)
+    }
+
+    pub(super) fn from_parts(face: u8, style: u8, size: u8) -> Option<Self> {
+        Self::new(i32::from(face), i32::from(style), i32::from(size))
+    }
+
     fn bitmap(self) -> BitmapFont {
         let height = match self.size {
             8 => 12,

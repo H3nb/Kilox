@@ -13,6 +13,7 @@
 use std::fmt;
 
 pub use kilox::session::DeviceProfile;
+pub use kilox::snapshot::{SnapshotError, SNAPSHOT_SCHEMA_VERSION};
 pub use kilox_audio::SoundBank;
 
 use kilox::execution::{
@@ -169,6 +170,8 @@ pub enum FfiError {
     HostPrecondition(SchedulerHostPrecondition),
     /// The engine has been prepared and still needs to complete startup.
     NotBooted,
+    /// Save-state encoding or restore failed; the running engine was not modified.
+    Snapshot(SnapshotError),
 }
 
 impl fmt::Display for FfiError {
@@ -187,6 +190,7 @@ impl fmt::Display for FfiError {
             Self::BootWaiting => f.write_str("MIDlet startup is waiting for guest progress"),
             Self::HostPrecondition(err) => write!(f, "VM host precondition failed: {err:?}"),
             Self::NotBooted => f.write_str("MIDlet has not completed startup"),
+            Self::Snapshot(err) => write!(f, "snapshot error: {err}"),
         }
     }
 }
@@ -206,11 +210,30 @@ pub struct KiloxEngine {
     boot_phase: BootPhase,
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum BootPhase {
     Construct,
     Start,
     Ready,
+}
+
+impl BootPhase {
+    fn to_byte(self) -> u8 {
+        match self {
+            Self::Construct => 0,
+            Self::Start => 1,
+            Self::Ready => 2,
+        }
+    }
+
+    fn from_byte(byte: u8) -> Option<Self> {
+        match byte {
+            0 => Some(Self::Construct),
+            1 => Some(Self::Start),
+            2 => Some(Self::Ready),
+            _ => None,
+        }
+    }
 }
 
 impl KiloxEngine {
@@ -616,6 +639,46 @@ impl KiloxEngine {
     /// Returns the SHA-256 package digest identifying the loaded JAR.
     pub fn package_digest(&self) -> &[u8; 32] {
         self.runtime.package_digest()
+    }
+
+    /// Returns whether startup (`<init>` + first `startApp`) is still in progress.
+    pub fn is_booting(&self) -> bool {
+        self.boot_phase != BootPhase::Ready
+    }
+
+    /// Captures a complete binary save state of this engine (VM heap, threads,
+    /// UI framebuffer, RMS records, virtual clock, lifecycle, and boot phase).
+    pub fn save_state(&mut self) -> Result<Vec<u8>, FfiError> {
+        let mut out = Vec::new();
+        self.save_state_into(&mut out)?;
+        Ok(out)
+    }
+
+    /// Captures a complete binary save state into a caller-reusable buffer.
+    pub fn save_state_into(&mut self, out: &mut Vec<u8>) -> Result<(), FfiError> {
+        self.runtime
+            .save_engine_snapshot_into(self.boot_phase.to_byte(), out)
+            .map_err(FfiError::Snapshot)
+    }
+
+    /// Restores a previously saved engine state atomically.
+    ///
+    /// Rejects corrupt, truncated, mismatched-version, mismatched-package, or
+    /// mismatched-program snapshots without modifying the live engine. On
+    /// success, resets derived host audio/3D caches and re-synchronizes audio.
+    pub fn load_state(&mut self, bytes: &[u8]) -> Result<(), FfiError> {
+        let tag = self
+            .runtime
+            .restore_engine_snapshot(bytes, |byte| BootPhase::from_byte(byte).is_some())
+            .map_err(FfiError::Snapshot)?;
+        let phase =
+            BootPhase::from_byte(tag).ok_or(FfiError::Snapshot(SnapshotError::CorruptData))?;
+        self.boot_phase = phase;
+        self.mixer.reset_voices();
+        self.audio_players.clear();
+        self.paused_audio_failures.clear();
+        let _ = self.sync_audio()?;
+        Ok(())
     }
 
     fn flush_audio_failures(&mut self) -> Result<(), FfiError> {

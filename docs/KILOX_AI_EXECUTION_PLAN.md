@@ -45,9 +45,10 @@ Phase 3 (Shrink kilox-vm Toward Pure CLDC 1.1) — DONE
     │
     ▼
   P5.1 (Reproducible Benchmark Baseline / Audit A.2) — DONE
+  P5.3 (Modern Save/Load State + retro_serialize) — DONE
     │
-    ├──► P5.3 (Modern Save/Load State + retro_serialize) ◄── NEXT (ObjectBody stabilized)
-    ├──► P5.2 (Dual-interpreter evaluation & synchronized fast-path optimization, guided by P5.1)
+    ▼
+  P5.2 (Dual-interpreter evaluation & synchronized fast-path optimization, guided by P5.1) ◄── NEXT
     │
     ▼
 Phase 4 (Real-Workload Compatibility First; Speculative APIs On-Demand)
@@ -208,12 +209,8 @@ These items are independent of feature phases and should be closed whenever the 
 - **Headline baseline (`x86_64` Windows, Ryzen 7 7445HS, RTX 4050 Vulkan, `--release`):** Cold boot 2.04–4.66 ms (`m3g-world`: 25.07 ms); pure `hot_loop` compute **264.08 MIPS** vs `synchronized` classlib hot paths **14.13–28.32 MIPS** (0.05x–0.11x — primary target for `P5.2`); GC safepoint median **27.1 us** (512 cap) / **141.4 us** (2,048 cap); 2-thread `wait/notify` **1.12 us/hop**; 2D `240x320` `TiledLayer+16 Sprites+HUD` **0.349 ms** (2,869 FPS); 3D M3G `240x320` **6.105–6.339 ms** software 1x vs **1.806 / 2.450 / 2.220 ms** `wgpu` 1x/2x/4x; buffered audio mixer 256-frame pull **19.90 us** median / **34.60 us** p95 (0.60% of 5.80 ms budget).
 
 ### `P5.3` · Modern Save/Load State (`retro_serialize`)
-- **Timing:** Unblocked immediately after `P3.5` (once `ObjectBody` stabilizes).
-- **Prerequisites:** `P1.4c` done (met) and `ObjectBody` stabilized after `P3.5`.
-- **Implementation:**
-  1. Add a compact binary serializer (`crates/kilox-vm/src/snapshot.rs`) capturing `ObjectHeap`, call frames & scheduler state, virtual clock, and minimal surface/audio/3D target state (derived GPU/texture caches rebuild automatically from heap state on restore).
-  2. **Pre-1.0 policy:** Header stores magic bytes + one `SNAPSHOT_SCHEMA_VERSION: u32` + `package_digest`. Reject version mismatches cleanly—**do not** build multi-version migration tables before 1.0.
-  3. Wire `retro_serialize_size`, `retro_serialize`, and `retro_unserialize` in `kilox-libretro`.
+- **Status:** Done. Added zero-dependency, `#![forbid(unsafe_code)]`, panic-free binary snapshot codec ([`crates/kilox-vm/src/snapshot.rs`](../crates/kilox-vm/src/snapshot.rs), `snapshot_objects.rs`, `snapshot_vm.rs`) with `SNAPSHOT_SCHEMA_VERSION = 1`, `IntProgram::layout_digest()` (pure-Rust SHA-256), trailing IEEE CRC-32, sparse monitor serialization, `PackageInputStream` archive reopening, and atomic staged restore (`StagedSchedulerSnapshot`).
+- **Session, FFI & Libretro wiring:** Added `HeadlessSession::{save_snapshot,restore_snapshot}`, `MidletRuntime::{save_snapshot,restore_snapshot}`, `KiloxEngine::{save_state,save_state_into,load_state}`, `AudioMixer::reset_voices()`, `Renderer3dSlot::invalidate_caches()`, atomic durable `RecordStorage` commit before in-memory swap, and `UnresolvedRenderPass` rejection when an M3G target is still bound. Wired `retro_serialize_size`, `retro_serialize`, and `retro_unserialize` in `kilox-libretro` with `RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS` (`RETRO_SERIALIZATION_QUIRK_CORE_VARIABLE_SIZE`), cached size/payload handoff, and padded-buffer support ([`libretro.h`](https://github.com/libretro/RetroArch/blob/master/libretro-common/include/libretro.h)). Verified in [`tests/snapshot_tests.rs`](../tests/snapshot_tests.rs), `kilox-ffi`, and `kilox-libretro`.
 
 ### `P5.2` · Evaluate Dual-Interpreter Unification & Measured Optimization (Audit `E.4e`)
 - **Prerequisite:** `P5.1` baseline established.
