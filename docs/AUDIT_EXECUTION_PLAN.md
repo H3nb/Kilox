@@ -1,6 +1,6 @@
 # Kilox development execution plan
 
-This is the single active execution board based on the consolidated audit Revision 2 (2026-12-02). External audit prose is reference-only; recheck findings against the current checkout and primary specs before editing. Follow [AGENTS.md](../AGENTS.md) for engineering, clean-room, verification and publication rules.
+This document records audit findings, acceptance criteria, and closure evidence based on consolidated audit Revision 2 (2026-12-02). Use [KILOX_AI_EXECUTION_PLAN.md](KILOX_AI_EXECUTION_PLAN.md) as the single active task queue, and follow [AGENTS.md](../AGENTS.md) for engineering, clean-room, verification and publication rules. External audit prose is reference-only; recheck findings against the current checkout and primary specs before editing.
 
 ## Execution discipline (anti-gold-plating & primary evidence)
 
@@ -48,7 +48,7 @@ This is the single active execution board based on the consolidated audit Revisi
 
 - [x] **D.1 · P1 · Cohesive VM modules.** RMS callback program construction lives in its own private module, separate from enumeration state and mutation. Guest tests cover callback failures, reentrant writes, cursor behavior and resumed callback frames. Continue extracting private responsibilities when touching other large modules.
 - [x] **D.2 · P1 · Crate boundaries.** Desktop and Android share the opt-in host file adapter. The MIDP session retains the suite-bound RMS envelope and validation. The VM's ZIP writer dependency is test-only. The default VM, MIDP, facade and FFI graphs exclude filesystem, GPU, windowing and JNI features. The all-feature workspace normal/build graph is acyclic.
-- [ ] **D.3 · P2 · Legacy Java implementations.** `RecordEnumeration` and `RecordFilter` declarations now come from classlib under their fixed bootstrap IDs. Checkpoints taken inside initial and live filter callbacks restore byte-for-byte across the change. Keep `RecordComparator` and the concrete enumeration VM binding until constant lookup and in-flight guest callback behavior can be preserved. `StringBuffer`, `Timer` and `HttpConnection` also remain VM-bound.
+- [ ] **D.3 · P2 · Legacy Java implementations.** `Random`, `Hashtable`, `Vector`/`Stack`, `Layer`/`Sprite`, `RecordComparator`, `StringBuffer`, `Timer`/`TimerTask`, `java.io` streams (`ByteArray*Stream`, `Data*Stream`, `PrintStream`, `InputStreamReader`), and `RecordEnumeration`/`RecordStoreEvents` now run from `classlib/src/` (`P3.1`, `P3.3`). Remaining VM-bound Java classes are the base stream classes (`InputStream`/`OutputStream`/`Reader`/`Writer`/`OutputStreamWriter`), `RecordStore`, `HttpConnection`, and LCDUI widgets tracked in `P3.5`.
 
 ## E — Compatibility and performance
 

@@ -44,7 +44,7 @@ To prevent drift across multiple AI providers/harnesses, follow these invariants
 
 ## 4. Future-Feature Invariants (Do Not Break; Do Not Overbuild Yet)
 
-The legacy VM checkpoint codec has been retired. Save/load state is deferred to [P5.3](docs/KILOX_AI_EXECUTION_PLAN.md#p53--implementasi-saveload-state-modern-retro_serialize). Preserve the three invariants below for save/load state, rewind, speedhack, and memory inspection. Avoid per-feature encodings and speculative frameworks.
+The legacy VM checkpoint codec has been retired. Save/load state is deferred to [P5.3](docs/KILOX_AI_EXECUTION_PLAN.md#p53--modern-saveload-state-retro_serialize). Preserve the three invariants below for save/load state, rewind, speedhack, and memory inspection. Avoid per-feature encodings and speculative frameworks.
 
 - **Deterministic VM-owned state (Save/Load & Rewind):** Keep all observable guest state inside VM structs (`IntMachine` / `SchedulerMachine` / heap) with deterministic iteration order (never depend on randomized `HashMap` iteration or hidden `static` globals). Keep derived renderer caches (e.g., decoded 3D textures) rebuildable from heap state.
 - **Single host-driven virtual clock (Speedhack):** All guest time (`currentTimeMillis`, `Thread.sleep`, `Timer`, animations, audio/MIDI clocks) must flow from the host-driven virtual timeline—never call `std::time::Instant::now()` or `SystemTime::now()` inside core VM/MIDP crates.

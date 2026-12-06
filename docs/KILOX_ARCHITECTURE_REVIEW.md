@@ -4,7 +4,7 @@
 
 ## Profile boundary
 
-The [workspace manifest](../Cargo.toml) defines 12 crates. The split between [kilox-vm](../crates/kilox-vm/Cargo.toml) and [kilox-midp](../crates/kilox-midp/Cargo.toml) already separates the VM from MIDlet session orchestration. The VM still contains [LCDUI bindings](../crates/kilox-vm/src/execution/lcdui.rs), [RMS bindings](../crates/kilox-vm/src/execution/rms_binding.rs), and [profile-specific native hooks](../crates/kilox-vm/src/execution/natives.rs). Those dependencies identify the work needed to reach a pure CLDC core.
+The [workspace manifest](../Cargo.toml) defines 13 crates. The split between [kilox-vm](../crates/kilox-vm/Cargo.toml) and [kilox-midp](../crates/kilox-midp/Cargo.toml) already separates the VM from MIDlet session orchestration, and media decoders live in [kilox-audio](../crates/kilox-audio/Cargo.toml). The VM still contains [LCDUI bindings](../crates/kilox-vm/src/execution/lcdui.rs), [RMS store bindings](../crates/kilox-vm/src/execution/rms_binding.rs), [HTTP bindings](../crates/kilox-vm/src/execution/http_connection.rs), and [profile-specific native hooks](../crates/kilox-vm/src/execution/natives.rs). Those dependencies identify the remaining work needed to reach a pure CLDC core.
 
 - Keep class admission, bytecode execution, heap and monitors in the CLDC core. Move profile-specific behavior when its guest API, exceptions, state ownership, and checkpoint implications are understood and verified.
 - Use MIDP as the first pluggable profile. Add DoJa and WIPI-Java after the MIDP boundary is proven. The baseline is CLDC 1.0/1.1. CLDC 8 and native WIPI-C are outside its scope.
