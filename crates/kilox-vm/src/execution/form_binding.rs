@@ -6,24 +6,15 @@ use super::*;
 const SCREEN_NAME: &[u8] = b"javax/microedition/lcdui/Screen";
 const FORM_NAME: &[u8] = b"javax/microedition/lcdui/Form";
 const ITEM_NAME: &[u8] = b"javax/microedition/lcdui/Item";
-const STRING_ITEM_NAME: &[u8] = b"javax/microedition/lcdui/StringItem";
-const TEXT_FIELD_NAME: &[u8] = b"javax/microedition/lcdui/TextField";
 const ITEM_STATE_LISTENER_NAME: &[u8] = b"javax/microedition/lcdui/ItemStateListener";
 
 const FORM_INIT: (&[u8], &[u8]) = (b"<init>", b"(Ljava/lang/String;)V");
-const STRING_ITEM_INIT: (&[u8], &[u8]) = (b"<init>", b"(Ljava/lang/String;Ljava/lang/String;)V");
-const STRING_ITEM_INIT_APPEARANCE: (&[u8], &[u8]) =
-    (b"<init>", b"(Ljava/lang/String;Ljava/lang/String;I)V");
-const TEXT_FIELD_INIT: (&[u8], &[u8]) = (b"<init>", b"(Ljava/lang/String;Ljava/lang/String;II)V");
 pub(super) const ITEM_STATE_CHANGED: (&[u8], &[u8]) =
     (b"itemStateChanged", b"(Ljavax/microedition/lcdui/Item;)V");
 
 const CALLS: &[Call] = &[
     Call::FormInit,
     Call::FormInitItems,
-    Call::StringItemInit,
-    Call::StringItemInitAppearance,
-    Call::StringItemGetAppearanceMode,
     Call::AppendItem,
     Call::AppendString,
     Call::AppendImage,
@@ -42,28 +33,10 @@ const CALLS: &[Call] = &[
     Call::ItemGetPreferredHeight,
     Call::ItemGetMinimumWidth,
     Call::ItemGetMinimumHeight,
-    Call::GetText,
-    Call::SetText,
-    Call::StringItemSetFont,
-    Call::StringItemGetFont,
     Call::ItemAddCommand,
     Call::ItemRemoveCommand,
     Call::ItemSetDefaultCommand,
     Call::SetItemCommandListener,
-    Call::TextFieldInit,
-    Call::GetString,
-    Call::SetString,
-    Call::GetMaxSize,
-    Call::SetMaxSize,
-    Call::TextSize,
-    Call::GetCaretPosition,
-    Call::GetChars,
-    Call::SetChars,
-    Call::GetConstraints,
-    Call::SetConstraints,
-    Call::TextFieldDelete,
-    Call::TextFieldInsertString,
-    Call::TextFieldInsertChars,
     Call::SetItemStateListener,
 ];
 
@@ -71,9 +44,6 @@ const CALLS: &[Call] = &[
 pub(super) enum Call {
     FormInit,
     FormInitItems,
-    StringItemInit,
-    StringItemInitAppearance,
-    StringItemGetAppearanceMode,
     AppendItem,
     AppendString,
     AppendImage,
@@ -92,28 +62,10 @@ pub(super) enum Call {
     ItemGetPreferredHeight,
     ItemGetMinimumWidth,
     ItemGetMinimumHeight,
-    GetText,
-    SetText,
-    StringItemSetFont,
-    StringItemGetFont,
     ItemAddCommand,
     ItemRemoveCommand,
     ItemSetDefaultCommand,
     SetItemCommandListener,
-    TextFieldInit,
-    GetString,
-    SetString,
-    GetMaxSize,
-    SetMaxSize,
-    TextSize,
-    GetCaretPosition,
-    GetChars,
-    SetChars,
-    GetConstraints,
-    SetConstraints,
-    TextFieldDelete,
-    TextFieldInsertString,
-    TextFieldInsertChars,
     SetItemStateListener,
 }
 
@@ -132,27 +84,6 @@ impl Call {
             | Self::Get
             | Self::Delete
             | Self::DeleteAll => ClassId::Form,
-            Self::StringItemInit
-            | Self::StringItemInitAppearance
-            | Self::StringItemGetAppearanceMode
-            | Self::GetText
-            | Self::SetText
-            | Self::StringItemSetFont
-            | Self::StringItemGetFont => ClassId::StringItem,
-            Self::TextFieldInit
-            | Self::GetString
-            | Self::SetString
-            | Self::GetMaxSize
-            | Self::SetMaxSize
-            | Self::TextSize
-            | Self::GetCaretPosition
-            | Self::GetChars
-            | Self::SetChars
-            | Self::GetConstraints
-            | Self::SetConstraints
-            | Self::TextFieldDelete
-            | Self::TextFieldInsertString
-            | Self::TextFieldInsertChars => ClassId::TextField,
             Self::GetLabel
             | Self::SetLabel
             | Self::ItemGetLayout
@@ -176,9 +107,6 @@ impl Call {
                 b"<init>",
                 b"(Ljava/lang/String;[Ljavax/microedition/lcdui/Item;)V",
             ),
-            Self::StringItemInit => STRING_ITEM_INIT,
-            Self::StringItemInitAppearance => STRING_ITEM_INIT_APPEARANCE,
-            Self::StringItemGetAppearanceMode => (b"getAppearanceMode", b"()I"),
             Self::AppendItem => (b"append", b"(Ljavax/microedition/lcdui/Item;)I"),
             Self::AppendString => (b"append", b"(Ljava/lang/String;)I"),
             Self::AppendImage => (b"append", b"(Ljavax/microedition/lcdui/Image;)I"),
@@ -197,10 +125,6 @@ impl Call {
             Self::ItemGetPreferredHeight => (b"getPreferredHeight", b"()I"),
             Self::ItemGetMinimumWidth => (b"getMinimumWidth", b"()I"),
             Self::ItemGetMinimumHeight => (b"getMinimumHeight", b"()I"),
-            Self::GetText => (b"getText", b"()Ljava/lang/String;"),
-            Self::SetText => (b"setText", b"(Ljava/lang/String;)V"),
-            Self::StringItemSetFont => (b"setFont", b"(Ljavax/microedition/lcdui/Font;)V"),
-            Self::StringItemGetFont => (b"getFont", b"()Ljavax/microedition/lcdui/Font;"),
             Self::ItemAddCommand => (b"addCommand", b"(Ljavax/microedition/lcdui/Command;)V"),
             Self::ItemRemoveCommand => (b"removeCommand", b"(Ljavax/microedition/lcdui/Command;)V"),
             Self::ItemSetDefaultCommand => (
@@ -211,20 +135,6 @@ impl Call {
                 b"setItemCommandListener",
                 b"(Ljavax/microedition/lcdui/ItemCommandListener;)V",
             ),
-            Self::TextFieldInit => TEXT_FIELD_INIT,
-            Self::GetString => (b"getString", b"()Ljava/lang/String;"),
-            Self::SetString => (b"setString", b"(Ljava/lang/String;)V"),
-            Self::GetMaxSize => (b"getMaxSize", b"()I"),
-            Self::SetMaxSize => (b"setMaxSize", b"(I)I"),
-            Self::TextSize => (b"size", b"()I"),
-            Self::GetCaretPosition => (b"getCaretPosition", b"()I"),
-            Self::GetChars => (b"getChars", b"([C)I"),
-            Self::SetChars => (b"setChars", b"([CII)V"),
-            Self::GetConstraints => (b"getConstraints", b"()I"),
-            Self::SetConstraints => (b"setConstraints", b"(I)V"),
-            Self::TextFieldDelete => (b"delete", b"(II)V"),
-            Self::TextFieldInsertString => (b"insert", b"(Ljava/lang/String;I)V"),
-            Self::TextFieldInsertChars => (b"insert", b"([CIII)V"),
             Self::SetItemStateListener => (
                 b"setItemStateListener",
                 b"(Ljavax/microedition/lcdui/ItemStateListener;)V",
@@ -247,24 +157,11 @@ impl Call {
             | Self::ItemGetPreferredWidth
             | Self::ItemGetPreferredHeight
             | Self::ItemGetMinimumWidth
-            | Self::ItemGetMinimumHeight
-            | Self::StringItemGetAppearanceMode => Some(ValueType::Int),
+            | Self::ItemGetMinimumHeight => Some(ValueType::Int),
             Self::Get => Some(ValueType::Reference(ClassId::Item)),
-            Self::GetLabel | Self::GetText | Self::GetString => {
-                Some(ValueType::Reference(ClassId::String))
-            }
-            Self::StringItemGetFont => Some(ValueType::Reference(ClassId::Font)),
-            Self::GetMaxSize
-            | Self::SetMaxSize
-            | Self::TextSize
-            | Self::GetCaretPosition
-            | Self::GetChars
-            | Self::GetConstraints => Some(ValueType::Int),
+            Self::GetLabel => Some(ValueType::Reference(ClassId::String)),
             Self::FormInit
             | Self::FormInitItems
-            | Self::StringItemInit
-            | Self::StringItemInitAppearance
-            | Self::TextFieldInit
             | Self::Insert
             | Self::Set
             | Self::Delete
@@ -272,18 +169,10 @@ impl Call {
             | Self::SetLabel
             | Self::ItemSetLayout
             | Self::ItemSetPreferredSize
-            | Self::SetText
-            | Self::StringItemSetFont
             | Self::ItemAddCommand
             | Self::ItemRemoveCommand
             | Self::ItemSetDefaultCommand
             | Self::SetItemCommandListener
-            | Self::SetString
-            | Self::SetChars
-            | Self::SetConstraints
-            | Self::TextFieldDelete
-            | Self::TextFieldInsertString
-            | Self::TextFieldInsertChars
             | Self::SetItemStateListener => None,
         }
     }
@@ -293,36 +182,22 @@ impl Call {
     }
 
     pub(super) fn is_constructor(self) -> bool {
-        matches!(
-            self,
-            Self::FormInit
-                | Self::FormInitItems
-                | Self::StringItemInit
-                | Self::StringItemInitAppearance
-                | Self::TextFieldInit
-        )
+        matches!(self, Self::FormInit | Self::FormInitItems)
     }
 }
 
 pub(super) fn is_class(class: ClassId) -> bool {
     matches!(
         class,
-        ClassId::Screen
-            | ClassId::Form
-            | ClassId::Item
-            | ClassId::StringItem
-            | ClassId::TextField
-            | ClassId::ItemStateListener
+        ClassId::Screen | ClassId::Form | ClassId::Item | ClassId::ItemStateListener
     )
 }
 
-pub(super) fn register_classes(environment: &mut ClassEnvironment, text_fields: bool) {
+pub(super) fn register_classes(environment: &mut ClassEnvironment, item_state_listener: bool) {
     for (id, name, superclass, access_flags) in [
         (ClassId::Screen, SCREEN_NAME, ClassId::Displayable, 0x0401),
         (ClassId::Form, FORM_NAME, ClassId::Screen, 0x0001),
         (ClassId::Item, ITEM_NAME, ClassId::Object, 0x0401),
-        (ClassId::StringItem, STRING_ITEM_NAME, ClassId::Item, 0x0001),
-        (ClassId::TextField, TEXT_FIELD_NAME, ClassId::Item, 0x0001),
         (
             ClassId::ItemStateListener,
             ITEM_STATE_LISTENER_NAME,
@@ -330,7 +205,7 @@ pub(super) fn register_classes(environment: &mut ClassEnvironment, text_fields: 
             0x0601,
         ),
     ] {
-        if !text_fields && matches!(id, ClassId::TextField | ClassId::ItemStateListener) {
+        if !item_state_listener && id == ClassId::ItemStateListener {
             continue;
         }
         environment.by_name.insert(name.to_vec(), id);
@@ -351,9 +226,7 @@ pub(super) fn register_classes(environment: &mut ClassEnvironment, text_fields: 
 }
 
 pub(super) fn register_methods(environment: &mut ClassEnvironment) {
-    if environment.class(ClassId::Form).is_none()
-        || environment.class(ClassId::StringItem).is_none()
-    {
+    if environment.class(ClassId::Form).is_none() {
         return;
     }
     for (owner, name, descriptor, access_flags) in [
@@ -451,11 +324,6 @@ pub(super) fn install_item_fields(
         item.instance_layout.push(id);
         item.instance_field_count += 1;
     }
-    inherit_bootstrap_fields(
-        environment,
-        ClassId::Item,
-        &[ClassId::StringItem, ClassId::TextField],
-    );
     rebuild_instance_layouts(environment, fields)
 }
 
@@ -533,10 +401,7 @@ pub(super) fn enqueue_builtin(
         if call.is_constructor() {
             let parent_owner = match call {
                 Call::FormInit | Call::FormInitItems => ClassId::Screen,
-                Call::StringItemInit | Call::StringItemInitAppearance | Call::TextFieldInit => {
-                    ClassId::Item
-                }
-                _ => unreachable!("non-constructor Form call"),
+                _ => return Err(error(pc, PrepareErrorKind::UnresolvedMethod)),
             };
             let parent = queue
                 .environment

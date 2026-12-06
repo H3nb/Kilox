@@ -1769,24 +1769,21 @@ impl SchedulerMachine {
 
     /// Lists TextFields in the foreground Form in item order.
     pub fn visible_text_fields(&self) -> impl Iterator<Item = DisplayTextField<'_>> {
+        let program = &self.engine.program;
         let objects = &self.engine.objects;
         self.visible_displayable_for_input()
             .and_then(|id| form::get(objects, id))
             .into_iter()
             .flat_map(|form| form.items.iter().copied())
             .filter_map(|id| {
-                let field = form::field(objects, id)?;
-                let password = field.constraints & text_field_value::PASSWORD != 0;
+                let info = form_items::text_field_info(program, objects, id)?;
+                let password = info.constraints & text_field_value::PASSWORD != 0;
                 Some(DisplayTextField {
                     handle: self.engine.host_handle(id),
-                    label: form::string(objects, field.item.label),
-                    text: if password {
-                        None
-                    } else {
-                        form::string(objects, field.item.text)
-                    },
-                    max_size: field.max_size,
-                    constraints: field.constraints,
+                    label: form::string(objects, form::item_label(objects, id)),
+                    text: if password { None } else { info.text },
+                    max_size: info.max_size,
+                    constraints: info.constraints,
                 })
             })
     }
@@ -1905,15 +1902,17 @@ impl SchedulerMachine {
             .engine
             .resolve_host_handle(field)
             .ok_or(Error::InvalidReceiver)?;
-        let field = form::field(&self.engine.objects, id).ok_or(Error::InvalidReceiver)?;
-        let displayable = self.visible_item_form(field.item.owner)?;
-        if field.constraints & text_field_value::UNEDITABLE != 0
-            || text.len() > field.max_size
-            || !text_field_value::valid_text(field.constraints, text)
+        let info = form_items::text_field_info(&self.engine.program, &self.engine.objects, id)
+            .ok_or(Error::InvalidReceiver)?;
+        let owner = form::item_owner(&self.engine.objects, id);
+        let displayable = self.visible_item_form(owner)?;
+        if info.constraints & text_field_value::UNEDITABLE != 0
+            || text.len() > info.max_size
+            || !text_field_value::valid_text(info.constraints, text)
         {
             return Err(Error::InvalidArgument);
         }
-        if form::string(&self.engine.objects, field.item.text) == Some(text) {
+        if info.text == Some(text) {
             return Ok(false);
         }
         let value = JavaString::from_units(text).map_err(|_| Error::AllocationFailed)?;
@@ -1937,7 +1936,12 @@ impl SchedulerMachine {
             self.engine.next_object_id = value.0;
             return Err(error);
         }
-        self.engine.update_text_field(id, value);
+        form_items::write_text_field_string(
+            &self.engine.program,
+            &mut self.engine.objects,
+            id,
+            value,
+        );
         Ok(true)
     }
 

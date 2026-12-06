@@ -72,7 +72,6 @@ pub(super) fn program_references_class(program: &IntProgram, matches: fn(ClassId
 pub(super) fn uses_strings(program: &IntProgram) -> bool {
     http_connection::uses(program)
         || media::uses_listeners(&program.class_environment)
-        || form::uses_text(program)
         || program_references_class(program, |class| class == ClassId::String)
         || program
             .methods

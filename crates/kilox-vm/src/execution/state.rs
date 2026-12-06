@@ -312,8 +312,6 @@ pub(super) enum ObjectBody {
         midlet: ObjectId,
     },
     Form(form::FormState),
-    StringItem(form::ItemState),
-    TextField(form::TextFieldState),
     Player(media::Player),
     RecordStore {
         name: String,
@@ -394,8 +392,6 @@ impl ObjectRecord {
         match &self.body {
             ObjectBody::Instance(fields) => Some(fields),
             ObjectBody::Form(form) => Some(&form.fields),
-            ObjectBody::StringItem(item)
-            | ObjectBody::TextField(form::TextFieldState { item, .. }) => Some(&item.fields),
             _ => None,
         }
     }
@@ -404,8 +400,6 @@ impl ObjectRecord {
         match &mut self.body {
             ObjectBody::Instance(fields) => Some(fields),
             ObjectBody::Form(form) => Some(&mut form.fields),
-            ObjectBody::StringItem(item)
-            | ObjectBody::TextField(form::TextFieldState { item, .. }) => Some(&mut item.fields),
             _ => None,
         }
     }
@@ -426,8 +420,6 @@ impl ObjectRecord {
             | ObjectBody::Display { .. }
             | ObjectBody::Form(_)
             | ObjectBody::Player(_)
-            | ObjectBody::StringItem(_)
-            | ObjectBody::TextField(_)
             | ObjectBody::RecordStore { .. } => 0,
             ObjectBody::IntArray(values) => values.len() * 4,
             ObjectBody::ByteArray(values) => values.len(),
@@ -452,8 +444,6 @@ impl ObjectRecord {
             | ObjectBody::Display { .. }
             | ObjectBody::Form(_)
             | ObjectBody::Player(_)
-            | ObjectBody::StringItem(_)
-            | ObjectBody::TextField(_)
             | ObjectBody::RecordStore { .. } => None,
             ObjectBody::IntArray(values) => Some(values.len()),
             ObjectBody::ByteArray(values) => Some(values.len()),

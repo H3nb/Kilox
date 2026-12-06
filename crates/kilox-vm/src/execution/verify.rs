@@ -2273,9 +2273,7 @@ pub(super) fn superclass(class: ClassId) -> Option<ClassId> {
         ClassId::GameCanvas => Some(ClassId::Canvas),
         ClassId::Screen => Some(ClassId::Displayable),
         ClassId::Form => Some(ClassId::Screen),
-        ClassId::Item => Some(ClassId::Object),
-        ClassId::StringItem | ClassId::TextField => Some(ClassId::Item),
-        ClassId::ItemStateListener => Some(ClassId::Object),
+        ClassId::Item | ClassId::ItemStateListener => Some(ClassId::Object),
         ClassId::Command | ClassId::CommandListener | ClassId::RecordStore => Some(ClassId::Object),
         ClassId::OutputStream => Some(ClassId::Object),
         ClassId::StandardOutputSink => Some(ClassId::OutputStream),
@@ -2468,8 +2466,6 @@ pub(super) fn exception_constructor_id(class: ClassId, root_count: usize) -> Opt
         | ClassId::Screen
         | ClassId::Form
         | ClassId::Item
-        | ClassId::StringItem
-        | ClassId::TextField
         | ClassId::ItemStateListener
         | ClassId::Command
         | ClassId::CommandListener
@@ -2783,8 +2779,6 @@ pub(super) fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::Screen => Some("javax.microedition.lcdui.Screen"),
         ClassId::Form => Some("javax.microedition.lcdui.Form"),
         ClassId::Item => Some("javax.microedition.lcdui.Item"),
-        ClassId::StringItem => Some("javax.microedition.lcdui.StringItem"),
-        ClassId::TextField => Some("javax.microedition.lcdui.TextField"),
         ClassId::ItemStateListener => Some("javax.microedition.lcdui.ItemStateListener"),
         ClassId::Command => Some("javax.microedition.lcdui.Command"),
         ClassId::CommandListener => Some("javax.microedition.lcdui.CommandListener"),

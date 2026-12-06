@@ -59,8 +59,6 @@ pub(in crate::execution) fn class_tag(class: ClassId) -> u16 {
         ClassId::Canvas => 22,
         ClassId::GameCanvas => 40,
         ClassId::Form => 41,
-        ClassId::StringItem => 42,
-        ClassId::TextField => 43,
         ClassId::IoException => 50,
         ClassId::EofException => 51,
         ClassId::InputStream => 52,
@@ -226,14 +224,7 @@ pub(super) fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Opti
         40 => environment
             .class(ClassId::GameCanvas)
             .map(|_| ClassId::GameCanvas),
-        41..=43 => {
-            let class = match tag {
-                41 => ClassId::Form,
-                42 => ClassId::StringItem,
-                _ => ClassId::TextField,
-            };
-            environment.class(class).map(|_| class)
-        }
+        41 => environment.class(ClassId::Form).map(|_| ClassId::Form),
         29 => environment
             .class(ClassId::Command)
             .map(|_| ClassId::Command),

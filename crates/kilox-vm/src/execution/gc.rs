@@ -316,7 +316,7 @@ pub(super) fn allocation_need(
             Some(AllocationNeed::Image(width as usize * height as usize * 4))
         }
         Op::GameCanvas(_) => Some(AllocationNeed::Object),
-        Op::Form(call) => Some(form::allocation_need(call, frame, objects)),
+        Op::Form(_) => Some(AllocationNeed::Object),
         Op::NewMultiArray { class, dimensions } => {
             let start = frame.stack.len().checked_sub(usize::from(dimensions))?;
             match multi_array::plan(
@@ -612,12 +612,6 @@ impl<'a> Marker<'a> {
                         .chain(form.shown_custom_items.iter().copied())
                         .chain(form.custom_slots.iter().map(|slot| slot.id))
                     {
-                        self.object(id)?;
-                    }
-                }
-                ObjectBody::StringItem(item)
-                | ObjectBody::TextField(form::TextFieldState { item, .. }) => {
-                    for id in [item.label, item.text, item.owner].into_iter().flatten() {
                         self.object(id)?;
                     }
                 }

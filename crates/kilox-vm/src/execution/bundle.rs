@@ -94,7 +94,7 @@ pub(super) fn build_class_environment_with_guest_count(
     standard_streams::register(&mut environment, class_files)?;
     let command_referenced = command::referenced_in_bundle(class_files);
     let command_object_referenced = command::command_object_referenced_in_bundle(class_files);
-    let (form_referenced, text_fields) = if midlet {
+    let (form_referenced, item_state_listener) = if midlet {
         form::referenced_in_bundle(class_files)
     } else {
         (false, false)
@@ -121,7 +121,7 @@ pub(super) fn build_class_environment_with_guest_count(
     {
         environment.enable_ui();
         if form_referenced {
-            form_binding::register_classes(&mut environment, text_fields);
+            form_binding::register_classes(&mut environment, item_state_listener);
         }
     }
     if midlet {
@@ -2276,8 +2276,6 @@ fn prepare_bundle_program_inner(
                                         | ClassId::PcmPlayer
                                         | ClassId::Display
                                         | ClassId::Form
-                                        | ClassId::StringItem
-                                        | ClassId::TextField
                                         | ClassId::HttpConnectionImpl
                                         | ClassId::HttpInputStream
                                 )

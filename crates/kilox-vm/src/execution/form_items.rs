@@ -7,6 +7,8 @@ use super::*;
 use crate::surface::{Point, Rect, Surface};
 use kilox_host::{InputEvent, KeyInput, PointerInput};
 
+pub(super) const STRING_ITEM_NAME: &[u8] = b"javax/microedition/lcdui/StringItem";
+pub(super) const TEXT_FIELD_NAME: &[u8] = b"javax/microedition/lcdui/TextField";
 pub(super) const GAUGE_NAME: &[u8] = b"javax/microedition/lcdui/Gauge";
 pub(super) const DATE_FIELD_NAME: &[u8] = b"javax/microedition/lcdui/DateField";
 pub(super) const IMAGE_ITEM_NAME: &[u8] = b"javax/microedition/lcdui/ImageItem";
@@ -40,6 +42,14 @@ const CUSTOM_ITEM_CALLBACKS: &[(&[u8], &[u8])] = &[
     CUSTOM_POINTER_DRAGGED,
     CUSTOM_POINTER_RELEASED,
 ];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct TextFieldInfo<'a> {
+    pub text: Option<&'a [u16]>,
+    pub max_size: usize,
+    pub constraints: i32,
+    pub text_slot: usize,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct GaugeInfo {
@@ -439,6 +449,75 @@ pub(super) fn set_custom_item_dirty(
             *slot = Value::Int(i32::from(dirty));
         }
     }
+}
+
+pub(super) fn string_item_text<'a>(
+    program: &IntProgram,
+    objects: &'a [ObjectRecord],
+    id: ObjectId,
+) -> Option<Option<&'a [u16]>> {
+    let (class, fields) =
+        is_instance_of(&program.class_environment, objects, id, STRING_ITEM_NAME)?;
+    let slot = instance_field_slot(program, class, b"text", b"Ljava/lang/String;")?;
+    let text_id = match fields.get(slot).copied() {
+        Some(Value::Object(str_id)) => Some(str_id),
+        _ => None,
+    };
+    Some(form::string(objects, text_id))
+}
+
+pub(super) fn text_field_info<'a>(
+    program: &IntProgram,
+    objects: &'a [ObjectRecord],
+    id: ObjectId,
+) -> Option<TextFieldInfo<'a>> {
+    let (class, fields) = is_instance_of(&program.class_environment, objects, id, TEXT_FIELD_NAME)?;
+    let text_slot = instance_field_slot(program, class, b"text", b"Ljava/lang/String;")?;
+    let max_slot = instance_field_slot(program, class, b"maxSize", b"I")?;
+    let constraints_slot = instance_field_slot(program, class, b"constraints", b"I")?;
+    let text_id = match fields.get(text_slot).copied() {
+        Some(Value::Object(str_id)) => Some(str_id),
+        _ => None,
+    };
+    let max_size = match fields.get(max_slot).copied() {
+        Some(Value::Int(v)) if v > 0 => v as usize,
+        _ => return None,
+    };
+    let constraints = match fields.get(constraints_slot).copied() {
+        Some(Value::Int(v)) => v,
+        _ => return None,
+    };
+    Some(TextFieldInfo {
+        text: form::string(objects, text_id),
+        max_size,
+        constraints,
+        text_slot,
+    })
+}
+
+pub(super) fn write_text_field_string(
+    program: &IntProgram,
+    objects: &mut [ObjectRecord],
+    id: ObjectId,
+    text_id: ObjectId,
+) -> bool {
+    let Some(slot) = text_field_info(program, objects, id).map(|info| info.text_slot) else {
+        return false;
+    };
+    let Some(fields) = heap_object_mut(objects, id).and_then(ObjectRecord::instance_fields_mut)
+    else {
+        return false;
+    };
+    let Some(cell) = fields.get_mut(slot) else {
+        return false;
+    };
+    *cell = Value::Object(text_id);
+    if let Some(owner) = form::item_owner(objects, id) {
+        if let Some(form) = form::get_mut(objects, owner) {
+            form.dirty = true;
+        }
+    }
+    true
 }
 
 pub(super) fn notify_item_dirty(machine: &mut IntMachine, item_arg: Option<Value>) {

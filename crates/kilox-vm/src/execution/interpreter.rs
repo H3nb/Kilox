@@ -636,17 +636,6 @@ impl IntMachine {
                     fields,
                     ..Default::default()
                 }),
-                ClassId::StringItem => ObjectBody::StringItem(form::ItemState {
-                    fields,
-                    ..Default::default()
-                }),
-                ClassId::TextField => ObjectBody::TextField(form::TextFieldState {
-                    item: form::ItemState {
-                        fields,
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                }),
                 _ => ObjectBody::Instance(fields),
             };
         self.objects.push(ObjectRecord {

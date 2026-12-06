@@ -384,8 +384,6 @@ pub(super) enum ClassId {
     Screen,
     Form,
     Item,
-    StringItem,
-    TextField,
     ItemStateListener,
     Command,
     CommandListener,

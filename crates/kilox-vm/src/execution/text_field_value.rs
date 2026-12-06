@@ -34,6 +34,7 @@ const MODIFIER_MASK: i32 =
     PASSWORD | UNEDITABLE | SENSITIVE | NON_PREDICTIVE | INITIAL_CAPS_WORD | INITIAL_CAPS_SENTENCE;
 
 /// Returns a positive requested capacity capped by the VM's TextField policy.
+#[cfg(test)]
 pub(super) fn capacity(requested: i32) -> Option<usize> {
     usize::try_from(requested)
         .ok()
