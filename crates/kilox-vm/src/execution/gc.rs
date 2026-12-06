@@ -861,6 +861,10 @@ impl IntMachine {
         }
         self.user_instance_field_slots_total = None;
         self.incomplete_clean = true;
+        self.gc_collections = self.gc_collections.saturating_add(1);
+        self.gc_reclaimed_objects = self
+            .gc_reclaimed_objects
+            .saturating_add(plan.reclaimed as u64);
     }
 }
 
@@ -1418,5 +1422,59 @@ mod tests {
         let mut machine = SchedulerMachine::new(program).unwrap();
         assert_eq!(machine.run(500), SchedulerRunStop::Complete);
         assert_eq!(machine.launch_receiver().unwrap().logical_id(), 1);
+    }
+
+    #[test]
+    fn telemetry_counters_track_steps_and_collections_without_affecting_equality() {
+        let make = || {
+            let program =
+                IntProgram::prepare_scheduler_program_from_bytes(MONITOR_PROOF, MONITOR_ROOTS)
+                    .unwrap();
+            let mut m = SchedulerMachine::new(program).unwrap();
+            let class = m
+                .engine
+                .program
+                .class_environment
+                .id_for_name(b"MonitorProof")
+                .unwrap();
+            append_monitor_object(&mut m, class);
+            m
+        };
+        let mut machine = make();
+        assert_eq!(machine.executed_steps(), 0);
+        assert_eq!(machine.gc_collections(), 0);
+        assert_eq!(machine.gc_reclaimed_objects(), 0);
+
+        let plan = machine
+            .engine
+            .plan_collection(&machine.contexts, &machine.monitors)
+            .unwrap();
+        assert_eq!(plan.reclaimed, 1);
+        machine.engine.apply_collection(
+            plan,
+            &mut machine.monitors,
+            Some(&mut machine.active_monitors),
+        );
+        assert_eq!(machine.gc_collections(), 1);
+        assert_eq!(machine.gc_reclaimed_objects(), 1);
+        assert_eq!(machine.run(10_000), SchedulerRunStop::Complete);
+        assert!(machine.executed_steps() > 0);
+
+        // Telemetry counters are excluded from deterministic VM state equality.
+        let mut clone_same = make();
+        let plan = clone_same
+            .engine
+            .plan_collection(&clone_same.contexts, &clone_same.monitors)
+            .unwrap();
+        clone_same.engine.apply_collection(
+            plan,
+            &mut clone_same.monitors,
+            Some(&mut clone_same.active_monitors),
+        );
+        assert_eq!(clone_same.run(10_000), SchedulerRunStop::Complete);
+        clone_same.executed_steps = 0;
+        clone_same.engine.gc_collections = 0;
+        clone_same.engine.gc_reclaimed_objects = 0;
+        assert_eq!(machine, clone_same);
     }
 }

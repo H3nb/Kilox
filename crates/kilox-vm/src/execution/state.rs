@@ -599,6 +599,8 @@ pub struct IntMachine {
     pub(super) host_object_scope: u64,
     pub(super) m3g_runtime: Option<natives::m3g::M3gRuntime>,
     pub(super) renderer_3d: Option<natives::Renderer3dSlot>,
+    pub(super) gc_collections: u64,
+    pub(super) gc_reclaimed_objects: u64,
 }
 
 impl PartialEq for IntMachine {
@@ -833,6 +835,7 @@ pub struct SchedulerMachine {
     pub(super) next_timer_sequence: u64,
     pub(super) ui_foreground_override: Option<bool>,
     pub(super) failure: Option<SchedulerFailure>,
+    pub(super) executed_steps: u64,
 }
 
 impl PartialEq for SchedulerMachine {

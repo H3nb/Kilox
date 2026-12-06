@@ -44,9 +44,10 @@ Phase 3 (Shrink kilox-vm Toward Pure CLDC 1.1) — DONE
   P3.5 (Pragmatic LCDUI: TextBox/Gauge/DateField/CustomItem wired + Alert/AlertType/Choice/ChoiceGroup/List/StringItem/TextField migrated to classlib) — DONE
     │
     ▼
-  P5.1 (Reproducible Benchmark Baseline / Audit A.2) ◄── NEXT
+  P5.1 (Reproducible Benchmark Baseline / Audit A.2) — DONE
     │
-    ├──► P5.3 (Modern Save/Load State + retro_serialize) ← Unblocked now that ObjectBody is stabilized
+    ├──► P5.3 (Modern Save/Load State + retro_serialize) ◄── NEXT (ObjectBody stabilized)
+    ├──► P5.2 (Dual-interpreter evaluation & synchronized fast-path optimization, guided by P5.1)
     │
     ▼
 Phase 4 (Real-Workload Compatibility First; Speculative APIs On-Demand)
@@ -203,9 +204,8 @@ These items are independent of feature phases and should be closed whenever the 
 ## PHASE 5 — Benchmarks, Modern Save State, Optimization, & Multi-Profile Expansion
 
 ### `P5.1` · Reproducible Performance Baseline (Audit `A.2`)
-- **Timing:** Run immediately after `P3.4` (before `P3.5` and `P5.2`).
-- **Target files:** `examples/bench_baseline.rs` (or `benches/`) + `docs/benchmarks.md`.
-- **Implementation:** Measure `--release` performance on legal fixtures: bytecode throughput (instructions/sec, explicitly including `synchronized` classlib hot-path calls such as `ByteArrayOutputStream` / `StringBuffer` / `Vector`), GC pauses, cold boot time, 2D (`TiledLayer`/`Sprite`), 3D software vs `wgpu`, and audio mixer pull latency. Record hardware, toolchain/features, resolution, warmup, and variance.
+- **Status:** Done. Added deterministic step/GC counters (`executed_steps()`, `gc_collections()`, `gc_reclaimed_objects()`, excluded from `PartialEq`) in `kilox-vm`, clean-room benchmark fixture `tests/fixtures/bench-micro-48_0.jar` (`tests/fixtures/generate_bench_micro.py`), zero-dependency release harness [`crates/kilox-ffi/examples/bench_baseline.rs`](../crates/kilox-ffi/examples/bench_baseline.rs), and recorded full CPU + Vulkan GPU release measurements in [docs/benchmarks.md](benchmarks.md).
+- **Headline baseline (`x86_64` Windows, Ryzen 7 7445HS, RTX 4050 Vulkan, `--release`):** Cold boot 2.04–4.66 ms (`m3g-world`: 25.07 ms); pure `hot_loop` compute **264.08 MIPS** vs `synchronized` classlib hot paths **14.13–28.32 MIPS** (0.05x–0.11x — primary target for `P5.2`); GC safepoint median **27.1 us** (512 cap) / **141.4 us** (2,048 cap); 2-thread `wait/notify` **1.12 us/hop**; 2D `240x320` `TiledLayer+16 Sprites+HUD` **0.349 ms** (2,869 FPS); 3D M3G `240x320` **6.105–6.339 ms** software 1x vs **1.806 / 2.450 / 2.220 ms** `wgpu` 1x/2x/4x; buffered audio mixer 256-frame pull **19.90 us** median / **34.60 us** p95 (0.60% of 5.80 ms budget).
 
 ### `P5.3` · Modern Save/Load State (`retro_serialize`)
 - **Timing:** Unblocked immediately after `P3.5` (once `ObjectBody` stabilizes).

@@ -10,6 +10,7 @@ Keep documentation lean, LF-terminated, and up to date.
 | [licensing.md](licensing.md) | `GPL-3.0-only` license terms, clean-room provenance, and crate admission rules |
 | [KILOX_AI_EXECUTION_PLAN.md](KILOX_AI_EXECUTION_PLAN.md) | Active task sequence, dependencies, and implementation handoffs |
 | [AUDIT_EXECUTION_PLAN.md](AUDIT_EXECUTION_PLAN.md) | Audit findings, acceptance criteria, and closure evidence |
+| [benchmarks.md](benchmarks.md) | Reproducible release-mode CPU, GC, 2D/3D, and audio performance baseline (`P5.1` / `A.2`) |
 | [KILOX_ARCHITECTURE_REVIEW.md](KILOX_ARCHITECTURE_REVIEW.md) | Repository evidence and design criteria for the profile boundary |
 
 ## Historical Archive

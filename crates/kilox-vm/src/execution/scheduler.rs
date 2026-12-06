@@ -130,6 +130,7 @@ impl SchedulerMachine {
             next_timer_sequence: 1,
             ui_foreground_override: Some(false),
             failure: None,
+            executed_steps: 0,
         })
     }
 
@@ -836,6 +837,21 @@ impl SchedulerMachine {
         self.engine.object_count()
     }
 
+    /// Total guest bytecode instructions executed by this scheduler.
+    pub fn executed_steps(&self) -> u64 {
+        self.executed_steps
+    }
+
+    /// Total mark-sweep garbage collections completed by this machine.
+    pub fn gc_collections(&self) -> u64 {
+        self.engine.gc_collections
+    }
+
+    /// Total heap objects reclaimed across all garbage collections.
+    pub fn gc_reclaimed_objects(&self) -> u64 {
+        self.engine.gc_reclaimed_objects
+    }
+
     /// Borrows an int array from the shared scheduler heap.
     pub fn int_array(&self, handle: HostObjectHandle) -> Option<&[i32]> {
         self.engine.int_array(self.object_id(handle)?)
@@ -1178,6 +1194,7 @@ impl SchedulerMachine {
         if explicit_block.is_some() {
             self.engine.outcome = MachineOutcome::Running;
             self.finish_selected(thread_id);
+            self.executed_steps = self.executed_steps.saturating_add(1);
             return SchedulerStep::Advanced {
                 thread_id,
                 method_id,
@@ -1185,7 +1202,7 @@ impl SchedulerMachine {
             };
         }
 
-        match result {
+        let step_result = match result {
             // A void activation completes when its root frame returns.
             Step::Advanced { .. } if self.contexts[context_index].frames.is_empty() => {
                 self.contexts[context_index].terminal =
@@ -1338,7 +1355,18 @@ impl SchedulerMachine {
             | Step::AlreadyUncaught(_) => {
                 unreachable!("scheduler handles pending host calls per context")
             }
+        };
+        if matches!(
+            step_result,
+            SchedulerStep::Advanced { .. }
+                | SchedulerStep::Returned { .. }
+                | SchedulerStep::ReturnedVoid { .. }
+                | SchedulerStep::Uncaught { .. }
+                | SchedulerStep::HostRequested { .. }
+        ) {
+            self.executed_steps = self.executed_steps.saturating_add(1);
         }
+        step_result
     }
 
     /// Returns true while a `Canvas.paint(Graphics)` callback is actively executing.
@@ -1404,6 +1432,7 @@ impl SchedulerMachine {
 
                         if ran > 0 {
                             steps += ran;
+                            self.executed_steps = self.executed_steps.saturating_add(ran as u64);
                             if single_thread {
                                 let q = usize::from(self.quantum);
                                 let rem = (usize::from(self.remaining_quantum) + q - (ran % q)) % q;

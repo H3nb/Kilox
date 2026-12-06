@@ -56,6 +56,8 @@ impl IntMachine {
             host_object_scope: next_host_object_scope(),
             m3g_runtime: None,
             renderer_3d: None,
+            gc_collections: 0,
+            gc_reclaimed_objects: 0,
         }
     }
 
@@ -337,6 +339,8 @@ impl IntMachine {
             host_object_scope: next_host_object_scope(),
             m3g_runtime: None,
             renderer_3d: None,
+            gc_collections: 0,
+            gc_reclaimed_objects: 0,
         }
     }
 
