@@ -63,11 +63,13 @@ impl SessionRecords {
     /// Creates or exposes a store, returning whether it was newly created.
     pub fn create_store(&mut self, name: &str) -> Result<bool, RecordError> {
         validate_guest_name(name)?;
-        let position = self.store_position(name);
-        if let Ok(index) = position {
-            self.stores[index].rms_visible = true;
-            return Ok(false);
-        }
+        let insert_at = match self.store_position(name) {
+            Ok(index) => {
+                self.stores[index].rms_visible = true;
+                return Ok(false);
+            }
+            Err(index) => index,
+        };
         if self.stores.len() == MAX_STORES {
             return Err(RecordError::LimitExceeded);
         }
@@ -81,7 +83,7 @@ impl SessionRecords {
             .try_reserve(1)
             .map_err(|_| RecordError::AllocationFailed)?;
         self.stores.insert(
-            position.unwrap_err(),
+            insert_at,
             Store {
                 name: owned_name,
                 rms_visible: true,
@@ -244,7 +246,9 @@ impl SessionRecords {
             .records
             .try_reserve(1)
             .map_err(|_| RecordError::AllocationFailed)?;
-        let insertion = record_position(&self.stores[store_index], id).unwrap_err();
+        let Err(insertion) = record_position(&self.stores[store_index], id) else {
+            return Err(RecordError::InvalidKey);
+        };
         self.stores[store_index]
             .records
             .insert(insertion, Record { id, payload: data });
@@ -334,13 +338,13 @@ impl SessionRecords {
         data.extend_from_slice(payload);
 
         match store_position {
-            Ok(store_index) => match existing_record {
-                Some(record_index) => {
+            Ok(store_index) => match record_position(&self.stores[store_index], id) {
+                Ok(record_index) => {
                     self.stores[store_index].records[record_index].payload = data;
                     self.stores[store_index].next_record_id =
                         advance_next(self.stores[store_index].next_record_id, id);
                 }
-                None => {
+                Err(position) => {
                     if self.stores[store_index].records.len() == MAX_RECORDS {
                         return Err(RecordError::LimitExceeded);
                     }
@@ -348,7 +352,6 @@ impl SessionRecords {
                         .records
                         .try_reserve(1)
                         .map_err(|_| RecordError::AllocationFailed)?;
-                    let position = record_position(&self.stores[store_index], id).unwrap_err();
                     self.stores[store_index]
                         .records
                         .insert(position, Record { id, payload: data });

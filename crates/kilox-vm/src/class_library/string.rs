@@ -346,7 +346,11 @@ impl JavaString {
                 Ok(StringChange::New(Self::empty()))
             };
         };
-        let end = self.units.iter().rposition(|&unit| unit > 0x20).unwrap() + 1;
+        let end = self
+            .units
+            .iter()
+            .rposition(|&unit| unit > 0x20)
+            .map_or(begin + 1, |index| index + 1);
         if begin == 0 && end == self.units.len() {
             return Ok(StringChange::Unchanged);
         }

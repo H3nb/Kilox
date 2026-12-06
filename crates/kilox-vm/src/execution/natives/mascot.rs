@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::{render_target::Info, LcduiFault, NativeId, Renderer3dSlot};
-use crate::execution::*;
+use crate::execution::vm::{
+    heap_object, ArrayKind, ExecutionError, IntMachine, ObjectBody, TraceCategory, Value,
+};
 use kilox_3d::mascot::{self, Bitmap, Mbac, ModelPosture, Mtra, PrimitiveArrays, PrimitiveTexture};
 use kilox_host::{
     Point, Rect, Renderer3d, TexGenMode, TextureFormat3d, TextureId, TextureKey, TextureUnitState,
@@ -425,6 +427,8 @@ fn upload(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::archive::PackageArchive;
+    use crate::execution::vm::{CallbackEntry, IntProgram, SchedulerMachine};
 
     fn minimal_2x2_bmp() -> Vec<i8> {
         let mut bytes = vec![0u8; 1086];

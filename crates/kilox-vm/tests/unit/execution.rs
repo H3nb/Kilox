@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use super::vm::unit_test_prelude::*;
 use super::*;
 
 fn large_field_program(field_count: usize, with_midlet: bool) -> IntProgram {

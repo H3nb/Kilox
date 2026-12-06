@@ -2,9 +2,14 @@
 //! NativeRegistry bindings for Nokia UI 1.1 `DirectUtils` and `DirectGraphics`,
 //! backed directly by `kilox-graphics::nokia`.
 
-use crate::execution::lcdui::{graphics_error, LcduiFault};
-use crate::execution::screen_raster::SurfaceBlit;
-use crate::execution::*;
+use crate::execution::cldc::strings;
+use crate::execution::midp_ui::lcdui::{graphics_error, LcduiFault};
+use crate::execution::midp_ui::screen_raster::SurfaceBlit;
+use crate::execution::vm::{
+    distinct_objects_mut, object_index, ClassId, ExecutionError, GraphicsTarget, IntMachine,
+    IntProgram, ObjectBody, ObjectRecord, SessionServiceHandler, Value,
+};
+use crate::graphics::image::RasterImage;
 use crate::graphics::nokia::{IntPixelFormat, Manipulation, NokiaError, ShortPixelFormat};
 use crate::graphics::{Graphics, ImageAnchor, Region, RgbLayout};
 use crate::surface::{Point, Surface, SurfaceError};

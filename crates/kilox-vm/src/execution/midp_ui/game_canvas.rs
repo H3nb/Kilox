@@ -1,0 +1,287 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::game_canvas_binding::GameCanvasCall;
+use super::lcdui::{LcduiCall, LcduiFault};
+use super::ui;
+use crate::execution::vm::{
+    heap_object, ClassId, ExecutionError, IntMachine, MachineOutcome, ObjectBody, ObjectId,
+    ObjectRecord, Step, Value,
+};
+use crate::surface::{Point, Rect};
+
+const GAME_KEYS: &[(i32, u8)] = &[
+    (-1, 1),
+    (-2, 6),
+    (-3, 2),
+    (-4, 5),
+    (-5, 8),
+    (-6, 9),
+    (-7, 10),
+    (-8, 11),
+    (-9, 12),
+    (50, 1),
+    (56, 6),
+    (52, 2),
+    (54, 5),
+    (53, 8),
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::execution) struct GameCanvasState {
+    pub buffer: ObjectId,
+    pub suppress: bool,
+    pub held: u16,
+    pub latched: u16,
+}
+
+impl GameCanvasState {
+    pub(super) fn note_key(&mut self, pressed: bool, code: i32) {
+        let Some((index, &(_, action))) =
+            GAME_KEYS.iter().enumerate().find(|(_, key)| key.0 == code)
+        else {
+            return;
+        };
+        let physical = 1 << index;
+        if pressed {
+            if self.held & physical == 0 {
+                self.latched |= 1 << action;
+            }
+            self.held |= physical;
+        } else {
+            self.held &= !physical;
+        }
+    }
+
+    fn poll_keys(&mut self) -> i32 {
+        let pressed =
+            GAME_KEYS
+                .iter()
+                .enumerate()
+                .fold(self.latched, |bits, (index, &(_, action))| {
+                    if self.held & (1 << index) != 0 {
+                        bits | (1 << action)
+                    } else {
+                        bits
+                    }
+                });
+        self.latched = 0;
+        i32::from(pressed)
+    }
+
+    pub(super) fn clear_keys(&mut self) {
+        self.held = 0;
+        self.latched = 0;
+    }
+}
+
+/// Canonical logical key codes are a host policy. The numeric keypad has
+/// equivalent directional and fire keys.
+pub(super) fn is_game_key(code: i32) -> bool {
+    GAME_KEYS.iter().any(|&(key, _)| key == code)
+}
+
+pub(super) fn game_action(code: i32) -> Option<i32> {
+    if let Some(&(_, action)) = GAME_KEYS.iter().find(|&&(key, _)| key == code) {
+        return Some(i32::from(action));
+    }
+    matches!(code, 35 | 42 | 48..=57).then_some(0)
+}
+
+pub(super) fn key_code(action: i32) -> Option<i32> {
+    // The canonical logical keys come before the numeric aliases.
+    GAME_KEYS
+        .iter()
+        .find(|&&(_, candidate)| i32::from(candidate) == action)
+        .map(|&(code, _)| code)
+}
+
+impl IntMachine {
+    pub(in crate::execution) fn initialize_game_canvas(
+        &mut self,
+        frame: usize,
+    ) -> Result<(), ExecutionError> {
+        let frame = &self.frames[frame];
+        let id = frame
+            .invocation_receiver
+            .ok_or(ExecutionError::InvalidConstructorState)?;
+        let suppress = frame.locals[1] != Some(Value::Int(0));
+        let ui = self
+            .ui
+            .as_ref()
+            .ok_or(ExecutionError::InvalidConstructorState)?;
+        let canvas = ui
+            .canvas(id)
+            .ok_or(ExecutionError::InvalidConstructorState)?;
+        if canvas.game.is_some() {
+            return Err(ExecutionError::InvalidConstructorState);
+        }
+        let (width, height) = ui.screen.dimensions();
+        let buffer = self.call_lcdui(
+            LcduiCall::CreateImage,
+            &[Value::Int(width as i32), Value::Int(height as i32)],
+            None,
+        );
+        let buffer = match buffer {
+            Ok(Some(Value::Object(id))) => id,
+            Err(LcduiFault::Host(reason)) => return Err(reason),
+            _ => return Err(ExecutionError::InvalidConstructorState),
+        };
+        self.ui
+            .as_mut()
+            .and_then(|ui| ui.canvas_mut(id))
+            .expect("constructor Canvas remains registered")
+            .game = Some(GameCanvasState {
+            buffer,
+            suppress,
+            held: 0,
+            latched: 0,
+        });
+        Ok(())
+    }
+
+    pub(in crate::execution) fn step_game_canvas(
+        &mut self,
+        frame: usize,
+        call: GameCanvasCall,
+        pc: usize,
+        owns_monitor: bool,
+        context_id: Option<u64>,
+    ) -> Step {
+        let count = call.parameters().len() + 1;
+        let start = self.frames[frame].stack.len() - count;
+        let mut args = [Value::Null; 5];
+        args[..count].copy_from_slice(&self.frames[frame].stack[start..]);
+        match self.call_game_canvas(call, &args[..count], context_id) {
+            Ok(value) => {
+                let frame = &mut self.frames[frame];
+                frame.stack.truncate(start);
+                frame.stack.extend(value);
+                frame.position += 1;
+                Step::Advanced { next_pc: self.pc() }
+            }
+            Err(LcduiFault::Guest(class)) => self.throw_implicit_exception(class, pc, owns_monitor),
+            Err(LcduiFault::Host(reason)) => {
+                self.outcome = MachineOutcome::Failed(reason);
+                Step::Failed(reason)
+            }
+        }
+    }
+
+    fn call_game_canvas(
+        &mut self,
+        call: GameCanvasCall,
+        args: &[Value],
+        context_id: Option<u64>,
+    ) -> Result<Option<Value>, LcduiFault> {
+        let id = match args[0] {
+            Value::Object(id) => id,
+            Value::Null => return Err(LcduiFault::Guest(ClassId::NullPointerException)),
+            _ => return Err(ExecutionError::UnsupportedClassOperation.into()),
+        };
+        let ui = self
+            .ui
+            .as_mut()
+            .ok_or(ExecutionError::UnsupportedClassOperation)?;
+        let display = ui.screen.dimensions();
+        let canvas = ui
+            .canvas_mut(id)
+            .ok_or(ExecutionError::UnsupportedClassOperation)?;
+        let game = canvas
+            .game
+            .as_mut()
+            .ok_or(ExecutionError::UnsupportedClassOperation)?;
+        let buffer = game.buffer;
+        match call {
+            GameCanvasCall::GetGraphics => {
+                self.call_lcdui(LcduiCall::GetGraphics, &[Value::Object(buffer)], context_id)
+            }
+            GameCanvasCall::GetKeyStates => {
+                let pressed = if canvas.shown { game.poll_keys() } else { 0 };
+                Ok(Some(Value::Int(pressed)))
+            }
+            GameCanvasCall::Flush | GameCanvasCall::FlushRegion => {
+                if !canvas.shown {
+                    return Ok(None);
+                }
+                let (width, height) = canvas.dimensions(display);
+                let rect = if call == GameCanvasCall::Flush {
+                    Some(Rect {
+                        origin: Point { x: 0, y: 0 },
+                        width,
+                        height,
+                    })
+                } else {
+                    ui::clipped_region(args, width, height)
+                };
+                if let Some(rect) = rect {
+                    let Some(ObjectRecord {
+                        body: ObjectBody::Image(image),
+                        ..
+                    }) = heap_object(&self.objects, buffer)
+                    else {
+                        return Err(ExecutionError::InvalidHeapState.into());
+                    };
+                    let ui = self.ui.as_mut().expect("existing UI");
+                    let painting = ui.is_painting();
+                    if let Some(screen) = self
+                        .renderer_3d
+                        .as_deref_mut()
+                        .and_then(|renderer| renderer.resident_screen())
+                    {
+                        ui.flush_screen_layer(screen)?;
+                        screen
+                            .flush_game_buffer(&ui.screen, image.surface(), rect, painting)
+                            .map_err(ExecutionError::from)?;
+                        ui.mark_screen_rendered();
+                        if !painting {
+                            ui.publish_raster(self.renderer_3d.as_deref_mut())?;
+                        }
+                    } else {
+                        ui.screen.blit(image.surface(), rect, rect.origin);
+                    }
+                    if painting && !ui.raster.published_gpu {
+                        if let Some(presented) = &mut ui.last_completed_screen {
+                            presented.blit(image.surface(), rect, rect.origin);
+                        }
+                    }
+                }
+                Ok(None)
+            }
+            GameCanvasCall::Paint => self.call_lcdui(
+                LcduiCall::DrawImage,
+                &[
+                    args[1],
+                    Value::Object(buffer),
+                    Value::Int(0),
+                    Value::Int(0),
+                    Value::Int(20),
+                ],
+                context_id,
+            ),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_aliases_keep_the_action_down_until_both_are_released() {
+        let mut game = GameCanvasState {
+            buffer: ObjectId(1),
+            suppress: false,
+            held: 0,
+            latched: 0,
+        };
+        game.note_key(true, -5);
+        game.note_key(true, 53);
+        game.note_key(false, -5);
+        assert_eq!(game.poll_keys(), 0x100);
+        game.note_key(false, 53);
+        assert_eq!(game.poll_keys(), 0);
+        game.note_key(true, -5);
+        game.clear_keys();
+        assert_eq!(game.poll_keys(), 0);
+    }
+}

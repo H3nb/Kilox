@@ -21,8 +21,8 @@ kilox/
 │   ├── kilox-graphics/    # Host-neutral 2D CPU rasterizer, PNG/JPEG/GIF decode, bitmap text, Nokia 2D
 │   ├── kilox-3d/          # Shared fixed-function software 3D rasterizer (M3G, GLES, Mascot Capsule)
 │   ├── kilox-audio/       # Media decoders, PCM resampler/mixer, SF2 MIDI synthesizer (optional `aac` and `std-fs`)
-│   ├── kilox-vm/          # Core VM engine: verify, stack_map, prepare, bundle, heap, gc, interpreter,
-│   │                      # hot_loop, hot_ops, scheduler, classlib loader, NativeRegistry and in-memory RMS records
+│   ├── kilox-vm/          # Core VM engine (`execution/{vm,cldc,snapshot,midp_ui,midp_media,midp_net_rms,natives}`):
+│   │                      # verify, prepare, heap/gc, dual-path interpreter, scheduler, classlib loader, NativeRegistry, snapshot codec, and in-memory RMS records
 │   ├── kilox-midp/        # MIDP session layer: HeadlessSession, MidletRuntime, DeviceProfile,
 │   │                      # timeline, pacing, wall_clock, resource_streams, and optional `fs` RecordSlot
 │   ├── kilox-ffi/         # Thin, zero-`std::fs`, `'static + Send` KiloxEngine facade (UniFFI/WASM/C ready)

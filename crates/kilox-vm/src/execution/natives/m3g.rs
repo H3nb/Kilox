@@ -2,8 +2,11 @@
 //! NativeRegistry bindings for JSR-184 M3G 1.1 `Graphics3D`, executing on `kilox-host::Renderer3d`.
 
 use super::Renderer3dSlot;
-use crate::execution::lcdui::LcduiFault;
-use crate::execution::*;
+use crate::execution::midp_ui::lcdui::LcduiFault;
+use crate::execution::vm::{
+    object_index, ArrayKind, ClassId, ExecutionError, GraphicsTarget, IntMachine, ObjectBody,
+    TraceCategory, Value,
+};
 mod lighting;
 
 use kilox_host::{

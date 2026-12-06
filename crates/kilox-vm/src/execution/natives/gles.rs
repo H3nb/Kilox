@@ -5,7 +5,9 @@ mod target;
 mod texture;
 
 use super::{LcduiFault, NativeId, Renderer3dSlot};
-use crate::execution::*;
+use crate::execution::vm::{
+    object_index, ArrayKind, ExecutionError, IntMachine, ObjectBody, TraceCategory, Value,
+};
 use kilox_host::{
     BlendEquation, BlendFactor, BlendFunc, CompareFunc, CullMode, DrawBatch3d, FogMode, FogState,
     Light3d, LightKind, Material3d, PipelineState3d, Point, PrimitiveKind, Rect, Renderer3d,

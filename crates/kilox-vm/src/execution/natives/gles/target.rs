@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{array_index, integer};
-use crate::execution::*;
+use crate::execution::vm::{distinct_objects_mut, ExecutionError, IntMachine, ObjectBody, Value};
 use kilox_host::Surface;
 
 use crate::execution::natives::render_target::Place;

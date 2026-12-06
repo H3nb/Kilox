@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Borrow VM-owned LCDUI color and depth attachments for immediate 3D draws.
 
-use crate::execution::*;
+use crate::execution::midp_ui::screen_raster;
+use crate::execution::vm::{
+    distinct_objects_mut, heap_object, object_index, ExecutionError, GraphicsTarget, IntMachine,
+    ObjectBody, ObjectId, Value,
+};
 use kilox_host::{
     DrawBatch3d, PipelineState3d, Point, Rect, RenderError3d, RenderTarget3d, RenderTargetId,
     Renderer3d, Surface,
@@ -134,7 +138,7 @@ impl Info {
                     .ok_or(ExecutionError::InvalidHeapState)?;
                 ui.flush_screen_layer(screen)?;
                 if ui.raster.depth_owner != Some(owner) {
-                    super::super::screen_raster::sync_depth_owner(
+                    screen_raster::sync_depth_owner(
                         screen,
                         &mut machine.objects,
                         &mut ui.raster.depth_owner,

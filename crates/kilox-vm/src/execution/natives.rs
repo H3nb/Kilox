@@ -12,9 +12,16 @@ mod mascot;
 mod nokia;
 mod render_target;
 
-use super::lcdui::LcduiFault;
-use super::*;
 use std::ops::{Deref, DerefMut};
+
+use crate::execution::cldc::{double_text, legacy_charset, strings};
+use crate::execution::midp_net_rms::rms;
+use crate::execution::midp_ui::{alert, form_items, lcdui::LcduiFault};
+use crate::execution::vm::{
+    out_of_memory, parameter_local_slots, ClassEnvironment, ClassId, ExecutionError, Instruction,
+    IntMachine, IntProgram, MethodDeclaration, MethodProgram, ObjectId, Op, ReturnType,
+    SessionServiceHandler, Value, ValueType,
+};
 
 /// Host 3D backend and an optional software renderer for CPU-owned images.
 pub(in crate::execution) struct Renderer3dSlot {

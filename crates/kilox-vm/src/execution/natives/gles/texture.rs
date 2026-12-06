@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::{array_index, float_array, floats, integer, reserved};
-use crate::execution::{ExecutionError, IntMachine, ObjectBody, ObjectId, Value};
+use crate::execution::vm::{ExecutionError, IntMachine, ObjectBody, ObjectId, Value};
 use kilox_host::{
     FilterMode, PipelineState3d, Renderer3d, TexEnvMode, TextureCoords3d, TextureFormat3d,
     TextureId, TextureKey, TextureUnitState, WrapMode, MAX_TEX_UNITS,

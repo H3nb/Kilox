@@ -1,8 +1,8 @@
 # Kilox AI Execution Plan
 
-**Version:** 2.1 (2026-12-06)
+**Version:** 2.2 (2026-12-07)
 
-**Current baseline:** 13-crate Rust workspace (~97,700 LOC in `crates/*/src/`, `kilox-vm` at 58,123 LOC across 92 files), 243 clean-room Java sources in `classlib/src/`, verified against primary specifications for CLDC 1.1 (JSR-139), MIDP 2.0/2.1 (JSR-118), JSR-120/205, JSR-82, JSR-135, JSR-184, JSR-239, Nokia UI 1.0–2.0, and HI Corporation Micro3D V3.
+**Current baseline:** 13-crate Rust workspace (119,240 LOC across 251 files in `crates/*/src/`; `kilox-vm` at 65,780 LOC across 105 files), 258 clean-room Java sources (22,157 LOC) in `classlib/src/`, verified against primary specifications for CLDC 1.1 (JSR-139), MIDP 2.0/2.1 (JSR-118), JSR-120/205, JSR-82, JSR-135, JSR-184, JSR-239, Nokia UI 1.0–2.0, and HI Corporation Micro3D V3.
 
 **Long-term target:** Cross-platform Java ME VM (Desktop, Android/iOS, Console, Web/WASM, Libretro/RetroArch) with a pure **CLDC 1.0/1.1** core and pluggable profiles (**MIDP 2.0/2.1** first, followed by **DoJa/Star** and **WIPI-Java** after MIDP matures; CLDC 8 and native WIPI-C are out of scope).
 
@@ -46,24 +46,21 @@ Phase 3 (Shrink kilox-vm Toward Pure CLDC 1.1) — DONE
     ▼
   P5.1 (Reproducible Benchmark Baseline / Audit A.2) — DONE
   P5.3 (Modern Save/Load State + retro_serialize) — DONE
-    │
-    ▼
-  P5.2 (Dual-interpreter evaluation & synchronized fast-path optimization, guided by P5.1) ◄── NEXT
+  P5.2 (Dual-interpreter evaluation & synchronized fast-path optimization / Audit E.4e) — DONE
     │
     ▼
 Phase 4 (Real-Workload Compatibility First; Speculative APIs On-Demand)
-  Priority 1 (Real-game compass):
-    P4.3 (JSR-184 M3G 1.1 & Mascot Capsule V3 / Audit E.1)
-    P4.4 (Nokia UI 1.0–2.0 non-OS, DirectGraphics, Sound, Multi-Touch / Audit E.3)
+  Priority 1 (Real-game compass) — DONE:
+    P4.3 (JSR-184 M3G 1.1 & Mascot Capsule V3 / Audit E.1) — DONE
+    P4.4 (Nokia UI 1.0–2.0 non-OS, DirectGraphics, Sound, Multi-Touch / Audit E.3) — DONE
   Priority 2 (Lightweight MMAPI & catalog-driven vendors):
-    P4.2a (Honest MMAPI properties, MetaDataControl, StopTimeControl, clean video/capture rejection)
+    P4.2a (Honest MMAPI properties, MetaDataControl, StopTimeControl, clean video/capture rejection) ◄── NEXT
     P4.5  (Vodafone/Siemens audio-2D & sandboxed JSR-75 FileConnection)
   On-Demand (Only when triggered by real game/frontend needs):
     P4.1  (JSR-120/205 SMS & JSR-82 Bluetooth host traits)
     P4.2b (Optional VideoDecoder, CameraCapture, AudioCapture host traits)
 
-Phase 5 (Optimization & Multi-Profile Expansion)
-  P5.2 (Evaluate dual-interpreter unification against P5.1 baseline / Audit E.4e)
+Phase 5 (Multi-Profile Expansion; P5.1–P5.3 DONE)
   P5.4 (New profiles after MIDP matures: kilox-doja → kilox-wipi)
 ```
 
@@ -147,6 +144,7 @@ These items are independent of feature phases and should be closed whenever the 
 - **Status:** Done (901 passing, 0 failed, 3 GPU benchmarks ignored; `classlib` reproducible at 243 classes: `cldc` 44 / `midp` 186 / `shared-3d` 13; `fmt`, `clippy`, `wasm32`, and `aarch64-linux-android` passing). `Display`, `Canvas`, `Graphics`, `Image`, `Font`, and `Form` remain thin native handles by design; zero high-level LCDUI widgets remain in `ObjectBody`.
 - **Priority 1 — `TextBox`, `Gauge`, `DateField`, `ImageItem`, `Spacer`, & `CustomItem`:** Wired `TextBox` (`ui_displayable.rs`, `ui.rs`: `PASSWORD` masking, `UNEDITABLE` styling, vertical scrolling, keypad editing, `visible_text_box` / `edit_text_box`), `Gauge` (definite/indefinite bars, Left/Right stepping, `ItemStateListener`, `set_gauge_value`), `DateField` (timezone-aware Gregorian rows, `edit_date_field`), `ImageItem`, `Spacer`, and full `CustomItem` lifecycle (`showNotify`/`hideNotify`, `_kiloxMeasure`, clipped `paint(g, w, h)`, `repaint()`/`invalidate()`, key + local-translated pointer dispatch) via `LcduiBridge.notifyItemDirty`. Verified in [lcdui_widgets_tests.rs](../tests/lcdui_widgets_tests.rs). [MIDP 2.0 `TextBox`](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/TextBox.html) · [MIDP 2.0 `CustomItem`](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/CustomItem.html) · [MIDP 2.0 `Gauge`](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Gauge.html) · [MIDP 2.0 `DateField`](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/DateField.html).
 - **Priority 2 — `Alert`/`AlertType`, `Choice`/`ChoiceGroup`/`List`, `StringItem`, & `TextField` (`-1,398` net Rust LOC):** Migrated all five remaining widget families into `classlib/src/javax/microedition/lcdui/` (`Alert`, `AlertType`, `Choice`, `ChoiceData`, `ChoiceGroup`, `List`, `StringItem`, `TextField`, deduplicating `TextBox` validation). Removed `ObjectBody::{Alert, ChoiceGroup, List, StringItem, TextField}`, `ClassId::{Alert, AlertType, Choice, ChoiceGroup, List, StringItem, TextField}`, 65 hardcoded `form_binding::Call` variants, `alert_constants.rs`, `command::constant_record`, and the last hardcoded UI constant installation in `scheduler.rs`, leaving `alert.rs`, `choice.rs`, `list.rs`, and `form.rs` panic-free and preserving all host inspection/interaction APIs (`visible_list`, `select_list_element`, `visible_choice_groups`, `select_choice`, `visible_text_fields`, `edit_text_field`). [MIDP 2.0 `Alert`](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Alert.html) · [MIDP 2.0 `Choice`](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Choice.html) · [MIDP 2.0 `List`](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/List.html) · [MIDP 2.0 `TextField`](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/TextField.html).
+- **VM Structural Modularization & Unwrap Lock (Done):** Reorganized `crates/kilox-vm/src/execution/` into 7 explicit domain subsystems (`vm/`, `cldc/`, `snapshot/`, `midp_ui/`, `midp_media/`, `midp_net_rms/`, `natives/`) with zero public API changes; eliminated all production `.unwrap()` calls in `kilox-vm` and locked `#![cfg_attr(not(test), deny(clippy::unwrap_used))]` in `crates/kilox-vm/src/lib.rs`.
 
 ---
 
@@ -184,7 +182,7 @@ These items are independent of feature phases and should be closed whenever the 
 ### Priority 2 — Lightweight MMAPI & Catalog-Driven Vendors
 
 #### `P4.2a` · Honest MMAPI Properties & Lightweight Controls
-- **Target files:** `crates/kilox-midp/src/session/device.rs`, `crates/kilox-vm/src/execution/{system.rs,media/}`, `classlib/src/javax/microedition/media/control/*.java`.
+- **Target files:** `crates/kilox-midp/src/session/device.rs`, `crates/kilox-vm/src/execution/{cldc/system.rs,midp_media/}`, `classlib/src/javax/microedition/media/control/*.java`.
 - **Implementation:** Expose accurate capability properties (`supports.mixing=true`, `audio.encodings`, dynamic `supports.audio.capture` / `supports.video.capture` tied to installed host adapters), complete `MetaDataControl` and `StopTimeControl`, and verify clean `MediaException` rejection for unsupported video/capture locators so games skip cutscenes cleanly without crashing.
 
 #### `P4.5` · Additional Vendors & Sandboxed JSR-75 (Catalog-Driven)
