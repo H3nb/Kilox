@@ -1104,7 +1104,7 @@ def write_summary_markdown(path: Path, summary: dict) -> None:
         "",
         "## Menjalankan ulang",
         "",
-        "Dari root repo: `python tools/audit_midlet_audio.py \"D:\\Personal\\J2ME Samples\" --workers 8`. Laporan ditulis ke folder `_audio_audit` di direktori sampel.",
+        "Dari root repo: `python tools/audit_midlet_audio.py \"path/to/midlets\" --workers 8`. Laporan ditulis ke folder `_audio_audit` di direktori sampel.",
     ]
     lines.extend(table("Kandidat format aset", summary["asset_formats"]))
     codec_data = summary.get("codec_details", {})

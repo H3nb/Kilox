@@ -1,0 +1,24 @@
+name: Feature Request
+description: Suggest an API, profile capability, host backend improvement, or developer tool.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: Describe the feature or specification capability you would like to see.
+    validations:
+      required: true
+  - type: textarea
+    id: spec
+    attributes:
+      label: Primary Specification / Motivation
+      description: Link to public JSR/vendor documentation or explain the real-world use case.
+    validations:
+      required: true
+  - type: textarea
+    id: design
+    attributes:
+      label: Host-Boundary & Scope Notes (Optional)
+      description: Note whether this belongs in `classlib/src/`, `kilox-host` traits, or a specific frontend crate.

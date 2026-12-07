@@ -1,0 +1,37 @@
+name: Bug Report
+description: Report a bug, crash, or specification deviation in Kilox.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a bug! **Never attach copyrighted JAR/ROM files or proprietary SDK binaries.**
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: Clearly describe what happened and what you expected per the JVM/CLDC/MIDP/JSR specification.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce
+      description: Include exact CLI flags, profile (`--device`), renderer (`--renderer`/`--3d`), or a minimal clean-room Java reproducer.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, architecture, Rust version, GPU/backend (software/Vulkan/DX12), and commit SHA.
+      placeholder: "e.g., Ubuntu 24.04 x86_64, Rust 1.95, software renderer, commit bf41246"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / Diagnostics
+      description: Paste relevant `--trace` output, `kilox-desktop diagnose` summary, or panic/error messages.
+      render: text

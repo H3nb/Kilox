@@ -1,80 +1,126 @@
 # Kilox
 
-Kilox is an experimental, clean-room, host-neutral **Java ME (CLDC 1.1 / MIDP 2.0–2.1) virtual machine** written in Rust (`GPL-3.0-only`).
+[![CI](https://github.com/H3nb/Kilox/actions/workflows/rust.yml/badge.svg)](https://github.com/H3nb/Kilox/actions/workflows/rust.yml)
+[![License: GPL-3.0-only](https://img.shields.io/badge/License-GPL--3.0--only-blue.svg)](LICENSE)
+[![Rust MSRV](https://img.shields.io/badge/MSRV-1.95%2B-orange.svg)](Cargo.toml)
 
-The goal is a clean, high-performance, modular VM core that can power **desktop, mobile (Android/iOS), Web, and CLI hosts**—both first-party and community-built—to run classic feature-phone applications and games.
+**Kilox** is an experimental, clean-room, host-neutral **Java ME (CLDC 1.1 / MIDP 2.0–2.1) virtual machine** written in Rust (`GPL-3.0-only`).
 
-## Project Status (on `dev`)
+It is architected as a deterministic, memory-safe VM core (`#![forbid(unsafe_code)]` across all core crates) that powers **Desktop, Android, Libretro/RetroArch, CLI, and WebAssembly-ready FFI** frontends from one shared runtime.
 
-- **Core VM & MIDP runtime (13-crate Rust workspace + `classlib/`):** `kilox-classfile`, `kilox-host`, `kilox-graphics`, `kilox-3d`, `kilox-audio`, `kilox-vm`, `kilox-midp`, `kilox-ffi`, `kilox-desktop`, `kilox-wgpu`, `kilox-android`, `kilox-libretro`, and thin root facade `kilox`, paired with 243 clean-room Java classes and interfaces in `classlib/src/` (including CLDC `StringBuffer`, `java.io` streams, `Random`/`Vector`/`Stack`/`Hashtable`, MIDP `Timer`, `RecordEnumeration`, high-level LCDUI widgets, `Layer`/`Sprite`/`TiledLayer`/`LayerManager`, M3G 1.1, OpenGL ES 1.1/EGL, Mascot Capsule v3, Nokia UI 1.1, and JSR extensions).
-- **Desktop app (`crates/kilox-desktop`) & FFI facade (`crates/kilox-ffi`):** Desktop defaults to an interactive `egui` + `wgpu` GUI (Library launcher, Player with virtual keypad/softkeys, save-state slots, speed control, live Dev Console/Threads/RMS Inspector, and visual parallel Batch Sweep) while keeping direct CLI launch (`--smoke-ticks`, `--console`, `--dump-png`/`--dump-ppm`), `kilox-desktop sweep` parallel headless testing, and `--no-default-features` lean CLI builds; `kilox-ffi` exposes a `'static + Send`, zero-`std::fs` `KiloxEngine` ready for Android/iOS/WASM hosts.
-- **Android embedding demo:** The bundled clean-room MIDlets exercise the JNI binding, CPU display and optional Vulkan HD rendering, touch and keypad input, app-private RMS, and streaming PCM. [Build and test the Android app](android/README.md).
-- **Active priorities.** Follow the [AI execution plan](docs/KILOX_AI_EXECUTION_PLAN.md) for task order and the [audit execution plan](docs/AUDIT_EXECUTION_PLAN.md) for findings, acceptance criteria, and closure evidence.
+---
 
-## Quick Commands
+## Highlights
+
+- **Clean-room CLDC 1.1 & MIDP 2.0–2.1 Runtime:** Dual-tier bytecode engine (compact `HotOp` fast-path + canonical reference interpreter with bit-for-bit parity tests), deterministic mark-sweep GC, virtual clock, thread scheduler, durable RMS, and **258 clean-room Java classes** across split `classlib/` profile bundles (`cldc`, `midp`, `shared-3d`).
+- **2D & Scalable 3D Graphics:** CPU software renderer by default plus optional `wgpu` GPU presentation (nearest/linear, CRT shader) and HD 2D/3D rasterization (`--3d-scale 2|3|4`) supporting **JSR-184 M3G 1.1**, **JSR-239 OpenGL ES 1.1 / EGL**, and **Mascot Capsule Micro3D V3** (full packed MBAC v5 + MTRA v4/v5).
+- **Audio & Media (`kilox-audio`):** Lock-free buffered mixer with SoundFont SF2 MIDI synthesis (`rustysynth`), real-time `MIDIControl`, WAV/PCM, AMR-NB, MP3, optional AAC, iMelody, SMAF, and JSR-135 tone sequences.
+- **Vendor Extensions & Device Profiles:** Configurable profiles (`k800i`, `generic`, `nokia-s40`, `nokia-touch`, `siemens`) including **Nokia UI 1.0–2.0 (non-OS)**, `DirectGraphics`, multi-touch, and gesture recognition.
+- **Modern Save/Load State & Developer Workbench:** Atomic binary snapshots (`KiloxEngine::save_state` / `load_state` & Libretro `retro_serialize`), default `egui` + `wgpu` desktop GUI (Library, Player, Save Slots, Dev Console, Heap Inspector / Value Scanner / RAM Watch, Visual Batch Sweep), deterministic TAS replay, `--trace`, `diagnose`, `audit`, and parallel `sweep`.
+- **Cross-Platform Embedding:** Owned `'static + Send`, zero-`std::fs` `KiloxEngine` (`kilox-ffi`), ARM64 **Android** JNI + Vulkan host (`android/`), and **Libretro** C ABI core (`kilox-libretro`).
+
+---
+
+## Workspace Architecture (13 Crates)
+
+| Crate / Directory | Role |
+| --- | --- |
+| `kilox-classfile` | `.class` parser (`v45.3–50.0`), `OwnedPackageArchive`, JAD/Manifest parsing |
+| `kilox-host` | Zero-dependency `Send` host traits (`Surface`, `Presentation`, `Renderer3d`, `AudioDecoder`, `RecordStorage`, `HttpTransport`, `DeviceFeedback`, `HostClipboard`) |
+| `kilox-graphics` | Logical-resolution 2D CPU rasterizer, PNG/JPEG/GIF decoding, DejaVu/Unifont text, Nokia 2D |
+| `kilox-3d` | Shared fixed-function software 3D rasterizer (M3G 1.1, GLES 1.1, Mascot Capsule V3) |
+| `kilox-audio` | Host-neutral media decoders, buffered PCM resampler/mixer, SF2 MIDI synthesizer |
+| `kilox-vm` | Core VM engine: verifier, classloader, heap/GC, dual-path interpreter, scheduler, `NativeRegistry`, snapshot codec |
+| `kilox-midp` | MIDP session layer: `HeadlessSession`, `MidletRuntime`, `DeviceProfile`, virtual timeline, pacing, opt-in `fs` RMS |
+| `kilox-ffi` | Thin, zero-`std::fs`, `'static + Send` `KiloxEngine` embedding facade (`wasm32`-clean) |
+| `kilox-wgpu` | Optional WGSL presentation and scalable HD 2D/3D GPU backend |
+| `kilox-desktop` | Interactive `egui` + `wgpu` desktop GUI, CLI runner, `diagnose`, `audit`, and parallel `sweep` |
+| `kilox-libretro` | Libretro C ABI v1 core with video, audio, input, RMS, SoundFont, and `retro_serialize` |
+| `kilox-android` | Single-owner Android JNI boundary and app-private RMS adapter (paired with [`android/`](android/README.md)) |
+| `kilox` (`src/lib.rs`) | Thin root facade re-exporting core workspace crates |
+| `classlib/` | 258 clean-room Java sources built reproducibly into `cldc`, `midp`, and `shared-3d` JARs |
+
+---
+
+## Quick Start
+
+**Prerequisites:** Rust **1.95+** (stable), Python 3 (for rebuilding/verifying `classlib/`), and Java 17 JDK (only required if modifying `classlib/src/`). On Linux, install `libasound2-dev libwayland-dev libx11-dev libxkbcommon-dev pkg-config` for desktop builds.
 
 ```sh
 # Launch the interactive desktop GUI (Library + Player + Dev Workbench + Batch Sweep)
-cargo run -p kilox-desktop
+cargo run --release -p kilox-desktop
 
-# Run a MIDlet JAR directly from CLI (add --console and/or --trace all for live VM diagnostics)
-cargo run -p kilox-desktop -- path/to/game.jar --trace exceptions,probes
+# Run a MIDlet JAR directly from CLI (with optional live VM diagnostics)
+cargo run --release -p kilox-desktop -- path/to/game.jar --trace exceptions,probes
 
-# Run a single-command AI/dev triage bundle (static API audit, VM trace, hotspots, contact sheet, optional --replay)
-cargo run --release -p kilox-desktop --no-default-features -- diagnose path/to/game.jar --out-dir triage/
-
-# Scan a folder of JARs for static API usage & top missing JSR/vendor classes (zero execution)
-cargo run --release -p kilox-desktop --no-default-features -- audit path/to/roms -r --out coverage.json
-
-# Run parallel headless batch testing across a folder of JARs with JSON report & thumbnails
-cargo run --release -p kilox-desktop --no-default-features -- sweep path/to/roms -r -j 8 --ticks 120 --report sweep.json --thumbs thumbs/
-
-# Build the experimental Libretro core library
-cargo build --locked --release -p kilox-libretro
-
-# Opt in to a resizable GPU window with CRT scanlines
-cargo run -p kilox-desktop --features wgpu -- path/to/game.jar --renderer gpu --shader crt
-
-# Try 4x internal screen rendering in a release build
-cargo run --locked --release -p kilox-desktop --features wgpu -- tests/fixtures/m3g-hd-screen.jar --renderer gpu --3d gpu --3d-scale 4
-
-# Run with a diagnostic log (press F12 in the window for a thread snapshot)
-cargo run -p kilox-desktop -- path/to/game.jar --log kilox-session.log
-
-# Try bundled demos immediately (Form + Command, or TiledLayer + LayerManager)
+# Try bundled clean-room demos immediately
 cargo run -p kilox-desktop -- tests/fixtures/lcdui-form-command-48_0.jar
 cargo run -p kilox-desktop -- tests/fixtures/classlib-game-48_0.jar --width 4 --height 4 --scale 8
 
-# Rebuild or verify clean-room Java classlib JAR (required after editing classlib/src/)
-python tools/build_classlib.py --check
+# Opt in to GPU presentation with CRT scanlines or 4x HD 3D rendering
+cargo run --release -p kilox-desktop --features wgpu -- path/to/game.jar --renderer gpu --shader crt
+cargo run --release -p kilox-desktop --features wgpu -- tests/fixtures/m3g-hd-screen.jar --renderer gpu --3d gpu --3d-scale 4
 
-# Format & lint check
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
+# Single-command triage bundle (static audit, trace, hotspots, contact sheet)
+cargo run --release -p kilox-desktop --no-default-features -- diagnose path/to/game.jar --out-dir triage/
 
-# Focused tests
-cargo test --locked -p kilox-host -p kilox-graphics -p kilox-3d -p kilox-audio -p kilox-desktop
-cargo test --locked --test classlib_runtime_tests --test surface_tests --test presentation_tests --test session_tests
+# Static API coverage scan & parallel headless batch sweep across a local JAR folder
+cargo run --release -p kilox-desktop --no-default-features -- audit path/to/roms -r --out coverage.json
+cargo run --release -p kilox-desktop --no-default-features -- sweep path/to/roms -r -j 8 --ticks 120 --report sweep.json --thumbs thumbs/
+
+# Build the Libretro core library (see crates/kilox-libretro/README.md)
+cargo build --locked --release -p kilox-libretro
 ```
 
-Desktop defaults to `--renderer software` and `--3d software`. `--renderer gpu` selects GPU presentation and supports `--filter nearest|linear` and `--shader none|crt`. GPU presentation letterboxes completed frames and maps mouse and touch input to guest coordinates. Combining `--renderer gpu --3d gpu` presents the composited HD frame directly, with logical CPU pixels resolved on demand. With both GPU options active, `--3d-scale N` above 1 also enables native HD shapes and text on the resident screen. `--3d gpu` independently selects GPU 3D and works with either window renderer or `--smoke-ticks`. The integer scale defaults to 1. The adapter's dimension limit and 64 MiB per color/depth attachment set determine the maximum. Offscreen images, guest input and `--dump-ppm` use logical pixels. Desktop uses software for immediate Mascot Capsule draws into CPU-owned images to avoid a synchronous GPU transfer per draw.
+### Runtime Options
 
-Rust embedders can attach their own `RecordStorage` with the default features of `kilox` or `kilox-midp`. Enable the `fs` feature to use the filesystem-backed `RecordSlot` API. Desktop enables that feature for its RMS saves.
+- **Device Profiles:** `--device k800i|generic|nokia-s40|nokia-touch|siemens` (default: `k800i`).
+- **Renderers:** Defaults to `--renderer software --3d software`. Combining `--renderer gpu --3d gpu` presents the composited HD frame directly without per-frame readbacks; `--3d-scale N` above `1` also enables native HD 2D shapes and text on the resident screen.
+- **Embedding & RMS:** `kilox` and `kilox-midp` default to host-supplied `RecordStorage` with zero `std::fs`; enable feature `fs` for disk-backed `RecordSlot`.
+- **Android & Libretro Guides:** See [android/README.md](android/README.md) and [crates/kilox-libretro/README.md](crates/kilox-libretro/README.md).
 
-Desktop accepts `--device k800i|generic|nokia-s40|nokia-touch|siemens`. The profile selects guest identity and input capabilities independently of the logical display size.
+---
 
-The experimental Libretro core runs MIDlet JARs in RetroArch. [Build and install the core, configure input, and locate SoundFonts and RMS saves](crates/kilox-libretro/README.md).
+## Verification Gate
+
+```sh
+# Verify clean-room classlib reproducibility (required after editing classlib/src/)
+python tools/build_classlib.py --check
+
+# Formatting & Clippy lints
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+
+# Cross-platform target checks
+cargo check --locked --target wasm32-unknown-unknown -p kilox-ffi --no-default-features
+cargo check --locked --target aarch64-linux-android -p kilox-android
+
+# Full workspace tests
+cargo test --locked --workspace --no-fail-fast
+```
+
+---
 
 ## Documentation
 
-See [docs/README.md](docs/README.md) for the documentation index:
-- [AGENTS.md](AGENTS.md) — Contributor & AI agent guidelines
-- [docs/architecture.md](docs/architecture.md) — Current workspace architecture & migration target
-- [docs/roadmap.md](docs/roadmap.md) — Staged product roadmap
-- [docs/KILOX_AI_EXECUTION_PLAN.md](docs/KILOX_AI_EXECUTION_PLAN.md) — Task order and implementation handoffs
+See [docs/README.md](docs/README.md) for the full documentation index:
+
+- [AGENTS.md](AGENTS.md) — Engineering discipline, architectural invariants, and verification gate
+- [CONTRIBUTING.md](CONTRIBUTING.md) — Contributor guidelines and clean-room rules
+- [SECURITY.md](SECURITY.md) — Security policy and vulnerability reporting
+- [docs/architecture.md](docs/architecture.md) — Workspace module map, host boundary contracts, and capability matrix
+- [docs/roadmap.md](docs/roadmap.md) — Phased product roadmap
+- [docs/benchmarks.md](docs/benchmarks.md) — Reproducible release-mode performance baselines
+- [docs/KILOX_AI_EXECUTION_PLAN.md](docs/KILOX_AI_EXECUTION_PLAN.md) — Active task sequence and handoffs
 - [docs/AUDIT_EXECUTION_PLAN.md](docs/AUDIT_EXECUTION_PLAN.md) — Audit findings and closure evidence
-- [docs/licensing.md](docs/licensing.md) — Clean-room & `GPL-3.0-only` boundaries
+- [docs/licensing.md](docs/licensing.md) — `GPL-3.0-only` terms, clean-room provenance, and dependency audit
 
-## License
+---
 
-Copyright (c) 2026 Hendra Bara'langi'. Original code and documentation in Kilox are licensed under **GPL-3.0-only** ([LICENSE](LICENSE)). Third-party font assets under `assets/fonts/` retain their upstream notices.
+## Clean-Room Policy & License
+
+Copyright (c) 2026 Hendra Bara'langi'.
+
+Kilox is an independent, clean-room implementation authored from public JVM, CLDC, MIDP, JSR, and vendor specifications. **Never submit copyrighted games/ROMs, proprietary JDK/SDK binaries, or code derived from other Java ME emulators.**
+
+Original code and documentation in Kilox are licensed under **GNU General Public License v3.0 only (`GPL-3.0-only`)** — see [LICENSE](LICENSE). Bundled third-party font assets under `assets/fonts/` retain their upstream licenses and notices.

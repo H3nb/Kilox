@@ -1,0 +1,45 @@
+name: MIDlet Compatibility Report
+description: Report a missing API, rendering issue, or audio/input defect observed while running a MIDlet.
+title: "[Compat]: "
+labels: ["compatibility"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Clean-room notice:** Do **NOT** attach copyrighted JARs, JADs, decompiled source code, or links to pirated ROMs. Diagnostic metadata from `kilox-desktop diagnose` or `audit` (without copyrighted assets) is welcome.
+  - type: input
+    id: title_info
+    attributes:
+      label: Application / Profile Details
+      description: Title/version (if known), target screen size, and `--device` profile used.
+      placeholder: "e.g., 240x320 MIDP 2.0 3D title, --device k800i"
+    validations:
+      required: true
+  - type: dropdown
+    id: category
+    attributes:
+      label: Symptom Category
+      options:
+        - Fails to load / verify / boot
+        - Missing JSR or vendor class/method
+        - 2D / LCDUI rendering or layout
+        - 3D rendering (M3G / GLES / Mascot Capsule)
+        - Audio / MIDI / MMAPI
+        - Input / key mapping / touch
+        - Performance / timing / deadlock
+        - Save state / RMS persistence
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: Observed vs Expected Behavior
+      description: Describe what happens in Kilox and include any clean-room error/trace excerpts.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Trace / Audit Excerpt (Optional)
+      description: Output from `--trace exceptions,probes` or missing API summary from `kilox-desktop audit`.
+      render: text

@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security Vulnerability Report
+    url: https://github.com/H3nb/Kilox/security/advisories/new
+    about: Privately report security issues, sandbox escapes, or hostile-input crashes.

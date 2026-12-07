@@ -10,6 +10,10 @@ name: Kilox Rust validation
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   validate:
     runs-on: ubuntu-24.04
@@ -26,7 +30,10 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-          targets: wasm32-unknown-unknown
+          targets: wasm32-unknown-unknown, aarch64-linux-android
+
+      - name: Cache Cargo workspace
+        uses: Swatinem/rust-cache@v2
 
       - name: Install Java 17 for classlib reproducibility
         uses: actions/setup-java@v5
@@ -69,8 +76,10 @@ jobs:
           cargo test --locked -p kilox-audio --no-default-features
           cargo test --locked -p kilox-audio --no-default-features --features aac
 
-      - name: Check the no-default-features WebAssembly embedding
-        run: cargo check --locked --target wasm32-unknown-unknown -p kilox-ffi --no-default-features
+      - name: Check cross-platform embedding targets (WASM & Android)
+        run: |
+          cargo check --locked --target wasm32-unknown-unknown -p kilox-ffi --no-default-features
+          cargo check --locked --target aarch64-linux-android -p kilox-android
 
       - name: Build workspace API documentation
         run: cargo doc --locked --workspace --no-deps
