@@ -544,7 +544,7 @@ fn draw_batch_with_runtime(
         state.lights[l] = lighting::decode_light(ints[41 + l], |offset| f(113 + l * 20 + offset));
     }
 
-    for u in 0..MAX_TEX_UNITS {
+    for (u, texture_slot) in state.textures.iter_mut().enumerate() {
         let ib = 15 + u * 13;
         let fb = 65 + u * 24;
         if ints[ib] != 0 {
@@ -596,7 +596,7 @@ fn draw_batch_with_runtime(
                     generate_mipmaps: mipmaps,
                 })?;
             }
-            state.textures[u] = Some(TextureUnitState {
+            *texture_slot = Some(TextureUnitState {
                 texture: key,
                 matrix,
                 wrap_s: if ints[ib + 2] == 240 {
