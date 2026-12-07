@@ -27,7 +27,7 @@ Development is organized around concrete, observable milestones. Use the [AI exe
   - Owned `Send + 'static` runtime, `kilox-ffi` embedding facade, `kilox-libretro` C ABI core, host RMS storage contract, and `kilox-audio` media decoder relocation.
   - ARM64 Android CPU embedding tested on hardware with a clean-room MIDlet, lifecycle, input, RMS, and streaming PCM.
   - Split VM and MIDP crates, split `classlib/` into `cldc`/`midp`/`shared-3d` profile bundles, retired legacy VM checkpoints, stabilized `ObjectBody` in `kilox-vm` (~58.1k LOC) by migrating collections, streams, timers, `RecordEnumeration`, and all high-level LCDUI widgets to Java, established the reproducible release benchmark baseline (`docs/benchmarks.md`), closed the `synchronized` classlib hot-loop cliff (`P5.2`: 2.6x–6.7x speedup with zero compute regression and 100% hot/slow parity), shipped modern atomic save/load state (`kilox-vm/src/snapshot.rs`, `KiloxEngine`, and `kilox-libretro` `retro_serialize*`), completed `P4.3`/`E.1` M3G 1.1 + Mascot Capsule Micro3D V3 compatibility & `wgpu` parity, and completed `P4.4`/`E.3` Nokia UI 1.0–2.0 (non-OS), host feedback/clipboard traits, and `NokiaTouch` multi-touch & gestures.
-- **Next:** Complete lightweight MMAPI properties/controls (`P4.2a`), catalog-driven vendor/JSR-75 support (`P4.5`), verify Ubuntu CI (`A.1`), and evaluate new CLDC profiles (`P5.4` DoJa/WIPI-Java) once MIDP matures.
+- **Next:** Complete lightweight MMAPI properties/controls (`P4.2a`), catalog-driven vendor/JSR-75 support (`P4.5`), and evaluate new CLDC profiles (`P5.4` DoJa/WIPI-Java) once MIDP matures.
 
 ## Phase 6 — Optional Host GPU Backend (Near Term)
 

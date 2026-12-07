@@ -69,7 +69,7 @@ Phase 5 (Multi-Profile Expansion; P5.1–P5.3 DONE)
 ## Open CI & Release Verification Items (Tracked With Audit)
 
 These items are independent of feature phases and should be closed whenever the target environment is available:
-- **Ubuntu CI & native Linux workspace gate (`Audit A.1` & `C.4`):** Confirm the GitHub Actions Ubuntu workflow passes on `dev` (including classlib reproducibility, isolated feature builds, and native Linux workspace tests).
+- **Ubuntu CI & native Linux workspace gate (`Audit A.1` & `C.4`):** **Done.** Verified green on GitHub Actions `ubuntu-24.04` (Rust 1.100.0, run `#47749825484`, commit `24662cd`) across classlib reproducibility, `fmt`, `clippy`, isolated feature builds, `wasm32` + `aarch64-linux-android` cross-checks, `cargo doc`, and full workspace tests.
 - **RetroArch GUI smoke (`P2.3`):** Load the release `kilox_libretro` library in a local RetroArch GUI installation to complement the verified C ABI host harness.
 
 ---
