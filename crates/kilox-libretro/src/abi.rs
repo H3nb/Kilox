@@ -8,13 +8,19 @@ use std::ptr::null;
 
 pub(crate) const API_VERSION: c_uint = 1;
 pub(crate) const REGION_NTSC: c_uint = 0;
+const SET_MESSAGE: c_uint = 6;
 const SET_PIXEL_FORMAT: c_uint = 10;
 const GET_LOG_INTERFACE: c_uint = 27;
 const SET_SERIALIZATION_QUIRKS: c_uint = 44;
+const GET_MESSAGE_INTERFACE_VERSION: c_uint = 59;
+const SET_MESSAGE_EXT: c_uint = 60;
 const SERIALIZATION_QUIRK_CORE_VARIABLE_SIZE: u64 = 1 << 2;
 const XRGB8888: c_int = 1;
-const LOG_WARN: c_int = 2;
+pub(crate) const LOG_INFO: c_int = 1;
+pub(crate) const LOG_WARN: c_int = 2;
 const LOG_ERROR: c_int = 3;
+const MESSAGE_TARGET_OSD: c_int = 1;
+const MESSAGE_TYPE_NOTIFICATION: c_int = 0;
 
 pub(crate) type Environment = unsafe extern "C" fn(c_uint, *mut c_void) -> bool;
 pub(crate) type VideoRefresh = unsafe extern "C" fn(*const c_void, c_uint, c_uint, usize);
@@ -67,6 +73,23 @@ struct LogInterface {
     log: Option<Log>,
 }
 
+#[repr(C)]
+struct LegacyMessage {
+    msg: *const c_char,
+    frames: c_uint,
+}
+
+#[repr(C)]
+struct MessageExt {
+    msg: *const c_char,
+    duration: c_uint,
+    priority: c_uint,
+    level: c_int,
+    target: c_int,
+    kind: c_int,
+    progress: i8,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Callbacks {
     pub(crate) environment: Option<Environment>,
@@ -75,6 +98,7 @@ pub(crate) struct Callbacks {
     pub(crate) input_poll: Option<InputPoll>,
     pub(crate) input_state: Option<InputState>,
     log: Option<Log>,
+    message_interface_version: c_uint,
 }
 
 impl Callbacks {
@@ -86,18 +110,25 @@ impl Callbacks {
             input_poll: None,
             input_state: None,
             log: None,
+            message_interface_version: 0,
         }
     }
 
     #[allow(unsafe_code)]
     pub(crate) fn init_log(&mut self) {
         self.log = None;
+        self.message_interface_version = 0;
         if let Some(environment) = self.environment {
             let mut interface = LogInterface { log: None };
             // SAFETY: GET_LOG_INTERFACE writes a repr(C) retro_log_callback to
             // writable storage that stays live throughout this synchronous call.
             if unsafe { environment(GET_LOG_INTERFACE, (&raw mut interface).cast()) } {
                 self.log = interface.log;
+            }
+            let mut version: c_uint = 0;
+            // SAFETY: GET_MESSAGE_INTERFACE_VERSION writes one live unsigned int.
+            if unsafe { environment(GET_MESSAGE_INTERFACE_VERSION, (&raw mut version).cast()) } {
+                self.message_interface_version = version;
             }
         }
     }
@@ -175,6 +206,37 @@ impl Callbacks {
 
     pub(crate) fn warn(self, message: fmt::Arguments<'_>) {
         self.log(LOG_WARN, message);
+    }
+
+    /// Sends a user-facing OSD toast via SET_MESSAGE_EXT (or legacy SET_MESSAGE).
+    #[allow(unsafe_code)]
+    pub(crate) fn osd(self, message: &CStr, duration_ms: u32, level: c_int) {
+        let Some(environment) = self.environment else {
+            return;
+        };
+        if self.message_interface_version >= 1 {
+            let ext = MessageExt {
+                msg: message.as_ptr(),
+                duration: duration_ms,
+                priority: 1,
+                level,
+                target: MESSAGE_TARGET_OSD,
+                kind: MESSAGE_TYPE_NOTIFICATION,
+                progress: -1,
+            };
+            // SAFETY: SET_MESSAGE_EXT reads a live repr(C) retro_message_ext and
+            // its NUL-terminated message string for the duration of this call.
+            unsafe { environment(SET_MESSAGE_EXT, (&raw const ext).cast_mut().cast()) };
+        } else {
+            let frames = ((u64::from(duration_ms) * u64::from(crate::FRAME_RATE)) / 1000).max(1);
+            let legacy = LegacyMessage {
+                msg: message.as_ptr(),
+                frames: frames.min(u64::from(c_uint::MAX)) as c_uint,
+            };
+            // SAFETY: SET_MESSAGE reads a live repr(C) retro_message and its
+            // NUL-terminated string for the duration of this call.
+            unsafe { environment(SET_MESSAGE, (&raw const legacy).cast_mut().cast()) };
+        }
     }
 
     #[allow(unsafe_code)]

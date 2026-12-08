@@ -10,7 +10,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 use crate::content::AUDIO_FRAMES;
-use crate::options::Variable;
+use crate::options::{
+    CoreOptionsV2, DpadMode, KeypadShiftMode, LeftAnalogMode, RightAnalogMode, Variable,
+};
 
 const FIXTURE: &[u8] = include_bytes!("../../../tests/fixtures/android-embedding.jar");
 const LOCALE_FIXTURE: &[u8] = include_bytes!("../../../tests/fixtures/wall-clock-midlet.jar");
@@ -34,12 +36,20 @@ struct Frontend {
     heard_tone: bool,
     heard_late_audio: bool,
     scalar_samples: usize,
-    options: [Option<&'static CStr>; 4],
+    options: [Option<&'static CStr>; 9],
     registered: Vec<(CString, CString)>,
+    core_options_version: c_uint,
+    v2_categories: Vec<CString>,
+    v2_definitions: Vec<CString>,
+    input_descriptors: Vec<(c_uint, c_uint, c_uint, CString)>,
+    message_interface_version: c_uint,
+    osd_messages: Vec<CString>,
     updated: bool,
     save_dir: Option<CString>,
     system_dir: Option<CString>,
     serialization_quirks: Option<u64>,
+    right_stick_r3_mode: bool,
+    toggle_r2_polls: bool,
 }
 
 thread_local! {
@@ -52,6 +62,21 @@ unsafe extern "C" fn environment(command: c_uint, data: *mut c_void) -> bool {
         return false;
     }
     FRONTEND.with_borrow_mut(|frontend| match command {
+        6 => {
+            #[repr(C)]
+            struct LegacyMsg {
+                msg: *const c_char,
+                _frames: c_uint,
+            }
+            // SAFETY: SET_MESSAGE supplies a readable legacy retro_message.
+            let msg = unsafe { &*data.cast::<LegacyMsg>() };
+            if !msg.msg.is_null() {
+                frontend
+                    .osd_messages
+                    .push(unsafe { CStr::from_ptr(msg.msg) }.to_owned());
+            }
+            true
+        }
         9 | 31 => {
             let path = if command == 9 {
                 &frontend.system_dir
@@ -71,6 +96,31 @@ unsafe extern "C" fn environment(command: c_uint, data: *mut c_void) -> bool {
             frontend.format_requests += 1;
             format == 1 && !frontend.reject_format
         }
+        11 => {
+            #[repr(C)]
+            struct Desc {
+                _port: c_uint,
+                device: c_uint,
+                index: c_uint,
+                id: c_uint,
+                description: *const c_char,
+            }
+            frontend.input_descriptors.clear();
+            let mut next = data.cast::<Desc>();
+            // SAFETY: SET_INPUT_DESCRIPTORS passes a NULL-terminated array.
+            while !unsafe { (*next).description.is_null() } {
+                unsafe {
+                    frontend.input_descriptors.push((
+                        (*next).device,
+                        (*next).index,
+                        (*next).id,
+                        CStr::from_ptr((*next).description).to_owned(),
+                    ));
+                    next = next.add(1);
+                }
+            }
+            true
+        }
         15 => {
             // SAFETY: GET_VARIABLE supplies one writable Variable and a valid key.
             let option = unsafe { &mut *data.cast::<Variable>() };
@@ -80,6 +130,11 @@ unsafe extern "C" fn environment(command: c_uint, data: *mut c_void) -> bool {
                 b"kilox_resolution" => frontend.options[1],
                 b"kilox_locale" => frontend.options[2],
                 b"kilox_frame_budget" => frontend.options[3],
+                b"kilox_dpad_mode" => frontend.options[4],
+                b"kilox_left_analog" => frontend.options[5],
+                b"kilox_right_analog" => frontend.options[6],
+                b"kilox_keypad_shift" => frontend.options[7],
+                b"kilox_key_repeat" => frontend.options[8],
                 _ => None,
             };
             option.value = value.map_or(null(), CStr::as_ptr);
@@ -111,6 +166,70 @@ unsafe extern "C" fn environment(command: c_uint, data: *mut c_void) -> bool {
             // SAFETY: SET_SERIALIZATION_QUIRKS supplies a readable/writable uint64_t bitmask.
             let quirks = unsafe { data.cast::<u64>().read() };
             frontend.serialization_quirks = Some(quirks);
+            true
+        }
+        52 => {
+            if frontend.core_options_version == 0 {
+                return false;
+            }
+            // SAFETY: GET_CORE_OPTIONS_VERSION writes one unsigned int.
+            unsafe { data.cast::<c_uint>().write(frontend.core_options_version) };
+            true
+        }
+        59 => {
+            if frontend.message_interface_version == 0 {
+                return false;
+            }
+            // SAFETY: GET_MESSAGE_INTERFACE_VERSION writes one unsigned int.
+            unsafe {
+                data.cast::<c_uint>()
+                    .write(frontend.message_interface_version)
+            };
+            true
+        }
+        60 => {
+            #[repr(C)]
+            struct MsgExt {
+                msg: *const c_char,
+                _duration: c_uint,
+                _priority: c_uint,
+                _level: c_int,
+                _target: c_int,
+                _kind: c_int,
+                _progress: i8,
+            }
+            // SAFETY: SET_MESSAGE_EXT supplies a readable retro_message_ext.
+            let msg = unsafe { &*data.cast::<MsgExt>() };
+            if !msg.msg.is_null() {
+                frontend
+                    .osd_messages
+                    .push(unsafe { CStr::from_ptr(msg.msg) }.to_owned());
+            }
+            true
+        }
+        67 => {
+            // SAFETY: SET_CORE_OPTIONS_V2 supplies NULL-terminated category & definition arrays.
+            let payload = unsafe { &*data.cast::<CoreOptionsV2>() };
+            frontend.v2_categories.clear();
+            frontend.v2_definitions.clear();
+            let mut cat = payload.categories;
+            while !cat.is_null() && !unsafe { (*cat).key.is_null() } {
+                unsafe {
+                    frontend
+                        .v2_categories
+                        .push(CStr::from_ptr((*cat).key).to_owned());
+                    cat = cat.add(1);
+                }
+            }
+            let mut def = payload.definitions;
+            while !def.is_null() && !unsafe { (*def).key.is_null() } {
+                unsafe {
+                    frontend
+                        .v2_definitions
+                        .push(CStr::from_ptr((*def).key).to_owned());
+                    def = def.add(1);
+                }
+            }
             true
         }
         _ => false,
@@ -161,8 +280,25 @@ extern "C" fn input_poll() {
 }
 
 extern "C" fn input_state(port: c_uint, device: c_uint, index: c_uint, id: c_uint) -> i16 {
-    let (exercise_input, polls) =
-        FRONTEND.with_borrow(|frontend| (frontend.exercise_input, frontend.polls));
+    let (exercise_input, right_stick_r3_mode, toggle_r2_polls, polls) =
+        FRONTEND.with_borrow(|frontend| {
+            (
+                frontend.exercise_input,
+                frontend.right_stick_r3_mode,
+                frontend.toggle_r2_polls,
+                frontend.polls,
+            )
+        });
+    if toggle_r2_polls && (port, device, index, id) == (0, DEVICE_JOYPAD, 0, 13) {
+        return i16::from(matches!(polls, 1 | 3));
+    }
+    if right_stick_r3_mode && port == 0 {
+        return match (device, index, id, polls) {
+            (DEVICE_JOYPAD, 0, 15, 2) => 1, // R3 yields '5' in RadialKeypad mode.
+            (DEVICE_POINTER, 0, POINTER_PRESSED, 4..=5) => 1,
+            _ => 0,
+        };
+    }
     if !exercise_input {
         return 0;
     }
@@ -305,6 +441,11 @@ fn abi_options_control_geometry_and_locale_and_update_frame_budget_live() {
             Some(c"320x240"),
             Some(c"id-ID"),
             Some(c"100000"),
+            Some(c"keypad"),
+            Some(c"keypad8"),
+            Some(c"pointer"),
+            Some(c"toggle"),
+            Some(c"off"),
         ],
         ..Frontend::default()
     });
@@ -329,6 +470,17 @@ fn abi_options_control_geometry_and_locale_and_update_frame_budget_live() {
                     c"kilox_locale",
                     c"Locale (reload content); en-US|en-GB|id-ID|ja-JP|ru-RU|zh-CN"
                 ),
+                (c"kilox_dpad_mode", c"D-Pad mode; arrows|keypad|both"),
+                (
+                    c"kilox_left_analog",
+                    c"Left analog stick; arrows|keypad8|keypad4|off"
+                ),
+                (
+                    c"kilox_right_analog",
+                    c"Right analog stick; radial_keypad|pointer|off"
+                ),
+                (c"kilox_keypad_shift", c"Keypad shift (R2); hold|toggle"),
+                (c"kilox_key_repeat", c"Key repeat; on|off"),
                 (
                     c"kilox_frame_budget",
                     c"Frame instruction budget; 250000|100000|500000|1000000"
@@ -344,6 +496,11 @@ fn abi_options_control_geometry_and_locale_and_update_frame_budget_live() {
             device_profile: kilox_ffi::DeviceProfile::Generic,
             dimensions: (320, 240),
             locale: "id-ID",
+            dpad_mode: DpadMode::Keypad,
+            left_analog: LeftAnalogMode::Keypad8,
+            right_analog: RightAnalogMode::Pointer,
+            keypad_shift: KeypadShiftMode::Toggle,
+            key_repeat: false,
             frame_budget: 100_000,
         }
     );
@@ -361,12 +518,16 @@ fn abi_options_control_geometry_and_locale_and_update_frame_budget_live() {
     });
 
     FRONTEND.with_borrow_mut(|frontend| {
-        frontend.options = [Some(c"unknown"); 4];
+        frontend.options = [Some(c"unknown"); 9];
         frontend.options[3] = Some(c"500000");
+        frontend.options[4] = Some(c"both");
+        frontend.options[8] = Some(c"on");
         frontend.updated = true;
     });
     retro_run();
     assert_eq!(active_options().frame_budget, 500_000);
+    assert_eq!(active_options().dpad_mode, DpadMode::Both);
+    assert!(active_options().key_repeat);
     assert_eq!(active_options().dimensions, (320, 240));
     assert_eq!(active_options().locale, "id-ID");
     assert_eq!(
@@ -376,9 +537,13 @@ fn abi_options_control_geometry_and_locale_and_update_frame_budget_live() {
     FRONTEND.with_borrow_mut(|frontend| frontend.options[3] = Some(c"unknown"));
     retro_run();
     assert_eq!(active_options().frame_budget, 500_000);
-    FRONTEND.with_borrow_mut(|frontend| frontend.updated = true);
+    FRONTEND.with_borrow_mut(|frontend| {
+        frontend.options[4] = Some(c"unknown");
+        frontend.updated = true;
+    });
     retro_run();
     assert_eq!(active_options().frame_budget, 250_000);
+    assert_eq!(active_options().dpad_mode, DpadMode::Arrows);
 
     retro_unload_game();
     assert!(load_bytes(LOCALE_FIXTURE));
@@ -559,6 +724,99 @@ fn abi_serializes_and_unserializes_state_including_padded_buffers_and_rejects_co
 
     retro_unload_game();
     assert_eq!(retro_serialize_size(), 0);
+    retro_deinit();
+}
+
+#[test]
+fn abi_registers_core_options_v2_descriptors_and_osd_messages() {
+    let _serial = ABI_TEST.lock().unwrap_or_else(|poison| poison.into_inner());
+    let mut opts = [None; 9];
+    opts[7] = Some(c"toggle");
+    init_frontend(Frontend {
+        options: opts,
+        core_options_version: 2,
+        message_interface_version: 1,
+        toggle_r2_polls: true,
+        ..Frontend::default()
+    });
+    FRONTEND.with_borrow(|frontend| {
+        assert!(frontend.registered.is_empty());
+        let cats: Vec<_> = frontend
+            .v2_categories
+            .iter()
+            .map(CString::as_c_str)
+            .collect();
+        assert_eq!(cats, [c"system", c"controls", c"performance"]);
+        let defs: Vec<_> = frontend
+            .v2_definitions
+            .iter()
+            .map(CString::as_c_str)
+            .collect();
+        assert_eq!(defs.len(), 9);
+        assert_eq!(frontend.input_descriptors.len(), 20);
+    });
+
+    assert!(load_bytes(FIXTURE));
+    // Missing SoundFont emitted an OSD toast, and descriptors reflect Toggle shift.
+    FRONTEND.with_borrow(|frontend| {
+        assert!(frontend
+            .osd_messages
+            .iter()
+            .any(|msg| msg.to_str().unwrap().contains("SoundFont")));
+        assert!(frontend
+            .input_descriptors
+            .iter()
+            .any(|&(_, _, id, ref d)| id == 13 && d.as_c_str() == c"Keypad Shift (Toggle)"));
+    });
+
+    // Polls 1 and 3 tap R2 in Toggle mode -> OSD ON then OSD OFF.
+    for _ in 0..4 {
+        retro_run();
+    }
+    FRONTEND.with_borrow(|frontend| {
+        let messages: Vec<_> = frontend
+            .osd_messages
+            .iter()
+            .map(CString::as_c_str)
+            .collect();
+        assert!(messages.contains(&c"Kilox: Keypad Mode ON"));
+        assert!(messages.contains(&c"Kilox: Keypad Mode OFF"));
+    });
+
+    // Live control option update re-registers descriptors.
+    FRONTEND.with_borrow_mut(|frontend| {
+        frontend.options[4] = Some(c"keypad");
+        frontend.updated = true;
+    });
+    retro_run();
+    FRONTEND.with_borrow(|frontend| {
+        assert!(frontend
+            .input_descriptors
+            .iter()
+            .any(|&(_, _, id, ref d)| id == 4 && d.as_c_str() == c"Keypad 2 (Up)"));
+    });
+    retro_unload_game();
+    retro_deinit();
+}
+
+#[test]
+fn abi_radial_keypad_r3_drives_numeric_five_on_guest_canvas() {
+    let _serial = ABI_TEST.lock().unwrap_or_else(|poison| poison.into_inner());
+    init_frontend(Frontend {
+        right_stick_r3_mode: true,
+        ..Frontend::default()
+    });
+    assert!(load_bytes(FIXTURE));
+    for _ in 0..10 {
+        retro_run();
+    }
+    FRONTEND.with_borrow(|frontend| {
+        assert_eq!(
+            frontend.last_video,
+            [0x193049, 0x41baf2, 0xeabe33, 0x43c780]
+        );
+    });
+    retro_unload_game();
     retro_deinit();
 }
 

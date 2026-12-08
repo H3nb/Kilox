@@ -8,7 +8,9 @@
 )]
 
 mod abi;
+mod analog;
 mod content;
+mod descriptors;
 mod input;
 mod options;
 mod storage;
@@ -19,7 +21,10 @@ use std::sync::Mutex;
 
 use abi::{
     AudioBatch, AudioSample, AvInfo, Callbacks, Environment, GameInfo, Geometry, InputPoll,
-    InputState, SystemInfo, Timing, VideoRefresh,
+    InputState, SystemInfo, Timing, VideoRefresh, LOG_INFO,
+};
+use analog::{
+    AnalogInput, StickSample, ANALOG_LEFT, ANALOG_RIGHT, ANALOG_X, ANALOG_Y, DEVICE_ANALOG,
 };
 use content::{Game, LoadError};
 use input::{DEVICE_JOYPAD, DEVICE_MASK, DEVICE_POINTER, POINTER_PRESSED, POINTER_X, POINTER_Y};
@@ -53,20 +58,31 @@ impl Core {
             return;
         };
         if !game.failed() {
-            if let Some(budget) = options::updated_frame_budget(callbacks) {
-                game.set_frame_budget(budget);
+            if let Some(live) = options::updated_live(callbacks) {
+                game.apply_live_options(live, callbacks);
             }
             let mut buttons = 0u16;
+            let mut analog = AnalogInput::default();
             let mut pointer = None;
             if let Some(state) = callbacks.input_state {
-                if self.device == DEVICE_JOYPAD {
+                if matches!(self.device, DEVICE_JOYPAD | DEVICE_ANALOG) {
                     for id in 0..16 {
                         if state(0, DEVICE_JOYPAD, 0, id) != 0 {
                             buttons |= 1 << id;
                         }
                     }
+                    analog = AnalogInput {
+                        left: StickSample {
+                            x: state(0, DEVICE_ANALOG, ANALOG_LEFT, ANALOG_X),
+                            y: state(0, DEVICE_ANALOG, ANALOG_LEFT, ANALOG_Y),
+                        },
+                        right: StickSample {
+                            x: state(0, DEVICE_ANALOG, ANALOG_RIGHT, ANALOG_X),
+                            y: state(0, DEVICE_ANALOG, ANALOG_RIGHT, ANALOG_Y),
+                        },
+                    };
                 }
-                if matches!(self.device, DEVICE_JOYPAD | DEVICE_POINTER)
+                if matches!(self.device, DEVICE_JOYPAD | DEVICE_ANALOG | DEVICE_POINTER)
                     && state(0, DEVICE_POINTER, 0, POINTER_PRESSED) != 0
                 {
                     pointer = Some((
@@ -75,16 +91,22 @@ impl Core {
                     ));
                 }
             }
-            if let Err(error) = game.keys(buttons) {
-                callbacks.error(format_args!("Kilox key input: {error}"));
+            let mut virtual_pointer = None;
+            match game.controls(buttons, analog) {
+                Ok(outcome) => {
+                    if let Some(notice) = outcome.osd_notice {
+                        callbacks.osd(notice, 1_500, LOG_INFO);
+                    }
+                    virtual_pointer = outcome.virtual_pointer;
+                }
+                Err(error) => callbacks.error(format_args!("Kilox key input: {error}")),
             }
             game.invalidate_serialize_cache();
-            if let Err(error) =
-                game.input
-                    .pointer(pointer, game.options.dimensions, |x, y, action| {
-                        game.engine.send_pointer(x, y, action)
-                    })
-            {
+            if let Err(error) = game.input.pointer(
+                pointer.or(virtual_pointer),
+                game.options.dimensions,
+                |x, y, action| game.engine.send_pointer(x, y, action),
+            ) {
                 callbacks.error(format_args!("Kilox pointer input: {error}"));
             }
             if let Err(error) = game.advance() {
@@ -136,6 +158,7 @@ extern "C" fn retro_set_environment(callback: Option<Environment>) {
         core.callbacks.environment = callback;
         if let Some(environment) = callback {
             options::register(environment);
+            descriptors::register(environment, Options::DEFAULT);
         }
     });
 }
@@ -255,7 +278,11 @@ unsafe extern "C" fn retro_load_game(info: *const GameInfo) -> bool {
             // SAFETY: The frontend supplies a readable GameInfo and readable
             // content data/path for the duration of this export.
             let jar = unsafe { content::read(&*info) }?;
-            Game::new(jar, Options::read(core.callbacks), core.callbacks)
+            let options = Options::read(core.callbacks);
+            if let Some(environment) = core.callbacks.environment {
+                descriptors::register(environment, options);
+            }
+            Game::new(jar, options, core.callbacks)
         };
         match load() {
             Ok(game) => {

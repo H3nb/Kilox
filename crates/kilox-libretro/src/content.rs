@@ -10,9 +10,12 @@ use kilox_ffi::{EngineConfig, FfiError, KiloxEngine, RunStatus};
 use kilox_host::RecordStorageError;
 
 use crate::{
-    abi::{Callbacks, GameInfo},
-    input::InputState,
-    options::Options,
+    abi::Callbacks,
+    abi::GameInfo,
+    analog::AnalogInput,
+    descriptors,
+    input::{FrameInputOutcome, InputState, KeyEvent},
+    options::{LiveOptions, Options},
     storage, FRAME_NANOS, FRAME_RATE, SAMPLE_RATE,
 };
 
@@ -137,28 +140,61 @@ impl Game {
         Self::new(jar, options, callbacks)
     }
 
-    pub(crate) fn set_frame_budget(&mut self, budget: usize) {
-        self.options.frame_budget = budget;
-        self.engine.set_frame_budget(budget);
+    pub(crate) fn apply_live_options(&mut self, live: LiveOptions, callbacks: Callbacks) {
+        let controls_changed = self.options.apply_live(live);
+        self.engine.set_frame_budget(live.frame_budget);
+        self.input.sync_options(self.options);
+        if controls_changed {
+            if let Some(environment) = callbacks.environment {
+                descriptors::register(environment, self.options);
+            }
+        }
     }
 
-    pub(crate) fn keys(&mut self, buttons: u16) -> Result<(), FfiError> {
+    pub(crate) fn controls(
+        &mut self,
+        buttons: u16,
+        analog: AnalogInput,
+    ) -> Result<FrameInputOutcome, FfiError> {
         self.invalidate_serialize_cache();
-        self.input.keys(buttons, |code, pressed| {
-            let slot = match code {
-                -6 => 0,
-                -7 => 1,
-                _ => return self.engine.send_key(code, pressed),
-            };
-            if pressed && self.engine.activate_visible_command(slot)? {
-                self.command_keys[slot] = true;
-                return Ok(());
-            }
-            if !pressed && std::mem::take(&mut self.command_keys[slot]) {
-                return Ok(());
-            }
-            self.engine.send_key(code, pressed)
-        })
+        let options = self.options;
+        self.input
+            .update_controls(buttons, analog, options, |event| match event {
+                KeyEvent::Pressed(code) => {
+                    let slot = match code {
+                        -6 => 0,
+                        -7 => 1,
+                        _ => return self.engine.send_key(code, true),
+                    };
+                    if self.engine.activate_visible_command(slot)? {
+                        self.command_keys[slot] = true;
+                        return Ok(());
+                    }
+                    self.engine.send_key(code, true)
+                }
+                KeyEvent::Released(code) => {
+                    let slot = match code {
+                        -6 => 0,
+                        -7 => 1,
+                        _ => return self.engine.send_key(code, false),
+                    };
+                    if std::mem::take(&mut self.command_keys[slot]) {
+                        return Ok(());
+                    }
+                    self.engine.send_key(code, false)
+                }
+                KeyEvent::Repeated(code) => {
+                    let consumed_softkey = match code {
+                        -6 => self.command_keys[0],
+                        -7 => self.command_keys[1],
+                        _ => false,
+                    };
+                    if consumed_softkey {
+                        return Ok(());
+                    }
+                    self.engine.send_key_repeat(code)
+                }
+            })
     }
 
     pub(crate) fn advance(&mut self) -> Result<(), FfiError> {
@@ -269,7 +305,7 @@ fn boot(
 ) -> Result<(KiloxEngine, bool), LoadError> {
     let mut config = EngineConfig::default();
     config.device_profile = options.device_profile;
-    config.key_repeat_supported = false;
+    config.key_repeat_supported = true;
     config.locale = Some(options.locale.to_owned());
     config.initial_wall_clock_millis = host_epoch_millis();
     config.audio_sample_rate_hz = SAMPLE_RATE;
