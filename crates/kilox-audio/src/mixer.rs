@@ -434,7 +434,7 @@ impl ActiveMidi {
         let seeked_backward = voice.position_nanos + 50_000_000 < self.last_position_nanos
             && self.last_position_nanos + 50_000_000 < voice.duration_nanos;
         let seeked_forward = voice.position_nanos > self.last_position_nanos + 500_000_000;
-        let restarted = self.finished
+        let restarted = (self.finished || self.sequencer.end_of_sequence())
             && (voice.position_nanos < self.last_position_nanos
                 || voice.remaining_passes != self.last_vm_remaining);
         if seeked_backward || seeked_forward || restarted {
@@ -464,8 +464,11 @@ impl ActiveMidi {
                 self.remaining_passes -= 1;
                 self.sequencer.restart();
             } else {
-                self.finished = true;
-                return;
+                self.sequencer.begin_tail();
+                if self.sequencer.tail_finished() {
+                    self.finished = true;
+                    return;
+                }
             }
         }
         self.sequencer.deliver_live_events();

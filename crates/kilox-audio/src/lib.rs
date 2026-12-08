@@ -8,6 +8,7 @@ mod live_midi;
 mod mixer;
 mod mp3_voice;
 mod playback_failure;
+mod smf;
 mod smf_sequencer;
 mod soundfont;
 
