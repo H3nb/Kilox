@@ -45,13 +45,22 @@ impl Fills {
         Ok(())
     }
 
+    pub(super) fn is_empty(&self) -> bool {
+        self.instances.is_empty()
+    }
+
     pub(super) fn discard(&mut self) {
         self.instances.clear();
     }
 
-    pub(super) fn flush(&mut self, gpu: &Gpu, screen: &Attachments) -> Result<(), RenderError3d> {
+    pub(super) fn flush_into(
+        &mut self,
+        gpu: &Gpu,
+        encoder: &mut wgpu::CommandEncoder,
+        screen: &Attachments,
+    ) -> Result<bool, RenderError3d> {
         if self.instances.is_empty() {
-            return Ok(());
+            return Ok(false);
         }
         if self.render.is_none() {
             self.render = Some(gpu.checked(|| Render::new(gpu))?);
@@ -61,20 +70,28 @@ impl Fills {
         let (width, height) = screen.size.physical;
         params[..2].copy_from_slice(&[(width as f32).to_bits(), (height as f32).to_bits()]);
         let count = (self.instances.len() / INSTANCE_BYTES) as u32;
+        gpu.write_words(&render.params, params);
+        gpu.queue
+            .write_buffer(&render.instances, 0, &self.instances);
+        let mut pass = screen.pass(encoder, wgpu::LoadOp::Load, wgpu::LoadOp::Load);
+        pass.set_pipeline(&render.pipeline);
+        pass.set_bind_group(0, &render.binding, &[]);
+        pass.set_vertex_buffer(0, render.instances.slice(..));
+        pass.draw(0..4, 0..count);
+        drop(pass);
+        self.discard();
+        Ok(true)
+    }
+
+    pub(super) fn flush(&mut self, gpu: &Gpu, screen: &Attachments) -> Result<(), RenderError3d> {
+        if self.instances.is_empty() {
+            return Ok(());
+        }
+        let mut encoder = gpu.encoder();
+        self.flush_into(gpu, &mut encoder, screen)?;
         gpu.checked(|| {
-            gpu.write_words(&render.params, params);
-            gpu.queue
-                .write_buffer(&render.instances, 0, &self.instances);
-            let mut encoder = gpu.encoder();
-            let mut pass = screen.pass(&mut encoder, wgpu::LoadOp::Load, wgpu::LoadOp::Load);
-            pass.set_pipeline(&render.pipeline);
-            pass.set_bind_group(0, &render.binding, &[]);
-            pass.set_vertex_buffer(0, render.instances.slice(..));
-            pass.draw(0..4, 0..count);
-            drop(pass);
             gpu.queue.submit([encoder.finish()]);
         })?;
-        self.discard();
         Ok(())
     }
 }

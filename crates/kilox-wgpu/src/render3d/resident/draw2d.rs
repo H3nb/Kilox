@@ -14,8 +14,14 @@ use super::super::{
 use super::{
     composite::Composite,
     fills::Fills,
-    text_atlas::{Text, TextRun},
+    text_atlas::{Text, TextOutcome, TextRun},
 };
+
+pub(super) enum SubmitOutcome {
+    Drawn,
+    Fallback,
+    NeedsFlush,
+}
 
 #[derive(Default)]
 pub(super) struct Draw2d {
@@ -130,32 +136,68 @@ impl Draw2d {
         }) + self.text.as_ref().map_or(0, Text::attachment_bytes)
     }
 
+    pub(super) fn upload_pending(&mut self, gpu: &Gpu) {
+        if let Some(text) = &mut self.text {
+            text.upload_pending(gpu);
+        }
+        self.blit.reset_shelf();
+    }
+
     pub(super) fn submit(
         &mut self,
         gpu: &Gpu,
+        encoder: &mut wgpu::CommandEncoder,
         working: &Attachments,
         composite: &mut Composite,
-        command: Prepared<'_>,
-    ) -> Result<bool, RenderError3d> {
-        if let Prepared::Shape { area, params } = &command {
+        fills_used: &mut bool,
+        command: &Prepared<'_>,
+    ) -> Result<SubmitOutcome, RenderError3d> {
+        if let Prepared::Shape { area, params } = command {
             if params[1] == 4 && params[2] >> 24 == 255 {
+                if *fills_used && self.fills.is_empty() {
+                    return Ok(SubmitOutcome::NeedsFlush);
+                }
                 self.fills.queue(gpu, working, *area, params[2])?;
-                return Ok(true);
+                return Ok(SubmitOutcome::Drawn);
             }
         }
-        self.fills.flush(gpu, working)?;
+        if !self.fills.is_empty() {
+            if *fills_used {
+                return Ok(SubmitOutcome::NeedsFlush);
+            }
+            if self.fills.flush_into(gpu, encoder, working)? {
+                *fills_used = true;
+            }
+        }
         match command {
             Prepared::Empty => {}
-            Prepared::Shape { area, mut params } => {
+            Prepared::Shape { area, params } => {
+                if composite.needs_flush() {
+                    return Ok(SubmitOutcome::NeedsFlush);
+                }
+                let mut params = *params;
                 params[0] = working.size.scale;
-                composite.command(gpu, working, area, None, params[2] >> 24 < 255, params)?;
+                composite.command(
+                    gpu,
+                    encoder,
+                    working,
+                    *area,
+                    None,
+                    params[2] >> 24 < 255,
+                    params,
+                )?;
             }
             Prepared::Image(image) => {
                 let max = gpu.device.limits().max_texture_dimension_2d;
                 if image.source.width > max || image.source.height > max {
-                    return Ok(false);
+                    return Ok(SubmitOutcome::Fallback);
                 }
-                let translucent = self.blit.upload(gpu, &image)?;
+                if composite.needs_flush() {
+                    return Ok(SubmitOutcome::NeedsFlush);
+                }
+                let Some((ox, oy, translucent)) = self.blit.try_upload(gpu, image)? else {
+                    return Ok(SubmitOutcome::NeedsFlush);
+                };
                 let mut params = command_words(
                     12,
                     image.transform,
@@ -166,11 +208,12 @@ impl Draw2d {
                         image.source.width as f32,
                         image.source.height as f32,
                     ],
-                    [0.0; 4],
+                    [ox as f32, oy as f32, 0.0, 0.0],
                 );
                 params[0] = working.size.scale;
                 composite.command(
                     gpu,
+                    encoder,
                     working,
                     image.area,
                     self.blit.texture.as_ref(),
@@ -189,27 +232,35 @@ impl Draw2d {
                     self.text = Some(Text::new(gpu)?);
                 }
                 let text = self.text.as_mut().ok_or(RenderError3d::BackendFailure)?;
-                return text.draw(
-                    gpu,
-                    working,
-                    composite,
-                    TextRun {
-                        area,
-                        units,
-                        font,
-                        origin,
-                        color,
+                return Ok(
+                    match text.draw(
+                        gpu,
+                        encoder,
+                        working,
+                        composite,
+                        TextRun {
+                            area: *area,
+                            units,
+                            font: *font,
+                            origin: *origin,
+                            color: *color,
+                        },
+                    )? {
+                        TextOutcome::Drawn => SubmitOutcome::Drawn,
+                        TextOutcome::Fallback => SubmitOutcome::Fallback,
+                        TextOutcome::NeedsFlush => SubmitOutcome::NeedsFlush,
                     },
                 );
             }
         }
-        Ok(true)
+        Ok(SubmitOutcome::Drawn)
     }
 
     #[allow(clippy::too_many_arguments)]
     pub(super) fn blit_hd(
         &mut self,
         gpu: &Gpu,
+        encoder: &mut wgpu::CommandEncoder,
         dest: &Attachments,
         composite: &mut Composite,
         source_tex: &wgpu::Texture,
@@ -218,9 +269,9 @@ impl Draw2d {
         transform: ImageTransform2d,
         top_left: Point,
         clip: Rect,
-    ) -> Result<bool, RenderError3d> {
+    ) -> Result<SubmitOutcome, RenderError3d> {
         let Some(code) = transform_code(transform) else {
-            return Ok(false);
+            return Ok(SubmitOutcome::Fallback);
         };
         if source_rect.origin.x < 0
             || source_rect.origin.y < 0
@@ -237,7 +288,7 @@ impl Draw2d {
             Viewport3d::full(dest.size.logical.0, dest.size.logical.1),
             None,
         ) else {
-            return Ok(true);
+            return Ok(SubmitOutcome::Drawn);
         };
         let (dw, dh) = if code % 2 == 0 {
             (source_rect.width, source_rect.height)
@@ -250,9 +301,11 @@ impl Draw2d {
             i64::from(dh),
         )
         .clip(clip_area) else {
-            return Ok(true);
+            return Ok(SubmitOutcome::Drawn);
         };
-        self.fills.flush(gpu, dest)?;
+        if composite.needs_flush() {
+            return Ok(SubmitOutcome::NeedsFlush);
+        }
         let mut params = command_words(
             13,
             code,
@@ -271,14 +324,19 @@ impl Draw2d {
             ],
         );
         params[0] = dest.size.scale;
-        composite.command(gpu, dest, area, Some(source_tex), true, params)?;
-        Ok(true)
+        composite.command(gpu, encoder, dest, area, Some(source_tex), true, params)?;
+        Ok(SubmitOutcome::Drawn)
     }
 }
+
+const BLIT_SHELF_MIN: u32 = 1024;
 
 #[derive(Default)]
 struct Blit {
     texture: Option<wgpu::Texture>,
+    shelf_x: u32,
+    shelf_y: u32,
+    shelf_row_h: u32,
     bytes: Vec<u8>,
 }
 
@@ -291,21 +349,46 @@ pub(super) struct Image<'a> {
 }
 
 impl Blit {
-    fn upload(&mut self, gpu: &Gpu, image: &Image<'_>) -> Result<bool, RenderError3d> {
+    fn reset_shelf(&mut self) {
+        self.shelf_x = 0;
+        self.shelf_y = 0;
+        self.shelf_row_h = 0;
+    }
+
+    fn try_upload(
+        &mut self,
+        gpu: &Gpu,
+        image: &Image<'_>,
+    ) -> Result<Option<(u32, u32, bool)>, RenderError3d> {
         let Rect {
             origin,
             width,
             height,
         } = image.source;
-        if self
+        let max_dim = gpu.device.limits().max_texture_dimension_2d;
+        let base_dim = BLIT_SHELF_MIN.min(max_dim);
+        let need_w = width.max(base_dim);
+        let need_h = height.max(base_dim);
+        let needs_alloc = self
             .texture
             .as_ref()
-            .is_none_or(|texture| texture.width() < width || texture.height() < height)
-        {
+            .is_none_or(|tex| tex.width() < width || tex.height() < height);
+        if needs_alloc {
+            if self.shelf_x != 0 || self.shelf_y != 0 || self.shelf_row_h != 0 {
+                return Ok(None);
+            }
+            let alloc_w = self
+                .texture
+                .as_ref()
+                .map_or(need_w, |t| t.width().max(need_w));
+            let alloc_h = self
+                .texture
+                .as_ref()
+                .map_or(need_h, |t| t.height().max(need_h));
             self.texture = Some(gpu.checked(|| {
                 target::texture(
                     gpu,
-                    (width, height),
+                    (alloc_w, alloc_h),
                     1,
                     COLOR,
                     wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
@@ -314,6 +397,19 @@ impl Blit {
             })?);
         }
         let texture = self.texture.as_ref().ok_or(RenderError3d::BackendFailure)?;
+        let (tex_w, tex_h) = (texture.width(), texture.height());
+        let (ox, oy, next_row_h) = if self.shelf_x + width > tex_w {
+            (0, self.shelf_y + self.shelf_row_h, height)
+        } else {
+            (self.shelf_x, self.shelf_y, self.shelf_row_h.max(height))
+        };
+        if oy + height > tex_h {
+            return Ok(None);
+        }
+        self.shelf_x = ox + width;
+        self.shelf_y = oy;
+        self.shelf_row_h = next_row_h;
+
         self.bytes.clear();
         geometry::reserve(&mut self.bytes, width as usize * height as usize * 4)?;
         let stride = image.image.dimensions().0 as usize;
@@ -326,19 +422,19 @@ impl Blit {
                 self.bytes.extend_from_slice(&rgba);
             }
         }
-        gpu.checked(|| {
-            gpu.queue.write_texture(
-                texture.as_image_copy(),
-                &self.bytes,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(width * 4),
-                    rows_per_image: Some(height),
-                },
-                target::extent((width, height)),
-            )
-        })?;
-        Ok(translucent)
+        let mut copy = texture.as_image_copy();
+        copy.origin = wgpu::Origin3d { x: ox, y: oy, z: 0 };
+        gpu.queue.write_texture(
+            copy,
+            &self.bytes,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: Some(height),
+            },
+            target::extent((width, height)),
+        );
+        Ok(Some((ox, oy, translucent)))
     }
 }
 

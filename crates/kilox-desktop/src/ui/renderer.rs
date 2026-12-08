@@ -31,7 +31,7 @@ pub(super) trait GuiController {
     fn title(&self) -> String;
     fn on_gpu_ready(&mut self, gpu: GpuHostContext);
     fn tick(&mut self, now: Instant);
-    fn resident_screen_source(&self) -> Option<(&PublishedScreen, bool)>;
+    fn resident_screen_source(&self) -> Option<(&PublishedScreen, bool, u32)>;
     fn set_resident_texture(&mut self, tex: Option<(egui::TextureId, (u32, u32))>);
     fn render_ui(&mut self, ui: &mut egui::Ui);
     fn handles_game_key(&self, code: KeyCode) -> bool;
@@ -197,11 +197,17 @@ impl GpuSurfaceState {
     }
 
     fn sync_resident_texture<C: GuiController>(&mut self, controller: &mut C) {
-        let published = controller
-            .resident_screen_source()
-            .and_then(|(src, nearest)| src.texture().ok().flatten().map(|tex| (tex, nearest)));
+        let published =
+            controller
+                .resident_screen_source()
+                .and_then(|(src, nearest, viewport_h_px)| {
+                    src.texture()
+                        .ok()
+                        .flatten()
+                        .map(|tex| (tex, nearest, viewport_h_px))
+                });
 
-        let Some((texture, nearest)) = published else {
+        let Some((texture, nearest, viewport_h_px)) = published else {
             if let Some(old) = self.resident_tex.take() {
                 self.egui_renderer.free_texture(&old.id);
             }
@@ -211,10 +217,15 @@ impl GpuSurfaceState {
 
         let dims = (texture.width(), texture.height());
         let mip_count = texture.mip_level_count().max(1);
-        // Pick the finest pre-averaged mip level within 2x of the window height
-        // so high-scale HD renders (e.g. 16x = 3840x5120) get true SSAA downsampling
-        // inside egui's single-mip texture sampler instead of point-sampling aliasing.
-        let target_h = self.config.height.max(1);
+        // Pick the finest pre-averaged mip level within 2x of the actual game
+        // viewport's physical height (falling back to the window height on the
+        // first frame before layout runs) so high-scale HD renders (e.g. 16x =
+        // 3840x5120) get crisp SSAA downsampling inside egui's single-mip view.
+        let target_h = if viewport_h_px > 0 {
+            viewport_h_px
+        } else {
+            self.config.height.max(1)
+        };
         let mut mip_level = 0u32;
         while mip_level + 1 < mip_count && (dims.1 >> (mip_level + 1)) >= target_h {
             mip_level += 1;

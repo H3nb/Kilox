@@ -62,6 +62,7 @@ pub(super) struct ActivePlayer {
     pub status_toast: Option<String>,
     pub resident_screen: Option<PublishedScreen>,
     pub resident_texture: Option<(egui::TextureId, (u32, u32))>,
+    pub last_viewport_height_px: u32,
     screen_texture: Option<egui::TextureHandle>,
     screen_dirty: bool,
     last_texture_filter: bool,
@@ -113,6 +114,7 @@ impl ActivePlayer {
             status_toast: None,
             resident_screen,
             resident_texture: None,
+            last_viewport_height_px: 0,
             screen_texture: None,
             screen_dirty: true,
             last_texture_filter: true,
@@ -662,6 +664,9 @@ impl ActivePlayer {
                             egui::vec2(draw_w, draw_h),
                             egui::Sense::click_and_drag(),
                         );
+                        self.last_viewport_height_px = (rect.height() * ui.ctx().pixels_per_point())
+                            .round()
+                            .max(1.0) as u32;
                         ui.painter().rect_filled(rect, 0.0, egui::Color32::BLACK);
                         ui.painter().image(
                             tex_id,

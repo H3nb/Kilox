@@ -490,3 +490,154 @@ fn hd_offscreen_text_blits_game_flush_and_published_mipmaps_stay_hd() {
         assert!(!gpu.read_offscreen(42, &mut resolved).unwrap());
     }
 }
+
+#[test]
+fn batched_mixed_2d_shapes_blits_and_outlined_text_preserve_order_across_frames() {
+    let Some((_guard, device, queue)) = crate::tests::test_device() else {
+        return;
+    };
+    let (width, height, scale) = (128, 96, 4);
+    let mut gpu =
+        WgpuRenderer3d::with_screen_scale(device.clone(), queue.clone(), scale).expect("renderer");
+    let published = gpu.enable_resident_screen().expect("resident");
+    let cpu = Surface::new(width, height, 0xff10_1820).expect("surface");
+    let full = rect(0, 0, width, height);
+
+    // Build two distinct small sprites to verify shelf-packed blit offsets do not collide.
+    let sprite_a = Surface::new(12, 12, 0xffff_2020).expect("sprite a");
+    let sprite_b = Surface::new(12, 12, 0xff20_ff40).expect("sprite b");
+    let bold_font = BitmapFont::with_appearance(16, false, 1);
+    let font = FontSpec {
+        face: FontFace2d::Proportional,
+        height: bold_font.height() as u8,
+        baseline: bold_font.baseline() as u8,
+        bold: true,
+        italic: false,
+        underlined: false,
+    };
+    let label: Vec<u16> = "Bounce Tales".encode_utf16().collect();
+
+    // Record two consecutive frames with mixed fills, translucent shapes, shelf-packed blits,
+    // and 9-pass outlined HD text before publishing each frame.
+    for frame in 0..2u32 {
+        let bg = if frame == 0 { 0xff10_1820 } else { 0xff18_2430 };
+        assert!(gpu
+            .submit_2d(
+                &cpu,
+                &DrawCommand2d::Shape {
+                    shape: Shape2d::FillRect(Region {
+                        x: 0,
+                        y: 0,
+                        width: width as i32,
+                        height: height as i32,
+                    }),
+                    translation: Point { x: 0, y: 0 },
+                    clip: full,
+                    color: bg,
+                    stroke_dotted: false,
+                },
+            )
+            .unwrap());
+        // Translucent rectangle + two distinct sprite blits in the same batch.
+        assert!(gpu
+            .submit_2d(
+                &cpu,
+                &DrawCommand2d::Shape {
+                    shape: Shape2d::FillRect(Region {
+                        x: 8,
+                        y: 44,
+                        width: 112,
+                        height: 36,
+                    }),
+                    translation: Point { x: 0, y: 0 },
+                    clip: full,
+                    color: 0x8020_4080,
+                    stroke_dotted: false,
+                },
+            )
+            .unwrap());
+        assert!(gpu
+            .submit_2d(
+                &cpu,
+                &DrawCommand2d::BlitSurface {
+                    image: &sprite_a,
+                    source: rect(0, 0, 12, 12),
+                    transform: ImageTransform2d::Identity,
+                    top_left: Point { x: 10, y: 10 },
+                    clip: full,
+                },
+            )
+            .unwrap());
+        assert!(gpu
+            .submit_2d(
+                &cpu,
+                &DrawCommand2d::BlitSurface {
+                    image: &sprite_b,
+                    source: rect(0, 0, 12, 12),
+                    transform: ImageTransform2d::Identity,
+                    top_left: Point { x: 30, y: 10 },
+                    clip: full,
+                },
+            )
+            .unwrap());
+        // 9-pass outlined string (8 dark shadows + 1 bright fill) in one batched encoder.
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                if dx == 0 && dy == 0 {
+                    continue;
+                }
+                assert!(gpu
+                    .submit_2d(
+                        &cpu,
+                        &DrawCommand2d::DrawText {
+                            units: &label,
+                            font,
+                            top_left: Point {
+                                x: 14 + dx,
+                                y: 52 + dy,
+                            },
+                            clip: full,
+                            color: 0xff00_0000,
+                        },
+                    )
+                    .unwrap());
+            }
+        }
+        assert!(gpu
+            .submit_2d(
+                &cpu,
+                &DrawCommand2d::DrawText {
+                    units: &label,
+                    font,
+                    top_left: Point { x: 14, y: 52 },
+                    clip: full,
+                    color: 0xffff_ff80,
+                },
+            )
+            .unwrap());
+        gpu.publish(&cpu).unwrap();
+    }
+
+    // Verify the two shelf-packed sprites kept their distinct colors and did not overwrite each other.
+    let mut resolved = Surface::new(width, height, 0).unwrap();
+    assert!(gpu.read(&mut resolved, true).unwrap());
+    let stride = width as usize;
+    assert_eq!(resolved.pixels()[15 * stride + 15], 0xffff_2020);
+    assert_eq!(resolved.pixels()[15 * stride + 35], 0xff20_ff40);
+
+    // Verify the published HD texture has mipmaps and bright yellow text pixels inside the box.
+    let tex = published.texture().unwrap().expect("published texture");
+    assert!(tex.mip_level_count() > 1);
+    let pixels = crate::tests::readback(&device, &queue, &tex);
+    let hd_stride = width * scale;
+    let has_yellow_text = (52 * scale..68 * scale).any(|y| {
+        (14 * scale..114 * scale).any(|x| {
+            let [r, g, b, _] = pixels[(y * hd_stride + x) as usize];
+            r > 220 && g > 220 && b < 180
+        })
+    });
+    assert!(
+        has_yellow_text,
+        "expected batched 9-pass outlined HD text to render bright fill pixels"
+    );
+}

@@ -36,9 +36,15 @@ pub(super) fn level_count(physical: (u32, u32), scale: u32) -> u32 {
     (scale.ilog2() + 1).min(max_mips)
 }
 
+struct CachedChain {
+    texture: wgpu::Texture,
+    passes: Vec<(wgpu::BindGroup, wgpu::TextureView)>,
+}
+
 pub(super) struct MipmapGenerator {
     pipeline: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
+    cached: Option<CachedChain>,
 }
 
 impl MipmapGenerator {
@@ -82,60 +88,88 @@ impl MipmapGenerator {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        Self { pipeline, sampler }
+        Self {
+            pipeline,
+            sampler,
+            cached: None,
+        }
     }
 
-    pub(super) fn generate(&self, gpu: &Gpu, texture: &wgpu::Texture) -> Result<(), RenderError3d> {
+    pub(super) fn invalidate(&mut self) {
+        self.cached = None;
+    }
+
+    pub(super) fn record(
+        &mut self,
+        gpu: &Gpu,
+        encoder: &mut wgpu::CommandEncoder,
+        texture: &wgpu::Texture,
+    ) -> Result<(), RenderError3d> {
         let levels = texture.mip_level_count();
         if levels <= 1 {
             return Ok(());
         }
-        gpu.checked(|| {
-            let mut encoder = gpu.encoder();
+        let needs_rebuild = self
+            .cached
+            .as_ref()
+            .is_none_or(|chain| chain.texture != *texture);
+        if needs_rebuild {
             let layout = self.pipeline.get_bind_group_layout(0);
-            for level in 1..levels {
-                let src_view = texture.create_view(&wgpu::TextureViewDescriptor {
-                    base_mip_level: level - 1,
-                    mip_level_count: Some(1),
-                    ..Default::default()
-                });
-                let dst_view = texture.create_view(&wgpu::TextureViewDescriptor {
-                    base_mip_level: level,
-                    mip_level_count: Some(1),
-                    ..Default::default()
-                });
-                let bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("Kilox mipmap level source"),
-                    layout: &layout,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: wgpu::BindingResource::TextureView(&src_view),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: wgpu::BindingResource::Sampler(&self.sampler),
-                        },
-                    ],
-                });
-                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("Kilox mipmap level pass"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &dst_view,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    ..Default::default()
-                });
-                pass.set_pipeline(&self.pipeline);
-                pass.set_bind_group(0, &bind_group, &[]);
-                pass.draw(0..3, 0..1);
-            }
-            gpu.queue.submit([encoder.finish()]);
-        })
+            let passes = gpu.checked(|| {
+                let mut passes = Vec::with_capacity((levels - 1) as usize);
+                for level in 1..levels {
+                    let src_view = texture.create_view(&wgpu::TextureViewDescriptor {
+                        base_mip_level: level - 1,
+                        mip_level_count: Some(1),
+                        ..Default::default()
+                    });
+                    let dst_view = texture.create_view(&wgpu::TextureViewDescriptor {
+                        base_mip_level: level,
+                        mip_level_count: Some(1),
+                        ..Default::default()
+                    });
+                    let bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("Kilox mipmap level source"),
+                        layout: &layout,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: wgpu::BindingResource::TextureView(&src_view),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::Sampler(&self.sampler),
+                            },
+                        ],
+                    });
+                    passes.push((bind_group, dst_view));
+                }
+                passes
+            })?;
+            self.cached = Some(CachedChain {
+                texture: texture.clone(),
+                passes,
+            });
+        }
+        let chain = self.cached.as_ref().ok_or(RenderError3d::BackendFailure)?;
+        for (bind_group, dst_view) in &chain.passes {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Kilox mipmap level pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: dst_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, bind_group, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        Ok(())
     }
 }

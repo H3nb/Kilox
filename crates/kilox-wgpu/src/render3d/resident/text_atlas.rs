@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Bounded resident text atlas. Bitmap and outline glyphs share logical cells.
+//! Bounded resident text atlas with dynamic-offset batching and scale-invariant HD layout.
 
 use std::collections::HashMap;
+use std::num::NonZeroU64;
 
-use ab_glyph::{point, Font, FontRef, PxScale};
+use ab_glyph::{point, Font, FontRef, PxScale, ScaleFont};
 use kilox_graphics::graphics::text::{BitmapFont, GlyphLayout, OutlineFace};
 use kilox_host::{FontFace2d, FontSpec, Point, RenderError3d};
 
@@ -21,6 +22,10 @@ const MIN_PAGE: u32 = 512;
 const MAX_PAGE: u32 = 2048;
 const PAGES: usize = 4;
 const INSTANCE_BYTES: usize = 32;
+const INITIAL_INSTANCE_CAP: usize = 4096 * INSTANCE_BYTES;
+const RING_STRIDE: usize = 256;
+const RING_SLOTS: usize = 128;
+const RING_BYTES: usize = RING_STRIDE * RING_SLOTS;
 const ATTRIBUTES: [wgpu::VertexAttribute; 2] =
     wgpu::vertex_attr_array![0 => Sint32x4, 1 => Uint32x4];
 
@@ -32,19 +37,30 @@ pub(super) struct TextRun<'a> {
     pub color: u32,
 }
 
+pub(super) enum TextOutcome {
+    Drawn,
+    Fallback,
+    NeedsFlush,
+}
+
 pub(super) struct Text {
     atlas: Atlas,
     pipeline: wgpu::RenderPipeline,
+    bind_group_layout: wgpu::BindGroupLayout,
     params: wgpu::Buffer,
+    params_staging: Vec<u8>,
+    slot_count: usize,
+    pinned_batch: u8,
     binding: Option<(wgpu::Texture, wgpu::BindGroup)>,
-    instances: Vec<u8>,
-    instance_buffer: Option<wgpu::Buffer>,
+    run_instances: Vec<u8>,
+    batch_instances: Vec<u8>,
+    instance_buffer: wgpu::Buffer,
 }
 
 impl Text {
     pub(super) fn new(gpu: &Gpu) -> Result<Self, RenderError3d> {
         let atlas = Atlas::new(gpu)?;
-        let (pipeline, params) = gpu.checked(|| {
+        let (pipeline, bind_group_layout, params, instance_buffer) = gpu.checked(|| {
             let shader = gpu
                 .device
                 .create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -53,11 +69,59 @@ impl Text {
                         concat!(include_str!("source_over.wgsl"), include_str!("text.wgsl")).into(),
                     ),
                 });
+            let bind_group_layout =
+                gpu.device
+                    .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                        label: Some("Kilox HD text layout"),
+                        entries: &[
+                            wgpu::BindGroupLayoutEntry {
+                                binding: 0,
+                                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                                ty: wgpu::BindingType::Buffer {
+                                    ty: wgpu::BufferBindingType::Uniform,
+                                    has_dynamic_offset: true,
+                                    min_binding_size: NonZeroU64::new(64),
+                                },
+                                count: None,
+                            },
+                            wgpu::BindGroupLayoutEntry {
+                                binding: 1,
+                                visibility: wgpu::ShaderStages::FRAGMENT,
+                                ty: wgpu::BindingType::Texture {
+                                    sample_type: wgpu::TextureSampleType::Float {
+                                        filterable: false,
+                                    },
+                                    view_dimension: wgpu::TextureViewDimension::D2Array,
+                                    multisampled: false,
+                                },
+                                count: None,
+                            },
+                            wgpu::BindGroupLayoutEntry {
+                                binding: 2,
+                                visibility: wgpu::ShaderStages::FRAGMENT,
+                                ty: wgpu::BindingType::Texture {
+                                    sample_type: wgpu::TextureSampleType::Float {
+                                        filterable: false,
+                                    },
+                                    view_dimension: wgpu::TextureViewDimension::D2,
+                                    multisampled: false,
+                                },
+                                count: None,
+                            },
+                        ],
+                    });
+            let pipeline_layout =
+                gpu.device
+                    .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                        label: Some("Kilox HD text pipeline layout"),
+                        bind_group_layouts: &[Some(&bind_group_layout)],
+                        immediate_size: 0,
+                    });
             let pipeline = gpu
                 .device
                 .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some("Kilox HD text"),
-                    layout: None,
+                    layout: Some(&pipeline_layout),
                     vertex: wgpu::VertexState {
                         module: &shader,
                         entry_point: Some("vertex"),
@@ -87,15 +151,32 @@ impl Text {
                     multiview_mask: None,
                     cache: None,
                 });
-            (pipeline, gpu.uniform("Kilox HD text parameters"))
+            let params = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Kilox HD text parameters ring"),
+                size: RING_BYTES as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let instance_buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Kilox HD glyph quads"),
+                size: INITIAL_INSTANCE_CAP as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            (pipeline, bind_group_layout, params, instance_buffer)
         })?;
         Ok(Self {
             atlas,
             pipeline,
+            bind_group_layout,
             params,
+            params_staging: vec![0u8; RING_BYTES],
+            slot_count: 0,
+            pinned_batch: 0,
             binding: None,
-            instances: Vec::new(),
-            instance_buffer: None,
+            run_instances: Vec::new(),
+            batch_instances: Vec::new(),
+            instance_buffer,
         })
     }
 
@@ -103,24 +184,40 @@ impl Text {
         u64::from(self.atlas.page_size) * u64::from(self.atlas.page_size) * PAGES as u64
     }
 
+    pub(super) fn upload_pending(&mut self, gpu: &Gpu) {
+        if self.slot_count > 0 {
+            let params_len = self.slot_count * RING_STRIDE;
+            gpu.queue
+                .write_buffer(&self.params, 0, &self.params_staging[..params_len]);
+            if !self.batch_instances.is_empty() {
+                gpu.queue
+                    .write_buffer(&self.instance_buffer, 0, &self.batch_instances);
+            }
+            self.slot_count = 0;
+            self.pinned_batch = 0;
+            self.batch_instances.clear();
+        }
+    }
+
     pub(super) fn draw(
         &mut self,
         gpu: &Gpu,
+        encoder: &mut wgpu::CommandEncoder,
         screen: &Attachments,
         composite: &mut Composite,
         run: TextRun<'_>,
-    ) -> Result<bool, RenderError3d> {
+    ) -> Result<TextOutcome, RenderError3d> {
         let style = u8::from(run.font.bold) | (u8::from(run.font.italic) << 1);
         let mono = match run.font.face {
             FontFace2d::Monospace => true,
             FontFace2d::System | FontFace2d::Proportional => false,
-            _ => return Ok(false),
+            _ => return Ok(TextOutcome::Fallback),
         };
         let bitmap = BitmapFont::with_appearance(run.font.height, mono, style);
         if bitmap.height() != u32::from(run.font.height)
             || bitmap.baseline() != u32::from(run.font.baseline)
         {
-            return Ok(false);
+            return Ok(TextOutcome::Fallback);
         }
         let scale = screen.size.scale;
         let height = bitmap.height() * scale;
@@ -128,14 +225,22 @@ impl Text {
         let top = i64::from(run.area.y);
         let bottom = top + i64::from(run.area.height);
         if y >= bottom || y + i64::from(bitmap.height()) <= top {
-            return Ok(true);
+            return Ok(TextOutcome::Drawn);
+        }
+        if self.slot_count >= RING_SLOTS {
+            return Ok(TextOutcome::NeedsFlush);
         }
         let needed_page = desired_page_size(scale, gpu.device.limits().max_texture_dimension_2d);
-        if self.atlas.ensure_page_size(gpu, needed_page)? {
-            self.binding = None;
+        if needed_page > self.atlas.page_size {
+            if self.slot_count > 0 {
+                return Ok(TextOutcome::NeedsFlush);
+            }
+            if self.atlas.ensure_page_size(gpu, needed_page)? {
+                self.binding = None;
+            }
         }
         if height > self.atlas.page_size {
-            return Ok(false);
+            return Ok(TextOutcome::Fallback);
         }
         let clip_phys = screen.size.scissor(run.area);
         let clip_left = clip_phys.x as i64;
@@ -146,11 +251,11 @@ impl Text {
         let left = i64::from(run.area.x);
         let right = left + i64::from(run.area.width);
         let mut x = i64::from(run.origin.x);
-        let mut pinned = 0;
+        let mut pinned = self.pinned_batch;
         let mut min_phys_x = i64::MAX;
         let mut max_phys_x = i64::MIN;
         let phys_y = physical(y, scale);
-        self.instances.clear();
+        self.run_instances.clear();
         for unit in run.units {
             // Allow glyphs with negative left bearings just past the right clip edge.
             if x >= right + 16 {
@@ -168,7 +273,11 @@ impl Text {
                     logical_height: run.font.height,
                 };
                 let Some(slot) = self.atlas.glyph(gpu, key, glyph, height, &mut pinned)? else {
-                    return Ok(false);
+                    return Ok(if self.slot_count > 0 {
+                        TextOutcome::NeedsFlush
+                    } else {
+                        TextOutcome::Fallback
+                    });
                 };
                 if slot.width != 0 {
                     let qx = physical(x, scale) + slot.left_px;
@@ -176,7 +285,7 @@ impl Text {
                     let qend64 = qx64 + i64::from(slot.width);
                     if qend64 > clip_left && qx64 < clip_right {
                         push_instance_px(
-                            &mut self.instances,
+                            &mut self.run_instances,
                             qx,
                             phys_y,
                             slot.width,
@@ -204,7 +313,7 @@ impl Text {
                 let base = y + i64::from(bitmap.baseline());
                 let base_px = physical(base, scale);
                 push_instance_px(
-                    &mut self.instances,
+                    &mut self.run_instances,
                     u_area.x as i32,
                     base_px,
                     u_area.width,
@@ -223,15 +332,29 @@ impl Text {
             // No physical row can overlap the disabled underline.
             -(scale as i32)
         };
-        if self.instances.is_empty() || min_phys_x >= max_phys_x {
-            return Ok(true);
+        if self.run_instances.is_empty() || min_phys_x >= max_phys_x {
+            return Ok(TextOutcome::Drawn);
         }
         let sc_x0 = min_phys_x.max(clip_left);
         let sc_x1 = max_phys_x.min(clip_right);
         let sc_y0 = i64::from(phys_y).max(clip_top);
         let sc_y1 = (i64::from(phys_y) + i64::from(height)).min(clip_bottom);
         if sc_x0 >= sc_x1 || sc_y0 >= sc_y1 {
-            return Ok(true);
+            return Ok(TextOutcome::Drawn);
+        }
+        let total_needed = self.batch_instances.len() + self.run_instances.len();
+        if total_needed as u64 > self.instance_buffer.size() {
+            if self.slot_count > 0 {
+                return Ok(TextOutcome::NeedsFlush);
+            }
+            self.instance_buffer = gpu.checked(|| {
+                gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("Kilox HD glyph quads"),
+                    size: total_needed.next_power_of_two() as u64,
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                })
+            })?;
         }
         let scissor = Area {
             x: sc_x0 as u32,
@@ -239,34 +362,25 @@ impl Text {
             width: (sc_x1 - sc_x0) as u32,
             height: (sc_y1 - sc_y0) as u32,
         };
+        self.pinned_batch = pinned;
         let previous = composite.destination(gpu, screen.size)?;
-        self.render(gpu, screen, previous, scissor, run.color, underline)?;
-        Ok(true)
+        self.record(
+            gpu, encoder, screen, previous, scissor, run.color, underline,
+        )?;
+        Ok(TextOutcome::Drawn)
     }
 
-    fn render(
+    #[allow(clippy::too_many_arguments)]
+    fn record(
         &mut self,
         gpu: &Gpu,
+        encoder: &mut wgpu::CommandEncoder,
         screen: &Attachments,
         previous: &wgpu::Texture,
         area: Area,
         color: u32,
         underline: i32,
     ) -> Result<(), RenderError3d> {
-        if self
-            .instance_buffer
-            .as_ref()
-            .is_none_or(|buffer| buffer.size() < self.instances.len() as u64)
-        {
-            self.instance_buffer = Some(gpu.checked(|| {
-                gpu.device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("Kilox HD glyph quads"),
-                    size: self.instances.len().next_power_of_two() as u64,
-                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                })
-            })?);
-        }
         if self
             .binding
             .as_ref()
@@ -275,11 +389,15 @@ impl Text {
             let group = gpu.checked(|| {
                 gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("Kilox glyph atlas sources"),
-                    layout: &self.pipeline.get_bind_group_layout(0),
+                    layout: &self.bind_group_layout,
                     entries: &[
                         wgpu::BindGroupEntry {
                             binding: 0,
-                            resource: self.params.as_entire_binding(),
+                            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                                buffer: &self.params,
+                                offset: 0,
+                                size: NonZeroU64::new(64),
+                            }),
                         },
                         wgpu::BindGroupEntry {
                             binding: 1,
@@ -296,34 +414,33 @@ impl Text {
             })?;
             self.binding = Some((previous.clone(), group));
         }
-        let (_, group) = self.binding.as_ref().ok_or(RenderError3d::BackendFailure)?;
-        let buffer = self
-            .instance_buffer
-            .as_ref()
-            .ok_or(RenderError3d::BackendFailure)?;
-        let count = (self.instances.len() / INSTANCE_BYTES) as u32;
-        let mut params = [0; 16];
-        params[..5].copy_from_slice(&[
+        let first_instance = (self.batch_instances.len() / INSTANCE_BYTES) as u32;
+        let count = (self.run_instances.len() / INSTANCE_BYTES) as u32;
+        geometry::reserve(&mut self.batch_instances, self.run_instances.len())?;
+        self.batch_instances.extend_from_slice(&self.run_instances);
+
+        let dynamic_offset = (self.slot_count * RING_STRIDE) as u32;
+        let params = [
             (screen.size.physical.0 as f32).to_bits(),
             (screen.size.physical.1 as f32).to_bits(),
             color,
             underline as u32,
             screen.size.scale,
-        ]);
-        gpu.checked(|| {
-            gpu.write_words(&self.params, params);
-            gpu.queue.write_buffer(buffer, 0, &self.instances);
-            let mut encoder = gpu.encoder();
-            snapshot(&mut encoder, screen, previous, area);
-            let mut pass = screen.pass(&mut encoder, wgpu::LoadOp::Load, wgpu::LoadOp::Load);
-            pass.set_scissor_rect(area.x, area.y, area.width, area.height);
-            pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, group, &[]);
-            pass.set_vertex_buffer(0, buffer.slice(..));
-            pass.draw(0..4, 0..count);
-            drop(pass);
-            gpu.queue.submit([encoder.finish()]);
-        })?;
+        ];
+        let dest = &mut self.params_staging[dynamic_offset as usize..dynamic_offset as usize + 20];
+        for (out, word) in dest.as_chunks_mut::<4>().0.iter_mut().zip(params) {
+            *out = word.to_le_bytes();
+        }
+        self.slot_count += 1;
+
+        let (_, group) = self.binding.as_ref().ok_or(RenderError3d::BackendFailure)?;
+        snapshot(encoder, screen, previous, area);
+        let mut pass = screen.pass(encoder, wgpu::LoadOp::Load, wgpu::LoadOp::Load);
+        pass.set_scissor_rect(area.x, area.y, area.width, area.height);
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, group, &[dynamic_offset]);
+        pass.set_vertex_buffer(0, self.instance_buffer.slice(..));
+        pass.draw(0..4, first_instance..first_instance + count);
         Ok(())
     }
 }
@@ -518,29 +635,27 @@ impl Atlas {
             self.entries
                 .try_reserve(1)
                 .map_err(|_| RenderError3d::AllocationFailed)?;
-            gpu.checked(|| {
-                gpu.queue.write_texture(
-                    wgpu::TexelCopyTextureInfo {
-                        origin: wgpu::Origin3d {
-                            x: slot.x,
-                            y: slot.y,
-                            z: slot.layer,
-                        },
-                        ..self.texture.as_image_copy()
+            gpu.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    origin: wgpu::Origin3d {
+                        x: slot.x,
+                        y: slot.y,
+                        z: slot.layer,
                     },
-                    &self.pixels,
-                    wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(width),
-                        rows_per_image: Some(height),
-                    },
-                    wgpu::Extent3d {
-                        width,
-                        height,
-                        depth_or_array_layers: 1,
-                    },
-                )
-            })?;
+                    ..self.texture.as_image_copy()
+                },
+                &self.pixels,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(width),
+                    rows_per_image: Some(height),
+                },
+                wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+            );
             self.entries.insert(key, slot);
             slot
         };
@@ -565,7 +680,7 @@ impl Atlas {
             }
         }
         // Previously issued commands are already ordered on the shared queue.
-        // An unsubmitted run must keep every page it references intact.
+        // An unsubmitted batch must keep every page it references intact.
         let (layer, page) = self
             .pages
             .iter_mut()
@@ -631,10 +746,14 @@ impl Atlas {
         let ppem = line.ppem() * scale;
         let baseline = line.baseline() * scale;
         let id = font.glyph_id(unit);
-        let glyph = id.with_scale_and_position(
-            PxScale::from(ppem as f32 * font.height_unscaled() / em),
-            point(0.0, baseline as f32),
-        );
+        let px_scale = PxScale::from(ppem as f32 * font.height_unscaled() / em);
+        // Optically center each glyph within its integer-rounded MIDP advance cell
+        // so inter-letter rhythm stays even at high scales without changing logical metrics.
+        let ideal_advance = font.as_scaled(px_scale).h_advance(id);
+        let cell_advance = (layout.advance() * scale) as f32;
+        let center_shift =
+            ((cell_advance - ideal_advance) * 0.5).clamp(-(scale as f32), scale as f32);
+        let glyph = id.with_scale_and_position(px_scale, point(center_shift, baseline as f32));
         let Some(outline) = font.outline_glyph(glyph) else {
             return Ok((0, 0));
         };

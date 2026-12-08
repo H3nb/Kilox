@@ -318,14 +318,15 @@ impl GuiController for KiloxGuiApp {
         }
     }
 
-    fn resident_screen_source(&self) -> Option<(&PublishedScreen, bool)> {
+    fn resident_screen_source(&self) -> Option<(&PublishedScreen, bool, u32)> {
         if self.tab != ActiveTab::Player {
             return None;
         }
-        self.player
-            .as_ref()
-            .and_then(|p| p.resident_screen.as_ref())
-            .map(|screen| (screen, self.prefs.nearest_filter))
+        self.player.as_ref().and_then(|p| {
+            p.resident_screen
+                .as_ref()
+                .map(|screen| (screen, self.prefs.nearest_filter, p.last_viewport_height_px))
+        })
     }
 
     fn set_resident_texture(&mut self, tex: Option<(egui::TextureId, (u32, u32))>) {
