@@ -61,12 +61,15 @@ RetroArch displays these under three Core Options v2 categories (**System & Disp
 | `kilox_resolution` | `240x320` | `96x65`, `128x128`, `128x160`, `132x176`, `176x208`, `176x220`, `208x208`, `240x400`, `240x432`, `320x240`, `352x416`, `360x640`, `400x240`, `480x640`, `480x800`, `480x854`, `640x360`, `800x480`, `custom` (or any `WxH` in `Kilox.opt`) | Reload |
 | `kilox_custom_width` | `240` | `64`–`1024` (used when `kilox_resolution = "custom"`) | Reload |
 | `kilox_custom_height` | `320` | `64`–`1024` (used when `kilox_resolution = "custom"`) | Reload |
+| `kilox_rotation` | `0` | `90` (CCW), `180`, `270` (90° CW) | Live |
 | `kilox_locale` | `en-US` | `en-GB`, `id-ID`, `ja-JP`, `ru-RU`, `zh-CN` | Reload |
 | `kilox_dpad_mode` | `arrows` | `keypad`, `both` | Live |
 | `kilox_left_analog` | `arrows` | `keypad8`, `keypad4`, `off` | Live |
 | `kilox_right_analog` | `radial_keypad` | `pointer`, `off` | Live |
 | `kilox_keypad_shift` | `hold` | `toggle` (shows OSD toast) | Live |
 | `kilox_key_repeat` | `on` | `off` | Live |
+| `kilox_rotate_input` | `on` | `off` (auto-rotates D-Pad & Left Stick with `kilox_rotation`) | Live |
+| `kilox_rumble` | `on` | `off` (forwards guest vibration to device/gamepad rumble) | Live |
 | `kilox_frame_budget` | `250000` | `100000`, `500000`, `1000000` | Live |
 
 ## Save States

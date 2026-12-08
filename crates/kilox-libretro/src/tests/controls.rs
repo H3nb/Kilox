@@ -5,7 +5,7 @@ use super::*;
 #[test]
 fn abi_registers_core_options_v2_descriptors_and_osd_messages() {
     let _serial = ABI_TEST.lock().unwrap_or_else(|poison| poison.into_inner());
-    let mut opts = [None; 11];
+    let mut opts = [None; 14];
     opts[7] = Some(c"toggle");
     init_frontend(Frontend {
         options: opts,
@@ -27,9 +27,10 @@ fn abi_registers_core_options_v2_descriptors_and_osd_messages() {
             .iter()
             .map(CString::as_c_str)
             .collect();
-        assert_eq!(defs.len(), 11);
+        assert_eq!(defs.len(), 14);
         assert_eq!(frontend.input_descriptors.len(), 20);
         assert!(frontend.keyboard_callback.is_some());
+        assert!(frontend.rumble_queried);
     });
 
     assert!(load_bytes(FIXTURE));
@@ -102,7 +103,7 @@ fn abi_supports_expanded_presets_and_custom_resolutions() {
     let cases = [
         (
             {
-                let mut o = [None; 11];
+                let mut o = [None; 14];
                 o[1] = Some(c"480x800");
                 o
             },
@@ -110,7 +111,7 @@ fn abi_supports_expanded_presets_and_custom_resolutions() {
         ),
         (
             {
-                let mut o = [None; 11];
+                let mut o = [None; 14];
                 o[1] = Some(c"custom");
                 o[9] = Some(c"176");
                 o[10] = Some(c"208");
@@ -120,7 +121,7 @@ fn abi_supports_expanded_presets_and_custom_resolutions() {
         ),
         (
             {
-                let mut o = [None; 11];
+                let mut o = [None; 14];
                 o[1] = Some(c"132x176");
                 o
             },
@@ -172,6 +173,44 @@ fn abi_keyboard_callback_and_multitouch_drive_guest_canvas() {
             frontend.last_video,
             [0x193049, 0x41baf2, 0xeabe33, 0x43c780]
         );
+    });
+    retro_unload_game();
+    retro_deinit();
+}
+
+#[test]
+fn abi_rotation_updates_live_and_rumble_interface_is_wired() {
+    let _serial = ABI_TEST.lock().unwrap_or_else(|poison| poison.into_inner());
+    let mut opts = [None; 14];
+    opts[11] = Some(c"90");
+    init_frontend(Frontend {
+        options: opts,
+        ..Frontend::default()
+    });
+    assert!(load_bytes(FIXTURE));
+    FRONTEND.with_borrow(|frontend| {
+        assert!(frontend.rumble_queried);
+        assert_eq!(frontend.rotations.as_slice(), &[1]);
+    });
+
+    // Change rotation live to 270 deg CCW (90 deg CW).
+    FRONTEND.with_borrow_mut(|frontend| {
+        frontend.options[11] = Some(c"270");
+        frontend.updated = true;
+    });
+    retro_run();
+    FRONTEND.with_borrow(|frontend| {
+        assert_eq!(frontend.rotations.as_slice(), &[1, 3]);
+    });
+
+    // Change back to 0 deg live.
+    FRONTEND.with_borrow_mut(|frontend| {
+        frontend.options[11] = Some(c"0");
+        frontend.updated = true;
+    });
+    retro_run();
+    FRONTEND.with_borrow(|frontend| {
+        assert_eq!(frontend.rotations.as_slice(), &[1, 3, 0]);
     });
     retro_unload_game();
     retro_deinit();

@@ -10,12 +10,13 @@ use kilox_ffi::{EngineConfig, FfiError, KiloxEngine, RunStatus};
 use kilox_host::RecordStorageError;
 
 use crate::{
-    abi::Callbacks,
-    abi::GameInfo,
+    abi::{Callbacks, GameInfo},
     analog::AnalogInput,
     descriptors,
     input::{FrameInputOutcome, InputState, KeyEvent},
     options::{LiveOptions, Options},
+    rotation,
+    rumble::RumbleController,
     storage, FRAME_NANOS, FRAME_RATE, SAMPLE_RATE,
 };
 
@@ -100,6 +101,7 @@ pub(crate) struct Game {
     pub(crate) options: Options,
     pub(crate) engine: KiloxEngine,
     pub(crate) input: InputState,
+    pub(crate) rumble: RumbleController,
     pub(crate) audio: [i16; AUDIO_FRAMES * 2],
     black_frame: Vec<u32>,
     command_keys: [bool; 2],
@@ -114,7 +116,10 @@ impl Game {
         options: Options,
         callbacks: Callbacks,
     ) -> Result<Self, LoadError> {
-        let (engine, booting) = boot(&jar, options, callbacks)?;
+        let (engine, rumble, booting) = boot(&jar, options, callbacks)?;
+        if let Some(environment) = callbacks.environment {
+            rotation::apply(environment, options.rotation);
+        }
         let (width, height) = options.dimensions;
         let pixels_len = width as usize * height as usize;
         let mut black_frame = Vec::new();
@@ -127,6 +132,7 @@ impl Game {
             options,
             engine,
             input: InputState::default(),
+            rumble,
             audio: [0; AUDIO_FRAMES * 2],
             black_frame,
             command_keys: [false; 2],
@@ -141,20 +147,28 @@ impl Game {
             jar,
             options,
             engine,
+            mut rumble,
             ..
         } = self;
+        rumble.stop(callbacks.rumble);
         // RMS commits on mutation. Release the old lease before reopening the slot.
         drop(engine);
         Self::new(jar, options, callbacks)
     }
 
     pub(crate) fn apply_live_options(&mut self, live: LiveOptions, callbacks: Callbacks) {
-        let controls_changed = self.options.apply_live(live);
+        let (controls_changed, rotation_changed) = self.options.apply_live(live);
         self.engine.set_frame_budget(live.frame_budget);
         self.input.sync_options(self.options);
-        if controls_changed {
-            if let Some(environment) = callbacks.environment {
+        if !live.rumble {
+            self.rumble.stop(callbacks.rumble);
+        }
+        if let Some(environment) = callbacks.environment {
+            if controls_changed {
                 descriptors::register(environment, self.options);
+            }
+            if rotation_changed {
+                rotation::apply(environment, self.options.rotation);
             }
         }
     }
@@ -316,7 +330,8 @@ fn boot(
     jar: &[u8],
     options: Options,
     callbacks: Callbacks,
-) -> Result<(KiloxEngine, bool), LoadError> {
+) -> Result<(KiloxEngine, RumbleController, bool), LoadError> {
+    let (rumble, feedback) = RumbleController::new();
     let mut config = EngineConfig::default();
     config.device_profile = options.device_profile;
     config.key_repeat_supported = true;
@@ -324,6 +339,7 @@ fn boot(
     config.initial_wall_clock_millis = host_epoch_millis();
     config.audio_sample_rate_hz = SAMPLE_RATE;
     config.sound_bank = storage::sound_bank(callbacks);
+    config.device_feedback = Some(Box::new(feedback));
     let (width, height) = options.dimensions;
     let mut engine = KiloxEngine::prepare_runtime(jar, None, 1, width, height, config)?;
     if let Some(slot) =
@@ -333,7 +349,7 @@ fn boot(
     }
     engine.set_frame_budget(options.frame_budget);
     let booting = engine.boot(0)? != RunStatus::Complete;
-    Ok((engine, booting))
+    Ok((engine, rumble, booting))
 }
 
 fn host_epoch_millis() -> Option<i64> {

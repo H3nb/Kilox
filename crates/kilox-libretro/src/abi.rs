@@ -6,6 +6,8 @@ use std::fmt::{self, Write as _};
 use std::path::PathBuf;
 use std::ptr::null;
 
+use crate::rumble::{self, SetRumbleState};
+
 pub(crate) const API_VERSION: c_uint = 1;
 pub(crate) const REGION_NTSC: c_uint = 0;
 const SET_MESSAGE: c_uint = 6;
@@ -97,6 +99,7 @@ pub(crate) struct Callbacks {
     pub(crate) audio_batch: Option<AudioBatch>,
     pub(crate) input_poll: Option<InputPoll>,
     pub(crate) input_state: Option<InputState>,
+    pub(crate) rumble: Option<SetRumbleState>,
     log: Option<Log>,
     message_interface_version: c_uint,
 }
@@ -109,6 +112,7 @@ impl Callbacks {
             audio_batch: None,
             input_poll: None,
             input_state: None,
+            rumble: None,
             log: None,
             message_interface_version: 0,
         }
@@ -117,6 +121,7 @@ impl Callbacks {
     #[allow(unsafe_code)]
     pub(crate) fn init_log(&mut self) {
         self.log = None;
+        self.rumble = None;
         self.message_interface_version = 0;
         if let Some(environment) = self.environment {
             let mut interface = LogInterface { log: None };
@@ -130,6 +135,7 @@ impl Callbacks {
             if unsafe { environment(GET_MESSAGE_INTERFACE_VERSION, (&raw mut version).cast()) } {
                 self.message_interface_version = version;
             }
+            self.rumble = rumble::query_interface(environment);
         }
     }
 

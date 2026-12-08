@@ -8,6 +8,7 @@ use kilox_ffi::DeviceProfile;
 
 use crate::abi::{Callbacks, Environment};
 use crate::resolution;
+use crate::rotation::ScreenRotation;
 
 const GET_VARIABLE: c_uint = 15;
 const SET_VARIABLES: c_uint = 16;
@@ -20,12 +21,15 @@ const DEVICE_PROFILE: &CStr = c"kilox_device_profile";
 const RESOLUTION: &CStr = c"kilox_resolution";
 const CUSTOM_WIDTH: &CStr = c"kilox_custom_width";
 const CUSTOM_HEIGHT: &CStr = c"kilox_custom_height";
+const ROTATION: &CStr = c"kilox_rotation";
 const LOCALE: &CStr = c"kilox_locale";
 const DPAD_MODE: &CStr = c"kilox_dpad_mode";
 const LEFT_ANALOG: &CStr = c"kilox_left_analog";
 const RIGHT_ANALOG: &CStr = c"kilox_right_analog";
 const KEYPAD_SHIFT: &CStr = c"kilox_keypad_shift";
 const KEY_REPEAT: &CStr = c"kilox_key_repeat";
+const ROTATE_INPUT: &CStr = c"kilox_rotate_input";
+const RUMBLE: &CStr = c"kilox_rumble";
 const FRAME_BUDGET: &CStr = c"kilox_frame_budget";
 
 const CAT_SYSTEM: &CStr = c"system";
@@ -114,11 +118,14 @@ pub(crate) enum KeypadShiftMode {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct LiveOptions {
+    pub(crate) rotation: ScreenRotation,
     pub(crate) dpad_mode: DpadMode,
     pub(crate) left_analog: LeftAnalogMode,
     pub(crate) right_analog: RightAnalogMode,
     pub(crate) keypad_shift: KeypadShiftMode,
     pub(crate) key_repeat: bool,
+    pub(crate) rotate_input: bool,
+    pub(crate) rumble: bool,
     pub(crate) frame_budget: usize,
 }
 
@@ -126,12 +133,15 @@ pub(crate) struct LiveOptions {
 pub(crate) struct Options {
     pub(crate) device_profile: DeviceProfile,
     pub(crate) dimensions: (u32, u32),
+    pub(crate) rotation: ScreenRotation,
     pub(crate) locale: &'static str,
     pub(crate) dpad_mode: DpadMode,
     pub(crate) left_analog: LeftAnalogMode,
     pub(crate) right_analog: RightAnalogMode,
     pub(crate) keypad_shift: KeypadShiftMode,
     pub(crate) key_repeat: bool,
+    pub(crate) rotate_input: bool,
+    pub(crate) rumble: bool,
     pub(crate) frame_budget: usize,
 }
 
@@ -139,12 +149,15 @@ impl Options {
     pub(crate) const DEFAULT: Self = Self {
         device_profile: DeviceProfile::SonyEricssonK800i,
         dimensions: (240, 320),
+        rotation: ScreenRotation::Deg0,
         locale: "en-US",
         dpad_mode: DpadMode::Arrows,
         left_analog: LeftAnalogMode::Arrows,
         right_analog: RightAnalogMode::RadialKeypad,
         keypad_shift: KeypadShiftMode::Hold,
         key_repeat: true,
+        rotate_input: true,
+        rumble: true,
         frame_budget: 250_000,
     };
 
@@ -171,6 +184,7 @@ impl Options {
             })
             .unwrap_or(Self::DEFAULT.device_profile),
             dimensions,
+            rotation: live.rotation,
             locale: variable(environment, LOCALE, |value| match value.to_bytes() {
                 b"en-GB" => "en-GB",
                 b"id-ID" => "id-ID",
@@ -185,22 +199,28 @@ impl Options {
             right_analog: live.right_analog,
             keypad_shift: live.keypad_shift,
             key_repeat: live.key_repeat,
+            rotate_input: live.rotate_input,
+            rumble: live.rumble,
             frame_budget: live.frame_budget,
         }
     }
 
-    pub(crate) fn apply_live(&mut self, live: LiveOptions) -> bool {
+    pub(crate) fn apply_live(&mut self, live: LiveOptions) -> (bool, bool) {
         let controls_changed = self.dpad_mode != live.dpad_mode
             || self.left_analog != live.left_analog
             || self.right_analog != live.right_analog
             || self.keypad_shift != live.keypad_shift;
+        let rotation_changed = self.rotation != live.rotation;
+        self.rotation = live.rotation;
         self.dpad_mode = live.dpad_mode;
         self.left_analog = live.left_analog;
         self.right_analog = live.right_analog;
         self.keypad_shift = live.keypad_shift;
         self.key_repeat = live.key_repeat;
+        self.rotate_input = live.rotate_input;
+        self.rumble = live.rumble;
         self.frame_budget = live.frame_budget;
-        controls_changed
+        (controls_changed, rotation_changed)
     }
 }
 
@@ -287,6 +307,20 @@ fn register_v2(environment: Environment) {
             c"320",
         ),
         def_v2(
+            ROTATION,
+            c"System > Screen Rotation",
+            c"Screen Rotation",
+            c"Rotate output for sideways landscape MIDlets (updates live).",
+            CAT_SYSTEM,
+            &[
+                (c"0", c"0 deg (Normal)"),
+                (c"90", c"90 deg CCW (Landscape Left)"),
+                (c"180", c"180 deg (Inverted)"),
+                (c"270", c"270 deg CCW / 90 deg CW (Landscape Right)"),
+            ],
+            c"0",
+        ),
+        def_v2(
             LOCALE,
             c"System > Locale (Reload)",
             c"Locale (Reload)",
@@ -356,6 +390,24 @@ fn register_v2(environment: Environment) {
             c"Controls > Key Repeat",
             c"Key Repeat",
             c"Send deterministic keyRepeated events while holding a button.",
+            CAT_CONTROLS,
+            &[(c"on", c"Enabled"), (c"off", c"Disabled")],
+            c"on",
+        ),
+        def_v2(
+            ROTATE_INPUT,
+            c"Controls > Auto-Rotate Directional Input",
+            c"Auto-Rotate Directional Input",
+            c"Automatically rotate D-Pad and Left Stick directions with Screen Rotation.",
+            CAT_CONTROLS,
+            &[(c"on", c"Enabled"), (c"off", c"Disabled")],
+            c"on",
+        ),
+        def_v2(
+            RUMBLE,
+            c"Controls > Vibration / Rumble",
+            c"Vibration / Rumble",
+            c"Forward guest vibration calls to device haptics or gamepad rumble.",
             CAT_CONTROLS,
             &[(c"on", c"Enabled"), (c"off", c"Disabled")],
             c"on",
@@ -434,6 +486,7 @@ fn register_legacy(environment: Environment) {
         entry(RESOLUTION, resolution::LEGACY_RESOLUTION_VALUE),
         entry(CUSTOM_WIDTH, resolution::LEGACY_CUSTOM_WIDTH_VALUE),
         entry(CUSTOM_HEIGHT, resolution::LEGACY_CUSTOM_HEIGHT_VALUE),
+        entry(ROTATION, c"Screen rotation; 0|90|180|270"),
         entry(
             LOCALE,
             c"Locale (reload content); en-US|en-GB|id-ID|ja-JP|ru-RU|zh-CN",
@@ -449,6 +502,8 @@ fn register_legacy(environment: Environment) {
         ),
         entry(KEYPAD_SHIFT, c"Keypad shift (R2); hold|toggle"),
         entry(KEY_REPEAT, c"Key repeat; on|off"),
+        entry(ROTATE_INPUT, c"Auto-rotate directional input; on|off"),
+        entry(RUMBLE, c"Vibration / rumble; on|off"),
         entry(
             FRAME_BUDGET,
             c"Frame instruction budget; 250000|100000|500000|1000000",
@@ -481,6 +536,13 @@ pub(crate) fn updated_live(callbacks: Callbacks) -> Option<LiveOptions> {
 
 fn read_live(environment: Environment) -> LiveOptions {
     LiveOptions {
+        rotation: variable(environment, ROTATION, |value| match value.to_bytes() {
+            b"90" => ScreenRotation::Deg90Ccw,
+            b"180" => ScreenRotation::Deg180,
+            b"270" => ScreenRotation::Deg270Ccw,
+            _ => Options::DEFAULT.rotation,
+        })
+        .unwrap_or(Options::DEFAULT.rotation),
         dpad_mode: variable(environment, DPAD_MODE, |value| match value.to_bytes() {
             b"keypad" => DpadMode::Keypad,
             b"both" => DpadMode::Both,
@@ -507,6 +569,12 @@ fn read_live(environment: Environment) -> LiveOptions {
         .unwrap_or(Options::DEFAULT.keypad_shift),
         key_repeat: variable(environment, KEY_REPEAT, |value| value.to_bytes() != b"off")
             .unwrap_or(Options::DEFAULT.key_repeat),
+        rotate_input: variable(environment, ROTATE_INPUT, |value| {
+            value.to_bytes() != b"off"
+        })
+        .unwrap_or(Options::DEFAULT.rotate_input),
+        rumble: variable(environment, RUMBLE, |value| value.to_bytes() != b"off")
+            .unwrap_or(Options::DEFAULT.rumble),
         frame_budget: variable(environment, FRAME_BUDGET, |value| match value.to_bytes() {
             b"100000" => 100_000,
             b"500000" => 500_000,

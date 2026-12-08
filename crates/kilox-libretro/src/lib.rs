@@ -15,6 +15,8 @@ mod input;
 mod keyboard;
 mod options;
 mod resolution;
+mod rotation;
+mod rumble;
 mod storage;
 
 use std::ffi::{c_char, c_uint, c_void};
@@ -135,6 +137,9 @@ impl Core {
             if let Err(error) = game.advance() {
                 callbacks.error(format_args!("Kilox frame: {error}"));
             }
+            game.rumble.tick(callbacks.rumble, game.options.rumble);
+        } else {
+            game.rumble.stop(callbacks.rumble);
         }
         callbacks.video(game.video(), game.options.dimensions);
         let frames = game.pull_audio();
@@ -238,6 +243,9 @@ extern "C" fn retro_init() {
 extern "C" fn retro_deinit() {
     with_core((), |core| {
         keyboard::clear();
+        if let Some(game) = &mut core.game {
+            game.rumble.stop(core.callbacks.rumble);
+        }
         *core = Core::new();
     });
 }
@@ -331,6 +339,9 @@ unsafe extern "C" fn retro_load_game(info: *const GameInfo) -> bool {
 extern "C" fn retro_unload_game() {
     with_core((), |core| {
         keyboard::clear();
+        if let Some(game) = &mut core.game {
+            game.rumble.stop(core.callbacks.rumble);
+        }
         core.game = None;
     });
 }
@@ -434,6 +445,7 @@ unsafe extern "C" fn retro_unserialize(data: *const c_void, size: usize) -> bool
         match game.unserialize(src) {
             Ok(()) => {
                 keyboard::clear();
+                game.rumble.stop(core.callbacks.rumble);
                 true
             }
             Err(error) => {

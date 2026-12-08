@@ -19,6 +19,8 @@ use crate::options::{
 use crate::resolution::{
     LEGACY_CUSTOM_HEIGHT_VALUE, LEGACY_CUSTOM_WIDTH_VALUE, LEGACY_RESOLUTION_VALUE,
 };
+use crate::rotation::ScreenRotation;
+use crate::rumble::RumbleInterface;
 
 const FIXTURE: &[u8] = include_bytes!("../../../tests/fixtures/android-embedding.jar");
 const LOCALE_FIXTURE: &[u8] = include_bytes!("../../../tests/fixtures/wall-clock-midlet.jar");
@@ -42,13 +44,16 @@ struct Frontend {
     heard_tone: bool,
     heard_late_audio: bool,
     scalar_samples: usize,
-    options: [Option<&'static CStr>; 11],
+    options: [Option<&'static CStr>; 14],
     registered: Vec<(CString, CString)>,
     core_options_version: c_uint,
     v2_categories: Vec<CString>,
     v2_definitions: Vec<CString>,
     input_descriptors: Vec<(c_uint, c_uint, c_uint, CString)>,
     keyboard_callback: Option<KeyboardEvent>,
+    rotations: Vec<c_uint>,
+    rumble_queried: bool,
+    rumble_events: Vec<(c_int, u16)>,
     message_interface_version: c_uint,
     osd_messages: Vec<CString>,
     updated: bool,
@@ -70,6 +75,12 @@ unsafe extern "C" fn environment(command: c_uint, data: *mut c_void) -> bool {
         return false;
     }
     FRONTEND.with_borrow_mut(|frontend| match command {
+        1 => {
+            // SAFETY: SET_ROTATION supplies one readable unsigned rotation value.
+            let rot = unsafe { data.cast::<c_uint>().read() };
+            frontend.rotations.push(rot);
+            true
+        }
         6 => {
             #[repr(C)]
             struct LegacyMsg {
@@ -151,6 +162,9 @@ unsafe extern "C" fn environment(command: c_uint, data: *mut c_void) -> bool {
                 b"kilox_key_repeat" => frontend.options[8],
                 b"kilox_custom_width" => frontend.options[9],
                 b"kilox_custom_height" => frontend.options[10],
+                b"kilox_rotation" => frontend.options[11],
+                b"kilox_rotate_input" => frontend.options[12],
+                b"kilox_rumble" => frontend.options[13],
                 _ => None,
             };
             option.value = value.map_or(null(), CStr::as_ptr);
@@ -176,6 +190,16 @@ unsafe extern "C" fn environment(command: c_uint, data: *mut c_void) -> bool {
                 data.cast::<bool>()
                     .write(std::mem::take(&mut frontend.updated))
             };
+            true
+        }
+        23 => {
+            frontend.rumble_queried = true;
+            // SAFETY: GET_RUMBLE_INTERFACE supplies one writable RumbleInterface.
+            unsafe {
+                data.cast::<RumbleInterface>().write(RumbleInterface {
+                    set_rumble_state: Some(mock_rumble_state),
+                });
+            }
             true
         }
         44 => {
@@ -289,6 +313,11 @@ unsafe extern "C" fn audio(data: *const i16, frames: usize) -> usize {
 
 extern "C" fn audio_sample(_: i16, _: i16) {
     FRONTEND.with_borrow_mut(|frontend| frontend.scalar_samples += 1);
+}
+
+extern "C" fn mock_rumble_state(_port: c_uint, effect: c_int, strength: u16) -> bool {
+    FRONTEND.with_borrow_mut(|frontend| frontend.rumble_events.push((effect, strength)));
+    true
 }
 
 extern "C" fn input_poll() {
@@ -475,6 +504,9 @@ fn abi_options_control_geometry_and_locale_and_update_frame_budget_live() {
             Some(c"off"),
             None,
             None,
+            Some(c"90"),
+            Some(c"off"),
+            Some(c"off"),
         ],
         ..Frontend::default()
     });
@@ -494,6 +526,7 @@ fn abi_options_control_geometry_and_locale_and_update_frame_budget_live() {
                 (c"kilox_resolution", LEGACY_RESOLUTION_VALUE),
                 (c"kilox_custom_width", LEGACY_CUSTOM_WIDTH_VALUE),
                 (c"kilox_custom_height", LEGACY_CUSTOM_HEIGHT_VALUE),
+                (c"kilox_rotation", c"Screen rotation; 0|90|180|270"),
                 (
                     c"kilox_locale",
                     c"Locale (reload content); en-US|en-GB|id-ID|ja-JP|ru-RU|zh-CN"
@@ -510,6 +543,11 @@ fn abi_options_control_geometry_and_locale_and_update_frame_budget_live() {
                 (c"kilox_keypad_shift", c"Keypad shift (R2); hold|toggle"),
                 (c"kilox_key_repeat", c"Key repeat; on|off"),
                 (
+                    c"kilox_rotate_input",
+                    c"Auto-rotate directional input; on|off"
+                ),
+                (c"kilox_rumble", c"Vibration / rumble; on|off"),
+                (
                     c"kilox_frame_budget",
                     c"Frame instruction budget; 250000|100000|500000|1000000"
                 ),
@@ -523,12 +561,15 @@ fn abi_options_control_geometry_and_locale_and_update_frame_budget_live() {
         Options {
             device_profile: kilox_ffi::DeviceProfile::Generic,
             dimensions: (320, 240),
+            rotation: ScreenRotation::Deg90Ccw,
             locale: "id-ID",
             dpad_mode: DpadMode::Keypad,
             left_analog: LeftAnalogMode::Keypad8,
             right_analog: RightAnalogMode::Pointer,
             keypad_shift: KeypadShiftMode::Toggle,
             key_repeat: false,
+            rotate_input: false,
+            rumble: false,
             frame_budget: 100_000,
         }
     );
@@ -546,7 +587,7 @@ fn abi_options_control_geometry_and_locale_and_update_frame_budget_live() {
     });
 
     FRONTEND.with_borrow_mut(|frontend| {
-        frontend.options = [Some(c"unknown"); 11];
+        frontend.options = [Some(c"unknown"); 14];
         frontend.options[3] = Some(c"500000");
         frontend.options[4] = Some(c"both");
         frontend.options[8] = Some(c"on");

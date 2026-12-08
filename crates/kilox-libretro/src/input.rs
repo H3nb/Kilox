@@ -153,12 +153,23 @@ impl InputState {
         };
         self.r2_prev = r2_down;
 
-        let mut next = mapped_buttons(buttons, keypad_active, options) | keyboard_mask;
+        let effective_buttons = if options.rotate_input {
+            options.rotation.rotate_dpad_buttons(buttons)
+        } else {
+            buttons
+        };
+        let left_stick = if options.rotate_input {
+            options.rotation.rotate_stick(analog.left)
+        } else {
+            analog.left
+        };
+
+        let mut next = mapped_buttons(effective_buttons, keypad_active, options) | keyboard_mask;
 
         // Merge Left Stick input.
         match options.left_analog {
             LeftAnalogMode::Arrows => {
-                let [up, down, left, right] = self.analog.update_left_4way(analog.left);
+                let [up, down, left, right] = self.analog.update_left_4way(left_stick);
                 if up {
                     set_key(&mut next, -1);
                 }
@@ -173,7 +184,7 @@ impl InputState {
                 }
             }
             LeftAnalogMode::Keypad4 => {
-                let [up, down, left, right] = self.analog.update_left_4way(analog.left);
+                let [up, down, left, right] = self.analog.update_left_4way(left_stick);
                 if up {
                     set_key(&mut next, b'2' as i32);
                 }
@@ -188,7 +199,7 @@ impl InputState {
                 }
             }
             LeftAnalogMode::Keypad8 => {
-                if let Some(sector) = self.analog.update_left_8way(analog.left) {
+                if let Some(sector) = self.analog.update_left_8way(left_stick) {
                     set_key(&mut next, sector.keypad_code());
                 }
             }
@@ -514,6 +525,45 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(repeats_off, 0);
+    }
+
+    #[test]
+    fn screen_rotation_auto_rotates_dpad_and_left_stick_when_enabled() {
+        let mut state = InputState::default();
+        let mut options = Options::DEFAULT;
+        options.rotation = crate::rotation::ScreenRotation::Deg90Ccw;
+        options.rotate_input = true;
+
+        let mut events = Vec::new();
+        state
+            .update_controls(
+                DPAD_UP,
+                AnalogInput {
+                    left: StickSample { x: 0, y: -24_000 },
+                    right: StickSample::default(),
+                },
+                0,
+                options,
+                |event| {
+                    events.push(event);
+                    Ok(())
+                },
+            )
+            .unwrap();
+        // 90 deg CCW display -> physical UP maps to guest RIGHT (-4).
+        assert_eq!(events, [KeyEvent::Pressed(-4)]);
+
+        // Disabling auto-rotate sends unrotated UP (-1).
+        let mut unrotated = InputState::default();
+        options.rotate_input = false;
+        let mut raw_events = Vec::new();
+        unrotated
+            .update_controls(DPAD_UP, AnalogInput::default(), 0, options, |event| {
+                raw_events.push(event);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(raw_events, [KeyEvent::Pressed(-1)]);
     }
 
     #[test]
