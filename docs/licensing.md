@@ -58,6 +58,10 @@ GNU Unifont 17.0.05 is integrated under its upstream GPLv2-or-later grant using 
 
 Fira Sans and Fira Mono 4.202 and their derived 4-bit anti-aliased bitmap strikes retain the upstream SIL Open Font License 1.1 terms, including their attribution, reserved font name and standalone-sale conditions. Distribute the upstream `LICENSE` with the bitmap or TTFs and retain the pinned TTFs and generator for regeneration. The Pillow, FreeType and fontTools tooling runs only when regenerating the strikes. [Pinned font source and notices](../assets/fonts/fira-4.202/README.md), [SIL OFL 1.1](https://openfontlicense.org/open-font-license-official-text/).
 
+### Bundled default SoundFont
+
+The optional built-in General MIDI SoundBank (`default-soundfont` feature in `kilox-audio`, enabled by default in `kilox-ffi`, `kilox-desktop`, `kilox-android` and `kilox-libretro`) derives its compact lossless `bank.bin` from the pinned AOSP `platform/external/sonivox` (`arm-wt-22k/lib_src/wt_22khz.c`, commit `be2ad9d2cd96566ce22bfcd405fe21055b2f083d`) under the Apache License, Version 2.0. Preserve the upstream `LICENSE` and `NOTICE` (`Copyright (c) 2004-2009 Sonic Network Inc.`) under Apache-2.0 §4, and retain `wt_22khz.c.gz` and `tools/build_soundfont.py` as the offline Corresponding Source and regeneration path. [Pinned SoundFont source and notices](../assets/soundfonts/aosp-sonivox-eas-22k/README.md).
+
 ## Public Release Checklist
 
 Before merging `dev` into public `main` or publishing releases, close the following distribution checks.

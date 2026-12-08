@@ -226,11 +226,12 @@ extern "system" fn Java_org_kilox_android_NativeEngine_create<'local>(
                 u32::try_from(height).map_err(|_| BridgeError::Input("negative height"))?;
             let path = storage_path.try_to_string(env)?;
             let jar = env.convert_byte_array(&jar)?;
-            if !sound_font_path.is_null() {
+            config.sound_bank = if !sound_font_path.is_null() {
                 let path = sound_font_path.try_to_string(env)?;
-                config.sound_bank =
-                    Some(soundfont::load(Path::new(&path)).map_err(FfiError::Audio)?);
-            }
+                Some(soundfont::load(Path::new(&path)).map_err(FfiError::Audio)?)
+            } else {
+                Some(kilox_audio::SoundBank::builtin().map_err(FfiError::Audio)?)
+            };
             config.record_storage = Some(Box::new(
                 storage::open(Path::new(&path)).map_err(BridgeError::Storage)?,
             ));

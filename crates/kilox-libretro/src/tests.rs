@@ -673,15 +673,16 @@ fn abi_restores_per_package_rms_on_reload_and_reset() {
 }
 
 #[test]
-fn abi_plays_midi_with_a_soundfont_and_keeps_pcm_when_unavailable() {
+fn abi_plays_midi_with_external_soundfont_and_falls_back_to_builtin() {
     let _serial = ABI_TEST.lock().unwrap_or_else(|poison| poison.into_inner());
     let system = TempDirectory::new();
     fs::create_dir(system.0.join("kilox")).unwrap();
     let primary = system.0.join("kilox/soundfont.sf2");
     let fallback = system.0.join("default.sf2");
-    let play = |expect_midi| {
+    let play = |expect_builtin_osd| {
         init_frontend(Frontend {
             system_dir: Some(system.c_path()),
+            message_interface_version: 1,
             ..Frontend::default()
         });
         assert!(load_bytes(MIDI_FIXTURE));
@@ -691,14 +692,19 @@ fn abi_plays_midi_with_a_soundfont_and_keeps_pcm_when_unavailable() {
         FRONTEND.with_borrow(|frontend| {
             assert_eq!(frontend.audio_frames, 44_100);
             assert!(frontend.heard_tone); // Manager.playTone in the first 250 ms.
-            assert_eq!(frontend.heard_late_audio, expect_midi); // Only the looping SMF remains.
+            assert!(frontend.heard_late_audio); // Looping SMF stays audible via external or built-in SoundFont.
+            let used_builtin = frontend
+                .osd_messages
+                .iter()
+                .any(|msg| msg.to_str().unwrap().contains("built-in SoundFont"));
+            assert_eq!(used_builtin, expect_builtin_osd);
         });
         retro_unload_game();
         retro_deinit();
     };
 
     fs::write(&primary, SOUNDFONT).unwrap();
-    play(true);
+    play(false);
     // Keep RIFF sizes valid but point the terminal instrument past the zone table.
     let mut invalid = SOUNDFONT.to_vec();
     let header = invalid
@@ -708,12 +714,15 @@ fn abi_plays_midi_with_a_soundfont_and_keeps_pcm_when_unavailable() {
     let terminal_zone = header + 8 + 22 + 20;
     invalid[terminal_zone..terminal_zone + 2].copy_from_slice(&100u16.to_le_bytes());
     fs::write(&primary, invalid).unwrap();
-    play(false);
-    fs::write(&fallback, SOUNDFONT).unwrap();
+    // Corrupt primary is rejected cleanly and falls back to the built-in SoundFont.
     play(true);
+    // Valid external fallback overrides the built-in SoundFont.
+    fs::write(&fallback, SOUNDFONT).unwrap();
+    play(false);
+    // With no external SoundFonts present, built-in SoundFont keeps MIDI audible.
     fs::remove_file(&primary).unwrap();
     fs::remove_file(&fallback).unwrap();
-    play(false);
+    play(true);
 }
 
 #[test]

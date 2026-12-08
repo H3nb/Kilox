@@ -1312,6 +1312,7 @@ version = "0.1.0"
 dependencies = [
  "amr-nb",
  "kilox-host",
+ "miniz_oxide 0.9.1",
  "nanomp3",
  "rustysynth",
  "symphonia",

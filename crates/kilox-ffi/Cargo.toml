@@ -11,8 +11,9 @@ categories = ["emulators", "api-bindings"]
 publish = false
 
 [features]
-default = ["aac"]
+default = ["aac", "default-soundfont"]
 aac = ["kilox-audio/aac"]
+default-soundfont = ["kilox-audio/default-soundfont"]
 
 [dependencies]
 kilox = { path = "../..", default-features = false }

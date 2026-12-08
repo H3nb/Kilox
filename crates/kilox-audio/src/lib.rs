@@ -4,6 +4,8 @@
 
 mod aac_voice;
 mod decode;
+#[cfg(feature = "default-soundfont")]
+mod default_soundfont;
 mod live_midi;
 mod mixer;
 mod mp3_voice;

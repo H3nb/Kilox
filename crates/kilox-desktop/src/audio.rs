@@ -29,7 +29,7 @@ impl DesktopAudio {
         }
 
         let soundfont = resolve_soundfont(config)?;
-        let bank = soundfont.as_ref().map(|(_, bank)| bank.clone());
+        let bank = soundfont.as_ref().map(ResolvedSoundFont::bank);
 
         let host = cpal::default_host();
         let Some(device) = host.default_output_device() else {
@@ -60,9 +60,13 @@ impl DesktopAudio {
         }
 
         match &soundfont {
-            Some((path, loaded)) => eprintln!(
+            Some(ResolvedSoundFont::File(path, loaded)) => eprintln!(
                 "Audio: {sample_rate} Hz, {channels} ch | SoundFont: {} ({})",
                 path.display(),
+                loaded.bank_name()
+            ),
+            Some(ResolvedSoundFont::Builtin(loaded)) => eprintln!(
+                "Audio: {sample_rate} Hz, {channels} ch | SoundFont: built-in ({})",
                 loaded.bank_name()
             ),
             None => eprintln!(
@@ -322,17 +326,30 @@ fn build_stream(
     }
 }
 
-fn resolve_soundfont(config: &RunConfig) -> Result<Option<(PathBuf, SoundBank)>, String> {
+enum ResolvedSoundFont {
+    File(PathBuf, SoundBank),
+    Builtin(SoundBank),
+}
+
+impl ResolvedSoundFont {
+    fn bank(&self) -> SoundBank {
+        match self {
+            Self::File(_, bank) | Self::Builtin(bank) => bank.clone(),
+        }
+    }
+}
+
+fn resolve_soundfont(config: &RunConfig) -> Result<Option<ResolvedSoundFont>, String> {
     if let Some(path) = &config.soundfont {
         let bank = SoundBank::from_file(path)
             .map_err(|err| format!("failed to load SoundFont '{}': {err}", path.display()))?;
-        return Ok(Some((path.clone(), bank)));
+        return Ok(Some(ResolvedSoundFont::File(path.clone(), bank)));
     }
 
     if let Some(env_path) = std::env::var_os("KILOX_SOUNDFONT").filter(|v| !v.is_empty()) {
         let path = PathBuf::from(env_path);
         match SoundBank::from_file(&path) {
-            Ok(bank) => return Ok(Some((path, bank))),
+            Ok(bank) => return Ok(Some(ResolvedSoundFont::File(path, bank))),
             Err(err) => eprintln!(
                 "warning: failed to load KILOX_SOUNDFONT '{}': {err}",
                 path.display()
@@ -358,7 +375,7 @@ fn resolve_soundfont(config: &RunConfig) -> Result<Option<(PathBuf, SoundBank)>,
     for dir in search_dirs {
         if let Some(path) = first_sf2_in(&dir) {
             match SoundBank::from_file(&path) {
-                Ok(bank) => return Ok(Some((path, bank))),
+                Ok(bank) => return Ok(Some(ResolvedSoundFont::File(path, bank))),
                 Err(err) => eprintln!(
                     "warning: skipped unreadable SoundFont '{}': {err}",
                     path.display()
@@ -366,7 +383,14 @@ fn resolve_soundfont(config: &RunConfig) -> Result<Option<(PathBuf, SoundBank)>,
             }
         }
     }
-    Ok(None)
+
+    match SoundBank::builtin() {
+        Ok(bank) => Ok(Some(ResolvedSoundFont::Builtin(bank))),
+        Err(err) => {
+            eprintln!("warning: failed to load built-in SoundFont: {err}");
+            Ok(None)
+        }
+    }
 }
 
 fn first_sf2_in(dir: &Path) -> Option<PathBuf> {

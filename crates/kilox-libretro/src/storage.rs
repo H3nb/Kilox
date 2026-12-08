@@ -6,7 +6,7 @@ use std::io::{self, BufReader};
 use kilox_ffi::SoundBank;
 use kilox_host::{storage::FileRecordStorage, RecordStorageError};
 
-use crate::abi::{Callbacks, LOG_WARN};
+use crate::abi::{Callbacks, LOG_INFO, LOG_WARN};
 
 const GET_SYSTEM_DIRECTORY: u32 = 9;
 const GET_SAVE_DIRECTORY: u32 = 31;
@@ -78,15 +78,27 @@ pub(crate) fn sound_bank(callbacks: Callbacks) -> Option<SoundBank> {
             }
         }
     }
-    callbacks.warn(format_args!(
-        "Kilox found no usable SoundFont. MIDI is muted."
-    ));
-    callbacks.osd(
-        c"Kilox: No SoundFont found (MIDI muted). Add system/kilox/soundfont.sf2",
-        4_000,
-        LOG_WARN,
-    );
-    None
+    match SoundBank::builtin() {
+        Ok(bank) => {
+            callbacks.osd(
+                c"Kilox: Using built-in SoundFont (add system/kilox/soundfont.sf2 to override)",
+                4_000,
+                LOG_INFO,
+            );
+            Some(bank)
+        }
+        Err(error) => {
+            callbacks.warn(format_args!(
+                "Kilox failed to load built-in SoundFont ({error}). MIDI is muted."
+            ));
+            callbacks.osd(
+                c"Kilox: No SoundFont found (MIDI muted). Add system/kilox/soundfont.sf2",
+                4_000,
+                LOG_WARN,
+            );
+            None
+        }
+    }
 }
 
 fn io_error(error: io::Error) -> RecordStorageError {
