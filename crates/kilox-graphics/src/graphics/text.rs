@@ -4,6 +4,8 @@
 //! UTF-16 traversal and control/fallback behavior below are project policy,
 //! not a guest language-layout contract. Font data retains upstream licensing.
 
+use std::sync::OnceLock;
+
 use super::{source_over, Graphics};
 use crate::surface::Point;
 
@@ -13,10 +15,42 @@ pub const MAX_TEXT_UNITS: usize = 1_048_576;
 const RECORD_BYTES: usize = 33;
 const HEADER_BYTES: usize = 16;
 const DATA_BYTES: usize = HEADER_BYTES + 65536 * RECORD_BYTES;
-const UNIFONT: &[u8; DATA_BYTES] = include_bytes!(concat!(
+const UNIFONT_ZLIB: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../assets/fonts/unifont-17.0.05/bitmap.bin"
+    "/../../assets/fonts/unifont-17.0.05/bitmap.bin.zlib"
 ));
+static EMPTY_ROWS: [u8; RECORD_BYTES - 1] = [0; RECORD_BYTES - 1];
+
+fn unifont_data() -> &'static [u8] {
+    static UNIFONT: OnceLock<Box<[u8]>> = OnceLock::new();
+    UNIFONT
+        .get_or_init(|| {
+            miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(UNIFONT_ZLIB, DATA_BYTES)
+                .ok()
+                .filter(|bytes| bytes.len() == DATA_BYTES && bytes.starts_with(b"J2MEBF01"))
+                .map(Vec::into_boxed_slice)
+                .unwrap_or_default()
+        })
+        .as_ref()
+}
+
+fn unifont_native_height() -> u32 {
+    unifont_data()
+        .get(8..10)
+        .map(|b| u32::from(word(b)).max(1))
+        .unwrap_or(16)
+}
+
+fn unifont_native_baseline() -> u32 {
+    unifont_data()
+        .get(10..12)
+        .map(|b| u32::from(word(b)))
+        .unwrap_or(14)
+}
+
+fn unifont_replacement() -> u16 {
+    unifont_data().get(12..14).map(word).unwrap_or(0xFFFD)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextError {
@@ -158,7 +192,7 @@ impl BitmapFont {
         if self.fira.is_some() {
             u32::from(self.baseline)
         } else {
-            self.scale(u32::from(word(&UNIFONT[10..12])))
+            self.scale(unifont_native_baseline())
         }
     }
 
@@ -199,7 +233,7 @@ impl BitmapFont {
     }
 
     fn scale(self, native: u32) -> u32 {
-        native * self.height() / u32::from(word(&UNIFONT[8..10]))
+        native * self.height() / unifont_native_height()
     }
 
     fn italic_shift(self, row: u32) -> u32 {
@@ -224,7 +258,7 @@ impl BitmapFont {
     }
 
     fn unifont_row_mask(self, glyph: UnifontGlyph, row: u32) -> u32 {
-        let native_height = u32::from(word(&UNIFONT[8..10]));
+        let native_height = unifont_native_height();
         let r0 = row * native_height / self.height();
         let native = glyph.row_bits(r0 as usize);
         if self.height() == native_height && self.style == 0 && !self.monospace {
@@ -290,7 +324,8 @@ impl BitmapFont {
     }
 
     fn resolve_glyph(self, unit: u16) -> (u16, Glyph) {
-        let replacement = word(&UNIFONT[12..14]);
+        let data = unifont_data();
+        let replacement = unifont_replacement();
         let unit =
             if unit <= 0x1f || (0x7f..=0x9f).contains(&unit) || (0xd800..=0xdfff).contains(&unit) {
                 replacement
@@ -302,14 +337,14 @@ impl BitmapFont {
                 return (unit, Glyph::Fira(glyph));
             }
             let offset = HEADER_BYTES + usize::from(unit) * RECORD_BYTES;
-            if UNIFONT[offset] == 0 {
+            if data.get(offset).copied().unwrap_or(0) == 0 {
                 if let Some(glyph) = strike.glyph(replacement) {
                     return (replacement, Glyph::Fira(glyph));
                 }
             }
         }
         let offset = HEADER_BYTES + usize::from(unit) * RECORD_BYTES;
-        let unit = if UNIFONT[offset] == 0 {
+        let unit = if data.get(offset).copied().unwrap_or(0) == 0 {
             replacement
         } else {
             unit
@@ -410,13 +445,20 @@ struct UnifontGlyph {
 
 impl UnifontGlyph {
     fn lookup(unit: u16, replacement: u16) -> Self {
+        let data = unifont_data();
         let mut offset = HEADER_BYTES + usize::from(unit) * RECORD_BYTES;
-        if UNIFONT[offset] == 0 {
+        if data.get(offset).copied().unwrap_or(0) == 0 {
             offset = HEADER_BYTES + usize::from(replacement) * RECORD_BYTES;
         }
-        Self {
-            width: UNIFONT[offset],
-            rows: &UNIFONT[offset + 1..offset + RECORD_BYTES],
+        match (
+            data.get(offset),
+            data.get(offset + 1..offset + RECORD_BYTES),
+        ) {
+            (Some(&width), Some(rows)) => Self { width, rows },
+            _ => Self {
+                width: 8,
+                rows: &EMPTY_ROWS,
+            },
         }
     }
 

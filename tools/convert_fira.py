@@ -3,12 +3,15 @@
 
 import argparse
 import hashlib
+import io
 import json
 import struct
+import zlib
 from pathlib import Path
 
 import fontTools
 import PIL
+from fontTools import subset
 from fontTools.ttLib import TTFont
 from PIL import ImageFont, features
 
@@ -132,6 +135,55 @@ def bmp_units(path):
         return sorted(unit for unit in font.getBestCmap() if in_included_ranges(unit))
 
 
+# OpenType tables never read by ab_glyph's outline rasterizer.
+STRIPPED_TABLES = [
+    'GSUB',
+    'GPOS',
+    'GDEF',
+    'DSIG',
+    'gasp',
+    'hdmx',
+    'VDMX',
+    'LTSH',
+    'PCLT',
+    'vhea',
+    'vmtx',
+    'VORG',
+    'kern',
+]
+
+
+def subset_ttf(path, units):
+    options = subset.Options(
+        layout_features=[],
+        hinting=False,
+        drop_tables=STRIPPED_TABLES,
+        notdef_glyph=True,
+        notdef_outline=True,
+        recalc_timestamp=False,
+    )
+    font = subset.load_font(str(path), options)
+    try:
+        subsetter = subset.Subsetter(options=options)
+        subsetter.populate(unicodes=units)
+        subsetter.subset(font)
+        buf = io.BytesIO()
+        font.save(buf)
+        return buf.getvalue()
+    finally:
+        font.close()
+
+
+def pack_outlines(coverage):
+    blobs = [subset_ttf(FONT / name, coverage[name]) for name in FACES]
+    archive = bytearray(b'KXFTTF01')
+    for blob in blobs:
+        archive.extend(struct.pack('<I', len(blob)))
+    for blob in blobs:
+        archive.extend(blob)
+    return bytes(archive), blobs
+
+
 def convert():
     versions = {
         'Pillow': PIL.__version__,
@@ -169,6 +221,10 @@ def convert():
             'ppem': ppem,
             'glyphs': len(units),
         })
+    raw_bitmap = bytes(output)
+    bitmap_zlib = zlib.compress(raw_bitmap, level=9)
+    raw_outlines, outline_blobs = pack_outlines(coverage)
+    outlines_zlib = zlib.compress(raw_outlines, level=9)
     manifest = {
         'source_archive': SOURCE,
         'inputs': INPUTS,
@@ -176,23 +232,45 @@ def convert():
         'generator_sha256_lf': digest(Path(__file__).read_bytes().replace(b'\r\n', b'\n')),
         'gamma': GAMMA,
         'strikes': manifest_strikes,
-        'output': {'path': 'bitmap.bin', 'bytes': len(output), 'sha256': digest(output)},
+        'output': {
+            'path': 'bitmap.bin.zlib',
+            'bytes': len(bitmap_zlib),
+            'sha256': digest(bitmap_zlib),
+            'raw_bytes': len(raw_bitmap),
+            'raw_sha256': digest(raw_bitmap),
+        },
+        'outlines': {
+            'path': 'outlines.bin.zlib',
+            'bytes': len(outlines_zlib),
+            'sha256': digest(outlines_zlib),
+            'raw_bytes': len(raw_outlines),
+            'raw_sha256': digest(raw_outlines),
+            'faces': [
+                {'face': name, 'bytes': len(blob), 'sha256': digest(blob)}
+                for name, blob in zip(FACES, outline_blobs, strict=True)
+            ],
+        },
     }
-    return bytes(output), (json.dumps(manifest, indent=2) + '\n').encode('utf-8')
+    return bitmap_zlib, outlines_zlib, (json.dumps(manifest, indent=2) + '\n').encode('utf-8')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true', help='verify output without rewriting')
     check = parser.parse_args().check
-    for name, data in zip(('bitmap.bin', 'manifest.json'), convert(), strict=True):
+    outputs = ('bitmap.bin.zlib', 'outlines.bin.zlib', 'manifest.json')
+    for name, data in zip(outputs, convert(), strict=True):
         path = FONT / name
         if check:
             if path.read_bytes() != data:
                 raise ValueError(f'Stale generated file: {name}')
         else:
             path.write_bytes(data)
-    print('Fira bitmap and manifest verified' if check else 'Generated Fira bitmap and manifest')
+    print(
+        'Fira compressed bitmap, outlines, and manifest verified'
+        if check
+        else 'Generated Fira compressed bitmap, outlines, and manifest'
+    )
 
 
 if __name__ == '__main__':

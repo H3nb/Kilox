@@ -1,10 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Reader for the committed `tools/convert_fira.py` 4-bit AA strikes.
 
-const BITMAP: &[u8] = include_bytes!(concat!(
+use std::sync::OnceLock;
+
+const BITMAP_ZLIB: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../assets/fonts/fira-4.202/bitmap.bin"
+    "/../../assets/fonts/fira-4.202/bitmap.bin.zlib"
 ));
+const MAX_BITMAP_BYTES: usize = 4 * 1024 * 1024;
+
+fn bitmap() -> &'static [u8] {
+    static BITMAP: OnceLock<Box<[u8]>> = OnceLock::new();
+    BITMAP
+        .get_or_init(|| {
+            miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(BITMAP_ZLIB, MAX_BITMAP_BYTES)
+                .map(Vec::into_boxed_slice)
+                .unwrap_or_default()
+        })
+        .as_ref()
+}
 
 pub(super) const SIZES: [(u8, u8, u8); 7] = [
     (10, 8, 9),
@@ -44,8 +58,12 @@ impl Strike {
             usize::from(style & 3)
         };
         let strike_index = face_index * SIZES.len() + size_index;
-        let offset = offset(BITMAP.get(8 + strike_index * 4..)?)?;
-        let data = BITMAP.get(offset..)?;
+        let bitmap = bitmap();
+        if bitmap.get(..8) != Some(b"KXFIRA01".as_slice()) {
+            return None;
+        }
+        let offset = offset(bitmap.get(8 + strike_index * 4..)?)?;
+        let data = bitmap.get(offset..)?;
         let count = usize::from(u16::from_le_bytes(data.first_chunk::<2>().copied()?));
         let (entries, _) = data.get(2..2 + count * 6)?.as_chunks();
         Some(Self {
@@ -59,7 +77,7 @@ impl Strike {
             .entries
             .binary_search_by_key(&unit, |[lo, hi, ..]| u16::from_le_bytes([*lo, *hi]))
             .ok()?;
-        let data = BITMAP.get(offset(&self.entries.get(index)?[2..])?..)?;
+        let data = bitmap().get(offset(&self.entries.get(index)?[2..])?..)?;
         let [advance, left_raw, top, width, height] = data.first_chunk::<5>().copied()?;
         if width > 64 {
             return None;

@@ -1362,6 +1362,7 @@ dependencies = [
  "gif",
  "jpeg-decoder",
  "kilox-host",
+ "miniz_oxide 0.9.1",
  "png",
 ]
 
@@ -1409,6 +1410,7 @@ dependencies = [
  "ab_glyph",
  "kilox-graphics",
  "kilox-host",
+ "miniz_oxide 0.9.1",
  "wgpu",
 ]
 

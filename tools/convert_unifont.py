@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import struct
+import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 FONT = ROOT / 'assets/fonts/unifont-17.0.05'
@@ -86,6 +87,8 @@ def convert():
         for row in range(16):
             value = bits[row] << 8 if width == 8 else int.from_bytes(bits[row*2:row*2+2], 'big')
             output[offset + 1 + row*2:offset + 3 + row*2] = value.to_bytes(2, 'big')
+    raw_output = bytes(output)
+    compressed_output = zlib.compress(raw_output, level=9)
     notices = [{'path': p.relative_to(FONT).as_posix(), 'sha256': hashlib.sha256(p.read_bytes()).hexdigest()}
                for p in sorted((FONT / 'upstream').rglob('*')) if p.is_file()]
     manifest = {
@@ -97,14 +100,15 @@ def convert():
         'inputs': [{'path': n, 'sha256': h[0], 'decoded_sha256': h[1]} for n, h in INPUTS.items()],
         'converter': 'tools/convert_unifont.py',
         'converter_sha256_lf': hashlib.sha256(Path(__file__).read_bytes().replace(b'\r\n', b'\n')).hexdigest(),
-        'output': 'bitmap.bin', 'bytes': len(output), 'sha256': hashlib.sha256(output).hexdigest(),
+        'output': 'bitmap.bin.zlib', 'bytes': len(compressed_output), 'sha256': hashlib.sha256(compressed_output).hexdigest(),
+        'raw_bytes': len(raw_output), 'raw_sha256': hashlib.sha256(raw_output).hexdigest(),
         'glyph_count': len(glyphs), 'height': 16, 'baseline': 14, 'fallback': 65533,
-        'format': 'J2MEBF01; u16be height,baseline,fallback,reserved; 65536 records of width:u8 + 16 left-aligned u16be rows; width0 means absent',
+        'format': 'zlib(J2MEBF01; u16be height,baseline,fallback,reserved; 65536 records of width:u8 + 16 left-aligned u16be rows; width0 means absent)',
         'license': 'Upstream font: GPL-2.0-or-later with GNU Font Embedding Exception; compiled font also offers OFL-1.1; original notices and options retained. Project converter is GPL-3.0-only.',
         'font_copyright': {'path': 'COPYRIGHT.font', 'sha256': hashlib.sha256(copyright_line).hexdigest()},
         'notices': notices,
     }
-    return bytes(output), (json.dumps(manifest, indent=2) + '\n').encode('utf-8'), copyright_line
+    return compressed_output, (json.dumps(manifest, indent=2) + '\n').encode('utf-8'), copyright_line
 
 
 def main():
@@ -112,7 +116,7 @@ def main():
     parser.add_argument('--check', action='store_true', help='verify committed output and manifest without rewriting')
     args = parser.parse_args()
     data, manifest, copyright_line = convert()
-    for name, content in [('bitmap.bin', data), ('manifest.json', manifest), ('COPYRIGHT.font', copyright_line)]:
+    for name, content in [('bitmap.bin.zlib', data), ('manifest.json', manifest), ('COPYRIGHT.font', copyright_line)]:
         path = FONT / name
         if args.check:
             assert path.read_bytes() == content, name

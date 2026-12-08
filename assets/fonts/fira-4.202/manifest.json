@@ -14,7 +14,7 @@
     "FreeType": "2.14.3",
     "fonttools": "4.62.1"
   },
-  "generator_sha256_lf": "adb597ecac7c8516e73d854297461b2d65b5d2f46b9ae184220211dece3291fb",
+  "generator_sha256_lf": "c203d963fb564b050748a5244b3ee791d2cc853a773dfa339d2c8330f1c72c2c",
   "gamma": 1.25,
   "strikes": [
     {
@@ -313,8 +313,49 @@
     }
   ],
   "output": {
-    "path": "bitmap.bin",
-    "bytes": 2267900,
-    "sha256": "5ea4365adde44292ea62513371cc48caf1145f1cf4fbddddf291a3814f57d585"
+    "path": "bitmap.bin.zlib",
+    "bytes": 923162,
+    "sha256": "2b9b3b99ee0c0a82db8eacb8cccab22793212b8cd73d58734ff17fb119fa3b70",
+    "raw_bytes": 2267900,
+    "raw_sha256": "5ea4365adde44292ea62513371cc48caf1145f1cf4fbddddf291a3814f57d585"
+  },
+  "outlines": {
+    "path": "outlines.bin.zlib",
+    "bytes": 222825,
+    "sha256": "97b99cae74d0ef4c273eb0576dc98f17e2ceb62f5fdffce63efa2b6aa6dbcf28",
+    "raw_bytes": 406920,
+    "raw_sha256": "f49a7e3fd72d52063b10eac3fc038c9708c4147e36c60f41db74a1a3931c161b",
+    "faces": [
+      {
+        "face": "FiraSans-Regular.ttf",
+        "bytes": 65216,
+        "sha256": "e3a564f6b19a41c4f23cce41d4f340e496d9006492f5d45338f245f9b02b1539"
+      },
+      {
+        "face": "FiraSans-Bold.ttf",
+        "bytes": 65724,
+        "sha256": "2f819f3bb7083dc9e67e15177a1880a117633a9a128556d12f44998ba547d9bb"
+      },
+      {
+        "face": "FiraSans-Italic.ttf",
+        "bytes": 69192,
+        "sha256": "8354a17407c354169a313680ed14ec9fc3dfe3c4191927a05b051fa3ecf4b121"
+      },
+      {
+        "face": "FiraSans-BoldItalic.ttf",
+        "bytes": 69404,
+        "sha256": "fbd8ce107bef521488f62ef497fb8477b7cd8842ca26015862e69e8eb13248a3"
+      },
+      {
+        "face": "FiraMono-Regular.ttf",
+        "bytes": 68812,
+        "sha256": "adce682a407ed4e472e5e127c5da62a40e33a8e6d591348f4d017aa1ae22575c"
+      },
+      {
+        "face": "FiraMono-Bold.ttf",
+        "bytes": 68540,
+        "sha256": "14066d674cb302e0739cc6a0f99170e72db579a3e8ec862e1947362299f33589"
+      }
+    ]
   }
 }

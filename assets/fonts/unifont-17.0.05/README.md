@@ -41,7 +41,7 @@ The independently authored converter uses Python's standard library, no
 upstream utility code, font installation, Rust crate, build script or download.
 Its input reads/decompression are bounded. It checks the pinned compressed and
 decoded hashes, all 57,086 glyphs, bitmap equality between HEX and BDF, and the
-supported 8/16-pixel advances and 16-row boxes before generating `bitmap.bin`.
+supported 8/16-pixel advances and 16-row boxes before generating `bitmap.bin.zlib`.
 The source and metrics, not an operating-system font, determine the output.
 Python 3.14.4 was used for validation; conversion does not recompress inputs.
 

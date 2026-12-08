@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::num::NonZeroU64;
+use std::sync::OnceLock;
 
 use ab_glyph::{point, Font, FontRef, PxScale, ScaleFont};
 use kilox_graphics::graphics::text::{BitmapFont, GlyphLayout, OutlineFace};
@@ -545,32 +546,7 @@ struct Atlas {
 
 impl Atlas {
     fn new(gpu: &Gpu) -> Result<Self, RenderError3d> {
-        let fonts = [
-            load_font(include_bytes!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../assets/fonts/fira-4.202/FiraSans-Regular.ttf"
-            )))?,
-            load_font(include_bytes!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../assets/fonts/fira-4.202/FiraSans-Bold.ttf"
-            )))?,
-            load_font(include_bytes!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../assets/fonts/fira-4.202/FiraSans-Italic.ttf"
-            )))?,
-            load_font(include_bytes!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../assets/fonts/fira-4.202/FiraSans-BoldItalic.ttf"
-            )))?,
-            load_font(include_bytes!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../assets/fonts/fira-4.202/FiraMono-Regular.ttf"
-            )))?,
-            load_font(include_bytes!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../assets/fonts/fira-4.202/FiraMono-Bold.ttf"
-            )))?,
-        ];
+        let fonts = load_embedded_outlines()?;
         let page_size = MIN_PAGE.min(gpu.device.limits().max_texture_dimension_2d);
         let (texture, view) = create_atlas_texture(gpu, page_size)?;
         Ok(Self {
@@ -821,8 +797,61 @@ fn create_atlas_texture(
     })
 }
 
+const OUTLINES_ZLIB: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../assets/fonts/fira-4.202/outlines.bin.zlib"
+));
+const MAX_OUTLINES_BYTES: usize = 2 * 1024 * 1024;
+const OUTLINE_FACE_COUNT: usize = 6;
+
 fn load_font(data: &'static [u8]) -> Result<FontRef<'static>, RenderError3d> {
     FontRef::try_from_slice(data).map_err(|_| RenderError3d::BackendFailure)
+}
+
+fn load_embedded_outlines() -> Result<[FontRef<'static>; OUTLINE_FACE_COUNT], RenderError3d> {
+    static ARCHIVE: OnceLock<Option<Box<[u8]>>> = OnceLock::new();
+    let archive = ARCHIVE
+        .get_or_init(|| {
+            miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(
+                OUTLINES_ZLIB,
+                MAX_OUTLINES_BYTES,
+            )
+            .ok()
+            .map(Vec::into_boxed_slice)
+        })
+        .as_deref()
+        .ok_or(RenderError3d::BackendFailure)?;
+    let header_len = 8 + OUTLINE_FACE_COUNT * 4;
+    if archive.get(..8) != Some(b"KXFTTF01".as_slice()) || archive.len() < header_len {
+        return Err(RenderError3d::BackendFailure);
+    }
+    let mut slices: [&'static [u8]; OUTLINE_FACE_COUNT] = [&[]; OUTLINE_FACE_COUNT];
+    let mut cursor = header_len;
+    for (index, slot) in slices.iter_mut().enumerate() {
+        let len_bytes: [u8; 4] = archive
+            .get(8 + index * 4..12 + index * 4)
+            .and_then(|s| s.try_into().ok())
+            .ok_or(RenderError3d::BackendFailure)?;
+        let len = u32::from_le_bytes(len_bytes) as usize;
+        let end = cursor
+            .checked_add(len)
+            .ok_or(RenderError3d::BackendFailure)?;
+        *slot = archive
+            .get(cursor..end)
+            .ok_or(RenderError3d::BackendFailure)?;
+        cursor = end;
+    }
+    if cursor != archive.len() {
+        return Err(RenderError3d::BackendFailure);
+    }
+    Ok([
+        load_font(slices[0])?,
+        load_font(slices[1])?,
+        load_font(slices[2])?,
+        load_font(slices[3])?,
+        load_font(slices[4])?,
+        load_font(slices[5])?,
+    ])
 }
 
 #[cfg(test)]
@@ -830,6 +859,31 @@ mod tests {
     use super::*;
     use std::sync::atomic::AtomicBool;
     use std::sync::Arc;
+
+    #[test]
+    fn embedded_subset_outlines_decode_all_six_faces() {
+        let fonts = load_embedded_outlines().expect("compressed subset Fira outlines");
+        for (idx, font) in fonts.iter().enumerate() {
+            assert!(
+                font.units_per_em().is_some(),
+                "face {idx} missing units_per_em"
+            );
+            let samples: &[char] = if idx < 4 {
+                &['A', 'g', '0', 'é', 'Ω', 'Ж', 'ệ']
+            } else {
+                &['A', 'g', '0', 'é', 'Ω', 'Ж']
+            };
+            for &ch in samples {
+                let id = font.glyph_id(ch);
+                assert_ne!(id.0, 0, "face {idx} missing glyph for {ch:?}");
+                let scaled = id.with_scale_and_position(PxScale::from(32.0), point(0.0, 24.0));
+                assert!(
+                    font.outline_glyph(scaled).is_some(),
+                    "face {idx} missing outline for {ch:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn desired_page_size_scales_for_high_resolutions_within_device_limits() {

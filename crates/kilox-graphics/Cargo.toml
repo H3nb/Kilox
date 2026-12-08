@@ -14,4 +14,5 @@ publish = false
 kilox-host = { path = "../kilox-host" }
 gif = { version = "0.14.2", default-features = false, features = ["std"] }
 jpeg-decoder = { version = "0.3.2", default-features = false }
+miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
 png = { version = "=0.18.1", default-features = false }
