@@ -1,0 +1,31 @@
+# Software Information
+display_name = "Java ME (Kilox)"
+authors = "Kilox Contributors"
+supported_extensions = "jar"
+corename = "Kilox"
+categories = "Emulator"
+license = "GPLv3"
+permissions = ""
+display_version = "0.1.0"
+
+# Hardware Information
+systemname = "Java ME (CLDC 1.1 / MIDP 2.0-2.1)"
+systemid = "java_me"
+
+# Libretro Features
+supports_no_game = "false"
+savestate = "true"
+savestate_features = "serialized"
+cheats = "false"
+
+# Optional SoundFont Firmware
+firmware_count = 2
+firmware0_desc = "kilox/soundfont.sf2 (Optional General MIDI SoundFont, up to 256 MiB)"
+firmware0_path = "kilox/soundfont.sf2"
+firmware0_opt = "true"
+firmware1_desc = "default.sf2 (Optional fallback General MIDI SoundFont, up to 256 MiB)"
+firmware1_path = "default.sf2"
+firmware1_opt = "true"
+
+description = "Clean-room Java ME (CLDC 1.1 / MIDP 2.0-2.1) virtual machine supporting 2D/3D (M3G/GLES/Mascot), SoundFont MIDI, PCM/MP3/AAC/AMR audio, RMS saves, and save states."
+notes = "(!) Place a General MIDI SoundFont (.sf2, up to 256 MiB) at system/kilox/soundfont.sf2 or system/default.sf2 for MIDI playback.|(!) PCM, WAV, MP3, AAC, AMR, and tone audio work without a SoundFont."

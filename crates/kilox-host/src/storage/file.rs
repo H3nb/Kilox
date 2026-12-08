@@ -18,7 +18,7 @@ pub struct FileRecordStorage {
     committed: PathBuf,
     staged: PathBuf,
     read_limit: usize,
-    _lock: File,
+    _lock: Option<File>,
 }
 
 impl FileRecordStorage {
@@ -66,22 +66,53 @@ impl FileRecordStorage {
         let read_limit = max_bytes
             .checked_add(1)
             .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+        let lock_path = lock;
         let lock = File::options()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
-            .open(lock)?;
-        match lock.try_lock() {
-            Ok(()) => Ok(Some(Self {
+            .open(&lock_path)?;
+        match classify_lock_result(lock.try_lock())? {
+            LockOutcome::Acquired => Ok(Some(Self {
                 committed,
                 staged,
                 read_limit,
-                _lock: lock,
+                _lock: Some(lock),
             })),
-            Err(TryLockError::WouldBlock) => Ok(None),
-            Err(TryLockError::Error(error)) => Err(error),
+            LockOutcome::Unsupported => {
+                // Shared FUSE mounts (such as Android `/storage/emulated/0`) do
+                // not implement `flock(2)` and return ENOSYS/EOPNOTSUPP.
+                // Atomic staging + rename still protects committed writes.
+                drop(lock);
+                let _ = fs::remove_file(&lock_path);
+                Ok(Some(Self {
+                    committed,
+                    staged,
+                    read_limit,
+                    _lock: None,
+                }))
+            }
+            LockOutcome::Busy => Ok(None),
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LockOutcome {
+    Acquired,
+    Unsupported,
+    Busy,
+}
+
+fn classify_lock_result(result: Result<(), TryLockError>) -> io::Result<LockOutcome> {
+    match result {
+        Ok(()) => Ok(LockOutcome::Acquired),
+        Err(TryLockError::WouldBlock) => Ok(LockOutcome::Busy),
+        Err(TryLockError::Error(error)) if error.kind() == io::ErrorKind::Unsupported => {
+            Ok(LockOutcome::Unsupported)
+        }
+        Err(TryLockError::Error(error)) => Err(error),
     }
 }
 
@@ -127,4 +158,30 @@ impl RecordStorage for FileRecordStorage {
 
 fn io_error(error: io::Error) -> RecordStorageError {
     RecordStorageError::Io(error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lock_classifier_accepts_unsupported_and_propagates_other_io_errors() {
+        assert_eq!(classify_lock_result(Ok(())).unwrap(), LockOutcome::Acquired);
+        assert_eq!(
+            classify_lock_result(Err(TryLockError::WouldBlock)).unwrap(),
+            LockOutcome::Busy
+        );
+        assert_eq!(
+            classify_lock_result(Err(TryLockError::Error(io::Error::from(
+                io::ErrorKind::Unsupported
+            ))))
+            .unwrap(),
+            LockOutcome::Unsupported
+        );
+        let denied = classify_lock_result(Err(TryLockError::Error(io::Error::from(
+            io::ErrorKind::PermissionDenied,
+        ))))
+        .unwrap_err();
+        assert_eq!(denied.kind(), io::ErrorKind::PermissionDenied);
+    }
 }
