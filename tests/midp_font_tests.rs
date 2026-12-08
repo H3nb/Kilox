@@ -58,10 +58,10 @@ fn image_ink(vm: &MidletRuntime) {
         .static_object_field(b"badge", b"Ljavax/microedition/lcdui/Image;")
         .unwrap();
     let pixels = scheduler.image(badge).unwrap().surface().pixels();
-    let underline = &pixels[13 * 32..14 * 32];
-    assert_eq!(&underline[4..16], &[IMAGE_INK; 12]);
+    let underline = &pixels[11 * 32..12 * 32];
+    assert_eq!(&underline[4..9], &[IMAGE_INK; 5]);
     assert_ne!(underline[3], IMAGE_INK);
-    assert_ne!(underline[16], IMAGE_INK);
+    assert_ne!(underline[9], IMAGE_INK);
 }
 
 fn finish(vm: &mut MidletRuntime) {
@@ -72,10 +72,10 @@ fn finish(vm: &mut MidletRuntime) {
     assert_eq!(vm.state(), Some(MidletState::Active));
     assert_eq!(stage(vm), Value::Int(3));
     let pixels = vm.session().surface().pixels();
-    assert_eq!(&pixels[18 * 48 + 10..18 * 48 + 28], &[SCREEN_INK; 18]);
-    assert_eq!(&pixels[34 * 48 + 29..34 * 48 + 38], &[SCREEN_INK; 9]);
-    assert_ne!(pixels[18 * 48 + 28], SCREEN_INK);
-    assert_ne!(pixels[34 * 48 + 28], SCREEN_INK);
+    assert_eq!(&pixels[18 * 48 + 10..18 * 48 + 22], &[SCREEN_INK; 12]);
+    assert_eq!(&pixels[29 * 48 + 33..29 * 48 + 38], &[SCREEN_INK; 5]);
+    assert_ne!(pixels[18 * 48 + 22], SCREEN_INK);
+    assert_ne!(pixels[29 * 48 + 32], SCREEN_INK);
     vm.request_pause().unwrap();
     vm.run(512).unwrap();
     assert_eq!(vm.state(), Some(MidletState::Paused));

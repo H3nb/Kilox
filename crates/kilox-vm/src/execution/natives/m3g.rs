@@ -137,6 +137,7 @@ pub(super) fn bind_target(
                 rt.bound_origin = origin;
             }
             GraphicsTarget::Image(image_id) => {
+                machine.sync_hd_image_for_cpu_write(image_id)?;
                 let img_idx = machine.lcdui_index(Value::Object(image_id), ClassId::Image)?;
                 let ObjectBody::Image(image) = &machine.objects[img_idx].body else {
                     return Err(ExecutionError::InvalidHeapState.into());

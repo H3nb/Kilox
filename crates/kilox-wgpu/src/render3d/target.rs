@@ -92,13 +92,23 @@ pub(super) struct Attachments {
 
 impl Attachments {
     pub fn new(gpu: &Gpu, size: RasterSize, depth: bool, rescale: Option<&Rescale>) -> Self {
+        Self::new_with_mips(gpu, size, depth, 1, rescale)
+    }
+
+    pub fn new_with_mips(
+        gpu: &Gpu,
+        size: RasterSize,
+        depth: bool,
+        mip_levels: u32,
+        rescale: Option<&Rescale>,
+    ) -> Self {
         use wgpu::TextureUsages as U;
         // Fixed-function blending uses encoded byte values. The presenter
         // can sample those same bytes through an sRGB view for display.
         let color = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Kilox 3D color"),
             size: extent(size.physical),
-            mip_level_count: 1,
+            mip_level_count: mip_levels.max(1),
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: COLOR,
@@ -115,7 +125,11 @@ impl Attachments {
                 "Kilox 3D depth",
             )
         });
-        let color_view = color.create_view(&Default::default());
+        let color_view = color.create_view(&wgpu::TextureViewDescriptor {
+            base_mip_level: 0,
+            mip_level_count: Some(1),
+            ..Default::default()
+        });
         let depth_view = depth
             .as_ref()
             .map(|tex| tex.create_view(&Default::default()));

@@ -261,11 +261,15 @@ fn scale_limits_account_for_depth_and_reject_before_allocating() {
     ));
     let dimension = device.limits().max_texture_dimension_2d;
     let mut gpu = WgpuRenderer3d::with_screen_scale(device, queue, u32::MAX).unwrap();
-    let limit = (dimension / 1024).min(2);
+    let limit = (dimension / 1024).min(5);
     assert_eq!(gpu.max_screen_scale((1024, 1024), true), Ok(limit));
     assert_eq!(
         gpu.max_screen_scale((1024, 1024), false),
-        Ok((dimension / 1024).min(4))
+        Ok((dimension / 1024).min(8))
+    );
+    assert_eq!(
+        gpu.max_screen_scale((240, 320), true),
+        Ok((dimension / 320).min(20))
     );
     let screen = RenderTarget3d::Screen {
         width: 240,

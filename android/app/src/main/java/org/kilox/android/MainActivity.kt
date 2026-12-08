@@ -61,8 +61,15 @@ class MainActivity : Activity() {
         }
         renderer = Button(this).apply {
             setOnClickListener {
-                val next = when (scale) { 0 -> 1; 1 -> 2; 2 -> 4; else -> 0 }
-                switchGuest(source, next)
+                val scales = intArrayOf(0, 1, 2, 3, 4, 6, 8, 12, 16)
+                val labels = Array(scales.size) { i ->
+                    val s = scales[i]
+                    if (s == 0) "SW (1x)" else "GPU ${s}x"
+                }
+                AlertDialog.Builder(this@MainActivity).setTitle("Renderer & Scale")
+                    .setItems(labels) { _, selected ->
+                        switchGuest(source, scales[selected])
+                    }.show()
             }
         }
         soundFont = Button(this).apply {

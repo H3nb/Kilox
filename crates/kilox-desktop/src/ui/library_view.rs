@@ -444,16 +444,16 @@ pub(super) fn show_game_profile_editor(ui: &mut egui::Ui, cfg: &mut GameProfileC
         ui.label("x");
         ui.add(egui::DragValue::new(&mut cfg.height).range(64..=1024));
     });
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label("Render resolution:");
         if cfg.use_gpu_3d {
-            for scale in 1..=4u32 {
+            for scale in [1u32, 2, 3, 4, 6, 8, 12, 16] {
                 let label = format!("{scale}x ({}x{})", cfg.width * scale, cfg.height * scale);
                 ui.selectable_value(&mut cfg.scale_3d, scale, label);
             }
         } else {
             ui.weak(format!(
-                "1x ({}x{}) — switch to GPU mode for 2x–4x HD rendering",
+                "1x ({}x{}) — switch to GPU mode for 2x–16x HD rendering",
                 cfg.width, cfg.height
             ));
         }

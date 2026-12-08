@@ -184,14 +184,22 @@ fn hd_outline_and_unifont_share_logical_advances_and_use_distinct_sampling() {
     let cpu = Surface::new(width, height, 0xff10_2030).unwrap();
     let background = [16, 32, 48, 255];
     let ink = [136, 144, 152, 255];
-    for scale in [2, 4] {
+    let sys = BitmapFont::system();
+    let w_advance = sys.char_width(u16::from(b'W'));
+    let cjk_x = 3 + w_advance;
+    let total_end = cjk_x + 16;
+    let base_row = 2 + sys.baseline();
+    for scale in [2, 4, 8, 16] {
         let mut gpu =
             WgpuRenderer3d::with_screen_scale(device.clone(), queue.clone(), scale).unwrap();
+        if gpu.max_screen_scale((width, height), true).unwrap_or(0) < scale {
+            continue;
+        }
         let published = gpu.enable_resident_screen().unwrap();
         let font = FontSpec {
             face: FontFace2d::System,
-            height: 16,
-            baseline: 14,
+            height: sys.height() as u8,
+            baseline: sys.baseline() as u8,
             bold: false,
             italic: false,
             underlined: true,
@@ -214,18 +222,18 @@ fn hd_outline_and_unifont_share_logical_advances_and_use_distinct_sampling() {
             crate::tests::readback(&device, &queue, &published.texture().unwrap().unwrap());
         let stride = width * scale;
         let at = |x, y| pixels[(y * stride + x) as usize];
-        let baseline = 16 * scale;
+        let baseline = base_row * scale;
         assert_eq!(at(0, 0), background);
         assert_eq!(at(4 * scale - 1, baseline), background);
         assert_eq!(at(4 * scale, baseline), ink);
-        assert_eq!(at(31 * scale - 1, baseline), ink);
-        assert_eq!(at(31 * scale, baseline), background);
+        assert_eq!(at(total_end * scale - 1, baseline), ink);
+        assert_eq!(at(total_end * scale, baseline), background);
         let outline_has_partial_coverage = (2 * scale..baseline)
-            .any(|y| (4 * scale..15 * scale).any(|x| (17..136).contains(&at(x, y)[0])));
+            .any(|y| (4 * scale..cjk_x * scale).any(|x| (17..136).contains(&at(x, y)[0])));
         assert!(outline_has_partial_coverage);
 
-        let cjk = BitmapFont::system().glyph_layout(0x4e2d);
-        for (row, x) in (0..14).flat_map(|row| (0..16).map(move |x| (row, x))) {
+        let cjk = sys.glyph_layout(0x4e2d);
+        for (row, x) in (0..sys.baseline()).flat_map(|row| (0..16).map(move |x| (row, x))) {
             let expected = if cjk.row_mask(row) & (1 << x) != 0 {
                 ink
             } else {
@@ -233,15 +241,90 @@ fn hd_outline_and_unifont_share_logical_advances_and_use_distinct_sampling() {
             };
             for sy in 0..scale {
                 for sx in 0..scale {
-                    assert_eq!(at((x + 15) * scale + sx, (row + 2) * scale + sy), expected);
+                    assert_eq!(
+                        at((x + cjk_x) * scale + sx, (row + 2) * scale + sy),
+                        expected
+                    );
                 }
             }
         }
         assert_eq!(gpu.transfer_stats().color_readbacks, 0);
         let mut logical = Surface::new(width, height, 0).unwrap();
         assert!(gpu.read(&mut logical, true).unwrap());
-        assert_eq!(logical.pixels()[(16 * width + 15) as usize], 0xff88_9098);
+        assert_eq!(
+            logical.pixels()[(base_row * width + cjk_x) as usize],
+            0xff88_9098
+        );
         assert_eq!(gpu.transfer_stats().color_readbacks, 1);
+    }
+}
+
+#[test]
+fn hd_monospace_and_italic_render_antialiased_vectors_within_clip() {
+    let Some((_serial, device, queue)) = crate::tests::test_device() else {
+        return;
+    };
+    let (width, height) = (64, 24);
+    let cpu = Surface::new(width, height, 0xff10_2030).unwrap();
+    let background = [16, 32, 48, 255];
+    let scale = 4;
+    let mut gpu = WgpuRenderer3d::with_screen_scale(device.clone(), queue.clone(), scale).unwrap();
+    let published = gpu.enable_resident_screen().unwrap();
+    let mono = BitmapFont::with_appearance(16, true, 0);
+    let italic = BitmapFont::with_appearance(16, false, 2);
+    let mono_units: Vec<u16> = "O0".encode_utf16().collect();
+    let italic_units: Vec<u16> = "jf".encode_utf16().collect();
+    assert!(gpu
+        .submit_2d(
+            &cpu,
+            &DrawCommand2d::DrawText {
+                units: &mono_units,
+                font: FontSpec {
+                    face: FontFace2d::Monospace,
+                    height: mono.height() as u8,
+                    baseline: mono.baseline() as u8,
+                    bold: false,
+                    italic: false,
+                    underlined: false,
+                },
+                top_left: Point { x: 4, y: 2 },
+                clip: rect(4, 2, 24, 16),
+                color: 0xffff_ffff,
+            }
+        )
+        .unwrap());
+    assert!(gpu
+        .submit_2d(
+            &cpu,
+            &DrawCommand2d::DrawText {
+                units: &italic_units,
+                font: FontSpec {
+                    face: FontFace2d::Proportional,
+                    height: italic.height() as u8,
+                    baseline: italic.baseline() as u8,
+                    bold: false,
+                    italic: true,
+                    underlined: false,
+                },
+                top_left: Point { x: 34, y: 2 },
+                clip: rect(32, 2, 24, 16),
+                color: 0xffff_ffff,
+            }
+        )
+        .unwrap());
+    gpu.publish(&cpu).unwrap();
+    let pixels = crate::tests::readback(&device, &queue, &published.texture().unwrap().unwrap());
+    let stride = width * scale;
+    let at = |x, y| pixels[(y * stride + x) as usize];
+    // Monospace uses Fira Mono vector outlines (partial AA grays, not 1-bit blocks).
+    assert!((2 * scale..18 * scale)
+        .any(|y| (4 * scale..24 * scale).any(|x| (17..254).contains(&at(x, y)[0]))));
+    // Italic renders partial AA inside its clip without leaking past x=32..56.
+    assert!((2 * scale..18 * scale)
+        .any(|y| (32 * scale..56 * scale).any(|x| (17..254).contains(&at(x, y)[0]))));
+    for y in 0..height * scale {
+        assert_eq!(at(31 * scale, y), background);
+        assert_eq!(at(56 * scale, y), background);
     }
 }
 
@@ -311,5 +394,99 @@ fn resident_rectangle_frame_cost() {
             samples[37].as_secs_f64() * 1000.0
         );
         assert_eq!(renderer.transfer_stats().color_readbacks, 0);
+    }
+}
+
+#[test]
+fn hd_offscreen_text_blits_game_flush_and_published_mipmaps_stay_hd() {
+    let Some((_serial, device, queue)) = crate::tests::test_device() else {
+        return;
+    };
+    let (width, height) = (64, 32);
+    let screen_cpu = Surface::new(width, height, 0xff10_2030).unwrap();
+    let off_cpu = Surface::new(width, height, 0xff20_3040).unwrap();
+    let italic = BitmapFont::with_appearance(16, false, 2);
+    let units: Vec<u16> = "Sky".encode_utf16().collect();
+    let font = FontSpec {
+        face: FontFace2d::Proportional,
+        height: italic.height() as u8,
+        baseline: italic.baseline() as u8,
+        bold: false,
+        italic: true,
+        underlined: false,
+    };
+
+    for scale in [4u32, 8] {
+        let mut gpu =
+            WgpuRenderer3d::with_screen_scale(device.clone(), queue.clone(), scale).unwrap();
+        if gpu.max_screen_scale((width, height), true).unwrap_or(0) < scale {
+            continue;
+        }
+        let published = gpu.enable_resident_screen().unwrap();
+        // Draw HD italic text onto offscreen surface (owner 42) — e.g. GameCanvas buffer.
+        assert!(gpu
+            .submit_offscreen_2d(
+                42,
+                &off_cpu,
+                &DrawCommand2d::DrawText {
+                    units: &units,
+                    font,
+                    top_left: Point { x: 4, y: 4 },
+                    clip: rect(0, 0, width, height),
+                    color: 0xffff_ffff,
+                }
+            )
+            .unwrap());
+        // Flush HD offscreen buffer directly to HD working screen (GPU-to-GPU).
+        assert!(gpu
+            .flush_hd_game_buffer(&screen_cpu, 42, rect(0, 0, width, height), false)
+            .unwrap());
+        gpu.publish(&screen_cpu).unwrap();
+
+        let tex = published.texture().unwrap().unwrap();
+        assert!(tex.mip_level_count() >= 3);
+        let pixels = crate::tests::readback(&device, &queue, &tex);
+        let stride = width * scale;
+        let at = |x, y| pixels[(y * stride + x) as usize];
+        // Prove true subpixel HD vector rendering (pixels vary WITHIN a single logical cell!).
+        let mut has_subpixel_variation = false;
+        'outer: for ly in 4..20 {
+            for lx in 4..36 {
+                let first = at(lx * scale, ly * scale);
+                for sy in 0..scale {
+                    for sx in 0..scale {
+                        if at(lx * scale + sx, ly * scale + sy) != first {
+                            has_subpixel_variation = true;
+                            break 'outer;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            has_subpixel_variation,
+            "expected true subpixel HD variation inside offscreen-flushed text at {scale}x"
+        );
+
+        // Also test blit_offscreen_to_screen with HD surface preserved.
+        assert!(gpu
+            .blit_offscreen_to_screen(
+                &screen_cpu,
+                42,
+                rect(0, 0, width, height),
+                ImageTransform2d::Identity,
+                Point { x: 0, y: 0 },
+                rect(0, 0, width, height),
+            )
+            .unwrap());
+
+        // Lazy 1x logical readback resolves non-background text pixels cleanly.
+        let mut resolved = Surface::new(width, height, 0).unwrap();
+        assert!(gpu.read_offscreen(42, &mut resolved).unwrap());
+        assert!(resolved.pixels().iter().any(|&p| p != 0xff20_3040));
+
+        // GC retention drops unreachable offscreen GPU mirrors cleanly.
+        gpu.retain_offscreen(&mut |_| false);
+        assert!(!gpu.read_offscreen(42, &mut resolved).unwrap());
     }
 }

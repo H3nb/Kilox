@@ -56,7 +56,7 @@ The optional GPU renderer uses `ab_glyph 0.2.32`, `ab_glyph_rasterizer 0.1.10` a
 
 GNU Unifont 17.0.05 is integrated under its upstream GPLv2-or-later grant using the GPLv3 option. Keep `COPYRIGHT.font` and the entire pinned `upstream/` notice set, including `COPYING`, the GNU Font Embedding Exception, the BDF's OFL-1.1 option, Wen Quan Yi permissions and the Hangul provenance. Retain the exact HEX and BDF inputs, the manifest and the bitmap converter as the editable inputs and regeneration path for the packed bitmap. [Pinned font source and notices](../assets/fonts/unifont-17.0.05/README.md).
 
-DejaVu Sans Condensed 2.37 and its derived bitmap strikes retain the upstream Bitstream Vera and Arev permission terms, including their attribution, naming and standalone-sale conditions. Distribute the upstream `LICENSE` with the bitmap or TTFs and retain the pinned TTFs and generator for regeneration. The Pillow, FreeType and fontTools tooling runs only when regenerating the strikes. [Pinned font source and notices](../assets/fonts/dejavu-sans-condensed-2.37/README.md), [DejaVu license](https://dejavu-fonts.github.io/License.html).
+Fira Sans and Fira Mono 4.202 and their derived 4-bit anti-aliased bitmap strikes retain the upstream SIL Open Font License 1.1 terms, including their attribution, reserved font name and standalone-sale conditions. Distribute the upstream `LICENSE` with the bitmap or TTFs and retain the pinned TTFs and generator for regeneration. The Pillow, FreeType and fontTools tooling runs only when regenerating the strikes. [Pinned font source and notices](../assets/fonts/fira-4.202/README.md), [SIL OFL 1.1](https://openfontlicense.org/open-font-license-official-text/).
 
 ## Public Release Checklist
 

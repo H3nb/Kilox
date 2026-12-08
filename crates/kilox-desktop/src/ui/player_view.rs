@@ -496,7 +496,7 @@ impl ActivePlayer {
             }
             if ui
                 .selectable_label(self.config.use_gpu_3d, "GPU")
-                .on_hover_text("Hardware GPU renderer (wgpu) with optional 2x–4x HD scaling")
+                .on_hover_text("Hardware GPU renderer (wgpu) with optional 2x–16x HD scaling")
                 .clicked()
                 && !self.config.use_gpu_3d
             {
@@ -521,7 +521,7 @@ impl ActivePlayer {
                 .width(126.0)
                 .selected_text(scale_label)
                 .show_ui(ui, |ui| {
-                    for scale in 1..=4u32 {
+                    for scale in [1u32, 2, 3, 4, 6, 8, 12, 16] {
                         let label = format!(
                             "{scale}x ({}x{}){}",
                             self.config.width * scale,

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Ordered CPU-rasterized screen layers and explicit pixel observation.
 
+use std::collections::BTreeSet;
+
 use kilox_graphics::graphics::{source_over, Graphics, GraphicsState};
 use kilox_host::{render3d::ResidentScreen, Point, Rect, Renderer3d, Surface};
 
@@ -10,6 +12,7 @@ use crate::execution::vm::{
 };
 
 mod draw2d;
+mod offscreen_hd;
 pub(super) use draw2d::raster_shape;
 pub(in crate::execution) use draw2d::SurfaceBlit;
 
@@ -22,6 +25,7 @@ pub(in crate::execution) struct ScreenRaster {
     pub(in crate::execution) depth_owner: Option<ObjectId>,
     pending_publish: bool,
     pub(in crate::execution) published_gpu: bool,
+    pub(in crate::execution) hd_images: BTreeSet<ObjectId>,
 }
 
 impl UiState {
@@ -244,9 +248,10 @@ impl IntMachine {
 }
 
 impl SchedulerMachine {
-    /// Synchronizes logical screen pixels and resident depth for host observation.
+    /// Synchronizes logical screen pixels, HD offscreen images, and resident depth for host observation.
     pub fn sync_ui_surface(&mut self) -> Result<(), ExecutionError> {
         self.engine.sync_screen()?;
+        self.engine.sync_all_hd_images()?;
         if let Some(ui) = &mut self.engine.ui {
             if let Some(screen) = self
                 .engine

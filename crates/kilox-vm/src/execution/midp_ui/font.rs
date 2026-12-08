@@ -105,12 +105,8 @@ impl FontSpec {
         Self::new(i32::from(face), i32::from(style), i32::from(size))
     }
 
-    fn bitmap(self) -> BitmapFont {
-        let height = match self.size {
-            8 => 12,
-            16 => 24,
-            _ => 16,
-        };
+    fn bitmap(self, screen: Option<(u32, u32)>) -> BitmapFont {
+        let height = BitmapFont::height_for_screen(screen.unwrap_or((240, 320)), self.size);
         BitmapFont::with_appearance(height, self.face == 32, self.style)
     }
 
@@ -346,7 +342,8 @@ impl IntMachine {
         }
         let spec =
             read_font(&self.objects[receiver]).ok_or(ExecutionError::UnsupportedClassOperation)?;
-        let font = spec.bitmap();
+        let screen = self.ui.as_ref().map(|ui| ui.screen.dimensions());
+        let font = spec.bitmap(screen);
         let result = match call {
             TextCall::Face => i32::from(spec.face),
             TextCall::Style => i32::from(spec.style),
@@ -433,7 +430,8 @@ impl IntMachine {
                 .and_then(read_font)
                 .ok_or(ExecutionError::UnsupportedClassOperation)?,
         };
-        let bitmap = spec.bitmap();
+        let screen = self.ui.as_ref().map(|ui| ui.screen.dimensions());
+        let bitmap = spec.bitmap(screen);
         let coordinates = &args[args.len() - 3..];
         let point = Point {
             x: int(coordinates[0]),
@@ -450,7 +448,8 @@ impl IntMachine {
         let mut state = state.clone();
         let image = match target {
             GraphicsTarget::Image(id) => {
-                Some(self.lcdui_index(Value::Object(*id), ClassId::Image)?)
+                let id = *id;
+                Some((id, self.lcdui_index(Value::Object(id), ClassId::Image)?))
             }
             GraphicsTarget::Screen { .. } => None,
         };
@@ -474,7 +473,34 @@ impl IntMachine {
             };
             (Some(source), selection)
         };
-        if let Some(image) = image {
+        if let Some((image_id, image)) = image {
+            let units_copy: Option<Vec<u16>> = if self
+                .renderer_3d
+                .as_deref_mut()
+                .and_then(kilox_host::Renderer3d::resident_screen)
+                .is_some_and(|s| s.supports_2d_commands())
+            {
+                let units = source
+                    .map(|i| text_units(&self.objects[i]))
+                    .unwrap_or(&character);
+                Some(units[selection.clone()].to_vec())
+            } else {
+                None
+            };
+            if let Some(units_vec) = &units_copy {
+                if self.try_draw_image_text_hd(
+                    image,
+                    image_id,
+                    &state,
+                    (bitmap, spec.screen_font(bitmap)),
+                    units_vec,
+                    point,
+                    anchor,
+                )? {
+                    return Ok(None);
+                }
+            }
+            self.sync_hd_image_for_cpu_write(image_id)?;
             let (image, source) = if let Some(source) = source {
                 let (image, source) = distinct_objects_mut(&mut self.objects, image, source);
                 (image, Some(&*source))

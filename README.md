@@ -27,7 +27,7 @@ It is architected as a deterministic, memory-safe VM core (`#![forbid(unsafe_cod
 | --- | --- |
 | `kilox-classfile` | `.class` parser (`v45.3–50.0`), `OwnedPackageArchive`, JAD/Manifest parsing |
 | `kilox-host` | Zero-dependency `Send` host traits (`Surface`, `Presentation`, `Renderer3d`, `AudioDecoder`, `RecordStorage`, `HttpTransport`, `DeviceFeedback`, `HostClipboard`) |
-| `kilox-graphics` | Logical-resolution 2D CPU rasterizer, PNG/JPEG/GIF decoding, DejaVu/Unifont text, Nokia 2D |
+| `kilox-graphics` | Logical-resolution 2D CPU rasterizer, PNG/JPEG/GIF decoding, Fira/Unifont 4-bit AA text, Nokia 2D |
 | `kilox-3d` | Shared fixed-function software 3D rasterizer (M3G 1.1, GLES 1.1, Mascot Capsule V3) |
 | `kilox-audio` | Host-neutral media decoders, buffered PCM resampler/mixer, SF2 MIDI synthesizer |
 | `kilox-vm` | Core VM engine: verifier, classloader, heap/GC, dual-path interpreter, scheduler, `NativeRegistry`, snapshot codec |

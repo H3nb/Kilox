@@ -73,6 +73,8 @@ pub(super) fn read(machine: &mut IntMachine, args: &[Value]) -> Result<bool, Exe
             if index == output_index {
                 return Err(ExecutionError::InvalidHeapState);
             }
+            let image_id = machine.objects[index].id;
+            machine.sync_hd_image_for_read(image_id)?;
             let (image, out) = distinct_objects_mut(&mut machine.objects, index, output_index);
             let ObjectBody::Image(image) = &image.body else {
                 return Err(ExecutionError::InvalidHeapState);
@@ -128,6 +130,10 @@ pub(super) fn copy(machine: &mut IntMachine, args: &[Value]) -> Result<bool, Exe
         }
         Place::Image(src) if src == index => Ok(true),
         Place::Image(src) => {
+            let src_id = machine.objects[src].id;
+            let dst_id = machine.objects[index].id;
+            machine.sync_hd_image_for_read(src_id)?;
+            machine.sync_hd_image_for_cpu_write(dst_id)?;
             let (input, output) = distinct_objects_mut(&mut machine.objects, src, index);
             let ObjectBody::Image(input) = &input.body else {
                 return Err(ExecutionError::InvalidHeapState);

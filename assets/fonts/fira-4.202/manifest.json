@@ -1,0 +1,320 @@
+{
+  "source_archive": "https://github.com/mozilla/Fira/archive/refs/tags/4.202.zip",
+  "inputs": {
+    "FiraSans-Regular.ttf": "a389cef71891df1232370fcebd7cfde5f74e741967070399adc91fd069b2094b",
+    "FiraSans-Bold.ttf": "12b632bf96ea4e760691f345ef7743c549ca387a018681e11094fcf6146244f1",
+    "FiraSans-Italic.ttf": "246d934f92e1c3c05284072097978e8a791c3107c0ad830d80cf7e2bc2e52aae",
+    "FiraSans-BoldItalic.ttf": "3edde006491de81cfb88b8af4a7a374016782351b7eb0206e989ae7206a2239c",
+    "FiraMono-Regular.ttf": "8c86f2963208a353c3435e28ecb38a99ab68f14d7433ba00c1822cef9a9c1b44",
+    "FiraMono-Bold.ttf": "2a28efd740e8da1da75d40ac79f0db4f60a0f1aead0b15ca16b4694a11b45fc6",
+    "LICENSE": "3d70884eedc6b82c9563e1848bc2a8189aacf1743e39d8fc4afb860c6da031a5"
+  },
+  "generator_versions": {
+    "Pillow": "12.2.0",
+    "FreeType": "2.14.3",
+    "fonttools": "4.62.1"
+  },
+  "generator_sha256_lf": "adb597ecac7c8516e73d854297461b2d65b5d2f46b9ae184220211dece3291fb",
+  "gamma": 1.25,
+  "strikes": [
+    {
+      "face": "FiraSans-Regular.ttf",
+      "height": 10,
+      "baseline": 8,
+      "ppem": 9,
+      "glyphs": 950
+    },
+    {
+      "face": "FiraSans-Regular.ttf",
+      "height": 12,
+      "baseline": 9,
+      "ppem": 10,
+      "glyphs": 950
+    },
+    {
+      "face": "FiraSans-Regular.ttf",
+      "height": 14,
+      "baseline": 11,
+      "ppem": 12,
+      "glyphs": 950
+    },
+    {
+      "face": "FiraSans-Regular.ttf",
+      "height": 16,
+      "baseline": 13,
+      "ppem": 13,
+      "glyphs": 950
+    },
+    {
+      "face": "FiraSans-Regular.ttf",
+      "height": 18,
+      "baseline": 14,
+      "ppem": 15,
+      "glyphs": 950
+    },
+    {
+      "face": "FiraSans-Regular.ttf",
+      "height": 20,
+      "baseline": 16,
+      "ppem": 17,
+      "glyphs": 950
+    },
+    {
+      "face": "FiraSans-Regular.ttf",
+      "height": 24,
+      "baseline": 19,
+      "ppem": 21,
+      "glyphs": 950
+    },
+    {
+      "face": "FiraSans-Bold.ttf",
+      "height": 10,
+      "baseline": 8,
+      "ppem": 9,
+      "glyphs": 950
+    },
+    {
+      "face": "FiraSans-Bold.ttf",
+      "height": 12,
+      "baseline": 9,
+      "ppem": 10,
+      "glyphs": 950
+    },
+    {
+      "face": "FiraSans-Bold.ttf",
+      "height": 14,
+      "baseline": 11,
+      "ppem": 12,
+      "glyphs": 950
+    },
+    {
+      "face": "FiraSans-Bold.ttf",
+      "height": 16,
+      "baseline": 13,
+      "ppem": 13,
+      "glyphs": 950
+    },
+    {
+      "face": "FiraSans-Bold.ttf",
+      "height": 18,
+      "baseline": 14,
+      "ppem": 15,
+      "glyphs": 950
+    },
+    {
+      "face": "FiraSans-Bold.ttf",
+      "height": 20,
+      "baseline": 16,
+      "ppem": 17,
+      "glyphs": 950
+    },
+    {
+      "face": "FiraSans-Bold.ttf",
+      "height": 24,
+      "baseline": 19,
+      "ppem": 21,
+      "glyphs": 950
+    },
+    {
+      "face": "FiraSans-Italic.ttf",
+      "height": 10,
+      "baseline": 8,
+      "ppem": 9,
+      "glyphs": 951
+    },
+    {
+      "face": "FiraSans-Italic.ttf",
+      "height": 12,
+      "baseline": 9,
+      "ppem": 10,
+      "glyphs": 951
+    },
+    {
+      "face": "FiraSans-Italic.ttf",
+      "height": 14,
+      "baseline": 11,
+      "ppem": 12,
+      "glyphs": 951
+    },
+    {
+      "face": "FiraSans-Italic.ttf",
+      "height": 16,
+      "baseline": 13,
+      "ppem": 13,
+      "glyphs": 951
+    },
+    {
+      "face": "FiraSans-Italic.ttf",
+      "height": 18,
+      "baseline": 14,
+      "ppem": 15,
+      "glyphs": 951
+    },
+    {
+      "face": "FiraSans-Italic.ttf",
+      "height": 20,
+      "baseline": 16,
+      "ppem": 17,
+      "glyphs": 951
+    },
+    {
+      "face": "FiraSans-Italic.ttf",
+      "height": 24,
+      "baseline": 19,
+      "ppem": 21,
+      "glyphs": 951
+    },
+    {
+      "face": "FiraSans-BoldItalic.ttf",
+      "height": 10,
+      "baseline": 8,
+      "ppem": 9,
+      "glyphs": 951
+    },
+    {
+      "face": "FiraSans-BoldItalic.ttf",
+      "height": 12,
+      "baseline": 9,
+      "ppem": 10,
+      "glyphs": 951
+    },
+    {
+      "face": "FiraSans-BoldItalic.ttf",
+      "height": 14,
+      "baseline": 11,
+      "ppem": 12,
+      "glyphs": 951
+    },
+    {
+      "face": "FiraSans-BoldItalic.ttf",
+      "height": 16,
+      "baseline": 13,
+      "ppem": 13,
+      "glyphs": 951
+    },
+    {
+      "face": "FiraSans-BoldItalic.ttf",
+      "height": 18,
+      "baseline": 14,
+      "ppem": 15,
+      "glyphs": 951
+    },
+    {
+      "face": "FiraSans-BoldItalic.ttf",
+      "height": 20,
+      "baseline": 16,
+      "ppem": 17,
+      "glyphs": 951
+    },
+    {
+      "face": "FiraSans-BoldItalic.ttf",
+      "height": 24,
+      "baseline": 19,
+      "ppem": 21,
+      "glyphs": 951
+    },
+    {
+      "face": "FiraMono-Regular.ttf",
+      "height": 10,
+      "baseline": 8,
+      "ppem": 9,
+      "glyphs": 1006
+    },
+    {
+      "face": "FiraMono-Regular.ttf",
+      "height": 12,
+      "baseline": 9,
+      "ppem": 10,
+      "glyphs": 1006
+    },
+    {
+      "face": "FiraMono-Regular.ttf",
+      "height": 14,
+      "baseline": 11,
+      "ppem": 12,
+      "glyphs": 1006
+    },
+    {
+      "face": "FiraMono-Regular.ttf",
+      "height": 16,
+      "baseline": 13,
+      "ppem": 13,
+      "glyphs": 1006
+    },
+    {
+      "face": "FiraMono-Regular.ttf",
+      "height": 18,
+      "baseline": 14,
+      "ppem": 15,
+      "glyphs": 1006
+    },
+    {
+      "face": "FiraMono-Regular.ttf",
+      "height": 20,
+      "baseline": 16,
+      "ppem": 17,
+      "glyphs": 1006
+    },
+    {
+      "face": "FiraMono-Regular.ttf",
+      "height": 24,
+      "baseline": 19,
+      "ppem": 21,
+      "glyphs": 1006
+    },
+    {
+      "face": "FiraMono-Bold.ttf",
+      "height": 10,
+      "baseline": 8,
+      "ppem": 9,
+      "glyphs": 1006
+    },
+    {
+      "face": "FiraMono-Bold.ttf",
+      "height": 12,
+      "baseline": 9,
+      "ppem": 10,
+      "glyphs": 1006
+    },
+    {
+      "face": "FiraMono-Bold.ttf",
+      "height": 14,
+      "baseline": 11,
+      "ppem": 12,
+      "glyphs": 1006
+    },
+    {
+      "face": "FiraMono-Bold.ttf",
+      "height": 16,
+      "baseline": 13,
+      "ppem": 13,
+      "glyphs": 1006
+    },
+    {
+      "face": "FiraMono-Bold.ttf",
+      "height": 18,
+      "baseline": 14,
+      "ppem": 15,
+      "glyphs": 1006
+    },
+    {
+      "face": "FiraMono-Bold.ttf",
+      "height": 20,
+      "baseline": 16,
+      "ppem": 17,
+      "glyphs": 1006
+    },
+    {
+      "face": "FiraMono-Bold.ttf",
+      "height": 24,
+      "baseline": 19,
+      "ppem": 21,
+      "glyphs": 1006
+    }
+  ],
+  "output": {
+    "path": "bitmap.bin",
+    "bytes": 2267900,
+    "sha256": "5ea4365adde44292ea62513371cc48caf1145f1cf4fbddddf291a3814f57d585"
+  }
+}

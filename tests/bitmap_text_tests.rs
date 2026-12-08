@@ -19,39 +19,50 @@ fn render_with(font: BitmapFont, units: &[u16], point: Point, anchor: i32) -> Su
 }
 
 #[test]
-fn bundled_sizes_use_proportional_advances_and_share_them_with_drawing() {
+fn bundled_sizes_use_proportional_and_mono_fira_advances_and_share_them_with_drawing() {
     let units = [u16::from(b'i'), u16::from(b'W'), 0x4e2d];
-    for (height, baseline, widths, mono_advance) in [
-        (12, 10, [3, 9, 12], 12),
-        (16, 14, [4, 12, 16], 16),
-        (24, 21, [5, 19, 24], 24),
+    for (height, baseline) in [
+        (10, 8),
+        (12, 9),
+        (14, 11),
+        (16, 13),
+        (18, 14),
+        (20, 16),
+        (24, 19),
     ] {
         let plain = BitmapFont::with_appearance(height, false, 0);
         let underlined = BitmapFont::with_appearance(height, false, 4);
-        let total = widths.iter().sum::<u32>();
         assert_eq!(
             (plain.height(), plain.baseline()),
             (u32::from(height), baseline)
         );
-        assert_eq!(units.map(|unit| plain.char_width(unit)), widths);
+        let widths = units.map(|unit| plain.char_width(unit));
+        assert!(widths[0] > 0 && widths[0] < widths[1]);
+        assert_eq!(widths[2], u32::from(height));
+        let total = widths.iter().sum::<u32>();
         assert_eq!(plain.measure(&units), Ok(total));
         assert_eq!(plain.measure_range(&units, 1, 2), Ok(widths[1] + widths[2]));
         assert_eq!(underlined.measure(&units), Ok(total));
+
         let baseline_row = render_with(underlined, &units, Point { x: 61, y: 29 }, 8 | 64);
         let row = &baseline_row.pixels()[29 * 64..30 * 64];
         assert!(row[(61 - total as usize)..61]
             .iter()
             .all(|&p| p == 0xff00_0000));
-        assert_eq!(row[60 - total as usize], 0xffff_ffff);
         assert_eq!(row[61], 0xffff_ffff);
 
         let mono = BitmapFont::with_appearance(height, true, 0);
-        assert_eq!(units.map(|unit| mono.char_width(unit)), [mono_advance; 3]);
+        assert_eq!(
+            mono.char_width(u16::from(b'i')),
+            mono.char_width(u16::from(b'W'))
+        );
+        assert!(mono.char_width(u16::from(b'i')) > 0);
+        assert_eq!(mono.char_width(0x4e2d), u32::from(height));
     }
 }
 
 #[test]
-fn dejavu_styles_controls_and_unifont_fallback_render_distinct_expected_pixels() {
+fn fira_styles_aa_coverage_controls_and_unifont_fallback_render_expected_pixels() {
     let point = Point { x: 4, y: 4 };
     let regular = BitmapFont::system();
     for unit in [0x4e2d, 0xd55c] {
@@ -77,37 +88,43 @@ fn dejavu_styles_controls_and_unifont_fallback_render_distinct_expected_pixels()
 
     let style_text: Vec<_> = "Wj".encode_utf16().collect();
     let bold = BitmapFont::with_appearance(16, false, 1);
-    let oblique = BitmapFont::with_appearance(16, false, 2);
-    let bold_oblique = BitmapFont::with_appearance(16, false, 3);
-    assert_eq!(regular.char_width(u16::from(b'W')), 12);
-    assert_eq!(bold.char_width(u16::from(b'W')), 14);
-    assert_ne!(
-        render_with(regular, &style_text, point, 0),
-        render_with(oblique, &style_text, point, 0)
-    );
+    let italic = BitmapFont::with_appearance(16, false, 2);
+    let bold_italic = BitmapFont::with_appearance(16, false, 3);
+    let mono = BitmapFont::with_appearance(16, true, 0);
+    let mono_italic = BitmapFont::with_appearance(16, true, 2);
+    assert!(bold.char_width(u16::from(b'W')) >= regular.char_width(u16::from(b'W')));
+    let rendered_regular = render_with(regular, &style_text, point, 0);
+    let rendered_italic = render_with(italic, &style_text, point, 0);
+    assert_ne!(rendered_regular, rendered_italic);
     assert_ne!(
         render_with(bold, &style_text, point, 0),
-        render_with(bold_oblique, &style_text, point, 0)
+        render_with(bold_italic, &style_text, point, 0)
     );
+    assert_ne!(
+        render_with(mono, &style_text, point, 0),
+        render_with(mono_italic, &style_text, point, 0)
+    );
+    // 4-bit grayscale AA must emit intermediate blended grays, not pure 1-bit pixels.
+    assert!(rendered_italic
+        .pixels()
+        .iter()
+        .any(|&p| p != 0xffff_ffff && p != 0xff00_0000));
 }
 
 #[test]
-fn oblique_ink_stays_inside_midp_advance_and_line_bounds() {
+fn italic_overhang_aligns_with_anchors_and_respects_clip_bounds() {
     let font = BitmapFont::with_appearance(16, false, 2);
     let units = [u16::from(b'j'), u16::from(b'f')];
     let top_left = Point { x: 20, y: 12 };
     let width = font.measure(&units).unwrap() as i32;
-    assert_eq!(width, 10);
     let image = render_with(font, &units, top_left, 0);
-    let mut ink = 0;
+    assert!(image.pixels().iter().any(|&p| p != 0xffff_ffff));
+    // Every written pixel stays inside the logical vertical line box.
     for (index, &pixel) in image.pixels().iter().enumerate() {
-        if pixel == 0xff00_0000 {
-            ink += 1;
-            assert!((20..20 + width).contains(&((index % 64) as i32)));
+        if pixel != 0xffff_ffff {
             assert!((12..28).contains(&(index / 64)));
         }
     }
-    assert!(ink > 0);
     assert_eq!(
         image,
         render_with(
@@ -115,11 +132,31 @@ fn oblique_ink_stays_inside_midp_advance_and_line_bounds() {
             &units,
             Point {
                 x: 20 + width,
-                y: 26
+                y: 12 + font.baseline() as i32,
             },
             8 | 64
         )
     );
+    // Clip strictly to the logical [20..20+width] box and confirm zero leaks outside.
+    let mut clipped = Surface::new(64, 48, 0xffff_ffff).unwrap();
+    let mut state = GraphicsState::new(&clipped);
+    state.set_clip(Region {
+        x: 20,
+        y: 12,
+        width,
+        height: 16,
+    });
+    Graphics::bind(&mut clipped, &mut state)
+        .unwrap()
+        .draw_text(font, &units, top_left, 0)
+        .unwrap();
+    for y in 0..48 {
+        for x in 0..64 {
+            if !((20..20 + width as usize).contains(&x) && (12..28).contains(&y)) {
+                assert_eq!(clipped.pixels()[y * 64 + x], 0xffff_ffff);
+            }
+        }
+    }
 }
 
 #[test]

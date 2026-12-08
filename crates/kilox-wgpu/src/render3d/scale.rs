@@ -6,7 +6,9 @@ use kilox_host::{RenderError3d, RenderTarget3d};
 use super::{geometry::Area, target, Gpu};
 
 /// Maximum texel storage for the color and optional depth of one 3D target.
-pub const GPU_3D_ATTACHMENT_BUDGET_BYTES: u64 = 64 * 1024 * 1024;
+/// 256 MiB accommodates up to 16x internal scaling on QVGA (240x320 -> 3840x5120)
+/// while still bounding larger logical screens safely against GPU memory limits.
+pub const GPU_3D_ATTACHMENT_BUDGET_BYTES: u64 = 256 * 1024 * 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct RasterSize {

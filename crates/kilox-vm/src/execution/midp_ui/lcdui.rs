@@ -832,6 +832,8 @@ impl IntMachine {
         }
         if call == LcduiCall::CreateImageCopy {
             let source_index = self.lcdui_index(arguments[0], ClassId::Image)?;
+            let source_id = self.objects[source_index].id;
+            self.sync_hd_image_for_read(source_id)?;
             let ObjectBody::Image(source) = &self.objects[source_index].body else {
                 unreachable!("validated image copy source")
             };
@@ -851,6 +853,8 @@ impl IntMachine {
         }
         if call == LcduiCall::CreateImageRegion {
             let request = region_image_request(arguments, &self.objects)?;
+            let source_id = self.objects[request.source_index].id;
+            self.sync_hd_image_for_read(source_id)?;
             self.check_image_budget(request.width as i32, request.height as i32)?;
             self.reserve_lcdui_object()?;
             let ObjectBody::Image(source) = &self.objects[request.source_index].body else {
@@ -956,6 +960,8 @@ impl IntMachine {
                 })))
             }
             LcduiCall::GetRgb => {
+                let image_id = self.objects[receiver].id;
+                self.sync_hd_image_for_read(image_id)?;
                 let output = self.lcdui_index(arguments[1], ClassId::IntArray)?;
                 let layout = RgbLayout {
                     offset: int(arguments[2]),
@@ -1058,37 +1064,76 @@ impl IntMachine {
                 };
                 let target = match target {
                     GraphicsTarget::Image(id) => {
-                        Some(self.lcdui_index(Value::Object(*id), ClassId::Image)?)
+                        let id = *id;
+                        Some((id, self.lcdui_index(Value::Object(id), ClassId::Image)?))
                     }
                     GraphicsTarget::Screen { .. } => None,
                 };
-                if target == Some(source) {
-                    // MIDP requires drawRegion to throw IllegalArgumentException on self-draw,
-                    // while drawImage self-drawing is undefined and used by real MIDlets.
-                    if call == LcduiCall::DrawRegion {
-                        return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
+                if let Some((target_id, target)) = target {
+                    if target == source {
+                        // MIDP requires drawRegion to throw IllegalArgumentException on self-draw,
+                        // while drawImage self-drawing is undefined and used by real MIDlets.
+                        if call == LcduiCall::DrawRegion {
+                            return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
+                        }
+                        self.sync_hd_image_for_cpu_write(target_id)?;
+                        let snapshot = match &self.objects[source].body {
+                            ObjectBody::Image(img) => {
+                                img.immutable_copy().map_err(surface_error)?
+                            }
+                            _ => unreachable!("validated image source"),
+                        };
+                        let (graphics, image) =
+                            distinct_objects_mut(&mut self.objects, receiver, source);
+                        let (ObjectBody::Graphics { state, .. }, ObjectBody::Image(image)) =
+                            (&mut graphics.body, &mut image.body)
+                        else {
+                            unreachable!("validated Graphics target");
+                        };
+                        let mut graphics = image.bind_graphics(state).map_err(graphics_error)?;
+                        blit(
+                            call,
+                            &mut graphics,
+                            &ObjectBody::Image(snapshot),
+                            &arguments[1..],
+                        )?;
+                        return Ok(None);
                     }
-                    let snapshot = match &self.objects[source].body {
-                        ObjectBody::Image(img) => img.immutable_copy().map_err(surface_error)?,
-                        _ => unreachable!("validated image source"),
-                    };
-                    let (graphics, image) =
-                        distinct_objects_mut(&mut self.objects, receiver, source);
-                    let (ObjectBody::Graphics { state, .. }, ObjectBody::Image(image)) =
-                        (&mut graphics.body, &mut image.body)
-                    else {
-                        unreachable!("validated Graphics target");
-                    };
-                    let mut graphics = image.bind_graphics(state).map_err(graphics_error)?;
-                    blit(
-                        call,
-                        &mut graphics,
-                        &ObjectBody::Image(snapshot),
-                        &arguments[1..],
-                    )?;
-                    return Ok(None);
-                }
-                if let Some(target) = target {
+                    if call != LcduiCall::DrawRgb {
+                        let source_id = self.objects[source].id;
+                        let (region, transform, destination, anchor) = {
+                            let img_blit = draw::image_blit(
+                                call,
+                                &self.objects[source].body,
+                                &arguments[1..],
+                            )?;
+                            (
+                                img_blit.region,
+                                img_blit.transform,
+                                img_blit.destination,
+                                img_blit.anchor,
+                            )
+                        };
+                        let state_copy = match &self.objects[receiver].body {
+                            ObjectBody::Graphics { state, .. } => state.clone(),
+                            _ => unreachable!("validated Graphics"),
+                        };
+                        if self.try_draw_image_blit_hd(
+                            target,
+                            target_id,
+                            source,
+                            source_id,
+                            &state_copy,
+                            region,
+                            transform,
+                            destination,
+                            anchor,
+                        )? {
+                            return Ok(None);
+                        }
+                        self.sync_hd_image_for_read(source_id)?;
+                    }
+                    self.sync_hd_image_for_cpu_write(target_id)?;
                     let [graphics, image, source] = self
                         .objects
                         .get_disjoint_mut([receiver, target, source])
@@ -1101,6 +1146,40 @@ impl IntMachine {
                     let mut graphics = image.bind_graphics(state).map_err(graphics_error)?;
                     blit(call, &mut graphics, &source.body, &arguments[1..])?;
                 } else {
+                    if call != LcduiCall::DrawRgb {
+                        let source_id = self.objects[source].id;
+                        if self.is_hd_image(source_id) {
+                            let (region, transform, destination, anchor) = {
+                                let img_blit = draw::image_blit(
+                                    call,
+                                    &self.objects[source].body,
+                                    &arguments[1..],
+                                )?;
+                                (
+                                    img_blit.region,
+                                    img_blit.transform,
+                                    img_blit.destination,
+                                    img_blit.anchor,
+                                )
+                            };
+                            let state_copy = match &self.objects[receiver].body {
+                                ObjectBody::Graphics { state, .. } => state.clone(),
+                                _ => unreachable!("validated Graphics"),
+                            };
+                            if self.try_draw_screen_hd_blit(
+                                source,
+                                source_id,
+                                &state_copy,
+                                region,
+                                transform,
+                                destination,
+                                anchor,
+                            )? {
+                                return Ok(None);
+                            }
+                            self.sync_hd_image_for_read(source_id)?;
+                        }
+                    }
                     let [graphics, source] = self
                         .objects
                         .get_disjoint_mut([receiver, source])
@@ -1125,15 +1204,17 @@ impl IntMachine {
                 let ObjectBody::Graphics { target, .. } = &self.objects[receiver].body else {
                     unreachable!("validated Graphics");
                 };
-                let target = match target {
+                let (target_id, target) = match target {
                     GraphicsTarget::Image(id) => {
-                        self.lcdui_index(Value::Object(*id), ClassId::Image)?
+                        let id = *id;
+                        (id, self.lcdui_index(Value::Object(id), ClassId::Image)?)
                     }
                     GraphicsTarget::Screen { .. } => {
                         return Err(LcduiFault::Guest(ClassId::IllegalStateException))
                     }
                 };
                 let anchor = ImageAnchor::try_from(int(arguments[7])).map_err(graphics_error)?;
+                self.sync_hd_image_for_cpu_write(target_id)?;
                 let (graphics, image) = distinct_objects_mut(&mut self.objects, receiver, target);
                 let (ObjectBody::Graphics { state, .. }, ObjectBody::Image(image)) =
                     (&mut graphics.body, &mut image.body)
@@ -1177,10 +1258,18 @@ impl IntMachine {
                         .draw_screen_shape(self.renderer_3d.as_deref_mut(), state, shape, None)?;
                     return Ok(None);
                 }
-                let GraphicsTarget::Image(target) = target else {
+                let GraphicsTarget::Image(target_id) = *target else {
                     unreachable!("image target")
                 };
-                let target = self.lcdui_index(Value::Object(*target), ClassId::Image)?;
+                let target = self.lcdui_index(Value::Object(target_id), ClassId::Image)?;
+                let state_copy = match &self.objects[receiver].body {
+                    ObjectBody::Graphics { state, .. } => state.clone(),
+                    _ => unreachable!("validated Graphics"),
+                };
+                if self.try_draw_image_shape_hd(target, target_id, &state_copy, shape, None)? {
+                    return Ok(None);
+                }
+                self.sync_hd_image_for_cpu_write(target_id)?;
                 let (graphics, image) = distinct_objects_mut(&mut self.objects, receiver, target);
                 let (ObjectBody::Graphics { state, .. }, ObjectBody::Image(image)) =
                     (&mut graphics.body, &mut image.body)

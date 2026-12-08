@@ -715,6 +715,83 @@ pub trait ResidentScreen: Send {
         Ok(false)
     }
 
+    /// Applies a logical 2D command to a mutable offscreen image's HD GPU mirror.
+    /// `cpu` seeds the mirror if not yet resident. `Ok(false)` leaves state valid
+    /// so the caller can fall back to CPU rasterization.
+    fn submit_offscreen_2d(
+        &mut self,
+        _owner: u64,
+        _cpu: &Surface,
+        _command: &crate::DrawCommand2d<'_>,
+    ) -> Result<bool, RenderError3d> {
+        Ok(false)
+    }
+
+    /// Composites a CPU-rasterized logical layer onto an HD offscreen image mirror.
+    fn compose_offscreen(
+        &mut self,
+        _owner: u64,
+        _cpu: &Surface,
+        _layer: &Surface,
+        _area: Rect,
+    ) -> Result<(), RenderError3d> {
+        Ok(())
+    }
+
+    /// Blits a region of a resident HD offscreen image onto the HD working screen.
+    fn blit_offscreen_to_screen(
+        &mut self,
+        _cpu: &Surface,
+        _source_owner: u64,
+        _source: Rect,
+        _transform: crate::ImageTransform2d,
+        _top_left: crate::Point,
+        _clip: Rect,
+    ) -> Result<bool, RenderError3d> {
+        Ok(false)
+    }
+
+    /// Blits a region of one resident HD offscreen image onto another HD offscreen image.
+    #[allow(clippy::too_many_arguments)]
+    fn blit_offscreen_to_offscreen(
+        &mut self,
+        _dst_owner: u64,
+        _dst_cpu: &Surface,
+        _src_owner: u64,
+        _source: Rect,
+        _transform: crate::ImageTransform2d,
+        _top_left: crate::Point,
+        _clip: Rect,
+    ) -> Result<bool, RenderError3d> {
+        Ok(false)
+    }
+
+    /// Copies a `GameCanvas` HD backing surface directly onto the HD screen on GPU.
+    fn flush_hd_game_buffer(
+        &mut self,
+        _cpu: &Surface,
+        _owner: u64,
+        _area: Rect,
+        _during_paint: bool,
+    ) -> Result<bool, RenderError3d> {
+        Ok(false)
+    }
+
+    /// Resolves a resident HD offscreen surface back to its logical 1x CPU pixels.
+    fn read_offscreen(
+        &mut self,
+        _owner: u64,
+        _output: &mut Surface,
+    ) -> Result<bool, RenderError3d> {
+        Ok(false)
+    }
+
+    /// Discards the GPU HD mirror for a mutable offscreen image (CPU now owns it).
+    fn invalidate_offscreen(&mut self, _owner: u64) {}
+
+    /// Drops GPU HD mirrors for offscreen images reclaimed by VM GC.
+    fn retain_offscreen(&mut self, _live: &mut dyn FnMut(u64) -> bool) {}
+
     fn compose(&mut self, cpu: &Surface, layer: &Surface, area: Rect) -> Result<(), RenderError3d>;
     fn flush_game_buffer(
         &mut self,

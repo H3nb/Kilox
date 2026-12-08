@@ -18,7 +18,6 @@ pub(super) struct Composite {
 }
 
 pub(super) struct Scratch {
-    size: RasterSize,
     overlay: wgpu::Texture,
     previous: wgpu::Texture,
     binding: wgpu::BindGroup,
@@ -105,18 +104,32 @@ impl Composite {
     }
 
     fn scratch(&mut self, gpu: &Gpu, size: RasterSize) -> Result<&Scratch, RenderError3d> {
-        if self
-            .scratch
-            .as_ref()
-            .is_none_or(|scratch| scratch.size != size)
-        {
+        let needs_grow = self.scratch.as_ref().is_none_or(|scratch| {
+            scratch.overlay.width() < size.logical.0
+                || scratch.overlay.height() < size.logical.1
+                || scratch.previous.width() < size.physical.0
+                || scratch.previous.height() < size.physical.1
+        });
+        if needs_grow {
+            let logical = self.scratch.as_ref().map_or(size.logical, |s| {
+                (
+                    s.overlay.width().max(size.logical.0),
+                    s.overlay.height().max(size.logical.1),
+                )
+            });
+            let physical = self.scratch.as_ref().map_or(size.physical, |s| {
+                (
+                    s.previous.width().max(size.physical.0),
+                    s.previous.height().max(size.physical.1),
+                )
+            });
             self.scratch = Some(gpu.checked(|| {
                 let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
                 let overlay =
-                    target::texture(gpu, size.logical, 1, COLOR, usage, "Kilox screen overlay");
+                    target::texture(gpu, logical, 1, COLOR, usage, "Kilox screen overlay");
                 let previous = target::texture(
                     gpu,
-                    size.physical,
+                    physical,
                     1,
                     COLOR,
                     usage,
@@ -124,7 +137,6 @@ impl Composite {
                 );
                 let binding = self.binding(gpu, &overlay, &previous);
                 Scratch {
-                    size,
                     overlay,
                     previous,
                     binding,

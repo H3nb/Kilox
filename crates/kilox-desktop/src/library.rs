@@ -90,7 +90,7 @@ impl GameProfileConfig {
             } else {
                 Renderer::Software
             },
-            scale_3d: self.use_gpu_3d.then_some(self.scale_3d.clamp(1, 4)),
+            scale_3d: self.use_gpu_3d.then_some(self.scale_3d.clamp(1, 16)),
             filter: Filter::Nearest,
             shader: Shader::None,
             step_budget: self.step_budget.clamp(100, 65_536),
@@ -362,5 +362,22 @@ mod tests {
         assert_eq!(run_cfg.scale_3d, Some(2));
         assert!(run_cfg.no_audio);
         assert!(run_cfg.no_save);
+
+        let high = GameProfileConfig {
+            scale_3d: 16,
+            ..cfg.clone()
+        };
+        assert_eq!(
+            high.to_run_config(jar.clone(), None, None, true).scale_3d,
+            Some(16)
+        );
+        let capped = GameProfileConfig {
+            scale_3d: 32,
+            ..cfg
+        };
+        assert_eq!(
+            capped.to_run_config(jar, None, None, true).scale_3d,
+            Some(16)
+        );
     }
 }

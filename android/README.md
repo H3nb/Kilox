@@ -6,7 +6,7 @@ This app runs local JARs and bundled clean-room MIDlets at a logical resolution 
 
 Tap **Open JAR** and choose a local JAR in the Android document picker. Kilox uses the picker’s read grant and keeps RMS in app-private storage keyed by the JAR’s SHA-256. Opening the same JAR under another filename preserves its saves. The engine applies its usual archive and heap budgets.
 
-The numeric keypad provides **0–9**, **\*** and **#**. Tap **Use D-pad** for distinct arrow and fire keycodes, or **Use numbers** to return. Both layouts support press-and-hold and the **L** (left) and **R** (right) softkeys. The guest display also accepts pointer input. In landscape, the keypad sits beside the display. The renderer button cycles through **SW**, **GPU 1x**, **GPU 2x** and **GPU 4x**. Changing the renderer restarts the current MIDlet and keeps its RMS. Use **Close** to shut down the MIDlet.
+The numeric keypad provides **0–9**, **\*** and **#**. Tap **Use D-pad** for distinct arrow and fire keycodes, or **Use numbers** to return. Both layouts support press-and-hold and the **L** (left) and **R** (right) softkeys. The guest display also accepts pointer input. In landscape, the keypad sits beside the display. Tap the renderer button to choose between **SW (1x)** and **GPU 1x–16x** (scales beyond the active GPU's limit fall back cleanly to software). Changing the renderer restarts the current MIDlet and keeps its RMS. Use **Close** to shut down the MIDlet.
 
 Tap **SoundFont → Choose .sf2** to import your MIDI bank. Kilox validates the bank before replacing its app-private copy. The selection survives app restarts. Banks can be up to 256 MiB. **SoundFont → Use default** removes the imported bank. Either change restarts the current MIDlet and leaves RMS intact.
 

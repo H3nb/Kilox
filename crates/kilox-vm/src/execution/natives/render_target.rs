@@ -130,6 +130,22 @@ impl Info {
         let Value::Object(owner) = depth else {
             return Err(ExecutionError::InvalidHeapState);
         };
+        if let Place::Image(index) = self.place {
+            let image_id = machine.objects[index].id;
+            if let Some(screen) = renderer.resident_screen() {
+                if machine.is_hd_image(image_id) {
+                    if let ObjectBody::Image(image) = &mut machine.objects[index].body {
+                        if let Some(surface) = image.render_surface() {
+                            let _ = screen.read_offscreen(image_id.0, surface)?;
+                        }
+                    }
+                    screen.invalidate_offscreen(image_id.0);
+                    if let Some(ui) = &mut machine.ui {
+                        ui.raster.hd_images.remove(&image_id);
+                    }
+                }
+            }
+        }
         if matches!(self.place, Place::Screen(_)) {
             if let Some(screen) = renderer.resident_screen() {
                 let ui = machine

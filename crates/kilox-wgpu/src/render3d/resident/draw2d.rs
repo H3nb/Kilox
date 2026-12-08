@@ -205,6 +205,75 @@ impl Draw2d {
         }
         Ok(true)
     }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn blit_hd(
+        &mut self,
+        gpu: &Gpu,
+        dest: &Attachments,
+        composite: &mut Composite,
+        source_tex: &wgpu::Texture,
+        source_logical: (u32, u32),
+        source_rect: Rect,
+        transform: ImageTransform2d,
+        top_left: Point,
+        clip: Rect,
+    ) -> Result<bool, RenderError3d> {
+        let Some(code) = transform_code(transform) else {
+            return Ok(false);
+        };
+        if source_rect.origin.x < 0
+            || source_rect.origin.y < 0
+            || i64::from(source_rect.origin.x) + i64::from(source_rect.width)
+                > i64::from(source_logical.0)
+            || i64::from(source_rect.origin.y) + i64::from(source_rect.height)
+                > i64::from(source_logical.1)
+        {
+            return Err(RenderError3d::TargetMismatch);
+        }
+        let Some(clip_area) = geometry::area(
+            dest.size.logical,
+            clip,
+            Viewport3d::full(dest.size.logical.0, dest.size.logical.1),
+            None,
+        ) else {
+            return Ok(true);
+        };
+        let (dw, dh) = if code % 2 == 0 {
+            (source_rect.width, source_rect.height)
+        } else {
+            (source_rect.height, source_rect.width)
+        };
+        let Some(area) = Bounds::from_size(
+            (i64::from(top_left.x), i64::from(top_left.y)),
+            i64::from(dw),
+            i64::from(dh),
+        )
+        .clip(clip_area) else {
+            return Ok(true);
+        };
+        self.fills.flush(gpu, dest)?;
+        let mut params = command_words(
+            13,
+            code,
+            0,
+            [
+                top_left.x as f32,
+                top_left.y as f32,
+                source_rect.width as f32,
+                source_rect.height as f32,
+            ],
+            [
+                source_rect.origin.x as f32,
+                source_rect.origin.y as f32,
+                0.0,
+                0.0,
+            ],
+        );
+        params[0] = dest.size.scale;
+        composite.command(gpu, dest, area, Some(source_tex), true, params)?;
+        Ok(true)
+    }
 }
 
 #[derive(Default)]

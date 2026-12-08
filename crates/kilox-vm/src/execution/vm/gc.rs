@@ -854,6 +854,11 @@ impl IntMachine {
             renderer.retain_textures(&mut |owner| {
                 heap_object(&self.objects, ObjectId(owner)).is_some()
             });
+            if let Some(screen) = renderer.resident_screen() {
+                screen.retain_offscreen(&mut |owner| {
+                    heap_object(&self.objects, ObjectId(owner)).is_some()
+                });
+            }
         }
         if !self.player_objects.is_empty() {
             self.player_objects
@@ -865,6 +870,9 @@ impl IntMachine {
                 .retain(|canvas| heap_object(&self.objects, canvas.id).is_some());
             ui.screens
                 .retain(|screen| heap_object(&self.objects, screen.id).is_some());
+            ui.raster
+                .hd_images
+                .retain(|&id| heap_object(&self.objects, id).is_some());
         }
         self.user_instance_field_slots_total = None;
         self.incomplete_clean = true;

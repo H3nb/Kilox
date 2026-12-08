@@ -128,6 +128,7 @@ pub struct Presenter {
     texture: wgpu::Texture,
     bind_group: wgpu::BindGroup,
     sampler: wgpu::Sampler,
+    hd_sampler: wgpu::Sampler,
     gpu_source: Option<(wgpu::Texture, wgpu::BindGroup)>,
     pipeline: wgpu::RenderPipeline,
     upload: Vec<u8>,
@@ -180,7 +181,7 @@ impl Presenter {
         })
         .await
         .map_err(PresentationError::Shader)?;
-        let (texture, bind_group, sampler, pipeline) = checked(device, || {
+        let (texture, bind_group, sampler, hd_sampler, pipeline) = checked(device, || {
             let constants = [
                 ("encode_srgb", f64::from(u8::from(!format.is_srgb()))),
                 ("crt", f64::from(u8::from(effect == Effect::Crt))),
@@ -236,8 +237,14 @@ impl Presenter {
                 min_filter: filter,
                 ..Default::default()
             });
+            let hd_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+                mag_filter: filter,
+                min_filter: wgpu::FilterMode::Linear,
+                mipmap_filter: wgpu::MipmapFilterMode::Linear,
+                ..Default::default()
+            });
             let bind_group = source_binding(device, &pipeline, &sampler, &texture);
-            (texture, bind_group, sampler, pipeline)
+            (texture, bind_group, sampler, hd_sampler, pipeline)
         })
         .await
         .map_err(PresentationError::Resources)?;
@@ -248,6 +255,7 @@ impl Presenter {
             texture,
             bind_group,
             sampler,
+            hd_sampler,
             gpu_source: None,
             pipeline,
             upload,
@@ -328,8 +336,13 @@ impl Presenter {
                     .map_err(PresentationError::Render);
             }
         }
+        let sampler = if source.mip_level_count() > 1 {
+            &self.hd_sampler
+        } else {
+            &self.sampler
+        };
         let binding = checked(&self.device, || {
-            source_binding(&self.device, &self.pipeline, &self.sampler, source)
+            source_binding(&self.device, &self.pipeline, sampler, source)
         })
         .await
         .map_err(PresentationError::Resources)?;
@@ -384,7 +397,7 @@ fn source_binding(
     let view = source.create_view(&wgpu::TextureViewDescriptor {
         format: Some(SOURCE_FORMAT),
         usage: Some(wgpu::TextureUsages::TEXTURE_BINDING),
-        mip_level_count: Some(1),
+        mip_level_count: None,
         ..Default::default()
     });
     device.create_bind_group(&wgpu::BindGroupDescriptor {

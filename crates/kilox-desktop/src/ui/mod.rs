@@ -150,12 +150,12 @@ impl KiloxGuiApp {
 
         let mut resident_screen: Option<PublishedScreen> = None;
         let render_backend_label = if run_cfg.renderer_3d == Renderer::Gpu {
-            let scale = run_cfg.scale_3d.unwrap_or(1);
+            let requested_scale = run_cfg.scale_3d.unwrap_or(1);
             if let Some(gpu) = &self.gpu {
-                let mut renderer = match WgpuRenderer3d::with_screen_scale(
+                let probe = match WgpuRenderer3d::with_screen_scale(
                     gpu.device.clone(),
                     gpu.queue.clone(),
-                    scale,
+                    1,
                 ) {
                     Ok(r) => r,
                     Err(err) => {
@@ -163,12 +163,26 @@ impl KiloxGuiApp {
                         return;
                     }
                 };
-                if let Err(err) =
-                    crate::gpu_3d::check_scale(&renderer, (run_cfg.width, run_cfg.height), scale)
-                {
-                    self.launch_error = Some(err);
-                    return;
-                }
+                let max_scale = probe
+                    .max_screen_scale((run_cfg.width, run_cfg.height), true)
+                    .unwrap_or(1)
+                    .max(1);
+                let scale = requested_scale.min(max_scale);
+                let mut renderer = if scale == 1 {
+                    probe
+                } else {
+                    match WgpuRenderer3d::with_screen_scale(
+                        gpu.device.clone(),
+                        gpu.queue.clone(),
+                        scale,
+                    ) {
+                        Ok(r) => r,
+                        Err(err) => {
+                            self.launch_error = Some(format!("GPU renderer init failed: {err}"));
+                            return;
+                        }
+                    }
+                };
                 renderer.prefer_cpu_immediate_images();
                 match renderer.enable_resident_screen() {
                     Ok(published) => {
@@ -180,16 +194,23 @@ impl KiloxGuiApp {
                     }
                 }
                 runtime.set_renderer_3d(Box::new(renderer));
-                format!(
-                    "GPU ({} · {}) {}x",
-                    gpu.adapter_backend, gpu.adapter_name, scale
-                )
+                if scale < requested_scale {
+                    format!(
+                        "GPU ({} · {}) {}x (clamped from {}x)",
+                        gpu.adapter_backend, gpu.adapter_name, scale, requested_scale
+                    )
+                } else {
+                    format!(
+                        "GPU ({} · {}) {}x",
+                        gpu.adapter_backend, gpu.adapter_name, scale
+                    )
+                }
             } else {
-                if let Err(err) = crate::gpu_3d::install(&mut runtime, scale) {
+                if let Err(err) = crate::gpu_3d::install(&mut runtime, requested_scale) {
                     self.launch_error = Some(err);
                     return;
                 }
-                format!("GPU (Offscreen) {scale}x")
+                format!("GPU (Offscreen) {requested_scale}x")
             }
         } else {
             "CPU / Software".to_owned()

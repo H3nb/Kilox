@@ -214,34 +214,60 @@ impl IntMachine {
                     ui::clipped_region(args, width, height)
                 };
                 if let Some(rect) = rect {
-                    let Some(ObjectRecord {
-                        body: ObjectBody::Image(image),
-                        ..
-                    }) = heap_object(&self.objects, buffer)
-                    else {
-                        return Err(ExecutionError::InvalidHeapState.into());
-                    };
-                    let ui = self.ui.as_mut().expect("existing UI");
-                    let painting = ui.is_painting();
-                    if let Some(screen) = self
-                        .renderer_3d
-                        .as_deref_mut()
-                        .and_then(|renderer| renderer.resident_screen())
-                    {
-                        ui.flush_screen_layer(screen)?;
-                        screen
-                            .flush_game_buffer(&ui.screen, image.surface(), rect, painting)
-                            .map_err(ExecutionError::from)?;
-                        ui.mark_screen_rendered();
-                        if !painting {
-                            ui.publish_raster(self.renderer_3d.as_deref_mut())?;
+                    let is_hd = self.is_hd_image(buffer);
+                    let mut flushed_hd = false;
+                    if is_hd {
+                        let ui = self.ui.as_mut().expect("existing UI");
+                        let painting = ui.is_painting();
+                        if let Some(screen) = self
+                            .renderer_3d
+                            .as_deref_mut()
+                            .and_then(|renderer| renderer.resident_screen())
+                        {
+                            ui.flush_screen_layer(screen)?;
+                            if screen
+                                .flush_hd_game_buffer(&ui.screen, buffer.0, rect, painting)
+                                .map_err(ExecutionError::from)?
+                            {
+                                ui.mark_screen_rendered();
+                                if !painting {
+                                    ui.publish_raster(self.renderer_3d.as_deref_mut())?;
+                                }
+                                flushed_hd = true;
+                            }
                         }
-                    } else {
-                        ui.screen.blit(image.surface(), rect, rect.origin);
                     }
-                    if painting && !ui.raster.published_gpu {
-                        if let Some(presented) = &mut ui.last_completed_screen {
-                            presented.blit(image.surface(), rect, rect.origin);
+                    if !flushed_hd {
+                        self.sync_hd_image_for_read(buffer)?;
+                        let Some(ObjectRecord {
+                            body: ObjectBody::Image(image),
+                            ..
+                        }) = heap_object(&self.objects, buffer)
+                        else {
+                            return Err(ExecutionError::InvalidHeapState.into());
+                        };
+                        let ui = self.ui.as_mut().expect("existing UI");
+                        let painting = ui.is_painting();
+                        if let Some(screen) = self
+                            .renderer_3d
+                            .as_deref_mut()
+                            .and_then(|renderer| renderer.resident_screen())
+                        {
+                            ui.flush_screen_layer(screen)?;
+                            screen
+                                .flush_game_buffer(&ui.screen, image.surface(), rect, painting)
+                                .map_err(ExecutionError::from)?;
+                            ui.mark_screen_rendered();
+                            if !painting {
+                                ui.publish_raster(self.renderer_3d.as_deref_mut())?;
+                            }
+                        } else {
+                            ui.screen.blit(image.surface(), rect, rect.origin);
+                        }
+                        if painting && !ui.raster.published_gpu {
+                            if let Some(presented) = &mut ui.last_completed_screen {
+                                presented.blit(image.surface(), rect, rect.origin);
+                            }
                         }
                     }
                 }

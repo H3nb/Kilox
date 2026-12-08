@@ -2,6 +2,7 @@
 
 mod draw;
 mod geometry;
+mod mipmap;
 mod rescale;
 mod resident;
 mod scale;

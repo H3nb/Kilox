@@ -44,6 +44,7 @@ pub(super) trait GuiController {
 struct RegisteredResidentTexture {
     texture: wgpu::Texture,
     filter: wgpu::FilterMode,
+    mip_level: u32,
     id: egui::TextureId,
 }
 
@@ -208,15 +209,31 @@ impl GpuSurfaceState {
             return;
         };
 
-        let filter = if nearest {
+        let dims = (texture.width(), texture.height());
+        let mip_count = texture.mip_level_count().max(1);
+        // Pick the finest pre-averaged mip level within 2x of the window height
+        // so high-scale HD renders (e.g. 16x = 3840x5120) get true SSAA downsampling
+        // inside egui's single-mip texture sampler instead of point-sampling aliasing.
+        let target_h = self.config.height.max(1);
+        let mut mip_level = 0u32;
+        while mip_level + 1 < mip_count && (dims.1 >> (mip_level + 1)) >= target_h {
+            mip_level += 1;
+        }
+        // When downscaling an HD mipmapped texture (mip_count > 1), linear sampling
+        // on the chosen box-averaged mip produces crisp SSAA text while preserving
+        // integer-aligned pixel-art edges.
+        let downscaling_hd = mip_count > 1 && dims.1 > target_h;
+        let filter = if nearest && !downscaling_hd {
             wgpu::FilterMode::Nearest
         } else {
             wgpu::FilterMode::Linear
         };
-        let dims = (texture.width(), texture.height());
 
         if let Some(existing) = &mut self.resident_tex {
-            if existing.texture == texture && existing.filter == filter {
+            if existing.texture == texture
+                && existing.filter == filter
+                && existing.mip_level == mip_level
+            {
                 controller.set_resident_texture(Some((existing.id, dims)));
                 return;
             }
@@ -224,6 +241,7 @@ impl GpuSurfaceState {
             let view = texture.create_view(&wgpu::TextureViewDescriptor {
                 format: Some(wgpu::TextureFormat::Rgba8Unorm),
                 usage: Some(wgpu::TextureUsages::TEXTURE_BINDING),
+                base_mip_level: mip_level,
                 mip_level_count: Some(1),
                 ..Default::default()
             });
@@ -235,6 +253,7 @@ impl GpuSurfaceState {
             );
             existing.texture = texture;
             existing.filter = filter;
+            existing.mip_level = mip_level;
             controller.set_resident_texture(Some((existing.id, dims)));
             return;
         }
@@ -242,6 +261,7 @@ impl GpuSurfaceState {
         let view = texture.create_view(&wgpu::TextureViewDescriptor {
             format: Some(wgpu::TextureFormat::Rgba8Unorm),
             usage: Some(wgpu::TextureUsages::TEXTURE_BINDING),
+            base_mip_level: mip_level,
             mip_level_count: Some(1),
             ..Default::default()
         });
@@ -251,6 +271,7 @@ impl GpuSurfaceState {
         self.resident_tex = Some(RegisteredResidentTexture {
             texture,
             filter,
+            mip_level,
             id,
         });
         controller.set_resident_texture(Some((id, dims)));

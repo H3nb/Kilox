@@ -78,6 +78,34 @@ pub(super) fn draw_image(
     };
     match target {
         GraphicsTarget::Screen { .. } => {
+            let source_id = machine.objects[img_idx].id;
+            if machine.is_hd_image(source_id) {
+                let (w, h) = match &machine.objects[img_idx].body {
+                    ObjectBody::Image(img) => img.surface().dimensions(),
+                    _ => return Err(ExecutionError::InvalidHeapState.into()),
+                };
+                let state_copy = match &machine.objects[g_idx].body {
+                    ObjectBody::Graphics { state, .. } => state.clone(),
+                    _ => return Err(ExecutionError::InvalidHeapState.into()),
+                };
+                if machine.try_draw_screen_hd_blit(
+                    img_idx,
+                    source_id,
+                    &state_copy,
+                    kilox_graphics::graphics::Region {
+                        x: 0,
+                        y: 0,
+                        width: w as i32,
+                        height: h as i32,
+                    },
+                    manipulation.image_transform(),
+                    Point { x, y },
+                    anchor,
+                )? {
+                    return Ok(None);
+                }
+                machine.sync_hd_image_for_read(source_id)?;
+            }
             let (graphics_obj, source_obj) =
                 distinct_objects_mut(&mut machine.objects, g_idx, img_idx);
             let (ObjectBody::Graphics { state, .. }, ObjectBody::Image(source)) =
@@ -102,6 +130,7 @@ pub(super) fn draw_image(
         GraphicsTarget::Image(target_id) => {
             let target_idx = machine.lcdui_index(Value::Object(target_id), ClassId::Image)?;
             if target_idx == img_idx {
+                machine.sync_hd_image_for_cpu_write(target_id)?;
                 let source_snapshot = match &machine.objects[img_idx].body {
                     ObjectBody::Image(img) => img.surface().clone(),
                     _ => return Err(ExecutionError::InvalidHeapState.into()),
@@ -112,6 +141,35 @@ pub(super) fn draw_image(
                         .map_err(graphics_error)
                 })?;
             } else {
+                let source_id = machine.objects[img_idx].id;
+                let (w, h) = match &machine.objects[img_idx].body {
+                    ObjectBody::Image(img) => img.surface().dimensions(),
+                    _ => return Err(ExecutionError::InvalidHeapState.into()),
+                };
+                let state_copy = match &machine.objects[g_idx].body {
+                    ObjectBody::Graphics { state, .. } => state.clone(),
+                    _ => return Err(ExecutionError::InvalidHeapState.into()),
+                };
+                if machine.try_draw_image_blit_hd(
+                    target_idx,
+                    target_id,
+                    img_idx,
+                    source_id,
+                    &state_copy,
+                    kilox_graphics::graphics::Region {
+                        x: 0,
+                        y: 0,
+                        width: w as i32,
+                        height: h as i32,
+                    },
+                    manipulation.image_transform(),
+                    Point { x, y },
+                    anchor,
+                )? {
+                    return Ok(None);
+                }
+                machine.sync_hd_image_for_read(source_id)?;
+                machine.sync_hd_image_for_cpu_write(target_id)?;
                 let (graphics_obj, target_obj, source_obj) =
                     distinct_three_objects_mut(&mut machine.objects, g_idx, target_idx, img_idx)?;
                 let (
@@ -407,6 +465,11 @@ fn with_graphics(
     };
     match target {
         GraphicsTarget::Image(image_id) => {
+            if read {
+                machine.sync_hd_image_for_read(image_id)?;
+            } else {
+                machine.sync_hd_image_for_cpu_write(image_id)?;
+            }
             let img_idx = machine.lcdui_index(Value::Object(image_id), ClassId::Image)?;
             let (graphics_obj, image_obj) =
                 distinct_objects_mut(&mut machine.objects, g_idx, img_idx);

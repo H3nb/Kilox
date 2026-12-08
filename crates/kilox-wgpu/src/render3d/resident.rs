@@ -4,6 +4,7 @@
 mod composite;
 mod draw2d;
 mod fills;
+mod offscreen;
 mod text_atlas;
 
 use std::sync::{Arc, Mutex};
@@ -11,16 +12,20 @@ use std::sync::{Arc, Mutex};
 use self::{
     composite::Composite,
     draw2d::{Draw2d, Prepared},
+    offscreen::OffscreenPool,
 };
 
 use kilox_host::{
-    render3d::ResidentScreen, DrawBatch3d, DrawCommand2d, PipelineState3d, Rect, RenderError3d,
-    RenderTarget3d, Renderer3d, Surface, Viewport3d,
+    render3d::ResidentScreen, DrawBatch3d, DrawCommand2d, ImageTransform2d, PipelineState3d, Point,
+    Rect, RenderError3d, RenderTarget3d, Renderer3d, Surface, Viewport3d,
 };
 
 use super::{
-    geometry, scale::RasterSize, target::Attachments, upload_color, Gpu, TransferStats3d,
-    WgpuRenderer3d,
+    geometry,
+    mipmap::{self, MipmapGenerator},
+    scale::RasterSize,
+    target::Attachments,
+    upload_color, Gpu, TransferStats3d, WgpuRenderer3d,
 };
 
 /// Presentation handle for the last completed frame on the renderer's device.
@@ -70,11 +75,16 @@ pub(super) struct Screen {
     published_center: bool,
     composite: Composite,
     draw2d: Draw2d,
+    offscreen: OffscreenPool,
+    fills_owner: Option<u64>,
+    mipmaps: MipmapGenerator,
 }
 
 impl Screen {
     pub fn invalidate(&mut self) {
         self.draw2d.fills.discard();
+        self.fills_owner = None;
+        self.offscreen.clear();
         self.seeded = false;
         self.depth_owner = None;
         self.published = None;
@@ -105,6 +115,41 @@ fn copy_color(gpu: &Gpu, source: &Attachments, dest: &Attachments) -> Result<(),
     Ok(())
 }
 
+fn copy_region(
+    gpu: &Gpu,
+    source: &Attachments,
+    dest: &Attachments,
+    logical: geometry::Area,
+) -> Result<(), RenderError3d> {
+    let physical = dest.size.scissor(logical);
+    gpu.checked(|| {
+        let mut encoder = gpu.encoder();
+        let mut src = source.color.as_image_copy();
+        src.origin = wgpu::Origin3d {
+            x: physical.x,
+            y: physical.y,
+            z: 0,
+        };
+        let mut dst = dest.color.as_image_copy();
+        dst.origin = wgpu::Origin3d {
+            x: physical.x,
+            y: physical.y,
+            z: 0,
+        };
+        encoder.copy_texture_to_texture(
+            src,
+            dst,
+            wgpu::Extent3d {
+                width: physical.width,
+                height: physical.height,
+                depth_or_array_layers: 1,
+            },
+        );
+        gpu.queue.submit([encoder.finish()]);
+    })?;
+    Ok(())
+}
+
 fn target((width, height): (u32, u32)) -> RenderTarget3d {
     RenderTarget3d::Screen { width, height }
 }
@@ -121,6 +166,7 @@ impl WgpuRenderer3d {
         }
         let frame = PublishedScreen::default();
         let composite = self.gpu.checked(|| Composite::new(&self.gpu))?;
+        let mipmaps = self.gpu.checked(|| MipmapGenerator::new(&self.gpu))?;
         self.resident = Some(Screen {
             frame: frame.clone(),
             working: None,
@@ -132,6 +178,9 @@ impl WgpuRenderer3d {
             published_center: false,
             composite,
             draw2d: Draw2d::default(),
+            offscreen: OffscreenPool::default(),
+            fills_owner: None,
+            mipmaps,
         });
         Ok(frame)
     }
@@ -181,9 +230,16 @@ impl WgpuRenderer3d {
 
     fn flush_2d(&mut self) -> Result<(), RenderError3d> {
         if let Some(screen) = &mut self.resident {
-            if let Some(working) = &screen.working {
-                screen.draw2d.fills.flush(&self.gpu, working)?;
+            let target = match screen.fills_owner {
+                Some(owner) => screen.offscreen.get(owner),
+                None => screen.working.as_ref(),
+            };
+            if let Some(target) = target {
+                screen.draw2d.fills.flush(&self.gpu, target)?;
+            } else {
+                screen.draw2d.fills.discard();
             }
+            screen.fills_owner = None;
         }
         Ok(())
     }
@@ -208,6 +264,13 @@ impl ResidentScreen for WgpuRenderer3d {
         if matches!(command, Prepared::Empty) {
             return Ok(true);
         }
+        if self
+            .resident
+            .as_ref()
+            .is_some_and(|screen| screen.fills_owner.is_some())
+        {
+            self.flush_2d()?;
+        }
         self.ensure_screen(cpu)?;
         let screen = self
             .resident
@@ -220,6 +283,269 @@ impl ResidentScreen for WgpuRenderer3d {
         screen
             .draw2d
             .submit(&self.gpu, working, &mut screen.composite, command)
+    }
+
+    fn submit_offscreen_2d(
+        &mut self,
+        owner: u64,
+        cpu: &Surface,
+        command: &DrawCommand2d<'_>,
+    ) -> Result<bool, RenderError3d> {
+        if !self.supports_2d_commands() {
+            return Ok(false);
+        }
+        let Some(command) = Prepared::new(cpu.dimensions(), *command)? else {
+            return Ok(false);
+        };
+        if matches!(command, Prepared::Empty) {
+            return Ok(true);
+        }
+        if self
+            .resident
+            .as_ref()
+            .is_some_and(|screen| screen.fills_owner != Some(owner))
+        {
+            self.flush_2d()?;
+        }
+        let screen = self
+            .resident
+            .as_mut()
+            .ok_or(RenderError3d::BackendFailure)?;
+        let Some(target) = screen.offscreen.ensure(
+            &self.gpu,
+            &mut self.rescale,
+            &mut self.transfers,
+            &mut self.stats,
+            owner,
+            cpu,
+            self.screen_scale,
+        )?
+        else {
+            return Ok(false);
+        };
+        let accepted = screen
+            .draw2d
+            .submit(&self.gpu, target, &mut screen.composite, command)?;
+        if accepted {
+            screen.fills_owner = Some(owner);
+        }
+        Ok(accepted)
+    }
+
+    fn compose_offscreen(
+        &mut self,
+        owner: u64,
+        cpu: &Surface,
+        layer: &Surface,
+        rect: Rect,
+    ) -> Result<(), RenderError3d> {
+        let size = cpu.dimensions();
+        let Some(area) = geometry::area(size, rect, Viewport3d::full(size.0, size.1), None) else {
+            return Ok(());
+        };
+        if layer.dimensions().0 != size.0 || layer.dimensions().1 < area.y + area.height {
+            return Err(RenderError3d::TargetMismatch);
+        }
+        self.flush_2d()?;
+        let screen = self
+            .resident
+            .as_mut()
+            .ok_or(RenderError3d::BackendFailure)?;
+        let Some(target) = screen.offscreen.get(owner) else {
+            return Ok(());
+        };
+        screen
+            .composite
+            .layer(&self.gpu, target, layer, area, false)?;
+        self.stats.color_uploads += 1;
+        Ok(())
+    }
+
+    fn blit_offscreen_to_screen(
+        &mut self,
+        cpu: &Surface,
+        source_owner: u64,
+        source_rect: Rect,
+        transform: ImageTransform2d,
+        top_left: Point,
+        clip: Rect,
+    ) -> Result<bool, RenderError3d> {
+        if !self.supports_2d_commands() {
+            return Ok(false);
+        }
+        self.flush_2d()?;
+        if self
+            .resident
+            .as_ref()
+            .and_then(|screen| screen.offscreen.get(source_owner))
+            .is_none()
+        {
+            return Ok(false);
+        }
+        self.ensure_screen(cpu)?;
+        let screen = self
+            .resident
+            .as_mut()
+            .ok_or(RenderError3d::BackendFailure)?;
+        let Some(src) = screen.offscreen.get(source_owner) else {
+            return Ok(false);
+        };
+        let working = screen
+            .working
+            .as_ref()
+            .ok_or(RenderError3d::BackendFailure)?;
+        screen.draw2d.blit_hd(
+            &self.gpu,
+            working,
+            &mut screen.composite,
+            &src.color,
+            src.size.logical,
+            source_rect,
+            transform,
+            top_left,
+            clip,
+        )
+    }
+
+    fn blit_offscreen_to_offscreen(
+        &mut self,
+        dst_owner: u64,
+        dst_cpu: &Surface,
+        src_owner: u64,
+        source_rect: Rect,
+        transform: ImageTransform2d,
+        top_left: Point,
+        clip: Rect,
+    ) -> Result<bool, RenderError3d> {
+        if !self.supports_2d_commands() || dst_owner == src_owner {
+            return Ok(false);
+        }
+        self.flush_2d()?;
+        let screen = self
+            .resident
+            .as_mut()
+            .ok_or(RenderError3d::BackendFailure)?;
+        if screen.offscreen.get(src_owner).is_none() {
+            return Ok(false);
+        }
+        if screen
+            .offscreen
+            .ensure(
+                &self.gpu,
+                &mut self.rescale,
+                &mut self.transfers,
+                &mut self.stats,
+                dst_owner,
+                dst_cpu,
+                self.screen_scale,
+            )?
+            .is_none()
+        {
+            return Ok(false);
+        }
+        let Some(src) = screen.offscreen.get(src_owner) else {
+            return Ok(false);
+        };
+        let Some(dst) = screen.offscreen.get(dst_owner) else {
+            return Ok(false);
+        };
+        screen.draw2d.blit_hd(
+            &self.gpu,
+            dst,
+            &mut screen.composite,
+            &src.color,
+            src.size.logical,
+            source_rect,
+            transform,
+            top_left,
+            clip,
+        )
+    }
+
+    fn flush_hd_game_buffer(
+        &mut self,
+        cpu: &Surface,
+        owner: u64,
+        rect: Rect,
+        during_paint: bool,
+    ) -> Result<bool, RenderError3d> {
+        if !self.supports_2d_commands() {
+            return Ok(false);
+        }
+        let size = cpu.dimensions();
+        let Some(area) = geometry::area(size, rect, Viewport3d::full(size.0, size.1), None) else {
+            return Ok(true);
+        };
+        self.flush_2d()?;
+        let has_matching = self
+            .resident
+            .as_ref()
+            .and_then(|screen| screen.offscreen.get(owner))
+            .is_some_and(|src| {
+                src.size.logical.0 == size.0 && src.size.logical.1 >= area.y + area.height
+            });
+        if !has_matching {
+            return Ok(false);
+        }
+        self.ensure_screen(cpu)?;
+        let screen = self
+            .resident
+            .as_mut()
+            .ok_or(RenderError3d::BackendFailure)?;
+        let Some(src) = screen.offscreen.get(owner) else {
+            return Ok(false);
+        };
+        let working = screen
+            .working
+            .as_ref()
+            .ok_or(RenderError3d::BackendFailure)?;
+        copy_region(&self.gpu, src, working, area)?;
+        if during_paint {
+            if let Some(published) = &screen.published {
+                copy_region(&self.gpu, src, published, area)?;
+                screen.mipmaps.generate(&self.gpu, &published.color)?;
+            }
+        }
+        Ok(true)
+    }
+
+    fn read_offscreen(&mut self, owner: u64, output: &mut Surface) -> Result<bool, RenderError3d> {
+        self.flush_2d()?;
+        let screen = self
+            .resident
+            .as_mut()
+            .ok_or(RenderError3d::BackendFailure)?;
+        let Some(raster) = screen.offscreen.get(owner) else {
+            return Ok(false);
+        };
+        let reduced = if raster.size.scale > 1 {
+            self.rescale
+                .as_mut()
+                .ok_or(RenderError3d::BackendFailure)?
+                .reduce(&self.gpu, raster, false, false)?
+        } else {
+            raster
+        };
+        self.transfers
+            .resolve(&self.gpu, reduced, output, None, &mut self.stats)?;
+        Ok(true)
+    }
+
+    fn invalidate_offscreen(&mut self, owner: u64) {
+        if let Some(screen) = &mut self.resident {
+            if screen.fills_owner == Some(owner) {
+                screen.draw2d.fills.discard();
+                screen.fills_owner = None;
+            }
+            screen.offscreen.remove(owner);
+        }
+    }
+
+    fn retain_offscreen(&mut self, live: &mut dyn FnMut(u64) -> bool) {
+        let _ = self.flush_2d();
+        if let Some(screen) = &mut self.resident {
+            screen.offscreen.retain(live);
+        }
     }
 
     fn compose(&mut self, cpu: &Surface, layer: &Surface, rect: Rect) -> Result<(), RenderError3d> {
@@ -280,6 +606,7 @@ impl ResidentScreen for WgpuRenderer3d {
                 screen
                     .composite
                     .layer(&self.gpu, published, buffer, area, true)?;
+                screen.mipmaps.generate(&self.gpu, &published.color)?;
                 self.stats.color_uploads += 1;
             }
         }
@@ -358,8 +685,15 @@ impl ResidentScreen for WgpuRenderer3d {
             .as_ref()
             .is_none_or(|raster| raster.size != working.size)
         {
+            let levels = mipmap::level_count(working.size.physical, working.size.scale);
             screen.published = Some(self.gpu.checked(|| {
-                Attachments::new(&self.gpu, working.size, false, self.rescale.as_ref())
+                Attachments::new_with_mips(
+                    &self.gpu,
+                    working.size,
+                    false,
+                    levels,
+                    self.rescale.as_ref(),
+                )
             })?);
         }
         let published = screen
@@ -367,6 +701,7 @@ impl ResidentScreen for WgpuRenderer3d {
             .as_ref()
             .ok_or(RenderError3d::BackendFailure)?;
         copy_color(&self.gpu, working, published)?;
+        screen.mipmaps.generate(&self.gpu, &published.color)?;
         screen.published_center = screen.center_read;
         let bytes = [
             screen.working.as_ref(),
@@ -381,7 +716,8 @@ impl ResidentScreen for WgpuRenderer3d {
         .map(attachment_bytes)
         .sum::<u64>()
             + screen.composite.attachment_bytes()
-            + screen.draw2d.attachment_bytes();
+            + screen.draw2d.attachment_bytes()
+            + screen.offscreen.attachment_bytes();
         *screen
             .frame
             .0
@@ -457,7 +793,9 @@ impl ResidentScreen for WgpuRenderer3d {
 
     fn invalidate_color(&mut self) {
         if let Some(screen) = &mut self.resident {
-            screen.draw2d.fills.discard();
+            if screen.fills_owner.is_none() {
+                screen.draw2d.fills.discard();
+            }
             screen.seeded = false;
         }
     }

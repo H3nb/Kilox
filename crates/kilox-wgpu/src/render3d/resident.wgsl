@@ -39,6 +39,11 @@ fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
     } else if params.mode == 12u {
         let p = vec2i(pixel / params.scale) - vec2i(params.bounds.xy);
         source = textureLoad(source_pixels, blit_source(p, vec2i(params.bounds.zw), params.mask), 0);
+    } else if params.mode == 13u {
+        let s = i32(params.scale);
+        let p = vec2i(pixel) - vec2i(params.bounds.xy) * s;
+        let src_pos = blit_source(p, vec2i(params.bounds.zw) * s, params.mask) + vec2i(params.detail.xy) * s;
+        source = textureLoad(source_pixels, src_pos, 0);
     } else {
         source = textureLoad(source_pixels, pixel / params.scale, 0);
     }

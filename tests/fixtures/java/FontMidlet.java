@@ -19,7 +19,7 @@ public final class FontMidlet extends MIDlet {
             byte[] temporary = new byte[1];
             temporary[0] = (byte)i;
         }
-        if (imageGraphics.getFont().getHeight() != 12) return;
+        if (imageGraphics.getFont().getHeight() != 10) return;
         stage = 1;
         Display.getDisplay(this).setCurrent(new FontCanvas());
     }
@@ -27,16 +27,16 @@ public final class FontMidlet extends MIDlet {
     private static boolean configureImage(Graphics graphics) {
         Font normal = Font.getDefaultFont();
         if (graphics.getFont() != normal || Font.getFont(Font.FONT_INPUT_TEXT) != normal
-            || normal.getHeight() != 16 || normal.getBaselinePosition() != 14 || !normal.isPlain()
-            || normal.charWidth('A') != 9 || normal.stringWidth("A\u4e00") != 25) return false;
-        if (normal.charWidth('i') != 4 || normal.charWidth('W') != 12
+            || normal.getHeight() != 12 || normal.getBaselinePosition() != 9 || !normal.isPlain()
+            || normal.charWidth('A') != 6 || normal.stringWidth("A\u4e00") != 18) return false;
+        if (normal.charWidth('i') != 3 || normal.charWidth('W') != 8
             || normal.charWidth('\n') != normal.charWidth('\ufffd')) return false;
         Font font = Font.getFont(Font.FACE_MONOSPACE,
             Font.STYLE_BOLD | Font.STYLE_ITALIC | Font.STYLE_UNDERLINED, Font.SIZE_SMALL);
         if (font.getFace() != Font.FACE_MONOSPACE || font.getSize() != Font.SIZE_SMALL
             || font.getStyle() != 7 || !font.isBold() || !font.isItalic() || !font.isUnderlined()
-            || font.charWidth('A') != 14 || font.charWidth('\u4e00') != 14
-            || font.substringWidth("xA", 1, 1) != 14 || font.charsWidth(new char[] {'A'}, 0, 1) != 14)
+            || font.charWidth('A') != 5 || font.charWidth('\u4e00') != 12
+            || font.substringWidth("xA", 1, 1) != 5 || font.charsWidth(new char[] {'A'}, 0, 1) != 5)
             return false;
         try {
             font.substringWidth("x", 1, 1);
