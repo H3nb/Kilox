@@ -12,7 +12,9 @@ mod analog;
 mod content;
 mod descriptors;
 mod input;
+mod keyboard;
 mod options;
+mod resolution;
 mod storage;
 
 use std::ffi::{c_char, c_uint, c_void};
@@ -27,7 +29,10 @@ use analog::{
     AnalogInput, StickSample, ANALOG_LEFT, ANALOG_RIGHT, ANALOG_X, ANALOG_Y, DEVICE_ANALOG,
 };
 use content::{Game, LoadError};
-use input::{DEVICE_JOYPAD, DEVICE_MASK, DEVICE_POINTER, POINTER_PRESSED, POINTER_X, POINTER_Y};
+use input::{
+    DEVICE_JOYPAD, DEVICE_MASK, DEVICE_POINTER, MAX_TOUCH_POINTERS, POINTER_COUNT, POINTER_PRESSED,
+    POINTER_X, POINTER_Y,
+};
 use options::Options;
 
 const FRAME_RATE: u32 = 60;
@@ -63,7 +68,7 @@ impl Core {
             }
             let mut buttons = 0u16;
             let mut analog = AnalogInput::default();
-            let mut pointer = None;
+            let mut pointers = [None; MAX_TOUCH_POINTERS];
             if let Some(state) = callbacks.input_state {
                 if matches!(self.device, DEVICE_JOYPAD | DEVICE_ANALOG) {
                     for id in 0..16 {
@@ -82,17 +87,31 @@ impl Core {
                         },
                     };
                 }
-                if matches!(self.device, DEVICE_JOYPAD | DEVICE_ANALOG | DEVICE_POINTER)
-                    && state(0, DEVICE_POINTER, 0, POINTER_PRESSED) != 0
-                {
-                    pointer = Some((
-                        state(0, DEVICE_POINTER, 0, POINTER_X),
-                        state(0, DEVICE_POINTER, 0, POINTER_Y),
-                    ));
+                if matches!(self.device, DEVICE_JOYPAD | DEVICE_ANALOG | DEVICE_POINTER) {
+                    let count = usize::try_from(state(0, DEVICE_POINTER, 0, POINTER_COUNT))
+                        .unwrap_or(0)
+                        .min(MAX_TOUCH_POINTERS);
+                    if count > 0 {
+                        for (index, slot) in pointers.iter_mut().enumerate().take(count) {
+                            let idx = index as c_uint;
+                            if state(0, DEVICE_POINTER, idx, POINTER_PRESSED) != 0 {
+                                *slot = Some((
+                                    state(0, DEVICE_POINTER, idx, POINTER_X),
+                                    state(0, DEVICE_POINTER, idx, POINTER_Y),
+                                ));
+                            }
+                        }
+                    } else if state(0, DEVICE_POINTER, 0, POINTER_PRESSED) != 0 {
+                        pointers[0] = Some((
+                            state(0, DEVICE_POINTER, 0, POINTER_X),
+                            state(0, DEVICE_POINTER, 0, POINTER_Y),
+                        ));
+                    }
                 }
             }
             let mut virtual_pointer = None;
-            match game.controls(buttons, analog) {
+            let keyboard_mask = keyboard::held_key_mask();
+            match game.controls(buttons, analog, keyboard_mask) {
                 Ok(outcome) => {
                     if let Some(notice) = outcome.osd_notice {
                         callbacks.osd(notice, 1_500, LOG_INFO);
@@ -101,12 +120,16 @@ impl Core {
                 }
                 Err(error) => callbacks.error(format_args!("Kilox key input: {error}")),
             }
+            if pointers[0].is_none() {
+                pointers[0] = virtual_pointer;
+            }
             game.invalidate_serialize_cache();
-            if let Err(error) = game.input.pointer(
-                pointer.or(virtual_pointer),
-                game.options.dimensions,
-                |x, y, action| game.engine.send_pointer(x, y, action),
-            ) {
+            if let Err(error) =
+                game.input
+                    .pointers(pointers, game.options.dimensions, |id, x, y, action| {
+                        game.engine.send_multi_pointer(id, x, y, action)
+                    })
+            {
                 callbacks.error(format_args!("Kilox pointer input: {error}"));
             }
             if let Err(error) = game.advance() {
@@ -159,6 +182,7 @@ extern "C" fn retro_set_environment(callback: Option<Environment>) {
         if let Some(environment) = callback {
             options::register(environment);
             descriptors::register(environment, Options::DEFAULT);
+            keyboard::register(environment);
         }
     });
 }
@@ -201,6 +225,7 @@ extern "C" fn retro_set_input_state(callback: Option<InputState>) {
 #[unsafe(no_mangle)]
 extern "C" fn retro_init() {
     with_core((), |core| {
+        keyboard::clear();
         core.game = None;
         core.device = DEVICE_JOYPAD;
         core.callbacks.init_log();
@@ -211,7 +236,10 @@ extern "C" fn retro_init() {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 extern "C" fn retro_deinit() {
-    with_core((), |core| *core = Core::new());
+    with_core((), |core| {
+        keyboard::clear();
+        *core = Core::new();
+    });
 }
 
 // SAFETY: The frontend allocates writable storage for retro_system_info.
@@ -301,7 +329,10 @@ unsafe extern "C" fn retro_load_game(info: *const GameInfo) -> bool {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 extern "C" fn retro_unload_game() {
-    with_core((), |core| core.game = None);
+    with_core((), |core| {
+        keyboard::clear();
+        core.game = None;
+    });
 }
 
 // SAFETY: Libretro frame export. AV buffers are borrowed only during callbacks.
@@ -316,6 +347,7 @@ extern "C" fn retro_run() {
 #[unsafe(no_mangle)]
 extern "C" fn retro_reset() {
     with_core((), |core| {
+        keyboard::clear();
         if let Some(game) = core.game.take() {
             match game.restart(core.callbacks) {
                 Ok(game) => core.game = Some(game),
@@ -400,7 +432,10 @@ unsafe extern "C" fn retro_unserialize(data: *const c_void, size: usize) -> bool
         // and `u8` has alignment 1.
         let src = unsafe { std::slice::from_raw_parts(data.cast::<u8>(), size) };
         match game.unserialize(src) {
-            Ok(()) => true,
+            Ok(()) => {
+                keyboard::clear();
+                true
+            }
             Err(error) => {
                 core.callbacks
                     .error(format_args!("Kilox unserialize: {error}"));

@@ -35,7 +35,21 @@ Kilox registers Libretro input descriptors (`RETRO_ENVIRONMENT_SET_INPUT_DESCRIP
 | Left Stick | Arrows 4-way (`-1..-4`), or Keypad 8-way (`1-4, 6-9`) / 4-way (`2/4/6/8`) | Same |
 | Right Stick | Radial Keypad 3×3 (`1–9` around stick, `R3 = 5`) or Virtual Pointer (`R3 = tap`) | Same |
 
-Y and B activate the first and second MIDP commands when available. A touchscreen or mouse configured as the frontend's primary pointer maps to the guest screen.
+Y and B activate the first and second MIDP commands when available. Touchscreen multi-touch (up to 4 contacts via `RETRO_DEVICE_ID_POINTER_COUNT`) maps to MIDP `Canvas.pointer*` and Nokia `MultipointTouch` (`NokiaTouch` profile).
+
+### Physical Keyboard & Direct Touch Overlays (`RETRO_DEVICE_KEYBOARD`)
+
+Kilox registers `RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK` so physical keyboards and RetroArch custom touch overlays map 1:1 without shift modifiers:
+
+| Key | J2ME action |
+| --- | --- |
+| `0`–`9` or Numpad `0`–`9` (`keypad0`–`keypad9`) | Numeric keys `0`–`9` |
+| `*`, Numpad `*` (`kp_multiply`), or `-` | Star (`*`) |
+| `#`, Numpad `+` (`kp_plus`), Numpad `/`, or `=` | Pound (`#`) |
+| Arrow keys (`up` / `down` / `left` / `right`) | Navigation (`-1..-4`) |
+| `Enter`, Numpad Enter, or `Space` | Fire / OK (`-5`) |
+| `F1` or `Q` / `F2` or `E` | Left softkey (`-6`) / Right softkey (`-7`) |
+| `Backspace` or `Delete` | Clear / Back (`-8`) |
 
 ## Core Options
 
@@ -44,7 +58,9 @@ RetroArch displays these under three Core Options v2 categories (**System & Disp
 | Option | Default | Other values | Applies |
 | --- | --- | --- | --- |
 | `kilox_device_profile` | `SonyEricssonK800i` | `Generic`, `NokiaS40`, `NokiaTouch`, `Siemens` | Reload |
-| `kilox_resolution` | `240x320` | `176x220`, `128x160`, `360x640`, `320x240` | Reload |
+| `kilox_resolution` | `240x320` | `96x65`, `128x128`, `128x160`, `132x176`, `176x208`, `176x220`, `208x208`, `240x400`, `240x432`, `320x240`, `352x416`, `360x640`, `400x240`, `480x640`, `480x800`, `480x854`, `640x360`, `800x480`, `custom` (or any `WxH` in `Kilox.opt`) | Reload |
+| `kilox_custom_width` | `240` | `64`–`1024` (used when `kilox_resolution = "custom"`) | Reload |
+| `kilox_custom_height` | `320` | `64`–`1024` (used when `kilox_resolution = "custom"`) | Reload |
 | `kilox_locale` | `en-US` | `en-GB`, `id-ID`, `ja-JP`, `ru-RU`, `zh-CN` | Reload |
 | `kilox_dpad_mode` | `arrows` | `keypad`, `both` | Live |
 | `kilox_left_analog` | `arrows` | `keypad8`, `keypad4`, `off` | Live |
@@ -77,7 +93,8 @@ Install into RetroArch on Android (use the official sideload/GitHub or F-Droid A
 2. Optional metadata: copy `kilox_libretro.info` into `/storage/emulated/0/RetroArch/info/` and point **Settings → Directory → Core Info** to that directory (RetroArch Android defaults Core Info to app-private `/data/user/0/com.retroarch/info`).
 3. In RetroArch, open **Load Core → Install or Restore a Core**, then pick `kilox_libretro_android.so`.
 4. For MIDI music, copy a General MIDI `.sf2` file (up to 256 MiB) to `<RetroArch system dir>/kilox/soundfont.sf2` or `<RetroArch system dir>/default.sf2` (check **Settings → Directory → System/BIOS**, usually `/storage/emulated/0/RetroArch/system`). SoundFont loading works even without `kilox_libretro.info`.
-5. Open **Load Content** and select a standard Java ME `.jar` MIDlet (clean-room test fixtures such as `tests/fixtures/classlib-game-48_0.jar`, `midi-rms-48_0.jar`, and `m3g-world.jar` can be used for a quick smoke check).
+5. *(Recommended for mobile)* Copy the official J2ME phone touch overlay folder `crates/kilox-libretro/overlays/kilox-j2me/` into RetroArch's overlays directory (for example `/storage/emulated/0/RetroArch/overlays/kilox-j2me/`), then select `kilox-j2me.cfg` under **Quick Menu → On-Screen Overlay → Overlay Preset**. Tap **PAD** on the overlay to cycle between **Portrait Keypad**, **Landscape Handheld**, and **Touch-Only Minimal** (for touchscreen MIDlets).
+6. Open **Load Content** and select a standard Java ME `.jar` MIDlet (clean-room test fixtures such as `tests/fixtures/classlib-game-48_0.jar`, `midi-rms-48_0.jar`, and `m3g-world.jar` can be used for a quick smoke check).
 
 ### Testing and performance tips on Android
 

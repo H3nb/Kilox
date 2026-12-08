@@ -7,6 +7,7 @@ use std::ptr::null;
 use kilox_ffi::DeviceProfile;
 
 use crate::abi::{Callbacks, Environment};
+use crate::resolution;
 
 const GET_VARIABLE: c_uint = 15;
 const SET_VARIABLES: c_uint = 16;
@@ -17,6 +18,8 @@ const NUM_CORE_OPTION_VALUES_MAX: usize = 128;
 
 const DEVICE_PROFILE: &CStr = c"kilox_device_profile";
 const RESOLUTION: &CStr = c"kilox_resolution";
+const CUSTOM_WIDTH: &CStr = c"kilox_custom_width";
+const CUSTOM_HEIGHT: &CStr = c"kilox_custom_height";
 const LOCALE: &CStr = c"kilox_locale";
 const DPAD_MODE: &CStr = c"kilox_dpad_mode";
 const LEFT_ANALOG: &CStr = c"kilox_left_analog";
@@ -150,6 +153,12 @@ impl Options {
             return Self::DEFAULT;
         };
         let live = read_live(environment);
+        let custom_width = variable(environment, CUSTOM_WIDTH, resolution::parse_axis).flatten();
+        let custom_height = variable(environment, CUSTOM_HEIGHT, resolution::parse_axis).flatten();
+        let dimensions = variable(environment, RESOLUTION, |value| {
+            resolution::resolve(Some(value), custom_width, custom_height)
+        })
+        .unwrap_or(Self::DEFAULT.dimensions);
         Self {
             device_profile: variable(environment, DEVICE_PROFILE, |value| {
                 match value.to_bytes() {
@@ -161,14 +170,7 @@ impl Options {
                 }
             })
             .unwrap_or(Self::DEFAULT.device_profile),
-            dimensions: variable(environment, RESOLUTION, |value| match value.to_bytes() {
-                b"176x220" => (176, 220),
-                b"128x160" => (128, 160),
-                b"360x640" => (360, 640),
-                b"320x240" => (320, 240),
-                _ => Self::DEFAULT.dimensions,
-            })
-            .unwrap_or(Self::DEFAULT.dimensions),
+            dimensions,
             locale: variable(environment, LOCALE, |value| match value.to_bytes() {
                 b"en-GB" => "en-GB",
                 b"id-ID" => "id-ID",
@@ -261,16 +263,28 @@ fn register_v2(environment: Environment) {
             RESOLUTION,
             c"System > Screen Resolution (Reload)",
             c"Screen Resolution (Reload)",
-            c"Logical phone screen resolution in pixels.",
+            c"Popular J2ME presets, or select Custom for rare resolutions.",
             CAT_SYSTEM,
-            &[
-                (c"240x320", c"240x320 (QVGA Portrait)"),
-                (c"176x220", c"176x220"),
-                (c"128x160", c"128x160"),
-                (c"360x640", c"360x640 (nHD Touch)"),
-                (c"320x240", c"320x240 (QVGA Landscape)"),
-            ],
+            resolution::RESOLUTION_CHOICES,
             c"240x320",
+        ),
+        def_v2(
+            CUSTOM_WIDTH,
+            c"System > Custom Width (Reload)",
+            c"Custom Width (Reload)",
+            c"Used when Screen Resolution is Custom (64-1024; any integer works in .opt).",
+            CAT_SYSTEM,
+            resolution::CUSTOM_WIDTH_CHOICES,
+            c"240",
+        ),
+        def_v2(
+            CUSTOM_HEIGHT,
+            c"System > Custom Height (Reload)",
+            c"Custom Height (Reload)",
+            c"Used when Screen Resolution is Custom (64-1024; any integer works in .opt).",
+            CAT_SYSTEM,
+            resolution::CUSTOM_HEIGHT_CHOICES,
+            c"320",
         ),
         def_v2(
             LOCALE,
@@ -417,10 +431,9 @@ fn register_legacy(environment: Environment) {
             DEVICE_PROFILE,
             c"Device profile; SonyEricssonK800i|Generic|NokiaS40|NokiaTouch|Siemens",
         ),
-        entry(
-            RESOLUTION,
-            c"Resolution (reload content); 240x320|176x220|128x160|360x640|320x240",
-        ),
+        entry(RESOLUTION, resolution::LEGACY_RESOLUTION_VALUE),
+        entry(CUSTOM_WIDTH, resolution::LEGACY_CUSTOM_WIDTH_VALUE),
+        entry(CUSTOM_HEIGHT, resolution::LEGACY_CUSTOM_HEIGHT_VALUE),
         entry(
             LOCALE,
             c"Locale (reload content); en-US|en-GB|id-ID|ja-JP|ru-RU|zh-CN",

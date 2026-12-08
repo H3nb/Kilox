@@ -68,6 +68,18 @@ pub(crate) const DEVICE_POINTER: u32 = 6;
 pub(crate) const POINTER_X: u32 = 0;
 pub(crate) const POINTER_Y: u32 = 1;
 pub(crate) const POINTER_PRESSED: u32 = 2;
+pub(crate) const POINTER_COUNT: u32 = 3;
+pub(crate) const MAX_TOUCH_POINTERS: usize = 4;
+
+/// Returns the `InputState` bitmask bit for a logical J2ME keycode, or `0`.
+pub(crate) fn key_bit(code: i32) -> u32 {
+    if code == 0 {
+        return 0;
+    }
+    KEYS.iter()
+        .position(|&key| key == code)
+        .map_or(0, |index| 1u32 << index)
+}
 
 /// Key transition or repeat emitted toward the Kilox engine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,7 +105,7 @@ pub(crate) struct InputState {
     r2_prev: bool,
     keypad_toggled: bool,
     analog: AnalogState,
-    pointer: Option<(i32, i32)>,
+    pointers: [Option<(i32, i32)>; MAX_TOUCH_POINTERS],
 }
 
 impl InputState {
@@ -114,6 +126,7 @@ impl InputState {
         &mut self,
         buttons: u16,
         analog: AnalogInput,
+        keyboard_mask: u32,
         options: Options,
         mut send: impl FnMut(KeyEvent) -> Result<(), FfiError>,
     ) -> Result<FrameInputOutcome, FfiError> {
@@ -140,7 +153,7 @@ impl InputState {
         };
         self.r2_prev = r2_down;
 
-        let mut next = mapped_buttons(buttons, keypad_active, options);
+        let mut next = mapped_buttons(buttons, keypad_active, options) | keyboard_mask;
 
         // Merge Left Stick input.
         match options.left_analog {
@@ -236,20 +249,26 @@ impl InputState {
         Ok(outcome)
     }
 
-    pub(crate) fn pointer(
+    pub(crate) fn pointers(
         &mut self,
-        next: Option<(i16, i16)>,
+        next: [Option<(i16, i16)>; MAX_TOUCH_POINTERS],
         (width, height): (u32, u32),
-        mut send: impl FnMut(i32, i32, PointerAction) -> Result<(), FfiError>,
+        mut send: impl FnMut(i32, i32, i32, PointerAction) -> Result<(), FfiError>,
     ) -> Result<(), FfiError> {
-        let next = next.map(|(x, y)| (normalize_axis(x, width), normalize_axis(y, height)));
-        match (self.pointer, next) {
-            (None, Some((x, y))) => send(x, y, PointerAction::Pressed)?,
-            (Some(old), Some((x, y))) if old != (x, y) => send(x, y, PointerAction::Dragged)?,
-            (Some((x, y)), None) => send(x, y, PointerAction::Released)?,
-            _ => {}
+        for (slot, sample) in next.into_iter().enumerate() {
+            let normalized =
+                sample.map(|(x, y)| (normalize_axis(x, width), normalize_axis(y, height)));
+            let pointer_id = slot as i32;
+            match (self.pointers[slot], normalized) {
+                (None, Some((x, y))) => send(pointer_id, x, y, PointerAction::Pressed)?,
+                (Some(old), Some((x, y))) if old != (x, y) => {
+                    send(pointer_id, x, y, PointerAction::Dragged)?
+                }
+                (Some((x, y)), None) => send(pointer_id, x, y, PointerAction::Released)?,
+                _ => {}
+            }
+            self.pointers[slot] = normalized;
         }
-        self.pointer = next;
         Ok(())
     }
 }
@@ -328,7 +347,13 @@ mod tests {
         let fire = 1 << 8;
         for sample in [up | fire, up | fire, up | R2, 0] {
             state
-                .update_controls(sample, AnalogInput::default(), Options::DEFAULT, &mut send)
+                .update_controls(
+                    sample,
+                    AnalogInput::default(),
+                    0,
+                    Options::DEFAULT,
+                    &mut send,
+                )
                 .unwrap();
         }
         assert_eq!(
@@ -354,7 +379,13 @@ mod tests {
         };
         for sample in [R2 | (1 << 3) | (1 << 11), R2 | (1 << 11), R2] {
             state
-                .update_controls(sample, AnalogInput::default(), Options::DEFAULT, &mut send)
+                .update_controls(
+                    sample,
+                    AnalogInput::default(),
+                    0,
+                    Options::DEFAULT,
+                    &mut send,
+                )
                 .unwrap();
         }
         assert_eq!(events, [KeyEvent::Pressed(48), KeyEvent::Released(48)]);
@@ -385,7 +416,7 @@ mod tests {
             }, // '9'
         };
         state
-            .update_controls(DPAD_UP | R3, analog, options, |event| {
+            .update_controls(DPAD_UP | R3, analog, 0, options, |event| {
                 events.push(event);
                 Ok(())
             })
@@ -410,7 +441,7 @@ mod tests {
         let mut events = Vec::new();
 
         let first = state
-            .update_controls(R2, AnalogInput::default(), options, |e| {
+            .update_controls(R2, AnalogInput::default(), 0, options, |e| {
                 events.push(e);
                 Ok(())
             })
@@ -419,7 +450,7 @@ mod tests {
 
         // Holding R2 does not re-toggle.
         let held = state
-            .update_controls(R2, AnalogInput::default(), options, |e| {
+            .update_controls(R2, AnalogInput::default(), 0, options, |e| {
                 events.push(e);
                 Ok(())
             })
@@ -428,7 +459,7 @@ mod tests {
 
         // Releasing R2 keeps keypad mode active, so D-Pad Up sends '2'.
         let up_in_keypad = state
-            .update_controls(DPAD_UP, AnalogInput::default(), options, |e| {
+            .update_controls(DPAD_UP, AnalogInput::default(), 0, options, |e| {
                 events.push(e);
                 Ok(())
             })
@@ -438,7 +469,7 @@ mod tests {
 
         // Tapping R2 again disables keypad mode.
         let off = state
-            .update_controls(R2, AnalogInput::default(), options, |e| {
+            .update_controls(R2, AnalogInput::default(), 0, options, |e| {
                 events.push(e);
                 Ok(())
             })
@@ -452,12 +483,18 @@ mod tests {
         let mut repeats = 0usize;
         for _ in 0..(REPEAT_DELAY_FRAMES + REPEAT_INTERVAL_FRAMES * 2) {
             state
-                .update_controls(DPAD_UP, AnalogInput::default(), Options::DEFAULT, |event| {
-                    if event == KeyEvent::Repeated(-1) {
-                        repeats += 1;
-                    }
-                    Ok(())
-                })
+                .update_controls(
+                    DPAD_UP,
+                    AnalogInput::default(),
+                    0,
+                    Options::DEFAULT,
+                    |event| {
+                        if event == KeyEvent::Repeated(-1) {
+                            repeats += 1;
+                        }
+                        Ok(())
+                    },
+                )
                 .unwrap();
         }
         assert_eq!(repeats, 3);
@@ -468,7 +505,7 @@ mod tests {
         let mut repeats_off = 0usize;
         for _ in 0..40 {
             state_off
-                .update_controls(DPAD_UP, AnalogInput::default(), no_repeat, |event| {
+                .update_controls(DPAD_UP, AnalogInput::default(), 0, no_repeat, |event| {
                     if matches!(event, KeyEvent::Repeated(_)) {
                         repeats_off += 1;
                     }
@@ -480,20 +517,20 @@ mod tests {
     }
 
     #[test]
-    fn pointer_edges_clamp_and_release_at_last_position() {
+    fn pointer_edges_clamp_track_multitouch_and_release_at_last_position() {
         let mut state = InputState::default();
         let mut events = Vec::new();
         for sample in [
-            Some((i16::MIN, -0x7fff)),
-            Some((0, 0)),
-            Some((0, 0)),
-            Some((0x7fff, 0x7fff)),
-            None,
-            None,
+            [Some((i16::MIN, -0x7fff)), None, None, None],
+            [Some((0, 0)), Some((0x7fff, -0x7fff)), None, None],
+            [Some((0, 0)), Some((0x7fff, -0x7fff)), None, None],
+            [Some((0x7fff, 0x7fff)), None, None, None],
+            [None, None, None, None],
+            [None, None, None, None],
         ] {
             state
-                .pointer(sample, (240, 320), |x, y, action| {
-                    events.push((x, y, action));
+                .pointers(sample, (240, 320), |id, x, y, action| {
+                    events.push((id, x, y, action));
                     Ok(())
                 })
                 .unwrap();
@@ -501,10 +538,12 @@ mod tests {
         assert_eq!(
             events,
             [
-                (0, 0, PointerAction::Pressed),
-                (120, 160, PointerAction::Dragged),
-                (239, 319, PointerAction::Dragged),
-                (239, 319, PointerAction::Released),
+                (0, 0, 0, PointerAction::Pressed),
+                (0, 120, 160, PointerAction::Dragged),
+                (1, 239, 0, PointerAction::Pressed),
+                (0, 239, 319, PointerAction::Dragged),
+                (1, 239, 0, PointerAction::Released),
+                (0, 239, 319, PointerAction::Released),
             ]
         );
     }

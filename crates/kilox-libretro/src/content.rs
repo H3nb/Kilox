@@ -20,7 +20,6 @@ use crate::{
 };
 
 pub(crate) const AUDIO_FRAMES: usize = (SAMPLE_RATE / FRAME_RATE) as usize;
-static BLACK_FRAME: [u32; 360 * 640] = [0; 360 * 640];
 
 #[derive(Debug)]
 pub(crate) enum LoadError {
@@ -102,6 +101,7 @@ pub(crate) struct Game {
     pub(crate) engine: KiloxEngine,
     pub(crate) input: InputState,
     pub(crate) audio: [i16; AUDIO_FRAMES * 2],
+    black_frame: Vec<u32>,
     command_keys: [bool; 2],
     booting: bool,
     failed: bool,
@@ -115,12 +115,20 @@ impl Game {
         callbacks: Callbacks,
     ) -> Result<Self, LoadError> {
         let (engine, booting) = boot(&jar, options, callbacks)?;
+        let (width, height) = options.dimensions;
+        let pixels_len = width as usize * height as usize;
+        let mut black_frame = Vec::new();
+        black_frame
+            .try_reserve_exact(pixels_len)
+            .map_err(|_| LoadError::Allocation)?;
+        black_frame.resize(pixels_len, 0);
         Ok(Self {
             jar,
             options,
             engine,
             input: InputState::default(),
             audio: [0; AUDIO_FRAMES * 2],
+            black_frame,
             command_keys: [false; 2],
             booting,
             failed: false,
@@ -155,11 +163,16 @@ impl Game {
         &mut self,
         buttons: u16,
         analog: AnalogInput,
+        keyboard_mask: u32,
     ) -> Result<FrameInputOutcome, FfiError> {
         self.invalidate_serialize_cache();
         let options = self.options;
-        self.input
-            .update_controls(buttons, analog, options, |event| match event {
+        self.input.update_controls(
+            buttons,
+            analog,
+            keyboard_mask,
+            options,
+            |event| match event {
                 KeyEvent::Pressed(code) => {
                     let slot = match code {
                         -6 => 0,
@@ -194,7 +207,8 @@ impl Game {
                     }
                     self.engine.send_key_repeat(code)
                 }
-            })
+            },
+        )
     }
 
     pub(crate) fn advance(&mut self) -> Result<(), FfiError> {
@@ -224,7 +238,7 @@ impl Game {
         if pixels.len() == pixels_len {
             pixels
         } else {
-            &BLACK_FRAME[..pixels_len]
+            &self.black_frame
         }
     }
 

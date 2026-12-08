@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod controls;
+
 use std::cell::RefCell;
 use std::ffi::{c_int, CStr, CString};
 use std::fs;
@@ -10,8 +12,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 use crate::content::AUDIO_FRAMES;
+use crate::keyboard::{KeyboardCallback, KeyboardEvent};
 use crate::options::{
     CoreOptionsV2, DpadMode, KeypadShiftMode, LeftAnalogMode, RightAnalogMode, Variable,
+};
+use crate::resolution::{
+    LEGACY_CUSTOM_HEIGHT_VALUE, LEGACY_CUSTOM_WIDTH_VALUE, LEGACY_RESOLUTION_VALUE,
 };
 
 const FIXTURE: &[u8] = include_bytes!("../../../tests/fixtures/android-embedding.jar");
@@ -36,12 +42,13 @@ struct Frontend {
     heard_tone: bool,
     heard_late_audio: bool,
     scalar_samples: usize,
-    options: [Option<&'static CStr>; 9],
+    options: [Option<&'static CStr>; 11],
     registered: Vec<(CString, CString)>,
     core_options_version: c_uint,
     v2_categories: Vec<CString>,
     v2_definitions: Vec<CString>,
     input_descriptors: Vec<(c_uint, c_uint, c_uint, CString)>,
+    keyboard_callback: Option<KeyboardEvent>,
     message_interface_version: c_uint,
     osd_messages: Vec<CString>,
     updated: bool,
@@ -50,6 +57,7 @@ struct Frontend {
     serialization_quirks: Option<u64>,
     right_stick_r3_mode: bool,
     toggle_r2_polls: bool,
+    multitouch_mode: bool,
 }
 
 thread_local! {
@@ -121,6 +129,12 @@ unsafe extern "C" fn environment(command: c_uint, data: *mut c_void) -> bool {
             }
             true
         }
+        12 => {
+            // SAFETY: SET_KEYBOARD_CALLBACK supplies a readable KeyboardCallback.
+            let cb = unsafe { &*data.cast::<KeyboardCallback>() };
+            frontend.keyboard_callback = Some(cb.callback);
+            true
+        }
         15 => {
             // SAFETY: GET_VARIABLE supplies one writable Variable and a valid key.
             let option = unsafe { &mut *data.cast::<Variable>() };
@@ -135,6 +149,8 @@ unsafe extern "C" fn environment(command: c_uint, data: *mut c_void) -> bool {
                 b"kilox_right_analog" => frontend.options[6],
                 b"kilox_keypad_shift" => frontend.options[7],
                 b"kilox_key_repeat" => frontend.options[8],
+                b"kilox_custom_width" => frontend.options[9],
+                b"kilox_custom_height" => frontend.options[10],
                 _ => None,
             };
             option.value = value.map_or(null(), CStr::as_ptr);
@@ -280,17 +296,28 @@ extern "C" fn input_poll() {
 }
 
 extern "C" fn input_state(port: c_uint, device: c_uint, index: c_uint, id: c_uint) -> i16 {
-    let (exercise_input, right_stick_r3_mode, toggle_r2_polls, polls) =
-        FRONTEND.with_borrow(|frontend| {
+    let (exercise_input, right_stick_r3_mode, toggle_r2_polls, multitouch_mode, polls) = FRONTEND
+        .with_borrow(|frontend| {
             (
                 frontend.exercise_input,
                 frontend.right_stick_r3_mode,
                 frontend.toggle_r2_polls,
+                frontend.multitouch_mode,
                 frontend.polls,
             )
         });
     if toggle_r2_polls && (port, device, index, id) == (0, DEVICE_JOYPAD, 0, 13) {
         return i16::from(matches!(polls, 1 | 3));
+    }
+    if multitouch_mode && port == 0 && device == DEVICE_POINTER {
+        return match (index, id, polls) {
+            (0, POINTER_COUNT, 4..=5) => 2,
+            (0, POINTER_PRESSED, 4..=5) => 1,
+            (1, POINTER_PRESSED, 4..=5) => 1,
+            (1, POINTER_X, 4..=5) => 0x4000,
+            (1, POINTER_Y, 4..=5) => -0x4000,
+            _ => 0,
+        };
     }
     if right_stick_r3_mode && port == 0 {
         return match (device, index, id, polls) {
@@ -446,6 +473,8 @@ fn abi_options_control_geometry_and_locale_and_update_frame_budget_live() {
             Some(c"pointer"),
             Some(c"toggle"),
             Some(c"off"),
+            None,
+            None,
         ],
         ..Frontend::default()
     });
@@ -462,10 +491,9 @@ fn abi_options_control_geometry_and_locale_and_update_frame_budget_live() {
                     c"kilox_device_profile",
                     c"Device profile; SonyEricssonK800i|Generic|NokiaS40|NokiaTouch|Siemens"
                 ),
-                (
-                    c"kilox_resolution",
-                    c"Resolution (reload content); 240x320|176x220|128x160|360x640|320x240"
-                ),
+                (c"kilox_resolution", LEGACY_RESOLUTION_VALUE),
+                (c"kilox_custom_width", LEGACY_CUSTOM_WIDTH_VALUE),
+                (c"kilox_custom_height", LEGACY_CUSTOM_HEIGHT_VALUE),
                 (
                     c"kilox_locale",
                     c"Locale (reload content); en-US|en-GB|id-ID|ja-JP|ru-RU|zh-CN"
@@ -518,7 +546,7 @@ fn abi_options_control_geometry_and_locale_and_update_frame_budget_live() {
     });
 
     FRONTEND.with_borrow_mut(|frontend| {
-        frontend.options = [Some(c"unknown"); 9];
+        frontend.options = [Some(c"unknown"); 11];
         frontend.options[3] = Some(c"500000");
         frontend.options[4] = Some(c"both");
         frontend.options[8] = Some(c"on");
@@ -724,99 +752,6 @@ fn abi_serializes_and_unserializes_state_including_padded_buffers_and_rejects_co
 
     retro_unload_game();
     assert_eq!(retro_serialize_size(), 0);
-    retro_deinit();
-}
-
-#[test]
-fn abi_registers_core_options_v2_descriptors_and_osd_messages() {
-    let _serial = ABI_TEST.lock().unwrap_or_else(|poison| poison.into_inner());
-    let mut opts = [None; 9];
-    opts[7] = Some(c"toggle");
-    init_frontend(Frontend {
-        options: opts,
-        core_options_version: 2,
-        message_interface_version: 1,
-        toggle_r2_polls: true,
-        ..Frontend::default()
-    });
-    FRONTEND.with_borrow(|frontend| {
-        assert!(frontend.registered.is_empty());
-        let cats: Vec<_> = frontend
-            .v2_categories
-            .iter()
-            .map(CString::as_c_str)
-            .collect();
-        assert_eq!(cats, [c"system", c"controls", c"performance"]);
-        let defs: Vec<_> = frontend
-            .v2_definitions
-            .iter()
-            .map(CString::as_c_str)
-            .collect();
-        assert_eq!(defs.len(), 9);
-        assert_eq!(frontend.input_descriptors.len(), 20);
-    });
-
-    assert!(load_bytes(FIXTURE));
-    // Missing SoundFont emitted an OSD toast, and descriptors reflect Toggle shift.
-    FRONTEND.with_borrow(|frontend| {
-        assert!(frontend
-            .osd_messages
-            .iter()
-            .any(|msg| msg.to_str().unwrap().contains("SoundFont")));
-        assert!(frontend
-            .input_descriptors
-            .iter()
-            .any(|&(_, _, id, ref d)| id == 13 && d.as_c_str() == c"Keypad Shift (Toggle)"));
-    });
-
-    // Polls 1 and 3 tap R2 in Toggle mode -> OSD ON then OSD OFF.
-    for _ in 0..4 {
-        retro_run();
-    }
-    FRONTEND.with_borrow(|frontend| {
-        let messages: Vec<_> = frontend
-            .osd_messages
-            .iter()
-            .map(CString::as_c_str)
-            .collect();
-        assert!(messages.contains(&c"Kilox: Keypad Mode ON"));
-        assert!(messages.contains(&c"Kilox: Keypad Mode OFF"));
-    });
-
-    // Live control option update re-registers descriptors.
-    FRONTEND.with_borrow_mut(|frontend| {
-        frontend.options[4] = Some(c"keypad");
-        frontend.updated = true;
-    });
-    retro_run();
-    FRONTEND.with_borrow(|frontend| {
-        assert!(frontend
-            .input_descriptors
-            .iter()
-            .any(|&(_, _, id, ref d)| id == 4 && d.as_c_str() == c"Keypad 2 (Up)"));
-    });
-    retro_unload_game();
-    retro_deinit();
-}
-
-#[test]
-fn abi_radial_keypad_r3_drives_numeric_five_on_guest_canvas() {
-    let _serial = ABI_TEST.lock().unwrap_or_else(|poison| poison.into_inner());
-    init_frontend(Frontend {
-        right_stick_r3_mode: true,
-        ..Frontend::default()
-    });
-    assert!(load_bytes(FIXTURE));
-    for _ in 0..10 {
-        retro_run();
-    }
-    FRONTEND.with_borrow(|frontend| {
-        assert_eq!(
-            frontend.last_video,
-            [0x193049, 0x41baf2, 0xeabe33, 0x43c780]
-        );
-    });
-    retro_unload_game();
     retro_deinit();
 }
 
