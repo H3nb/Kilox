@@ -2,7 +2,7 @@
 
 **Version:** 2.2 (2026-12-07)
 
-**Current baseline:** 13-crate Rust workspace (119,240 LOC across 251 files in `crates/*/src/`; `kilox-vm` at 65,780 LOC across 105 files), 258 clean-room Java sources (22,157 LOC) in `classlib/src/`, verified against primary specifications for CLDC 1.1 (JSR-139), MIDP 2.0/2.1 (JSR-118), JSR-120/205, JSR-82, JSR-135, JSR-184, JSR-239, Nokia UI 1.0–2.0, and HI Corporation Micro3D V3.
+**Current baseline:** 13-crate Rust workspace, 262 clean-room Java sources in `classlib/src/`, verified against primary specifications for CLDC 1.1 (JSR-139), MIDP 2.0/2.1 (JSR-118), JSR-120/205, JSR-82, JSR-135, JSR-184, JSR-239, Nokia UI 1.0–2.0, and HI Corporation Micro3D V3.
 
 **Long-term target:** Cross-platform Java ME VM (Desktop, Android/iOS, Console, Web/WASM, Libretro/RetroArch) with a pure **CLDC 1.0/1.1** core and pluggable profiles (**MIDP 2.0/2.1** first, followed by **DoJa/Star** and **WIPI-Java** after MIDP matures; CLDC 8 and native WIPI-C are out of scope).
 
@@ -54,8 +54,8 @@ Phase 4 (Real-Workload Compatibility First; Speculative APIs On-Demand)
     P4.3 (JSR-184 M3G 1.1 & Mascot Capsule V3 / Audit E.1) — DONE
     P4.4 (Nokia UI 1.0–2.0 non-OS, DirectGraphics, Sound, Multi-Touch / Audit E.3) — DONE
   Priority 2 (Lightweight MMAPI & catalog-driven vendors):
-    P4.2a (Honest MMAPI properties, MetaDataControl, StopTimeControl, clean video/capture rejection) ◄── NEXT
-    P4.5  (Vodafone/Siemens audio-2D & sandboxed JSR-75 FileConnection)
+    P4.2a (Honest MMAPI properties, MetaDataControl, StopTimeControl, clean video/capture rejection) — DONE
+    P4.5  (Vodafone/Siemens audio-2D & sandboxed JSR-75 FileConnection) ◄── NEXT
   On-Demand (Only when triggered by real game/frontend needs):
     P4.1  (JSR-120/205 SMS & JSR-82 Bluetooth host traits)
     P4.2b (Optional VideoDecoder, CameraCapture, AudioCapture host traits)
@@ -182,8 +182,13 @@ These items are independent of feature phases and should be closed whenever the 
 ### Priority 2 — Lightweight MMAPI & Catalog-Driven Vendors
 
 #### `P4.2a` · Honest MMAPI Properties & Lightweight Controls
-- **Target files:** `crates/kilox-midp/src/session/device.rs`, `crates/kilox-vm/src/execution/{cldc/system.rs,midp_media/}`, `classlib/src/javax/microedition/media/control/*.java`.
-- **Implementation:** Expose accurate capability properties (`supports.mixing=true`, `audio.encodings`, dynamic `supports.audio.capture` / `supports.video.capture` tied to installed host adapters), complete `MetaDataControl` and `StopTimeControl`, and verify clean `MediaException` rejection for unsupported video/capture locators so games skip cutscenes cleanly without crashing.
+- **Status:** Done.
+- **Primary references:** JSR-135 MMAPI 1.1 specification (`javax.microedition.media` system properties, `PlayerListener.STOPPED_AT_TIME`, `MetaDataControl`, `StopTimeControl`).
+- **Implemented:**
+  1. **Honest JSR-135 system properties (`crates/kilox-vm/src/execution/{vm/types.rs,cldc/system.rs}`, `crates/kilox-midp/src/session.rs`):** Exposed `supports.mixing="true"` and dynamic `supports.audio.capture` / `supports.video.capture` / `supports.recording` (default `"false"`, wired through `SessionServiceHandler` hooks for future `P4.2b` host adapters), keeping `audio.encodings`, `video.encodings`, `video.snapshot.encodings`, and `streamable.contents` at `null` while capture/streaming remain unsupported.
+  2. **Bounded metadata extraction (`crates/kilox-host/src/audio.rs`, `crates/kilox-audio/src/{metadata.rs,decode.rs}`):** Added default `AudioDecoder::extract_metadata` (`MAX_METADATA_ENTRIES = 16`, `MAX_METADATA_KEY_BYTES = 64`, `MAX_METADATA_VALUE_BYTES = 256`) with panic-free parsers for WAV `LIST/INFO`, MP3 ID3v2.2/2.3/2.4 + ID3v1 fallback, SMF MIDI meta events (`0xFF 0x02`/`0x03`), iMelody (`NAME:`/`COMPOSER:`), Nokia OTA (`BasicSongType`), and ISO-BMFF `moov/udta/meta/ilst`.
+  3. **`MetaDataControl`, `StopTimeControl`, & Snapshot v2 (`crates/kilox-vm/src/execution/midp_media/`, `crates/kilox-vm/src/execution/snapshot/media_ui.rs`, `classlib/src/javax/microedition/media/control/`):** Implemented `MetaDataControl` (exposed only when metadata keys exist; `null`/unknown key throws `IllegalArgumentException`, closed player throws `IllegalStateException`) and `StopTimeControl` (`RESET = Long.MAX_VALUE`, virtual-clock deadline scaling with `RateControl`/`TempoControl`, `PlayerListener.STOPPED_AT_TIME` boxed `Long` delivery, immediate stop when `stopTime <= position`, auto-reset after firing, double-set `IllegalStateException` while started), plus `SNAPSHOT_SCHEMA_VERSION = 2` preserving active `stop_time`, `metadata`, and queued `StoppedAtTime` events.
+- **Verification:** Unit suites in `kilox-audio` (`metadata::tests`) and `kilox-vm` (`midp_media::player::tests`), plus clean-room guest & snapshot suite [`tests/mmapi_controls_tests.rs`](../tests/mmapi_controls_tests.rs) (`MmapiControlsProbe.java`) covering MMAPI properties, WAV/MIDI/MP3 metadata, `StopTimeControl`, clean `MediaException` rejection of capture/RTSP/video MIME and video-only 3GP, `null` `VideoControl`/`RecordControl`, and mid-playback snapshot round-trip.
 
 #### `P4.5` · Additional Vendors & Sandboxed JSR-75 (Catalog-Driven)
 - **Implementation:**

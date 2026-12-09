@@ -18,6 +18,7 @@ pub(in crate::execution) enum Kind {
     Closed,
     Volume,
     Error,
+    StoppedAtTime,
 }
 
 impl Kind {
@@ -29,6 +30,7 @@ impl Kind {
             Self::Closed => b"closed",
             Self::Volume => b"volumeChanged",
             Self::Error => b"error",
+            Self::StoppedAtTime => b"stoppedAtTime",
         }
     }
 }

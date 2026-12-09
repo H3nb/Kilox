@@ -31,6 +31,13 @@ pub enum AudioDecodeError {
     AllocationFailed,
 }
 
+/// Maximum number of metadata entries retained per MMAPI Player.
+pub const MAX_METADATA_ENTRIES: usize = 16;
+/// Maximum UTF-8 byte length of a single metadata key.
+pub const MAX_METADATA_KEY_BYTES: usize = 64;
+/// Maximum UTF-8 byte length of a single metadata value.
+pub const MAX_METADATA_VALUE_BYTES: usize = 256;
+
 /// Bounded, synchronous decode or probe on the VM owner thread.
 /// `None` requests format detection. A hint constrains the container or stream
 /// accepted, while the returned variant identifies its playback representation.
@@ -40,6 +47,13 @@ pub trait AudioDecoder: Send {
         bytes: &[u8],
         hint: Option<AudioFormat>,
     ) -> Result<DecodedAudio, AudioDecodeError>;
+
+    /// Extracts bounded, deterministic `(key, value)` JSR-135 `MetaDataControl` pairs
+    /// from an encoded audio payload. Hosts or custom decoders that do not parse tags
+    /// inherit the default empty implementation.
+    fn extract_metadata(&self, _bytes: &[u8], _hint: Option<AudioFormat>) -> Vec<(String, String)> {
+        Vec::new()
+    }
 }
 
 /// Interleaved signed 16-bit samples at the source rate.

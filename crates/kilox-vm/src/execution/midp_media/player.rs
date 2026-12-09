@@ -122,12 +122,18 @@ pub(in crate::execution) struct Player {
     pub rate_milli: i32,
     pub tempo_milli: i32,
     pub pitch_milli: i32,
+    pub stop_time: Option<u64>,
+    pub metadata: Box<[(Box<str>, Box<str>)]>,
     pub midi_state: Option<Box<MidiDeviceState>>,
     pub(in crate::execution) events: Events,
 }
 
 impl Player {
-    pub(super) fn new(clip: MediaClip, source: Option<ObjectId>) -> Self {
+    pub(super) fn new(
+        clip: MediaClip,
+        source: Option<ObjectId>,
+        metadata: Box<[(Box<str>, Box<str>)]>,
+    ) -> Self {
         let midi_state = clip
             .is_midi_device()
             .then(|| Box::new(MidiDeviceState::default()));
@@ -144,6 +150,8 @@ impl Player {
             rate_milli: DEFAULT_RATE_MILLI,
             tempo_milli: DEFAULT_TEMPO_MILLI,
             pitch_milli: 0,
+            stop_time: None,
+            metadata,
             midi_state,
             events: Events::default(),
         }
@@ -193,39 +201,79 @@ impl Player {
         }
     }
 
+    fn active_stop_target(&self) -> Option<u64> {
+        let target = self.stop_time?;
+        if self.is_midi_device() || target <= self.duration() {
+            Some(target)
+        } else {
+            None
+        }
+    }
+
     pub fn deadline(&self) -> Option<u64> {
-        if self.phase != Phase::Started || self.is_midi_device() {
+        if self.phase != Phase::Started {
             return None;
         }
+        if self.is_midi_device() {
+            let target = self.stop_time?;
+            let left_virtual = u128::from(target.saturating_sub(self.position));
+            let deadline = u128::from(self.anchor) + left_virtual;
+            return (deadline <= u128::from(MAX_VIRTUAL_NANOS)).then_some(deadline as u64);
+        }
         let duration = self.duration();
-        let left_media = if self.events.listeners.is_empty() {
-            self.available_time(duration)?
+        let stop_left_media = self
+            .active_stop_target()
+            .map(|target| u128::from(target.saturating_sub(self.position)));
+        let normal_left_media = if self.events.listeners.is_empty() {
+            self.available_time(duration)
         } else {
-            u128::from(duration - self.position)
+            Some(u128::from(duration.saturating_sub(self.position)))
+        };
+        let left_media = match (normal_left_media, stop_left_media) {
+            (Some(a), Some(b)) => a.min(b),
+            (Some(a), None) => a,
+            (None, Some(b)) => b,
+            (None, None) => return None,
         };
         let left_virtual = self.scale_media_to_virtual(left_media);
         let deadline = u128::from(self.anchor) + left_virtual;
         (deadline <= u128::from(MAX_VIRTUAL_NANOS)).then_some(deadline as u64)
     }
 
-    /// Current offset and outstanding passes at an explicit session-clock instant.
-    pub fn project(&self, now: u64) -> (u64, i32, bool) {
+    fn project_with_stop(&self, now: u64) -> (u64, i32, bool, bool) {
         if self.phase != Phase::Started {
-            return (self.position, self.remaining, false);
+            return (self.position, self.remaining, false, false);
         }
         if self.is_midi_device() {
             let elapsed = now.saturating_sub(self.anchor);
-            return (self.position.saturating_add(elapsed), -1, true);
+            if let Some(target) = self.stop_time {
+                if self.position >= target {
+                    return (self.position, -1, false, true);
+                }
+                if u128::from(self.position) + u128::from(elapsed) >= u128::from(target) {
+                    return (target, -1, false, true);
+                }
+            }
+            return (self.position.saturating_add(elapsed), -1, true, false);
         }
         let duration = self.duration();
         let elapsed_media = self.scale_virtual_to_media(now.saturating_sub(self.anchor));
+        if let Some(target) = self.active_stop_target() {
+            if self.position >= target {
+                return (self.position, self.remaining, false, true);
+            }
+            let needed = u128::from(target - self.position);
+            if elapsed_media >= needed {
+                return (target, self.remaining, false, true);
+            }
+        }
         let within = elapsed_media + u128::from(self.position);
         if duration == 0
             || self
                 .available_time(duration)
                 .is_some_and(|limit| elapsed_media >= limit)
         {
-            return (duration, self.loops, false);
+            return (duration, self.loops, false, false);
         }
         let complete = within / u128::from(duration);
         let position = (within % u128::from(duration)) as u64;
@@ -234,15 +282,24 @@ impl Player {
         } else {
             self.remaining - complete as i32
         };
-        (position, remaining, true)
+        (position, remaining, true, false)
+    }
+
+    /// Current offset and outstanding passes at an explicit session-clock instant.
+    pub fn project(&self, now: u64) -> (u64, i32, bool) {
+        let (position, remaining, playing, _) = self.project_with_stop(now);
+        (position, remaining, playing)
     }
 
     pub fn sync(&mut self, now: u64) {
         if self.phase == Phase::Started {
-            let (position, remaining, playing) = self.project(now);
+            let (position, remaining, playing, hit_stop_time) = self.project_with_stop(now);
             self.position = position;
             self.remaining = remaining;
             self.anchor = if playing { now } else { 0 };
+            if hit_stop_time {
+                self.stop_time = None;
+            }
             if !playing {
                 self.phase = Phase::Prefetched;
                 self.reset_midi_playback();
@@ -251,27 +308,41 @@ impl Player {
     }
 
     pub(super) fn sync_due(&mut self, now: u64) -> Result<(), ExecutionError> {
+        if self.phase != Phase::Started {
+            return Ok(());
+        }
+        let (position, _, _, hit_stop_time) = self.project_with_stop(now);
+        if hit_stop_time {
+            if !self.events.listeners.is_empty() {
+                self.events.reserve(1)?;
+                self.events.emit(Kind::StoppedAtTime, position);
+            }
+            self.sync(now);
+            return Ok(());
+        }
         if self.is_midi_device() {
             self.sync(now);
             return Ok(());
         }
         if !self.events.listeners.is_empty() {
             let duration = self.duration();
-            let elapsed_media = self.scale_virtual_to_media(now.saturating_sub(self.anchor))
-                + u128::from(self.position);
-            let crossed = elapsed_media / u128::from(duration);
-            let ends = if self.remaining == -1 {
-                crossed
-            } else {
-                crossed.min(self.remaining as u128)
-            };
-            if ends > 0 {
-                let ends_playback = self.remaining != -1 && ends == self.remaining as u128;
-                self.events.reserve(ends * 2 - u128::from(ends_playback))?;
-                for pass in 0..ends {
-                    self.events.emit(Kind::End, duration);
-                    if !ends_playback || pass + 1 < ends {
-                        self.events.emit(Kind::Started, 0);
+            if duration > 0 {
+                let elapsed_media = self.scale_virtual_to_media(now.saturating_sub(self.anchor))
+                    + u128::from(self.position);
+                let crossed = elapsed_media / u128::from(duration);
+                let ends = if self.remaining == -1 {
+                    crossed
+                } else {
+                    crossed.min(self.remaining as u128)
+                };
+                if ends > 0 {
+                    let ends_playback = self.remaining != -1 && ends == self.remaining as u128;
+                    self.events.reserve(ends * 2 - u128::from(ends_playback))?;
+                    for pass in 0..ends {
+                        self.events.emit(Kind::End, duration);
+                        if !ends_playback || pass + 1 < ends {
+                            self.events.emit(Kind::Started, 0);
+                        }
                     }
                 }
             }
@@ -302,7 +373,7 @@ impl Player {
         }
     }
 
-    fn reset_midi_playback(&mut self) {
+    pub(super) fn reset_midi_playback(&mut self) {
         let standalone = self.is_midi_device();
         if let Some(midi) = &mut self.midi_state {
             midi.reset_playback(standalone);
@@ -353,6 +424,8 @@ pub(super) fn closed() -> Player {
         rate_milli: DEFAULT_RATE_MILLI,
         tempo_milli: DEFAULT_TEMPO_MILLI,
         pitch_milli: 0,
+        stop_time: None,
+        metadata: Box::new([]),
         midi_state: None,
         events: Events::default(),
     }
@@ -371,6 +444,7 @@ mod tests {
                 samples: Box::new([123, 456]),
             }),
             None,
+            Box::new([]),
         );
         player.loops = 2;
         player.remaining = 2;
@@ -383,5 +457,57 @@ mod tests {
         player.sync(10_000_000);
         assert_eq!(player.phase, Phase::Prefetched);
         assert_eq!(player.position, 2_000_000);
+    }
+
+    #[test]
+    fn stop_time_halts_mid_playback_scales_with_rate_and_auto_resets() {
+        // 4 samples at 1_000 Hz = 4_000_000 ns (4 ms) duration.
+        let mut player = Player::new(
+            MediaClip::Wave(PcmClip {
+                rate: 1_000,
+                channels: 1,
+                samples: Box::new([1, 2, 3, 4]),
+            }),
+            None,
+            Box::new([]),
+        );
+        player.loops = -1;
+        player.remaining = -1;
+        player.rate_milli = 200_000; // 2.0x speed
+        player.stop_time = Some(2_000_000); // stop at 2 ms media time
+        player.events.add(ObjectId(7)).expect("add listener");
+
+        player.start(10_000_000);
+        // 2 ms media time at 2.0x speed = 1 ms virtual time.
+        assert_eq!(player.deadline(), Some(11_000_000));
+
+        player.sync_due(11_000_000).expect("sync due");
+        assert_eq!(player.phase, Phase::Prefetched);
+        assert_eq!(player.position, 2_000_000);
+        assert_eq!(player.stop_time, None);
+        assert_eq!(player.events.pending.len(), 1);
+        assert_eq!(player.events.pending[0].kind, Kind::StoppedAtTime);
+        assert_eq!(player.events.pending[0].position, 2_000_000);
+    }
+
+    #[test]
+    fn stop_time_supports_midi_device_and_immediate_past_stop() {
+        let mut player = Player::new(MediaClip::MidiDevice, None, Box::new([]));
+        player.events.add(ObjectId(9)).expect("add listener");
+        player.stop_time = Some(500_000);
+        player.start(1_000_000);
+        assert_eq!(player.deadline(), Some(1_500_000));
+        player.sync_due(1_500_000).expect("sync due");
+        assert_eq!(player.phase, Phase::Prefetched);
+        assert_eq!(player.position, 500_000);
+        assert_eq!(player.stop_time, None);
+        assert_eq!(player.events.pending[0].kind, Kind::StoppedAtTime);
+
+        // Starting with stop_time <= current position stops immediately and resets stop_time.
+        player.stop_time = Some(200_000);
+        player.start(2_000_000);
+        assert_eq!(player.phase, Phase::Prefetched);
+        assert_eq!(player.position, 500_000);
+        assert_eq!(player.stop_time, None);
     }
 }

@@ -1154,6 +1154,26 @@ impl SessionServiceHandler for ServiceState<'_, '_, '_> {
             Some(self.locale.as_bytes())
         } else if matches("microedition.m3g.version") || matches("microedition.media.version") {
             Some(b"1.1")
+        } else if matches("supports.mixing") {
+            Some(b"true")
+        } else if matches("supports.audio.capture") {
+            Some(if self.audio_capture_supported() {
+                b"true"
+            } else {
+                b"false"
+            })
+        } else if matches("supports.video.capture") {
+            Some(if self.video_capture_supported() {
+                b"true"
+            } else {
+                b"false"
+            })
+        } else if matches("supports.recording") {
+            Some(if self.media_recording_supported() {
+                b"true"
+            } else {
+                b"false"
+            })
         } else {
             self.device_profile.system_property(key)
         }

@@ -5,7 +5,8 @@ use std::collections::VecDeque;
 
 use kilox_host::audio::{
     AacClip, LiveMidiEvent, MidiClip, Mp3Clip, PcmClip, MAX_DECODED_AUDIO_BYTES,
-    MAX_ENCODED_AUDIO_BYTES, MAX_LIVE_MIDI_BACKLOG,
+    MAX_ENCODED_AUDIO_BYTES, MAX_LIVE_MIDI_BACKLOG, MAX_METADATA_ENTRIES, MAX_METADATA_KEY_BYTES,
+    MAX_METADATA_VALUE_BYTES,
 };
 
 use super::objects::{
@@ -114,6 +115,15 @@ pub(super) fn write_player(
     enc.write_i32(player.rate_milli)?;
     enc.write_i32(player.tempo_milli)?;
     enc.write_i32(player.pitch_milli)?;
+    enc.write_bool(player.stop_time.is_some())?;
+    if let Some(stop_time) = player.stop_time {
+        enc.write_u64(stop_time)?;
+    }
+    enc.write_usize(player.metadata.len())?;
+    for (key, value) in player.metadata.iter() {
+        enc.write_len_bytes(key.as_bytes())?;
+        enc.write_len_bytes(value.as_bytes())?;
+    }
 
     match &player.midi_state {
         None => enc.write_bool(false)?,
@@ -229,6 +239,23 @@ pub(super) fn read_player(dec: &mut Decoder<'_>) -> Result<media::Player, Snapsh
     let rate_milli = dec.read_i32()?;
     let tempo_milli = dec.read_i32()?;
     let pitch_milli = dec.read_i32()?;
+    let stop_time = if dec.read_bool()? {
+        Some(dec.read_u64()?)
+    } else {
+        None
+    };
+    let metadata_len = dec.read_usize(MAX_METADATA_ENTRIES)?;
+    let mut metadata = Vec::new();
+    metadata
+        .try_reserve_exact(metadata_len)
+        .map_err(|_| SnapshotError::AllocationFailed)?;
+    for _ in 0..metadata_len {
+        let key_bytes = dec.read_len_bytes(MAX_METADATA_KEY_BYTES)?;
+        let val_bytes = dec.read_len_bytes(MAX_METADATA_VALUE_BYTES)?;
+        let key = String::from_utf8(key_bytes).map_err(|_| SnapshotError::CorruptData)?;
+        let val = String::from_utf8(val_bytes).map_err(|_| SnapshotError::CorruptData)?;
+        metadata.push((key.into_boxed_str(), val.into_boxed_str()));
+    }
 
     let midi_state = if dec.read_bool()? {
         let vol = dec.read_array::<16>()?;
@@ -273,6 +300,7 @@ pub(super) fn read_player(dec: &mut Decoder<'_>) -> Result<media::Player, Snapsh
             3 => media::EventKind::Closed,
             4 => media::EventKind::Volume,
             5 => media::EventKind::Error,
+            6 => media::EventKind::StoppedAtTime,
             _ => return Err(SnapshotError::CorruptData),
         };
         let pos = dec.read_u64()?;
@@ -322,6 +350,8 @@ pub(super) fn read_player(dec: &mut Decoder<'_>) -> Result<media::Player, Snapsh
         rate_milli,
         tempo_milli,
         pitch_milli,
+        stop_time,
+        metadata: metadata.into_boxed_slice(),
         midi_state,
         events: media::PlayerEvents {
             listeners,

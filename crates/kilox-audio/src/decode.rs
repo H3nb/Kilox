@@ -55,6 +55,14 @@ impl AudioDecoder for MediaDecoder {
             _ => Err(AudioDecodeError::Invalid),
         }
     }
+
+    fn extract_metadata(&self, bytes: &[u8], hint: Option<AudioFormat>) -> Vec<(String, String)> {
+        if bytes.len() > MAX_ENCODED_AUDIO_BYTES {
+            return Vec::new();
+        }
+        let format = hint.unwrap_or_else(|| detect(bytes));
+        crate::metadata::extract(bytes, format)
+    }
 }
 
 fn detect(bytes: &[u8]) -> AudioFormat {

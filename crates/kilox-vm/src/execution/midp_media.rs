@@ -29,6 +29,7 @@ use crate::execution::vm::{
     PrepareError, PrepareErrorKind, ReturnType, SchedulerMachine, SessionServiceHandler, Step,
     TraceCategory, Value, ValueType,
 };
+pub(super) use controls::{invoke_control_native, metadata_keys_allocation};
 use events::Kind;
 pub(super) use events::{Delivery as EventDelivery, Events as PlayerEvents, Kind as EventKind};
 pub use midi_device::LiveMidiEvent;
@@ -84,6 +85,8 @@ const KILOX_RATE_CONTROL: &[u8] = b"javax/microedition/media/control/KiloxRateCo
 const KILOX_TEMPO_CONTROL: &[u8] = b"javax/microedition/media/control/KiloxTempoControl";
 const KILOX_PITCH_CONTROL: &[u8] = b"javax/microedition/media/control/KiloxPitchControl";
 const KILOX_MIDI_CONTROL: &[u8] = b"javax/microedition/media/control/KiloxMidiControl";
+const KILOX_STOP_TIME_CONTROL: &[u8] = b"javax/microedition/media/control/KiloxStopTimeControl";
+const KILOX_METADATA_CONTROL: &[u8] = b"javax/microedition/media/control/KiloxMetaDataControl";
 const KILOX_TIME_BASE: &[u8] = b"javax/microedition/media/KiloxTimeBase";
 const KILOX_DATA_SOURCE_HELPER: &[u8] = b"javax/microedition/media/protocol/KiloxDataSourceHelper";
 
@@ -291,6 +294,8 @@ pub(super) fn referenced(classes: &[ClassFile<'_>]) -> bool {
             b"javax/microedition/media/control/TempoControl",
             b"javax/microedition/media/control/PitchControl",
             b"javax/microedition/media/control/MIDIControl",
+            b"javax/microedition/media/control/StopTimeControl",
+            b"javax/microedition/media/control/MetaDataControl",
             b"javax/microedition/media/protocol/DataSource",
             b"javax/microedition/media/protocol/SourceStream",
         ],
@@ -1135,8 +1140,8 @@ pub(super) fn allocation_need(
             bytes: ArrayKind::Reference.element_bytes() * 2,
         },
         Call::GetControls => gc::AllocationNeed::ArrayBatch {
-            objects: 6,
-            bytes: ArrayKind::Reference.element_bytes() * 5,
+            objects: 8,
+            bytes: ArrayKind::Reference.element_bytes() * 7,
         },
         _ => gc::AllocationNeed::Object,
     }
@@ -1184,6 +1189,15 @@ impl IntMachine {
         clip: MediaClip,
         source: Option<ObjectId>,
     ) -> Result<Value, StringFault> {
+        self.install_clip_with_metadata(clip, source, Box::new([]))
+    }
+
+    fn install_clip_with_metadata(
+        &mut self,
+        clip: MediaClip,
+        source: Option<ObjectId>,
+        metadata: Box<[(Box<str>, Box<str>)]>,
+    ) -> Result<Value, StringFault> {
         if self.objects.len() >= self.heap_limits.object_records {
             return Err(ExecutionError::ObjectLimitExceeded.into());
         }
@@ -1202,7 +1216,7 @@ impl IntMachine {
             class: PCM,
             construction_complete: true,
             throwable_trace: None,
-            body: ObjectBody::Player(Player::new(clip, source)),
+            body: ObjectBody::Player(Player::new(clip, source, metadata)),
         });
         self.player_objects.push(id);
         Ok(Value::Object(id))
@@ -1216,21 +1230,26 @@ impl IntMachine {
         services: Option<&dyn SessionServiceHandler>,
     ) -> Result<Value, StringFault> {
         let map_error = |error| media_decode_fault(error, MEDIA_ERROR);
-        let clip = match expected {
+        let (clip, metadata) = match expected {
             Some(MediaFormat::ToneSequence) => {
                 let mut signed = Vec::new();
                 signed
                     .try_reserve_exact(bytes.len())
                     .map_err(|_| ExecutionError::AllocationFailed)?;
                 signed.extend(bytes.iter().map(|&byte| byte as i8));
-                MediaClip::ToneSequence(tone::decode_sequence(&signed).map_err(map_error)?)
+                (
+                    MediaClip::ToneSequence(tone::decode_sequence(&signed).map_err(map_error)?),
+                    Box::new([]) as Box<[(Box<str>, Box<str>)]>,
+                )
             }
             format => {
                 let hint = match format {
                     Some(MediaFormat::Encoded(format)) => Some(format),
                     _ => None,
                 };
-                decode_audio(services, bytes, hint, MEDIA_ERROR)?
+                let clip = decode_audio(services, bytes, hint, MEDIA_ERROR)?;
+                let metadata = controls::extract_player_metadata(services, bytes, hint);
+                (clip, metadata)
             }
         };
         if services.and_then(SessionServiceHandler::aac_playback_supported) == Some(false)
@@ -1238,7 +1257,7 @@ impl IntMachine {
         {
             return Err(UNSUPPORTED);
         }
-        self.install_clip(clip, source)
+        self.install_clip_with_metadata(clip, source, metadata)
     }
 
     pub(super) fn play_tone(
@@ -1304,7 +1323,8 @@ impl IntMachine {
             Some(format),
             ClassId::IllegalArgumentException,
         )?;
-        self.install_clip(clip, None)
+        let metadata = controls::extract_player_metadata(services, &owned, Some(format));
+        self.install_clip_with_metadata(clip, None, metadata)
     }
 
     pub(super) fn set_tone_sequence(
@@ -1491,6 +1511,7 @@ impl IntMachine {
                     .clip
                     .as_ref()
                     .is_some_and(MediaClip::supports_midi_control);
+                let has_metadata = !state.metadata.is_empty();
                 let name = self.string_value(argument)?;
                 let is_volume = text_matches(name, "VolumeControl")
                     || text_matches(name, "javax.microedition.media.control.VolumeControl");
@@ -1530,6 +1551,15 @@ impl IntMachine {
                         || text_matches(name, "javax.microedition.media.control.MIDIControl"))
                 {
                     Some(KILOX_MIDI_CONTROL)
+                } else if text_matches(name, "StopTimeControl")
+                    || text_matches(name, "javax.microedition.media.control.StopTimeControl")
+                {
+                    Some(KILOX_STOP_TIME_CONTROL)
+                } else if has_metadata
+                    && (text_matches(name, "MetaDataControl")
+                        || text_matches(name, "javax.microedition.media.control.MetaDataControl"))
+                {
+                    Some(KILOX_METADATA_CONTROL)
                 } else {
                     None
                 };
@@ -1547,7 +1577,8 @@ impl IntMachine {
                     .clip
                     .as_ref()
                     .is_some_and(MediaClip::supports_midi_control);
-                let mut extras: [Option<ObjectId>; 4] = [None; 4];
+                let has_metadata = !state.metadata.is_empty();
+                let mut extras: [Option<ObjectId>; 6] = [None; 6];
                 let mut extra_count = 0usize;
                 if is_tone {
                     if let Some(id) = self.allocate_companion_instance(
@@ -1595,6 +1626,22 @@ impl IntMachine {
                         extra_count += 1;
                     }
                 }
+                if let Some(id) = self.allocate_companion_instance(
+                    KILOX_STOP_TIME_CONTROL,
+                    vec![Value::Object(receiver)],
+                )? {
+                    extras[extra_count] = Some(id);
+                    extra_count += 1;
+                }
+                if has_metadata {
+                    if let Some(id) = self.allocate_companion_instance(
+                        KILOX_METADATA_CONTROL,
+                        vec![Value::Object(receiver)],
+                    )? {
+                        extras[extra_count] = Some(id);
+                        extra_count += 1;
+                    }
+                }
                 let class = self
                     .program
                     .class_environment
@@ -1629,7 +1676,11 @@ impl IntMachine {
         else {
             unreachable!("PCM Player record");
         };
-        state.sync(now);
+        if call != Call::Close && state.deadline().is_some_and(|deadline| deadline <= now) {
+            state.sync_due(now)?;
+        } else {
+            state.sync(now);
+        }
         let value = match call {
             Call::Realize => {
                 if state.phase == Phase::Unrealized {
@@ -1645,11 +1696,24 @@ impl IntMachine {
             }
             Call::Start => {
                 if state.phase != Phase::Started {
-                    let empty = !state.is_midi_device() && state.duration() == 0;
-                    state.events.reserve(1 + u128::from(empty))?;
+                    let start_position =
+                        if !state.is_midi_device() && state.position == state.duration() {
+                            0
+                        } else {
+                            state.position
+                        };
+                    let immediate_stop = state
+                        .stop_time
+                        .is_some_and(|target| start_position >= target);
+                    let empty = !immediate_stop && !state.is_midi_device() && state.duration() == 0;
+                    state
+                        .events
+                        .reserve(1 + u128::from(immediate_stop || empty))?;
                     state.start(now);
-                    state.events.emit(Kind::Started, state.position);
-                    if empty {
+                    state.events.emit(Kind::Started, start_position);
+                    if immediate_stop {
+                        state.events.emit(Kind::StoppedAtTime, state.position);
+                    } else if empty {
                         state.events.emit(Kind::End, 0);
                     }
                 }

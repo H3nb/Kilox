@@ -246,6 +246,12 @@ pub(in crate::execution) fn allocation_need(
         Op::NativeCall(natives::NativeId::MediaToneSetSequence) => {
             Some(AllocationNeed::Audio(16_000 * 8 * 2))
         }
+        Op::NativeCall(natives::NativeId::MediaMetaDataKeys) => {
+            Some(media::metadata_keys_allocation(frame, objects))
+        }
+        Op::NativeCall(natives::NativeId::MediaMetaDataValue) => Some(AllocationNeed::String(
+            kilox_host::audio::MAX_METADATA_VALUE_BYTES * 2,
+        )),
         Op::NativeCall(natives::NativeId::NokiaSoundCreateFreq) => {
             let ms = match frame.locals.get(1).copied().flatten() {
                 Some(Value::Long(duration)) if duration > 0 => duration.min(4_000) as usize,

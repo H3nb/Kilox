@@ -226,6 +226,18 @@ pub trait SessionServiceHandler {
     fn aac_playback_supported(&self) -> Option<bool> {
         None
     }
+    /// Whether a host audio-capture adapter is attached (`supports.audio.capture`).
+    fn audio_capture_supported(&self) -> bool {
+        false
+    }
+    /// Whether a host camera/video-capture adapter is attached (`supports.video.capture`).
+    fn video_capture_supported(&self) -> bool {
+        false
+    }
+    /// Whether a host media recording backend is attached (`supports.recording`).
+    fn media_recording_supported(&self) -> bool {
+        false
+    }
     fn audio_decoder(&self) -> Option<&dyn kilox_host::audio::AudioDecoder> {
         None
     }

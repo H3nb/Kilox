@@ -79,7 +79,8 @@ impl SchedulerMachine {
             return Ok(());
         };
         let event_name = delivery.kind.name();
-        let mut units = [0; b"volumeChanged".len()];
+        const MAX_EVENT_NAME_LEN: usize = 16;
+        let mut units = [0; MAX_EVENT_NAME_LEN];
         let units = &mut units[..event_name.len()];
         for (unit, &byte) in units.iter_mut().zip(event_name) {
             *unit = u16::from(byte);
@@ -89,7 +90,10 @@ impl SchedulerMachine {
         let error_units = (delivery.kind == Kind::Error).then_some(error_message.as_slice());
         let error_text = error_units.and_then(|units| self.engine.canonical_string(units));
         let needs_error_text = error_units.is_some() && error_text.is_none();
-        let timestamp = matches!(delivery.kind, Kind::Started | Kind::Stopped | Kind::End);
+        let timestamp = matches!(
+            delivery.kind,
+            Kind::Started | Kind::Stopped | Kind::End | Kind::StoppedAtTime
+        );
         let needed =
             usize::from(name.is_none()) + usize::from(timestamp) + usize::from(needs_error_text);
         let string_bytes = 2
@@ -114,7 +118,7 @@ impl SchedulerMachine {
             Kind::Error => {
                 Value::Object(event_string(&mut self.engine, error_text, &error_message)?)
             }
-            Kind::Started | Kind::Stopped | Kind::End => Value::Object(
+            Kind::Started | Kind::Stopped | Kind::End | Kind::StoppedAtTime => Value::Object(
                 self.engine
                     .allocate_boxed_long((delivery.position / 1_000) as i64)?,
             ),

@@ -98,6 +98,32 @@ fn property<'a>(
         && environment.class(ClassId::Midlet).is_some()
     {
         Some(b"1.1")
+    } else if environment.class(ClassId::Midlet).is_some() && matches(b"supports.mixing") {
+        Some(b"true")
+    } else if environment.class(ClassId::Midlet).is_some() && matches(b"supports.audio.capture") {
+        Some(
+            if services.is_some_and(SessionServiceHandler::audio_capture_supported) {
+                b"true"
+            } else {
+                b"false"
+            },
+        )
+    } else if environment.class(ClassId::Midlet).is_some() && matches(b"supports.video.capture") {
+        Some(
+            if services.is_some_and(SessionServiceHandler::video_capture_supported) {
+                b"true"
+            } else {
+                b"false"
+            },
+        )
+    } else if environment.class(ClassId::Midlet).is_some() && matches(b"supports.recording") {
+        Some(
+            if services.is_some_and(SessionServiceHandler::media_recording_supported) {
+                b"true"
+            } else {
+                b"false"
+            },
+        )
     } else {
         None
     }

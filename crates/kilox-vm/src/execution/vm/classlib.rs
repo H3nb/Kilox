@@ -237,6 +237,12 @@ fn enqueue_references(
             b"javax/microedition/media/control/MIDIControl" => {
                 Some(b"javax/microedition/media/control/KiloxMidiControl")
             }
+            b"javax/microedition/media/control/StopTimeControl" => {
+                Some(b"javax/microedition/media/control/KiloxStopTimeControl")
+            }
+            b"javax/microedition/media/control/MetaDataControl" => {
+                Some(b"javax/microedition/media/control/KiloxMetaDataControl")
+            }
             b"javax/microedition/media/TimeBase" => Some(b"javax/microedition/media/KiloxTimeBase"),
             b"javax/microedition/media/protocol/DataSource" => {
                 Some(b"javax/microedition/media/protocol/KiloxDataSourceHelper")

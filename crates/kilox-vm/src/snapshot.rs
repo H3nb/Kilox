@@ -11,7 +11,7 @@ use std::fmt;
 use kilox_host::{Point, Rect, Surface};
 
 /// Current binary snapshot schema version. Mismatches are rejected cleanly.
-pub const SNAPSHOT_SCHEMA_VERSION: u32 = 1;
+pub const SNAPSHOT_SCHEMA_VERSION: u32 = 2;
 
 /// Magic header for standalone `kilox-vm` snapshots (`SchedulerMachine`).
 pub const VM_SNAPSHOT_MAGIC: [u8; 8] = *b"KLOXVM\0\0";
