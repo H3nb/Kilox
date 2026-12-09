@@ -2,8 +2,9 @@
 //! Binary snapshot serialization, validation, and atomic staged restore for
 //! VM state, heap objects, media players, and LCDUI state.
 
-mod media_ui;
+mod media;
 mod objects;
+mod ui;
 mod vm;
 
 pub use vm::{
