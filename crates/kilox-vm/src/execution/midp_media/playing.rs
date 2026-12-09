@@ -1,0 +1,411 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+use kilox_host::audio::MAX_DECODED_AUDIO_BYTES;
+
+use crate::execution::vm::{
+    heap_object, heap_object_mut, ExecutionError, HostObjectHandle, ObjectBody, ObjectId,
+    ObjectRecord, SchedulerMachine,
+};
+
+use super::midi_device::LiveMidiEvent;
+use super::player::{MediaClip, Phase, Player};
+
+pub(in crate::execution) fn get(objects: &[ObjectRecord], id: ObjectId) -> Option<&Player> {
+    match &heap_object(objects, id)?.body {
+        ObjectBody::Player(state) => Some(state),
+        _ => None,
+    }
+}
+
+pub(in crate::execution) fn player_deadlines<'a>(
+    objects: &'a [ObjectRecord],
+    player_objects: &'a [ObjectId],
+) -> impl Iterator<Item = u64> + 'a {
+    player_objects.iter().filter_map(move |&id| {
+        let ObjectBody::Player(player) = &heap_object(objects, id)?.body else {
+            return None;
+        };
+        player.deadline()
+    })
+}
+
+pub(in crate::execution) fn finish_due(
+    objects: &mut [ObjectRecord],
+    player_objects: &[ObjectId],
+    now: u64,
+) -> Result<(), ExecutionError> {
+    for &id in player_objects {
+        if let Some(ObjectRecord {
+            body: ObjectBody::Player(player),
+            ..
+        }) = heap_object_mut(objects, id)
+        {
+            if player.deadline().is_some_and(|deadline| deadline <= now) {
+                player.sync_due(now)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(in crate::execution) fn has_playing(
+    objects: &[ObjectRecord],
+    player_objects: &[ObjectId],
+) -> bool {
+    player_objects.iter().any(|&id| {
+        heap_object(objects, id)
+            .is_some_and(|object| matches!(&object.body, ObjectBody::Player(player) if player.phase == Phase::Started))
+    })
+}
+
+/// Interleaved PCM and the current playback offset on the session clock.
+pub struct PlayingAudio<'a> {
+    pub player: HostObjectHandle,
+    pub sample_rate_hz: u32,
+    pub channels: u16,
+    pub samples: &'a [i16],
+    pub frame: usize,
+    /// Remaining passes, including the current one. -1 means looping indefinitely.
+    pub remaining_passes: i32,
+    /// Effective output gain, from 0 through 100.
+    pub volume: i32,
+    /// Effective playback speed in milli-percentage (`100_000` = 1.0x).
+    pub speed_milli: u32,
+    /// Pitch shift in milli-semitones (`0` = normal, `-12_000..=12_000`).
+    pub pitch_milli: i32,
+}
+
+/// Active Standard MIDI File (SMF) stream and clock position on the session clock.
+pub struct PlayingMidi<'a> {
+    pub player: HostObjectHandle,
+    pub smf_bytes: &'a [u8],
+    pub content_hash: u64,
+    pub position_nanos: u64,
+    pub duration_nanos: u64,
+    /// Remaining passes, including the current one. -1 means looping indefinitely.
+    pub remaining_passes: i32,
+    /// Effective output gain, from 0 through 100.
+    pub volume: i32,
+    /// Effective playback speed in milli-percentage (`100_000` = 1.0x).
+    pub speed_milli: u32,
+    /// Pitch shift in milli-semitones (`0` = normal, `-12_000..=12_000`).
+    pub pitch_milli: i32,
+    /// Real-time `MIDIControl` messages targeting this SMF synthesizer.
+    pub live_events: &'a [LiveMidiEvent],
+}
+
+/// Active compressed MPEG audio (MP3/MP2/MP1) stream and clock position on the session clock.
+pub struct PlayingMp3<'a> {
+    pub player: HostObjectHandle,
+    pub mp3_bytes: &'a [u8],
+    pub content_hash: u64,
+    pub sample_rate_hz: u32,
+    pub channels: u16,
+    pub position_nanos: u64,
+    pub duration_nanos: u64,
+    /// Remaining passes, including the current one. -1 means looping indefinitely.
+    pub remaining_passes: i32,
+    /// Effective output gain, from 0 through 100.
+    pub volume: i32,
+    /// Effective playback speed in milli-percentage (`100_000` = 1.0x).
+    pub speed_milli: u32,
+    /// Pitch shift in milli-semitones (`0` = normal, `-12_000..=12_000`).
+    pub pitch_milli: i32,
+}
+
+/// Active compressed AAC (MP4/M4A/3GPP/ADTS) stream and clock position on the session clock.
+pub struct PlayingAac<'a> {
+    pub player: HostObjectHandle,
+    pub aac_bytes: &'a [u8],
+    pub content_hash: u64,
+    pub sample_rate_hz: u32,
+    pub channels: u16,
+    pub is_isobmff: bool,
+    pub position_nanos: u64,
+    pub duration_nanos: u64,
+    /// Remaining passes, including the current one. -1 means looping indefinitely.
+    pub remaining_passes: i32,
+    /// Effective output gain, from 0 through 100.
+    pub volume: i32,
+    /// Effective playback speed in milli-percentage (`100_000` = 1.0x).
+    pub speed_milli: u32,
+    /// Pitch shift in milli-semitones (`0` = normal, `-12_000..=12_000`).
+    pub pitch_milli: i32,
+}
+
+/// Active real-time MIDIControl / `device://midi` synthesizer event stream.
+pub struct PlayingLiveMidi<'a> {
+    pub player: HostObjectHandle,
+    pub events: &'a [LiveMidiEvent],
+    /// Effective output gain, from 0 through 100.
+    pub volume: i32,
+    /// Pitch shift in milli-semitones (`0` = normal, `-12_000..=12_000`).
+    pub pitch_milli: i32,
+}
+
+impl PlayingAudio<'_> {
+    /// Copies whole frames from the current offset, applying gain and loop count.
+    /// Returns the number of interleaved samples copied into `output`.
+    pub fn write_interleaved(&self, output: &mut [i16]) -> usize {
+        let channels = usize::from(self.channels);
+        if channels == 0 || self.samples.is_empty() || !self.samples.len().is_multiple_of(channels)
+        {
+            return 0;
+        }
+        let start = self.frame.saturating_mul(channels).min(self.samples.len());
+        let whole_samples = output.len() / channels * channels;
+        let available = if self.remaining_passes == -1 {
+            usize::MAX
+        } else if self.remaining_passes > 0 {
+            self.samples
+                .len()
+                .saturating_mul(self.remaining_passes as usize)
+                .saturating_sub(start)
+        } else {
+            0
+        };
+        let count = whole_samples.min(available);
+        let gain = self.volume.clamp(0, 100);
+        let samples = self.samples[start..]
+            .iter()
+            .chain(self.samples.iter().cycle());
+        for (slot, &sample) in output[..count].iter_mut().zip(samples) {
+            *slot = (i32::from(sample) * gain / 100) as i16;
+        }
+        count
+    }
+}
+
+impl SchedulerMachine {
+    pub fn playing_audio(&self, now: u64) -> impl Iterator<Item = PlayingAudio<'_>> {
+        self.engine.player_objects.iter().filter_map(move |&id| {
+            let object = heap_object(&self.engine.objects, id)?;
+            let ObjectBody::Player(player) = &object.body else {
+                return None;
+            };
+            let (position, remaining_passes, active) = player.project(now);
+            let clip = player
+                .clip
+                .as_ref()
+                .filter(|_| active)
+                .and_then(MediaClip::pcm_clip)?;
+            Some(PlayingAudio {
+                player: self.engine.host_handle(id),
+                sample_rate_hz: clip.rate,
+                channels: clip.channels,
+                samples: &clip.samples,
+                frame: clip.frame_at(position),
+                remaining_passes,
+                volume: if player.muted { 0 } else { player.volume },
+                speed_milli: player.effective_speed_milli(),
+                pitch_milli: player.pitch_milli,
+            })
+        })
+    }
+
+    pub fn playing_midi(&self, now: u64) -> impl Iterator<Item = PlayingMidi<'_>> {
+        self.engine.player_objects.iter().filter_map(move |&id| {
+            let object = heap_object(&self.engine.objects, id)?;
+            let ObjectBody::Player(player) = &object.body else {
+                return None;
+            };
+            let (position_nanos, remaining_passes, active) = player.project(now);
+            let Some(MediaClip::Midi(midi)) = player.clip.as_ref().filter(|_| active) else {
+                return None;
+            };
+            Some(PlayingMidi {
+                player: self.engine.host_handle(id),
+                smf_bytes: &midi.bytes,
+                content_hash: midi.fnv64,
+                position_nanos,
+                duration_nanos: midi.duration_nanos,
+                remaining_passes,
+                volume: if player.muted { 0 } else { player.volume },
+                speed_milli: player.effective_speed_milli(),
+                pitch_milli: player.pitch_milli,
+                live_events: player
+                    .midi_state
+                    .as_deref()
+                    .map_or(&[], super::midi_device::MidiDeviceState::events),
+            })
+        })
+    }
+
+    pub fn playing_mp3(&self, now: u64) -> impl Iterator<Item = PlayingMp3<'_>> {
+        self.engine.player_objects.iter().filter_map(move |&id| {
+            let object = heap_object(&self.engine.objects, id)?;
+            let ObjectBody::Player(player) = &object.body else {
+                return None;
+            };
+            let (position_nanos, remaining_passes, active) = player.project(now);
+            let Some(MediaClip::Mp3(mp3)) = player.clip.as_ref().filter(|_| active) else {
+                return None;
+            };
+            Some(PlayingMp3 {
+                player: self.engine.host_handle(id),
+                mp3_bytes: &mp3.bytes,
+                content_hash: mp3.fnv64,
+                sample_rate_hz: mp3.sample_rate_hz,
+                channels: mp3.channels,
+                position_nanos,
+                duration_nanos: mp3.duration_nanos,
+                remaining_passes,
+                volume: if player.muted { 0 } else { player.volume },
+                speed_milli: player.effective_speed_milli(),
+                pitch_milli: player.pitch_milli,
+            })
+        })
+    }
+
+    pub fn playing_aac(&self, now: u64) -> impl Iterator<Item = PlayingAac<'_>> {
+        self.engine.player_objects.iter().filter_map(move |&id| {
+            let object = heap_object(&self.engine.objects, id)?;
+            let ObjectBody::Player(player) = &object.body else {
+                return None;
+            };
+            let (position_nanos, remaining_passes, active) = player.project(now);
+            let Some(MediaClip::Aac(aac)) = player.clip.as_ref().filter(|_| active) else {
+                return None;
+            };
+            Some(PlayingAac {
+                player: self.engine.host_handle(id),
+                aac_bytes: &aac.bytes,
+                content_hash: aac.fnv64,
+                sample_rate_hz: aac.sample_rate_hz,
+                channels: aac.channels,
+                is_isobmff: aac.is_isobmff,
+                position_nanos,
+                duration_nanos: aac.duration_nanos,
+                remaining_passes,
+                volume: if player.muted { 0 } else { player.volume },
+                speed_milli: player.effective_speed_milli(),
+                pitch_milli: player.pitch_milli,
+            })
+        })
+    }
+
+    pub fn playing_live_midi(&self, now: u64) -> impl Iterator<Item = PlayingLiveMidi<'_>> {
+        self.engine.player_objects.iter().filter_map(move |&id| {
+            let object = heap_object(&self.engine.objects, id)?;
+            let ObjectBody::Player(player) = &object.body else {
+                return None;
+            };
+            let (_, _, active) = player.project(now);
+            if !active || !player.is_midi_device() {
+                return None;
+            }
+            let midi_state = player.midi_state.as_deref()?;
+            Some(PlayingLiveMidi {
+                player: self.engine.host_handle(id),
+                events: midi_state.events(),
+                volume: if player.muted { 0 } else { player.volume },
+                pitch_milli: player.pitch_milli,
+            })
+        })
+    }
+
+    /// Reclaims only messages the host synthesizer has processed.
+    pub fn acknowledge_midi_delivery(
+        &mut self,
+        mut delivered: impl FnMut(HostObjectHandle) -> u64,
+    ) {
+        for &id in &self.engine.player_objects {
+            let handle = self.engine.host_handle(id);
+            if let Some(ObjectRecord {
+                body: ObjectBody::Player(player),
+                ..
+            }) = heap_object_mut(&mut self.engine.objects, id)
+            {
+                if let Some(midi) = &mut player.midi_state {
+                    midi.acknowledge(delivered(handle));
+                }
+            }
+        }
+    }
+
+    pub fn stop_audio(&mut self, now: u64) {
+        for &id in &self.engine.player_objects {
+            if let Some(ObjectRecord {
+                body: ObjectBody::Player(player),
+                ..
+            }) = heap_object_mut(&mut self.engine.objects, id)
+            {
+                player.stop(now);
+            }
+        }
+    }
+}
+
+pub(in crate::execution) fn player_mut(objects: &mut [ObjectRecord], id: ObjectId) -> &mut Player {
+    let ObjectBody::Player(player) = &mut heap_object_mut(objects, id).expect("Player record").body
+    else {
+        unreachable!("Player record")
+    };
+    player
+}
+
+pub(in crate::execution) fn audio_bytes_for_players(
+    objects: &[ObjectRecord],
+    player_objects: &[ObjectId],
+) -> usize {
+    player_objects
+        .iter()
+        .filter_map(|&id| {
+            let ObjectBody::Player(player) = &heap_object(objects, id)?.body else {
+                return None;
+            };
+            Some(player.clip.as_ref()?.audio_bytes())
+        })
+        .sum()
+}
+
+pub(in crate::execution) fn audio_bytes(objects: &[ObjectRecord]) -> usize {
+    objects
+        .iter()
+        .filter_map(|object| {
+            let ObjectBody::Player(player) = &object.body else {
+                return None;
+            };
+            Some(player.clip.as_ref()?.audio_bytes())
+        })
+        .sum()
+}
+
+pub(in crate::execution) fn active_player(object: &ObjectRecord) -> bool {
+    matches!(&object.body, ObjectBody::Player(player)
+        if player.phase == Phase::Started || !player.events.pending.is_empty()
+            || player.events.source_cleanup.is_some())
+}
+
+pub(in crate::execution) fn owns_context(objects: &[ObjectRecord], id: u64) -> bool {
+    objects.iter().any(|object| {
+        matches!(&object.body, ObjectBody::Player(player) if player.events.active == Some(id)
+            || player.events.source_cleanup.is_some_and(|cleanup| cleanup.context == Some(id)))
+    })
+}
+
+pub(in crate::execution) fn player_references(
+    player: &Player,
+) -> impl Iterator<Item = ObjectId> + '_ {
+    player
+        .source
+        .into_iter()
+        .chain(player.events.source_cleanup.map(|cleanup| cleanup.source))
+        .chain(player.events.listeners.iter().copied())
+        .chain(
+            player
+                .events
+                .pending
+                .iter()
+                .map(|delivery| delivery.listener),
+        )
+}
+
+pub(in crate::execution) fn audio_under_pressure_for_players(
+    objects: &[ObjectRecord],
+    player_objects: &[ObjectId],
+    requested: usize,
+) -> bool {
+    audio_bytes_for_players(objects, player_objects).saturating_add(requested)
+        > MAX_DECODED_AUDIO_BYTES
+}
