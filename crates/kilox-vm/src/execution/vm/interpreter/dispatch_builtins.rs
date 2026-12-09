@@ -206,7 +206,7 @@ impl IntMachine {
                 .and_then(|context| context.session_services.as_deref());
             return Some(self.step_form(current, call, instruction.pc, owns_monitor, services));
         }
-        if let Op::Media(call) = instruction.op {
+        if let Op::ProfileCall(ProfileCall::Media(call)) = instruction.op {
             let services = scheduler
                 .as_ref()
                 .and_then(|context| context.session_services.as_deref());
@@ -241,7 +241,7 @@ impl IntMachine {
         ) {
             return Some(checked_exception::step_trace(self, current, instruction.op));
         }
-        if let Op::RmsCall(call) = instruction.op {
+        if let Op::ProfileCall(ProfileCall::RmsCall(call)) = instruction.op {
             return Some(self.step_rms(
                 current,
                 call,
@@ -381,7 +381,7 @@ impl IntMachine {
             frame.position += 1;
             return Some(Step::Advanced { next_pc: self.pc() });
         }
-        if let Op::CommandInit(constructor) = instruction.op {
+        if let Op::ProfileCall(ProfileCall::CommandInit(constructor)) = instruction.op {
             match self.initialize_command(current, constructor) {
                 Ok(()) => {
                     self.frames[current].position += 1;
@@ -400,13 +400,13 @@ impl IntMachine {
                 }
             }
         }
-        if let Op::CommandCall(call) = instruction.op {
+        if let Op::ProfileCall(ProfileCall::CommandCall(call)) = instruction.op {
             return Some(self.step_command(current, call, instruction.pc, owns_monitor));
         }
         if let Op::ByteIo(call) = instruction.op {
             return Some(self.step_byte_io(current, call, instruction.pc, owns_monitor));
         }
-        if let Op::HttpCall(call) = instruction.op {
+        if let Op::ProfileCall(ProfileCall::HttpCall(call)) = instruction.op {
             let services = scheduler
                 .as_mut()
                 .and_then(|context| context.reborrowed_session_services());

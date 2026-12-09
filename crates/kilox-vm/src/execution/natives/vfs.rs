@@ -13,7 +13,7 @@ use crate::execution::vm::NativeFault;
 use crate::execution::vm::{
     enqueue_bundle_method, error, gc::AllocationNeed, ArrayKind, BundleMethodQueue, ClassId,
     ExecutionError, IntFrame, IntMachine, MachineOutcome, Op, PrepareError, PrepareErrorKind,
-    SessionServiceHandler, Step, Value, MAX_FRAMES,
+    ProfileCall, SessionServiceHandler, Step, Value, MAX_FRAMES,
 };
 
 use self::ops::{
@@ -53,7 +53,7 @@ const ATTR_HIDDEN: i32 = 2;
 const MAX_DIR_WALK_NODES: usize = 4_096;
 
 /// Prepares `KiloxConnector` methods on-demand when the MIDP classlib bundle is
-/// loaded while keeping `Op::HttpCall(call)` as the zero-overhead fast path for HTTP.
+/// loaded while keeping `Op::ProfileCall(ProfileCall::HttpCall(call))` as the zero-overhead fast path for HTTP.
 pub(in crate::execution) fn lower_connector_call(
     queue: &mut BundleMethodQueue<'_, '_>,
     target_owner: &[u8],
@@ -81,7 +81,7 @@ pub(in crate::execution) fn lower_connector_call(
             }
         }
     }
-    Ok(Op::HttpCall(call))
+    Ok(Op::ProfileCall(ProfileCall::HttpCall(call)))
 }
 
 /// Dispatches `file:` URLs from `Connector.open*` into `KiloxConnector` without

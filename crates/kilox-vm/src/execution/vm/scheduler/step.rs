@@ -578,7 +578,7 @@ impl SchedulerMachine {
             );
             need_timer_wake = matches!(next_op, Some(Op::JavaThread(_) | Op::ObjectMonitor(_)));
             need_media_pump = self.engine.uses_media
-                && (matches!(next_op, Some(Op::Media(_)))
+                && (matches!(next_op, Some(Op::ProfileCall(ProfileCall::Media(_))))
                     || matches!(
                         step,
                         SchedulerStep::Returned { .. }
@@ -599,7 +599,7 @@ impl SchedulerMachine {
                     Some(
                         Op::Lcdui(LcduiCall::Ui(_))
                             | Op::Form(_)
-                            | Op::CommandCall(_)
+                            | Op::ProfileCall(ProfileCall::CommandCall(_))
                             | Op::GameCanvas(_)
                             | Op::MidletNotify(_, _)
                             | Op::NativeCall(_)

@@ -3,7 +3,7 @@
 use crate::execution::vm::{
     error, parameter_local_slots, parse_reference_descriptor_in, BundleMethodQueue,
     ClassEnvironment, ClassId, Instruction, MethodProgram, Op, PrepareError, PrepareErrorKind,
-    ReturnType, ValueType,
+    ProfileCall, ReturnType, ValueType,
 };
 
 use super::{
@@ -333,7 +333,7 @@ pub(in crate::execution) fn enqueue_builtin(
     );
     instructions.push(Instruction {
         pc: instructions.len(),
-        op: Op::HttpCall(call),
+        op: Op::ProfileCall(ProfileCall::HttpCall(call)),
     });
     let op = match return_type {
         ReturnType::Void => Op::ReturnVoid,

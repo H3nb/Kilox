@@ -121,7 +121,7 @@ pub(in crate::execution) fn program_references_class(
                             }
                             false
                         }
-                        Op::Media(call) => {
+                        Op::ProfileCall(ProfileCall::Media(call)) => {
                             call.operands().iter().copied().any(matches_type)
                                 || call
                                     .result(&program.class_environment)
@@ -131,7 +131,7 @@ pub(in crate::execution) fn program_references_class(
                             call.parameters().iter().copied().any(matches_type)
                                 || matches_type(call.result())
                         }
-                        Op::RmsCall(call) => {
+                        Op::ProfileCall(ProfileCall::RmsCall(call)) => {
                             call.parameters_in(&program.class_environment)
                                 .into_iter()
                                 .any(matches_type)

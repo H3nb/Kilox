@@ -7,7 +7,7 @@ use crate::execution::vm::{
     bootstrap_super_constructor, error, heap_object, heap_object_mut, BundleMethodQueue,
     ClassEnvironment, ClassId, ClassInfo, ExecutionError, FieldProgram, Instruction, IntMachine,
     IntProgram, MethodDeclaration, MethodProgram, ObjectBody, ObjectId, ObjectRecord, Op,
-    PrepareError, PrepareErrorKind, ReturnType, Value, ValueType,
+    PrepareError, PrepareErrorKind, ProfileCall, ReturnType, Value, ValueType,
 };
 
 const SHORT_LABEL_SLOT: usize = 0;
@@ -348,7 +348,7 @@ fn native_method(call: CommandCall, access_flags: u16) -> MethodProgram {
             },
             Instruction {
                 pc: 1,
-                op: Op::CommandCall(call),
+                op: Op::ProfileCall(ProfileCall::CommandCall(call)),
             },
             Instruction {
                 pc: 2,
@@ -412,7 +412,7 @@ fn constructor_method(constructor: CommandConstructor) -> MethodProgram {
         2,
         Instruction {
             pc: 4,
-            op: Op::CommandInit(constructor),
+            op: Op::ProfileCall(ProfileCall::CommandInit(constructor)),
         },
     );
     method.instructions[3].pc = 5;

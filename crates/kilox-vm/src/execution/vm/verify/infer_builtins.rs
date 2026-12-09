@@ -36,7 +36,7 @@ impl MethodProgram {
                 }
                 vec![index + 1]
             }
-            Op::CommandInit(_) => {
+            Op::ProfileCall(ProfileCall::CommandInit(_)) => {
                 if !self.constructor
                     || self.owner != ClassId::Command
                     || !out.constructor_super_initialized
@@ -170,7 +170,7 @@ impl MethodProgram {
                 }
                 vec![index + 1]
             }
-            Op::HttpCall(call) => {
+            Op::ProfileCall(ProfileCall::HttpCall(call)) => {
                 for parameter in call.parameters().iter().rev() {
                     if !assignable_to(
                         pop_type(&mut out.stack, instruction.pc)?,
@@ -337,7 +337,7 @@ impl MethodProgram {
                 out.stack.push(kind);
                 vec![index + 1]
             }
-            Op::CommandCall(call) => {
+            Op::ProfileCall(ProfileCall::CommandCall(call)) => {
                 if !assignable_to(
                     pop_type(&mut out.stack, instruction.pc)?,
                     ValueType::Reference(ClassId::Command),
@@ -348,7 +348,7 @@ impl MethodProgram {
                 out.stack.push(verification_value_type(call.result()));
                 vec![index + 1]
             }
-            Op::Media(call) => {
+            Op::ProfileCall(ProfileCall::Media(call)) => {
                 if !media::generated(self) {
                     return Err(error(
                         instruction.pc,
@@ -386,7 +386,7 @@ impl MethodProgram {
                 out.stack.push(verification_value_type(call.result()));
                 vec![index + 1]
             }
-            Op::RmsCall(call) => {
+            Op::ProfileCall(ProfileCall::RmsCall(call)) => {
                 for parameter in call.parameters_in(environment).into_iter().rev() {
                     if !assignable_to(
                         pop_type(&mut out.stack, instruction.pc)?,

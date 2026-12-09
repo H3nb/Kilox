@@ -109,7 +109,9 @@ pub(in crate::execution) fn allocation_need(
             .is_none()
             .then_some(AllocationNeed::Object)
         }
-        Op::HttpCall(call) => http_connection::allocation_need(machine, frame, call),
+        Op::ProfileCall(ProfileCall::HttpCall(call)) => {
+            http_connection::allocation_need(machine, frame, call)
+        }
         Op::GetStatic(field) => http_connection::static_string(&program.fields[field])
             .map(|text| AllocationNeed::String(text.len() * 2)),
         Op::CallInstance(site_id) => {
@@ -203,14 +205,18 @@ pub(in crate::execution) fn allocation_need(
                 None
             }
         }
-        Op::Media(call) => Some(media::allocation_need(call, frame, services, machine)),
+        Op::ProfileCall(ProfileCall::Media(call)) => {
+            Some(media::allocation_need(call, frame, services, machine))
+        }
         Op::ClassCall(call) => Some(class_reflection::allocation_need(machine, frame, call)),
-        Op::RmsCall(rms_binding::RmsCall::GetRecord) => rms::record_read_allocation(
-            frame,
-            objects,
-            services.and_then(SessionServiceHandler::rms_records),
-        ),
-        Op::RmsCall(_) => Some(AllocationNeed::Object),
+        Op::ProfileCall(ProfileCall::RmsCall(rms_binding::RmsCall::GetRecord)) => {
+            rms::record_read_allocation(
+                frame,
+                objects,
+                services.and_then(SessionServiceHandler::rms_records),
+            )
+        }
+        Op::ProfileCall(ProfileCall::RmsCall(_)) => Some(AllocationNeed::Object),
         Op::GameCanvasInit => {
             let (width, height) = machine.ui.as_ref()?.screen.dimensions();
             Some(AllocationNeed::Image(width as usize * height as usize * 4))

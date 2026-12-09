@@ -228,12 +228,12 @@ impl MethodProgram {
             Op::StringLiteral(_)
             | Op::StringInit(_)
             | Op::ThreadInit(_)
-            | Op::CommandInit(_)
+            | Op::ProfileCall(ProfileCall::CommandInit(_))
             | Op::GameCanvasInit
             | Op::GameCanvas(_)
             | Op::Form(_)
             | Op::ByteIo(_)
-            | Op::HttpCall(_)
+            | Op::ProfileCall(ProfileCall::HttpCall(_))
             | Op::ThrowableTraceLength
             | Op::ThrowableTraceFrame
             | Op::JavaThread(_)
@@ -243,10 +243,10 @@ impl MethodProgram {
             | Op::ScalarBits(_)
             | Op::BoxedIntegral(_)
             | Op::Math(_)
-            | Op::CommandCall(_)
-            | Op::Media(_)
+            | Op::ProfileCall(ProfileCall::CommandCall(_))
+            | Op::ProfileCall(ProfileCall::Media(_))
             | Op::ClassCall(_)
-            | Op::RmsCall(_)
+            | Op::ProfileCall(ProfileCall::RmsCall(_))
             | Op::Lcdui(_) => {
                 return self.step_builtin_op(instruction, index, out, environment);
             }

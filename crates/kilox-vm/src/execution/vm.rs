@@ -64,6 +64,7 @@ mod native_fault;
 pub(super) mod object_methods;
 pub(super) mod out_of_memory;
 mod prepare;
+mod profile_call;
 mod program_inspection;
 mod reference;
 mod scheduler;
@@ -137,6 +138,7 @@ pub(in crate::execution) use native_fault::NativeFault;
 pub(super) use prepare::{
     field_reference, method_reference, parse_reference_descriptor_in, referenced_class_name,
 };
+pub(super) use profile_call::{ProfileCall, ProfileCallId};
 pub(super) use program_inspection::program_references_class as vm_program_references_class;
 pub(super) use state::{
     distinct_objects_mut, heap_object, heap_object_mut, object_index, GraphicsTarget,

@@ -5,7 +5,8 @@ use crate::execution::cldc::byte_io::{self};
 use crate::execution::vm::{
     enqueue_bundle_method, error, parse_reference_descriptor_in, BundleMethodQueue,
     ClassEnvironment, ClassId, ClassInfo, ExceptionHandlerProgram, Instruction, IntProgram,
-    MethodDeclaration, MethodProgram, Op, PrepareError, PrepareErrorKind, ReturnType, ValueType,
+    MethodDeclaration, MethodProgram, Op, PrepareError, PrepareErrorKind, ProfileCall, ReturnType,
+    ValueType,
 };
 
 use super::stream;
@@ -459,7 +460,11 @@ pub(in crate::execution) fn enqueue(
                 )
             } else {
                 (
-                    vec![Op::LoadReference(0), Op::Media(call), Op::ReturnReference],
+                    vec![
+                        Op::LoadReference(0),
+                        Op::ProfileCall(ProfileCall::Media(call)),
+                        Op::ReturnReference,
+                    ],
                     locals,
                     2,
                 )
@@ -476,7 +481,7 @@ pub(in crate::execution) fn enqueue(
             (
                 vec![
                     Op::LoadReference(0),
-                    Op::Media(call),
+                    Op::ProfileCall(ProfileCall::Media(call)),
                     Op::Duplicate,
                     Op::NullBranch(true, 6),
                     Op::CallInstance(close),
@@ -503,7 +508,7 @@ pub(in crate::execution) fn enqueue(
                 });
                 local += parameter.local_slots();
             }
-            ops.push(Op::Media(call));
+            ops.push(Op::ProfileCall(ProfileCall::Media(call)));
             ops.push(match return_type {
                 ReturnType::Int => Op::ReturnInt,
                 ReturnType::Long => Op::ReturnLong,

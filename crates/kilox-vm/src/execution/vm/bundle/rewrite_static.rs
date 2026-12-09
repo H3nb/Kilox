@@ -123,7 +123,7 @@ pub(super) fn rewrite_invoke_static<'bytes>(
                 let mut queue = bundle_queue!();
                 rms_binding::enqueue_event_dispatch(&mut queue, instruction.pc)?;
             }
-            instruction.op = Op::RmsCall(call);
+            instruction.op = Op::ProfileCall(ProfileCall::RmsCall(call));
         }
         return Ok(());
     }
