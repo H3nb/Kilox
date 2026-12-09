@@ -2,40 +2,26 @@
 //! Interactive MIDlet Player viewport, virtual phone keypad with dynamic softkey
 //! labels, save-state slots, speed control, frame-stepping, and screenshot export.
 
+mod controls;
+mod keypad;
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
-use std::time::Duration;
 
-use kilox::session::{KeyInput, MidletState, PointerInput};
+use kilox::session::{KeyInput, PointerInput};
 use kilox::surface::Point;
 use kilox_wgpu::PublishedScreen;
 
 use crate::audio::DesktopAudio;
-use crate::diagnostics::ConsoleChannel;
-use crate::keymap::{
-    KEY_DOWN, KEY_FIRE, KEY_GAME_C, KEY_GAME_D, KEY_LEFT, KEY_RIGHT, KEY_SOFT_LEFT, KEY_SOFT_RIGHT,
-    KEY_UP,
-};
-use crate::library::{
-    save_slot_paths, save_slot_size, DesktopPrefs, GameProfileConfig, RESOLUTION_PRESETS,
-    SAVE_SLOT_COUNT,
-};
+use crate::keymap::{KEY_SOFT_LEFT, KEY_SOFT_RIGHT};
+use crate::library::{save_slot_paths, DesktopPrefs, GameProfileConfig};
 use crate::replay::{InputRecorder, InputRecording, InputReplayer};
 use crate::save::digest_hex;
-use crate::session::{surface_frame_hash, visible_command_labels, write_png, DesktopSession};
+use crate::session::{visible_command_labels, write_png, DesktopSession};
 use crate::watch::WatchManager;
 
-use super::library_view::show_game_profile_editor;
-
-const SPEED_PRESETS: &[(f32, &str)] = &[
-    (0.25, "0.25x"),
-    (0.5, "0.5x"),
-    (1.0, "1x"),
-    (2.0, "2x"),
-    (4.0, "4x"),
-    (8.0, "8x"),
-];
+use self::keypad::draw_watch_hud;
 
 pub(super) enum PlayerAction {
     Reload,
@@ -63,19 +49,19 @@ pub(super) struct ActivePlayer {
     pub resident_screen: Option<PublishedScreen>,
     pub resident_texture: Option<(egui::TextureId, (u32, u32))>,
     pub last_viewport_height_px: u32,
-    screen_texture: Option<egui::TextureHandle>,
-    screen_dirty: bool,
-    last_texture_filter: bool,
+    pub(super) screen_texture: Option<egui::TextureHandle>,
+    pub(super) screen_dirty: bool,
+    pub(super) last_texture_filter: bool,
     pub last_frame_steps: u64,
     pub last_frame_vm_ms: f32,
-    virtual_held_keys: BTreeSet<i32>,
-    pointer_down: bool,
-    last_pointer: Option<Point>,
+    pub(super) virtual_held_keys: BTreeSet<i32>,
+    pub(super) pointer_down: bool,
+    pub(super) last_pointer: Option<Point>,
     pub show_save_slots: bool,
     pub watch_manager: WatchManager,
     pub recorder: Option<InputRecorder>,
     pub replayer: Option<InputReplayer>,
-    editing_config: Option<GameProfileConfig>,
+    pub(super) editing_config: Option<GameProfileConfig>,
 }
 
 impl ActivePlayer {
@@ -195,46 +181,6 @@ impl ActivePlayer {
         }
     }
 
-    pub(super) fn step_single_frame(&mut self) {
-        if self.session.runtime().state() == Some(MidletState::Destroyed) {
-            return;
-        }
-        let was_paused = self.paused;
-        if was_paused {
-            self.session.runtime_mut().resume();
-        }
-        self.watch_manager
-            .apply_frozen_values(self.session.runtime_mut());
-        let start = std::time::Instant::now();
-        match self.session.step_single_frame_budgeted(
-            self.fps,
-            self.step_budget,
-            Duration::from_millis(25),
-        ) {
-            Ok(steps) => {
-                self.last_frame_steps = steps;
-                self.last_frame_vm_ms = start.elapsed().as_secs_f32() * 1000.0;
-                self.screen_dirty = true;
-            }
-            Err(err) => {
-                let msg = crate::session::format_runtime_error(
-                    "MIDlet stopped with fault",
-                    &err,
-                    self.session.runtime(),
-                );
-                let now_ms = self.session.runtime().session().timeline().now_nanos() / 1_000_000;
-                self.session
-                    .diagnostics_mut()
-                    .push(now_ms, ConsoleChannel::Vm, msg.clone());
-                self.fault_banner = Some(msg);
-                self.paused = true;
-            }
-        }
-        if was_paused {
-            self.session.runtime_mut().pause();
-        }
-    }
-
     pub(super) fn save_slot(&mut self, slot: u8) {
         let Some((state_path, thumb_path)) = save_slot_paths(&self.digest_hex, slot) else {
             self.status_toast = Some("Could not resolve save directory".to_owned());
@@ -286,343 +232,20 @@ impl ActivePlayer {
         }
     }
 
-    pub(super) fn sync_screen_texture(&mut self, ctx: &egui::Context, nearest: bool) {
-        if !self.screen_dirty
-            && self.screen_texture.is_some()
-            && self.last_texture_filter == nearest
-        {
-            return;
-        }
-        let Some(surface) = self.session.runtime().session().presented_surface() else {
-            return;
-        };
-        let (w, h) = surface.dimensions();
-        let pixels: Vec<egui::Color32> = surface
-            .pixels()
-            .iter()
-            .map(|&argb| {
-                egui::Color32::from_rgb(
-                    ((argb >> 16) & 0xff) as u8,
-                    ((argb >> 8) & 0xff) as u8,
-                    (argb & 0xff) as u8,
-                )
-            })
-            .collect();
-        let image = egui::ColorImage::new([w as usize, h as usize], pixels);
-        let opts = if nearest {
-            egui::TextureOptions::NEAREST
-        } else {
-            egui::TextureOptions::LINEAR
-        };
-        match &mut self.screen_texture {
-            Some(tex) => tex.set(image, opts),
-            None => {
-                self.screen_texture = Some(ctx.load_texture("midlet_screen", image, opts));
-            }
-        }
-        self.screen_dirty = false;
-        self.last_texture_filter = nearest;
-    }
-
     pub(super) fn show(
         &mut self,
         ui: &mut egui::Ui,
         prefs: &mut DesktopPrefs,
     ) -> Option<PlayerAction> {
         let mut action = None;
-
-        // Top playback control bar
-        ui.horizontal_wrapped(|ui| {
-            let play_label = if self.paused { "Resume" } else { "Pause" };
-            if ui.button(play_label).clicked() {
-                self.toggle_pause();
-            }
-            if ui
-                .add_enabled(self.paused, egui::Button::new("Step +1f"))
-                .on_hover_text("Advance exactly one logical frame while paused")
-                .clicked()
-            {
-                self.step_single_frame();
-            }
-            if ui.button("Reload").clicked() {
-                action = Some(PlayerAction::Reload);
-            }
-            ui.separator();
-
-            // Speed selector
-            let cur_speed = self.session.speed_multiplier();
-            egui::ComboBox::from_id_salt("speed_combo")
-                .width(64.0)
-                .selected_text(format!("{cur_speed:.2}x"))
-                .show_ui(ui, |ui| {
-                    for &(mult, label) in SPEED_PRESETS {
-                        if ui
-                            .selectable_label((cur_speed - mult).abs() < 0.01, label)
-                            .clicked()
-                        {
-                            self.session.set_speed_multiplier(mult);
-                        }
-                    }
-                });
-
-            ui.separator();
-
-            // Quick Checkpoint (in-memory instant rewind)
-            if ui
-                .button("Checkpoint")
-                .on_hover_text("Save instant in-memory checkpoint (F5)")
-                .clicked()
-            {
-                match self.session.save_quick_checkpoint() {
-                    Ok(bytes) => {
-                        self.status_toast =
-                            Some(format!("Checkpoint saved ({} KB)", bytes.div_ceil(1024)));
-                    }
-                    Err(err) => self.status_toast = Some(err),
-                }
-            }
-            if ui
-                .button("Rewind")
-                .on_hover_text("Restore instant in-memory checkpoint (F8)")
-                .clicked()
-            {
-                match self.session.restore_quick_checkpoint(self.audio.as_mut()) {
-                    Ok(true) => {
-                        self.fault_banner = None;
-                        self.screen_dirty = true;
-                        self.status_toast = Some("Rewound to checkpoint".to_owned());
-                    }
-                    Ok(false) => {
-                        self.status_toast = Some("No checkpoint saved yet".to_owned());
-                    }
-                    Err(err) => self.status_toast = Some(err),
-                }
-            }
-            if ui
-                .selectable_label(self.show_save_slots, "Save Slots")
-                .clicked()
-            {
-                self.show_save_slots = !self.show_save_slots;
-            }
-
-            ui.separator();
-            // Deterministic TAS Input Recorder / Replay
-            if let Some(rec) = &self.recorder {
-                let label = format!(
-                    "Stop Rec (t={}, {} ev)",
-                    rec.current_tick(),
-                    rec.event_count()
-                );
-                if ui
-                    .button(
-                        egui::RichText::new(label).color(egui::Color32::from_rgb(255, 110, 110)),
-                    )
-                    .on_hover_text("Stop recording and save deterministic .krec.json")
-                    .clicked()
-                {
-                    self.stop_and_save_recording();
-                }
-            } else if ui
-                .button("Rec")
-                .on_hover_text("Reload from tick 0 and record deterministic inputs (.krec.json)")
-                .clicked()
-            {
-                action = Some(PlayerAction::StartRecordingFresh);
-            }
-            if let Some(rep) = &self.replayer {
-                let (cur, total) = rep.progress();
-                if ui
-                    .button(format!("Stop Replay ({cur}/{total})"))
-                    .on_hover_text("Abort deterministic input replay")
-                    .clicked()
-                {
-                    self.replayer = None;
-                    self.status_toast = Some("Replay stopped".to_owned());
-                }
-            } else if ui
-                .button("Replay")
-                .on_hover_text("Load a .krec.json file and replay deterministically from tick 0")
-                .clicked()
-            {
-                if let Some(recording) = self.pick_replay_file() {
-                    action = Some(PlayerAction::StartReplay(recording));
-                }
-            }
-
-            ui.separator();
-            let mute_label = if prefs.muted { "Unmute" } else { "Mute" };
-            if ui.button(mute_label).clicked() {
-                action = Some(PlayerAction::ToggleMute);
-            }
-            if ui.button("Screenshot").clicked() {
-                self.export_screenshot();
-            }
-            if ui
-                .selectable_label(
-                    prefs.nearest_filter,
-                    if prefs.nearest_filter {
-                        "Pixel"
-                    } else {
-                        "Smooth"
-                    },
-                )
-                .on_hover_text("Toggle Nearest (crisp pixels) vs Linear filter")
-                .clicked()
-            {
-                prefs.nearest_filter = !prefs.nearest_filter;
-                prefs.save();
-            }
-            if ui.selectable_label(prefs.show_keypad, "Keypad").clicked() {
-                prefs.show_keypad = !prefs.show_keypad;
-                prefs.save();
-            }
-            if ui.button("Close").clicked() {
-                action = Some(PlayerAction::CloseSession);
-            }
-        });
-
-        // Render mode & resolution control bar
-        ui.add_space(3.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.weak("Render:");
-            if ui
-                .selectable_label(!self.config.use_gpu_3d, "CPU")
-                .on_hover_text("CPU / Software rasterizer (1x logical resolution)")
-                .clicked()
-                && self.config.use_gpu_3d
-            {
-                let mut next = self.config.clone();
-                next.use_gpu_3d = false;
-                next.scale_3d = 1;
-                action = Some(PlayerAction::ApplyConfig(next));
-            }
-            if ui
-                .selectable_label(self.config.use_gpu_3d, "GPU")
-                .on_hover_text("Hardware GPU renderer (wgpu) with optional 2x–16x HD scaling")
-                .clicked()
-                && !self.config.use_gpu_3d
-            {
-                let mut next = self.config.clone();
-                next.use_gpu_3d = true;
-                action = Some(PlayerAction::ApplyConfig(next));
-            }
-
-            ui.separator();
-            ui.weak("Scale:");
-            let active_scale = if self.config.use_gpu_3d {
-                self.config.scale_3d
-            } else {
-                1
-            };
-            let scale_label = format!(
-                "{active_scale}x ({}x{})",
-                self.config.width * active_scale,
-                self.config.height * active_scale
-            );
-            egui::ComboBox::from_id_salt("player_scale_combo")
-                .width(126.0)
-                .selected_text(scale_label)
-                .show_ui(ui, |ui| {
-                    for scale in [1u32, 2, 3, 4, 6, 8, 12, 16] {
-                        let label = format!(
-                            "{scale}x ({}x{}){}",
-                            self.config.width * scale,
-                            self.config.height * scale,
-                            if scale > 1 { " GPU HD" } else { "" }
-                        );
-                        if ui.selectable_label(active_scale == scale, label).clicked() {
-                            let mut next = self.config.clone();
-                            next.scale_3d = scale;
-                            if scale > 1 {
-                                next.use_gpu_3d = true;
-                            }
-                            action = Some(PlayerAction::ApplyConfig(next));
-                        }
-                    }
-                });
-
-            ui.separator();
-            ui.weak("Screen:");
-            egui::ComboBox::from_id_salt("player_res_combo")
-                .width(88.0)
-                .selected_text(format!("{}x{}", self.config.width, self.config.height))
-                .show_ui(ui, |ui| {
-                    for &(w, h, label) in RESOLUTION_PRESETS {
-                        if ui
-                            .selectable_label(
-                                self.config.width == w && self.config.height == h,
-                                label,
-                            )
-                            .clicked()
-                            && (self.config.width != w || self.config.height != h)
-                        {
-                            let mut next = self.config.clone();
-                            next.width = w;
-                            next.height = h;
-                            action = Some(PlayerAction::ApplyConfig(next));
-                        }
-                    }
-                });
-
-            if ui.button("Settings...").clicked() {
-                self.editing_config = Some(self.config.clone());
-            }
-
-            ui.separator();
-            let phys_dims = self
-                .resident_texture
-                .map(|(_, dims)| dims)
-                .unwrap_or((self.config.width, self.config.height));
-            ui.weak(format!(
-                "{} | {}x{}",
-                self.render_backend_label, phys_dims.0, phys_dims.1
-            ));
-        });
-
-        // Optional save-slots strip
-        if self.show_save_slots {
-            ui.add_space(4.0);
-            egui::Frame::group(ui.style())
-                .fill(egui::Color32::from_rgb(24, 28, 36))
-                .show(ui, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.strong("Save Slots:");
-                        for slot in 1..=SAVE_SLOT_COUNT {
-                            let info = save_slot_size(&self.digest_hex, slot)
-                                .map(|b| format!("{} KB", b.div_ceil(1024)))
-                                .unwrap_or_else(|| "Empty".to_owned());
-                            ui.group(|ui| {
-                                ui.label(format!("Slot {slot} ({info})"));
-                                if ui.small_button("Save").clicked() {
-                                    self.save_slot(slot);
-                                }
-                                if ui
-                                    .add_enabled(
-                                        save_slot_size(&self.digest_hex, slot).is_some(),
-                                        egui::Button::new("Load").small(),
-                                    )
-                                    .clicked()
-                                {
-                                    self.load_slot(slot);
-                                }
-                            });
-                        }
-                    });
-                });
+        if let Some(next) = self.show_toolbar(ui, prefs) {
+            action = Some(next);
         }
-
-        if let Some(fault) = &self.fault_banner {
-            ui.add_space(4.0);
-            egui::Frame::group(ui.style())
-                .fill(egui::Color32::from_rgb(72, 24, 24))
-                .show(ui, |ui| {
-                    ui.colored_label(egui::Color32::from_rgb(255, 190, 190), fault);
-                });
-        } else if let Some(toast) = &self.status_toast {
-            ui.horizontal(|ui| {
-                ui.colored_label(egui::Color32::from_rgb(150, 210, 255), toast);
-            });
+        if let Some(next) = self.show_render_bar(ui) {
+            action = Some(next);
         }
+        self.show_save_slots_strip(ui);
+        self.show_status_banner(ui);
 
         ui.separator();
 
@@ -735,262 +358,9 @@ impl ActivePlayer {
             }
         });
 
-        let mut close_settings = false;
-        if let Some(cfg) = &mut self.editing_config {
-            egui::Window::new(format!("Settings: {}", self.title))
-                .collapsible(false)
-                .resizable(false)
-                .show(ui.ctx(), |ui| {
-                    show_game_profile_editor(ui, cfg);
-                    ui.separator();
-                    ui.horizontal(|ui| {
-                        if ui.button("Apply & Reload").clicked() {
-                            action = Some(PlayerAction::ApplyConfig(cfg.clone()));
-                            close_settings = true;
-                        }
-                        if ui.button("Cancel").clicked() {
-                            close_settings = true;
-                        }
-                    });
-                });
+        if let Some(next) = self.show_settings_window(ui) {
+            action = Some(next);
         }
-        if close_settings {
-            self.editing_config = None;
-        }
-
         action
-    }
-
-    fn handle_viewport_pointer(&mut self, response: &egui::Response, logical_dims: (u32, u32)) {
-        let rect = response.rect;
-        let map_pos = |pos: egui::Pos2| -> Point {
-            let nx = ((pos.x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 0.9999);
-            let ny = ((pos.y - rect.top()) / rect.height().max(1.0)).clamp(0.0, 0.9999);
-            Point {
-                x: (nx * logical_dims.0 as f32) as i32,
-                y: (ny * logical_dims.1 as f32) as i32,
-            }
-        };
-
-        if self.replayer.is_some() {
-            return;
-        }
-        let is_down = response.is_pointer_button_down_on();
-        let pos = response.interact_pointer_pos().map(map_pos);
-        match (is_down, self.pointer_down, pos) {
-            (true, false, Some(pt)) => {
-                self.pointer_down = true;
-                self.last_pointer = Some(pt);
-                self.send_pointer(PointerInput::Pressed(pt));
-            }
-            (true, true, Some(pt)) if self.last_pointer != Some(pt) => {
-                self.last_pointer = Some(pt);
-                self.send_pointer(PointerInput::Dragged(pt));
-            }
-            (false, true, pt) => {
-                self.pointer_down = false;
-                let release_pt = pt.or(self.last_pointer);
-                self.last_pointer = None;
-                if let Some(p) = release_pt {
-                    self.send_pointer(PointerInput::Released(p));
-                }
-            }
-            _ => {}
-        }
-    }
-
-    fn show_virtual_keypad(&mut self, ui: &mut egui::Ui) {
-        ui.vertical(|ui| {
-            ui.set_width(216.0);
-            ui.strong("Virtual Keypad");
-            ui.add_space(6.0);
-
-            // D-pad + Fire
-            let btn = egui::vec2(62.0, 34.0);
-            egui::Grid::new("dpad_grid")
-                .spacing([6.0, 6.0])
-                .show(ui, |ui| {
-                    self.keypad_button(ui, "LSK", KEY_SOFT_LEFT, btn);
-                    self.keypad_button(ui, "Up", KEY_UP, btn);
-                    self.keypad_button(ui, "RSK", KEY_SOFT_RIGHT, btn);
-                    ui.end_row();
-
-                    self.keypad_button(ui, "Left", KEY_LEFT, btn);
-                    self.keypad_button(ui, "OK", KEY_FIRE, btn);
-                    self.keypad_button(ui, "Right", KEY_RIGHT, btn);
-                    ui.end_row();
-
-                    self.keypad_button(ui, "C", KEY_GAME_C, btn);
-                    self.keypad_button(ui, "Down", KEY_DOWN, btn);
-                    self.keypad_button(ui, "D", KEY_GAME_D, btn);
-                    ui.end_row();
-                });
-
-            ui.add_space(10.0);
-
-            // Classic 3x4 phone numpad
-            let num_rows: [[(&str, i32); 3]; 4] = [
-                [
-                    ("1", i32::from(b'1')),
-                    ("2 abc", i32::from(b'2')),
-                    ("3 def", i32::from(b'3')),
-                ],
-                [
-                    ("4 ghi", i32::from(b'4')),
-                    ("5 jkl", i32::from(b'5')),
-                    ("6 mno", i32::from(b'6')),
-                ],
-                [
-                    ("7 pqrs", i32::from(b'7')),
-                    ("8 tuv", i32::from(b'8')),
-                    ("9 wxyz", i32::from(b'9')),
-                ],
-                [
-                    ("*", i32::from(b'*')),
-                    ("0 +", i32::from(b'0')),
-                    ("#", i32::from(b'#')),
-                ],
-            ];
-            egui::Grid::new("numpad_grid")
-                .spacing([6.0, 6.0])
-                .show(ui, |ui| {
-                    for row in num_rows {
-                        for (label, code) in row {
-                            self.keypad_button(ui, label, code, btn);
-                        }
-                        ui.end_row();
-                    }
-                });
-
-            ui.add_space(8.0);
-            ui.weak("Keys: Arrows/WASD, Enter/Space, Q/E softkeys, 0-9, [ ] for * #");
-        });
-    }
-
-    fn keypad_button(&mut self, ui: &mut egui::Ui, label: &str, code: i32, size: egui::Vec2) {
-        let resp = ui.add_sized(
-            size,
-            egui::Button::new(label).sense(egui::Sense::click_and_drag()),
-        );
-        if self.replayer.is_some() {
-            return;
-        }
-        let down = resp.is_pointer_button_down_on();
-        if down && self.virtual_held_keys.insert(code) {
-            let activated = match code {
-                KEY_SOFT_LEFT => self.send_softkey(0),
-                KEY_SOFT_RIGHT => self.send_softkey(1),
-                _ => false,
-            };
-            if !activated {
-                self.send_key(KeyInput::Pressed(code));
-            }
-        } else if !down && self.virtual_held_keys.remove(&code) {
-            self.send_key(KeyInput::Released(code));
-        }
-    }
-
-    fn export_screenshot(&mut self) {
-        let default_name = format!("{}.png", self.title.replace(' ', "_"));
-        let Some(path) = rfd::FileDialog::new()
-            .set_file_name(default_name)
-            .add_filter("PNG Image", &["png"])
-            .save_file()
-        else {
-            return;
-        };
-        let surface = match self.session.runtime_mut().read_presented_surface() {
-            Ok(Some(surface)) => surface,
-            Ok(None) => {
-                self.status_toast = Some("No screen frame available".to_owned());
-                return;
-            }
-            Err(err) => {
-                self.status_toast = Some(format!("Failed to read GPU frame: {err:?}"));
-                return;
-            }
-        };
-        match write_png(&path, surface) {
-            Ok(()) => {
-                self.status_toast = Some(format!("Screenshot saved to {}", path.display()));
-            }
-            Err(err) => self.status_toast = Some(err),
-        }
-    }
-
-    fn stop_and_save_recording(&mut self) {
-        let Some(rec) = self.recorder.take() else {
-            return;
-        };
-        let hash = self
-            .session
-            .runtime()
-            .session()
-            .presented_surface()
-            .map(surface_frame_hash);
-        let recording = rec.finish(hash);
-        let default_name = format!("{}.krec.json", self.title.replace(' ', "_"));
-        let Some(path) = rfd::FileDialog::new()
-            .set_file_name(default_name)
-            .add_filter("Kilox Replay (.krec.json)", &["json"])
-            .save_file()
-        else {
-            self.status_toast = Some("Recording discarded".to_owned());
-            return;
-        };
-        match recording.save(&path) {
-            Ok(()) => {
-                self.status_toast = Some(format!(
-                    "Saved replay ({} ticks, {} ev) to {}",
-                    recording.total_ticks,
-                    recording.events.len(),
-                    path.display()
-                ));
-            }
-            Err(err) => self.status_toast = Some(err),
-        }
-    }
-
-    fn pick_replay_file(&mut self) -> Option<InputRecording> {
-        let path = rfd::FileDialog::new()
-            .add_filter("Kilox Replay (.krec.json)", &["json"])
-            .pick_file()?;
-        match InputRecording::load(&path) {
-            Ok(rec) => Some(rec),
-            Err(err) => {
-                self.status_toast = Some(err);
-                None
-            }
-        }
-    }
-}
-
-fn draw_watch_hud(ui: &egui::Ui, viewport: egui::Rect, lines: &[String]) {
-    let painter = ui.painter().with_clip_rect(viewport);
-    let font = egui::FontId::monospace(12.0);
-    let line_h = 15.0_f32;
-    let max_chars = lines.iter().map(String::len).max().unwrap_or(0);
-    let box_w = ((max_chars as f32) * 7.4 + 14.0).min(viewport.width() - 8.0);
-    let box_h = (lines.len() as f32) * line_h + 8.0;
-    let hud_rect = egui::Rect::from_min_size(
-        egui::pos2(viewport.left() + 6.0, viewport.top() + 6.0),
-        egui::vec2(box_w.max(60.0), box_h),
-    );
-    painter.rect_filled(
-        hud_rect,
-        4.0,
-        egui::Color32::from_rgba_unmultiplied(10, 14, 20, 195),
-    );
-    for (idx, line) in lines.iter().enumerate() {
-        painter.text(
-            egui::pos2(
-                hud_rect.left() + 6.0,
-                hud_rect.top() + 4.0 + (idx as f32) * line_h,
-            ),
-            egui::Align2::LEFT_TOP,
-            line,
-            font.clone(),
-            egui::Color32::from_rgb(155, 240, 175),
-        );
     }
 }
