@@ -271,32 +271,32 @@ impl MidletRuntime {
                     "MicroEdition-Configuration",
                 )));
             }
-            Some(value)
-                if value.eq_ignore_ascii_case("CLDC-1.0")
-                    || value.eq_ignore_ascii_case("CLDC-1.1")
-                    || value.eq_ignore_ascii_case("CLDC-1.1.1")
-                    || value.eq_ignore_ascii_case("CLDC 1.0")
-                    || value.eq_ignore_ascii_case("CLDC 1.1") => {}
+            Some(v)
+                if ["CLDC-1.0", "CLDC-1.1", "CLDC-1.1.1", "CLDC 1.0", "CLDC 1.1"]
+                    .iter()
+                    .any(|c| v.eq_ignore_ascii_case(c)) => {}
             Some(_) => return Err(MidletError::Package(PackageError::UnsupportedConfiguration)),
         }
-        let profile = attribute("MicroEdition-Profile").filter(|value| !value.is_empty());
-        match profile {
+        match attribute("MicroEdition-Profile")
+            .filter(|v| !v.is_empty())
+            .map(|v| {
+                if v.contains(':') && v.is_char_boundary(8) {
+                    &v[..8]
+                } else {
+                    v
+                }
+            }) {
             None if descriptor.is_none() => {}
             None => {
                 return Err(MidletError::Package(PackageError::MissingAttribute(
                     "MicroEdition-Profile",
                 )));
             }
-            Some(value)
-                if value.eq_ignore_ascii_case("MIDP-1.0")
-                    || value.eq_ignore_ascii_case("MIDP-2.0")
-                    || value.eq_ignore_ascii_case("MIDP 1.0")
-                    || value.eq_ignore_ascii_case("MIDP 2.0") => {}
-            Some(value)
-                if value.eq_ignore_ascii_case("MIDP-2.1")
-                    || value.eq_ignore_ascii_case("MIDP 2.1") =>
-            {
-                // JSR 118 MR2 change 22 defines MIDP.CLDC as the implicit environment.
+            Some(v)
+                if ["MIDP-1.0", "MIDP-2.0", "MIDP 1.0", "MIDP 2.0"]
+                    .iter()
+                    .any(|p| v.eq_ignore_ascii_case(p)) => {}
+            Some(v) if v.eq_ignore_ascii_case("MIDP-2.1") || v.eq_ignore_ascii_case("MIDP 2.1") => {
                 if attribute("Runtime-Execution-Environment").unwrap_or("MIDP.CLDC") != "MIDP.CLDC"
                 {
                     return Err(MidletError::Package(

@@ -2391,10 +2391,15 @@ fn prepare_bundle_program_inner(
             }
         }
         method_diag.clear_instruction();
-        if let Some(info) = stack_map {
-            let frames = stack_map::decode(info, &method, class, &environment, midlet)?;
-            stack_maps.insert(method_id, frames);
-        }
+        lazy_link::record_stack_map_in_mode(
+            &mut stack_maps,
+            method_id,
+            stack_map,
+            &method,
+            class,
+            &environment,
+            midlet,
+        )?;
         methods[method_id] = Some(method);
         let mut queue = BundleMethodQueue {
             class_files,
@@ -2416,28 +2421,14 @@ fn prepare_bundle_program_inner(
         .into_iter()
         .map(|method| method.ok_or_else(|| error(0, PrepareErrorKind::UnresolvedMethod)))
         .collect::<Result<Vec<_>, _>>()?;
-    for (id, method) in methods.iter().enumerate() {
-        let stack_map = stack_maps.get(&id).map_or(&[][..], Vec::as_slice);
-        if let Err(err) = method.validate_with_environment_mode(
-            &methods,
-            &fields,
-            &environment,
-            &call_sites,
-            stack_map,
-            midlet,
-        ) {
-            let owner_name = environment
-                .class_name(method.owner)
-                .map_or_else(|| "<unknown>".to_string(), diagnostics::fmt_name);
-            diagnostics::record_prepare_detail(format!(
-                "verification failed in {owner_name}.{}{} (pc={})",
-                diagnostics::fmt_name(&method.name),
-                diagnostics::fmt_name(&method.descriptor),
-                err.pc
-            ));
-            return Err(err);
-        }
-    }
+    lazy_link::validate_bundle_methods(
+        &methods,
+        &fields,
+        &environment,
+        &call_sites,
+        &stack_maps,
+        midlet,
+    )?;
     if midlet {
         lazy_link::check_midlet_entry_linkage(&methods, &root_ids, &environment)?;
     }

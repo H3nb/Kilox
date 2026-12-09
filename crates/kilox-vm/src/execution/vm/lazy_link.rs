@@ -533,3 +533,183 @@ pub(super) fn entry_unconditionally_fails_linkage(
     }
     false
 }
+
+/// Decodes a JVMS `goto_w` (0xC8) 32-bit signed branch offset relative to `at`.
+pub(super) fn wide_branch_target(bytes: &[u8], at: usize) -> Result<usize, PrepareError> {
+    let b0 = operand(bytes, at, at + 1)?;
+    let b1 = operand(bytes, at, at + 2)?;
+    let b2 = operand(bytes, at, at + 3)?;
+    let b3 = operand(bytes, at, at + 4)?;
+    let offset = i64::from(i32::from_be_bytes([b0, b1, b2, b3]));
+    let target = (at as i64).saturating_add(offset);
+    if target < 0 || target >= bytes.len() as i64 {
+        return Err(error(at, PrepareErrorKind::InvalidBranchTarget));
+    }
+    Ok(target as usize)
+}
+
+/// Parses and orders bundle class files. In `MidletSession` mode, accepts
+/// mismatched `.class` archive paths (e.g. case-insensitive Windows repacking
+/// like `A.class` -> `a`) while preferring exact path matches on duplicates.
+pub(super) fn collect_parsed_classes<'a>(
+    class_bytes: impl ExactSizeIterator<Item = (&'a [u8], Option<&'a [u8]>)>,
+    midlet: bool,
+) -> Result<Vec<ClassFile<'a>>, ReferenceProgramError> {
+    let mut parsed: Vec<(&'a [u8], bool, ClassFile<'a>)> = Vec::new();
+    parsed
+        .try_reserve_exact(class_bytes.len())
+        .map_err(|_| ReferenceProgramError::AllocationFailed)?;
+    for (bytes, expected_name) in class_bytes {
+        let class = parse_class(bytes).map_err(|err| {
+            diagnostics::record_class_parse_error(expected_name, &err);
+            ReferenceProgramError::ClassFile(err)
+        })?;
+        let name = class.class_name_bytes().ok_or_else(|| {
+            diagnostics::record_class_name_error(expected_name, None);
+            ReferenceProgramError::Prepare(error(0, PrepareErrorKind::InvalidClassReference))
+        })?;
+        let exact = expected_name.is_none_or(|expected| expected == name);
+        if !exact && !midlet {
+            diagnostics::record_class_name_error(expected_name, Some(name));
+            return Err(ReferenceProgramError::Prepare(error(
+                0,
+                PrepareErrorKind::InvalidClassReference,
+            )));
+        }
+        parsed.push((name, exact, class));
+    }
+    parsed.sort_by(|a, b| a.0.cmp(b.0).then_with(|| b.1.cmp(&a.1)));
+    let mut classes = Vec::new();
+    classes
+        .try_reserve_exact(parsed.len())
+        .map_err(|_| ReferenceProgramError::AllocationFailed)?;
+    let mut last_name: Option<&[u8]> = None;
+    for (name, exact, class) in parsed {
+        if midlet && last_name == Some(name) && !exact {
+            continue;
+        }
+        last_name = Some(name);
+        classes.push(class);
+    }
+    Ok(classes)
+}
+
+/// Validates a method; in `MidletSession` mode, if a legacy preverifier
+/// `StackMap` is stale/corrupt (`StackMapTypeMismatch`), falls back to full
+/// JVMS dataflow verification without the stale hint.
+pub(super) fn validate_bundle_methods(
+    methods: &[MethodProgram],
+    fields: &[FieldProgram],
+    environment: &ClassEnvironment,
+    call_sites: &[CallSiteProgram],
+    stack_maps: &BTreeMap<usize, Vec<stack_map::Frame>>,
+    midlet: bool,
+) -> Result<(), PrepareError> {
+    for (id, method) in methods.iter().enumerate() {
+        let stack_map = stack_maps.get(&id).map_or(&[][..], Vec::as_slice);
+        let res = method.validate_with_environment_mode(
+            methods,
+            fields,
+            environment,
+            call_sites,
+            stack_map,
+            midlet,
+        );
+        let err = match res {
+            Ok(()) => continue,
+            Err(err)
+                if midlet
+                    && !stack_map.is_empty()
+                    && err.kind == PrepareErrorKind::StackMapTypeMismatch =>
+            {
+                match method.validate_with_environment_mode(
+                    methods,
+                    fields,
+                    environment,
+                    call_sites,
+                    &[],
+                    true,
+                ) {
+                    Ok(()) => continue,
+                    Err(err) => err,
+                }
+            }
+            Err(err) => err,
+        };
+        let owner_name = environment
+            .class_name(method.owner)
+            .map_or_else(|| "<unknown>".to_string(), diagnostics::fmt_name);
+        diagnostics::record_prepare_detail(format!(
+            "verification failed in {owner_name}.{}{} (pc={})",
+            diagnostics::fmt_name(&method.name),
+            diagnostics::fmt_name(&method.descriptor),
+            err.pc
+        ));
+        return Err(err);
+    }
+    Ok(())
+}
+
+pub(super) fn record_stack_map_in_mode(
+    stack_maps: &mut BTreeMap<usize, Vec<stack_map::Frame>>,
+    method_id: usize,
+    info: Option<&[u8]>,
+    method: &MethodProgram,
+    class: &ClassFile<'_>,
+    environment: &ClassEnvironment,
+    midlet: bool,
+) -> Result<(), PrepareError> {
+    let Some(info) = info else {
+        return Ok(());
+    };
+    match stack_map::decode(info, method, class, environment, midlet) {
+        Ok(frames) => {
+            stack_maps.insert(method_id, frames);
+            Ok(())
+        }
+        Err(err) if midlet && err.kind == PrepareErrorKind::InvalidStackMap => Ok(()),
+        Err(err) => Err(err),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::classfile::Code;
+
+    #[test]
+    fn goto_w_decodes_and_executes_forward_branch() {
+        let code = Code {
+            max_stack: 1,
+            max_locals: 0,
+            instructions: &[0xc8, 0, 0, 0, 6, 0x04, 0x10, 42, 0xac],
+            exceptions: Vec::new(),
+            attributes: Vec::new(),
+        };
+        let method = MethodProgram::decode_typed(
+            &code,
+            Vec::new(),
+            ReturnType::Int,
+            ClassId::User(0),
+            false,
+            false,
+            true,
+        )
+        .expect("goto_w decodes");
+        let env = ClassEnvironment::test_environment();
+        assert_eq!(
+            method.validate_with_environment_mode(&[], &[], &env, &[], &[], true),
+            Ok(())
+        );
+        let mut vm = IntMachine::new(IntProgram {
+            methods: vec![method],
+            entry: 0,
+            entries: vec![0],
+            fields: Vec::new(),
+            call_sites: Vec::new(),
+            class_environment: env,
+            string_literals: Vec::new(),
+        });
+        assert_eq!(vm.run(16), Some(42));
+    }
+}

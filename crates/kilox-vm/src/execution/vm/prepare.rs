@@ -299,34 +299,8 @@ impl IntProgram {
         if total_source_bytes.is_none_or(|total| total > limits.class_bytes) {
             return Err(ReferenceProgramError::InputTooLarge);
         }
-        let mut parsed = Vec::new();
-        parsed
-            .try_reserve_exact(class_bytes.len())
-            .map_err(|_| ReferenceProgramError::AllocationFailed)?;
-        for (bytes, expected_name) in class_bytes {
-            let class = parse_class(bytes).map_err(|err| {
-                diagnostics::record_class_parse_error(expected_name, &err);
-                ReferenceProgramError::ClassFile(err)
-            })?;
-            let name = class.class_name_bytes().ok_or_else(|| {
-                diagnostics::record_class_name_error(expected_name, None);
-                ReferenceProgramError::Prepare(error(0, PrepareErrorKind::InvalidClassReference))
-            })?;
-            if expected_name.is_some_and(|expected| expected != name) {
-                diagnostics::record_class_name_error(expected_name, Some(name));
-                return Err(ReferenceProgramError::Prepare(error(
-                    0,
-                    PrepareErrorKind::InvalidClassReference,
-                )));
-            }
-            parsed.push((name, class));
-        }
-        parsed.sort_by(|left, right| left.0.cmp(right.0));
-        let mut classes = Vec::new();
-        classes
-            .try_reserve_exact(parsed.len())
-            .map_err(|_| ReferenceProgramError::AllocationFailed)?;
-        classes.extend(parsed.into_iter().map(|(_, class)| class));
+        let classes =
+            lazy_link::collect_parsed_classes(class_bytes, mode == BundleMode::MidletSession)?;
         let mut callback_order = callbacks.to_vec();
         callback_order.sort_unstable();
         if callback_order.windows(2).any(|pair| pair[0] == pair[1]) {

@@ -2,16 +2,15 @@
 //! Bounded, in-memory access to the ZIP container of an application package.
 
 mod manifest;
+mod validate;
 pub use manifest::{ManifestError, ManifestMain};
+use validate::{descriptor_end, read_u16, read_u32, validate_extra_fields, verify_entry_ranges};
 
 use miniz_oxide::inflate::core::{
     decompress, inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF, DecompressorOxide,
 };
 use miniz_oxide::inflate::TINFLStatus;
-use rawzip::{
-    extra_fields::{ExtraFieldId, ExtraFields},
-    CompressionMethod, ZipArchive,
-};
+use rawzip::{CompressionMethod, ZipArchive};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -270,7 +269,7 @@ impl<'a> PackageArchive<'a> {
                 header.compressed_size_hint(),
                 header.uncompressed_size_hint(),
             ];
-            let end = if flags.has_data_descriptor() {
+            let (end, require_contiguous) = if flags.has_data_descriptor() {
                 if local_values
                     .into_iter()
                     .zip(central_values)
@@ -280,17 +279,24 @@ impl<'a> PackageArchive<'a> {
                 }
                 let expected = [crc, data.len() as u32, expanded_size as u32];
                 // Some old writers set bit 3 but filled the local header instead.
-                // The coverage check below still requires the next record at data.end.
-                descriptor_end(bytes, data.end, expected)
-                    .or_else(|| (local_values == central_values).then_some(data.end))
-                    .ok_or(ArchiveError::Malformed)?
+                // Require the next record immediately at data.end when no descriptor exists.
+                if let Some(end) = descriptor_end(bytes, data.end, expected) {
+                    (end, false)
+                } else if local_values == central_values {
+                    (data.end, true)
+                } else {
+                    return Err(ArchiveError::Malformed);
+                }
             } else {
                 if local_values != central_values {
                     return Err(ArchiveError::Malformed);
                 }
-                data.end
+                (data.end, false)
             };
-            ranges.push(header.local_header_offset() as usize..end);
+            ranges.push((
+                header.local_header_offset() as usize..end,
+                require_contiguous,
+            ));
             if let EntryName::Path(name) = entry_name {
                 let candidate = Entry {
                     data,
@@ -310,13 +316,7 @@ impl<'a> PackageArchive<'a> {
             }
         }
 
-        ranges.sort_unstable_by_key(|range| range.start);
-        let covered_end = ranges.iter().try_fold(0, |offset, range| {
-            (range.start == offset).then_some(range.end)
-        });
-        if ranges.len() != count || central_end != eocd || covered_end != Some(directory_start) {
-            return Err(ArchiveError::Malformed);
-        }
+        verify_entry_ranges(&mut ranges, count, central_end, eocd, directory_start)?;
         Ok(Self {
             bytes,
             entries: Cow::Owned(entries),
@@ -488,51 +488,6 @@ fn entries_have_identical_payload(
     let existing_bytes = read_entry_bytes(bytes, existing)?;
     let candidate_bytes = read_entry_bytes(bytes, candidate)?;
     Ok(existing_bytes.as_ref() == candidate_bytes.as_ref())
-}
-
-fn validate_extra_fields(
-    mut fields: ExtraFields<'_>,
-    allow_legacy_padding: bool,
-) -> Result<(), ArchiveError> {
-    if fields.any(|(id, _)| id == ExtraFieldId::ZIP64) {
-        return Err(ArchiveError::UnsupportedFormat);
-    }
-    let tail = fields.remaining_bytes();
-    // Some legacy packages align stored data by padding the local header
-    // after its complete extra fields.
-    if tail.is_empty()
-        || allow_legacy_padding && tail.len() < 4 && tail.iter().all(|&byte| byte == 0)
-    {
-        Ok(())
-    } else {
-        Err(ArchiveError::Malformed)
-    }
-}
-
-fn descriptor_end(bytes: &[u8], start: usize, expected: [u32; 3]) -> Option<usize> {
-    let matches = |body| {
-        expected
-            .iter()
-            .enumerate()
-            .all(|(index, word)| read_u32(bytes, body + index * 4) == Some(*word))
-    };
-    if read_u32(bytes, start) == Some(0x08074b50) && matches(start + 4) {
-        Some(start + 16)
-    } else {
-        matches(start).then_some(start + 12)
-    }
-}
-
-fn read_u16(bytes: &[u8], offset: usize) -> Option<u16> {
-    Some(u16::from_le_bytes(
-        bytes.get(offset..offset + 2)?.try_into().ok()?,
-    ))
-}
-
-fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(
-        bytes.get(offset..offset + 4)?.try_into().ok()?,
-    ))
 }
 
 fn inflate(input: &[u8], size: usize) -> Result<Vec<u8>, ArchiveError> {

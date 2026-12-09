@@ -306,29 +306,21 @@ impl MethodProgram {
                 0x96 if allow_reference_ops => Op::CompareFloat { nan_result: 1 },
                 0x97 if allow_reference_ops => Op::CompareDouble { nan_result: -1 },
                 0x98 if allow_reference_ops => Op::CompareDouble { nan_result: 1 },
-                0x99..=0x9e if allow_reference_ops => {
-                    let condition = match opcode {
-                        0x99 => Comparison::Equal,
-                        0x9a => Comparison::NotEqual,
-                        0x9b => Comparison::Less,
-                        0x9c => Comparison::GreaterOrEqual,
-                        0x9d => Comparison::Greater,
+                0x99..=0xa4 if opcode >= 0x9f || allow_reference_ops => {
+                    let cmp = match (opcode - 0x99) % 6 {
+                        0 => Comparison::Equal,
+                        1 => Comparison::NotEqual,
+                        2 => Comparison::Less,
+                        3 => Comparison::GreaterOrEqual,
+                        4 => Comparison::Greater,
                         _ => Comparison::LessOrEqual,
                     };
                     pc += 2;
-                    Op::ZeroBranch(condition, branch_target(bytes, at)?)
-                }
-                0x9f..=0xa4 => {
-                    let condition = match opcode {
-                        0x9f => Comparison::Equal,
-                        0xa0 => Comparison::NotEqual,
-                        0xa1 => Comparison::Less,
-                        0xa2 => Comparison::GreaterOrEqual,
-                        0xa3 => Comparison::Greater,
-                        _ => Comparison::LessOrEqual,
-                    };
-                    pc += 2;
-                    Op::CompareBranch(condition, branch_target(bytes, at)?)
+                    if opcode <= 0x9e {
+                        Op::ZeroBranch(cmp, branch_target(bytes, at)?)
+                    } else {
+                        Op::CompareBranch(cmp, branch_target(bytes, at)?)
+                    }
                 }
                 0xa5..=0xa6 if allow_reference_ops => {
                     let condition = if opcode == 0xa5 {
@@ -342,6 +334,10 @@ impl MethodProgram {
                 0xa7 => {
                     pc += 2;
                     Op::Goto(branch_target(bytes, at)?)
+                }
+                0xc8 if allow_reference_ops => {
+                    pc += 4;
+                    Op::Goto(lazy_link::wide_branch_target(bytes, at)?)
                 }
                 0xaa | 0xab if allow_reference_ops => {
                     let (table, end) = SwitchProgram::decode(bytes, at, opcode)?;
