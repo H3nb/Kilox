@@ -55,13 +55,15 @@ Phase 4 (Real-Workload Compatibility First; Speculative APIs On-Demand)
     P4.4 (Nokia UI 1.0–2.0 non-OS, DirectGraphics, Sound, Multi-Touch / Audit E.3) — DONE
   Priority 2 (Lightweight MMAPI & catalog-driven vendors):
     P4.2a (Honest MMAPI properties, MetaDataControl, StopTimeControl, clean video/capture rejection) — DONE
-    P4.5  (Vodafone/Siemens audio-2D & sandboxed JSR-75 FileConnection) ◄── NEXT
+    P4.5a (Vodafone v10 audio + Siemens Melody/MelodyComposer/Light/Vibrator) — DONE
   On-Demand (Only when triggered by real game/frontend needs):
     P4.1  (JSR-120/205 SMS & JSR-82 Bluetooth host traits)
     P4.2b (Optional VideoDecoder, CameraCapture, AudioCapture host traits)
+    P4.5b (Siemens 2D Graphics: ExtendedImage, GraphicObject/Manager, Sprite, TiledBackground)
+    P4.5c (Sandboxed JSR-75 FileConnection via VirtualFileSystem: Send)
 
 Phase 5 (Multi-Profile Expansion; P5.1–P5.3 DONE)
-  P5.4 (New profiles after MIDP matures: kilox-doja → kilox-wipi)
+  P5.4 (New profiles after MIDP matures: kilox-doja → kilox-wipi) ◄── NEXT (after MIDP catalog maturity)
 ```
 
 ---
@@ -190,11 +192,14 @@ These items are independent of feature phases and should be closed whenever the 
   3. **`MetaDataControl`, `StopTimeControl`, & Snapshot v2 (`crates/kilox-vm/src/execution/midp_media/`, `crates/kilox-vm/src/execution/snapshot/media_ui.rs`, `classlib/src/javax/microedition/media/control/`):** Implemented `MetaDataControl` (exposed only when metadata keys exist; `null`/unknown key throws `IllegalArgumentException`, closed player throws `IllegalStateException`) and `StopTimeControl` (`RESET = Long.MAX_VALUE`, virtual-clock deadline scaling with `RateControl`/`TempoControl`, `PlayerListener.STOPPED_AT_TIME` boxed `Long` delivery, immediate stop when `stopTime <= position`, auto-reset after firing, double-set `IllegalStateException` while started), plus `SNAPSHOT_SCHEMA_VERSION = 2` preserving active `stop_time`, `metadata`, and queued `StoppedAtTime` events.
 - **Verification:** Unit suites in `kilox-audio` (`metadata::tests`) and `kilox-vm` (`midp_media::player::tests`), plus clean-room guest & snapshot suite [`tests/media_net_rms/mmapi_controls_tests.rs`](../tests/media_net_rms/mmapi_controls_tests.rs) (`MmapiControlsProbe.java`) covering MMAPI properties, WAV/MIDI/MP3 metadata, `StopTimeControl`, clean `MediaException` rejection of capture/RTSP/video MIME and video-only 3GP, `null` `VideoControl`/`RecordControl`, and mid-playback snapshot round-trip.
 
-#### `P4.5` · Additional Vendors & Sandboxed JSR-75 (Catalog-Driven)
-- **Implementation:**
-  1. Wire `com.vodafone.v10.sound.{Sound,SoundPlayer,SoundTrack}` and `com.siemens.mp.game.{Melody,MelodyComposer}` into `kilox-audio` (existing SMAF/MIDI/tone pipeline).
-  2. Add Siemens graphics (`ExtendedImage`, `GraphicObject`, `GraphicObjectManager`, `Sprite`, `TiledBackground`) as justified by real Siemens titles.
-  3. Add an optional `VirtualFileSystem: Send` trait in `kilox-host` for sandboxed JSR-75 `FileConnection` (`file:///root1/`, zero access outside the host-provided root).
+#### `P4.5a` · Vodafone v10 Sound & Siemens Audio/Feedback
+- **Status:** Done.
+- **Primary references:** Vodafone VSCL 1.0/1.1 Javadoc (`com.vodafone.v10.sound.{Sound,SoundEventType,SoundPlayer,SoundTrack,SoundTrackListener}`) and Siemens MIDP 1.0 Game API Javadoc (`com.siemens.mp.game.{MelodyComposer,Melody,Light,Vibrator}`, `com.siemens.mp.misc.NativeMem`).
+- **Implemented (pure Java in `classlib/src/`, zero new Rust VM hooks or external crates):**
+  1. Implemented `com.vodafone.v10.sound.{Sound,SoundEventType,SoundPlayer,SoundTrack,SoundTrackListener}` over MMAPI `Manager`/`Player`/`VolumeControl`/`PlayerListener` (reusing `kilox-audio` SMAF/MIDI/WAV/MP3 decoders), with defensive `byte[]` copy, resource loading, 4-track pool allocation (highest-ID `getTrack()`), volume (`0..127`), mute, panpot (`0..127`), synchronous master/slave tracks, `play(0)` endless loop, `kill()`/`disposePlayer()`, and `EV_END`/`EV_PAUSE` callbacks.
+  2. Implemented `com.siemens.mp.game.{MelodyComposer,Melody}` (extending `com.siemens.mp.misc.NativeMem`) with exact spec-verified `TONE_*` / `TONELENGTH_*` / repeat / mark constants compiled into bounded JSR-135 `ToneControl` sequences (`device://tone`) and `Melody.stop()`.
+  3. Wired `com.siemens.mp.game.{Light,Vibrator}` to `DeviceControl` / `DeviceFeedback` (`setLightOn`/`setLightOff`, `triggerVibrator`/`startVibrator`/`stopVibrator`, safely ignoring hardware rejection).
+- **Verification:** Clean-room guest probe [`VendorAudioFeedbackProbe.java`](../tests/fixtures/java/VendorAudioFeedbackProbe.java) verified in [`tests/media_net_rms/vendor_audio_tests.rs`](../tests/media_net_rms/vendor_audio_tests.rs).
 
 ---
 
@@ -207,6 +212,14 @@ These items are independent of feature phases and should be closed whenever the 
 #### `P4.2b` · Optional `VideoDecoder`, `CameraCapture`, & `AudioCapture` Host Traits
 - **Trigger:** Implement only when a desktop/mobile frontend is ready to supply a platform video decoder or microphone/camera capture backend.
 - **Design when triggered:** Optional `AudioCapture: Send` (`capture://audio`), `VideoDecoder: Send`, and `CameraCapture: Send` (`video/3gpp`, `video/mp4`, `capture://video`) in `kilox-host`, paired with `VideoControl` (`initDisplayMode`, `setDisplayLocation`, `setDisplaySize`, `setVisible`, `getSnapshot`) compositing host-decoded ARGB frames into the logical screen.
+
+#### `P4.5b` · Siemens 2D Graphics (`com.siemens.mp.game.*` / `com.siemens.mp.ui.Image`)
+- **Trigger:** Implement only when real Siemens MIDlets in a game catalog require Siemens 1-bit/8-bit bitmap decoding and sprite/tile compositing.
+- **Design when triggered:** Pure-Java `ExtendedImage`, `GraphicObject`, `GraphicObjectManager`, `Sprite`, `TiledBackground`, and `com.siemens.mp.ui.Image` bitmap helpers over MIDP `Image`/`Graphics`/`createRGBImage`.
+
+#### `P4.5c` · Sandboxed JSR-75 `FileConnection` (`VirtualFileSystem: Send`)
+- **Trigger:** Implement only when real MIDlets or a frontend require sandboxed file I/O (`microedition.io.file.FileConnection.version`).
+- **Design when triggered:** Optional `VirtualFileSystem: Send` trait in `kilox-host` strictly confined to host-provided roots (e.g., `file:///root1/`, rejecting path traversal `..` and symlink escape), wired to `FileSystemRegistry` and `Connector.open("file:///...")`, advertising JSR-75 system properties **only** when attached.
 
 ---
 
