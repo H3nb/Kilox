@@ -14,7 +14,12 @@ impl IntProgram {
         self.methods
             .iter()
             .flat_map(|method| &method.instructions)
-            .any(|instruction| matches!(instruction.op, Op::MidletAppProperty(..)))
+            .any(|instruction| {
+                matches!(
+                    instruction.op,
+                    Op::ProfileCall(ProfileCall::MidletAppProperty(..))
+                )
+            })
     }
 
     /// Prepare one static `()I` root from a closed set of exact class files.

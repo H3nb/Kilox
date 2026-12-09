@@ -460,11 +460,11 @@ pub(super) fn rewrite_invoke_special<'bytes>(
             return Err(unresolved());
         };
         if resolved_owner == ClassId::Midlet && is_midlet_app_property(name, descriptor) {
-            instruction.op = Op::MidletAppProperty(symbolic_owner);
+            instruction.op = Op::ProfileCall(ProfileCall::MidletAppProperty(symbolic_owner));
             return Ok(());
         }
         if resolved_owner == ClassId::Midlet && is_midlet_platform_request(name, descriptor) {
-            instruction.op = Op::MidletPlatformRequest(symbolic_owner);
+            instruction.op = Op::ProfileCall(ProfileCall::MidletPlatformRequest(symbolic_owner));
             return Ok(());
         }
         if resolved_owner == ClassId::Object {
@@ -544,7 +544,7 @@ pub(super) fn rewrite_invoke_special<'bytes>(
         }
         if target_owner == ClassId::Midlet {
             if let Some(notification) = MidletNotification::resolve(name, descriptor) {
-                instruction.op = Op::MidletNotify(notification, owner);
+                instruction.op = Op::ProfileCall(ProfileCall::MidletNotify(notification, owner));
                 return Ok(());
             }
         }

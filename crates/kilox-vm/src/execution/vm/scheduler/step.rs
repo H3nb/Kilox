@@ -601,7 +601,7 @@ impl SchedulerMachine {
                             | Op::ProfileCall(ProfileCall::Form(_))
                             | Op::ProfileCall(ProfileCall::CommandCall(_))
                             | Op::ProfileCall(ProfileCall::GameCanvas(_))
-                            | Op::MidletNotify(_, _)
+                            | Op::ProfileCall(ProfileCall::MidletNotify(_, _))
                             | Op::NativeCall(_)
                             | Op::CallInstance(_)
                             | Op::Call(_)

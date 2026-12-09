@@ -362,7 +362,7 @@ impl SchedulerMachine {
 
     pub fn supports_midlet_notification(&self, requested: MidletNotification) -> bool {
         self.engine.program.methods.iter().flat_map(|method| &method.instructions)
-            .any(|instruction| matches!(instruction.op, Op::MidletNotify(notification, _) if notification == requested))
+            .any(|instruction| matches!(instruction.op, Op::ProfileCall(ProfileCall::MidletNotify(notification, _)) if notification == requested))
     }
 
     pub fn is_midlet_state_change_exception(&self, id: ObjectId) -> bool {

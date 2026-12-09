@@ -9,6 +9,12 @@
 //! remains in `interpreter/`; `hot_loop.rs`/`hot_ops.rs` never execute
 //! profile calls. A future profile trait (L3.4) can replace this typed
 //! payload with a numeric profile-call id without changing `Op`.
+//!
+//! The `Midlet*` payloads retain their symbolic `owner: ClassId`: those
+//! ops are self-contained after invoke rewriting (no callee/call-site id
+//! survives), and the verifier/runtime receiver checks use exactly that
+//! owner. Moving the owner to a call-site table is left to L3.4, where
+//! call context is available at dispatch.
 
 use super::*;
 
@@ -23,6 +29,9 @@ pub(in crate::execution) enum ProfileCall {
     GameCanvas(GameCanvasCall),
     Form(form_binding::Call),
     Lcdui(LcduiCall),
+    MidletNotify(MidletNotification, ClassId),
+    MidletAppProperty(ClassId),
+    MidletPlatformRequest(ClassId),
 }
 
 /// Stable name for the typed profile-call payload carried by `Op::ProfileCall`.

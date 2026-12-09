@@ -13,14 +13,14 @@ impl MethodProgram {
         call_sites: &[CallSiteProgram],
     ) -> Result<Vec<usize>, PrepareError> {
         let successors = match instruction.op {
-            Op::MidletNotify(_, owner) => {
+            Op::ProfileCall(ProfileCall::MidletNotify(_, owner)) => {
                 let receiver = pop_type(&mut out.stack, instruction.pc)?;
                 if !assignable_to(receiver, ValueType::Reference(owner), environment) {
                     return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                 }
                 vec![index + 1]
             }
-            Op::MidletAppProperty(owner) => {
+            Op::ProfileCall(ProfileCall::MidletAppProperty(owner)) => {
                 if !assignable_to(
                     pop_type(&mut out.stack, instruction.pc)?,
                     ValueType::Reference(ClassId::String),
@@ -37,7 +37,7 @@ impl MethodProgram {
                 )));
                 vec![index + 1]
             }
-            Op::MidletPlatformRequest(owner) => {
+            Op::ProfileCall(ProfileCall::MidletPlatformRequest(owner)) => {
                 if !assignable_to(
                     pop_type(&mut out.stack, instruction.pc)?,
                     ValueType::Reference(ClassId::String),

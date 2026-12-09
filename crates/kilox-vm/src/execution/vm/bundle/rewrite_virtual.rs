@@ -232,15 +232,16 @@ pub(super) fn rewrite_invoke_virtual<'bytes>(
     }
     if !is_interface_instruction && resolved.0 == ClassId::Midlet {
         if is_midlet_app_property(name, descriptor) {
-            instruction.op = Op::MidletAppProperty(symbolic_owner);
+            instruction.op = Op::ProfileCall(ProfileCall::MidletAppProperty(symbolic_owner));
             return Ok(());
         }
         if is_midlet_platform_request(name, descriptor) {
-            instruction.op = Op::MidletPlatformRequest(symbolic_owner);
+            instruction.op = Op::ProfileCall(ProfileCall::MidletPlatformRequest(symbolic_owner));
             return Ok(());
         }
         if let Some(notification) = MidletNotification::resolve(name, descriptor) {
-            instruction.op = Op::MidletNotify(notification, symbolic_owner);
+            instruction.op =
+                Op::ProfileCall(ProfileCall::MidletNotify(notification, symbolic_owner));
             return Ok(());
         }
     }

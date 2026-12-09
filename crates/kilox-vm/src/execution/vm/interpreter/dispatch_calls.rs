@@ -134,7 +134,7 @@ impl IntMachine {
             self.frames.push(callee_frame);
             return Some(Step::Advanced { next_pc: self.pc() });
         }
-        if let Op::MidletNotify(notification, owner) = instruction.op {
+        if let Op::ProfileCall(ProfileCall::MidletNotify(notification, owner)) = instruction.op {
             let receiver = self.frames[current]
                 .stack
                 .last()
@@ -179,7 +179,7 @@ impl IntMachine {
             self.frames[current].position += 1;
             return Some(Step::Advanced { next_pc: self.pc() });
         }
-        if let Op::MidletAppProperty(owner) = instruction.op {
+        if let Op::ProfileCall(ProfileCall::MidletAppProperty(owner)) = instruction.op {
             let start = self.frames[current]
                 .stack
                 .len()
@@ -298,7 +298,7 @@ impl IntMachine {
             frame.position += 1;
             return Some(Step::Advanced { next_pc: self.pc() });
         }
-        if let Op::MidletPlatformRequest(owner) = instruction.op {
+        if let Op::ProfileCall(ProfileCall::MidletPlatformRequest(owner)) = instruction.op {
             let start = self.frames[current]
                 .stack
                 .len()

@@ -387,9 +387,9 @@ impl MethodProgram {
                     .map_err(|kind| error(instruction.pc, kind))?;
                 vec![index + 1]
             }
-            Op::MidletNotify(_, _)
-            | Op::MidletAppProperty(_)
-            | Op::MidletPlatformRequest(_)
+            Op::ProfileCall(ProfileCall::MidletNotify(_, _))
+            | Op::ProfileCall(ProfileCall::MidletAppProperty(_))
+            | Op::ProfileCall(ProfileCall::MidletPlatformRequest(_))
             | Op::SessionCall(_)
             | Op::CurrentTimeMillis
             | Op::SystemGc

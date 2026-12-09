@@ -146,7 +146,7 @@ pub(in crate::execution) fn allocation_need(
             Some(byte_io::allocation_need(program, frame, objects))
         }
         Op::ByteIo(IoCall::Input(_)) => Some(AllocationNeed::Object),
-        Op::MidletAppProperty(_) => {
+        Op::ProfileCall(ProfileCall::MidletAppProperty(_)) => {
             let start = frame.stack.len().checked_sub(2)?;
             let receiver = frame.stack[start];
             let key = frame.stack[start + 1];
@@ -160,7 +160,9 @@ pub(in crate::execution) fn allocation_need(
                 .and_then(|services| services.app_property(key.as_units()))
                 .map(|value| AllocationNeed::String(value.encode_utf16().count() * 2))
         }
-        Op::MidletPlatformRequest(_) | Op::LinkageError => Some(AllocationNeed::Object),
+        Op::ProfileCall(ProfileCall::MidletPlatformRequest(_)) | Op::LinkageError => {
+            Some(AllocationNeed::Object)
+        }
         Op::ThrowableTraceFrame => checked_exception::trace_frame_allocation_need(machine, frame),
         Op::StringLiteral(index) => {
             if machine
@@ -331,7 +333,9 @@ pub(in crate::execution) fn allocation_need(
         | Op::Throw
         | Op::CheckCast(_) => Some(AllocationNeed::Object),
         Op::JavaThread(java_thread::ThreadCall::GetName) => Some(AllocationNeed::String(12)),
-        Op::JavaThread(_) | Op::MidletNotify(_, _) => Some(AllocationNeed::Object),
+        Op::JavaThread(_) | Op::ProfileCall(ProfileCall::MidletNotify(_, _)) => {
+            Some(AllocationNeed::Object)
+        }
         _ => None,
     }
 }

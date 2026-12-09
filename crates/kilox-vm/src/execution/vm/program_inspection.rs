@@ -156,8 +156,8 @@ pub(in crate::execution) fn uses_strings(program: &IntProgram) -> bool {
                 matches!(
                     i.op,
                     Op::StringLiteral(_)
-                        | Op::MidletAppProperty(..)
-                        | Op::MidletPlatformRequest(..)
+                        | Op::ProfileCall(ProfileCall::MidletAppProperty(..))
+                        | Op::ProfileCall(ProfileCall::MidletPlatformRequest(..))
                         | Op::StringCall(_)
                         | Op::DoubleText(_)
                         | Op::FloatText(_)
