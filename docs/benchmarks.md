@@ -159,6 +159,6 @@ Active mix of 4 resampled PCM voices (8 kHz, 11.025 kHz pitch-shifted, 22.05 kHz
 ## Limitations & Measurement Notes
 
 - **OS jitter on Windows:** Occasional scheduler preemption spikes appear in `Max` and `CV%` for sub-millisecond workloads (e.g., `2-thread ping-pong` and `256-frame` audio pulls); use **median** and **p95** for regression comparisons.
-- **Audio SoundFont exclusion:** The default `bench_baseline` audio workload tests PCM resampling + MP3 mixing without bundling a third-party `.sf2` SoundFont; MIDI synthesis cost depends on the host-provided SoundFont and voice polyphony.
+- **Audio SoundFont exclusion:** The `bench_baseline` audio workload measures PCM resampling + MP3 mixing independently of MIDI synthesis; MIDI synthesis cost depends on voice polyphony and the active SoundBank (either the built-in AOSP SONiVOX GM bank or a custom `.sf2`).
 - **Individual GC pause measurement:** Per-collection safepoint pauses are timed across single-step `SchedulerStep::GarbageCollected` returns (adding ~15 ns of host dispatch overhead, negligible vs 27–141 us sweep duration).
-- **Platform scope:** Numbers above reflect Windows x86_64 + RTX 4050 Vulkan; Android ARM64 (Adreno 825) frame timings are recorded separately in [AUDIT_EXECUTION_PLAN.md](AUDIT_EXECUTION_PLAN.md#f--host-gpu-backend).
+- **Platform scope:** Numbers above reflect Windows x86_64 + RTX 4050 Vulkan; Android ARM64 hardware smoke methodology is documented in [android/README.md](../android/README.md).

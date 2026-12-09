@@ -6,7 +6,7 @@
 
 **Long-term target:** Cross-platform Java ME VM (Desktop, Android/iOS, Console, Web/WASM, Libretro/RetroArch) with a pure **CLDC 1.0/1.1** core and pluggable profiles (**MIDP 2.0/2.1** first, followed by **DoJa/Star** and **WIPI-Java** after MIDP matures; CLDC 8 and native WIPI-C are out of scope).
 
-**Document role:** Single active execution queue of atomic tasks for AI agents and contributors. Audit findings, acceptance criteria, and closure evidence live in [AUDIT_EXECUTION_PLAN.md](AUDIT_EXECUTION_PLAN.md). Clean-room, `GPL-3.0-only`, `unsafe`, and test rules follow [AGENTS.md](../AGENTS.md).
+**Document role:** Single active execution queue of atomic tasks for AI agents and contributors. Historical audit closure evidence is archived in `docs/archive/AUDIT_EXECUTION_PLAN.md`. Clean-room, `GPL-3.0-only`, `unsafe`, and test rules follow [AGENTS.md](../AGENTS.md).
 
 ---
 
@@ -79,7 +79,7 @@ These items are independent of feature phases and should be closed whenever the 
 **Done.** All tasks `P1.1` through `P1.5` are verified.
 
 ### `P1.1` · Synchronize Source-of-Truth Documentation
-- **Status:** Done. Audited crate counts, classlib sources, profile target boundaries (CLDC 1.0/1.1 core with pluggable MIDP → DoJa → WIPI-Java; CLDC 8 and WIPI-C excluded), and local documentation links across `README.md`, `AGENTS.md`, `docs/README.md`, `docs/roadmap.md`, this plan, and [architecture review](KILOX_ARCHITECTURE_REVIEW.md).
+- **Status:** Done. Audited crate counts, classlib sources, profile target boundaries (CLDC 1.0/1.1 core with pluggable MIDP → DoJa → WIPI-Java; CLDC 8 and WIPI-C excluded), and local documentation links across `README.md`, `AGENTS.md`, `docs/README.md`, `docs/roadmap.md`, `docs/architecture.md`, and this plan.
 
 ### `P1.2` · Remove `SystemTime::now()`, Host-Injected `microedition.locale`, & `wasm32` CI
 - **Status:** Done. Removed `std::time::SystemTime::now()` from core crates (`WallClock::at(0)` fallback; host-supplied `EngineConfig.initial_wall_clock_millis`), normalized host-injected `microedition.locale` with `"en-US"` default per [MIDP 2.0 `java.lang` System Properties](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/java/lang/package-summary.html#package_description), and added mandatory `wasm32-unknown-unknown` FFI checks to `.github/workflows/rust.yml`.
@@ -217,7 +217,7 @@ These items are independent of feature phases and should be closed whenever the 
 - **Headline baseline (`x86_64` Windows, Ryzen 7 7445HS, RTX 4050 Vulkan, `--release`):** Cold boot 2.04–4.66 ms (`m3g-world`: 25.07 ms); pure `hot_loop` compute **264.08 MIPS** vs `synchronized` classlib hot paths **14.13–28.32 MIPS** (0.05x–0.11x — primary target for `P5.2`); GC safepoint median **27.1 us** (512 cap) / **141.4 us** (2,048 cap); 2-thread `wait/notify` **1.12 us/hop**; 2D `240x320` `TiledLayer+16 Sprites+HUD` **0.349 ms** (2,869 FPS); 3D M3G `240x320` **6.105–6.339 ms** software 1x vs **1.806 / 2.450 / 2.220 ms** `wgpu` 1x/2x/4x; buffered audio mixer 256-frame pull **19.90 us** median / **34.60 us** p95 (0.60% of 5.80 ms budget).
 
 ### `P5.3` · Modern Save/Load State (`retro_serialize`)
-- **Status:** Done. Added zero-dependency, `#![forbid(unsafe_code)]`, panic-free binary snapshot codec ([`crates/kilox-vm/src/snapshot.rs`](../crates/kilox-vm/src/snapshot.rs), `snapshot_objects.rs`, `snapshot_vm.rs`) with `SNAPSHOT_SCHEMA_VERSION = 1`, `IntProgram::layout_digest()` (pure-Rust SHA-256), trailing IEEE CRC-32, sparse monitor serialization, `PackageInputStream` archive reopening, and atomic staged restore (`StagedSchedulerSnapshot`).
+- **Status:** Done. Added zero-dependency, `#![forbid(unsafe_code)]`, panic-free binary snapshot codec ([`crates/kilox-vm/src/snapshot.rs`](../crates/kilox-vm/src/snapshot.rs), `snapshot_objects.rs`, `snapshot_vm.rs`) with `SNAPSHOT_SCHEMA_VERSION` (initial `1`, bumped to `2` in `P4.2a`), `IntProgram::layout_digest()` (pure-Rust SHA-256), trailing IEEE CRC-32, sparse monitor serialization, `PackageInputStream` archive reopening, and atomic staged restore (`StagedSchedulerSnapshot`).
 - **Session, FFI & Libretro wiring:** Added `HeadlessSession::{save_snapshot,restore_snapshot}`, `MidletRuntime::{save_snapshot,restore_snapshot}`, `KiloxEngine::{save_state,save_state_into,load_state}`, `AudioMixer::reset_voices()`, `Renderer3dSlot::invalidate_caches()`, atomic durable `RecordStorage` commit before in-memory swap, and `UnresolvedRenderPass` rejection when an M3G target is still bound. Wired `retro_serialize_size`, `retro_serialize`, and `retro_unserialize` in `kilox-libretro` with `RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS` (`RETRO_SERIALIZATION_QUIRK_CORE_VARIABLE_SIZE`), cached size/payload handoff, and padded-buffer support ([`libretro.h`](https://github.com/libretro/RetroArch/blob/master/libretro-common/include/libretro.h)). Verified in [`tests/session_snapshot/snapshot_tests.rs`](../tests/session_snapshot/snapshot_tests.rs), `kilox-ffi`, and `kilox-libretro`.
 
 ### `P5.2` · Evaluate Dual-Interpreter Unification & Measured Optimization (Audit `E.4e`)

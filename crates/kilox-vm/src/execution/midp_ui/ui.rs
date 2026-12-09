@@ -1266,10 +1266,7 @@ impl IntMachine {
                 let Value::Int(duration) = arguments[1] else {
                     return Err(ExecutionError::UnsupportedClassOperation.into());
                 };
-                if duration < 0 {
-                    return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
-                }
-                Ok(Some(Value::Int(0)))
+                super::invoke_display_feedback(call == UiCall::Vibrate, duration, services)
             }
             UiCall::CallSerially => {
                 if arguments[1] == Value::Null {

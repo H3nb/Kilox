@@ -63,8 +63,7 @@ Keep documentation lean, LF-terminated (`.gitattributes`), and non-overlappingâ€
 | `docs/roadmap.md` | Concise milestone bullets (max 1 line per capability, no paragraph logs) | A milestone starts or completes |
 | `docs/licensing.md` | `GPL-3.0-only`, clean-room rules, dependency license policy | Legal/licensing policy changes |
 | [AI execution plan](docs/KILOX_AI_EXECUTION_PLAN.md) | Task sequence, dependencies, and implementation handoffs | A task is completed or the execution sequence changes |
-| [Audit execution plan](docs/AUDIT_EXECUTION_PLAN.md) | Audit findings, acceptance criteria, and closure evidence | An audit item is completed or reprioritized |
-| [Architecture review](docs/KILOX_ARCHITECTURE_REVIEW.md) | Evidence and design criteria for reaching the profile boundary | Review findings or design criteria change |
+| [Benchmarks](docs/benchmarks.md) | Reproducible release-mode CPU, GC, 2D/3D, and audio baselines | Performance baseline is re-measured |
 
 ## 6. Verification Gate (Single Source of Truth)
 

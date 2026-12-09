@@ -29,18 +29,7 @@ pub fn midp_classlib_bundles() -> [execution::ClasslibBundle; 3] {
     ]
 }
 
-/// Standard IEEE 802.3 CRC-32 checksum (bit-for-bit compatible with ZIP/PNG CRC-32).
-pub(crate) fn crc32_ieee(bytes: &[u8]) -> u32 {
-    let mut crc = 0xffff_ffffu32;
-    for &byte in bytes {
-        crc ^= u32::from(byte);
-        for _ in 0..8 {
-            let mask = (crc & 1).wrapping_neg();
-            crc = (crc >> 1) ^ (0xedb8_8320 & mask);
-        }
-    }
-    !crc
-}
+pub(crate) use kilox_vm::snapshot::crc32_ieee;
 
 #[cfg(test)]
 mod crc_tests {

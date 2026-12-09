@@ -33,7 +33,7 @@ ADVISORY_PROD_LINES = 800
 # and lower the number whenever a file is refactored smaller.
 LEGACY_FILE_CEILINGS: dict[str, int] = {
     "crates/kilox-vm/src/execution/vm/interpreter.rs": 3818,
-    "crates/kilox-vm/src/execution/midp_ui/ui.rs": 3183,
+    "crates/kilox-vm/src/execution/midp_ui/ui.rs": 3180,
     "crates/kilox-vm/src/execution/vm/bundle.rs": 3071,
     "crates/kilox-vm/src/execution/vm/verify.rs": 3037,
     "crates/kilox-vm/src/execution/vm/hot_loop.rs": 2288,

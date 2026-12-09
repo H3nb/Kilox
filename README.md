@@ -106,7 +106,6 @@ See [docs/README.md](docs/README.md) for the full documentation index:
 - [docs/roadmap.md](docs/roadmap.md) — Phased product roadmap
 - [docs/benchmarks.md](docs/benchmarks.md) — Reproducible release-mode performance baselines
 - [docs/KILOX_AI_EXECUTION_PLAN.md](docs/KILOX_AI_EXECUTION_PLAN.md) — Active task sequence and handoffs
-- [docs/AUDIT_EXECUTION_PLAN.md](docs/AUDIT_EXECUTION_PLAN.md) — Audit findings and closure evidence
 - [docs/licensing.md](docs/licensing.md) — `GPL-3.0-only` terms, clean-room provenance, and dependency audit
 
 ---
