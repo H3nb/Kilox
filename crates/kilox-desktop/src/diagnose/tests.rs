@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::replay::InputRecording;
+
+use super::analysis::StallKind;
+use super::*;
+
+fn fixture_path(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("tests")
+        .join("fixtures")
+        .join(name)
+}
+
+#[test]
+fn diagnose_emits_api_audit_checkpoints_contact_sheet_and_json() {
+    let out_dir = std::env::temp_dir().join(format!(
+        "kilox-desktop-diagnose-test-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&out_dir);
+
+    let cfg = parse_diagnose_config([
+        fixture_path("m3g-world.jar").to_string_lossy().into_owned(),
+        "--ticks".to_owned(),
+        "6".to_owned(),
+        "--frames-at".to_owned(),
+        "1,3,6".to_owned(),
+        "--out-dir".to_owned(),
+        out_dir.to_string_lossy().into_owned(),
+    ])
+    .expect("diagnose config should parse")
+    .expect("diagnose config should not be help");
+
+    let report = run_diagnose(&cfg).expect("diagnose should run");
+    assert_eq!(report.outcome, "rendered");
+    assert!(report
+        .package_audit
+        .detected_apis
+        .iter()
+        .any(|api| api == "jsr184_m3g"));
+    assert!(report.trace.enabled);
+    assert!(report
+        .trace
+        .events
+        .iter()
+        .any(|ev| ev.category == "lcdui" && ev.summary.starts_with("Display.setCurrent(")));
+    assert_eq!(report.checkpoints.len(), 3);
+    let sheet = report
+        .artifacts
+        .contact_sheet_png
+        .as_ref()
+        .expect("contact sheet should be written");
+    assert!(Path::new(sheet).is_file());
+    let json_path = report
+        .artifacts
+        .report_json
+        .as_ref()
+        .expect("diagnosis.json should be written");
+    assert!(Path::new(json_path).is_file());
+
+    let _ = fs::remove_dir_all(&out_dir);
+}
+
+#[test]
+fn diagnose_reports_granular_load_signature_when_manifest_is_missing() {
+    let cfg = parse_diagnose_config([
+        fixture_path("canvas-scene-45_3.jar")
+            .to_string_lossy()
+            .into_owned(),
+        "--ticks".to_owned(),
+        "5".to_owned(),
+    ])
+    .expect("config should parse")
+    .expect("not help");
+
+    let report = run_diagnose(&cfg).expect("diagnose should return load_error report");
+    assert_eq!(report.outcome, "load_error");
+    assert_eq!(report.stall_diagnosis.kind, StallKind::LoadFailed);
+    let sig = report
+        .failure_signature
+        .as_deref()
+        .expect("failure signature should be populated");
+    assert!(
+        sig.contains("MissingManifest"),
+        "expected granular MissingManifest signature, got '{sig}'"
+    );
+}
+
+#[test]
+fn diagnose_replays_krec_json_and_verifies_golden_frame_hash() {
+    let base_cfg = parse_diagnose_config([
+        fixture_path("m3g-world.jar").to_string_lossy().into_owned(),
+        "--ticks".to_owned(),
+        "6".to_owned(),
+    ])
+    .expect("base diagnose config")
+    .expect("not help");
+    let base_report = run_diagnose(&base_cfg).expect("base diagnose run");
+    assert_eq!(base_report.outcome, "rendered");
+
+    let replay_path = std::env::temp_dir().join(format!(
+        "kilox-diagnose-replay-{}.krec.json",
+        std::process::id()
+    ));
+    let recording = InputRecording {
+        schema_version: crate::replay::REPLAY_SCHEMA_VERSION,
+        jar_name: Some("m3g-world.jar".to_owned()),
+        package_digest: None,
+        width: 240,
+        height: 320,
+        fps: 60,
+        total_ticks: 6,
+        expected_final_frame_hash: Some(base_report.final_frame_hash),
+        events: Vec::new(),
+    };
+    recording.save(&replay_path).expect("save replay");
+
+    let replay_cfg = parse_diagnose_config([
+        fixture_path("m3g-world.jar").to_string_lossy().into_owned(),
+        "--replay".to_owned(),
+        replay_path.to_string_lossy().into_owned(),
+    ])
+    .expect("replay diagnose config")
+    .expect("not help");
+    assert_eq!(replay_cfg.ticks, 6);
+
+    let replay_report = run_diagnose(&replay_cfg).expect("replay diagnose run");
+    let _ = fs::remove_file(&replay_path);
+
+    assert_eq!(replay_report.ticks_completed, 6);
+    assert_eq!(replay_report.final_frame_hash, base_report.final_frame_hash);
+    assert_eq!(replay_report.replay_hash_match, Some(true));
+}

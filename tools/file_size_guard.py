@@ -52,7 +52,6 @@ LEGACY_PROD_CEILINGS: dict[str, int] = {
     "crates/kilox-vm/src/execution/vm/class_env.rs": 1107,
     "crates/kilox-vm/src/execution/snapshot/objects.rs": 1101,
     "crates/kilox-vm/src/execution/midp_ui/form_items.rs": 1080,
-    "crates/kilox-desktop/src/diagnose/mod.rs": 1049,
     "crates/kilox-3d/src/mascot/model.rs": 1042,
     "crates/kilox-vm/src/execution/vm/inspect.rs": 1000,
     "crates/kilox-desktop/src/ui/player_view.rs": 996,
@@ -94,7 +93,6 @@ LEGACY_INLINE_TEST_CEILINGS: dict[str, int] = {}
 LEGACY_PARENT_CEILINGS: dict[str, int] = {
     "crates/kilox-vm/src/execution/midp_media.rs": 2052,
     "crates/kilox-vm/src/execution/midp_ui/lcdui.rs": 1288,
-    "crates/kilox-desktop/src/diagnose/mod.rs": 1049,
     "crates/kilox-vm/src/execution/natives/m3g.rs": 966,
     "crates/kilox-audio/src/mixer.rs": 961,
     "crates/kilox-wgpu/src/render3d/resident.rs": 957,
