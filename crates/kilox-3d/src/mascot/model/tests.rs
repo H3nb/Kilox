@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use super::bits::{compute_decoded_words, Bits};
 use super::*;
 
 #[test]
