@@ -714,3 +714,63 @@ fn package_input_fast_helpers_match_read_eof_and_bounds_contracts() {
     // Bounds check still rejects OOB even at EOF (matches PackageInputStream contract).
     assert_eq!(state.read_range_fast(&mut buf, 4, 1), None);
 }
+
+#[test]
+fn classlib_bundles_contain_tier4_nokia_orientation_samsung_and_message_digest_apis() {
+    let cldc_jar = include_bytes!("../../../../../classlib/kilox-classlib-cldc.jar");
+    let midp_jar = include_bytes!("../../../../../classlib/kilox-classlib-midp.jar");
+    let cldc = PackageArchive::open(cldc_jar).expect("cldc classlib archive");
+    let midp = PackageArchive::open(midp_jar).expect("midp classlib archive");
+
+    let has_method = |archive: &PackageArchive<'_>, path: &str, name: &[u8], desc: &[u8]| -> bool {
+        let bytes = archive.read(path).unwrap().expect("class present");
+        let cf = parse_class(&bytes).expect("valid classfile");
+        cf.methods.iter().any(|m| {
+            cf.utf8_bytes(m.name_index) == Some(name)
+                && cf.utf8_bytes(m.descriptor_index) == Some(desc)
+        })
+    };
+
+    assert!(has_method(
+        &cldc,
+        "java/security/MessageDigest.class",
+        b"getInstance",
+        b"(Ljava/lang/String;)Ljava/security/MessageDigest;"
+    ));
+    assert!(has_method(
+        &cldc,
+        "java/security/MessageDigest.class",
+        b"digest",
+        b"([BII)I"
+    ));
+    assert!(has_method(
+        &midp,
+        "com/nokia/mid/ui/lcdui/DisplayStateListener.class",
+        b"displayActive",
+        b"(Ljavax/microedition/lcdui/Display;)V"
+    ));
+    assert!(has_method(
+        &midp,
+        "com/nokia/mid/ui/lcdui/LCDUIUtils.class",
+        b"setDisplayStateListener",
+        b"(Ljavax/microedition/lcdui/Display;Lcom/nokia/mid/ui/lcdui/DisplayStateListener;)V"
+    ));
+    assert!(has_method(
+        &midp,
+        "com/nokia/mid/ui/orientation/Orientation.class",
+        b"getDisplayOrientation",
+        b"()I"
+    ));
+    assert!(has_method(
+        &midp,
+        "com/nokia/mid/ui/VirtualKeyboard.class",
+        b"getHeight",
+        b"()I"
+    ));
+    assert!(has_method(
+        &midp,
+        "com/samsung/util/SMS.class",
+        b"isSupported",
+        b"()Z"
+    ));
+}
