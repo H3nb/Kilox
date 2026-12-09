@@ -69,8 +69,6 @@ pub enum SessionError {
     InvalidLocale,
 }
 
-/// One bounded HTTP request issued by a guest `HttpConnection`.
-///
 /// An isolated scheduler, raster, records and input timeline backed by one JAR.
 ///
 /// Package reads and raster operations are available to the embedding host.

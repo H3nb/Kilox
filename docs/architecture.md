@@ -32,7 +32,7 @@ kilox/
 │   └── kilox-desktop/     # Default egui + winit/wgpu desktop GUI & CLI, cpal audio, disk RMS saves, headless `--no-default-features` runner
 ├── android/              # CPU SurfaceView, input, AudioTrack and Activity host
 ├── src/lib.rs             # Thin root `kilox` facade re-exporting workspace crates
-├── classlib/              # Clean-room Java libraries (262 classes and interfaces in src/, compile-only stubs/)
+├── classlib/              # Clean-room Java libraries in src/ and compile-only stubs/
 │   ├── kilox-classlib-cldc.jar      # Reproducible 48.0 CLDC 1.1 bundle (embedded in kilox-vm)
 │   ├── kilox-classlib-midp.jar      # Reproducible 48.0 MIDP/JSR/vendor bundle (supplied by kilox-midp)
 │   └── kilox-classlib-shared-3d.jar # Reproducible 48.0 Mascot Capsule V3 bundle (shared across MIDP/DoJa)

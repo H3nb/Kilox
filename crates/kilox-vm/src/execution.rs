@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Bounded typed execution experiments, not a CLDC verifier or class loader.
-//! JVMS Second Edition §§3.6, 3.6.5, 3.9, 3.10, 4.7.3, 4.9.2, 4.9.4,
+//! Core Java ME bytecode verification, heap/GC, dual-path interpreter,
+//! cooperative scheduler, and subsystem native bindings.
+//! Grounded in JVMS Second Edition §§3.6, 3.6.5, 3.9, 3.10, 4.7.3, 4.9.2, 4.9.4,
 //! 5.5 and chapter 6.
 
 mod cldc;

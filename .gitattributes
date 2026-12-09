@@ -4,8 +4,9 @@
 /assets/fonts/unifont-17.0.05/** -text
 # Preserve verbatim upstream notices, including their original whitespace.
 /assets/fonts/unifont-17.0.05/upstream/** -whitespace
-/assets/fonts/dejavu-sans-condensed-2.37/LICENSE -text -whitespace
-/assets/fonts/dejavu-sans-condensed-2.37/manifest.json text eol=lf
+/assets/fonts/fira-4.202/*.ttf -text
+/assets/fonts/fira-4.202/*.bin.zlib -text
+/assets/fonts/fira-4.202/manifest.json text eol=lf
 /assets/soundfonts/aosp-sonivox-eas-22k/bank.bin -text
 /assets/soundfonts/aosp-sonivox-eas-22k/wt_22khz.c.gz -text
 /assets/soundfonts/aosp-sonivox-eas-22k/LICENSE -text -whitespace

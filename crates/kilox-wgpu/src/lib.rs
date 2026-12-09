@@ -2,6 +2,10 @@
 //! GPU presentation and fixed-function rendering for logical and HD targets.
 
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+)]
 
 mod geometry;
 mod render3d;

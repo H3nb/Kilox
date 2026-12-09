@@ -22,41 +22,9 @@ import sys
 import time
 from pathlib import Path
 
+from file_size_guard import check_file_sizes as _check_file_sizes
+
 ROOT = Path(__file__).resolve().parent.parent
-
-# Hard ceiling for all non-allowlisted production Rust files.
-MAX_NEW_PROD_LINES = 1000
-ADVISORY_PROD_LINES = 800
-
-# Existing oversized production Rust files (> 1,000 lines).
-# These ceilings are frozen: never increase them; extract helper submodules instead,
-# and lower the number whenever a file is refactored smaller.
-LEGACY_FILE_CEILINGS: dict[str, int] = {
-    "crates/kilox-vm/src/execution/vm/interpreter.rs": 3818,
-    "crates/kilox-vm/src/execution/midp_ui/ui.rs": 3180,
-    "crates/kilox-vm/src/execution/vm/bundle.rs": 3052,
-    "crates/kilox-vm/src/execution/vm/verify.rs": 3037,
-    "crates/kilox-vm/src/execution/vm/hot_loop.rs": 2288,
-    "crates/kilox-vm/src/execution/midp_net_rms/http_connection.rs": 2052,
-    "crates/kilox-vm/src/execution/midp_media.rs": 2052,
-    "crates/kilox-vm/src/execution/vm/prepare.rs": 2026,
-    "crates/kilox-vm/src/execution/vm/scheduler.rs": 1936,
-    "crates/kilox-vm/src/execution/vm/gc.rs": 1392,
-    "crates/kilox-vm/src/execution/cldc/byte_io.rs": 1444,
-    "crates/kilox-3d/src/mascot/model.rs": 1418,
-    "crates/kilox-3d/src/mascot/primitive.rs": 1381,
-    "crates/kilox-midp/src/session.rs": 1367,
-    "crates/kilox-vm/src/execution/cldc/strings.rs": 1328,
-    "crates/kilox-vm/src/execution/midp_ui/lcdui.rs": 1288,
-    "crates/kilox-desktop/src/diagnose/mod.rs": 1183,
-    "crates/kilox-desktop/src/session.rs": 1142,
-    "crates/kilox-graphics/src/graphics.rs": 1140,
-    "crates/kilox-vm/src/execution/snapshot/vm.rs": 1138,
-    "crates/kilox-vm/src/execution/vm/class_env.rs": 1111,
-    "crates/kilox-vm/src/execution/snapshot/objects.rs": 1102,
-    "crates/kilox-vm/src/execution/midp_ui/form_items.rs": 1083,
-    "crates/kilox-audio/src/lib.rs": 1021,
-}
 
 # Approved GPL-3.0-only-compatible SPDX license identifiers for Rust dependencies.
 ALLOWED_SPDX_IDS: set[str] = {
@@ -109,57 +77,7 @@ def check_classlib() -> None:
 
 
 def check_file_sizes() -> None:
-    violations: list[str] = []
-    advisories: list[str] = []
-    seen_legacy: set[str] = set()
-
-    for base in (ROOT / "crates", ROOT / "src"):
-        if not base.exists():
-            continue
-        for path in sorted(base.rglob("*.rs")):
-            rel = path.relative_to(ROOT).as_posix()
-            if "/tests/" in rel or rel.endswith("_tests.rs") or rel.endswith("/tests.rs"):
-                continue
-            lines = len(path.read_text(encoding="utf-8", errors="replace").splitlines())
-            if rel in LEGACY_FILE_CEILINGS:
-                seen_legacy.add(rel)
-                ceiling = LEGACY_FILE_CEILINGS[rel]
-                if lines > ceiling:
-                    violations.append(
-                        f"{rel}: {lines} lines exceeds frozen legacy ceiling {ceiling} "
-                        f"(+{lines - ceiling}); extract a focused helper submodule instead"
-                    )
-            else:
-                if lines > MAX_NEW_PROD_LINES:
-                    violations.append(
-                        f"{rel}: {lines} lines exceeds {MAX_NEW_PROD_LINES}-line limit; "
-                        "split into smaller modules"
-                    )
-                elif lines > ADVISORY_PROD_LINES:
-                    advisories.append(f"{rel}: {lines} lines (target <= {ADVISORY_PROD_LINES})")
-
-    if advisories:
-        print(f"  Advisory ({len(advisories)} files in 801..1000 lines):")
-        for item in advisories[:10]:
-            print(f"    - {item}")
-        if len(advisories) > 10:
-            print(f"    ... and {len(advisories) - 10} more")
-
-    stale = sorted(set(LEGACY_FILE_CEILINGS) - seen_legacy)
-    if stale:
-        print("  Note: legacy ceiling entries no longer exist (can be removed from tools/verify.py):")
-        for item in stale:
-            print(f"    - {item}")
-
-    if violations:
-        for v in violations:
-            print(f"  ERROR: {v}", file=sys.stderr)
-        raise RuntimeError(f"{len(violations)} file-size guardrail violation(s)")
-
-    print(
-        f"  OK: 0 file-size violations ({len(seen_legacy)} frozen legacy files checked, "
-        f"hard limit {MAX_NEW_PROD_LINES} lines for all others)"
-    )
+    _check_file_sizes(ROOT)
 
 
 def _tokenize_spdx(expr: str) -> list[str]:

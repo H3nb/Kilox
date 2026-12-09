@@ -2,6 +2,10 @@
 //! Desktop frontend (GUI + CLI) and parallel headless test runner for the Kilox Java ME VM.
 
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+)]
 
 #[cfg(feature = "wgpu")]
 mod audio;
