@@ -42,7 +42,6 @@ LEGACY_PROD_CEILINGS: dict[str, int] = {
     "crates/kilox-vm/src/execution/vm/verify.rs": 2769,
     "crates/kilox-vm/src/execution/vm/bundle.rs": 2708,
     "crates/kilox-vm/src/execution/vm/prepare.rs": 1909,
-    "crates/kilox-vm/src/execution/midp_net_rms/http_connection.rs": 1941,
     "crates/kilox-vm/src/execution/vm/scheduler.rs": 1919,
     "crates/kilox-vm/src/execution/cldc/strings.rs": 1171,
     "crates/kilox-vm/src/execution/vm/class_env.rs": 1107,
@@ -50,13 +49,11 @@ LEGACY_PROD_CEILINGS: dict[str, int] = {
     "crates/kilox-vm/src/execution/cldc/java_thread.rs": 952,
     "crates/kilox-vm/src/execution/cldc/byte_io.rs": 931,
     "crates/kilox-vm/src/execution/vm/state.rs": 903,
-    "crates/kilox-vm/src/execution/midp_net_rms/rms.rs": 811,
     "crates/kilox-vm/src/execution/vm/hot_ops.rs": 781,
     "crates/kilox-vm/src/execution/vm/checked_exception.rs": 791,
     "crates/kilox-vm/src/execution/vm/class_reflection.rs": 779,
     "crates/kilox-vm/src/execution/vm/gc.rs": 764,
     "crates/kilox-vm/src/execution/natives/nokia.rs": 737,
-    "crates/kilox-vm/src/records.rs": 729,
 }
 
 # Frozen legacy ceilings for inline #[cfg(test)] lines embedded in production Rust files (> 150).
