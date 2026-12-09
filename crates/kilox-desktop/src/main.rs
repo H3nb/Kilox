@@ -20,6 +20,7 @@ mod gpu_window;
 mod keymap;
 #[cfg(feature = "gui")]
 mod library;
+mod package_open;
 mod replay;
 mod runner;
 mod runtime_log;

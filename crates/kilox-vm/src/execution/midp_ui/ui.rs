@@ -752,6 +752,7 @@ pub(in crate::execution) struct UiState {
     pub foreground: bool,
     pub desired_foreground: bool,
     pub started: bool,
+    pub(in crate::execution) startup_polled_shown: bool,
     pub canvases: Vec<CanvasState>,
     pub screens: Vec<ScreenState>,
     pub active: Option<UiActivation>,
@@ -816,6 +817,7 @@ impl UiState {
             foreground: false,
             desired_foreground: false,
             started: false,
+            startup_polled_shown: false,
             canvases: Vec::new(),
             screens: Vec::new(),
             active: None,
@@ -1089,8 +1091,8 @@ impl IntMachine {
                 };
                 Ok(Some(Value::Int(size as i32)))
             }
-            UiCall::IsShown => Ok(Some(Value::Int(i32::from(
-                ui.canvas(receiver).is_some_and(|c| c.shown)
+            UiCall::IsShown => {
+                let shown = ui.canvas(receiver).is_some_and(|c| c.shown)
                     || ui.foreground
                         && ui.current == Some(receiver)
                         && (form::get(&self.objects, receiver).is_some()
@@ -1098,8 +1100,14 @@ impl IntMachine {
                                 &self.program.class_environment,
                                 &self.objects,
                                 receiver,
-                            )),
-            )))),
+                            ));
+                if !shown && ui.pending.unwrap_or(ui.current) == Some(receiver) {
+                    if let Some(ui) = &mut self.ui {
+                        ui.startup_polled_shown = true;
+                    }
+                }
+                Ok(Some(Value::Int(i32::from(shown))))
+            }
             UiCall::GetTitle => {
                 if !ui.knows_displayable(&self.program.class_environment, &self.objects, receiver) {
                     return Err(ExecutionError::UnsupportedClassOperation.into());
@@ -2208,6 +2216,7 @@ impl SchedulerMachine {
     pub(in crate::execution) fn initial_canvas_startup(&self, ui: &UiState) -> Option<u64> {
         if self.ui_foreground_override.is_some()
             || !ui.started
+            || ui.startup_polled_shown
             || ui.foreground
             || !ui.desired_foreground
             || ui.active.is_some()
@@ -3133,48 +3142,4 @@ impl SchedulerMachine {
     }
 }
 
-pub(super) fn scroll_line(current: u32, code: i32) -> u32 {
-    match code {
-        -1 | 50 => current.saturating_sub(1),
-        -2 | 56 => current.saturating_add(1),
-        _ => current,
-    }
-}
-
-pub(super) fn clipped_region(arguments: &[Value], width: u32, height: u32) -> Option<Rect> {
-    let [_, Value::Int(x), Value::Int(y), Value::Int(w), Value::Int(h)] = arguments else {
-        unreachable!("verified UI region");
-    };
-    if *w <= 0 || *h <= 0 {
-        return None;
-    }
-    let left = i64::from(*x).max(0);
-    let top = i64::from(*y).max(0);
-    let right = (i64::from(*x) + i64::from(*w)).min(i64::from(width));
-    let bottom = (i64::from(*y) + i64::from(*h)).min(i64::from(height));
-    (left < right && top < bottom).then_some(Rect {
-        origin: Point {
-            x: left as i32,
-            y: top as i32,
-        },
-        width: (right - left) as u32,
-        height: (bottom - top) as u32,
-    })
-}
-
-pub(super) fn union(a: Option<Rect>, b: Option<Rect>) -> Option<Rect> {
-    match (a, b) {
-        (None, other) | (other, None) => other,
-        (Some(a), Some(b)) => {
-            let x = a.origin.x.min(b.origin.x);
-            let y = a.origin.y.min(b.origin.y);
-            let right = (a.origin.x as u32 + a.width).max(b.origin.x as u32 + b.width);
-            let bottom = (a.origin.y as u32 + a.height).max(b.origin.y as u32 + b.height);
-            Some(Rect {
-                origin: Point { x, y },
-                width: right - x as u32,
-                height: bottom - y as u32,
-            })
-        }
-    }
-}
+pub(super) use displayable::{clipped_region, scroll_line, union};

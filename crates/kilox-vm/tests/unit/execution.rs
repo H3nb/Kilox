@@ -870,7 +870,7 @@ fn legacy_stack_map_float_local_matches_inferred_type() {
         (1, Err(PrepareErrorKind::StackMapTypeMismatch)),
     ] {
         let info = [0, 1, 0, 2, 0, 1, tag, 0, 0];
-        let frames = stack_map::decode(&info, &method, &class, &environment).unwrap();
+        let frames = stack_map::decode(&info, &method, &class, &environment, false).unwrap();
         assert_eq!(
             method
                 .validate_with_environment(&[], &[], &environment, &[], &frames)

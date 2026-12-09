@@ -748,6 +748,7 @@ fn write_object_body(enc: &mut Encoder<'_>, body: &ObjectBody) -> Result<(), Sna
                 enc.write_u32(slot.height)?;
             }
             write_object_id_vec(enc, &form.shown_custom_items)?;
+            write_object_id_vec(enc, &form.pending_state_items)?;
         }
         ObjectBody::Player(player) => {
             enc.write_u8(15)?;
@@ -1010,12 +1011,8 @@ where
                 .try_reserve_exact(slot_count)
                 .map_err(|_| SnapshotError::AllocationFailed)?;
             for _ in 0..slot_count {
-                let id = dec.read_var_u64()?;
-                if id == 0 {
-                    return Err(SnapshotError::InvalidState);
-                }
                 custom_slots.push(form_items::CustomItemSlot {
-                    id: ObjectId(id),
+                    id: super::vm::read_object_id(dec)?,
                     origin_x: dec.read_i32()?,
                     origin_y: dec.read_i32()?,
                     width: dec.read_u32()?,
@@ -1023,6 +1020,7 @@ where
                 });
             }
             let shown_custom_items = read_object_id_vec(dec, MAX_UI_COLLECTION)?;
+            let pending_state_items = read_object_id_vec(dec, MAX_UI_COLLECTION)?;
             Ok(ObjectBody::Form(form::FormState {
                 fields,
                 title,
@@ -1034,6 +1032,7 @@ where
                 dirty,
                 custom_slots,
                 shown_custom_items,
+                pending_state_items,
             }))
         }
         15 => Ok(ObjectBody::Player(read_player(dec)?)),

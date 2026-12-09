@@ -2189,7 +2189,6 @@ impl IntMachine {
                     return Step::Advanced { next_pc: self.pc() };
                 }
                 Err(LcduiFault::Guest(class)) => {
-                    let owns_monitor = scheduler.is_some();
                     return self.throw_implicit_exception(class, instruction.pc, owns_monitor);
                 }
                 Err(LcduiFault::Host(reason)) => {
@@ -2379,6 +2378,13 @@ impl IntMachine {
             self.frames.push(callee_frame);
             return Step::Advanced { next_pc: self.pc() };
         }
+        if instruction.op == Op::LinkageError {
+            return self.throw_implicit_exception(
+                ClassId::NoClassDefFoundError,
+                instruction.pc,
+                owns_monitor,
+            );
+        }
         if instruction.op == Op::Throw {
             match self.frames[current]
                 .stack
@@ -2394,13 +2400,7 @@ impl IntMachine {
                     );
                 }
                 Value::Object(id) => return self.dispatch_throw(id, instruction.pc, owns_monitor),
-                Value::Int(_)
-                | Value::Long(_)
-                | Value::Float(_)
-                | Value::Double(_)
-                | Value::UninitializedObject(_) => {
-                    unreachable!("verified athrow operand")
-                }
+                _ => unreachable!("verified athrow operand"),
             }
         }
         if let Op::GetField(field_id, symbolic_owner) | Op::PutField(field_id, symbolic_owner) =
@@ -3013,45 +3013,11 @@ impl IntMachine {
                 owns_monitor,
             );
         }
-        if let Op::CheckCast(target) | Op::InstanceOf(target) = instruction.op {
-            let value = *self.frames[current]
-                .stack
-                .last()
-                .expect("verified reference operand");
-            let is_instance = match value {
-                Value::Null => false,
-                Value::Object(id) => {
-                    let Some(object) = heap_object(&self.objects, id) else {
-                        self.outcome =
-                            MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
-                        return Step::Failed(ExecutionError::UnsupportedClassOperation);
-                    };
-                    self.program
-                        .class_environment
-                        .is_assignable(object.class, target)
-                }
-                _ => {
-                    self.outcome =
-                        MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
-                    return Step::Failed(ExecutionError::UnsupportedClassOperation);
-                }
-            };
-            if matches!(instruction.op, Op::CheckCast(_)) {
-                if value != Value::Null && !is_instance {
-                    return self.throw_implicit_exception(
-                        ClassId::ClassCastException,
-                        instruction.pc,
-                        owns_monitor,
-                    );
-                }
-            } else {
-                *self.frames[current]
-                    .stack
-                    .last_mut()
-                    .expect("verified reference operand") = Value::Int(i32::from(is_instance));
-            }
-            self.frames[current].position += 1;
-            return Step::Advanced { next_pc: self.pc() };
+        if matches!(
+            instruction.op,
+            Op::InstanceOfMissing | Op::CheckCast(_) | Op::InstanceOf(_)
+        ) {
+            return self.step_type_check(current, instruction.op, instruction.pc, owns_monitor);
         }
         if let Op::NewMultiArray { class, dimensions } = instruction.op {
             let dimensions = usize::from(dimensions);

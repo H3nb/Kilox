@@ -106,6 +106,36 @@ impl IntMachine {
         self.allocation_exception(step, pc, false)
     }
 
+    pub(in crate::execution) fn step_exception(
+        &mut self,
+        mut step: Step,
+        thread_id: u64,
+        pc: usize,
+        owns_monitor: bool,
+    ) -> Step {
+        // Per CLDC 1.1 & MIDP 2.0 AMS event isolation, stack overflow inside a
+        // framework-initiated `Canvas.sizeChanged` callback (e.g. obfuscated
+        // `super.sizeChanged` self-recursion) unwinds as a guest `java.lang.Error`
+        // so the AMS absorbs the failed callback and the MIDlet continues running.
+        if step == Step::Failed(ExecutionError::CallDepthExceeded)
+            && !owns_monitor
+            && self
+                .ui
+                .as_ref()
+                .and_then(|ui| ui.active)
+                .is_some_and(|active| active.context == thread_id && active.kind == 0)
+            && self
+                .program
+                .class_environment
+                .class(ClassId::Error)
+                .is_some()
+        {
+            self.outcome = MachineOutcome::Running;
+            step = self.throw_implicit_exception(ClassId::Error, pc, false);
+        }
+        self.allocation_exception(step, pc, owns_monitor)
+    }
+
     pub(in crate::execution) fn allocation_exception(
         &mut self,
         step: Step,

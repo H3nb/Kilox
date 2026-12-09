@@ -2,9 +2,30 @@
 //! Optional legacy StackMap cross-checks for closed-bundle methods.
 
 use super::{
-    error, is_array_class, referenced_class_name, ClassEnvironment, ClassFile, Code, FrameShape,
-    MethodProgram, Op, PrepareError, PrepareErrorKind, VerificationValue,
+    diagnostics, error, is_array_class, referenced_class_name, ClassEnvironment, ClassFile,
+    ClassId, Code, FrameShape, Instruction, MethodProgram, Op, PrepareError, PrepareErrorKind,
+    VerificationValue, MAX_EXCEPTION_HANDLERS, MAX_MIDLET_HANDLER_CHECKS,
 };
+
+pub(super) fn check_exception_table_budget(
+    code: &Code<'_>,
+    large_methods: bool,
+) -> Result<(), PrepareError> {
+    let count = code.exceptions.len();
+    if count > usize::from(u16::MAX) || !large_methods && count > MAX_EXCEPTION_HANDLERS {
+        return Err(error(
+            0,
+            PrepareErrorKind::UnsupportedExceptionHandler("handler count limit"),
+        ));
+    }
+    if large_methods && count.saturating_mul(code.instructions.len()) > MAX_MIDLET_HANDLER_CHECKS {
+        return Err(error(
+            0,
+            PrepareErrorKind::UnsupportedExceptionHandler("handler verification budget exceeded"),
+        ));
+    }
+    Ok(())
+}
 
 pub(in crate::execution) struct Frame {
     pub(in crate::execution) position: usize,
@@ -35,12 +56,14 @@ pub(in crate::execution) fn decode(
     method: &MethodProgram,
     class: &ClassFile<'_>,
     environment: &ClassEnvironment,
+    allow_unresolved: bool,
 ) -> Result<Vec<Frame>, PrepareError> {
     let mut reader = Reader {
         info,
         method,
         class,
         environment,
+        allow_unresolved,
     };
     let count = usize::from(reader.word(0)?);
     if count > method.instructions.len() || count > reader.info.len() / 6 {
@@ -87,36 +110,99 @@ pub(in crate::execution) fn decode(
     Ok(frames)
 }
 
-pub(super) fn check(
+pub(super) fn check_verified_frames(
     method: &MethodProgram,
+    states: &[Option<FrameShape>],
     declared: &[Frame],
-    inferred: &[FrameShape],
+    environment: &ClassEnvironment,
+    allow_unreachable: bool,
+) -> Result<(), PrepareError> {
+    if !allow_unreachable {
+        require_all_reachable(method, states)?;
+    }
+    for declared_frame in declared {
+        let Some(inferred) = states.get(declared_frame.position).and_then(Option::as_ref) else {
+            if allow_unreachable {
+                // JVMS §4.10.2: unreachable instructions and their dead stack-map
+                // frames are never executed and are skipped in MIDlet mode.
+                continue;
+            }
+            return Err(error(
+                method.code_len,
+                PrepareErrorKind::UnreachableInstruction,
+            ));
+        };
+        check_frame(method, declared_frame, inferred, environment)?;
+    }
+    Ok(())
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) fn collect_reachable_positions(
+    method: &MethodProgram,
+    states: &[Option<FrameShape>],
+    requested_positions: &[usize],
+) -> Result<Vec<FrameShape>, PrepareError> {
+    require_all_reachable(method, states)?;
+    let mut requested = Vec::new();
+    requested
+        .try_reserve_exact(requested_positions.len())
+        .map_err(|_| error(method.code_len, PrepareErrorKind::AllocationFailed))?;
+    for &position in requested_positions {
+        let state = states
+            .get(position)
+            .and_then(Option::as_ref)
+            .ok_or_else(|| error(method.code_len, PrepareErrorKind::UnreachableInstruction))?;
+        requested.push(state.clone());
+    }
+    Ok(requested)
+}
+
+fn require_all_reachable(
+    method: &MethodProgram,
+    states: &[Option<FrameShape>],
+) -> Result<(), PrepareError> {
+    for (index, state) in states.iter().enumerate() {
+        if state.is_none() {
+            let kind = if index > 0 && is_return(method.instructions[index - 1].op) {
+                PrepareErrorKind::InstructionsAfterReturn
+            } else {
+                PrepareErrorKind::UnreachableInstruction
+            };
+            return Err(error(method.instructions[index].pc, kind));
+        }
+    }
+    Ok(())
+}
+
+fn check_frame(
+    method: &MethodProgram,
+    declared: &Frame,
+    inferred: &FrameShape,
     environment: &ClassEnvironment,
 ) -> Result<(), PrepareError> {
-    for (declared, inferred) in declared.iter().zip(inferred) {
-        let locals_match = inferred
-            .locals
+    let locals_match = inferred
+        .locals
+        .iter()
+        .zip(&declared.locals)
+        .enumerate()
+        .all(|(slot, (&actual, &expected))| match (actual, expected) {
+            (Some(actual), Some(expected)) => matches_type(actual, expected, environment),
+            (Some(_), None) => !is_local_live_from(method, declared.position, slot),
+            (None, None) => true,
+            (None, Some(_)) => false,
+        });
+    let stack_matches = inferred.stack.len() == declared.stack.len()
+        && inferred
+            .stack
             .iter()
-            .zip(&declared.locals)
-            .enumerate()
-            .all(|(slot, (&actual, &expected))| match (actual, expected) {
-                (Some(actual), Some(expected)) => matches_type(actual, expected, environment),
-                (Some(_), None) => !is_local_live_from(method, declared.position, slot),
-                (None, None) => true,
-                (None, Some(_)) => false,
-            });
-        let stack_matches = inferred.stack.len() == declared.stack.len()
-            && inferred
-                .stack
-                .iter()
-                .zip(&declared.stack)
-                .all(|(&actual, &expected)| matches_type(actual, expected, environment));
-        if !locals_match || !stack_matches {
-            return Err(error(
-                method.instructions[declared.position].pc,
-                PrepareErrorKind::StackMapTypeMismatch,
-            ));
-        }
+            .zip(&declared.stack)
+            .all(|(&actual, &expected)| matches_type(actual, expected, environment));
+    if !locals_match || !stack_matches {
+        return Err(error(
+            method.instructions[declared.position].pc,
+            PrepareErrorKind::StackMapTypeMismatch,
+        ));
     }
     Ok(())
 }
@@ -171,7 +257,8 @@ fn is_local_live_from(method: &MethodProgram, start: usize, slot: usize) -> bool
             | Op::ReturnDouble
             | Op::ReturnReference
             | Op::ReturnVoid
-            | Op::Throw => {}
+            | Op::Throw
+            | Op::LinkageError => {}
             Op::Goto(target) => worklist.push(target),
             Op::CompareBranch(_, target)
             | Op::ZeroBranch(_, target)
@@ -216,6 +303,7 @@ struct Reader<'a, 'method, 'class> {
     method: &'method MethodProgram,
     class: &'method ClassFile<'class>,
     environment: &'method ClassEnvironment,
+    allow_unresolved: bool,
 }
 
 impl Reader<'_, '_, '_> {
@@ -266,12 +354,18 @@ impl Reader<'_, '_, '_> {
             7 => {
                 let index = self.word(pc)?;
                 let name = referenced_class_name(self.class, index, pc).map_err(|_| invalid(pc))?;
-                let class = self.environment.id_for_name(name).ok_or_else(|| {
-                    error(
-                        pc,
-                        PrepareErrorKind::UnsupportedMethod("stack map type outside closed bundle"),
-                    )
-                })?;
+                let class = match self.environment.id_for_name(name) {
+                    Some(class) => class,
+                    None if self.allow_unresolved => ClassId::Object,
+                    None => {
+                        return Err(error(
+                            pc,
+                            PrepareErrorKind::UnsupportedMethod(
+                                "stack map type outside closed bundle",
+                            ),
+                        ));
+                    }
+                };
                 VerificationValue::Reference(class)
             }
             8 => {
@@ -281,8 +375,10 @@ impl Reader<'_, '_, '_> {
                     .instructions
                     .binary_search_by_key(&site, |instruction| instruction.pc)
                     .map_err(|_| invalid(pc))?;
-                let Op::AllocateObject(class) = self.method.instructions[position].op else {
-                    return Err(invalid(pc));
+                let class = match self.method.instructions[position].op {
+                    Op::AllocateObject(class) => class,
+                    Op::LinkageError if self.allow_unresolved => ClassId::Object,
+                    _ => return Err(invalid(pc)),
                 };
                 VerificationValue::Uninitialized { site, class }
             }
@@ -294,6 +390,48 @@ impl Reader<'_, '_, '_> {
 
 fn invalid(pc: usize) -> PrepareError {
     error(pc, PrepareErrorKind::InvalidStackMap)
+}
+
+pub(super) fn check_uninitialized_back_edge(
+    shape: &FrameShape,
+    instructions: &[Instruction],
+    index: usize,
+    target: usize,
+    pc: usize,
+) -> Result<(), PrepareError> {
+    if target <= index {
+        let target_pc = instructions
+            .get(target)
+            .map_or(usize::MAX, |instruction| instruction.pc);
+        let loops_over_new = |value| {
+            matches!(
+                value,
+                VerificationValue::Uninitialized { site, .. } if site >= target_pc
+            )
+        };
+        if shape.stack.iter().copied().any(loops_over_new)
+            || shape.locals.iter().flatten().copied().any(loops_over_new)
+        {
+            diagnostics::record_prepare_detail(format!(
+                "uninitialized back-edge to pc={target_pc} (stack={:?}, locals={:?})",
+                shape.stack, shape.locals
+            ));
+            return Err(error(pc, PrepareErrorKind::InvalidConstructor));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn is_return(op: Op) -> bool {
+    matches!(
+        op,
+        Op::ReturnInt
+            | Op::ReturnLong
+            | Op::ReturnFloat
+            | Op::ReturnDouble
+            | Op::ReturnReference
+            | Op::ReturnVoid
+    )
 }
 
 #[cfg(test)]
@@ -339,7 +477,7 @@ mod tests {
             class.constant_pool.push(Constant::Class { name_index });
             let [high, low] = (name_index + 1).to_be_bytes();
             let info = [0, 1, 0, 1, 0, 1, 7, high, low, 0, 1, 7, high, low];
-            let frames = decode(&info, &method, &class, &environment).unwrap();
+            let frames = decode(&info, &method, &class, &environment, false).unwrap();
             assert_eq!(
                 method
                     .validate_with_environment(&[], &[], &environment, &[], &frames)
@@ -429,7 +567,7 @@ mod tests {
 
         // Frame at pc 4 declares live local 0 (Object) and omits dead trailing local 1.
         let valid_info = [0, 1, 0, 4, 0, 1, 7, high, low, 0, 0];
-        let valid_frames = decode(&valid_info, &method, &class, &environment).unwrap();
+        let valid_frames = decode(&valid_info, &method, &class, &environment, false).unwrap();
         assert_eq!(
             valid_frames[0].locals,
             vec![Some(VerificationValue::Reference(ClassId::Object)), None]
@@ -440,7 +578,7 @@ mod tests {
 
         // Frame at pc 4 with 0 declared locals marks live local 0 as Top -> must reject.
         let invalid_info = [0, 1, 0, 4, 0, 0, 0, 0];
-        let invalid_frames = decode(&invalid_info, &method, &class, &environment).unwrap();
+        let invalid_frames = decode(&invalid_info, &method, &class, &environment, false).unwrap();
         assert_eq!(
             method
                 .validate_with_environment(&[], &[], &environment, &[], &invalid_frames)

@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package javax.microedition.content;
 
+import java.io.IOException;
+import javax.microedition.io.Connection;
+import javax.microedition.io.Connector;
+
 /** Clean-room JSR-211 Invocation container. */
 public final class Invocation {
     public static final int ACTIVE = 2;
@@ -62,4 +66,21 @@ public final class Invocation {
     public void setResponseRequired(boolean responseRequired) { this.responseRequired = responseRequired; }
     public int getStatus() { return status; }
     public Invocation getPrevious() { return null; }
+
+    public Connection open(boolean timeouts) throws IOException, SecurityException {
+        if (url == null) {
+            throw new NullPointerException();
+        }
+        return Connector.open(url, Connector.READ, timeouts);
+    }
+
+    public String findType() throws IOException, ContentHandlerException, SecurityException {
+        if (type != null) {
+            return type;
+        }
+        throw new ContentHandlerException("Content type unknown", ContentHandlerException.TYPE_UNKNOWN);
+    }
+
+    public void setCredentials(String username, char[] password) {
+    }
 }

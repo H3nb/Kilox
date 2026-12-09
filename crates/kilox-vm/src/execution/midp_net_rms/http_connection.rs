@@ -371,15 +371,13 @@ pub(in crate::execution) fn referenced(classes: &[ClassFile<'_>]) -> bool {
         CONNECTOR_NAME,
         NOT_FOUND_NAME,
     ];
-    classes.iter().any(|class| {
-        class.constant_pool.iter().any(|constant| match constant {
-            Constant::Class { name_index } => class
-                .utf8_bytes(*name_index)
-                .is_some_and(|name| NAMES.contains(&name)),
-            Constant::Utf8(bytes) => NAMES.contains(bytes),
-            _ => false,
+    crate::execution::midp_ui::form::references(classes, &NAMES)
+        || classes.iter().any(|class| {
+            class
+                .constant_pool
+                .iter()
+                .any(|c| matches!(c, Constant::Utf8(bytes) if NAMES.contains(bytes)))
         })
-    })
 }
 
 pub(in crate::execution) fn uses(program: &IntProgram) -> bool {

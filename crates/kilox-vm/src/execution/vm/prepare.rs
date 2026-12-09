@@ -241,6 +241,11 @@ impl IntProgram {
                     diagnostics::record_class_read_error(path, ArchiveError::Malformed);
                     PackageProgramError::Archive(ArchiveError::Malformed)
                 })?;
+            // Some commercial MIDlet JARs bundle non-class data resources whose
+            // filenames happen to end in `.class` (missing the 0xCAFEBABE magic).
+            if mode == BundleMode::MidletSession && !bytes.starts_with(&[0xca, 0xfe, 0xba, 0xbe]) {
+                continue;
+            }
             remaining -= bytes.len();
             class_inputs.push((bytes, name.as_bytes()));
         }
@@ -1820,26 +1825,6 @@ pub(in crate::execution) fn field_reference<'bytes>(
     Ok((owner, name, descriptor))
 }
 
-pub(in crate::execution) fn validate_field_name(
-    name: &[u8],
-    pc: usize,
-) -> Result<(), PrepareError> {
-    match method_name_kind(name, pc) {
-        Ok(MethodNameKind::Ordinary) => Ok(()),
-        Ok(MethodNameKind::Constructor | MethodNameKind::ClassInitializer) => {
-            Err(error(pc, PrepareErrorKind::InvalidFieldName))
-        }
-        Err(failure) => Err(match failure.kind {
-            PrepareErrorKind::InvalidMethodName => error(pc, PrepareErrorKind::InvalidFieldName),
-            PrepareErrorKind::UnsupportedMethod(_) => error(
-                pc,
-                PrepareErrorKind::UnsupportedMethod("field name outside executable subset"),
-            ),
-            kind => error(pc, kind),
-        }),
-    }
-}
-
 pub(in crate::execution) fn check_guest_constructor(
     class: &ClassFile<'_>,
     member: &Member<'_>,
@@ -1882,82 +1867,6 @@ pub(in crate::execution) enum MethodNameKind {
     Ordinary,
     Constructor,
     ClassInitializer,
-}
-
-// JVMS Second Edition Â§Â§4.4.6 and 4.6 refer method names to Java-language
-// identifiers, with <init> and <clinit> as separate method_info special names.
-// Keep this execution subset ASCII-only: classfile parsing has already checked
-// MUTF-8, and identifier bytes are compared without decoding or normalization.
-// Java 2 also ignores certain control chars inside identifiers; this subset
-// reports those valid historical names as unsupported rather than malformed.
-pub(in crate::execution) fn method_name_kind(
-    name: &[u8],
-    pc: usize,
-) -> Result<MethodNameKind, PrepareError> {
-    if name == b"<init>" {
-        return Ok(MethodNameKind::Constructor);
-    }
-    if name == b"<clinit>" {
-        return Ok(MethodNameKind::ClassInitializer);
-    }
-    if !name.is_ascii() {
-        return Err(error(
-            pc,
-            PrepareErrorKind::UnsupportedMethod("non-ASCII method names are outside this subset"),
-        ));
-    }
-
-    let mut bytes = name.iter().copied();
-    let Some(first) = bytes.next() else {
-        return Err(error(pc, PrepareErrorKind::InvalidMethodName));
-    };
-    let is_start = |byte: u8| byte.is_ascii_alphabetic() || byte == b'_' || byte == b'$';
-    let is_ignorable = is_identifier_ignorable_ascii;
-    if !is_start(first)
-        || bytes.any(|byte| !is_start(byte) && !byte.is_ascii_digit() && !is_ignorable(byte))
-    {
-        return Err(error(pc, PrepareErrorKind::InvalidMethodName));
-    }
-    if name[1..].iter().copied().any(is_ignorable) {
-        return Err(error(
-            pc,
-            PrepareErrorKind::UnsupportedMethod(
-                "identifier-ignorable method names are outside this subset",
-            ),
-        ));
-    }
-    // JVMS §4.2.2 allows Java source keywords (e.g. `do`, `if`, `for`, `int`)
-    // as bytecode field/method identifiers, which commercial J2ME obfuscators
-    // use heavily. Only structural delimiters and malformed `<...>` names are
-    // rejected above.
-    Ok(MethodNameKind::Ordinary)
-}
-
-pub(in crate::execution) fn is_identifier_ignorable_ascii(byte: u8) -> bool {
-    matches!(byte, 0x01..=0x08 | 0x0e..=0x1b | 0x7f)
-}
-
-pub(in crate::execution) fn require_ordinary_method_name(
-    name: &[u8],
-    pc: usize,
-) -> Result<(), PrepareError> {
-    match method_name_kind(name, pc)? {
-        MethodNameKind::Ordinary => Ok(()),
-        MethodNameKind::Constructor | MethodNameKind::ClassInitializer => Err(error(
-            pc,
-            PrepareErrorKind::UnsupportedMethod("special method is not an executable helper"),
-        )),
-    }
-}
-
-pub(in crate::execution) fn method_reference_name_kind(
-    name: &[u8],
-    pc: usize,
-) -> Result<MethodNameKind, PrepareError> {
-    match method_name_kind(name, pc)? {
-        MethodNameKind::ClassInitializer => Err(error(pc, PrepareErrorKind::InvalidMethodName)),
-        kind => Ok(kind),
-    }
 }
 
 // This is a deliberately narrow executable-admission boundary, not a

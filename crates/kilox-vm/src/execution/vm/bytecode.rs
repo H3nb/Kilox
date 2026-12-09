@@ -330,6 +330,8 @@ pub(in crate::execution) enum Op {
     InstanceOfConstant(u16),
     CheckCast(ClassId),
     InstanceOf(ClassId),
+    InstanceOfMissing,
+    LinkageError,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

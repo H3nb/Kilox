@@ -676,19 +676,17 @@ impl SchedulerMachine {
         target: Option<ObjectId>,
         foreground: bool,
     ) -> Result<bool, ExecutionError> {
-        let mut hidden_form_item: Option<(ObjectId, ObjectId)> = None;
-        for object in &self.engine.objects {
-            if let ObjectBody::Form(form) = &object.body {
-                if !form.shown_custom_items.is_empty() && (Some(object.id) != target || !foreground)
-                {
-                    if let Some(&item_id) = form.shown_custom_items.first() {
-                        hidden_form_item = Some((object.id, item_id));
-                        break;
-                    }
-                }
-            }
+        if self.pump_pending_item_state(ui)? {
+            return Ok(true);
         }
-        let Some((form_id, item_id)) = hidden_form_item else {
+        let Some((form_id, item_id)) = self.engine.objects.iter().find_map(|object| match &object
+            .body
+        {
+            ObjectBody::Form(form) if Some(object.id) != target || !foreground => {
+                form.shown_custom_items.first().map(|&id| (object.id, id))
+            }
+            _ => None,
+        }) else {
             return Ok(false);
         };
         if let Some(form) = form::get_mut(&mut self.engine.objects, form_id) {

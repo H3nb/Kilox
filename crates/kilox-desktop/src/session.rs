@@ -15,8 +15,7 @@ use kilox::execution::SchedulerRunStop;
 #[cfg(feature = "gui")]
 use kilox::execution::TraceMask;
 use kilox::session::{
-    DeviceProfile, KeyInput, MidletError, MidletLimits, MidletRuntime, MidletState, PointerInput,
-    TimedInput, TimelineError,
+    KeyInput, MidletError, MidletRuntime, MidletState, PointerInput, TimedInput, TimelineError,
 };
 use kilox::surface::Surface;
 use serde::{Deserialize, Serialize};
@@ -24,6 +23,8 @@ use serde::{Deserialize, Serialize};
 #[cfg(feature = "gui")]
 use crate::audio::DesktopAudio;
 use crate::diagnostics::{capture_telemetry, ConsoleChannel, DiagnosticsHub, TelemetrySnapshot};
+use crate::package_open::truncate_chars;
+pub use crate::package_open::{open_runtime, open_runtime_detailed, OpenRuntimeParams};
 
 const STARTUP_TICKS_LIMIT: u32 = 2_000;
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
@@ -48,14 +49,6 @@ pub struct FaultSummary {
     pub exception_message: Option<String>,
     pub top_frame: Option<String>,
     pub stack_trace: Vec<String>,
-}
-
-/// Structured load/preparation error pairing a concise grouping signature with
-/// the full human-readable diagnostic message.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LoadErrorDetail {
-    pub signature: String,
-    pub message: String,
 }
 
 /// Reads bounded JAR bytes from disk against the configured archive limit.
@@ -116,98 +109,6 @@ pub fn extract_suite_metadata(jar_bytes: &[u8], limits: ArchiveLimits) -> SuiteM
             .filter(|s| !s.is_empty())
             .map(str::to_owned),
         icon_path,
-    }
-}
-
-/// Parameters required to instantiate a `MidletRuntime` from raw package bytes.
-pub struct OpenRuntimeParams<'a> {
-    pub jar_bytes: &'a [u8],
-    pub jad_bytes: Option<&'a [u8]>,
-    pub jar_display_name: &'a str,
-    pub midlet_number: u16,
-    pub main_class: Option<&'a str>,
-    pub width: u32,
-    pub height: u32,
-    pub limits: MidletLimits,
-    pub device_profile: DeviceProfile,
-}
-
-/// Opens and configures a `MidletRuntime` without booting guest bytecode yet.
-pub fn open_runtime(params: &OpenRuntimeParams<'_>) -> Result<MidletRuntime, String> {
-    open_runtime_detailed(params).map_err(|detail| detail.message)
-}
-
-/// Opens and configures a `MidletRuntime`, returning both a granular failure
-/// signature (for sweep bucketing & AI triage) and the full error message.
-pub fn open_runtime_detailed(
-    params: &OpenRuntimeParams<'_>,
-) -> Result<MidletRuntime, LoadErrorDetail> {
-    let logical_surface =
-        Surface::new(params.width, params.height, 0xff00_0000).map_err(|err| LoadErrorDetail {
-            signature: "InvalidDimensions".to_owned(),
-            message: format!("invalid logical screen dimensions: {err}"),
-        })?;
-
-    let result = match params.main_class {
-        Some(class_name) => MidletRuntime::new_with_limits(
-            params.jar_bytes,
-            class_name.as_bytes(),
-            logical_surface,
-            params.limits,
-        ),
-        None => MidletRuntime::new_from_package_with_limits(
-            params.jar_bytes,
-            params.jad_bytes,
-            params.midlet_number,
-            logical_surface,
-            params.limits,
-        ),
-    };
-
-    let mut runtime = result.map_err(|err| {
-        let prepare_detail = matches!(
-            err,
-            MidletError::Session(
-                kilox::session::SessionError::Program(_)
-                    | kilox::session::SessionError::Scheduler(_)
-            )
-        )
-        .then(kilox::execution::last_prepare_error_detail)
-        .flatten();
-        let signature = classify_load_error(&err, prepare_detail.as_deref());
-        let message = format_load_error(
-            &err,
-            prepare_detail.as_deref(),
-            params.jar_bytes,
-            params.jar_display_name,
-            params.main_class.is_some(),
-            params.limits.archive,
-        );
-        LoadErrorDetail { signature, message }
-    })?;
-    runtime.set_device_profile(params.device_profile);
-    runtime.set_aac_playback_supported(true);
-    Ok(runtime)
-}
-
-/// Classifies a package/preparation `MidletError` into a compact, actionable
-/// grouping signature (preserving exact missing class/method/opcode details).
-pub fn classify_load_error(err: &MidletError, prepare_detail: Option<&str>) -> String {
-    if let Some(detail) = prepare_detail.map(str::trim).filter(|s| !s.is_empty()) {
-        let first_line = detail.lines().next().unwrap_or(detail);
-        let short = truncate_chars(first_line, 140);
-        return format!("Prepare: {short}");
-    }
-    truncate_chars(&format!("{err:?}"), 140)
-}
-
-fn truncate_chars(s: &str, max_chars: usize) -> String {
-    if s.chars().count() <= max_chars {
-        s.to_owned()
-    } else {
-        let mut out: String = s.chars().take(max_chars).collect();
-        out.push_str("...");
-        out
     }
 }
 
@@ -884,36 +785,6 @@ pub fn format_runtime_error(phase: &str, err: &MidletError, runtime: &MidletRunt
     msg
 }
 
-fn format_load_error(
-    err: &MidletError,
-    prepare_detail: Option<&str>,
-    jar_bytes: &[u8],
-    jar_display_name: &str,
-    has_explicit_class: bool,
-    archive_limits: ArchiveLimits,
-) -> String {
-    let mut msg = format!("Could not load '{jar_display_name}': {err:?}");
-    if let Some(detail) = prepare_detail {
-        msg.push_str(&format!("\nDetail: {detail}"));
-    }
-    if !has_explicit_class && matches!(err, MidletError::Package(_)) {
-        if let Ok(archive) = PackageArchive::open_with_limits(jar_bytes, archive_limits) {
-            let classes: Vec<&str> = archive
-                .names()
-                .filter(|name| name.ends_with(".class"))
-                .take(8)
-                .collect();
-            if !classes.is_empty() {
-                msg.push_str(&format!(
-                    "\nHint: if this JAR has no MIDlet-1 manifest entry, pass --class <ClassName>.\n      Classes found in archive: {}",
-                    classes.join(", ")
-                ));
-            }
-        }
-    }
-    msg
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -941,8 +812,8 @@ mod tests {
             main_class: None,
             width: 240,
             height: 320,
-            limits: MidletLimits::frontend_defaults(),
-            device_profile: DeviceProfile::SonyEricssonK800i,
+            limits: kilox::session::MidletLimits::frontend_defaults(),
+            device_profile: kilox::session::DeviceProfile::SonyEricssonK800i,
         })
         .expect("fixture runtime should open");
 
@@ -1010,8 +881,8 @@ mod tests {
             main_class: None,
             width: 240,
             height: 320,
-            limits: MidletLimits::frontend_defaults(),
-            device_profile: DeviceProfile::SonyEricssonK800i,
+            limits: kilox::session::MidletLimits::frontend_defaults(),
+            device_profile: kilox::session::DeviceProfile::SonyEricssonK800i,
         })
         .expect("budget runtime should open");
 
@@ -1046,8 +917,8 @@ mod tests {
             main_class: Some("broken/Bad"),
             width: 240,
             height: 320,
-            limits: MidletLimits::frontend_defaults(),
-            device_profile: DeviceProfile::Generic,
+            limits: kilox::session::MidletLimits::frontend_defaults(),
+            device_profile: kilox::session::DeviceProfile::Generic,
         }) {
             Ok(_) => panic!("corrupt class file must fail to load"),
             Err(err) => err,
@@ -1070,8 +941,8 @@ mod tests {
             main_class: None,
             width: 240,
             height: 320,
-            limits: MidletLimits::frontend_defaults(),
-            device_profile: DeviceProfile::Generic,
+            limits: kilox::session::MidletLimits::frontend_defaults(),
+            device_profile: kilox::session::DeviceProfile::Generic,
         }) {
             Ok(_) => panic!("invalid zip must fail to load"),
             Err(err) => err,

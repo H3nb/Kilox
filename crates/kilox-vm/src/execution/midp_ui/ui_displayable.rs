@@ -8,7 +8,7 @@ use crate::execution::vm::{
     rebuild_instance_layouts, ClassEnvironment, ClassId, ExecutionError, FieldProgram, IntProgram,
     ObjectBody, ObjectId, ObjectRecord, PrepareError, PrepareErrorKind, Value, ValueType,
 };
-use crate::surface::Surface;
+use crate::surface::{Point, Rect, Surface};
 
 pub(super) const TICKER_NAME: &[u8] = b"javax/microedition/lcdui/Ticker";
 pub(super) const DISPLAYABLE_TITLE_FIELD: &[u8] = b"vm$title";
@@ -437,4 +437,54 @@ pub(super) fn paint_screen_instance(
         (title_id, text_id, constraints, clamped_scroll),
         clamped_scroll,
     ))
+}
+
+pub(in crate::execution::midp_ui) fn scroll_line(current: u32, code: i32) -> u32 {
+    match code {
+        -1 | 50 => current.saturating_sub(1),
+        -2 | 56 => current.saturating_add(1),
+        _ => current,
+    }
+}
+
+pub(in crate::execution::midp_ui) fn clipped_region(
+    arguments: &[Value],
+    width: u32,
+    height: u32,
+) -> Option<Rect> {
+    let [_, Value::Int(x), Value::Int(y), Value::Int(w), Value::Int(h)] = arguments else {
+        return None;
+    };
+    if *w <= 0 || *h <= 0 {
+        return None;
+    }
+    let left = i64::from(*x).max(0);
+    let top = i64::from(*y).max(0);
+    let right = (i64::from(*x) + i64::from(*w)).min(i64::from(width));
+    let bottom = (i64::from(*y) + i64::from(*h)).min(i64::from(height));
+    (left < right && top < bottom).then_some(Rect {
+        origin: Point {
+            x: left as i32,
+            y: top as i32,
+        },
+        width: (right - left) as u32,
+        height: (bottom - top) as u32,
+    })
+}
+
+pub(in crate::execution::midp_ui) fn union(a: Option<Rect>, b: Option<Rect>) -> Option<Rect> {
+    match (a, b) {
+        (None, other) | (other, None) => other,
+        (Some(a), Some(b)) => {
+            let x = a.origin.x.min(b.origin.x);
+            let y = a.origin.y.min(b.origin.y);
+            let right = (a.origin.x as u32 + a.width).max(b.origin.x as u32 + b.width);
+            let bottom = (a.origin.y as u32 + a.height).max(b.origin.y as u32 + b.height);
+            Some(Rect {
+                origin: Point { x, y },
+                width: right - x as u32,
+                height: bottom - y as u32,
+            })
+        }
+    }
 }

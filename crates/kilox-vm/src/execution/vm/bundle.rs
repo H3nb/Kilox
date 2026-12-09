@@ -324,22 +324,26 @@ pub(in crate::execution) fn build_class_environment_with_guest_count(
             let name = class
                 .utf8_bytes(member.name_index)
                 .ok_or_else(|| error(0, PrepareErrorKind::InvalidFieldName))?;
-            validate_field_name(name, 0)?;
+            validate_field_name_in(name, 0, midlet)?;
             let descriptor = class
                 .utf8_bytes(member.descriptor_index)
                 .ok_or_else(|| error(0, PrepareErrorKind::InvalidFieldReference))?;
-            let value_type = parse_field_descriptor(descriptor, &environment).ok_or_else(|| {
-                diagnostics::record_prepare_detail(format!(
-                    "field '{}.{}:{}' uses unsupported or missing type",
-                    diagnostics::fmt_name(owner_name),
-                    diagnostics::fmt_name(name),
-                    diagnostics::fmt_name(descriptor)
-                ));
-                error(
-                    0,
-                    PrepareErrorKind::UnsupportedMethod("field descriptor outside bundle subset"),
-                )
-            })?;
+            let value_type =
+                lazy_link::parse_field_descriptor_in_mode(descriptor, &environment, midlet)
+                    .ok_or_else(|| {
+                        diagnostics::record_prepare_detail(format!(
+                            "field '{}.{}:{}' uses unsupported or missing type",
+                            diagnostics::fmt_name(owner_name),
+                            diagnostics::fmt_name(name),
+                            diagnostics::fmt_name(descriptor)
+                        ));
+                        error(
+                            0,
+                            PrepareErrorKind::UnsupportedMethod(
+                                "field descriptor outside bundle subset",
+                            ),
+                        )
+                    })?;
             let visibility = ACC_PUBLIC | ACC_PRIVATE | ACC_PROTECTED;
             let allowed = visibility
                 | ACC_STATIC
@@ -421,7 +425,7 @@ pub(in crate::execution) fn build_class_environment_with_guest_count(
             let descriptor = class
                 .utf8_bytes(member.descriptor_index)
                 .ok_or_else(|| error(0, PrepareErrorKind::InvalidMethodReference))?;
-            let name_kind = method_name_kind(name, 0)?;
+            let name_kind = method_name_kind_in(name, 0, midlet)?;
             let is_constructor = name_kind == MethodNameKind::Constructor;
             if name_kind == MethodNameKind::ClassInitializer {
                 if descriptor != b"()V" {
@@ -438,12 +442,15 @@ pub(in crate::execution) fn build_class_environment_with_guest_count(
                 }
             } else if is_constructor {
                 if owner_is_interface
-                    || parse_reference_descriptor_in(descriptor, &environment).is_none_or(
-                        |(parameters, result)| {
-                            result != ReturnType::Void
-                                || parameter_local_slots(&parameters, true) > MAX_PARAMETER_SLOTS
-                        },
+                    || lazy_link::parse_reference_descriptor_in_mode(
+                        descriptor,
+                        &environment,
+                        midlet,
                     )
+                    .is_none_or(|(parameters, result)| {
+                        result != ReturnType::Void
+                            || parameter_local_slots(&parameters, true) > MAX_PARAMETER_SLOTS
+                    })
                     || !matches!(
                         member.access_flags,
                         0 | ACC_PUBLIC | ACC_PROTECTED | ACC_PRIVATE
@@ -493,13 +500,16 @@ pub(in crate::execution) fn build_class_environment_with_guest_count(
                     ));
                 }
             } else {
-                let signature = parse_reference_descriptor_in(descriptor, &environment)
-                    .ok_or_else(|| {
-                        error(
-                            0,
-                            PrepareErrorKind::UnsupportedMethod("descriptor outside bundle subset"),
-                        )
-                    })?;
+                let signature =
+                    lazy_link::parse_reference_descriptor_in_mode(descriptor, &environment, midlet)
+                        .ok_or_else(|| {
+                            error(
+                                0,
+                                PrepareErrorKind::UnsupportedMethod(
+                                    "descriptor outside bundle subset",
+                                ),
+                            )
+                        })?;
                 if parameter_local_slots(&signature.0, member.access_flags & ACC_STATIC == 0)
                     > MAX_PARAMETER_SLOTS
                 {
@@ -695,18 +705,7 @@ pub(in crate::execution) fn prepare_bundle_program_with_classlibs(
 ) -> Result<IntProgram, PrepareError> {
     let classlib = classlib::open(classlibs)?;
     let classlib_buffers = classlib::collect_needed_classes(&classlib, class_files, mode)?;
-    if classlib_buffers.is_empty() {
-        return prepare_bundle_program_inner(
-            class_files,
-            class_files.len(),
-            roots,
-            callbacks,
-            mode,
-        );
-    }
-    let mut all_classes: Vec<ClassFile<'_>> =
-        Vec::with_capacity(class_files.len() + classlib_buffers.len());
-    all_classes.extend(class_files.iter().cloned());
+    let mut parsed_classlib: Vec<ClassFile<'_>> = Vec::with_capacity(classlib_buffers.len());
     for bytes in &classlib_buffers {
         let parsed = parse_class(bytes).map_err(|_| {
             error(
@@ -714,9 +713,28 @@ pub(in crate::execution) fn prepare_bundle_program_with_classlibs(
                 PrepareErrorKind::UnsupportedMethod("invalid classlib class"),
             )
         })?;
-        all_classes.push(parsed);
+        parsed_classlib.push(parsed);
     }
-    prepare_bundle_program_inner(&all_classes, class_files.len(), roots, callbacks, mode)
+    let filtered_guests;
+    let guests: &[ClassFile<'_>] = if mode == BundleMode::MidletSession {
+        filtered_guests = lazy_link::filter_linkable_guest_classes(
+            class_files,
+            &parsed_classlib,
+            roots,
+            classlibs,
+        );
+        &filtered_guests
+    } else {
+        class_files
+    };
+    if parsed_classlib.is_empty() {
+        return prepare_bundle_program_inner(guests, guests.len(), roots, callbacks, mode);
+    }
+    let mut all_classes: Vec<ClassFile<'_>> =
+        Vec::with_capacity(guests.len() + parsed_classlib.len());
+    all_classes.extend(guests.iter().cloned());
+    all_classes.extend(parsed_classlib);
+    prepare_bundle_program_inner(&all_classes, guests.len(), roots, callbacks, mode)
 }
 
 fn prepare_bundle_program_inner(
@@ -1163,9 +1181,14 @@ fn prepare_bundle_program_inner(
         if method.exception_handlers.len() != catch_classes.len() {
             return Err(error(0, PrepareErrorKind::InvalidExceptionHandler));
         }
-        for (handler, catch_class) in method.exception_handlers.iter_mut().zip(catch_classes) {
-            handler.catch_class = catch_class;
+        let mut resolved_handlers = Vec::with_capacity(method.exception_handlers.len());
+        for (mut handler, catch_class) in method.exception_handlers.into_iter().zip(catch_classes) {
+            if let Some(catch_opt) = catch_class {
+                handler.catch_class = catch_opt;
+                resolved_handlers.push(handler);
+            }
         }
+        method.exception_handlers = resolved_handlers;
 
         for instruction in &mut method.instructions {
             method_diag.set_instruction(instruction.pc, instruction.op);
@@ -1179,9 +1202,16 @@ fn prepare_bundle_program_inner(
                         Some(Constant::Float(bits)) => Op::PushFloat(*bits),
                         Some(Constant::Class { .. }) => {
                             let name = referenced_class_name(class, cp, instruction.pc)?;
-                            let target = environment.id_for_name(name).ok_or_else(|| {
-                                error(instruction.pc, PrepareErrorKind::InvalidClassReference)
-                            })?;
+                            let Some(target) = environment.id_for_name(name) else {
+                                if midlet {
+                                    instruction.op = Op::LinkageError;
+                                    continue;
+                                }
+                                return Err(error(
+                                    instruction.pc,
+                                    PrepareErrorKind::InvalidClassReference,
+                                ));
+                            };
                             class_reflection::ensure_field(
                                 &mut environment,
                                 &mut fields,
@@ -1209,106 +1239,20 @@ fn prepare_bundle_program_inner(
                         }
                     };
                 }
-                Op::CheckCastConstant(cp) | Op::InstanceOfConstant(cp) => {
-                    let name = referenced_class_name(class, cp, instruction.pc)?;
-                    let target = environment.id_for_name(name).ok_or_else(|| {
-                        error(instruction.pc, PrepareErrorKind::InvalidClassReference)
-                    })?;
-                    if !class_is_accessible_from(&environment, target, owner) {
-                        return Err(error(
-                            instruction.pc,
-                            PrepareErrorKind::InvalidClassReference,
-                        ));
-                    }
-                    instruction.op = if matches!(instruction.op, Op::CheckCastConstant(_)) {
-                        Op::CheckCast(target)
-                    } else {
-                        Op::InstanceOf(target)
-                    };
-                }
-                Op::New(cp) => {
-                    let name = referenced_class_name(class, cp, instruction.pc)?;
-                    let allocated = environment.id_for_name(name).ok_or_else(|| {
-                        error(instruction.pc, PrepareErrorKind::InvalidClassReference)
-                    })?;
-                    if !class_is_accessible_from(&environment, allocated, owner) {
-                        return Err(error(
-                            instruction.pc,
-                            PrepareErrorKind::InvalidClassReference,
-                        ));
-                    }
-                    let info = environment.class(allocated).expect("resolved class");
-                    if midlet && environment.is_class_assignable(allocated, ClassId::Midlet) {
-                        return Err(error(
-                            instruction.pc,
-                            PrepareErrorKind::UnsupportedMethod(
-                                "guest MIDlet creation unsupported",
-                            ),
-                        ));
-                    }
-                    if info.is_interface
-                        || info.is_abstract
-                        || matches!(
-                            allocated,
-                            ClassId::Class
-                                | ClassId::Math
-                                | ClassId::PcmPlayer
-                                | ClassId::MediaManager
-                        )
-                        || is_array_class(allocated)
-                        || is_lcdui_object_class(allocated)
-                    {
-                        return Err(error(
-                            instruction.pc,
-                            PrepareErrorKind::InvalidClassReference,
-                        ));
-                    }
-                    instruction.op = Op::AllocateObject(allocated);
-                    active_classes.insert(allocated);
-                }
-                Op::NewReferenceArrayConstant(cp) => {
-                    let name = referenced_class_name(class, cp, instruction.pc)?;
-                    let component = environment
-                        .id_for_name(name)
-                        .filter(|component| {
-                            class_is_accessible_from(&environment, *component, owner)
-                        })
-                        .ok_or_else(|| {
-                            error(instruction.pc, PrepareErrorKind::InvalidClassReference)
-                        })?;
-                    let array =
-                        environment
-                            .prepare_anewarray(component, name)?
-                            .ok_or_else(|| {
-                                error(
-                                    instruction.pc,
-                                    PrepareErrorKind::UnsupportedMethod(
-                                        "anewarray component outside supported array dimensions",
-                                    ),
-                                )
-                            })?;
-                    instruction.op = if array == ClassId::ObjectArray {
-                        Op::NewArray(ArrayKind::Reference)
-                    } else {
-                        Op::NewTypedArray(array)
-                    };
-                }
-                Op::NewMultiArrayConstant { index, dimensions } => {
-                    let at = instruction.pc;
-                    let name = referenced_class_name(class, index, at)?;
-                    let target = environment
-                        .id_for_name(name)
-                        .filter(|&id| {
-                            is_array_class(id) && class_is_accessible_from(&environment, id, owner)
-                        })
-                        .ok_or_else(|| error(at, PrepareErrorKind::InvalidClassReference))?;
-                    if dimensions == 0 || usize::from(dimensions) > multi_array::rank(name) {
-                        return Err(error(at, PrepareErrorKind::InvalidClassReference));
-                    }
-                    instruction.op = Op::NewMultiArray {
-                        class: target,
-                        dimensions,
-                    };
+                Op::CheckCastConstant(_)
+                | Op::InstanceOfConstant(_)
+                | Op::New(_)
+                | Op::NewReferenceArrayConstant(_)
+                | Op::NewMultiArrayConstant { .. } => {
+                    instruction.op = lazy_link::rewrite_class_constant_op(
+                        instruction.op,
+                        instruction.pc,
+                        class,
+                        owner,
+                        &mut environment,
+                        &mut active_classes,
+                        midlet,
+                    )?;
                 }
                 Op::GetField(cp, _)
                 | Op::PutField(cp, _)
@@ -1332,10 +1276,16 @@ fn prepare_bundle_program_inner(
                         instruction.op = Op::Push(stroke);
                         continue;
                     }
-                    let field_owner =
-                        environment.id_for_name(field_owner_name).ok_or_else(|| {
-                            error(instruction.pc, PrepareErrorKind::InvalidFieldReference)
-                        })?;
+                    let Some(field_owner) = environment.id_for_name(field_owner_name) else {
+                        if midlet {
+                            instruction.op = Op::LinkageError;
+                            continue;
+                        }
+                        return Err(error(
+                            instruction.pc,
+                            PrepareErrorKind::InvalidFieldReference,
+                        ));
+                    };
                     if !class_is_accessible_from(&environment, field_owner, owner) {
                         return Err(error(
                             instruction.pc,
@@ -1345,17 +1295,26 @@ fn prepare_bundle_program_inner(
                     let field_id =
                         match environment.resolve_field(&fields, field_owner, name, descriptor) {
                             Some(field_id) => field_id,
-                            None => java_thread::resolve_priority_constant(
+                            None => match java_thread::resolve_priority_constant(
                                 &mut environment,
                                 &mut fields,
                                 field_owner,
                                 name,
                                 descriptor,
                                 instruction.pc,
-                            )?
-                            .ok_or_else(|| {
-                                error(instruction.pc, PrepareErrorKind::UnresolvedField)
-                            })?,
+                            )? {
+                                Some(field_id) => field_id,
+                                None if midlet => {
+                                    instruction.op = Op::LinkageError;
+                                    continue;
+                                }
+                                None => {
+                                    return Err(error(
+                                        instruction.pc,
+                                        PrepareErrorKind::UnresolvedField,
+                                    ));
+                                }
+                            },
                         };
                     let field = &fields[field_id];
                     let is_static = matches!(instruction.op, Op::GetStatic(_) | Op::PutStatic(_));
@@ -1530,21 +1489,31 @@ fn prepare_bundle_program_inner(
                         instruction.op = Op::SystemCall(call);
                         continue;
                     }
-                    let symbolic_owner =
-                        environment.id_for_name(target_owner).ok_or_else(|| {
-                            error(instruction.pc, PrepareErrorKind::InvalidMethodReference)
-                        })?;
+                    let Some(symbolic_owner) = environment.id_for_name(target_owner) else {
+                        if midlet {
+                            instruction.op = Op::LinkageError;
+                            continue;
+                        }
+                        return Err(error(
+                            instruction.pc,
+                            PrepareErrorKind::InvalidMethodReference,
+                        ));
+                    };
                     if !class_is_accessible_from(&environment, symbolic_owner, owner) {
                         return Err(error(
                             instruction.pc,
                             PrepareErrorKind::InvalidMethodReference,
                         ));
                     }
-                    let (declaring_owner, target_index) =
+                    let Some((declaring_owner, target_index)) =
                         resolve_symbolic_method(&environment, symbolic_owner, name, descriptor)
-                            .ok_or_else(|| {
-                                error(instruction.pc, PrepareErrorKind::UnresolvedMethod)
-                            })?;
+                    else {
+                        if midlet {
+                            instruction.op = Op::LinkageError;
+                            continue;
+                        }
+                        return Err(error(instruction.pc, PrepareErrorKind::UnresolvedMethod));
+                    };
                     if declaring_owner == ClassId::RecordStore {
                         return Err(error(
                             instruction.pc,
@@ -1624,10 +1593,16 @@ fn prepare_bundle_program_inner(
                             PrepareErrorKind::InvalidMethodReference,
                         ));
                     }
-                    let symbolic_owner =
-                        environment.id_for_name(target_owner_name).ok_or_else(|| {
-                            error(instruction.pc, PrepareErrorKind::InvalidMethodReference)
-                        })?;
+                    let Some(symbolic_owner) = environment.id_for_name(target_owner_name) else {
+                        if midlet {
+                            instruction.op = Op::LinkageError;
+                            continue;
+                        }
+                        return Err(error(
+                            instruction.pc,
+                            PrepareErrorKind::InvalidMethodReference,
+                        ));
+                    };
                     if !class_is_accessible_from(&environment, symbolic_owner, owner) {
                         return Err(error(
                             instruction.pc,
@@ -1681,8 +1656,12 @@ fn prepare_bundle_program_inner(
                         continue;
                     }
                     if name == b"<init>" {
-                        if parse_reference_descriptor_in(descriptor, &environment)
-                            .is_none_or(|(_, result)| result != ReturnType::Void)
+                        if lazy_link::parse_reference_descriptor_in_mode(
+                            descriptor,
+                            &environment,
+                            midlet,
+                        )
+                        .is_none_or(|(_, result)| result != ReturnType::Void)
                         {
                             return Err(error(
                                 instruction.pc,
@@ -1790,6 +1769,9 @@ fn prepare_bundle_program_inner(
                                 descriptor,
                                 instruction.pc,
                             )?
+                        } else if midlet {
+                            instruction.op = Op::LinkageError;
+                            continue;
                         } else {
                             return Err(error(instruction.pc, PrepareErrorKind::UnresolvedMethod));
                         };
@@ -1802,9 +1784,15 @@ fn prepare_bundle_program_inner(
                         if !environment.is_class_assignable(owner, symbolic_owner) {
                             return Err(invalid_reference());
                         }
-                        let (resolved_owner, resolved_index) =
+                        let Some((resolved_owner, resolved_index)) =
                             resolve_symbolic_method(&environment, symbolic_owner, name, descriptor)
-                                .ok_or_else(unresolved)?;
+                        else {
+                            if midlet {
+                                instruction.op = Op::LinkageError;
+                                continue;
+                            }
+                            return Err(unresolved());
+                        };
                         if resolved_owner == ClassId::Midlet
                             && is_midlet_app_property(name, descriptor)
                         {
@@ -1946,9 +1934,14 @@ fn prepare_bundle_program_inner(
                                 Ok,
                             )?;
                         let (parameters, return_type) =
-                            parse_reference_descriptor_in(descriptor, &environment).ok_or_else(
-                                || error(instruction.pc, PrepareErrorKind::InvalidMethodReference),
-                            )?;
+                            lazy_link::parse_reference_descriptor_in_mode(
+                                descriptor,
+                                &environment,
+                                midlet,
+                            )
+                            .ok_or_else(|| {
+                                error(instruction.pc, PrepareErrorKind::InvalidMethodReference)
+                            })?;
                         call_sites.push(CallSiteProgram {
                             owner,
                             kind: CallKind::Special,
@@ -1971,7 +1964,7 @@ fn prepare_bundle_program_inner(
                         interface: interface_ref,
                     } = bundle_method_reference(class, cp, instruction.pc)?;
                     if is_interface_instruction != interface_ref
-                        || method_reference_name_kind(name, instruction.pc)?
+                        || method_reference_name_kind_in(name, instruction.pc, midlet)?
                             != MethodNameKind::Ordinary
                     {
                         return Err(error(
@@ -1979,10 +1972,16 @@ fn prepare_bundle_program_inner(
                             PrepareErrorKind::InvalidMethodReference,
                         ));
                     }
-                    let symbolic_owner =
-                        environment.id_for_name(target_owner_name).ok_or_else(|| {
-                            error(instruction.pc, PrepareErrorKind::InvalidMethodReference)
-                        })?;
+                    let Some(symbolic_owner) = environment.id_for_name(target_owner_name) else {
+                        if midlet {
+                            instruction.op = Op::LinkageError;
+                            continue;
+                        }
+                        return Err(error(
+                            instruction.pc,
+                            PrepareErrorKind::InvalidMethodReference,
+                        ));
+                    };
                     if !class_is_accessible_from(&environment, symbolic_owner, owner) {
                         return Err(error(
                             instruction.pc,
@@ -2071,11 +2070,15 @@ fn prepare_bundle_program_inner(
                             continue;
                         }
                     }
-                    let resolved =
+                    let Some(resolved) =
                         resolve_symbolic_method(&environment, symbolic_owner, name, descriptor)
-                            .ok_or_else(|| {
-                                error(instruction.pc, PrepareErrorKind::UnresolvedMethod)
-                            })?;
+                    else {
+                        if midlet {
+                            instruction.op = Op::LinkageError;
+                            continue;
+                        }
+                        return Err(error(instruction.pc, PrepareErrorKind::UnresolvedMethod));
+                    };
                     if resolved.0 == ClassId::Object {
                         if let Some(call) = ObjectMonitorCall::resolve(name, descriptor) {
                             instruction.op = Op::ObjectMonitor(call);
@@ -2160,9 +2163,14 @@ fn prepare_bundle_program_inner(
                     ) {
                         (Vec::new(), ReturnType::Int)
                     } else {
-                        parse_reference_descriptor_in(descriptor, &environment).ok_or_else(
-                            || error(instruction.pc, PrepareErrorKind::InvalidMethodReference),
-                        )?
+                        lazy_link::parse_reference_descriptor_in_mode(
+                            descriptor,
+                            &environment,
+                            midlet,
+                        )
+                        .ok_or_else(|| {
+                            error(instruction.pc, PrepareErrorKind::InvalidMethodReference)
+                        })?
                     };
                     if let Op::InvokeInterface {
                         count, reserved, ..
@@ -2384,7 +2392,7 @@ fn prepare_bundle_program_inner(
         }
         method_diag.clear_instruction();
         if let Some(info) = stack_map {
-            let frames = stack_map::decode(info, &method, class, &environment)?;
+            let frames = stack_map::decode(info, &method, class, &environment, midlet)?;
             stack_maps.insert(method_id, frames);
         }
         methods[method_id] = Some(method);
@@ -2410,17 +2418,17 @@ fn prepare_bundle_program_inner(
         .collect::<Result<Vec<_>, _>>()?;
     for (id, method) in methods.iter().enumerate() {
         let stack_map = stack_maps.get(&id).map_or(&[][..], Vec::as_slice);
-        if let Err(err) = method.validate_with_environment(
+        if let Err(err) = method.validate_with_environment_mode(
             &methods,
             &fields,
             &environment,
             &call_sites,
             stack_map,
+            midlet,
         ) {
             let owner_name = environment
                 .class_name(method.owner)
-                .map(diagnostics::fmt_name)
-                .unwrap_or_else(|| "<unknown>".to_string());
+                .map_or_else(|| "<unknown>".to_string(), diagnostics::fmt_name);
             diagnostics::record_prepare_detail(format!(
                 "verification failed in {owner_name}.{}{} (pc={})",
                 diagnostics::fmt_name(&method.name),
@@ -2429,6 +2437,9 @@ fn prepare_bundle_program_inner(
             ));
             return Err(err);
         }
+    }
+    if midlet {
+        lazy_link::check_midlet_entry_linkage(&methods, &root_ids, &environment)?;
     }
     Ok(IntProgram {
         methods,
@@ -2526,21 +2537,22 @@ pub(in crate::execution) fn bundle_method_shape(
     owner: ClassId,
     large_methods: bool,
     constructor: bool,
-) -> Result<ReferenceMethodShape, PrepareError> {
+) -> Result<(Vec<ValueType>, ReturnType, lazy_link::CatchClasses), PrepareError> {
     let descriptor = class
         .utf8_bytes(member.descriptor_index)
         .ok_or_else(|| error(0, PrepareErrorKind::InvalidMethodReference))?;
-    let (parameters, return_type) = parse_reference_descriptor_in(descriptor, environment)
-        .ok_or_else(|| {
-            error(
-                0,
-                if constructor {
-                    PrepareErrorKind::InvalidConstructor
-                } else {
-                    PrepareErrorKind::UnsupportedMethod("descriptor outside bundle subset")
-                },
-            )
-        })?;
+    let (parameters, return_type) =
+        lazy_link::parse_reference_descriptor_in_mode(descriptor, environment, large_methods)
+            .ok_or_else(|| {
+                error(
+                    0,
+                    if constructor {
+                        PrepareErrorKind::InvalidConstructor
+                    } else {
+                        PrepareErrorKind::UnsupportedMethod("descriptor outside bundle subset")
+                    },
+                )
+            })?;
     if constructor && return_type != ReturnType::Void {
         return Err(error(0, PrepareErrorKind::InvalidConstructor));
     }
@@ -2549,55 +2561,15 @@ pub(in crate::execution) fn bundle_method_shape(
         .as_ref()
         .ok_or_else(|| error(0, PrepareErrorKind::UnsupportedMethod("missing Code")))?;
     verify::check_exception_table_budget(code, large_methods)?;
-    let mut catch_classes = Vec::new();
-    catch_classes
-        .try_reserve_exact(code.exceptions.len())
-        .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
-    for handler in &code.exceptions {
-        if handler.catch_type == 0 {
-            catch_classes.push(None);
-            continue;
-        }
-        let name = referenced_class_name(class, handler.catch_type, handler.start_pc as usize)?;
-        let catch = environment.id_for_name(name).ok_or_else(|| {
-            let owner_name = class.class_name_bytes().unwrap_or(b"<unknown>");
-            let method_name = class.utf8_bytes(member.name_index).unwrap_or(b"<unknown>");
-            diagnostics::record_prepare_detail(format!(
-                "catch block in '{}.{}{}' references missing class '{}'",
-                diagnostics::fmt_name(owner_name),
-                diagnostics::fmt_name(method_name),
-                diagnostics::fmt_name(descriptor),
-                diagnostics::fmt_name(name)
-            ));
-            error(
-                handler.start_pc as usize,
-                PrepareErrorKind::UnsupportedExceptionHandler(
-                    "catch class outside the closed bundle",
-                ),
-            )
-        })?;
-        if !class_is_accessible_from(environment, catch, owner) {
-            return Err(error(
-                handler.start_pc as usize,
-                PrepareErrorKind::InvalidClassReference,
-            ));
-        }
-        if catch == ClassId::Object {
-            return Err(error(
-                handler.start_pc as usize,
-                PrepareErrorKind::InvalidExceptionHandler,
-            ));
-        }
-        if !environment.is_throwable(catch) {
-            return Err(error(
-                handler.start_pc as usize,
-                PrepareErrorKind::UnsupportedExceptionHandler(
-                    "catch class is not assignable to Throwable",
-                ),
-            ));
-        }
-        catch_classes.push(Some(catch));
-    }
+    let catch_classes = lazy_link::resolve_catch_classes(
+        class,
+        member,
+        descriptor,
+        code,
+        environment,
+        owner,
+        large_methods,
+    )?;
     Ok((parameters, return_type, catch_classes))
 }
 

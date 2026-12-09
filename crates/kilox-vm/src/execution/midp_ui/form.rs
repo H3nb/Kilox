@@ -3,13 +3,13 @@
 
 use super::{
     choice, form_binding::Call, form_items, form_render, lcdui::LcduiFault,
-    text_field_value as text_field,
+    text_field_value as text_field, ui,
 };
 use crate::classfile::{ClassFile, Constant};
 use crate::execution::vm::{
     heap_object, heap_object_mut, ClassEnvironment, ClassId, ExecutionError, IntMachine,
-    IntProgram, MachineOutcome, ObjectBody, ObjectId, ObjectRecord, SessionServiceHandler, Step,
-    Value,
+    IntProgram, MachineOutcome, ObjectBody, ObjectId, ObjectRecord, SchedulerActivationError,
+    SchedulerMachine, SessionServiceHandler, Step, Value,
 };
 use crate::graphics::image::RasterImage;
 use crate::surface::Surface;
@@ -85,6 +85,22 @@ pub(in crate::execution) struct FormState {
     pub dirty: bool,
     pub custom_slots: Vec<form_items::CustomItemSlot>,
     pub shown_custom_items: Vec<ObjectId>,
+    pub pending_state_items: Vec<ObjectId>,
+}
+
+impl FormState {
+    pub(in crate::execution) fn object_edges(&self) -> impl Iterator<Item = ObjectId> + '_ {
+        self.items
+            .iter()
+            .copied()
+            .chain(self.title)
+            .chain(self.listener)
+            .chain(self.commands.iter().copied())
+            .chain(self.command_listener)
+            .chain(self.shown_custom_items.iter().copied())
+            .chain(self.pending_state_items.iter().copied())
+            .chain(self.custom_slots.iter().map(|slot| slot.id))
+    }
 }
 
 pub(super) fn get(objects: &[ObjectRecord], id: ObjectId) -> Option<&FormState> {
@@ -429,6 +445,22 @@ impl IntMachine {
             Call::ItemRemoveCommand
             | Call::ItemSetDefaultCommand
             | Call::SetItemCommandListener => Ok(None),
+            Call::ItemNotifyStateChanged => {
+                let Some(owner) = item_owner(&self.objects, receiver) else {
+                    return Err(LcduiFault::Guest(ClassId::IllegalStateException));
+                };
+                let Some(form) = get_mut(&mut self.objects, owner) else {
+                    return Err(LcduiFault::Guest(ClassId::IllegalStateException));
+                };
+                form.dirty = true;
+                if form.listener.is_some() && !form.pending_state_items.contains(&receiver) {
+                    form.pending_state_items
+                        .try_reserve(1)
+                        .map_err(|_| ExecutionError::AllocationFailed)?;
+                    form.pending_state_items.push(receiver);
+                }
+                Ok(None)
+            }
             Call::Size => {
                 let count = get(&self.objects, receiver)
                     .ok_or(ExecutionError::InvalidHeapState)?
@@ -444,6 +476,7 @@ impl IntMachine {
                     return Ok(Some(Value::Object(form.items[index])));
                 }
                 let deleted = form.items.remove(index);
+                form.pending_state_items.retain(|&id| id != deleted);
                 form.dirty = true;
                 set_item_owner(&mut self.objects, deleted, None);
                 Ok(None)
@@ -452,6 +485,7 @@ impl IntMachine {
                 let form =
                     get_mut(&mut self.objects, receiver).ok_or(ExecutionError::InvalidHeapState)?;
                 let removed = std::mem::take(&mut form.items);
+                form.pending_state_items.clear();
                 form.dirty = true;
                 for id in removed {
                     set_item_owner(&mut self.objects, id, None);
@@ -568,7 +602,9 @@ impl IntMachine {
         };
         let form = get_mut(&mut self.objects, receiver).ok_or(ExecutionError::InvalidHeapState)?;
         let replaced = if call == Call::Set {
-            Some(std::mem::replace(&mut form.items[index], new_item))
+            let old = std::mem::replace(&mut form.items[index], new_item);
+            form.pending_state_items.retain(|&id| id != old);
+            Some(old)
         } else {
             form.items.insert(index, new_item);
             None
@@ -579,6 +615,55 @@ impl IntMachine {
         }
         set_item_owner(&mut self.objects, new_item, Some(receiver));
         Ok(append.then_some(Value::Int(index as i32)))
+    }
+}
+
+impl SchedulerMachine {
+    pub(super) fn pump_pending_item_state(
+        &mut self,
+        ui: &mut ui::UiState,
+    ) -> Result<bool, ExecutionError> {
+        let mut next: Option<(ObjectId, ObjectId)> = None;
+        for object in &self.engine.objects {
+            if let ObjectBody::Form(form) = &object.body {
+                if let Some(&item_id) = form.pending_state_items.first() {
+                    next = Some((object.id, item_id));
+                    break;
+                }
+            }
+        }
+        let Some((form_id, item_id)) = next else {
+            return Ok(false);
+        };
+        if let Some(form) = get_mut(&mut self.engine.objects, form_id) {
+            form.pending_state_items.retain(|&id| id != item_id);
+        }
+        let Some(receiver) = get(&self.engine.objects, form_id).and_then(|f| f.listener) else {
+            return Ok(false);
+        };
+        match self.spawn_callback_owned(
+            receiver,
+            super::form_binding::ITEM_STATE_CHANGED.0,
+            crate::execution::vm::OwnedCallbackArgument::Item(item_id),
+        ) {
+            Ok(context) => {
+                ui.active = Some(ui::UiActivation {
+                    context,
+                    displayable: form_id,
+                    kind: ui::ITEM_STATE_EVENT,
+                    graphics: None,
+                    delivery: Some(ui::UiDelivery {
+                        receiver,
+                        argument: item_id,
+                    }),
+                });
+                Ok(true)
+            }
+            Err(SchedulerActivationError::AllocationFailed) => {
+                Err(ExecutionError::AllocationFailed)
+            }
+            Err(_) => Ok(false),
+        }
     }
 }
 

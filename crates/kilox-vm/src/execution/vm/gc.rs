@@ -160,7 +160,7 @@ pub(in crate::execution) fn allocation_need(
                 .and_then(|services| services.app_property(key.as_units()))
                 .map(|value| AllocationNeed::String(value.encode_utf16().count() * 2))
         }
-        Op::MidletPlatformRequest(_) => Some(AllocationNeed::Object),
+        Op::MidletPlatformRequest(_) | Op::LinkageError => Some(AllocationNeed::Object),
         Op::ThrowableTraceFrame => checked_exception::trace_frame_allocation_need(machine, frame),
         Op::StringLiteral(index) => {
             if machine
@@ -503,17 +503,7 @@ impl<'a> Marker<'a> {
                 }
                 ObjectBody::Display { midlet } => self.object(*midlet)?,
                 ObjectBody::Form(form) => {
-                    for id in form
-                        .items
-                        .iter()
-                        .copied()
-                        .chain(form.title)
-                        .chain(form.listener)
-                        .chain(form.commands.iter().copied())
-                        .chain(form.command_listener)
-                        .chain(form.shown_custom_items.iter().copied())
-                        .chain(form.custom_slots.iter().map(|slot| slot.id))
-                    {
+                    for id in form.object_edges() {
                         self.object(id)?;
                     }
                 }

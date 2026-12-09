@@ -44,6 +44,8 @@ mod class_env;
 pub(super) mod class_init;
 pub(super) mod class_reflection;
 mod classlib;
+#[cfg(test)]
+mod compat_tests;
 pub(super) mod diagnostics;
 pub(super) mod gc;
 pub(super) mod heap;
@@ -53,6 +55,8 @@ mod hot_loop;
 pub(super) mod hot_ops;
 mod inspect;
 mod interpreter;
+mod lazy_link;
+mod member_names;
 mod monitors;
 mod multi_array;
 pub(super) mod object_methods;
@@ -77,6 +81,8 @@ use class_reflection::ClassCall;
 #[cfg(test)]
 use heap_limits::test_heap_limits;
 use interpreter::*;
+pub(super) use member_names::method_name_kind;
+use member_names::*;
 use prepare::*;
 use program_inspection::uses_strings;
 use state::*;
@@ -176,6 +182,7 @@ pub(super) mod unit_test_prelude {
     pub(in crate::execution) use super::bytecode::*;
     pub(in crate::execution) use super::class_env::*;
     pub(in crate::execution) use super::class_reflection::ClassCall;
+    pub(in crate::execution) use super::member_names::*;
     pub(in crate::execution) use super::prepare::*;
     pub(in crate::execution) use super::state::*;
     pub(in crate::execution) use super::types::*;

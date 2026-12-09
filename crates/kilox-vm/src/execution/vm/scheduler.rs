@@ -1180,14 +1180,13 @@ impl SchedulerMachine {
                 None,
             )
         };
-        let result = self.engine.allocation_exception(result, pc, owns_monitor);
-        let result = match self
+        let result = self
+            .engine
+            .step_exception(result, thread_id, pc, owns_monitor);
+        let result = self
             .engine
             .release_exited_monitors(thread_id, &mut self.monitors)
-        {
-            Ok(()) => result,
-            Err(reason) => Step::Failed(reason),
-        };
+            .map_or_else(Step::Failed, |()| result);
         self.contexts[context_index].frames = std::mem::take(&mut self.engine.frames);
         if let Some(block) = explicit_block {
             self.contexts[context_index].blocked = Some(block);

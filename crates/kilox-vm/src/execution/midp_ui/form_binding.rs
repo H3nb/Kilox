@@ -42,6 +42,7 @@ const CALLS: &[Call] = &[
     Call::ItemRemoveCommand,
     Call::ItemSetDefaultCommand,
     Call::SetItemCommandListener,
+    Call::ItemNotifyStateChanged,
     Call::SetItemStateListener,
 ];
 
@@ -71,6 +72,7 @@ pub(in crate::execution) enum Call {
     ItemRemoveCommand,
     ItemSetDefaultCommand,
     SetItemCommandListener,
+    ItemNotifyStateChanged,
     SetItemStateListener,
 }
 
@@ -101,7 +103,8 @@ impl Call {
             | Self::ItemAddCommand
             | Self::ItemRemoveCommand
             | Self::ItemSetDefaultCommand
-            | Self::SetItemCommandListener => ClassId::Item,
+            | Self::SetItemCommandListener
+            | Self::ItemNotifyStateChanged => ClassId::Item,
         }
     }
 
@@ -140,6 +143,7 @@ impl Call {
                 b"setItemCommandListener",
                 b"(Ljavax/microedition/lcdui/ItemCommandListener;)V",
             ),
+            Self::ItemNotifyStateChanged => (b"notifyStateChanged", b"()V"),
             Self::SetItemStateListener => (
                 b"setItemStateListener",
                 b"(Ljavax/microedition/lcdui/ItemStateListener;)V",
@@ -181,6 +185,7 @@ impl Call {
             | Self::ItemRemoveCommand
             | Self::ItemSetDefaultCommand
             | Self::SetItemCommandListener
+            | Self::ItemNotifyStateChanged
             | Self::SetItemStateListener => None,
         }
     }

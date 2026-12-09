@@ -2,25 +2,7 @@
 
 use super::*;
 
-pub(super) fn check_exception_table_budget(
-    code: &Code<'_>,
-    large_methods: bool,
-) -> Result<(), PrepareError> {
-    let count = code.exceptions.len();
-    if count > usize::from(u16::MAX) || !large_methods && count > MAX_EXCEPTION_HANDLERS {
-        return Err(error(
-            0,
-            PrepareErrorKind::UnsupportedExceptionHandler("handler count limit"),
-        ));
-    }
-    if large_methods && count.saturating_mul(code.instructions.len()) > MAX_MIDLET_HANDLER_CHECKS {
-        return Err(error(
-            0,
-            PrepareErrorKind::UnsupportedExceptionHandler("handler verification budget exceeded"),
-        ));
-    }
-    Ok(())
-}
+pub(super) use stack_map::{check_exception_table_budget, check_uninitialized_back_edge};
 
 impl MethodProgram {
     pub(in crate::execution) fn decode(
@@ -601,15 +583,27 @@ impl MethodProgram {
         call_sites: &[CallSiteProgram],
         stack_map: &[stack_map::Frame],
     ) -> Result<(), PrepareError> {
-        let positions: Vec<_> = stack_map.iter().map(|frame| frame.position).collect();
-        let inferred = self.validate_at_positions_with_environment(
+        self.validate_with_environment_mode(
             methods,
             fields,
-            &positions,
             environment,
             call_sites,
-        )?;
-        stack_map::check(self, stack_map, &inferred, environment)
+            stack_map,
+            false,
+        )
+    }
+
+    pub(in crate::execution) fn validate_with_environment_mode(
+        &self,
+        methods: &[MethodProgram],
+        fields: &[FieldProgram],
+        environment: &ClassEnvironment,
+        call_sites: &[CallSiteProgram],
+        stack_map: &[stack_map::Frame],
+        allow_unreachable: bool,
+    ) -> Result<(), PrepareError> {
+        let states = self.infer_frame_states(methods, fields, environment, call_sites)?;
+        stack_map::check_verified_frames(self, &states, stack_map, environment, allow_unreachable)
     }
 
     /// Validate the method with the same data-flow analysis used at prepare
@@ -630,6 +624,7 @@ impl MethodProgram {
         )
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(in crate::execution) fn validate_at_positions_with_environment(
         &self,
         methods: &[MethodProgram],
@@ -638,6 +633,17 @@ impl MethodProgram {
         environment: &ClassEnvironment,
         call_sites: &[CallSiteProgram],
     ) -> Result<Vec<FrameShape>, PrepareError> {
+        let states = self.infer_frame_states(methods, fields, environment, call_sites)?;
+        stack_map::collect_reachable_positions(self, &states, requested_positions)
+    }
+
+    fn infer_frame_states(
+        &self,
+        methods: &[MethodProgram],
+        fields: &[FieldProgram],
+        environment: &ClassEnvironment,
+        call_sites: &[CallSiteProgram],
+    ) -> Result<Vec<Option<FrameShape>>, PrepareError> {
         let instructions = &self.instructions;
         let mut entry = FrameShape {
             stack: Vec::new(),
@@ -770,6 +776,13 @@ impl MethodProgram {
                 }
                 Op::IntToByte | Op::IntToChar | Op::IntToShort | Op::Negate => {
                     if pop_type(&mut out.stack, instruction.pc)? != VerificationValue::Int {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    out.stack.push(VerificationValue::Int);
+                    vec![index + 1]
+                }
+                Op::InstanceOfMissing => {
+                    if !is_initialized_reference(pop_type(&mut out.stack, instruction.pc)?) {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
                     out.stack.push(VerificationValue::Int);
@@ -1916,6 +1929,7 @@ impl MethodProgram {
                     }
                     Vec::new()
                 }
+                Op::LinkageError => Vec::new(),
                 Op::Invoke(_)
                 | Op::InvokeSpecial(_)
                 | Op::InvokeVirtual(_)
@@ -2025,28 +2039,7 @@ impl MethodProgram {
                 )?;
             }
         }
-        for (index, state) in states.iter().enumerate() {
-            if state.is_none() {
-                let kind = if index > 0 && is_return(instructions[index - 1].op) {
-                    PrepareErrorKind::InstructionsAfterReturn
-                } else {
-                    PrepareErrorKind::UnreachableInstruction
-                };
-                return Err(error(instructions[index].pc, kind));
-            }
-        }
-        let mut requested = Vec::new();
-        requested
-            .try_reserve_exact(requested_positions.len())
-            .map_err(|_| error(self.code_len, PrepareErrorKind::AllocationFailed))?;
-        for &position in requested_positions {
-            let state = states
-                .get(position)
-                .and_then(Option::as_ref)
-                .ok_or_else(|| error(self.code_len, PrepareErrorKind::UnreachableInstruction))?;
-            requested.push(state.clone());
-        }
-        Ok(requested)
+        Ok(states)
     }
 }
 
@@ -2805,48 +2798,6 @@ pub(in crate::execution) fn class_name(class: ClassId) -> Option<&'static str> {
         }
         ClassId::User(_) | ClassId::TypedArray(_) => None,
     }
-}
-
-pub(super) fn check_uninitialized_back_edge(
-    shape: &FrameShape,
-    instructions: &[Instruction],
-    index: usize,
-    target: usize,
-    pc: usize,
-) -> Result<(), PrepareError> {
-    if target <= index {
-        let target_pc = instructions
-            .get(target)
-            .map_or(usize::MAX, |instruction| instruction.pc);
-        let loops_over_new = |value| {
-            matches!(
-                value,
-                VerificationValue::Uninitialized { site, .. } if site >= target_pc
-            )
-        };
-        if shape.stack.iter().copied().any(loops_over_new)
-            || shape.locals.iter().flatten().copied().any(loops_over_new)
-        {
-            diagnostics::record_prepare_detail(format!(
-                "uninitialized back-edge to pc={target_pc} (stack={:?}, locals={:?})",
-                shape.stack, shape.locals
-            ));
-            return Err(error(pc, PrepareErrorKind::InvalidConstructor));
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn is_return(op: Op) -> bool {
-    matches!(
-        op,
-        Op::ReturnInt
-            | Op::ReturnLong
-            | Op::ReturnFloat
-            | Op::ReturnDouble
-            | Op::ReturnReference
-            | Op::ReturnVoid
-    )
 }
 
 #[cfg(test)]

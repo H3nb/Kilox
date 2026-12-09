@@ -432,7 +432,7 @@ pub(super) fn write_ui_state(enc: &mut Encoder<'_>, ui: &ui::UiState) -> Result<
     }
     enc.write_bool(ui.foreground)?;
     enc.write_bool(ui.desired_foreground)?;
-    enc.write_bool(ui.started)?;
+    enc.write_u8(u8::from(ui.started) | (u8::from(ui.startup_polled_shown) << 1))?;
 
     enc.write_usize(ui.canvases.len())?;
     for canvas in &ui.canvases {
@@ -569,7 +569,11 @@ pub(super) fn read_ui_state(
     };
     let foreground = dec.read_bool()?;
     let desired_foreground = dec.read_bool()?;
-    let started = dec.read_bool()?;
+    let started_flags = dec.read_u8()?;
+    if started_flags > 3 {
+        return Err(SnapshotError::CorruptData);
+    }
+    let (started, startup_polled_shown) = (started_flags & 1 != 0, started_flags & 2 != 0);
 
     let canvas_count = dec.read_usize(MAX_UI_COLLECTION)?;
     let mut canvases = Vec::new();
@@ -581,18 +585,10 @@ pub(super) fn read_ui_state(
         if id == 0 {
             return Err(SnapshotError::InvalidState);
         }
-        let reported_height = if dec.read_bool()? {
-            Some(dec.read_u32()?)
-        } else {
-            None
-        };
+        let reported_height = dec.read_bool()?.then(|| dec.read_u32()).transpose()?;
         let full_screen = dec.read_bool()?;
         let shown = dec.read_bool()?;
-        let dirty = if dec.read_bool()? {
-            Some(dec.read_rect()?)
-        } else {
-            None
-        };
+        let dirty = dec.read_bool()?.then(|| dec.read_rect()).transpose()?;
         let commands = read_object_id_vec(dec, MAX_UI_COLLECTION)?;
         let listener = read_opt_object_id(dec)?;
         let game = if dec.read_bool()? {
@@ -751,6 +747,7 @@ pub(super) fn read_ui_state(
         foreground,
         desired_foreground,
         started,
+        startup_polled_shown,
         canvases,
         screens,
         active,

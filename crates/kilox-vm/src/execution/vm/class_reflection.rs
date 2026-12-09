@@ -458,13 +458,12 @@ pub(in crate::execution) fn resource_path(
         }
         name.as_str()
     };
-    if path.ends_with('/') {
+    if path.is_empty() || path.ends_with('/') {
         return None;
     }
     for segment in path.split('/') {
         match segment {
-            "" => return None,
-            "." => {}
+            "" | "." => {}
             ".." => {
                 segments.pop()?;
             }
