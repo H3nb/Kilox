@@ -38,9 +38,6 @@ ARCHITECTURAL_EXCEPTIONS: dict[str, tuple[int, str]] = {
 # Frozen legacy ceilings for pure production Rust lines (excluding #[cfg(test)] blocks).
 # Never grow these numbers; split by responsibility and lower the ceiling whenever a file shrinks.
 LEGACY_PROD_CEILINGS: dict[str, int] = {
-    "crates/kilox-vm/src/execution/vm/hot_ops.rs": 781,
-    "crates/kilox-vm/src/execution/vm/class_reflection.rs": 779,
-    "crates/kilox-vm/src/execution/vm/gc.rs": 764,
 }
 
 # Frozen legacy ceilings for inline #[cfg(test)] lines embedded in production Rust files (> 150).
@@ -48,7 +45,6 @@ LEGACY_INLINE_TEST_CEILINGS: dict[str, int] = {}
 
 # Frozen legacy ceilings for parent/module-root Rust files (lib.rs, mod.rs, or foo.rs with prod submodules) (> 400).
 LEGACY_PARENT_CEILINGS: dict[str, int] = {
-    "crates/kilox-vm/src/execution/vm/class_reflection.rs": 779,
 }
 
 # Frozen legacy ceilings for test Rust files (> 800).
