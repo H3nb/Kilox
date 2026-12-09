@@ -2,10 +2,6 @@
 //! Multi-threaded headless batch sweep runner for testing commercial MIDlets
 //! and fixture suites in parallel.
 
-pub mod config;
-pub mod macro_script;
-pub mod report;
-
 use std::fs;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
@@ -23,8 +19,8 @@ use crate::session::{
     OpenRuntimeParams,
 };
 
-use self::macro_script::InputMacro;
-use self::report::{SweepDiff, SweepEntry, SweepReport, SweepRunMetadata, SweepStatus};
+use super::macro_script::InputMacro;
+use super::report::{SweepDiff, SweepEntry, SweepReport, SweepRunMetadata, SweepStatus};
 
 pub const DEFAULT_SWEEP_TICKS: u32 = 120;
 pub const DEFAULT_SWEEP_TIMEOUT_MS: u64 = 15_000;

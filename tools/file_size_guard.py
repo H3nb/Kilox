@@ -51,26 +51,16 @@ LEGACY_PROD_CEILINGS: dict[str, int] = {
     "crates/kilox-vm/src/execution/midp_ui/form_items.rs": 1080,
     "crates/kilox-vm/src/execution/vm/inspect.rs": 1000,
     "crates/kilox-vm/src/execution/cldc/java_thread.rs": 952,
-    "crates/kilox-midp/src/session/midlet.rs": 934,
-    "crates/kilox-graphics/src/graphics.rs": 932,
     "crates/kilox-vm/src/execution/cldc/byte_io.rs": 931,
-    "crates/kilox-desktop/src/session.rs": 784,
     "crates/kilox-vm/src/execution/vm/state.rs": 903,
-    "crates/kilox-host/src/render3d.rs": 829,
     "crates/kilox-vm/src/execution/midp_net_rms/rms.rs": 811,
-    "crates/kilox-3d/src/mascot/primitive.rs": 802,
     "crates/kilox-vm/src/execution/vm/hot_ops.rs": 781,
     "crates/kilox-vm/src/execution/vm/checked_exception.rs": 791,
     "crates/kilox-vm/src/execution/vm/class_reflection.rs": 779,
     "crates/kilox-vm/src/execution/vm/gc.rs": 764,
     "crates/kilox-vm/src/execution/midp_ui/form_render.rs": 767,
-    "crates/kilox-desktop/src/ui/watch_panel.rs": 759,
-    "crates/kilox-3d/src/software.rs": 743,
     "crates/kilox-vm/src/execution/natives/nokia.rs": 737,
     "crates/kilox-vm/src/records.rs": 729,
-    "crates/kilox-3d/src/mascot/action.rs": 722,
-    "crates/kilox-wgpu/src/render3d/resident/draw2d.rs": 705,
-    "crates/kilox-audio/src/decode/smaf.rs": 702,
 }
 
 # Frozen legacy ceilings for inline #[cfg(test)] lines embedded in production Rust files (> 150).
@@ -79,11 +69,7 @@ LEGACY_INLINE_TEST_CEILINGS: dict[str, int] = {}
 # Frozen legacy ceilings for parent/module-root Rust files (lib.rs, mod.rs, or foo.rs with prod submodules) (> 400).
 LEGACY_PARENT_CEILINGS: dict[str, int] = {
     "crates/kilox-vm/src/execution/midp_ui/lcdui.rs": 1288,
-    "crates/kilox-graphics/src/graphics.rs": 932,
     "crates/kilox-vm/src/execution/vm/class_reflection.rs": 779,
-    "crates/kilox-graphics/src/graphics/text.rs": 640,
-    "crates/kilox-desktop/src/audit/mod.rs": 624,
-    "crates/kilox-desktop/src/sweep/mod.rs": 578,
     "crates/kilox-classfile/src/archive.rs": 513,
     "crates/kilox-wgpu/src/render3d/mod.rs": 556,
     "crates/kilox-host/src/vfs.rs": 541,

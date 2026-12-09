@@ -10,6 +10,7 @@ mod player_view;
 mod renderer;
 mod sweep_view;
 mod watch_panel;
+mod watch_panel_heap;
 
 use std::path::PathBuf;
 

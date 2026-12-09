@@ -7,6 +7,8 @@ mod headless_controls;
 mod inspect;
 mod locale;
 mod midlet;
+mod midlet_controls;
+mod midlet_types;
 mod pacing;
 mod record_slot;
 mod resource_streams;
