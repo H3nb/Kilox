@@ -578,7 +578,7 @@ impl SchedulerMachine {
         engine.pending_host_call = None;
         engine.next_request_sequence = staged.next_request_sequence;
         engine.host_binding = staged.host_binding;
-        engine.ui = staged.ui;
+        engine.ui = staged.ui.map(|ui| ui.with_rebuilt_forms(&engine.objects));
         engine.host_object_scope = next_host_object_scope();
         if let Some(m3g) = &mut engine.m3g_runtime {
             m3g.clear_bound_target();

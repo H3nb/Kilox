@@ -755,6 +755,7 @@ pub(in crate::execution) struct UiState {
     pub(in crate::execution) startup_polled_shown: bool,
     pub canvases: Vec<CanvasState>,
     pub screens: Vec<ScreenState>,
+    pub form_objects: Vec<ObjectId>,
     pub active: Option<UiActivation>,
     pub(in crate::execution) service_waiters: Vec<UiServiceWaiter>,
     pub(in crate::execution) service_batches: Vec<UiServiceBatch>,
@@ -820,6 +821,7 @@ impl UiState {
             startup_polled_shown: false,
             canvases: Vec::new(),
             screens: Vec::new(),
+            form_objects: Vec::new(),
             active: None,
             service_waiters: Vec::new(),
             service_batches: Vec::new(),
@@ -828,7 +830,6 @@ impl UiState {
             serial_runnables: VecDeque::new(),
         }
     }
-
     pub(in crate::execution) fn is_painting(&self) -> bool {
         self.active
             .is_some_and(|active| active.kind == 2 || active.kind == CUSTOM_ITEM_PAINT_EVENT)
@@ -837,7 +838,6 @@ impl UiState {
                 .iter()
                 .any(|batch| batch.parent.is_some_and(|parent| parent.kind == 2))
     }
-
     pub(super) fn reset_alert_timer(&mut self, id: ObjectId) {
         if self.current == Some(id) {
             if let Some(alert) = &mut self.alert {

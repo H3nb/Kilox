@@ -6,8 +6,9 @@ use std::collections::VecDeque;
 
 use super::heap::ObjectHeap;
 use super::{
-    distinct_objects_mut, is_array_class, ClassEnvironment, ClassId, FieldProgram, MonitorRecord,
-    ObjectBody, ObjectId, ObjectRecord, Value, ValueType,
+    byte_input, byte_io, distinct_objects_mut, http_connection, is_array_class, ui, CallKind,
+    ClassEnvironment, ClassId, FieldProgram, MethodProgram, MonitorRecord, ObjectBody, ObjectId,
+    ObjectRecord, Value, ValueType,
 };
 
 /// Mutable scheduler monitor state threaded into `IntMachine::run_hot_burst`.
@@ -18,6 +19,8 @@ pub(in crate::execution) struct HotMonitorContext<'a> {
     /// True when any context is waiting in `SchedulerBlock::ObjectWaitReacquire`.
     /// Invariant across a hot burst because wait/notify always fall back.
     pub(super) has_wait_reacquire: bool,
+    /// Host-driven virtual wall-clock milliseconds, invariant across a single burst.
+    pub(super) current_time_millis: Option<i64>,
 }
 
 #[inline(always)]
@@ -336,15 +339,10 @@ pub(super) fn try_array_copy_fast(
 /// Fast-path `String.getChars(int, int, char[], int)`. Returns `false` without
 /// mutating any state on null, invalid range, or out-of-bounds.
 #[inline]
-pub(super) fn try_string_get_chars_fast(
-    objects: &mut ObjectHeap,
-    receiver: Value,
-    src_begin: i32,
-    src_end: i32,
-    dst: Value,
-    dst_begin: i32,
-) -> bool {
-    let (Value::Object(src_id), Value::Object(dst_id)) = (receiver, dst) else {
+pub(super) fn try_string_get_chars_fast(objects: &mut ObjectHeap, args: &[Value]) -> bool {
+    let [Value::Object(src_id), Value::Int(src_begin), Value::Int(src_end), Value::Object(dst_id), Value::Int(dst_begin)] =
+        *args
+    else {
         return false;
     };
     let Some(src_idx) = objects.index_of(src_id) else {
@@ -368,6 +366,115 @@ pub(super) fn try_string_get_chars_fast(
     value
         .get_chars(src_begin, src_end, units, dst_begin)
         .is_ok()
+}
+
+#[inline(always)]
+pub(super) fn try_cached_string_literal(
+    objects: &ObjectHeap,
+    literal_string_ids: &[Option<ObjectId>],
+    idx: u32,
+) -> Option<ObjectId> {
+    let id = *literal_string_ids.get(idx as usize)?.as_ref()?;
+    let obj = objects.get(objects.index_of(id)?)?;
+    matches!(obj.body, ObjectBody::String { interned: true, .. }).then_some(id)
+}
+
+#[inline(always)]
+pub(super) fn try_boxed_int_value(objects: &ObjectHeap, value: Value) -> Option<i32> {
+    let Value::Object(id) = value else {
+        return None;
+    };
+    let obj = objects.get(objects.index_of(id)?)?;
+    if obj.class != ClassId::BoxedInteger || !obj.construction_complete {
+        return None;
+    }
+    let [Value::Int(v)] = obj.instance_fields()? else {
+        return None;
+    };
+    Some(*v)
+}
+
+/// Returns whether a virtual/interface/special call target is eligible for
+/// `HotOp::CallVirtualFast` (pure bytecode or zero-alloc `PackageInputStream`
+/// read/available fast path).
+pub(super) fn call_virtual_target_fast(
+    program: &super::IntProgram,
+    site: &super::CallSiteProgram,
+    cls: ClassId,
+    target: usize,
+) -> bool {
+    let Some(callee) = program.methods.get(target) else {
+        return false;
+    };
+    let class_ok =
+        site.kind == CallKind::Special || program.class_environment.is_assignable(cls, site.owner);
+    let io_ok = match byte_io::native_call(callee) {
+        None => true,
+        Some(byte_io::IoCall::PackageInput(
+            byte_input::Call::Read | byte_input::Call::ReadRange | byte_input::Call::Available,
+        )) => true,
+        Some(_) => false,
+    };
+    class_ok
+        && !callee.is_static
+        && !callee.constructor
+        && callee.native_hook.is_none()
+        && callee.name == site.name
+        && callee.descriptor == site.descriptor
+        && callee.parameters.len() == site.parameters.len()
+        && ui::builtin_call(callee).is_none()
+        && io_ok
+        && http_connection::native_call(callee).is_none()
+}
+
+/// Executes `PackageInputStream.{read()I, read([BII)I, available()I}` in-place
+/// without leaving `run_hot_burst`. Returns `None` without mutating any state
+/// on error/closed stream/out-of-bounds so the slow interpreter throws exact
+/// guest exceptions.
+#[inline]
+pub(super) fn try_package_input_call(
+    objects: &mut ObjectHeap,
+    obj_idx: usize,
+    callee: &MethodProgram,
+    args: &[Value],
+) -> Option<Value> {
+    let call = match (callee.name.as_slice(), callee.descriptor.as_slice()) {
+        (b"read", b"()I") => byte_input::Call::Read,
+        (b"read", b"([BII)I") => byte_input::Call::ReadRange,
+        (b"available", b"()I") => byte_input::Call::Available,
+        _ => return None,
+    };
+    match call {
+        byte_input::Call::Read => {
+            let ObjectBody::PackageInput(state) = &mut objects[obj_idx].body else {
+                return None;
+            };
+            state.read_byte_fast().map(Value::Int)
+        }
+        byte_input::Call::Available => {
+            let ObjectBody::PackageInput(state) = &objects[obj_idx].body else {
+                return None;
+            };
+            state.available_fast().map(Value::Int)
+        }
+        byte_input::Call::ReadRange => {
+            let [Value::Object(dst_id), Value::Int(off), Value::Int(len)] = *args else {
+                return None;
+            };
+            let dst_idx = objects.index_of(dst_id)?;
+            if dst_idx == obj_idx {
+                return None;
+            }
+            let (src_rec, dst_rec) = distinct_objects_mut(objects, obj_idx, dst_idx);
+            let (ObjectBody::PackageInput(state), ObjectBody::ByteArray(dst)) =
+                (&mut src_rec.body, &mut dst_rec.body)
+            else {
+                return None;
+            };
+            state.read_range_fast(dst, off, len).map(Value::Int)
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -401,6 +508,7 @@ mod tests {
                 monitors: &mut monitors,
                 active_monitors: &mut active,
                 has_wait_reacquire: false,
+                current_time_millis: None,
             };
             assert!(try_acquire_uncontended(&heap, 0, &mut ctx));
             assert!(try_acquire_uncontended(&heap, 0, &mut ctx));
@@ -415,6 +523,7 @@ mod tests {
                 monitors: &mut monitors,
                 active_monitors: &mut active,
                 has_wait_reacquire: false,
+                current_time_millis: None,
             };
             assert!(!try_acquire_uncontended(&heap, 0, &mut ctx));
             assert!(!try_release_uncontended(&heap, 0, 1, &mut ctx));
@@ -429,6 +538,7 @@ mod tests {
                 monitors: &mut monitors,
                 active_monitors: &mut active,
                 has_wait_reacquire: true,
+                current_time_millis: None,
             };
             assert!(try_release_uncontended(&heap, 0, 1, &mut ctx));
             // Final release with has_wait_reacquire must fall back to wake waiter.
@@ -443,6 +553,7 @@ mod tests {
                 monitors: &mut monitors,
                 active_monitors: &mut active,
                 has_wait_reacquire: false,
+                current_time_millis: None,
             };
             assert!(!try_release_uncontended(&heap, 0, 2, &mut ctx));
         }
@@ -456,6 +567,7 @@ mod tests {
                 monitors: &mut monitors,
                 active_monitors: &mut active,
                 has_wait_reacquire: false,
+                current_time_millis: None,
             };
             assert!(!try_release_uncontended(&heap, 0, 1, &mut ctx));
         }
@@ -468,6 +580,7 @@ mod tests {
                 monitors: &mut monitors,
                 active_monitors: &mut active,
                 has_wait_reacquire: false,
+                current_time_millis: None,
             };
             assert!(try_release_uncontended(&heap, 0, 1, &mut ctx));
         }
@@ -487,6 +600,7 @@ mod tests {
                 monitors: &mut monitors,
                 active_monitors: &mut active,
                 has_wait_reacquire: false,
+                current_time_millis: None,
             };
             assert!(!try_acquire_uncontended(&heap, 1, &mut ctx));
         }

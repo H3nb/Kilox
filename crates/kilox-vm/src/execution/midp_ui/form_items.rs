@@ -679,13 +679,12 @@ impl SchedulerMachine {
         if self.pump_pending_item_state(ui)? {
             return Ok(true);
         }
-        let Some((form_id, item_id)) = self.engine.objects.iter().find_map(|object| match &object
-            .body
-        {
-            ObjectBody::Form(form) if Some(object.id) != target || !foreground => {
-                form.shown_custom_items.first().map(|&id| (object.id, id))
+        let Some((form_id, item_id)) = ui.form_objects.iter().find_map(|&form_id| {
+            if Some(form_id) == target && foreground {
+                return None;
             }
-            _ => None,
+            let form = form::get(&self.engine.objects, form_id)?;
+            form.shown_custom_items.first().map(|&id| (form_id, id))
         }) else {
             return Ok(false);
         };

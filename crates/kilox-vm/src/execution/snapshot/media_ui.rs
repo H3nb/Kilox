@@ -736,7 +736,6 @@ pub(super) fn read_ui_state(
         }
         serial_runnables.push_back(ObjectId(id));
     }
-
     Ok(ui::UiState {
         screen,
         raster: screen_raster::ScreenRaster::default(),
@@ -750,6 +749,7 @@ pub(super) fn read_ui_state(
         startup_polled_shown,
         canvases,
         screens,
+        form_objects: Vec::new(),
         active,
         service_waiters,
         service_batches,

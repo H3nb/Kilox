@@ -473,16 +473,14 @@ pub fn drive_runtime_frame_budgeted(
 ) -> Result<(), MidletError> {
     let mut now = Instant::now();
     let work_until = now + work_budget;
-    let mut advance_clock = true;
     loop {
-        let stop = if advance_clock {
-            let elapsed = now
-                .saturating_duration_since(*last_tick)
-                .min(Duration::from_millis(50));
-            *last_tick = now;
-            advance_clock = false;
-            let raw_nanos = u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX);
-            let scaled = scale_nanos(raw_nanos, speed_multiplier);
+        let elapsed = now
+            .saturating_duration_since(*last_tick)
+            .min(Duration::from_millis(50));
+        *last_tick = now;
+        let raw_nanos = u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX);
+        let scaled = scale_nanos(raw_nanos, speed_multiplier);
+        let stop = if scaled > 0 {
             runtime.drive(scaled, step_budget)?
         } else {
             runtime.run(step_budget)?
@@ -519,7 +517,6 @@ pub fn drive_runtime_frame_budgeted(
                         return Ok(());
                     }
                 }
-                advance_clock = true;
             }
             _ => return Ok(()),
         }

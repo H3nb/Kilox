@@ -488,3 +488,53 @@ pub(in crate::execution::midp_ui) fn union(a: Option<Rect>, b: Option<Rect>) -> 
         }
     }
 }
+
+pub(in crate::execution) fn init_object_body(
+    environment: &ClassEnvironment,
+    class: ClassId,
+    fields: Vec<Value>,
+) -> ObjectBody {
+    match form::storage_class(environment, class).unwrap_or(class) {
+        ClassId::String => ObjectBody::String {
+            value: crate::class_library::string::JavaString::empty(),
+            interned: false,
+        },
+        ClassId::Form => ObjectBody::Form(form::FormState {
+            fields,
+            ..Default::default()
+        }),
+        _ => ObjectBody::Instance(fields),
+    }
+}
+
+impl super::UiState {
+    pub(in crate::execution) fn register_if_form(&mut self, id: ObjectId, body: &ObjectBody) {
+        if matches!(body, ObjectBody::Form(_)) {
+            self.form_objects.push(id);
+        }
+    }
+
+    pub(in crate::execution) fn with_rebuilt_forms(mut self, objects: &[ObjectRecord]) -> Self {
+        self.form_objects = objects
+            .iter()
+            .filter(|o| matches!(o.body, ObjectBody::Form(_)))
+            .map(|o| o.id)
+            .collect();
+        self
+    }
+
+    pub(in crate::execution) fn retain_live_objects(
+        &mut self,
+        objects: &crate::execution::vm::heap::ObjectHeap,
+    ) {
+        self.canvases
+            .retain(|canvas| heap_object(objects, canvas.id).is_some());
+        self.screens
+            .retain(|screen| heap_object(objects, screen.id).is_some());
+        self.form_objects
+            .retain(|&id| heap_object(objects, id).is_some());
+        self.raster
+            .hd_images
+            .retain(|&id| heap_object(objects, id).is_some());
+    }
+}

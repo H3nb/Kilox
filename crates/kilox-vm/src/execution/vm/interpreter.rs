@@ -638,18 +638,14 @@ impl IntMachine {
         self.objects
             .try_reserve(1)
             .map_err(|_| ExecutionError::AllocationFailed)?;
-        let body =
-            match form::storage_class(&self.program.class_environment, class).unwrap_or(class) {
-                ClassId::String => ObjectBody::String {
-                    value: JavaString::empty(),
-                    interned: false,
-                },
-                ClassId::Form => ObjectBody::Form(form::FormState {
-                    fields,
-                    ..Default::default()
-                }),
-                _ => ObjectBody::Instance(fields),
-            };
+        let body = crate::execution::midp_ui::ui::displayable::init_object_body(
+            &self.program.class_environment,
+            class,
+            fields,
+        );
+        if let Some(ui) = &mut self.ui {
+            ui.register_if_form(id, &body);
+        }
         self.objects.push(ObjectRecord {
             id,
             class,
@@ -663,7 +659,6 @@ impl IntMachine {
         self.incomplete_clean = false;
         Ok(id)
     }
-
     pub fn frames(&self) -> &[IntFrame] {
         &self.frames
     }

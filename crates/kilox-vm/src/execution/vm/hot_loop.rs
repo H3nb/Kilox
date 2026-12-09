@@ -1402,37 +1402,35 @@ impl IntMachine {
                         remaining -= 1;
                     }
                     HotOp::BoxedIntValue => {
-                        let Value::Object(id) = stack[sp - 1] else {
+                        let Some(v) = hot_helpers::try_boxed_int_value(objects, stack[sp - 1])
+                        else {
                             break;
                         };
-                        let Some(obj_idx) = objects.index_of(id) else {
+                        stack[sp - 1] = Value::Int(v);
+                        pos += 1;
+                        remaining -= 1;
+                    }
+                    HotOp::CurrentTimeMillis => {
+                        let Some(millis) = monitor_ctx
+                            .as_deref()
+                            .and_then(|ctx| ctx.current_time_millis)
+                        else {
                             break;
                         };
-                        let obj = &objects[obj_idx];
-                        if obj.class != ClassId::BoxedInteger || !obj.construction_complete {
-                            break;
-                        }
-                        let Some([Value::Int(v)]) = obj.instance_fields() else {
-                            break;
-                        };
-                        stack[sp - 1] = Value::Int(*v);
+                        stack[sp] = Value::Long(millis);
+                        sp += 1;
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::StringLiteralCached(idx) => {
-                        let Some(Some(id)) = literal_string_ids.get(idx as usize) else {
+                        let Some(id) = hot_helpers::try_cached_string_literal(
+                            objects,
+                            literal_string_ids,
+                            idx,
+                        ) else {
                             break;
                         };
-                        let Some(obj_idx) = objects.index_of(*id) else {
-                            break;
-                        };
-                        if !matches!(
-                            objects[obj_idx].body,
-                            ObjectBody::String { interned: true, .. }
-                        ) {
-                            break;
-                        }
-                        stack[sp] = Value::Object(*id);
+                        stack[sp] = Value::Object(id);
                         sp += 1;
                         pos += 1;
                         remaining -= 1;
@@ -1528,19 +1526,7 @@ impl IntMachine {
                         remaining -= 1;
                     }
                     HotOp::StringGetChars => {
-                        let (Value::Int(src_begin), Value::Int(src_end), Value::Int(dst_begin)) =
-                            (stack[sp - 4], stack[sp - 3], stack[sp - 1])
-                        else {
-                            break;
-                        };
-                        if !hot_helpers::try_string_get_chars_fast(
-                            objects,
-                            stack[sp - 5],
-                            src_begin,
-                            src_end,
-                            stack[sp - 2],
-                            dst_begin,
-                        ) {
+                        if !hot_helpers::try_string_get_chars_fast(objects, &stack[sp - 5..sp]) {
                             break;
                         }
                         sp -= 5;
@@ -2198,6 +2184,21 @@ impl IntMachine {
                     }) {
                         break 'method_loop;
                     }
+                    if callee.owner == ClassId::PackageInputStream {
+                        let Some(val) = hot_helpers::try_package_input_call(
+                            &mut self.objects,
+                            obj_idx,
+                            callee,
+                            args,
+                        ) else {
+                            break 'method_loop;
+                        };
+                        self.frames[current].stack.truncate(start);
+                        self.frames[current].stack.push(val);
+                        self.frames[current].position = pos + 1;
+                        remaining -= 1;
+                        continue 'method_loop;
+                    }
                     if uses_implicit_monitor(callee) {
                         let Some(ctx) = monitor_ctx.as_deref_mut() else {
                             break 'method_loop;
@@ -2256,11 +2257,9 @@ impl IntMachine {
                     ) {
                         break 'method_loop;
                     }
-                    let ret_val = if has_value {
-                        self.frames[current].stack.pop()
-                    } else {
-                        None
-                    };
+                    let ret_val = has_value
+                        .then(|| self.frames[current].stack.pop())
+                        .flatten();
                     let returning = self.frames.pop().expect("non-empty frame stack");
                     self.finish_exited_frame_inner(returning, false);
                     if let Some(val) = ret_val {

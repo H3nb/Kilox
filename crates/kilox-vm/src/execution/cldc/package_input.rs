@@ -28,6 +28,52 @@ impl State {
         (&self.path, self.length, self.position, self.mark)
     }
 
+    #[inline]
+    pub(in crate::execution) fn read_byte_fast(&mut self) -> Option<i32> {
+        let bytes = self.bytes.as_ref()?;
+        if self.position >= self.length {
+            return Some(-1);
+        }
+        let byte = *bytes.get(self.position)?;
+        self.position += 1;
+        Some(i32::from(byte))
+    }
+
+    #[inline]
+    pub(in crate::execution) fn available_fast(&self) -> Option<i32> {
+        self.bytes.as_ref()?;
+        Some((self.length - self.position) as i32)
+    }
+
+    #[inline]
+    pub(in crate::execution) fn read_range_fast(
+        &mut self,
+        dst: &mut [i8],
+        off: i32,
+        len: i32,
+    ) -> Option<i32> {
+        if off < 0 || len < 0 {
+            return None;
+        }
+        let bytes = self.bytes.as_ref()?;
+        let off_u = off as usize;
+        let len_u = len as usize;
+        if off_u.checked_add(len_u)? > dst.len() {
+            return None;
+        }
+        let remaining = self.length - self.position;
+        if remaining == 0 {
+            return Some(-1);
+        }
+        let count = remaining.min(len_u);
+        let src_slice = bytes.get(self.position..self.position + count)?;
+        for (d, &s) in dst[off_u..off_u + count].iter_mut().zip(src_slice) {
+            *d = s as i8;
+        }
+        self.position += count;
+        Some(count as i32)
+    }
+
     pub(in crate::execution) fn from_restored(
         path: String,
         length: usize,

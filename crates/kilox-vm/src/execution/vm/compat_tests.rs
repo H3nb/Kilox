@@ -683,3 +683,34 @@ fn initial_canvas_startup_yields_when_start_app_polls_is_shown() {
     ui.startup_polled_shown = true;
     assert!(scheduler.initial_canvas_startup(&ui).is_none());
 }
+
+#[test]
+fn package_input_fast_helpers_match_read_eof_and_bounds_contracts() {
+    use std::sync::Arc;
+    let mut state = crate::execution::cldc::package_input::State::from_restored(
+        "res.bin".to_owned(),
+        4,
+        0,
+        0,
+        Arc::new(vec![0x10, 0x20, 0xfe, 0xff]),
+    )
+    .expect("valid state");
+    assert_eq!(state.available_fast(), Some(4));
+    assert_eq!(state.read_byte_fast(), Some(0x10));
+    assert_eq!(state.available_fast(), Some(3));
+
+    let mut buf = [0i8; 4];
+    // Out-of-bounds must return None without mutating cursor or buffer.
+    assert_eq!(state.read_range_fast(&mut buf, -1, 2), None);
+    assert_eq!(state.read_range_fast(&mut buf, 3, 2), None);
+    assert_eq!(state.available_fast(), Some(3));
+
+    // Partial read advances cursor and preserves unsigned->i8 byte mapping.
+    assert_eq!(state.read_range_fast(&mut buf, 1, 2), Some(2));
+    assert_eq!(buf, [0, 0x20, -2, 0]);
+    assert_eq!(state.read_byte_fast(), Some(0xff));
+    assert_eq!(state.read_byte_fast(), Some(-1));
+    assert_eq!(state.read_range_fast(&mut buf, 0, 2), Some(-1));
+    // Bounds check still rejects OOB even at EOF (matches PackageInputStream contract).
+    assert_eq!(state.read_range_fast(&mut buf, 4, 1), None);
+}

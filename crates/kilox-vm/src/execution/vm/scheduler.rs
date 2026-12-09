@@ -1429,7 +1429,6 @@ impl SchedulerMachine {
                         } else {
                             (limit - steps).min(usize::from(self.remaining_quantum))
                         };
-
                         self.engine.frames =
                             std::mem::take(&mut self.contexts[context_index].frames);
                         let mut monitor_ctx = hot_helpers::HotMonitorContext {
@@ -1437,6 +1436,7 @@ impl SchedulerMachine {
                             monitors: &mut self.monitors,
                             active_monitors: &mut self.active_monitors,
                             has_wait_reacquire,
+                            current_time_millis: services.current_time_millis(),
                         };
                         let ran = self.engine.run_hot_burst(
                             burst_limit,

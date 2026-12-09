@@ -624,10 +624,10 @@ impl SchedulerMachine {
         ui: &mut ui::UiState,
     ) -> Result<bool, ExecutionError> {
         let mut next: Option<(ObjectId, ObjectId)> = None;
-        for object in &self.engine.objects {
-            if let ObjectBody::Form(form) = &object.body {
+        for &form_id in &ui.form_objects {
+            if let Some(form) = get(&self.engine.objects, form_id) {
                 if let Some(&item_id) = form.pending_state_items.first() {
-                    next = Some((object.id, item_id));
+                    next = Some((form_id, item_id));
                     break;
                 }
             }

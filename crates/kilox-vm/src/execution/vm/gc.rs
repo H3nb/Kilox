@@ -749,15 +749,9 @@ impl IntMachine {
             self.player_objects
                 .retain(|&id| heap_object(&self.objects, id).is_some());
         }
-        // Canvas and pure-Java Screen registry entries are weak; current/pending/active selections are roots.
+        // Canvas, Form, and pure-Java Screen registry entries are weak; current/pending/active selections are roots.
         if let Some(ui) = &mut self.ui {
-            ui.canvases
-                .retain(|canvas| heap_object(&self.objects, canvas.id).is_some());
-            ui.screens
-                .retain(|screen| heap_object(&self.objects, screen.id).is_some());
-            ui.raster
-                .hd_images
-                .retain(|&id| heap_object(&self.objects, id).is_some());
+            ui.retain_live_objects(&self.objects);
         }
         self.user_instance_field_slots_total = None;
         self.incomplete_clean = true;

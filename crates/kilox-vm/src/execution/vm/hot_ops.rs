@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use super::{
-    boxed_integral, byte_io, class_init, http_connection, protected_field_receiver, ui,
+    boxed_integral, class_init, hot_helpers, http_connection, protected_field_receiver, ui,
     uses_implicit_monitor, ArrayKind, CallKind, ClassId, Comparison, IntProgram, MethodProgram, Op,
     StringCall, ValueType,
 };
@@ -180,6 +180,7 @@ pub(in crate::execution) enum HotOp {
     StringLength,
     StringCharAt,
     StringGetChars,
+    CurrentTimeMillis,
     ReturnInt,
     ReturnLong,
     ReturnFloat,
@@ -652,6 +653,7 @@ fn lower_op(
         Op::StringCall(StringCall::Length) => HotOp::StringLength,
         Op::StringCall(StringCall::CharAt) => HotOp::StringCharAt,
         Op::StringCall(StringCall::GetChars) => HotOp::StringGetChars,
+        Op::CurrentTimeMillis => HotOp::CurrentTimeMillis,
         Op::CallInstance(site_id) => {
             let Some(site) = program.call_sites.get(site_id) else {
                 return HotOp::Fallback;
@@ -663,24 +665,10 @@ fn lower_op(
             if !kind_ok {
                 return HotOp::Fallback;
             }
-            let all_pure = site.targets.iter().all(|&(cls, target)| {
-                let Some(callee) = program.methods.get(target) else {
-                    return false;
-                };
-                let class_ok = site.kind == CallKind::Special
-                    || program.class_environment.is_assignable(cls, site.owner);
-                class_ok
-                    && !callee.is_static
-                    && !callee.constructor
-                    && callee.native_hook.is_none()
-                    && callee.name == site.name
-                    && callee.descriptor == site.descriptor
-                    && callee.parameters.len() == site.parameters.len()
-                    && ui::builtin_call(callee).is_none()
-                    && byte_io::native_call(callee).is_none()
-                    && http_connection::native_call(callee).is_none()
+            let all_fast = site.targets.iter().all(|&(cls, target)| {
+                hot_helpers::call_virtual_target_fast(program, site, cls, target)
             });
-            if all_pure {
+            if all_fast {
                 u32::try_from(site_id).map_or(HotOp::Fallback, HotOp::CallVirtualFast)
             } else {
                 HotOp::Fallback
