@@ -49,7 +49,6 @@ LEGACY_PARENT_CEILINGS: dict[str, int] = {
 
 # Frozen legacy ceilings for test Rust files (> 800).
 LEGACY_TEST_CEILINGS: dict[str, int] = {
-    "crates/kilox-vm/tests/unit/execution.rs": 4781,
     "tests/vm_core/execution_tests.rs": 1598,
     "crates/kilox-3d/tests/software_renderer_tests.rs": 1051,
     "crates/kilox-libretro/src/tests.rs": 857,
