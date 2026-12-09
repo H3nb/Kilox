@@ -49,10 +49,6 @@ LEGACY_PARENT_CEILINGS: dict[str, int] = {
 
 # Frozen legacy ceilings for test Rust files (> 800).
 LEGACY_TEST_CEILINGS: dict[str, int] = {
-    "tests/vm_core/execution_tests.rs": 1598,
-    "crates/kilox-3d/tests/software_renderer_tests.rs": 1051,
-    "crates/kilox-libretro/src/tests.rs": 857,
-    "tests/lcdui/canvas_runtime_tests.rs": 849,
 }
 
 # Frozen legacy ceilings for clean-room Java classlib sources (> 850).

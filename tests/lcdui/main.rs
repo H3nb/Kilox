@@ -3,6 +3,7 @@
 mod alert_runtime_tests;
 mod arc_drawing_tests;
 mod bitmap_text_tests;
+mod canvas_lifecycle_tests;
 mod canvas_mode_tests;
 mod canvas_pointer_tests;
 mod canvas_runtime_tests;
