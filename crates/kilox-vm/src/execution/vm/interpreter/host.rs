@@ -1,0 +1,420 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::super::*;
+
+impl IntMachine {
+    pub fn frames(&self) -> &[IntFrame] {
+        &self.frames
+    }
+    pub fn frame_pc(&self, depth: usize) -> Option<usize> {
+        let frame = self.frames.get(depth)?;
+        let method = &self.program.methods[frame.method];
+        Some(
+            method
+                .instructions
+                .get(frame.position)
+                .map_or(method.code_len, |instruction| instruction.pc),
+        )
+    }
+    /// Return the exact prepared method identity for a frame depth.
+    pub fn frame_method_signature(&self, depth: usize) -> Option<(&[u8], &[u8])> {
+        let frame = self.frames.get(depth)?;
+        let method = &self.program.methods[frame.method];
+        Some((&method.name, &method.descriptor))
+    }
+    pub fn frame_owner_name(&self, depth: usize) -> Option<&[u8]> {
+        let frame = self.frames.get(depth)?;
+        self.program
+            .class_environment
+            .class_name(self.program.methods.get(frame.method)?.owner)
+    }
+    pub fn method_owner_name(&self, method_id: usize) -> Option<&[u8]> {
+        self.program
+            .class_environment
+            .class_name(self.program.methods.get(method_id)?.owner)
+    }
+    pub fn object_class_name(&self, id: ObjectId) -> Option<&[u8]> {
+        let object = heap_object(&self.objects, id)?;
+        self.program.class_environment.class_name(object.class)
+    }
+    pub fn pc(&self) -> usize {
+        self.frame_pc(self.frames.len().saturating_sub(1))
+            .unwrap_or_else(|| self.program.methods[self.program.entry].code_len)
+    }
+    pub fn operand_stack(&self) -> &[Value] {
+        self.frames
+            .last()
+            .map_or(&[], |frame| frame.operand_stack())
+    }
+    pub fn locals(&self) -> &[Option<Value>] {
+        self.frames.last().map_or(&[], |frame| frame.locals())
+    }
+    pub fn result(&self) -> Option<i32> {
+        match self.outcome {
+            MachineOutcome::Returned(value) => Some(value),
+            MachineOutcome::Running
+            | MachineOutcome::AwaitingHost
+            | MachineOutcome::Failed(_)
+            | MachineOutcome::Uncaught(_)
+            | MachineOutcome::HostTerminated(_) => None,
+        }
+    }
+    pub fn failure(&self) -> Option<ExecutionError> {
+        match self.outcome {
+            MachineOutcome::Failed(error) => Some(error),
+            MachineOutcome::Running
+            | MachineOutcome::AwaitingHost
+            | MachineOutcome::Returned(_)
+            | MachineOutcome::Uncaught(_)
+            | MachineOutcome::HostTerminated(_) => None,
+        }
+    }
+    /// Return the identity of an object that left the active frame chain uncaught.
+    pub fn uncaught_exception(&self) -> Option<ObjectId> {
+        match self.outcome {
+            MachineOutcome::Uncaught(object) => Some(object),
+            MachineOutcome::Running
+            | MachineOutcome::AwaitingHost
+            | MachineOutcome::Returned(_)
+            | MachineOutcome::Failed(_)
+            | MachineOutcome::HostTerminated(_) => None,
+        }
+    }
+    pub fn host_terminal_outcome(&self) -> Option<HostTerminalOutcome> {
+        match self.outcome {
+            MachineOutcome::HostTerminated(outcome) => Some(outcome),
+            _ => None,
+        }
+    }
+    pub fn object_count(&self) -> usize {
+        self.objects.len()
+    }
+
+    /// Bind callback authority using identities supplied by the embedding.
+    /// A pending pure Echo call is returned for dispatch with its new token.
+    pub fn bind_host<P: HostIdentityProvider>(
+        &mut self,
+        provider: &mut P,
+    ) -> Result<Option<HostRequest>, HostBindingError> {
+        match self.host_binding {
+            HostBindingState::Bound { .. } => return Err(HostBindingError::AlreadyBound),
+            HostBindingState::Retired => return Err(HostBindingError::Retired),
+            HostBindingState::Unbound => {}
+        }
+        if !matches!(
+            self.outcome,
+            MachineOutcome::Running | MachineOutcome::AwaitingHost
+        ) {
+            return Err(HostBindingError::MachineNotRunning);
+        }
+        if self
+            .pending_host_call
+            .is_some_and(|call| call.operation == HostOperation::UnsupportedResource)
+        {
+            return Err(HostBindingError::UnsupportedPendingResource);
+        }
+        let owner = provider
+            .reserve_owner()
+            .map_err(|_| HostBindingError::IdentityUnavailable)?;
+        let activation = provider
+            .reserve_activation(owner)
+            .map_err(|_| HostBindingError::IdentityUnavailable)?;
+        self.host_binding = HostBindingState::Bound { owner, activation };
+        Ok(self.pending_host_request())
+    }
+
+    /// Retire callback authority when the embedding stops or disposes a VM.
+    /// The logical guest state is retained for inspection but cannot be rebound.
+    pub fn retire_host(&mut self) -> Result<(), HostBindingError> {
+        match self.host_binding {
+            HostBindingState::Retired => Err(HostBindingError::Retired),
+            HostBindingState::Unbound | HostBindingState::Bound { .. } => {
+                self.host_binding = HostBindingState::Retired;
+                Ok(())
+            }
+        }
+    }
+
+    /// Return the currently dispatchable request, if this machine has both a
+    /// pending call and live callback authority.
+    pub fn pending_host_request(&self) -> Option<HostRequest> {
+        self.host_binding.request(self.pending_host_call?)
+    }
+
+    /// Deliver a controlled integer result for the current request. Echo is
+    /// deterministic and only accepts the saved argument; the synthetic
+    /// unsupported-resource hook has no deterministic result promise.
+    pub fn complete_host_request(
+        &mut self,
+        token: HostToken,
+        result: i32,
+    ) -> Result<(), HostEventError> {
+        let pending = self
+            .pending_host_call
+            .ok_or(HostEventError::NoPendingRequest)?;
+        self.validate_host_token(token, pending)?;
+        push_host_result(self.frames.last_mut(), &self.program, pending, result)?;
+        self.pending_host_call = None;
+        self.outcome = MachineOutcome::Running;
+        Ok(())
+    }
+
+    pub fn fail_host_request(
+        &mut self,
+        token: HostToken,
+        host_code: u16,
+    ) -> Result<(), HostEventError> {
+        let pending = self
+            .pending_host_call
+            .ok_or(HostEventError::NoPendingRequest)?;
+        self.validate_host_token(token, pending)?;
+        self.pending_host_call = None;
+        self.outcome = MachineOutcome::HostTerminated(HostTerminalOutcome::Failed(host_code));
+        Ok(())
+    }
+
+    pub fn cancel_host_request(&mut self, token: HostToken) -> Result<(), HostEventError> {
+        let pending = self
+            .pending_host_call
+            .ok_or(HostEventError::NoPendingRequest)?;
+        self.validate_host_token(token, pending)?;
+        self.pending_host_call = None;
+        self.outcome = MachineOutcome::HostTerminated(HostTerminalOutcome::Cancelled);
+        Ok(())
+    }
+
+    pub(in crate::execution) fn validate_host_token(
+        &self,
+        token: HostToken,
+        pending: PendingHostCall,
+    ) -> Result<(), HostEventError> {
+        let HostBindingState::Bound { owner, activation } = self.host_binding else {
+            return Err(HostEventError::NoCallbackAuthority);
+        };
+        let expected = HostToken {
+            owner,
+            activation,
+            sequence: pending.sequence,
+        };
+        if token != expected {
+            return Err(HostEventError::StaleToken);
+        }
+        Ok(())
+    }
+
+    /// Return the immutable logical creation trace for a completed Throwable.
+    /// Object references and incomplete constructor chains have no trace view.
+    pub fn throwable_trace(&self, id: ObjectId) -> Option<&[ThrowableTraceFrame]> {
+        let object = heap_object(&self.objects, id)?;
+        if !self.program.class_environment.is_throwable(object.class)
+            || !object.construction_complete
+        {
+            return None;
+        }
+        object.throwable_trace.as_deref()
+    }
+
+    /// Inspect the completed throwable's detail message.
+    pub fn throwable_message(&self, id: ObjectId) -> Option<Value> {
+        let object = heap_object(&self.objects, id)?;
+        if !self.program.class_environment.is_throwable(object.class)
+            || !object.construction_complete
+        {
+            return None;
+        }
+        let field = self
+            .program
+            .class_environment
+            .class(ClassId::Throwable)
+            .and_then(|class| class.instance_layout.first())
+            .map(|&id| &self.program.fields[id]);
+        match field {
+            Some(field) => object.instance_fields()?.get(field.slot).copied(),
+            None => Some(Value::Null),
+        }
+    }
+
+    /// Inspect a built-in exception's actual class name without exposing a guest `Class` API.
+    pub fn exception_class_name(&self, id: ObjectId) -> Option<&'static str> {
+        let object = heap_object(&self.objects, id)?;
+        self.program
+            .class_environment
+            .is_throwable(object.class)
+            .then(|| class_name(object.class))
+            .flatten()
+    }
+
+    /// Read one admitted static field by its exact class-file signature.
+    pub fn static_field(&self, name: &[u8], descriptor: &[u8]) -> Option<Value> {
+        let field = self.program.fields.iter().find(|field| {
+            field.is_static && field.name == name && field.descriptor == descriptor
+        })?;
+        self.static_fields.get(field.slot).copied()
+    }
+
+    pub fn static_field_for_class(
+        &self,
+        class_name: &[u8],
+        name: &[u8],
+        descriptor: &[u8],
+    ) -> Option<Value> {
+        let owner = self.program.class_environment.id_for_name(class_name)?;
+        let field_id = self.program.class_environment.resolve_field(
+            &self.program.fields,
+            owner,
+            name,
+            descriptor,
+        )?;
+        let field = &self.program.fields[field_id];
+        field
+            .is_static
+            .then(|| self.static_fields.get(field.slot).copied())
+            .flatten()
+    }
+
+    /// Read one admitted instance field from a machine-owned guest object.
+    pub fn instance_field(&self, id: ObjectId, name: &[u8], descriptor: &[u8]) -> Option<Value> {
+        let object = heap_object(&self.objects, id)?;
+        let mut current = Some(object.class);
+        let field = loop {
+            let class = current?;
+            let info = self.program.class_environment.class(class)?;
+            if let Some(field_id) = info.declared_fields.iter().find(|field_id| {
+                let field = &self.program.fields[**field_id];
+                !field.is_static && field.name == name && field.descriptor == descriptor
+            }) {
+                break &self.program.fields[*field_id];
+            }
+            current = info.superclass;
+        };
+        object.instance_fields()?.get(field.slot).copied()
+    }
+
+    pub fn instance_field_for_class(
+        &self,
+        id: ObjectId,
+        class_name: &[u8],
+        name: &[u8],
+        descriptor: &[u8],
+    ) -> Option<Value> {
+        let object = heap_object(&self.objects, id)?;
+        let owner = self.program.class_environment.id_for_name(class_name)?;
+        if !self
+            .program
+            .class_environment
+            .is_assignable(object.class, owner)
+        {
+            return None;
+        }
+        let field_id = self.program.class_environment.resolve_field(
+            &self.program.fields,
+            owner,
+            name,
+            descriptor,
+        )?;
+        let field = &self.program.fields[field_id];
+        (!field.is_static)
+            .then(|| object.instance_fields()?.get(field.slot).copied())
+            .flatten()
+    }
+
+    /// Read the VM-owned CLDC Thread lifecycle value for a completed Thread.
+    pub(in crate::execution) fn thread_state(&self, id: ObjectId) -> Option<i32> {
+        java_thread::state(&self.program, &self.objects, id)
+    }
+
+    /// Set the VM-owned CLDC Thread lifecycle value on a completed Thread.
+    pub(in crate::execution) fn set_thread_state(
+        &mut self,
+        id: ObjectId,
+        state: i32,
+    ) -> Result<(), ExecutionError> {
+        java_thread::set_state(&self.program, &mut self.objects, id, state)
+    }
+
+    pub(in crate::execution) fn begin_host_call(
+        &mut self,
+        frame_index: usize,
+        method_id: usize,
+        operation: HostOperation,
+        call_site_pc: usize,
+    ) -> Step {
+        let method = &self.program.methods[method_id];
+        debug_assert_eq!(method.native_hook, Some(operation));
+        debug_assert_eq!(method.parameters, [ValueType::Int]);
+        debug_assert_eq!(method.return_type, ReturnType::Int);
+        self.register_host_call(frame_index, operation, call_site_pc)
+    }
+
+    pub(in crate::execution) fn register_host_call(
+        &mut self,
+        frame_index: usize,
+        operation: HostOperation,
+        call_site_pc: usize,
+    ) -> Step {
+        match self.host_binding {
+            HostBindingState::Unbound => {
+                return Step::HostPrecondition(HostPreconditionFailure::ActivationRequired);
+            }
+            HostBindingState::Retired => {
+                return Step::HostPrecondition(HostPreconditionFailure::ActivationRetired);
+            }
+            HostBindingState::Bound { .. } => {}
+        }
+        if self.next_request_sequence == u64::MAX {
+            return Step::HostPrecondition(HostPreconditionFailure::RequestSequenceExhausted);
+        }
+
+        let frame = &self.frames[frame_index];
+        let Some(Value::Int(argument)) = frame.stack.last().copied() else {
+            unreachable!("verified native argument")
+        };
+        let continuation = self.program.methods[frame.method]
+            .instructions
+            .get(frame.position + 1)
+            .expect("validated native call has a continuation")
+            .pc;
+        let pending = PendingHostCall {
+            operation,
+            argument,
+            sequence: self.next_request_sequence,
+            caller_method: frame.method,
+            call_site_pc,
+            continuation_pc: continuation,
+        };
+
+        let frame = &mut self.frames[frame_index];
+        frame.stack.pop();
+        frame.position += 1;
+        self.next_request_sequence += 1;
+        self.pending_host_call = Some(pending);
+        self.outcome = MachineOutcome::AwaitingHost;
+        Step::HostRequested(
+            self.pending_host_request()
+                .expect("preflight established live host binding"),
+        )
+    }
+}
+
+pub(in crate::execution) fn push_host_result(
+    frame: Option<&mut IntFrame>,
+    program: &IntProgram,
+    pending: PendingHostCall,
+    result: i32,
+) -> Result<(), HostEventError> {
+    if pending.operation == HostOperation::Echo && result != pending.argument {
+        return Err(HostEventError::MismatchedEchoResult);
+    }
+    let frame = frame.ok_or(HostEventError::NoPendingRequest)?;
+    if frame.method != pending.caller_method
+        || runtime_stack_words(&frame.stack) >= program.methods[frame.method].max_stack
+    {
+        return Err(HostEventError::NoPendingRequest);
+    }
+    frame
+        .stack
+        .try_reserve(1)
+        .map_err(|_| HostEventError::AllocationFailed)?;
+    frame.stack.push(Value::Int(result));
+    Ok(())
+}
