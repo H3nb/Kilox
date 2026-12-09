@@ -46,7 +46,6 @@ LEGACY_PROD_CEILINGS: dict[str, int] = {
     "crates/kilox-vm/src/execution/vm/prepare.rs": 1909,
     "crates/kilox-vm/src/execution/midp_net_rms/http_connection.rs": 1941,
     "crates/kilox-vm/src/execution/vm/scheduler.rs": 1919,
-    "crates/kilox-midp/src/session.rs": 1365,
     "crates/kilox-vm/src/execution/midp_ui/lcdui.rs": 1288,
     "crates/kilox-vm/src/execution/cldc/strings.rs": 1171,
     "crates/kilox-vm/src/execution/snapshot/vm.rs": 1138,
@@ -94,7 +93,6 @@ LEGACY_INLINE_TEST_CEILINGS: dict[str, int] = {}
 # Frozen legacy ceilings for parent/module-root Rust files (lib.rs, mod.rs, or foo.rs with prod submodules) (> 400).
 LEGACY_PARENT_CEILINGS: dict[str, int] = {
     "crates/kilox-vm/src/execution/midp_media.rs": 2052,
-    "crates/kilox-midp/src/session.rs": 1365,
     "crates/kilox-vm/src/execution/midp_ui/lcdui.rs": 1288,
     "crates/kilox-desktop/src/diagnose/mod.rs": 1049,
     "crates/kilox-vm/src/execution/natives/m3g.rs": 966,

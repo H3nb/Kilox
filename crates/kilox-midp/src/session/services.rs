@@ -1,0 +1,349 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+use std::borrow::Cow;
+
+use kilox_host::{
+    HttpRequest, HttpResponse, HttpTransport, HttpTransportError, InputEvent, PlatformRequest,
+    PlatformRequestDisposition, PlatformRequestPolicy, RecordStorage,
+};
+use kilox_vm::records::{RecordError, SessionRecords};
+
+use crate::archive::{ArchiveError, PackageArchive};
+use crate::descriptor::AppProperties;
+use crate::execution::{
+    ExecutionError, MidletNotification, RmsMutation, RmsServiceError, SessionCallOutcome,
+    SessionService, SessionServiceHandler, MAX_VIRTUAL_NANOS,
+};
+use crate::surface::{Point, Rect, Surface};
+
+use super::device::DeviceProfile;
+use super::midlet::Lifecycle;
+use super::resource_streams::ResourceStreams;
+use super::timeline::SessionTimeline;
+use super::vfs_slot::VfsSlot;
+use super::wall_clock::WallClock;
+
+pub(super) const MAX_PLATFORM_REQUEST_UNITS: usize = 4_096;
+
+pub(super) struct ServiceState<'a, 'jar, 'transport> {
+    pub(super) surface: Option<&'a mut Surface>,
+    pub(super) records: &'a mut SessionRecords,
+    pub(super) record_storage: &'a mut Option<Box<dyn RecordStorage>>,
+    pub(super) package_digest: &'a [u8; 32],
+    pub(super) app_properties: &'a AppProperties,
+    pub(super) device_profile: DeviceProfile,
+    pub(super) key_repeat_supported: bool,
+    pub(super) locale: &'a str,
+    pub(super) aac_playback_supported: Option<bool>,
+    pub(super) archive: &'a PackageArchive<'jar>,
+    pub(super) streams: &'a mut ResourceStreams,
+    pub(super) timeline: &'a mut SessionTimeline,
+    pub(super) wall_clock: Option<WallClock>,
+    pub(super) http_transport: Option<&'transport mut (dyn HttpTransport + Send + 'static)>,
+    pub(super) platform_request_policy: Option<&'a (dyn PlatformRequestPolicy + Send + 'static)>,
+    pub(super) device_feedback: Option<&'a (dyn kilox_host::DeviceFeedback + 'static)>,
+    pub(super) host_clipboard: Option<&'a (dyn kilox_host::HostClipboard + 'static)>,
+    pub(super) vfs: Option<&'a mut VfsSlot>,
+    pub(super) pending_platform_request: &'a mut Option<PlatformRequest>,
+    pub(super) next_platform_request_sequence: &'a mut u64,
+    pub(super) midlet: Option<&'a mut Lifecycle>,
+}
+
+fn apply_rms_mutation(
+    records: &mut SessionRecords,
+    mutation: RmsMutation<'_>,
+) -> Result<Option<u32>, RecordError> {
+    match mutation {
+        RmsMutation::Create(store) => records.create_store(store).map(|_| None),
+        RmsMutation::DeleteStore(store) => records.delete_store(store).map(|_| None),
+        RmsMutation::Add(store, payload) => records.add_record(store, payload).map(Some),
+        RmsMutation::Set(store, id, payload) => {
+            records.set_record(store, id, payload).map(|()| None)
+        }
+        RmsMutation::DeleteRecord(store, id) => records.delete_record(store, id).map(|()| None),
+    }
+}
+
+impl SessionServiceHandler for ServiceState<'_, '_, '_> {
+    fn pointer_supported(&self) -> bool {
+        self.device_profile.pointer_supported()
+    }
+
+    fn multitouch_supported(&self) -> bool {
+        self.device_profile.multitouch_supported()
+    }
+
+    fn device_feedback(&self) -> Option<&dyn kilox_host::DeviceFeedback> {
+        self.device_feedback
+    }
+
+    fn host_clipboard(&self) -> Option<&dyn kilox_host::HostClipboard> {
+        self.host_clipboard
+    }
+
+    fn key_repeat_supported(&self) -> bool {
+        self.key_repeat_supported
+    }
+
+    fn check_permission(&self, permission: &[u16]) -> i32 {
+        use kilox_host::HttpPermission;
+        if let Some(status) = self
+            .vfs
+            .as_deref()
+            .and_then(|v| v.check_permission(permission))
+        {
+            return status;
+        }
+        if !permission
+            .iter()
+            .copied()
+            .eq("javax.microedition.io.Connector.http".encode_utf16())
+        {
+            return 0;
+        }
+        match self
+            .http_transport
+            .as_deref()
+            .map(HttpTransport::permission)
+        {
+            Some(HttpPermission::Allowed) => 1,
+            Some(HttpPermission::Denied) | None => 0,
+            Some(_) => -1,
+        }
+    }
+
+    fn vfs(&self) -> Option<&dyn kilox_host::VirtualFileSystem> {
+        self.vfs.as_deref().map(VfsSlot::vfs)
+    }
+
+    fn vfs_mut(&mut self) -> Option<&mut dyn kilox_host::VirtualFileSystem> {
+        self.vfs.as_deref_mut().map(VfsSlot::vfs_mut)
+    }
+
+    fn aac_playback_supported(&self) -> Option<bool> {
+        self.aac_playback_supported
+    }
+
+    fn audio_decoder(&self) -> Option<&dyn kilox_host::audio::AudioDecoder> {
+        Some(&kilox_audio::MediaDecoder)
+    }
+
+    fn system_property(&self, key: &[u16]) -> Option<&[u8]> {
+        let matches = |name: &str| key.iter().copied().eq(name.encode_utf16());
+        if matches("microedition.locale") {
+            Some(self.locale.as_bytes())
+        } else if matches("microedition.m3g.version") || matches("microedition.media.version") {
+            Some(b"1.1")
+        } else if matches("supports.mixing") {
+            Some(b"true")
+        } else if matches("supports.audio.capture") {
+            Some(if self.audio_capture_supported() {
+                b"true"
+            } else {
+                b"false"
+            })
+        } else if matches("supports.video.capture") {
+            Some(if self.video_capture_supported() {
+                b"true"
+            } else {
+                b"false"
+            })
+        } else if matches("supports.recording") {
+            Some(if self.media_recording_supported() {
+                b"true"
+            } else {
+                b"false"
+            })
+        } else if let Some(val) = self.vfs.as_deref().and_then(|v| v.system_property(key)) {
+            Some(val)
+        } else {
+            self.device_profile.system_property(key)
+        }
+    }
+
+    fn http_request(&mut self, request: &HttpRequest) -> Result<HttpResponse, HttpTransportError> {
+        self.http_transport
+            .as_deref_mut()
+            .ok_or(HttpTransportError::Denied)?
+            .perform(request)
+    }
+
+    fn app_property(&self, key: &[u16]) -> Option<&str> {
+        self.app_properties.get_units(key)
+    }
+
+    fn platform_request(
+        &mut self,
+        url: &[u16],
+    ) -> Result<Option<PlatformRequestDisposition>, ExecutionError> {
+        if url.is_empty() {
+            *self.pending_platform_request = None;
+            if let Some(policy) = self.platform_request_policy {
+                policy.cancel_pending_requests();
+            }
+            return Ok(Some(PlatformRequestDisposition::Concurrent));
+        }
+        if url.len() > MAX_PLATFORM_REQUEST_UNITS {
+            return Ok(None);
+        }
+        let Some(policy) = self.platform_request_policy else {
+            return Ok(None);
+        };
+        let Some(disposition) = policy.classify(url) else {
+            return Ok(None);
+        };
+        let sequence = *self.next_platform_request_sequence;
+        let next_sequence = sequence
+            .checked_add(1)
+            .ok_or(ExecutionError::SessionServiceRejected)?;
+        let mut owned_url = Vec::new();
+        owned_url
+            .try_reserve_exact(url.len())
+            .map_err(|_| ExecutionError::AllocationFailed)?;
+        owned_url.extend_from_slice(url);
+        let request = PlatformRequest {
+            sequence,
+            url: owned_url.into_boxed_slice(),
+            disposition,
+        };
+        match disposition {
+            PlatformRequestDisposition::Concurrent => {
+                if !policy.submit_concurrent_request(&request) {
+                    return Ok(None);
+                }
+            }
+            PlatformRequestDisposition::AfterMidletExit => {
+                *self.pending_platform_request = Some(request);
+            }
+            _ => return Ok(None),
+        }
+        *self.next_platform_request_sequence = next_sequence;
+        Ok(Some(disposition))
+    }
+
+    fn resource_size(&self, path: &str) -> Option<usize> {
+        self.archive.entry_size(path)
+    }
+
+    fn read_resource(
+        &self,
+        path: &str,
+        limit: usize,
+    ) -> Result<Option<Cow<'_, [u8]>>, ExecutionError> {
+        self.archive
+            .read_bounded(path, limit)
+            .map_err(|error| match error {
+                ArchiveError::LimitExceeded => ExecutionError::ArrayLimitExceeded,
+                _ => ExecutionError::SessionServiceRejected,
+            })
+    }
+
+    fn rms_records(&self) -> Option<&SessionRecords> {
+        Some(self.records)
+    }
+
+    fn rms_mutate(&mut self, mutation: RmsMutation<'_>) -> Result<Option<u32>, RmsServiceError> {
+        let Some(storage) = self.record_storage.as_deref_mut() else {
+            return apply_rms_mutation(self.records, mutation).map_err(RmsServiceError::Record);
+        };
+
+        let mut candidate = self
+            .records
+            .staged_clone()
+            .map_err(RmsServiceError::Record)?;
+        let result =
+            apply_rms_mutation(&mut candidate, mutation).map_err(RmsServiceError::Record)?;
+        super::record_slot::save_to_storage(storage, self.package_digest, &candidate)
+            .map_err(|_| RmsServiceError::Commit)?;
+        *self.records = candidate;
+        Ok(result)
+    }
+
+    fn notify_midlet(&mut self, notification: MidletNotification) -> Result<(), ExecutionError> {
+        let lifecycle = self
+            .midlet
+            .as_deref_mut()
+            .ok_or(ExecutionError::SessionServiceUnavailable)?;
+        lifecycle.notify(notification);
+        Ok(())
+    }
+    fn now_nanos(&self) -> u64 {
+        self.timeline.now_nanos()
+    }
+    fn current_time_millis(&self) -> Option<i64> {
+        self.wall_clock.map(WallClock::millis)
+    }
+    fn ui_input(&self) -> Option<InputEvent> {
+        self.timeline.ready_event()
+    }
+    fn consume_ui_input(&mut self) {
+        self.timeline.consume_event();
+    }
+
+    fn call(
+        &mut self,
+        service: SessionService,
+        args: [i32; 3],
+    ) -> Result<SessionCallOutcome, ExecutionError> {
+        const STORE: &str = "guest-int";
+        let rejected = ExecutionError::SessionServiceRejected;
+        match service {
+            SessionService::SetPixel => {
+                let [x, y, color] = args;
+                let surface = self
+                    .surface
+                    .as_deref_mut()
+                    .ok_or(ExecutionError::SessionServiceUnavailable)?;
+                let (width, height) = surface.dimensions();
+                if !(0..width as i32).contains(&x) || !(0..height as i32).contains(&y) {
+                    return Err(rejected);
+                }
+                surface.fill(
+                    Rect {
+                        origin: Point { x, y },
+                        width: 1,
+                        height: 1,
+                    },
+                    color as u32,
+                );
+                Ok(0)
+            }
+            SessionService::PutRecordInt => {
+                let id = u32::try_from(args[0]).map_err(|_| rejected)?;
+                self.records
+                    .put(STORE, id, &args[1].to_be_bytes())
+                    .map_err(|_| rejected)?;
+                Ok(0)
+            }
+            SessionService::GetRecordInt => {
+                let id = u32::try_from(args[0]).map_err(|_| rejected)?;
+                let value = self.records.get(STORE, id).ok_or(rejected)?;
+                let bytes = value.try_into().map_err(|_| rejected)?;
+                Ok(i32::from_be_bytes(bytes))
+            }
+            SessionService::ReadResourceByte => {
+                self.streams.read_byte(args[0]).map_err(|_| rejected)
+            }
+            SessionService::CloseResource => self
+                .streams
+                .close(args[0])
+                .map(|()| 0)
+                .map_err(|_| rejected),
+            SessionService::DelayNanos => {
+                let delta = u64::try_from(args[0]).map_err(|_| rejected)?;
+                if delta == 0 {
+                    return Ok(SessionCallOutcome::Returned(0));
+                }
+                let deadline = self
+                    .timeline
+                    .now_nanos()
+                    .checked_add(delta)
+                    .filter(|time| *time <= MAX_VIRTUAL_NANOS)
+                    .ok_or(rejected)?;
+                return Ok(SessionCallOutcome::DelayUntil(deadline));
+            }
+            SessionService::HostEcho => unreachable!("echo dispatches through scheduler authority"),
+        }
+        .map(SessionCallOutcome::Returned)
+    }
+}

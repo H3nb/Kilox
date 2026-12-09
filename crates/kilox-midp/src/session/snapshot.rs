@@ -11,9 +11,12 @@ use kilox_vm::records::{SessionRecords, MAX_WIRE_BYTES};
 use kilox_vm::snapshot::{Decoder, Encoder, SnapshotError, SNAPSHOT_SCHEMA_VERSION};
 
 use super::midlet::Lifecycle;
+use super::resource_streams::ResourceStreams;
+use super::services::MAX_PLATFORM_REQUEST_UNITS;
+use super::wall_clock::WallClock;
 use super::{
     record_slot, HeadlessSession, MidletFault, MidletOperation, MidletRuntime, MidletState,
-    ResourceStreams, SessionTimeline, WallClock, MAX_PLATFORM_REQUEST_UNITS,
+    SessionTimeline,
 };
 use crate::archive::ArchiveError;
 
