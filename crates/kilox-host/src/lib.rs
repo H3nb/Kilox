@@ -17,6 +17,7 @@ pub mod presentation;
 pub mod render3d;
 pub mod storage;
 pub mod surface;
+pub mod vfs;
 
 pub use audio::{LiveMidiEvent, MAX_LIVE_MIDI_BACKLOG};
 pub use draw2d::{DrawCommand2d, FontFace2d, FontSpec, ImageTransform2d, Shape2d};
@@ -37,3 +38,7 @@ pub use render3d::{
 };
 pub use storage::{RecordStorage, RecordStorageError};
 pub use surface::{Point, Rect, Surface, SurfaceError, MAX_PIXELS};
+pub use vfs::{
+    MemoryVfs, VfsAccess, VfsAttributePatch, VfsDirEntry, VfsEntryKind, VfsError, VfsLimits,
+    VfsMetadata, VfsPath, VfsRoot, VfsVolumeStats, VirtualFileSystem, DEFAULT_ROOT_QUOTA_BYTES,
+};

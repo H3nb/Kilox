@@ -13,13 +13,15 @@ mod resource_streams;
 mod snapshot;
 mod timeline;
 mod trace;
+mod vfs_slot;
 mod wall_clock;
 pub use crate::execution::{CallbackArgument, CallbackEntry};
 pub use kilox_host::InputEvent;
 pub use kilox_host::{
     DeviceFeedback, HostClipboard, HttpRequest, HttpResponse, HttpTransport, HttpTransportError,
-    PlatformRequest, PlatformRequestDisposition, PlatformRequestError, PlatformRequestPolicy,
-    RecordStorage, RecordStorageError,
+    MemoryVfs, PlatformRequest, PlatformRequestDisposition, PlatformRequestError,
+    PlatformRequestPolicy, RecordStorage, RecordStorageError, VfsAccess, VfsLimits, VfsRoot,
+    VirtualFileSystem,
 };
 pub use kilox_vm::records::{RecordError, SessionRecords};
 pub use midlet::{
@@ -92,10 +94,39 @@ pub struct HeadlessSession {
     platform_request_policy: Option<Box<dyn PlatformRequestPolicy + Send>>,
     device_feedback: Option<Box<dyn kilox_host::DeviceFeedback>>,
     host_clipboard: Option<Box<dyn kilox_host::HostClipboard>>,
+    vfs: Option<vfs_slot::VfsSlot>,
     pending_platform_request: Option<PlatformRequest>,
     next_platform_request_sequence: u64,
     pacing: Pacing,
     paused: bool,
+}
+
+macro_rules! service_state {
+    ($s:expr, $archive:expr, $midlet:expr) => {
+        ServiceState {
+            surface: $s.surface.as_mut(),
+            records: &mut $s.records,
+            record_storage: &mut $s.record_storage,
+            package_digest: &$s.package_digest,
+            app_properties: &$s.app_properties,
+            device_profile: $s.device_profile,
+            key_repeat_supported: $s.key_repeat_supported,
+            locale: $s.locale.as_deref().unwrap_or(locale::DEFAULT_LOCALE),
+            aac_playback_supported: $s.aac_playback_supported,
+            archive: $archive,
+            streams: &mut $s.streams,
+            timeline: &mut $s.timeline,
+            wall_clock: $s.wall_clock,
+            http_transport: $s.http_transport.as_deref_mut(),
+            platform_request_policy: $s.platform_request_policy.as_deref(),
+            device_feedback: $s.device_feedback.as_deref(),
+            host_clipboard: $s.host_clipboard.as_deref(),
+            vfs: $s.vfs.as_mut(),
+            pending_platform_request: &mut $s.pending_platform_request,
+            next_platform_request_sequence: &mut $s.next_platform_request_sequence,
+            midlet: $midlet,
+        }
+    };
 }
 
 impl HeadlessSession {
@@ -276,6 +307,7 @@ impl HeadlessSession {
             platform_request_policy: None,
             device_feedback: None,
             host_clipboard: None,
+            vfs: None,
             pending_platform_request: None,
             next_platform_request_sequence: 1,
             pacing: Pacing::default(),
@@ -333,27 +365,22 @@ impl HeadlessSession {
     pub fn set_device_feedback<F: kilox_host::DeviceFeedback + 'static>(&mut self, feedback: F) {
         self.device_feedback = Some(Box::new(feedback));
     }
-
     /// Attaches a boxed host callback for Nokia `DeviceControl` light/vibra feedback.
     pub fn set_device_feedback_box(&mut self, feedback: Box<dyn kilox_host::DeviceFeedback>) {
         self.device_feedback = Some(feedback);
     }
-
     /// Removes the attached device feedback callback.
     pub fn clear_device_feedback(&mut self) {
         self.device_feedback = None;
     }
-
     /// Attaches an optional host callback for Nokia `Clipboard.copyToClipboard`.
     pub fn set_clipboard<C: kilox_host::HostClipboard + 'static>(&mut self, clipboard: C) {
         self.host_clipboard = Some(Box::new(clipboard));
     }
-
     /// Attaches a boxed host callback for Nokia `Clipboard.copyToClipboard`.
     pub fn set_clipboard_box(&mut self, clipboard: Box<dyn kilox_host::HostClipboard>) {
         self.host_clipboard = Some(clipboard);
     }
-
     /// Removes the attached host clipboard callback.
     pub fn clear_clipboard(&mut self) {
         self.host_clipboard = None;
@@ -971,28 +998,7 @@ impl HeadlessSession {
             return SchedulerStep::Paused;
         }
         let archive = self.archive.as_archive();
-        let mut services = ServiceState {
-            surface: self.surface.as_mut(),
-            records: &mut self.records,
-            record_storage: &mut self.record_storage,
-            package_digest: &self.package_digest,
-            app_properties: &self.app_properties,
-            device_profile: self.device_profile,
-            key_repeat_supported: self.key_repeat_supported,
-            locale: self.locale.as_deref().unwrap_or(locale::DEFAULT_LOCALE),
-            aac_playback_supported: self.aac_playback_supported,
-            archive: &archive,
-            streams: &mut self.streams,
-            timeline: &mut self.timeline,
-            wall_clock: self.wall_clock,
-            http_transport: self.http_transport.as_deref_mut(),
-            platform_request_policy: self.platform_request_policy.as_deref(),
-            device_feedback: self.device_feedback.as_deref(),
-            host_clipboard: self.host_clipboard.as_deref(),
-            pending_platform_request: &mut self.pending_platform_request,
-            next_platform_request_sequence: &mut self.next_platform_request_sequence,
-            midlet,
-        };
+        let mut services = service_state!(self, &archive, midlet);
         self.scheduler.step_with_session(Some(&mut services))
     }
 
@@ -1009,28 +1015,7 @@ impl HeadlessSession {
             return SchedulerRunStop::Paused;
         }
         let archive = self.archive.as_archive();
-        let mut services = ServiceState {
-            surface: self.surface.as_mut(),
-            records: &mut self.records,
-            record_storage: &mut self.record_storage,
-            package_digest: &self.package_digest,
-            app_properties: &self.app_properties,
-            device_profile: self.device_profile,
-            key_repeat_supported: self.key_repeat_supported,
-            locale: self.locale.as_deref().unwrap_or(locale::DEFAULT_LOCALE),
-            aac_playback_supported: self.aac_playback_supported,
-            archive: &archive,
-            streams: &mut self.streams,
-            timeline: &mut self.timeline,
-            wall_clock: self.wall_clock,
-            http_transport: self.http_transport.as_deref_mut(),
-            platform_request_policy: self.platform_request_policy.as_deref(),
-            device_feedback: self.device_feedback.as_deref(),
-            host_clipboard: self.host_clipboard.as_deref(),
-            pending_platform_request: &mut self.pending_platform_request,
-            next_platform_request_sequence: &mut self.next_platform_request_sequence,
-            midlet,
-        };
+        let mut services = service_state!(self, &archive, midlet);
         self.scheduler.run_with_session(budget, &mut services)
     }
 
@@ -1076,6 +1061,7 @@ struct ServiceState<'a, 'jar, 'transport> {
     platform_request_policy: Option<&'a (dyn PlatformRequestPolicy + Send + 'static)>,
     device_feedback: Option<&'a (dyn kilox_host::DeviceFeedback + 'static)>,
     host_clipboard: Option<&'a (dyn kilox_host::HostClipboard + 'static)>,
+    vfs: Option<&'a mut vfs_slot::VfsSlot>,
     pending_platform_request: &'a mut Option<PlatformRequest>,
     next_platform_request_sequence: &'a mut u64,
     midlet: Option<&'a mut midlet::Lifecycle>,
@@ -1119,7 +1105,13 @@ impl SessionServiceHandler for ServiceState<'_, '_, '_> {
 
     fn check_permission(&self, permission: &[u16]) -> i32 {
         use kilox_host::HttpPermission;
-        // HTTP is the implemented permission-bearing MIDP connection protocol.
+        if let Some(status) = self
+            .vfs
+            .as_deref()
+            .and_then(|v| v.check_permission(permission))
+        {
+            return status;
+        }
         if !permission
             .iter()
             .copied()
@@ -1136,6 +1128,14 @@ impl SessionServiceHandler for ServiceState<'_, '_, '_> {
             Some(HttpPermission::Denied) | None => 0,
             Some(_) => -1,
         }
+    }
+
+    fn vfs(&self) -> Option<&dyn kilox_host::VirtualFileSystem> {
+        self.vfs.as_deref().map(vfs_slot::VfsSlot::vfs)
+    }
+
+    fn vfs_mut(&mut self) -> Option<&mut dyn kilox_host::VirtualFileSystem> {
+        self.vfs.as_deref_mut().map(vfs_slot::VfsSlot::vfs_mut)
     }
 
     fn aac_playback_supported(&self) -> Option<bool> {
@@ -1172,6 +1172,8 @@ impl SessionServiceHandler for ServiceState<'_, '_, '_> {
             } else {
                 b"false"
             })
+        } else if let Some(val) = self.vfs.as_deref().and_then(|v| v.system_property(key)) {
+            Some(val)
         } else {
             self.device_profile.system_property(key)
         }

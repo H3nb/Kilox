@@ -56,11 +56,11 @@ Phase 4 (Real-Workload Compatibility First; Speculative APIs On-Demand)
   Priority 2 (Lightweight MMAPI & catalog-driven vendors):
     P4.2a (Honest MMAPI properties, MetaDataControl, StopTimeControl, clean video/capture rejection) — DONE
     P4.5a (Vodafone v10 audio + Siemens Melody/MelodyComposer/Light/Vibrator) — DONE
+    P4.5c (Sandboxed JSR-75 FileConnection via VirtualFileSystem: Send + MemoryVfs) — DONE
   On-Demand (Only when triggered by real game/frontend needs):
     P4.1  (JSR-120/205 SMS & JSR-82 Bluetooth host traits)
     P4.2b (Optional VideoDecoder, CameraCapture, AudioCapture host traits)
     P4.5b (Siemens 2D Graphics: ExtendedImage, GraphicObject/Manager, Sprite, TiledBackground)
-    P4.5c (Sandboxed JSR-75 FileConnection via VirtualFileSystem: Send)
 
 Phase 5 (Multi-Profile Expansion; P5.1–P5.3 DONE)
   P5.4 (New profiles after MIDP matures: kilox-doja → kilox-wipi) ◄── NEXT (after MIDP catalog maturity)
@@ -218,8 +218,13 @@ These items are independent of feature phases and should be closed whenever the 
 - **Design when triggered:** Pure-Java `ExtendedImage`, `GraphicObject`, `GraphicObjectManager`, `Sprite`, `TiledBackground`, and `com.siemens.mp.ui.Image` bitmap helpers over MIDP `Image`/`Graphics`/`createRGBImage`.
 
 #### `P4.5c` · Sandboxed JSR-75 `FileConnection` (`VirtualFileSystem: Send`)
-- **Trigger:** Implement only when real MIDlets or a frontend require sandboxed file I/O (`microedition.io.file.FileConnection.version`).
-- **Design when triggered:** Optional `VirtualFileSystem: Send` trait in `kilox-host` strictly confined to host-provided roots (e.g., `file:///root1/`, rejecting path traversal `..` and symlink escape), wired to `FileSystemRegistry` and `Connector.open("file:///...")`, advertising JSR-75 system properties **only** when attached.
+- **Status:** Done.
+- **Primary references:** JSR-75 FileConnection Optional Package 1.0 Final Release (`javax.microedition.io.file.{FileConnection,FileSystemRegistry,FileSystemListener,ConnectionClosedException,IllegalModeException}`, RFC 2396 URL rules, system properties `microedition.io.file.FileConnection.version`, `file.separator`, `fileconn.dir.*`).
+- **Implemented (pure virtual filesystem in core, zero `std::fs` or OS handles in VM):**
+  1. **Host contract & deterministic `MemoryVfs` (`crates/kilox-host/src/vfs.rs`, `vfs/memory.rs`, `vfs/image.rs`):** Added `VirtualFileSystem: Send` positional/chunked trait, strict fail-closed `VfsPath` parser/validator (RFC 2396 `%hh` + unescaped Unicode, blocks remote hosts, `.`/`..`, `\`, `\0`, control bytes, `:`), `*`-only iterative `wildcard_match`, quota-enforced `MemoryVfs` (`BTreeMap`, `standard_phone_layout` `c/`+`e/`, `standard_generic_layout` `root1/`, `fileconn.dir.*` seeding), and CRC-32-verified binary `export_bytes`/`import_bytes`. OS directory mapping remains an optional host/frontend policy behind the same trait.
+  2. **Classlib & zero-overhead `Connector` dispatch (`classlib/src/javax/microedition/io/`, `crates/kilox-vm/src/execution/natives/vfs.rs`, `gc_budget.rs`):** Added `ConnectionClosedException`, `IllegalModeException`, pure-Java `KiloxFileConnection` + buffered 4 KiB `KiloxFileInputStream`/`KiloxFileOutputStream`, `FileSystemRegistry`, and on-demand `file:` dispatch from `Connector.open*` (zero extra frames/overhead on HTTP calls; `bundle.rs` and `http_connection.rs` both shrunk).
+  3. **Honest discovery & FFI (`crates/kilox-midp/src/session/{vfs_slot.rs,device.rs,midlet.rs}`, `crates/kilox-ffi/src/lib.rs`):** Default-deny when no VFS is attached (`FileConnection.version = null`, `ConnectionNotFoundException`, permission `0`); attaches via `MidletRuntime::set_vfs` / `EngineConfig.vfs` with `DeviceProfile::default_memory_vfs(...)`, advertising `FileConnection.version=1.0`, `file.separator=/`, `fileconn.dir.*`, and `MIDlet.checkPermission("javax.microedition.io.Connector.file.{read,write}")` only when attached.
+- **Verification:** Security/codec unit tests in `kilox-host::vfs::memory::tests`, FFI test in `crates/kilox-ffi/src/tests.rs`, and clean-room guest probe [`FileConnectionProbe.java`](../tests/fixtures/java/FileConnectionProbe.java) in [`tests/media_net_rms/file_connection_tests.rs`](../tests/media_net_rms/file_connection_tests.rs).
 
 ---
 

@@ -433,6 +433,31 @@ impl MidletRuntime {
         self.session.clear_clipboard();
     }
 
+    /// Attaches an explicit virtual filesystem for sandboxed JSR-75 `FileConnection`.
+    pub fn set_vfs<V: kilox_host::VirtualFileSystem + 'static>(&mut self, vfs: V) {
+        self.session.set_vfs(vfs);
+    }
+
+    /// Attaches a boxed virtual filesystem for sandboxed JSR-75 `FileConnection`.
+    pub fn set_vfs_box(&mut self, vfs: Box<dyn kilox_host::VirtualFileSystem>) {
+        self.session.set_vfs_box(vfs);
+    }
+
+    /// Removes the attached virtual filesystem.
+    pub fn clear_vfs(&mut self) {
+        self.session.clear_vfs();
+    }
+
+    /// Returns a shared reference to the attached virtual filesystem, if any.
+    pub fn vfs(&self) -> Option<&dyn kilox_host::VirtualFileSystem> {
+        self.session.vfs()
+    }
+
+    /// Returns a mutable reference to the attached virtual filesystem, if any.
+    pub fn vfs_mut(&mut self) -> Option<&mut dyn kilox_host::VirtualFileSystem> {
+        self.session.vfs_mut()
+    }
+
     pub fn pending_platform_request(&self) -> Option<&PlatformRequest> {
         self.session.pending_platform_request()
     }

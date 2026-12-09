@@ -241,6 +241,14 @@ pub trait SessionServiceHandler {
     fn audio_decoder(&self) -> Option<&dyn kilox_host::audio::AudioDecoder> {
         None
     }
+    /// Optional host-provided virtual filesystem for JSR-75 `FileConnection`.
+    fn vfs(&self) -> Option<&dyn kilox_host::VirtualFileSystem> {
+        None
+    }
+    /// Mutable access to the optional host-provided virtual filesystem.
+    fn vfs_mut(&mut self) -> Option<&mut dyn kilox_host::VirtualFileSystem> {
+        None
+    }
     fn http_request(
         &mut self,
         _request: &kilox_host::HttpRequest,

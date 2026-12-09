@@ -2,6 +2,7 @@
 
 mod audio_enhancements_tests;
 mod audio_playback_failure_tests;
+mod file_connection_tests;
 mod http_connection_tests;
 mod midp_midi_tests;
 mod midp_wave_tests;

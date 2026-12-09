@@ -22,6 +22,17 @@ impl DeviceProfile {
         self == Self::NokiaTouch
     }
 
+    /// Creates a profile-appropriate in-memory JSR-75 [`kilox_host::MemoryVfs`]
+    /// (`c/` + `e/` for phone profiles, `root1/` for `Generic`).
+    pub fn default_memory_vfs(self, quota_bytes: u64) -> kilox_host::MemoryVfs {
+        match self {
+            Self::Generic => kilox_host::MemoryVfs::standard_generic_layout(quota_bytes),
+            Self::SonyEricssonK800i | Self::NokiaS40 | Self::NokiaTouch | Self::Siemens => {
+                kilox_host::MemoryVfs::standard_phone_layout(quota_bytes)
+            }
+        }
+    }
+
     pub(crate) fn system_property(self, key: &[u16]) -> Option<&'static [u8]> {
         let matches = |name: &str| key.iter().copied().eq(name.encode_utf16());
         if matches("com.nokia.mid.ui.version") {

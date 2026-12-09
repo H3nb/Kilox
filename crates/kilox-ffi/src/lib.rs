@@ -15,7 +15,10 @@ use std::fmt;
 pub use kilox::session::DeviceProfile;
 pub use kilox::snapshot::{SnapshotError, SNAPSHOT_SCHEMA_VERSION};
 pub use kilox_audio::SoundBank;
-pub use kilox_host::{DeviceFeedback, HostClipboard, MultiPointerInput};
+pub use kilox_host::{
+    DeviceFeedback, HostClipboard, MemoryVfs, MultiPointerInput, VfsAccess, VfsLimits, VfsRoot,
+    VirtualFileSystem, DEFAULT_ROOT_QUOTA_BYTES,
+};
 
 use kilox::execution::{
     ExecutionError, HostObjectHandle, SchedulerActivationError, SchedulerHostPrecondition,
@@ -64,6 +67,8 @@ pub struct EngineConfig {
     pub device_feedback: Option<Box<dyn DeviceFeedback>>,
     /// Optional host callback for Nokia `Clipboard.copyToClipboard`.
     pub clipboard: Option<Box<dyn HostClipboard>>,
+    /// Optional virtual filesystem for sandboxed JSR-75 `FileConnection`.
+    pub vfs: Option<Box<dyn VirtualFileSystem>>,
 }
 
 impl Default for EngineConfig {
@@ -80,6 +85,7 @@ impl Default for EngineConfig {
             renderer_3d: None,
             device_feedback: None,
             clipboard: None,
+            vfs: None,
         }
     }
 }
@@ -364,6 +370,9 @@ impl KiloxEngine {
         }
         if let Some(clipboard) = config.clipboard {
             runtime.set_clipboard_box(clipboard);
+        }
+        if let Some(vfs) = config.vfs {
+            runtime.set_vfs_box(vfs);
         }
         let sample_rate_hz = config.audio_sample_rate_hz.max(8_000);
         let mixer = AudioMixer::new_buffered(sample_rate_hz, config.sound_bank);

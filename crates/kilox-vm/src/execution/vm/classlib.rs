@@ -124,6 +124,7 @@ pub(super) fn collect_needed_classes(
         for name in [
             super::http_connection::DATA_INPUT_STREAM,
             super::http_connection::DATA_OUTPUT_STREAM,
+            super::natives::vfs::KILOX_CONNECTOR_NAME,
         ] {
             if seen.insert(name.to_vec()) {
                 worklist.push_back(name.to_vec());

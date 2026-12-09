@@ -1000,22 +1000,20 @@ fn step_open(
             owns_monitor,
         );
     }
-    let url = match String::from_utf16(&url_units) {
-        Ok(url) => url,
-        Err(_) => {
-            return machine.throw_implicit_exception(
-                ClassId::IllegalArgumentException,
-                pc,
-                owns_monitor,
-            )
-        }
-    };
-    if url.len() > MAX_URL_BYTES {
+    let Some(url) = String::from_utf16(&url_units)
+        .ok()
+        .filter(|u| u.len() <= MAX_URL_BYTES)
+    else {
         return machine.throw_implicit_exception(
             ClassId::IllegalArgumentException,
             pc,
             owns_monitor,
         );
+    };
+    if let Some(step) = crate::execution::natives::vfs::try_dispatch_file_connector(
+        machine, call, current, start, pc, &url,
+    ) {
+        return step;
     }
     let parsed = match parse_http_url(&url) {
         Ok(parsed) => parsed,

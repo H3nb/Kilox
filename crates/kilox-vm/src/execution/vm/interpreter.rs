@@ -2177,8 +2177,8 @@ impl IntMachine {
         }
         if let Op::NativeCall(id) = instruction.op {
             let services = scheduler
-                .as_ref()
-                .and_then(|context| context.session_services.as_deref());
+                .as_mut()
+                .and_then(|context| context.reborrowed_session_services());
             match natives::invoke(id, self, current, services) {
                 Ok(result) => {
                     let frame = &mut self.frames[current];

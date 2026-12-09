@@ -653,3 +653,20 @@ fn engine_send_multi_pointer_and_optional_device_feedback_clipboard_config() {
     assert_eq!(fb_hits.load(Ordering::Relaxed), 0);
     assert_eq!(clip_hits.load(Ordering::Relaxed), 0);
 }
+
+#[test]
+fn engine_config_defaults_to_no_vfs_and_accepts_memory_vfs() {
+    assert!(EngineConfig::default().vfs.is_none());
+    let vfs = DeviceProfile::NokiaS40.default_memory_vfs(256 * 1024);
+    let config = EngineConfig {
+        device_profile: DeviceProfile::NokiaS40,
+        vfs: Some(Box::new(vfs)),
+        ..EngineConfig::default()
+    };
+    let mut engine =
+        KiloxEngine::prepare_runtime_for_class(CANVAS_JAR, b"CanvasSceneMidlet", 120, 160, config)
+            .unwrap();
+    assert_eq!(engine.boot(0).unwrap(), RunStatus::Complete);
+    assert!(engine.runtime.vfs().is_some());
+    assert_eq!(engine.runtime.vfs().unwrap().roots().len(), 2);
+}

@@ -34,10 +34,10 @@ ADVISORY_PROD_LINES = 800
 LEGACY_FILE_CEILINGS: dict[str, int] = {
     "crates/kilox-vm/src/execution/vm/interpreter.rs": 3818,
     "crates/kilox-vm/src/execution/midp_ui/ui.rs": 3180,
-    "crates/kilox-vm/src/execution/vm/bundle.rs": 3071,
+    "crates/kilox-vm/src/execution/vm/bundle.rs": 3052,
     "crates/kilox-vm/src/execution/vm/verify.rs": 3037,
     "crates/kilox-vm/src/execution/vm/hot_loop.rs": 2288,
-    "crates/kilox-vm/src/execution/midp_net_rms/http_connection.rs": 2054,
+    "crates/kilox-vm/src/execution/midp_net_rms/http_connection.rs": 2052,
     "crates/kilox-vm/src/execution/midp_media.rs": 2052,
     "crates/kilox-vm/src/execution/vm/prepare.rs": 2026,
     "crates/kilox-vm/src/execution/vm/scheduler.rs": 1936,

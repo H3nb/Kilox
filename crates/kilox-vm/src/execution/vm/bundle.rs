@@ -1410,17 +1410,22 @@ fn prepare_bundle_program_inner(
                         instruction.op = Op::StringCall(call);
                         continue;
                     }
-                    if strings::resolves_object_value(target_owner, name, descriptor) {
-                        let mut queue = BundleMethodQueue {
-                            class_files,
-                            environment: &mut environment,
-                            methods: &mut methods,
-                            queued: &mut pending,
-                            method_ids: &mut method_ids,
-                            user_method_count: &mut user_method_count,
-                            fields: &mut fields,
-                            call_sites: &mut call_sites,
+                    macro_rules! bundle_queue {
+                        () => {
+                            BundleMethodQueue {
+                                class_files,
+                                environment: &mut environment,
+                                methods: &mut methods,
+                                queued: &mut pending,
+                                method_ids: &mut method_ids,
+                                user_method_count: &mut user_method_count,
+                                fields: &mut fields,
+                                call_sites: &mut call_sites,
+                            }
                         };
+                    }
+                    if strings::resolves_object_value(target_owner, name, descriptor) {
+                        let mut queue = bundle_queue!();
                         instruction.op = Op::Call(strings::enqueue_object_value(
                             &mut queue,
                             &mut string_literals,
@@ -1449,29 +1454,21 @@ fn prepare_bundle_program_inner(
                         continue;
                     }
                     if let Some(call) = http_connection::open_call(target_owner, name, descriptor) {
-                        if !allow_session_services {
-                            return Err(error(
-                                instruction.pc,
-                                PrepareErrorKind::UnsupportedMethod(
-                                    "HTTP connections require a package session",
-                                ),
-                            ));
-                        }
-                        instruction.op = Op::HttpCall(call);
+                        let mut queue = bundle_queue!();
+                        instruction.op = natives::vfs::lower_connector_call(
+                            &mut queue,
+                            target_owner,
+                            name,
+                            descriptor,
+                            call,
+                            allow_session_services,
+                            instruction.pc,
+                        )?;
                         continue;
                     }
                     if let Some(call) = RmsCall::resolve(target_owner, name, descriptor, true) {
                         if call == RmsCall::EnumerateRecords {
-                            let mut queue = BundleMethodQueue {
-                                class_files,
-                                environment: &mut environment,
-                                methods: &mut methods,
-                                queued: &mut pending,
-                                method_ids: &mut method_ids,
-                                user_method_count: &mut user_method_count,
-                                fields: &mut fields,
-                                call_sites: &mut call_sites,
-                            };
+                            let mut queue = bundle_queue!();
                             instruction.op = Op::Call(rms_binding::enqueue_enumeration_factory(
                                 &mut queue,
                                 instruction.pc,
@@ -1481,16 +1478,7 @@ fn prepare_bundle_program_inner(
                                 call,
                                 RmsCall::AddRecord | RmsCall::SetRecord | RmsCall::DeleteRecord
                             ) {
-                                let mut queue = BundleMethodQueue {
-                                    class_files,
-                                    environment: &mut environment,
-                                    methods: &mut methods,
-                                    queued: &mut pending,
-                                    method_ids: &mut method_ids,
-                                    user_method_count: &mut user_method_count,
-                                    fields: &mut fields,
-                                    call_sites: &mut call_sites,
-                                };
+                                let mut queue = bundle_queue!();
                                 rms_binding::enqueue_event_dispatch(&mut queue, instruction.pc)?;
                             }
                             instruction.op = Op::RmsCall(call);
@@ -1498,16 +1486,7 @@ fn prepare_bundle_program_inner(
                         continue;
                     }
                     if image_stream::resolves(target_owner, name, descriptor) {
-                        let mut queue = BundleMethodQueue {
-                            class_files,
-                            environment: &mut environment,
-                            methods: &mut methods,
-                            queued: &mut pending,
-                            method_ids: &mut method_ids,
-                            user_method_count: &mut user_method_count,
-                            fields: &mut fields,
-                            call_sites: &mut call_sites,
-                        };
+                        let mut queue = bundle_queue!();
                         instruction.op =
                             Op::Call(image_stream::enqueue(&mut queue, instruction.pc)?);
                         continue;

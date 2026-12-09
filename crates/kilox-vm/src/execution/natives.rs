@@ -12,6 +12,7 @@ pub(super) mod m3g;
 mod mascot;
 mod nokia;
 mod render_target;
+pub(in crate::execution) mod vfs;
 
 use std::ops::{Deref, DerefMut};
 
@@ -170,6 +171,24 @@ pub(super) enum NativeId {
     LcduiSnapshotImage,
     LcduiEffectiveAlertTimeout,
     LcduiAlertPlaySound,
+    VfsIsSupported,
+    VfsListRoots,
+    VfsOpenCheck,
+    VfsValidateStream,
+    VfsStatLong,
+    VfsDirectorySize,
+    VfsList,
+    VfsCreateFile,
+    VfsMkdir,
+    VfsDelete,
+    VfsRename,
+    VfsTruncate,
+    VfsSetAttr,
+    VfsSetFileConnection,
+    VfsPathPart,
+    VfsReadAt,
+    VfsWriteAt,
+    VfsSync,
 }
 
 impl NativeId {
@@ -456,7 +475,7 @@ impl NativeId {
                 b"playAlertSound",
                 b"(Ljavax/microedition/lcdui/Display;I)Z",
             ) => Some(Self::LcduiAlertPlaySound),
-            _ => None,
+            _ => vfs::resolve(owner, name, descriptor),
         }
     }
 
@@ -540,7 +559,25 @@ impl NativeId {
             | Self::LcduiEffectiveAlertTimeout
             | Self::LcduiAlertPlaySound => Some(ValueType::Int),
             Self::LcduiSnapshotImage => Some(ValueType::Reference(ClassId::Image)),
-            Self::LcduiItemNotifyDirty | Self::LcduiScreenNotifyDirty => None,
+            Self::LcduiItemNotifyDirty
+            | Self::LcduiScreenNotifyDirty
+            | Self::VfsCreateFile
+            | Self::VfsMkdir
+            | Self::VfsDelete
+            | Self::VfsTruncate
+            | Self::VfsSetAttr
+            | Self::VfsSync => None,
+            Self::VfsIsSupported | Self::VfsReadAt | Self::VfsWriteAt => Some(ValueType::Int),
+            Self::VfsValidateStream | Self::VfsStatLong | Self::VfsDirectorySize => {
+                Some(ValueType::Long)
+            }
+            Self::VfsOpenCheck
+            | Self::VfsRename
+            | Self::VfsSetFileConnection
+            | Self::VfsPathPart => Some(ValueType::Reference(ClassId::String)),
+            Self::VfsListRoots | Self::VfsList => environment
+                .reference_array_of(ClassId::String)
+                .map(ValueType::Reference),
         }
     }
 }
@@ -599,8 +636,32 @@ pub(super) fn invoke(
     id: NativeId,
     machine: &mut IntMachine,
     frame_index: usize,
-    services: Option<&dyn SessionServiceHandler>,
+    services: Option<&mut dyn SessionServiceHandler>,
 ) -> Result<Option<Value>, LcduiFault> {
+    if matches!(
+        id,
+        NativeId::VfsIsSupported
+            | NativeId::VfsListRoots
+            | NativeId::VfsOpenCheck
+            | NativeId::VfsValidateStream
+            | NativeId::VfsStatLong
+            | NativeId::VfsDirectorySize
+            | NativeId::VfsList
+            | NativeId::VfsCreateFile
+            | NativeId::VfsMkdir
+            | NativeId::VfsDelete
+            | NativeId::VfsRename
+            | NativeId::VfsTruncate
+            | NativeId::VfsSetAttr
+            | NativeId::VfsSetFileConnection
+            | NativeId::VfsPathPart
+            | NativeId::VfsReadAt
+            | NativeId::VfsWriteAt
+            | NativeId::VfsSync
+    ) {
+        return vfs::invoke(id, machine, frame_index, services);
+    }
+    let services = services.as_deref();
     match id {
         NativeId::GlesTargetInfo
         | NativeId::GlesMaxPixels
@@ -760,6 +821,24 @@ pub(super) fn invoke(
         | NativeId::LcduiSnapshotImage
         | NativeId::LcduiEffectiveAlertTimeout
         | NativeId::LcduiAlertPlaySound => alert::invoke_native(id, machine, frame_index, services),
+        NativeId::VfsIsSupported
+        | NativeId::VfsListRoots
+        | NativeId::VfsOpenCheck
+        | NativeId::VfsValidateStream
+        | NativeId::VfsStatLong
+        | NativeId::VfsDirectorySize
+        | NativeId::VfsList
+        | NativeId::VfsCreateFile
+        | NativeId::VfsMkdir
+        | NativeId::VfsDelete
+        | NativeId::VfsRename
+        | NativeId::VfsTruncate
+        | NativeId::VfsSetAttr
+        | NativeId::VfsSetFileConnection
+        | NativeId::VfsPathPart
+        | NativeId::VfsReadAt
+        | NativeId::VfsWriteAt
+        | NativeId::VfsSync => Err(ExecutionError::InvalidHeapState.into()),
     }
 }
 

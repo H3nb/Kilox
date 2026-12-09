@@ -104,6 +104,13 @@ pub(in crate::execution) fn allocation_need(
         NativeId::RmsStoreListeners => Some(rms::store_listeners_allocation(frame, objects)),
         NativeId::LcduiSnapshotImage => Some(alert::snapshot_image_allocation(frame, objects)),
         NativeId::LcduiAlertPlaySound => Some(alert::play_sound_allocation()),
+        NativeId::VfsListRoots | NativeId::VfsList => Some(super::vfs::list_allocation_need(
+            id, machine, frame, services,
+        )),
+        NativeId::VfsOpenCheck
+        | NativeId::VfsRename
+        | NativeId::VfsSetFileConnection
+        | NativeId::VfsPathPart => Some(super::vfs::string_allocation_need()),
 
         // Pure query / state / host hooks that never allocate guest heap objects or exceptions.
         NativeId::RuntimeFreeMemory
@@ -117,7 +124,8 @@ pub(in crate::execution) fn allocation_need(
         | NativeId::NokiaTouchIsSupported
         | NativeId::LcduiItemNotifyDirty
         | NativeId::LcduiScreenNotifyDirty
-        | NativeId::LcduiEffectiveAlertTimeout => None,
+        | NativeId::LcduiEffectiveAlertTimeout
+        | NativeId::VfsIsSupported => None,
 
         // Hooks that may throw a guest exception (1 Throwable object) or allocate at most one object.
         NativeId::ByteArrayOutputCapacity
@@ -169,6 +177,17 @@ pub(in crate::execution) fn allocation_need(
         | NativeId::MediaMidiSetChannelVolume
         | NativeId::MediaSetStopTime
         | NativeId::MediaGetStopTime
-        | NativeId::RmsStoreVersion => Some(AllocationNeed::Object),
+        | NativeId::RmsStoreVersion
+        | NativeId::VfsValidateStream
+        | NativeId::VfsStatLong
+        | NativeId::VfsDirectorySize
+        | NativeId::VfsCreateFile
+        | NativeId::VfsMkdir
+        | NativeId::VfsDelete
+        | NativeId::VfsTruncate
+        | NativeId::VfsSetAttr
+        | NativeId::VfsReadAt
+        | NativeId::VfsWriteAt
+        | NativeId::VfsSync => Some(AllocationNeed::Object),
     }
 }

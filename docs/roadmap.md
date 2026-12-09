@@ -23,10 +23,10 @@ Development is organized around concrete, observable milestones. Use the [AI exe
   - Dual-tier bytecode engine (`hot_loop` 8-byte `HotOp` burst + canonical reference interpreter with bit-for-bit parity tests and `synchronized` fast-path optimization).
   - Durable RMS saves (`RecordStorage` / `RecordSlot`) and host-neutral audio (`kilox-audio`: built-in AOSP SONiVOX GM SoundBank + SF2 MIDI, WAV, MP3, AMR-NB, optional AAC, iMelody, SMAF, JSR-135 `MetaDataControl` & `StopTimeControl`).
   - Shared `kilox-3d` software rasterizer powering JSR-184 M3G 1.1, JSR-239 OpenGL ES 1.1/EGL, and Mascot Capsule Micro3D V3 (full packed MBAC v5 + MTRA v4/v5).
-  - Clean-room `classlib/src/` migration for `StringBuffer`, `java.io` streams, `Timer`, `RecordEnumeration`, all high-level LCDUI widgets, Nokia UI 1.0–2.0 (non-OS, `DirectGraphics`, `DeviceFeedback`, `HostClipboard`, multi-touch, and gestures), Vodafone v10 Sound (`com.vodafone.v10.sound.*`), and Siemens Audio/Feedback (`MelodyComposer`/`Melody`/`Light`/`Vibrator`).
+  - Clean-room `classlib/src/` migration for `StringBuffer`, `java.io` streams, `Timer`, `RecordEnumeration`, all high-level LCDUI widgets, Nokia UI 1.0–2.0 (non-OS, `DirectGraphics`, `DeviceFeedback`, `HostClipboard`, multi-touch, and gestures), Vodafone v10 Sound (`com.vodafone.v10.sound.*`), Siemens Audio/Feedback (`MelodyComposer`/`Melody`/`Light`/`Vibrator`), and sandboxed JSR-75 `FileConnection` (`VirtualFileSystem: Send` + deterministic `MemoryVfs`).
   - Owned `'static + Send` `kilox-ffi` embedding facade (`wasm32`-clean), ARM64 Android JNI + Vulkan host (validated on hardware), Libretro C ABI core (Core Options v2, touch overlays, rumble, rotation), and atomic binary save/load state (`kilox-vm/src/snapshot.rs` + `retro_serialize`).
   - Reproducible release performance baseline ([docs/benchmarks.md](benchmarks.md)) and consolidated integration test suites.
-- **Next:** On-demand catalog/frontend APIs (`P4.1`, `P4.2b`, `P4.5b`, `P4.5c`) as needed, and new CLDC profiles (`P5.4` DoJa/WIPI-Java) once MIDP matures.
+- **Next:** On-demand catalog/frontend APIs (`P4.1`, `P4.2b`, `P4.5b`) as needed, and new CLDC profiles (`P5.4` DoJa/WIPI-Java) once MIDP matures.
 
 ## Phase 6 — Optional Host GPU Backend (Done / Ongoing Polish)
 - Shipped `kilox-wgpu` for WGSL presentation (nearest/linear, CRT), native/HD 3D and 2D vector/Fira text rasterization (up to 16× with SSAA mipmaps and HD offscreen pool), and validated Vulkan surface lifecycle on desktop and Android.
