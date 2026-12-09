@@ -38,11 +38,7 @@ ARCHITECTURAL_EXCEPTIONS: dict[str, tuple[int, str]] = {
 # Frozen legacy ceilings for pure production Rust lines (excluding #[cfg(test)] blocks).
 # Never grow these numbers; split by responsibility and lower the ceiling whenever a file shrinks.
 LEGACY_PROD_CEILINGS: dict[str, int] = {
-    "crates/kilox-vm/src/execution/vm/class_env.rs": 1107,
-    "crates/kilox-vm/src/execution/vm/inspect.rs": 1000,
-    "crates/kilox-vm/src/execution/vm/state.rs": 903,
     "crates/kilox-vm/src/execution/vm/hot_ops.rs": 781,
-    "crates/kilox-vm/src/execution/vm/checked_exception.rs": 791,
     "crates/kilox-vm/src/execution/vm/class_reflection.rs": 779,
     "crates/kilox-vm/src/execution/vm/gc.rs": 764,
 }
