@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::*;
+use std::io::Write;
+
+fn zip_with_file(name: &str) -> Vec<u8> {
+    let mut archive = rawzip::ZipArchiveWriter::new(Vec::new());
+    let (entry, config) = archive.new_file(name).start().unwrap();
+    let mut payload = config.wrap(entry);
+    payload.write_all(b"example").unwrap();
+    let (entry, descriptor) = payload.finish().unwrap();
+    entry.finish(descriptor).unwrap();
+    archive.finish().unwrap()
+}
+
+#[test]
+fn accepts_utf8_flag_disagreement_only_for_ascii_names() {
+    let mut ascii = zip_with_file("data.txt");
+    ascii[7] ^= 0x08;
+    let archive = PackageArchive::open(&ascii).unwrap();
+    assert_eq!(
+        archive.read("data.txt").unwrap().unwrap().as_ref(),
+        b"example"
+    );
+
+    let mut unicode = zip_with_file("données.txt");
+    unicode[7] ^= 0x08;
+    assert!(matches!(
+        PackageArchive::open(&unicode),
+        Err(ArchiveError::Malformed)
+    ));
+}
+
+#[test]
+fn missing_descriptor_requires_complete_local_metadata_and_contiguous_records() {
+    let mut bytes = zip_with_file("data.txt");
+    let zip = ZipArchive::from_slice(&bytes).unwrap();
+    let header = zip.entries().next().unwrap().unwrap();
+    let central = header.central_directory_offset() as usize;
+    let eocd = zip.eocd_offset() as usize;
+    let (_, payload_end) = zip
+        .get_entry(header.wayfinder())
+        .unwrap()
+        .compressed_data_range();
+    let payload_end = payload_end as usize;
+    assert!(payload_end < central);
+
+    // Fill in the local CRC and sizes while leaving bit 3 set.
+    bytes.copy_within(central + 16..central + 28, 14);
+    let mut bad_descriptor = bytes.clone();
+    bad_descriptor[payload_end + 4] ^= 1;
+    assert!(matches!(
+        PackageArchive::open(&bad_descriptor),
+        Err(ArchiveError::Malformed)
+    ));
+
+    bytes.drain(payload_end..central);
+    let offset_field = eocd - (central - payload_end) + 16;
+    bytes[offset_field..offset_field + 4].copy_from_slice(&(payload_end as u32).to_le_bytes());
+    let archive = PackageArchive::open(&bytes).unwrap();
+    assert_eq!(
+        archive.read("data.txt").unwrap().unwrap().as_ref(),
+        b"example"
+    );
+
+    bytes[14..18].fill(0);
+    assert!(matches!(
+        PackageArchive::open(&bytes),
+        Err(ArchiveError::Malformed)
+    ));
+}
+
+fn replace_all_bytes(haystack: &mut [u8], needle: &[u8], replacement: &[u8]) {
+    assert_eq!(needle.len(), replacement.len());
+    let mut i = 0;
+    while i + needle.len() <= haystack.len() {
+        if &haystack[i..i + needle.len()] == needle {
+            haystack[i..i + needle.len()].copy_from_slice(replacement);
+            i += needle.len();
+        } else {
+            i += 1;
+        }
+    }
+}
+
+fn zip_with_entries(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut archive = rawzip::ZipArchiveWriter::new(Vec::new());
+    for &(name, contents) in entries {
+        if name.ends_with('/') && contents.is_empty() {
+            archive.new_dir(name).create().unwrap();
+        } else {
+            let (entry, config) = archive.new_file(name).start().unwrap();
+            let mut payload = config.wrap(entry);
+            payload.write_all(contents).unwrap();
+            let (entry, descriptor) = payload.finish().unwrap();
+            entry.finish(descriptor).unwrap();
+        }
+    }
+    archive.finish().unwrap()
+}
+
+#[test]
+fn accepts_root_dot_dir_leading_dot_slash_and_identical_duplicates() {
+    let manifest = b"Manifest-Version: 1.0\r\nMIDlet-Name: Demo\r\n";
+    let mut bytes = zip_with_entries(&[
+        ("META-INF/", b""),
+        ("META-INF/MANIFEST.MF", manifest),
+        ("d/", b""),
+        ("META-INF/", b""),
+        ("META-INF/MANIFEST.MF", manifest),
+        ("p/icons/app.png", b"PNG"),
+    ]);
+    // Patch placeholder names to the exact legacy JAR names (`./` and `./icons/app.png`).
+    replace_all_bytes(&mut bytes, b"d/", b"./");
+    replace_all_bytes(&mut bytes, b"p/icons/app.png", b"./icons/app.png");
+
+    let archive = PackageArchive::open(&bytes).unwrap();
+    assert_eq!(
+        archive.names().collect::<Vec<_>>(),
+        ["META-INF/MANIFEST.MF", "icons/app.png"]
+    );
+    assert_eq!(
+        archive
+            .read("META-INF/MANIFEST.MF")
+            .unwrap()
+            .unwrap()
+            .as_ref(),
+        manifest
+    );
+    assert_eq!(
+        archive.read("icons/app.png").unwrap().unwrap().as_ref(),
+        b"PNG"
+    );
+}
+
+#[test]
+fn rejects_non_empty_root_dot_dir_dot_traversal_and_conflicting_duplicates() {
+    let mut non_empty_dot = zip_with_entries(&[("dx", b"x")]);
+    replace_all_bytes(&mut non_empty_dot, b"dx", b"./");
+    assert_eq!(
+        PackageArchive::open(&non_empty_dot).unwrap_err(),
+        ArchiveError::Malformed
+    );
+
+    for (placeholder, invalid) in [
+        ("x/xx/escape", "./../escape"),
+        ("dir/x/file", "dir/./file"),
+        ("z", "."),
+        ("x/x/file", "././file"),
+    ] {
+        let mut bytes = zip_with_entries(&[(placeholder, b"x")]);
+        replace_all_bytes(&mut bytes, placeholder.as_bytes(), invalid.as_bytes());
+        assert_eq!(
+            PackageArchive::open(&bytes).unwrap_err(),
+            ArchiveError::InvalidName,
+            "expected InvalidName for {invalid:?}"
+        );
+    }
+
+    let conflicting = zip_with_entries(&[
+        ("META-INF/MANIFEST.MF", b"Manifest-Version: 1.0\r\n"),
+        ("META-INF/MANIFEST.MF", b"Manifest-Version: 2.0\r\n"),
+    ]);
+    assert_eq!(
+        PackageArchive::open(&conflicting).unwrap_err(),
+        ArchiveError::DuplicateName
+    );
+}

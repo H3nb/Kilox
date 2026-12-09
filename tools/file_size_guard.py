@@ -90,29 +90,7 @@ LEGACY_PROD_CEILINGS: dict[str, int] = {
 }
 
 # Frozen legacy ceilings for inline #[cfg(test)] lines embedded in production Rust files (> 150).
-LEGACY_INLINE_TEST_CEILINGS: dict[str, int] = {
-    "crates/kilox-audio/src/lib.rs": 665,
-    "crates/kilox-vm/src/execution/vm/gc.rs": 610,
-    "crates/kilox-3d/src/mascot/primitive.rs": 579,
-    "crates/kilox-vm/src/execution/cldc/byte_io.rs": 513,
-    "crates/kilox-3d/src/mascot/model.rs": 376,
-    "crates/kilox-vm/src/execution/vm/bundle.rs": 305,
-    "crates/kilox-desktop/src/gpu_3d.rs": 279,
-    "crates/kilox-libretro/src/input.rs": 257,
-    "crates/kilox-3d/src/mascot/action.rs": 256,
-    "crates/kilox-desktop/src/config.rs": 248,
-    "crates/kilox-desktop/src/session.rs": 226,
-    "crates/kilox-vm/src/execution/vm/verify.rs": 215,
-    "crates/kilox-audio/src/smf_sequencer.rs": 213,
-    "crates/kilox-graphics/src/graphics.rs": 208,
-    "crates/kilox-audio/src/decode/wave.rs": 197,
-    "crates/kilox-classfile/src/archive.rs": 169,
-    "crates/kilox-audio/src/metadata.rs": 163,
-    "crates/kilox-graphics/src/graphics/image.rs": 163,
-    "crates/kilox-vm/src/execution/midp_ui/form.rs": 159,
-    "crates/kilox-vm/src/execution/cldc/strings.rs": 157,
-    "crates/kilox-vm/src/execution/vm/stack_map.rs": 153,
-}
+LEGACY_INLINE_TEST_CEILINGS: dict[str, int] = {}
 
 # Frozen legacy ceilings for parent/module-root Rust files (lib.rs, mod.rs, or foo.rs with prod submodules) (> 400).
 LEGACY_PARENT_CEILINGS: dict[str, int] = {
