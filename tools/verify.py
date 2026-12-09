@@ -41,7 +41,7 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "crates/kilox-vm/src/execution/midp_media.rs": 2052,
     "crates/kilox-vm/src/execution/vm/prepare.rs": 2026,
     "crates/kilox-vm/src/execution/vm/scheduler.rs": 1936,
-    "crates/kilox-vm/src/execution/vm/gc.rs": 1501,
+    "crates/kilox-vm/src/execution/vm/gc.rs": 1392,
     "crates/kilox-vm/src/execution/cldc/byte_io.rs": 1444,
     "crates/kilox-3d/src/mascot/model.rs": 1418,
     "crates/kilox-3d/src/mascot/primitive.rs": 1381,

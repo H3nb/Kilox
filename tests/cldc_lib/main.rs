@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+mod boxed_integral_tests;
+mod byte_array_input_guest;
+mod byte_array_output_backend_tests;
+mod byte_array_output_guest;
+mod class_resource_guest;
+mod classlib_runtime_tests;
+mod data_input_guest;
+mod data_output_guest;
+mod double_text_tests;
+mod enumeration_tests;
+mod guest_math_tests;
+mod guest_string_tests;
+mod hashtable_guest;
+mod input_stream_reader_guest;
+mod midp_timer_tests;
+mod object_methods_guest;
+mod object_string_guest;
+mod print_stream_tests;
+mod random_backend_tests;
+mod random_guest_tests;
+mod reader_guest;
+mod resource_stream_tests;
+mod stack_guest;
+mod string_backend_tests;
+mod string_buffer_capacity_tests;
+mod string_buffer_object_tests;
+mod string_buffer_tests;
+mod string_index_of_guest_tests;
+mod system_properties_guest;
+mod vector_enumeration_guest;
+mod vector_guest;
+mod vector_search_guest;
+mod writer_guest;

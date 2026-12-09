@@ -301,9 +301,10 @@ fn indexed_fan_reverse_depth_and_texture_retention() {
 
 #[test]
 fn gpu_validation_and_device_loss_return_typed_errors() {
-    let Some((_serial, mut gpu)) = renderer() else {
+    let Some((_serial, device, queue)) = crate::tests::fresh_test_device() else {
         return;
     };
+    let mut gpu = WgpuRenderer3d::new(device, queue).expect("compile fixed-function GPU shaders");
     let p = positions(0.);
     let triangle = quad(&p, [255; 4]);
     let base = PipelineState3d {

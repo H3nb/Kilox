@@ -23,7 +23,7 @@ use super::midp_net_rms::{
     http_connection, rms, rms_binding, RmsCall, RmsMutation, RmsServiceError,
 };
 use super::midp_ui::{
-    alert, command, font, form, form_binding, form_items, game_canvas_binding, image_stream,
+    command, font, form, form_binding, form_items, game_canvas_binding, image_stream,
     is_lcdui_object_class, lcdui, nokia_touch, ui, CommandCall, CommandConstructor, GameCanvasCall,
     LcduiCall, LcduiFault,
 };

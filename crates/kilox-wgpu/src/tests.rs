@@ -1,17 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::sync::{mpsc, Mutex, MutexGuard, PoisonError};
+use std::sync::{mpsc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use kilox_host::Point;
 
 use super::{render3d::block_on, *};
 
-pub(crate) fn test_device() -> Option<(MutexGuard<'static, ()>, wgpu::Device, wgpu::Queue)> {
-    // Parallel adapters can exhaust the driver's GPU allocations even for
-    // small targets. Keep each test's device alive under the same guard.
-    static DEVICE_TEST: Mutex<()> = Mutex::new(());
-    let serial = DEVICE_TEST.lock().unwrap_or_else(PoisonError::into_inner);
+fn open_test_device() -> Option<(wgpu::Device, wgpu::Queue)> {
     let instance = create_instance().expect("wgpu built with a backend on this test platform");
     let (adapter, device, queue) = match block_on(request_device(&instance, None)) {
         Ok(device) => device,
@@ -37,6 +33,24 @@ pub(crate) fn test_device() -> Option<(MutexGuard<'static, ()>, wgpu::Device, wg
         "offscreen adapter: {} ({:?}, {:?})",
         info.name, info.backend, info.device_type
     );
+    Some((device, queue))
+}
+
+static DEVICE_TEST: Mutex<()> = Mutex::new(());
+
+/// Shares one process-wide offscreen GPU device across serialized tests to avoid
+/// repeated Vulkan/DX12 adapter & device creation overhead.
+pub(crate) fn test_device() -> Option<(MutexGuard<'static, ()>, wgpu::Device, wgpu::Queue)> {
+    let serial = DEVICE_TEST.lock().unwrap_or_else(PoisonError::into_inner);
+    static SHARED_DEVICE: OnceLock<Option<(wgpu::Device, wgpu::Queue)>> = OnceLock::new();
+    let (device, queue) = SHARED_DEVICE.get_or_init(open_test_device).as_ref()?;
+    Some((serial, device.clone(), queue.clone()))
+}
+
+/// Opens a dedicated GPU device for tests that intentionally destroy/lose the device.
+pub(crate) fn fresh_test_device() -> Option<(MutexGuard<'static, ()>, wgpu::Device, wgpu::Queue)> {
+    let serial = DEVICE_TEST.lock().unwrap_or_else(PoisonError::into_inner);
+    let (device, queue) = open_test_device()?;
     Some((serial, device, queue))
 }
 

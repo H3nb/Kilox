@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#![forbid(unsafe_code)]
 //! Host-neutral media decoding, audio mixing, and SoundFont SF2 MIDI synthesis.
+#![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+)]
 
 mod aac_voice;
 mod decode;
@@ -16,14 +20,10 @@ mod smf_sequencer;
 mod soundfont;
 
 use std::fmt;
-#[cfg(feature = "std-fs")]
-use std::fs::File;
-#[cfg(feature = "std-fs")]
-use std::io::BufReader;
 use std::io::{self, Cursor, Read};
-#[cfg(feature = "std-fs")]
-use std::path::Path;
 use std::sync::{Arc, Mutex};
+#[cfg(feature = "std-fs")]
+use std::{fs::File, io::BufReader, path::Path};
 
 pub use kilox_host::LiveMidiEvent;
 use rustysynth::{MidiFileError, SoundFont, SoundFontError, SynthesizerError};

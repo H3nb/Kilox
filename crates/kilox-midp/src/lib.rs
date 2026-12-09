@@ -3,6 +3,10 @@
 //! resource streams, and durable RMS storage boundary for Kilox.
 
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+)]
 
 pub use kilox_classfile::{archive, classfile, descriptor};
 pub use kilox_graphics::graphics;

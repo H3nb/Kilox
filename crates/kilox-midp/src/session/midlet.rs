@@ -805,7 +805,9 @@ impl MidletRuntime {
             return Ok(());
         };
         let scheduler = self.session.scheduler();
-        let id = scheduler.thread_id_at(0).expect("MIDlet root slot");
+        let Some(id) = scheduler.thread_id_at(0) else {
+            return self.fail(MidletFault::InvalidCompletion);
+        };
         let Some(outcome) = scheduler.thread_terminal_outcome(id) else {
             return Ok(());
         };
@@ -813,7 +815,9 @@ impl MidletRuntime {
             match outcome {
                 SchedulerTerminalOutcome::ReturnedVoid => {}
                 SchedulerTerminalOutcome::Uncaught(object) => {
-                    let name = scheduler.launch_method_signature(0).expect("MIDlet root").0;
+                    let Some((name, _)) = scheduler.launch_method_signature(0) else {
+                        return self.fail(MidletFault::InvalidCompletion);
+                    };
                     if !notification_exception_supported(scheduler, name, object) {
                         return self.fail(MidletFault::UnsupportedException(object));
                     }

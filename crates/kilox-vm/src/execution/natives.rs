@@ -6,6 +6,7 @@
 //! registry and execute through `Op::NativeCall(NativeId)` instead of adding
 //! per-class `Op` or `ClassId` enum variants.
 
+pub(super) mod gc_budget;
 mod gles;
 pub(super) mod m3g;
 mod mascot;

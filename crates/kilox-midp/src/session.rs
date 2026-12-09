@@ -372,28 +372,25 @@ impl HeadlessSession {
         accepted: bool,
         midlet_exited: bool,
     ) -> Result<Option<PlatformRequest>, PlatformRequestError> {
-        let pending = self
-            .pending_platform_request
-            .as_ref()
-            .ok_or(PlatformRequestError::NoPendingRequest)?;
+        let Some(pending) = self.pending_platform_request.take() else {
+            return Err(PlatformRequestError::NoPendingRequest);
+        };
         if pending.sequence != sequence {
+            self.pending_platform_request = Some(pending);
             return Err(PlatformRequestError::StaleRequest);
         }
         if accepted
             && pending.disposition == PlatformRequestDisposition::AfterMidletExit
             && !midlet_exited
         {
+            self.pending_platform_request = Some(pending);
             return Err(PlatformRequestError::MidletNotExited);
         }
-        let pending = self.pending_platform_request.take().expect("checked above");
         Ok(accepted.then_some(pending))
     }
 
-    /// Activates a visible Canvas, Form, List or Alert command for the run or step driver.
-    ///
-    /// The default Alert listener requests a return to the previous screen.
-    ///
-    /// Both handles belong to this session. A busy UI reports ContextStillActive.
+    /// Activates a visible Canvas, Form, List or Alert command (default Alert returns to previous screen).
+    /// Both handles belong to this session; a busy UI reports `ContextStillActive`.
     pub fn activate_command(
         &mut self,
         displayable: HostObjectHandle,
@@ -542,6 +539,7 @@ impl HeadlessSession {
     }
 
     /// CPU raster. With a resident backend, use `read_surface` for current pixels.
+    #[allow(clippy::expect_used)] // INVARIANT: session owns `surface` or VM `ui_surface`.
     pub fn surface(&self) -> &Surface {
         self.surface
             .as_ref()
