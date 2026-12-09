@@ -5,6 +5,7 @@
 //! 5.5 and chapter 6.
 
 mod cldc;
+mod midp_arena;
 mod midp_media;
 mod midp_net_rms;
 mod midp_ui;

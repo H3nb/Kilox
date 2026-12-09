@@ -158,7 +158,8 @@ impl SchedulerMachine {
         let target = ui.pending.flatten().or(ui.current);
         let foreground = ui.desired_foreground
             && self.ui_foreground_override.unwrap_or(ui.started)
-            && target.is_some_and(|id| ui.can_show(&self.engine.objects, id));
+            && target
+                .is_some_and(|id| ui.can_show(&self.engine.objects, &self.engine.midp_arena, id));
         if let Some(shown) = ui.canvases.iter().find(|c| c.shown).map(|c| c.id) {
             if Some(shown) != target || !foreground {
                 self.start_ui_callback(ui, shown, 5, OwnedCallbackArgument::None)?;

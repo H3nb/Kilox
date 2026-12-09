@@ -9,14 +9,15 @@ use kilox_graphics::graphics::{GraphicsState, StrokeStyle};
 use super::super::media::{read_player, write_player};
 use super::{
     read_object_id_vec, read_opt_object_id, read_value, write_object_id_vec, write_opt_object_id,
-    write_value, MAX_RESOURCE_PATH_BYTES, MAX_STORE_NAME_BYTES, MAX_UI_COLLECTION,
+    write_value, MAX_RESOURCE_PATH_BYTES, MAX_UI_COLLECTION,
 };
 use crate::archive::MAX_ENTRY_BYTES;
 use crate::class_library::string::JavaString;
 use crate::execution::cldc::{package_input, strings};
-use crate::execution::midp_ui::{font, form, form_items};
+use crate::execution::midp_ui::{form, form_items};
 use crate::execution::vm::{
     ArrayKind, ClassId, ExecutionError, GraphicsTarget, MidletHeapLimits, ObjectBody, ObjectId,
+    TAG_DISPLAY, TAG_FONT, TAG_RECORD_STORE,
 };
 use crate::graphics::image::RasterImage;
 use crate::snapshot::{Decoder, Encoder, SnapshotError};
@@ -162,9 +163,10 @@ pub(super) fn write_object_body(
             enc.write_bool(image.is_mutable())?;
             enc.write_surface(image.surface())?;
         }
-        ObjectBody::Display { midlet } => {
-            enc.write_u8(13)?;
-            enc.write_var_u64(midlet.0)?;
+        ObjectBody::ProfileHandle { tag, slot } => {
+            enc.write_u8(19)?;
+            enc.write_u16(*tag)?;
+            enc.write_u32(*slot)?;
         }
         ObjectBody::Form(form) => {
             enc.write_u8(14)?;
@@ -193,16 +195,6 @@ pub(super) fn write_object_body(
         ObjectBody::Player(player) => {
             enc.write_u8(15)?;
             write_player(enc, player)?;
-        }
-        ObjectBody::RecordStore {
-            name,
-            opens,
-            listeners,
-        } => {
-            enc.write_u8(16)?;
-            enc.write_str(name)?;
-            enc.write_u32(*opens)?;
-            write_object_id_vec(enc, listeners)?;
         }
         ObjectBody::Graphics {
             target,
@@ -233,13 +225,6 @@ pub(super) fn write_object_body(
                 StrokeStyle::Dotted => 1,
             })?;
             write_opt_object_id(enc, *font)?;
-        }
-        ObjectBody::Font(spec) => {
-            enc.write_u8(18)?;
-            let (face, style, size) = spec.parts();
-            enc.write_u8(face)?;
-            enc.write_u8(style)?;
-            enc.write_u8(size)?;
         }
     }
     Ok(())
@@ -417,14 +402,13 @@ where
                 surface, mutable,
             )))
         }
-        13 => {
-            let midlet = dec.read_var_u64()?;
-            if midlet == 0 {
-                return Err(SnapshotError::InvalidState);
+        19 => {
+            let tag = dec.read_u16()?;
+            if !matches!(tag, TAG_DISPLAY | TAG_RECORD_STORE | TAG_FONT) {
+                return Err(SnapshotError::CorruptData);
             }
-            Ok(ObjectBody::Display {
-                midlet: ObjectId(midlet),
-            })
+            let slot = dec.read_u32()?;
+            Ok(ObjectBody::ProfileHandle { tag, slot })
         }
         14 => {
             let len = dec.read_usize(expected_fields)?;
@@ -476,16 +460,6 @@ where
             }))
         }
         15 => Ok(ObjectBody::Player(read_player(dec)?)),
-        16 => {
-            let name = dec.read_string(MAX_STORE_NAME_BYTES)?;
-            let opens = dec.read_u32()?;
-            let listeners = read_object_id_vec(dec, MAX_UI_COLLECTION)?;
-            Ok(ObjectBody::RecordStore {
-                name,
-                opens,
-                listeners,
-            })
-        }
         17 => {
             let target = match dec.read_u8()? {
                 0 => {
@@ -527,14 +501,6 @@ where
                 state,
                 font,
             })
-        }
-        18 => {
-            let face = dec.read_u8()?;
-            let style = dec.read_u8()?;
-            let size = dec.read_u8()?;
-            let spec =
-                font::FontSpec::from_parts(face, style, size).ok_or(SnapshotError::InvalidState)?;
-            Ok(ObjectBody::Font(spec))
         }
         _ => Err(SnapshotError::CorruptData),
     }

@@ -8,8 +8,8 @@ use super::state::{UiServiceBatch, UiServiceWaiter};
 use crate::class_library::string::JavaString;
 use crate::execution::cldc::strings;
 use crate::execution::vm::{
-    heap_object, ClassId, ExecutionError, GraphicsTarget, IntMachine, NativeFault, ObjectBody,
-    ObjectId, ObjectRecord, SessionServiceHandler, TraceCategory, Value,
+    heap_object, ClassId, DisplayProfile, ExecutionError, GraphicsTarget, IntMachine, NativeFault,
+    ObjectBody, ObjectId, ObjectRecord, SessionServiceHandler, TraceCategory, Value, TAG_DISPLAY,
 };
 use crate::surface::{Point, Rect};
 
@@ -55,8 +55,9 @@ impl IntMachine {
         match call {
             UiCall::GetDisplay => {
                 if let Some(id) = ui.display {
-                    if heap_object(&self.objects, id).expect("live object").body
-                        != (ObjectBody::Display { midlet: receiver })
+                    if self
+                        .profile_display(id)
+                        .is_none_or(|display| display.midlet != receiver)
                     {
                         return Err(ExecutionError::UnsupportedClassOperation.into());
                     }
@@ -69,11 +70,17 @@ impl IntMachine {
                     .try_reserve(1)
                     .map_err(|_| ExecutionError::AllocationFailed)?;
                 let id = self.available_object_id()?;
+                let slot = self
+                    .midp_arena
+                    .insert_display(DisplayProfile { midlet: receiver });
                 self.push_non_user_object(ObjectRecord {
                     id,
                     class: ClassId::Display,
                     construction_complete: true,
-                    body: ObjectBody::Display { midlet: receiver },
+                    body: ObjectBody::ProfileHandle {
+                        tag: TAG_DISPLAY,
+                        slot,
+                    },
                     throwable_trace: None,
                 });
                 self.ui.as_mut().expect("UI").display = Some(id);

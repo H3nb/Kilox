@@ -4,8 +4,8 @@ use crate::class_library::string::JavaString;
 use crate::execution::cldc::strings::StringFault;
 use crate::execution::vm::{
     heap_object, heap_object_mut, ClassId, ExecutionError, IntFrame, IntMachine, MachineOutcome,
-    ObjectBody, ObjectId, ObjectRecord, SchedulerInstructionContext, SessionServiceHandler, Step,
-    TraceCategory, Value, MAX_FRAMES,
+    ObjectBody, ObjectId, ObjectRecord, RecordStoreProfile, SchedulerInstructionContext,
+    SessionServiceHandler, Step, TraceCategory, Value, MAX_FRAMES, TAG_RECORD_STORE,
 };
 use crate::records::RecordError;
 
@@ -97,10 +97,9 @@ impl IntMachine {
                     _ => None,
                 };
                 if let Some((store, record_id, event)) = changed {
-                    let has_listeners = matches!(
-                        heap_object(&self.objects, store).map(|object| &object.body),
-                        Some(ObjectBody::RecordStore { listeners, .. }) if !listeners.is_empty()
-                    );
+                    let has_listeners = self
+                        .profile_record_store(store)
+                        .is_some_and(|store| !store.listeners.is_empty());
                     if has_listeners {
                         return self.push_rms_event_dispatch(
                             store,
@@ -155,7 +154,7 @@ impl IntMachine {
             }
             RmsCall::DeleteRecordStore => {
                 let name = self.rms_name(args[0])?;
-                if open_handle(&self.objects, &name).is_some() {
+                if open_handle(&self.objects, &self.midp_arena, &name).is_some() {
                     return Err(RmsFault::Guest(ClassId::RecordStoreException));
                 }
                 if !records(services)?.store_names().any(|store| store == name) {
@@ -226,59 +225,49 @@ impl IntMachine {
                 Value::Object(id) => id,
                 _ => return Err(ExecutionError::InvalidHeapState.into()),
             };
-            let object = heap_object_mut(&mut self.objects, receiver)
-                .ok_or(ExecutionError::InvalidHeapState)?;
-            let ObjectBody::RecordStore {
-                opens, listeners, ..
-            } = &mut object.body
-            else {
+            let Some(store) = self.profile_record_store_mut(receiver) else {
                 return Err(ExecutionError::InvalidHeapState.into());
             };
             match call {
                 RmsCall::AddRecordListener => {
-                    if *opens != 0 && !listeners.contains(&listener) {
-                        listeners
+                    if store.opens != 0 && !store.listeners.contains(&listener) {
+                        store
+                            .listeners
                             .try_reserve(1)
                             .map_err(|_| ExecutionError::AllocationFailed)?;
-                        listeners.push(listener);
+                        store.listeners.push(listener);
                     }
                 }
                 RmsCall::RemoveRecordListener => {
-                    listeners.retain(|&registered| registered != listener);
+                    store.listeners.retain(|&registered| registered != listener);
                 }
                 _ => {}
             }
             return Ok(None);
         }
-        let Some(ObjectRecord {
-            body: ObjectBody::RecordStore { name, opens, .. },
-            ..
-        }) = heap_object(&self.objects, receiver)
-        else {
+        let Some(store) = self.profile_record_store(receiver) else {
             return Err(ExecutionError::InvalidHeapState.into());
         };
-        if *opens == 0 {
+        if store.opens == 0 {
             return Err(RmsFault::Guest(ClassId::RecordStoreNotOpenException));
         }
-        if !records(services)?.store_names().any(|store| store == name) {
+        if !records(services)?
+            .store_names()
+            .any(|existing| existing == store.name)
+        {
             return Err(RmsFault::Guest(ClassId::RecordStoreNotOpenException));
         }
         if call == RmsCall::CloseRecordStore {
-            let object = heap_object_mut(&mut self.objects, receiver)
-                .ok_or(ExecutionError::InvalidHeapState)?;
-            let ObjectBody::RecordStore {
-                opens, listeners, ..
-            } = &mut object.body
-            else {
+            let Some(store) = self.profile_record_store_mut(receiver) else {
                 return Err(ExecutionError::InvalidHeapState.into());
             };
-            *opens -= 1;
-            if *opens == 0 {
-                listeners.clear();
+            store.opens -= 1;
+            if store.opens == 0 {
+                store.listeners.clear();
             }
             return Ok(None);
         }
-        let name = name.as_str();
+        let name = &store.name;
         match call {
             RmsCall::AddRecord => {
                 let payload = payload(&self.objects, args[1], int(args[2])?, int(args[3])?)?;
@@ -435,16 +424,15 @@ impl IntMachine {
         if !exists && !create {
             return Err(RmsFault::Guest(ClassId::RecordStoreNotFoundException));
         }
-        if let Some(id) = open_handle(&self.objects, &name) {
+        if let Some(id) = open_handle(&self.objects, &self.midp_arena, &name) {
             if !exists {
                 return Err(RmsFault::Guest(ClassId::RecordStoreException));
             }
-            let object =
-                heap_object_mut(&mut self.objects, id).ok_or(ExecutionError::InvalidHeapState)?;
-            let ObjectBody::RecordStore { opens, .. } = &mut object.body else {
+            let Some(store) = self.profile_record_store_mut(id) else {
                 return Err(ExecutionError::InvalidHeapState.into());
             };
-            *opens = opens
+            store.opens = store
+                .opens
                 .checked_add(1)
                 .ok_or(RmsFault::Guest(ClassId::RecordStoreException))?;
             return Ok(id);
@@ -459,15 +447,19 @@ impl IntMachine {
         if !exists {
             services.rms_mutate(RmsMutation::Create(&name))?;
         }
+        let slot = self.midp_arena.insert_record_store(RecordStoreProfile {
+            name,
+            opens: 1,
+            listeners: Vec::new(),
+        });
         self.push_non_user_object(ObjectRecord {
             id,
             class: ClassId::RecordStore,
             construction_complete: true,
             throwable_trace: None,
-            body: ObjectBody::RecordStore {
-                name,
-                opens: 1,
-                listeners: Vec::new(),
+            body: ObjectBody::ProfileHandle {
+                tag: TAG_RECORD_STORE,
+                slot,
             },
         });
         Ok(id)

@@ -344,6 +344,8 @@ fn owned_graphics_and_display_edges_mark_their_heap_targets() {
     let image_state = GraphicsState::new(image.surface());
     let screen = Surface::new(1, 1, 0xff00_0000).unwrap();
     let screen_state = GraphicsState::new(&screen);
+    let mut arena = MidpObjectArena::new();
+    let display_slot = arena.insert_display(DisplayProfile { midlet });
     let objects = vec![
         ObjectRecord {
             id: midlet,
@@ -357,7 +359,10 @@ fn owned_graphics_and_display_edges_mark_their_heap_targets() {
             class: ClassId::Display,
             construction_complete: true,
             throwable_trace: None,
-            body: ObjectBody::Display { midlet },
+            body: ObjectBody::ProfileHandle {
+                tag: TAG_DISPLAY,
+                slot: display_slot,
+            },
         },
         ObjectRecord {
             id: image_id,
@@ -405,7 +410,7 @@ fn owned_graphics_and_display_edges_mark_their_heap_targets() {
     ];
     let objects = super::heap::ObjectHeap::from_vec(objects);
     let environment = ClassEnvironment::test_environment();
-    let mut marker = Marker::new(&objects, &environment, None).unwrap();
+    let mut marker = Marker::new(&objects, &arena, &environment, None).unwrap();
     marker.object(display).unwrap();
     marker.object(image_graphics).unwrap();
     marker.object(screen_graphics).unwrap();
@@ -434,12 +439,13 @@ fn canvas_commands_and_listener_are_heap_edges() {
     ui.canvases.push(canvas);
 
     let objects = super::heap::ObjectHeap::from_vec(objects);
+    let arena = MidpObjectArena::new();
     let environment = ClassEnvironment::test_environment();
-    let mut marker = Marker::new(&objects, &environment, None).unwrap();
+    let mut marker = Marker::new(&objects, &arena, &environment, None).unwrap();
     marker.object(ObjectId(1)).unwrap();
     assert_eq!(marker.finish(Some(&ui)).unwrap().reclaimed, 0);
     assert_eq!(
-        Marker::new(&objects, &environment, None)
+        Marker::new(&objects, &arena, &environment, None)
             .unwrap()
             .finish(Some(&ui))
             .unwrap()

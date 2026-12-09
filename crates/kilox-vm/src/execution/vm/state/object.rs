@@ -36,22 +36,19 @@ pub(in crate::execution) enum ObjectBody {
         interned: bool,
     },
     Image(RasterImage),
-    Display {
-        midlet: ObjectId,
-    },
     Form(form::FormState),
     Player(media::Player),
-    RecordStore {
-        name: String,
-        opens: u32,
-        listeners: Vec<ObjectId>,
-    },
     Graphics {
         target: GraphicsTarget,
         state: GraphicsState,
         font: Option<ObjectId>,
     },
-    Font(font::FontSpec),
+    /// Payload lives in `MidpObjectArena` (see `execution::midp_arena`);
+    /// `tag` selects the slab and `slot` indexes it deterministically.
+    ProfileHandle {
+        tag: u16,
+        slot: u32,
+    },
 }
 
 pub(in crate::execution) fn user_instance_field_slots(objects: &[ObjectRecord]) -> Option<usize> {
@@ -144,11 +141,9 @@ impl ObjectRecord {
             | ObjectBody::String { .. }
             | ObjectBody::Image(_)
             | ObjectBody::Graphics { .. }
-            | ObjectBody::Font(_)
-            | ObjectBody::Display { .. }
+            | ObjectBody::ProfileHandle { .. }
             | ObjectBody::Form(_)
-            | ObjectBody::Player(_)
-            | ObjectBody::RecordStore { .. } => 0,
+            | ObjectBody::Player(_) => 0,
             ObjectBody::IntArray(values) => values.len() * 4,
             ObjectBody::ByteArray(values) => values.len(),
             ObjectBody::BooleanArray(values) => values.len(),
@@ -168,11 +163,9 @@ impl ObjectRecord {
             | ObjectBody::String { .. }
             | ObjectBody::Image(_)
             | ObjectBody::Graphics { .. }
-            | ObjectBody::Font(_)
-            | ObjectBody::Display { .. }
+            | ObjectBody::ProfileHandle { .. }
             | ObjectBody::Form(_)
-            | ObjectBody::Player(_)
-            | ObjectBody::RecordStore { .. } => None,
+            | ObjectBody::Player(_) => None,
             ObjectBody::IntArray(values) => Some(values.len()),
             ObjectBody::ByteArray(values) => Some(values.len()),
             ObjectBody::BooleanArray(values) => Some(values.len()),

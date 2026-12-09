@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::execution::vm::{
-    ClassId, ExecutionError, ObjectBody, ObjectId, ObjectRecord, SessionServiceHandler,
+    profile_handle, ClassId, ExecutionError, MidpObjectArena, ObjectId, ObjectRecord,
+    SessionServiceHandler, TAG_RECORD_STORE,
 };
 use crate::records::{RecordError, SessionRecords};
 
@@ -60,12 +61,15 @@ fn records(services: &dyn SessionServiceHandler) -> Result<&SessionRecords, RmsF
         .ok_or(ExecutionError::SessionServiceUnavailable.into())
 }
 
-fn open_handle(objects: &[ObjectRecord], target: &str) -> Option<ObjectId> {
-    objects.iter().find_map(|object| match &object.body {
-        ObjectBody::RecordStore { name, opens, .. } if *opens != 0 && name == target => {
-            Some(object.id)
-        }
-        _ => None,
+fn open_handle(
+    objects: &[ObjectRecord],
+    arena: &MidpObjectArena,
+    target: &str,
+) -> Option<ObjectId> {
+    objects.iter().find_map(|object| {
+        let (tag, slot) = profile_handle(&object.body)?;
+        let store = arena.record_store(slot)?;
+        (tag == TAG_RECORD_STORE && store.opens != 0 && store.name == target).then_some(object.id)
     })
 }
 

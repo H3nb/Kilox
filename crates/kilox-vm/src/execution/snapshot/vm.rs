@@ -165,7 +165,7 @@ impl SchedulerMachine {
 
         let engine = &self.engine;
         enc.write_u64(engine.next_object_id)?;
-        write_heap(enc, &engine.objects)?;
+        write_heap(enc, &engine.objects, &engine.midp_arena)?;
 
         write_frames(enc, &engine.frames)?;
         enc.write_usize(engine.literal_string_ids.len())?;
@@ -272,6 +272,7 @@ impl SchedulerMachine {
         engine.exited_method_monitors.clear();
         let object_count = staged.heap.heap.len();
         engine.objects = staged.heap.heap;
+        engine.midp_arena = staged.heap.arena;
         engine.string_bytes = staged.heap.string_bytes;
         engine.image_bytes = staged.heap.image_bytes;
         engine.fixed_array_bytes = staged.heap.fixed_array_bytes;

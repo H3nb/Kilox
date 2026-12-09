@@ -99,9 +99,14 @@ pub(in crate::execution) fn allocation_need(
         NativeId::RmsRecordIds => Some(rms::record_ids_allocation(
             frame,
             objects,
+            &machine.midp_arena,
             services.and_then(SessionServiceHandler::rms_records),
         )),
-        NativeId::RmsStoreListeners => Some(rms::store_listeners_allocation(frame, objects)),
+        NativeId::RmsStoreListeners => Some(rms::store_listeners_allocation(
+            frame,
+            objects,
+            &machine.midp_arena,
+        )),
         NativeId::LcduiSnapshotImage => Some(alert::snapshot_image_allocation(frame, objects)),
         NativeId::LcduiAlertPlaySound => Some(alert::play_sound_allocation()),
         NativeId::VfsListRoots | NativeId::VfsList => Some(super::vfs::list_allocation_need(

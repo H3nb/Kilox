@@ -4,7 +4,9 @@ use std::collections::VecDeque;
 use super::super::{alert, form, form_render, game_canvas};
 use super::displayable;
 use super::CUSTOM_ITEM_PAINT_EVENT;
-use crate::execution::vm::{heap_object, ClassEnvironment, ObjectBody, ObjectId, ObjectRecord};
+use crate::execution::vm::{
+    heap_object, ClassEnvironment, MidpObjectArena, ObjectBody, ObjectId, ObjectRecord, TAG_DISPLAY,
+};
 use crate::surface::{Point, Rect, Surface};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -220,11 +222,21 @@ impl UiState {
             || displayable::is_screen_object(environment, objects, id)
     }
 
-    pub(super) fn can_show(&self, objects: &[ObjectRecord], target: ObjectId) -> bool {
+    pub(super) fn can_show(
+        &self,
+        objects: &[ObjectRecord],
+        arena: &MidpObjectArena,
+        target: ObjectId,
+    ) -> bool {
         self.display
             .and_then(|id| heap_object(objects, id))
             .and_then(|object| match object.body {
-                ObjectBody::Display { midlet } => heap_object(objects, midlet),
+                ObjectBody::ProfileHandle {
+                    tag: TAG_DISPLAY,
+                    slot,
+                } => arena
+                    .display(slot)
+                    .and_then(|display| heap_object(objects, display.midlet)),
                 _ => None,
             })
             .is_some_and(|owner| owner.construction_complete)

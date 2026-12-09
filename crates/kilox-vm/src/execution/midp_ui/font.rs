@@ -5,8 +5,9 @@ use super::lcdui;
 use crate::classfile::{ClassFile, Constant};
 use crate::execution::vm::{
     distinct_objects_mut, error, field_reference, heap_object, ClassEnvironment, ClassId,
-    ExecutionError, FieldConstantValue, FieldProgram, GraphicsTarget, IntMachine, NativeFault,
-    ObjectBody, ObjectRecord, PrepareError, PrepareErrorKind, Value, ValueType,
+    ExecutionError, FieldConstantValue, FieldProgram, GraphicsTarget, IntMachine, MidpObjectArena,
+    NativeFault, ObjectBody, ObjectRecord, PrepareError, PrepareErrorKind, Value, ValueType,
+    TAG_FONT,
 };
 use crate::graphics::text::{BitmapFont, TextError};
 use crate::graphics::Graphics;
@@ -275,10 +276,13 @@ fn text_units(object: &ObjectRecord) -> &[u16] {
     }
 }
 
-fn read_font(object: &ObjectRecord) -> Option<FontSpec> {
+fn read_font(arena: &MidpObjectArena, object: &ObjectRecord) -> Option<FontSpec> {
     match object.body {
-        ObjectBody::Font(spec) if object.class == ClassId::Font && object.construction_complete => {
-            Some(spec)
+        ObjectBody::ProfileHandle {
+            tag: TAG_FONT,
+            slot,
+        } if object.class == ClassId::Font && object.construction_complete => {
+            arena.font(slot).copied()
         }
         _ => None,
     }
@@ -340,8 +344,8 @@ impl IntMachine {
             self.validate_screen_graphics(receiver, context)?;
             return self.graphics_text(call, receiver, args);
         }
-        let spec =
-            read_font(&self.objects[receiver]).ok_or(ExecutionError::UnsupportedClassOperation)?;
+        let spec = read_font(&self.midp_arena, &self.objects[receiver])
+            .ok_or(ExecutionError::UnsupportedClassOperation)?;
         let screen = self.ui.as_ref().map(|ui| ui.screen.dimensions());
         let font = spec.bitmap(screen);
         let result = match call {
@@ -380,12 +384,19 @@ impl IntMachine {
         if let Some(object) = self
             .objects
             .iter()
-            .find(|object| read_font(object) == Some(spec))
+            .find(|object| read_font(&self.midp_arena, object) == Some(spec))
         {
             return Ok(Value::Object(object.id));
         }
         self.reserve_lcdui_object()?;
-        Ok(self.commit_lcdui_object(ClassId::Font, ObjectBody::Font(spec)))
+        let slot = self.midp_arena.insert_font(spec);
+        Ok(self.commit_lcdui_object(
+            ClassId::Font,
+            ObjectBody::ProfileHandle {
+                tag: TAG_FONT,
+                slot,
+            },
+        ))
     }
 
     fn graphics_text(
@@ -427,7 +438,7 @@ impl IntMachine {
         let spec = match font {
             None => FontSpec::default(),
             Some(id) => heap_object(&self.objects, *id)
-                .and_then(read_font)
+                .and_then(|object| read_font(&self.midp_arena, object))
                 .ok_or(ExecutionError::UnsupportedClassOperation)?,
         };
         let screen = self.ui.as_ref().map(|ui| ui.screen.dimensions());

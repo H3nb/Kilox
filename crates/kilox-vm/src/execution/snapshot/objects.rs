@@ -2,6 +2,7 @@
 //! Binary serialization and validation for VM `ClassId`, `Value`, `ObjectHeap`,
 //! `ObjectBody` (all 18 variants), `UiState`, and `IntProgram::layout_digest`.
 
+mod arena;
 mod body;
 mod class_id;
 
@@ -13,11 +14,13 @@ use kilox_host::audio::MAX_DECODED_AUDIO_BYTES;
 
 use crate::execution::cldc::strings;
 use crate::execution::vm::{
-    heap, ClassId, ExecutionError, IntProgram, MidletHeapLimits, ObjectBody, ObjectId,
-    ObjectRecord, ThrowableTraceFrame, MAX_FRAMES,
+    heap, profile_handle, ClassId, ExecutionError, IntProgram, MidletHeapLimits, MidpObjectArena,
+    ObjectBody, ObjectId, ObjectRecord, ThrowableTraceFrame, MAX_FRAMES, TAG_DISPLAY, TAG_FONT,
+    TAG_RECORD_STORE,
 };
 use crate::snapshot::{Decoder, Encoder, SnapshotError};
 
+use self::arena::{read_profile_arena, write_profile_arena};
 use self::body::{read_object_body, write_object_body};
 pub(super) use self::class_id::{
     read_class_id, read_object_id_vec, read_opt_object_id, read_value, write_class_id,
@@ -32,6 +35,7 @@ pub(super) const MAX_UI_COLLECTION: usize = 4_096;
 pub(super) fn write_heap(
     enc: &mut Encoder<'_>,
     objects: &heap::ObjectHeap,
+    arena: &MidpObjectArena,
 ) -> Result<(), SnapshotError> {
     enc.write_usize(objects.len())?;
     for record in objects.iter() {
@@ -50,11 +54,13 @@ pub(super) fn write_heap(
         }
         write_object_body(enc, &record.body)?;
     }
+    write_profile_arena(enc, arena)?;
     Ok(())
 }
 
 pub(super) struct RestoredHeap {
     pub(super) heap: heap::ObjectHeap,
+    pub(super) arena: MidpObjectArena,
     pub(super) string_bytes: usize,
     pub(super) image_bytes: usize,
     pub(super) fixed_array_bytes: usize,
@@ -188,8 +194,42 @@ where
         records.push(record);
     }
 
+    let arena = read_profile_arena(dec, limits.object_records)?;
+    // Every profile handle must reference exactly one occupied arena slot,
+    // and every occupied slot must be referenced exactly once.
+    let mut referenced: std::collections::BTreeSet<(u16, u32)> = std::collections::BTreeSet::new();
+    for record in &records {
+        if let Some((tag, slot)) = profile_handle(&record.body) {
+            let occupied = match tag {
+                TAG_DISPLAY => arena.display(slot).is_some(),
+                TAG_RECORD_STORE => arena.record_store(slot).is_some(),
+                TAG_FONT => arena.font(slot).is_some(),
+                _ => false,
+            };
+            if !occupied || !referenced.insert((tag, slot)) {
+                return Err(SnapshotError::InvalidState);
+            }
+        }
+    }
+    for (slot, entry) in arena.displays().iter().enumerate() {
+        if entry.is_some() && !referenced.contains(&(TAG_DISPLAY, slot as u32)) {
+            return Err(SnapshotError::InvalidState);
+        }
+    }
+    for (slot, entry) in arena.record_stores().iter().enumerate() {
+        if entry.is_some() && !referenced.contains(&(TAG_RECORD_STORE, slot as u32)) {
+            return Err(SnapshotError::InvalidState);
+        }
+    }
+    for (slot, entry) in arena.fonts().iter().enumerate() {
+        if entry.is_some() && !referenced.contains(&(TAG_FONT, slot as u32)) {
+            return Err(SnapshotError::InvalidState);
+        }
+    }
+
     Ok(RestoredHeap {
         heap: heap::ObjectHeap::from_vec(records),
+        arena,
         string_bytes,
         image_bytes,
         fixed_array_bytes,

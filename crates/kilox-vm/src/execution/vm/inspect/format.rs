@@ -62,7 +62,10 @@ pub(super) fn array_len(body: &ObjectBody) -> Option<usize> {
     }
 }
 
-pub(super) fn describe_object_body(record: &ObjectRecord) -> (HeapObjectKind, String) {
+pub(super) fn describe_object_body(
+    arena: &MidpObjectArena,
+    record: &ObjectRecord,
+) -> (HeapObjectKind, String) {
     match &record.body {
         ObjectBody::Instance(slots) => (
             HeapObjectKind::Instance {
@@ -129,14 +132,26 @@ pub(super) fn describe_object_body(record: &ObjectRecord) -> (HeapObjectKind, St
                 format!("Image {w}x{h}"),
             )
         }
-        ObjectBody::RecordStore { name, opens, .. } => (
-            HeapObjectKind::NativeHandle,
-            format!("RecordStore(\"{name}\", opens={opens})"),
-        ),
-        ObjectBody::Display { midlet } => (
-            HeapObjectKind::NativeHandle,
-            format!("Display(midlet=#{})", midlet.logical_id()),
-        ),
+        ObjectBody::ProfileHandle {
+            tag: TAG_RECORD_STORE,
+            slot,
+        } => match arena.record_store(*slot) {
+            Some(store) => (
+                HeapObjectKind::NativeHandle,
+                format!("RecordStore(\"{}\", opens={})", store.name, store.opens),
+            ),
+            None => (HeapObjectKind::NativeHandle, "native".to_owned()),
+        },
+        ObjectBody::ProfileHandle {
+            tag: TAG_DISPLAY,
+            slot,
+        } => match arena.display(*slot) {
+            Some(display) => (
+                HeapObjectKind::NativeHandle,
+                format!("Display(midlet=#{})", display.midlet.logical_id()),
+            ),
+            None => (HeapObjectKind::NativeHandle, "native".to_owned()),
+        },
         _ => (HeapObjectKind::NativeHandle, "native".to_owned()),
     }
 }

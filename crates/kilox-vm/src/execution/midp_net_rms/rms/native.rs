@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::execution::midp_arena::TAG_RECORD_STORE;
 use crate::execution::natives;
 use crate::execution::vm::NativeFault;
 use crate::execution::vm::{
-    gc, heap_object, ArrayKind, ClassId, ExecutionError, IntFrame, IntMachine, ObjectBody,
-    ObjectRecord, SchedulerMachine, SessionServiceHandler, Value,
+    gc, heap_object, profile_handle, ArrayKind, ClassId, ExecutionError, IntFrame, IntMachine,
+    MidpObjectArena, ObjectBody, ObjectRecord, SchedulerMachine, SessionServiceHandler, Value,
 };
 use crate::records::SessionRecords;
 
@@ -25,18 +26,14 @@ pub(in crate::execution) fn invoke_native(
                 Some(Value::Int(flag)) => flag != 0,
                 _ => return Err(ExecutionError::InvalidHeapState.into()),
             };
-            let Some(ObjectRecord {
-                body: ObjectBody::RecordStore { name, opens, .. },
-                ..
-            }) = heap_object(&machine.objects, store_id)
-            else {
+            let Some(store) = machine.profile_record_store(store_id) else {
                 return Err(ExecutionError::InvalidHeapState.into());
             };
             let Some(records) = services.and_then(SessionServiceHandler::rms_records) else {
                 return Err(ExecutionError::SessionServiceUnavailable.into());
             };
-            let version = if *opens != 0 {
-                records.store_version(name).ok()
+            let version = if store.opens != 0 {
+                records.store_version(&store.name).ok()
             } else {
                 None
             };
@@ -49,21 +46,17 @@ pub(in crate::execution) fn invoke_native(
             }
         }
         natives::NativeId::RmsRecordIds => {
-            let Some(ObjectRecord {
-                body: ObjectBody::RecordStore { name, opens, .. },
-                ..
-            }) = heap_object(&machine.objects, store_id)
-            else {
+            let Some(store) = machine.profile_record_store(store_id) else {
                 return Err(ExecutionError::InvalidHeapState.into());
             };
             let Some(records) = services.and_then(SessionServiceHandler::rms_records) else {
                 return Err(ExecutionError::SessionServiceUnavailable.into());
             };
-            if *opens == 0 {
+            if store.opens == 0 {
                 return Err(NativeFault::Guest(ClassId::RecordStoreNotOpenException));
             }
             let snapshots = records
-                .record_snapshots(name, false)
+                .record_snapshots(&store.name, false)
                 .map_err(|_| NativeFault::Guest(ClassId::RecordStoreNotOpenException))?;
             let mut ids = Vec::new();
             ids.try_reserve_exact(snapshots.len())
@@ -76,21 +69,17 @@ pub(in crate::execution) fn invoke_native(
             Ok(Some(Value::Object(array_id)))
         }
         natives::NativeId::RmsStoreListeners => {
-            let Some(ObjectRecord {
-                body: ObjectBody::RecordStore { listeners, .. },
-                ..
-            }) = heap_object(&machine.objects, store_id)
-            else {
+            let Some(store) = machine.profile_record_store(store_id) else {
                 return Err(ExecutionError::InvalidHeapState.into());
             };
-            if listeners.is_empty() {
+            if store.listeners.is_empty() {
                 return Ok(Some(Value::Null));
             }
             let mut snapshot = Vec::new();
             snapshot
-                .try_reserve_exact(listeners.len())
+                .try_reserve_exact(store.listeners.len())
                 .map_err(|_| ExecutionError::AllocationFailed)?;
-            snapshot.extend_from_slice(listeners);
+            snapshot.extend_from_slice(&store.listeners);
             let array_class = machine
                 .program
                 .class_environment
@@ -115,15 +104,28 @@ pub(in crate::execution) fn invoke_native(
     }
 }
 
+fn store_for<'a>(
+    arena: &'a MidpObjectArena,
+    objects: &[ObjectRecord],
+    id: crate::execution::vm::ObjectId,
+) -> Option<&'a crate::execution::vm::RecordStoreProfile> {
+    let (tag, slot) = profile_handle(&heap_object(objects, id)?.body)?;
+    if tag != TAG_RECORD_STORE {
+        return None;
+    }
+    arena.record_store(slot)
+}
+
 pub(in crate::execution) fn record_ids_allocation(
     frame: &IntFrame,
     objects: &[ObjectRecord],
+    arena: &MidpObjectArena,
     records: Option<&SessionRecords>,
 ) -> gc::AllocationNeed {
     let count = match frame.locals.first().copied().flatten() {
-        Some(Value::Object(id)) => match heap_object(objects, id).map(|object| &object.body) {
-            Some(ObjectBody::RecordStore { name, opens, .. }) if *opens != 0 => {
-                records.and_then(|records| records.record_count(name).ok())
+        Some(Value::Object(id)) => match store_for(arena, objects, id) {
+            Some(store) if store.opens != 0 => {
+                records.and_then(|records| records.record_count(&store.name).ok())
             }
             _ => None,
         },
@@ -140,12 +142,11 @@ pub(in crate::execution) fn record_ids_allocation(
 pub(in crate::execution) fn store_listeners_allocation(
     frame: &IntFrame,
     objects: &[ObjectRecord],
+    arena: &MidpObjectArena,
 ) -> gc::AllocationNeed {
     let count = match frame.locals.first().copied().flatten() {
-        Some(Value::Object(id)) => match heap_object(objects, id).map(|object| &object.body) {
-            Some(ObjectBody::RecordStore { listeners, .. }) if !listeners.is_empty() => {
-                Some(listeners.len())
-            }
+        Some(Value::Object(id)) => match store_for(arena, objects, id) {
+            Some(store) if !store.listeners.is_empty() => Some(store.listeners.len()),
             _ => None,
         },
         _ => None,
@@ -161,13 +162,14 @@ pub(in crate::execution) fn store_listeners_allocation(
 pub(in crate::execution) fn record_read_allocation(
     frame: &IntFrame,
     objects: &[ObjectRecord],
+    arena: &MidpObjectArena,
     records: Option<&SessionRecords>,
 ) -> Option<gc::AllocationNeed> {
     let data = match frame.stack.as_slice() {
         [.., Value::Object(receiver), Value::Int(id)] if *id > 0 => {
-            match &heap_object(objects, *receiver)?.body {
-                ObjectBody::RecordStore { name, opens, .. } if *opens != 0 => {
-                    records.and_then(|records| records.get(name, *id as u32))
+            match store_for(arena, objects, *receiver) {
+                Some(store) if store.opens != 0 => {
+                    records.and_then(|records| records.get(&store.name, *id as u32))
                 }
                 _ => None,
             }
@@ -183,8 +185,10 @@ pub(in crate::execution) fn record_read_allocation(
 
 impl SchedulerMachine {
     pub fn has_open_record_stores(&self) -> bool {
-        self.engine.objects.iter().any(
-            |object| matches!(object.body, ObjectBody::RecordStore { opens, .. } if opens != 0),
-        )
+        let arena = &self.engine.midp_arena;
+        self.engine.objects.iter().any(|object| {
+            matches!(profile_handle(&object.body), Some((TAG_RECORD_STORE, slot))
+                if arena.record_store(slot).is_some_and(|store| store.opens != 0))
+        })
     }
 }

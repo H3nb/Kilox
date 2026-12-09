@@ -119,6 +119,10 @@ pub use types::{
 };
 
 // Internal VM contracts exposed to sibling execution subsystems (`cldc`, `midp_*`, `snapshot`, `natives`).
+pub(super) use super::midp_arena::{
+    profile_handle, DisplayProfile, MidpObjectArena, RecordStoreProfile, TAG_DISPLAY, TAG_FONT,
+    TAG_RECORD_STORE,
+};
 pub(super) use bundle::{
     enqueue_bundle_method, inherit_bootstrap_fields, rebuild_instance_layouts, BundleMethodQueue,
 };

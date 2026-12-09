@@ -184,14 +184,16 @@ impl SchedulerMachine {
             &self.engine.objects,
             id,
         ) {
-            let foreground =
-                ui.desired_foreground && allowed && ui.can_show(&self.engine.objects, id);
+            let foreground = ui.desired_foreground
+                && allowed
+                && ui.can_show(&self.engine.objects, &self.engine.midp_arena, id);
             let dirty = ui.screen_state(id).is_none_or(|s| s.dirty);
             return foreground != ui.foreground || foreground && dirty;
         }
         if let Some(form) = form::get(&self.engine.objects, id) {
-            let foreground =
-                ui.desired_foreground && allowed && ui.can_show(&self.engine.objects, id);
+            let foreground = ui.desired_foreground
+                && allowed
+                && ui.can_show(&self.engine.objects, &self.engine.midp_arena, id);
             return foreground != ui.foreground || foreground && form.dirty;
         }
         if ui
@@ -208,7 +210,9 @@ impl SchedulerMachine {
             return current.dirty.is_some()
                 || current.reported_height != Some(current.dimensions(ui.screen.dimensions()).1);
         }
-        ui.desired_foreground && allowed && ui.can_show(&self.engine.objects, current.id)
+        ui.desired_foreground
+            && allowed
+            && ui.can_show(&self.engine.objects, &self.engine.midp_arena, current.id)
     }
 
     pub fn lifecycle_contexts_valid(&self) -> bool {

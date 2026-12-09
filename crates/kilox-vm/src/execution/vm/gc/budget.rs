@@ -215,6 +215,7 @@ pub(in crate::execution) fn allocation_need(
             rms::record_read_allocation(
                 frame,
                 objects,
+                &machine.midp_arena,
                 services.and_then(SessionServiceHandler::rms_records),
             )
         }

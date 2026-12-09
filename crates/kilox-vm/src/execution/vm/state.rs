@@ -119,6 +119,7 @@ pub struct IntMachine {
     pub(in crate::execution) gc_collections: u64,
     pub(in crate::execution) gc_reclaimed_objects: u64,
     pub(in crate::execution) trace: Option<trace::DiagnosticTrace>,
+    pub(in crate::execution) midp_arena: super::super::midp_arena::MidpObjectArena,
 }
 
 impl PartialEq for IntMachine {
@@ -135,6 +136,7 @@ impl PartialEq for IntMachine {
             && self.next_request_sequence == other.next_request_sequence
             && self.host_binding == other.host_binding
             && self.ui == other.ui
+            && self.midp_arena == other.midp_arena
     }
 }
 

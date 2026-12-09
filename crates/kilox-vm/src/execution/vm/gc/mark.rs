@@ -10,6 +10,7 @@ pub(in crate::execution) struct CollectionPlan {
 
 pub(super) struct Marker<'a> {
     objects: &'a super::super::heap::ObjectHeap,
+    arena: &'a MidpObjectArena,
     environment: &'a ClassEnvironment,
     referent_slot: Option<usize>,
     marked: Vec<bool>,
@@ -19,6 +20,7 @@ pub(super) struct Marker<'a> {
 impl<'a> Marker<'a> {
     pub(super) fn new(
         objects: &'a super::super::heap::ObjectHeap,
+        arena: &'a MidpObjectArena,
         environment: &'a ClassEnvironment,
         referent_slot: Option<usize>,
     ) -> Result<Self, ExecutionError> {
@@ -33,6 +35,7 @@ impl<'a> Marker<'a> {
             .map_err(|_| ExecutionError::AllocationFailed)?;
         Ok(Self {
             objects,
+            arena,
             environment,
             referent_slot,
             marked,
@@ -114,7 +117,14 @@ impl<'a> Marker<'a> {
                         self.object(*font)?;
                     }
                 }
-                ObjectBody::Display { midlet } => self.object(*midlet)?,
+                ObjectBody::ProfileHandle { tag, slot } => {
+                    let mut edges = Vec::new();
+                    self.arena
+                        .trace_roots(*tag, *slot, &mut |id| edges.push(id));
+                    for id in edges {
+                        self.object(id)?;
+                    }
+                }
                 ObjectBody::Form(form) => {
                     for id in form.object_edges() {
                         self.object(id)?;
@@ -122,11 +132,6 @@ impl<'a> Marker<'a> {
                 }
                 ObjectBody::Player(player) => {
                     for id in media::player_references(player) {
-                        self.object(id)?;
-                    }
-                }
-                ObjectBody::RecordStore { listeners, .. } => {
-                    for &id in listeners {
                         self.object(id)?;
                     }
                 }
@@ -141,7 +146,6 @@ impl<'a> Marker<'a> {
                 | ObjectBody::LongArray(_)
                 | ObjectBody::FloatArray(_)
                 | ObjectBody::DoubleArray(_)
-                | ObjectBody::Font(_)
                 | ObjectBody::Image(_) => {}
             }
         }
@@ -194,6 +198,7 @@ impl IntMachine {
     ) -> Result<CollectionPlan, ExecutionError> {
         let mut marker = Marker::new(
             &self.objects,
+            &self.midp_arena,
             &self.program.class_environment,
             reference::referent_slot(&self.program),
         )?;
@@ -202,7 +207,8 @@ impl IntMachine {
         }
         for object in &self.objects {
             if matches!(object.body, ObjectBody::String { interned: true, .. })
-                || matches!(object.body, ObjectBody::RecordStore { opens, .. } if opens != 0)
+                || matches!(object.body, ObjectBody::ProfileHandle { tag: TAG_RECORD_STORE, slot }
+                    if self.midp_arena.record_store(slot).is_some_and(|store| store.opens != 0))
                 || media::active_player(object)
             {
                 marker.object(object.id)?;
@@ -337,6 +343,19 @@ impl IntMachine {
                 *referent = Value::Null;
             }
         }
+        // Collect profile handles of reclaimed objects before the sweep so
+        // arena payloads (and their accounted image bytes) are dropped
+        // deterministically in heap order, after the records themselves.
+        let mut dead_handles: Vec<(u16, u32)> = Vec::new();
+        let mut dead_image_bytes = 0usize;
+        for (object, marked) in self.objects.iter().zip(&plan.marked) {
+            if !marked {
+                if let ObjectBody::ProfileHandle { tag, slot } = object.body {
+                    dead_image_bytes += self.midp_arena.memory_bytes(tag, slot);
+                    dead_handles.push((tag, slot));
+                }
+            }
+        }
         let mut index = 0;
         self.objects.retain(|object| {
             let keep = plan.marked[index];
@@ -348,6 +367,10 @@ impl IntMachine {
             }
             keep
         });
+        self.image_bytes -= dead_image_bytes;
+        for (tag, slot) in dead_handles {
+            self.midp_arena.reclaim(tag, slot);
+        }
         if let Some(renderer) = &mut self.renderer_3d {
             renderer.retain_textures(&mut |owner| {
                 heap_object(&self.objects, ObjectId(owner)).is_some()

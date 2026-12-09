@@ -327,7 +327,7 @@ impl IntMachine {
         let Some(record) = self.objects.get(idx) else {
             return InspectedValue::Null;
         };
-        let (_, summary) = describe_object_body(record);
+        let (_, summary) = describe_object_body(&self.midp_arena, record);
         InspectedValue::ObjectRef {
             object_id: id.logical_id(),
             class_name: class_name_string(self, record.class),

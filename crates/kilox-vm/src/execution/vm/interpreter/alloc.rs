@@ -59,6 +59,7 @@ impl IntMachine {
             gc_collections: 0,
             gc_reclaimed_objects: 0,
             trace: None,
+            midp_arena: self.midp_arena.clone(),
         }
     }
 
@@ -217,6 +218,7 @@ impl IntMachine {
             gc_collections: 0,
             gc_reclaimed_objects: 0,
             trace: None,
+            midp_arena: MidpObjectArena::new(),
         }
     }
 
