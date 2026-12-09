@@ -6,7 +6,9 @@
 use std::fs::{self, File};
 use std::io::{BufWriter, Read};
 use std::path::Path;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+#[cfg(any(feature = "wgpu", test))]
+use std::time::{Duration, Instant};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use kilox::archive::{ArchiveLimits, PackageArchive};
 use kilox::execution::SchedulerRunStop;
@@ -19,11 +21,14 @@ use kilox::session::{
 use kilox::surface::Surface;
 use serde::{Deserialize, Serialize};
 
+#[cfg(feature = "gui")]
 use crate::audio::DesktopAudio;
 use crate::diagnostics::{capture_telemetry, ConsoleChannel, DiagnosticsHub, TelemetrySnapshot};
 
 const STARTUP_TICKS_LIMIT: u32 = 2_000;
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub const MIN_SPEED_MULTIPLIER: f32 = 0.25;
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub const MAX_SPEED_MULTIPLIER: f32 = 8.0;
 
 /// Lightweight suite metadata read from `META-INF/MANIFEST.MF` (with optional JAD).
@@ -296,10 +301,12 @@ pub struct DesktopSession {
     runtime: MidletRuntime,
     diagnostics: DiagnosticsHub,
     speed_multiplier: f32,
+    #[cfg(feature = "gui")]
     quick_checkpoint: Option<Vec<u8>>,
     mirror_trace_to_console: bool,
 }
 
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 impl DesktopSession {
     pub fn from_runtime(runtime: MidletRuntime, echo_console: bool) -> Self {
         let mut diagnostics = DiagnosticsHub::default();
@@ -308,6 +315,7 @@ impl DesktopSession {
             runtime,
             diagnostics,
             speed_multiplier: 1.0,
+            #[cfg(feature = "gui")]
             quick_checkpoint: None,
             mirror_trace_to_console: true,
         }
@@ -403,6 +411,7 @@ impl DesktopSession {
     /// virtual clock once per frame rather than splitting into micro-ticks.
     ///
     /// Returns the total number of VM instructions executed during this frame.
+    #[cfg(any(feature = "wgpu", test))]
     pub fn drive_frame_budgeted(
         &mut self,
         step_budget: usize,
@@ -468,8 +477,8 @@ impl DesktopSession {
         Ok(bytes)
     }
 
-    /// Restores an atomic binary snapshot, resetting host audio voices and
-    /// stream cursors cleanly.
+    /// Restores an atomic binary snapshot, resetting host audio voices and stream cursors.
+    #[cfg(feature = "gui")]
     pub fn restore_snapshot_bytes(
         &mut self,
         bytes: &[u8],
@@ -492,6 +501,7 @@ impl DesktopSession {
     }
 
     /// Saves an in-memory quick checkpoint for instant debugging rewind.
+    #[cfg(feature = "gui")]
     pub fn save_quick_checkpoint(&mut self) -> Result<usize, String> {
         let bytes = self.save_snapshot_bytes()?;
         let len = bytes.len();
@@ -500,6 +510,7 @@ impl DesktopSession {
     }
 
     /// Rewinds to the last in-memory quick checkpoint if one exists.
+    #[cfg(feature = "gui")]
     pub fn restore_quick_checkpoint(
         &mut self,
         audio: Option<&mut DesktopAudio>,
@@ -549,9 +560,9 @@ pub fn scale_nanos(elapsed_nanos: u64, speed_multiplier: f32) -> u64 {
     }
 }
 
-/// Shared multi-slice frame driver used by CLI (`minifb`), GPU window (`winit`),
-/// and the `egui` GUI so all desktop hosts give busy MIDlets full CPU budget per
-/// frame without starving timers or splitting `currentTimeMillis()` into micro-ticks.
+/// Shared multi-slice frame driver for desktop windows and the `egui` GUI so busy
+/// MIDlets get full CPU budget per frame without starving timers or wall clocks.
+#[cfg(any(feature = "wgpu", test))]
 pub fn drive_runtime_frame_budgeted(
     runtime: &mut MidletRuntime,
     step_budget: usize,
@@ -917,6 +928,7 @@ mod tests {
             .join(name)
     }
 
+    #[cfg(feature = "gui")]
     #[test]
     fn speed_scaling_and_quick_checkpoint_rewind_virtual_time() {
         let jar_path = fixture_path("android-embedding.jar");
@@ -1075,7 +1087,7 @@ mod tests {
         let mut central = Vec::new();
         for (name, data) in entries {
             let offset = out.len() as u32;
-            let crc = crc32_ieee(data);
+            let crc = kilox::snapshot::crc32_ieee(data);
             let size = data.len() as u32;
             let name_bytes = name.as_bytes();
             let name_len = name_bytes.len() as u16;
@@ -1126,17 +1138,5 @@ mod tests {
         out.extend_from_slice(&central_offset.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
         out
-    }
-
-    fn crc32_ieee(bytes: &[u8]) -> u32 {
-        let mut crc = 0xffff_ffffu32;
-        for &byte in bytes {
-            crc ^= u32::from(byte);
-            for _ in 0..8 {
-                let mask = (crc & 1).wrapping_neg();
-                crc = (crc >> 1) ^ (0xedb8_8320 & mask);
-            }
-        }
-        !crc
     }
 }

@@ -15,6 +15,14 @@ pub use render3d::{
 };
 pub use wgpu;
 
+/// Decompressed subsetted Fira Sans Regular and Fira Mono Regular TTF slices
+/// (SIL OFL 1.1) shared with desktop UI frontends so `egui` avoids pulling in
+/// `epaint_default_fonts` (`Ubuntu-font-1.0`).
+pub fn embedded_ui_fonts() -> Option<(&'static [u8], &'static [u8])> {
+    let slices = render3d::embedded_outline_slices()?;
+    Some((slices[0], slices[4]))
+}
+
 const SOURCE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 const SHADER: &str = include_str!("present.wgsl");
 

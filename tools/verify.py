@@ -1,0 +1,579 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""Single-door verification gate for Kilox (local development and GitHub Actions CI).
+
+Usage:
+    python tools/verify.py --fast          # Quick daily check (guardrails, fmt, clippy, core tests)
+    python tools/verify.py --full          # Complete CI-equivalent gate (required before completion)
+    python tools/verify.py --only a,b,c    # Run specific checks by name
+
+Available checks:
+    classlib, file-sizes, licenses, links, fmt, clippy, isolated, cross, doc, tests
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# Hard ceiling for all non-allowlisted production Rust files.
+MAX_NEW_PROD_LINES = 1000
+ADVISORY_PROD_LINES = 800
+
+# Existing oversized production Rust files (> 1,000 lines).
+# These ceilings are frozen: never increase them; extract helper submodules instead,
+# and lower the number whenever a file is refactored smaller.
+LEGACY_FILE_CEILINGS: dict[str, int] = {
+    "crates/kilox-vm/src/execution/vm/interpreter.rs": 3818,
+    "crates/kilox-vm/src/execution/midp_ui/ui.rs": 3183,
+    "crates/kilox-vm/src/execution/vm/bundle.rs": 3071,
+    "crates/kilox-vm/src/execution/vm/verify.rs": 3037,
+    "crates/kilox-vm/src/execution/vm/hot_loop.rs": 2288,
+    "crates/kilox-vm/src/execution/midp_net_rms/http_connection.rs": 2054,
+    "crates/kilox-vm/src/execution/midp_media.rs": 2052,
+    "crates/kilox-vm/src/execution/vm/prepare.rs": 2026,
+    "crates/kilox-vm/src/execution/vm/scheduler.rs": 1936,
+    "crates/kilox-vm/src/execution/vm/gc.rs": 1501,
+    "crates/kilox-vm/src/execution/cldc/byte_io.rs": 1444,
+    "crates/kilox-3d/src/mascot/model.rs": 1418,
+    "crates/kilox-3d/src/mascot/primitive.rs": 1381,
+    "crates/kilox-midp/src/session.rs": 1367,
+    "crates/kilox-vm/src/execution/cldc/strings.rs": 1328,
+    "crates/kilox-vm/src/execution/midp_ui/lcdui.rs": 1288,
+    "crates/kilox-desktop/src/diagnose/mod.rs": 1183,
+    "crates/kilox-desktop/src/session.rs": 1142,
+    "crates/kilox-graphics/src/graphics.rs": 1140,
+    "crates/kilox-vm/src/execution/snapshot/vm.rs": 1138,
+    "crates/kilox-vm/src/execution/vm/class_env.rs": 1111,
+    "crates/kilox-vm/src/execution/snapshot/objects.rs": 1102,
+    "crates/kilox-vm/src/execution/midp_ui/form_items.rs": 1083,
+    "crates/kilox-audio/src/lib.rs": 1021,
+}
+
+# Approved GPL-3.0-only-compatible SPDX license identifiers for Rust dependencies.
+ALLOWED_SPDX_IDS: set[str] = {
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "Unlicense",
+    "Zlib",
+}
+
+# Explicitly audited MPL-2.0 crates (Secondary License path to GPL-3.0-only; excluded from kilox-vm).
+APPROVED_MPL2_CRATES: set[str] = {
+    "symphonia",
+    "symphonia-codec-aac",
+    "symphonia-core",
+    "symphonia-format-isomp4",
+    "symphonia-metadata",
+    "symphonia-utils-xiph",
+}
+
+ACTIVE_MARKDOWN_DOCS: tuple[str, ...] = (
+    "AGENTS.md",
+    "README.md",
+    "CONTRIBUTING.md",
+    "crates/kilox-libretro/README.md",
+    "android/README.md",
+)
+
+
+def run_cmd(cmd: list[str], *, env_extra: dict[str, str] | None = None) -> None:
+    env = os.environ.copy()
+    if env_extra:
+        env.update(env_extra)
+    print(f"  $ {' '.join(cmd)}", flush=True)
+    proc = subprocess.run(cmd, cwd=ROOT, env=env)
+    if proc.returncode != 0:
+        raise RuntimeError(f"Command failed (exit {proc.returncode}): {' '.join(cmd)}")
+
+
+def check_classlib() -> None:
+    run_cmd([sys.executable, str(ROOT / "tools" / "build_classlib.py"), "--check"])
+
+
+def check_file_sizes() -> None:
+    violations: list[str] = []
+    advisories: list[str] = []
+    seen_legacy: set[str] = set()
+
+    for base in (ROOT / "crates", ROOT / "src"):
+        if not base.exists():
+            continue
+        for path in sorted(base.rglob("*.rs")):
+            rel = path.relative_to(ROOT).as_posix()
+            if "/tests/" in rel or rel.endswith("_tests.rs") or rel.endswith("/tests.rs"):
+                continue
+            lines = len(path.read_text(encoding="utf-8", errors="replace").splitlines())
+            if rel in LEGACY_FILE_CEILINGS:
+                seen_legacy.add(rel)
+                ceiling = LEGACY_FILE_CEILINGS[rel]
+                if lines > ceiling:
+                    violations.append(
+                        f"{rel}: {lines} lines exceeds frozen legacy ceiling {ceiling} "
+                        f"(+{lines - ceiling}); extract a focused helper submodule instead"
+                    )
+            else:
+                if lines > MAX_NEW_PROD_LINES:
+                    violations.append(
+                        f"{rel}: {lines} lines exceeds {MAX_NEW_PROD_LINES}-line limit; "
+                        "split into smaller modules"
+                    )
+                elif lines > ADVISORY_PROD_LINES:
+                    advisories.append(f"{rel}: {lines} lines (target <= {ADVISORY_PROD_LINES})")
+
+    if advisories:
+        print(f"  Advisory ({len(advisories)} files in 801..1000 lines):")
+        for item in advisories[:10]:
+            print(f"    - {item}")
+        if len(advisories) > 10:
+            print(f"    ... and {len(advisories) - 10} more")
+
+    stale = sorted(set(LEGACY_FILE_CEILINGS) - seen_legacy)
+    if stale:
+        print("  Note: legacy ceiling entries no longer exist (can be removed from tools/verify.py):")
+        for item in stale:
+            print(f"    - {item}")
+
+    if violations:
+        for v in violations:
+            print(f"  ERROR: {v}", file=sys.stderr)
+        raise RuntimeError(f"{len(violations)} file-size guardrail violation(s)")
+
+    print(
+        f"  OK: 0 file-size violations ({len(seen_legacy)} frozen legacy files checked, "
+        f"hard limit {MAX_NEW_PROD_LINES} lines for all others)"
+    )
+
+
+def _tokenize_spdx(expr: str) -> list[str]:
+    # Normalize legacy slash separator ("MIT/Apache-2.0") to SPDX OR.
+    normalized = re.sub(r"\s*/\s*", " OR ", expr.strip())
+    tokens: list[str] = []
+    i = 0
+    n = len(normalized)
+    while i < n:
+        if normalized[i].isspace():
+            i += 1
+            continue
+        if normalized[i] in "()":
+            tokens.append(normalized[i])
+            i += 1
+            continue
+        j = i
+        while j < n and not normalized[j].isspace() and normalized[j] not in "()":
+            j += 1
+        word = normalized[i:j]
+        # Combine "<id> WITH <exception>" as a single license token.
+        if word == "WITH" and tokens:
+            prev = tokens.pop()
+            i = j
+            while i < n and normalized[i].isspace():
+                i += 1
+            k = i
+            while k < n and not normalized[k].isspace() and normalized[k] not in "()":
+                k += 1
+            exc = normalized[i:k]
+            tokens.append(f"{prev} WITH {exc}")
+            i = k
+            continue
+        tokens.append(word)
+        i = j
+    return tokens
+
+
+def _spdx_is_compatible(expr: str, allowed: set[str]) -> bool:
+    tokens = _tokenize_spdx(expr)
+    pos = 0
+
+    def parse_or() -> bool:
+        nonlocal pos
+        val = parse_and()
+        while pos < len(tokens) and tokens[pos] == "OR":
+            pos += 1
+            rhs = parse_and()
+            val = val or rhs
+        return val
+
+    def parse_and() -> bool:
+        nonlocal pos
+        val = parse_atom()
+        while pos < len(tokens) and tokens[pos] == "AND":
+            pos += 1
+            rhs = parse_atom()
+            val = val and rhs
+        return val
+
+    def parse_atom() -> bool:
+        nonlocal pos
+        if pos >= len(tokens):
+            return False
+        tok = tokens[pos]
+        if tok == "(":
+            pos += 1
+            val = parse_or()
+            if pos < len(tokens) and tokens[pos] == ")":
+                pos += 1
+            return val
+        pos += 1
+        return tok in allowed
+
+    result = parse_or()
+    return result and pos == len(tokens)
+
+
+def check_licenses() -> None:
+    raw = subprocess.check_output(
+        ["cargo", "metadata", "--locked", "--format-version", "1"],
+        cwd=ROOT,
+        text=True,
+    )
+    meta = json.loads(raw)
+    packages_by_id = {pkg["id"]: pkg for pkg in meta["packages"]}
+    resolve_nodes = {node["id"]: node for node in meta["resolve"]["nodes"]}
+
+    external = [pkg for pkg in meta["packages"] if pkg.get("source") is not None]
+    errors: list[str] = []
+
+    for pkg in external:
+        name = pkg["name"]
+        version = pkg["version"]
+        lic = pkg.get("license")
+        if not lic:
+            errors.append(f"{name} {version}: missing SPDX 'license' field in Cargo metadata")
+            continue
+        allowed = set(ALLOWED_SPDX_IDS)
+        if name in APPROVED_MPL2_CRATES:
+            allowed.add("MPL-2.0")
+        if not _spdx_is_compatible(lic, allowed):
+            errors.append(
+                f"{name} {version}: unapproved or GPL-3.0-only-incompatible license '{lic}'"
+            )
+
+    # Verify kilox-vm does not transitively pull in any MPL-2.0 crate.
+    vm_pkg = next((p for p in meta["packages"] if p["name"] == "kilox-vm"), None)
+    if vm_pkg is not None:
+        visited: set[str] = set()
+        stack = [vm_pkg["id"]]
+        while stack:
+            cur = stack.pop()
+            if cur in visited:
+                continue
+            visited.add(cur)
+            node = resolve_nodes.get(cur)
+            if not node:
+                continue
+            for dep in node.get("deps", []):
+                # Only inspect normal/build deps (exclude dev-dependencies).
+                kinds = {dk.get("kind") for dk in dep.get("dep_kinds", [])}
+                if None in kinds or "build" in kinds:
+                    stack.append(dep["pkg"])
+        for pid in visited:
+            dep_pkg = packages_by_id.get(pid)
+            if dep_pkg and dep_pkg.get("source") is not None:
+                lic = dep_pkg.get("license") or ""
+                if not _spdx_is_compatible(lic, ALLOWED_SPDX_IDS):
+                    errors.append(
+                        f"kilox-vm transitively depends on non-permissive crate "
+                        f"{dep_pkg['name']} {dep_pkg['version']} ({lic})"
+                    )
+
+    if errors:
+        for err in errors:
+            print(f"  ERROR: {err}", file=sys.stderr)
+        raise RuntimeError(f"{len(errors)} license compliance error(s)")
+
+    print(
+        f"  OK: {len(external)} external registry crates verified GPL-3.0-only-compatible "
+        "(kilox-vm free of MPL-2.0)"
+    )
+
+
+def _github_heading_slug(heading: str) -> str:
+    text = heading.strip()
+    # Unwrap inline markdown links [label](url) -> label.
+    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
+    # Strip backticks and emphasis markers while keeping identifier underscores intact.
+    text = text.replace("`", "")
+    text = re.sub(r"(\*\*|__|\*|~~)", "", text)
+    text = text.lower()
+    # Keep alphanumeric, underscore, spaces, and hyphens; drop punctuation.
+    cleaned = []
+    for ch in text:
+        if ch.isalnum() or ch in ("_", " ", "-"):
+            cleaned.append(ch)
+    return "".join(cleaned).replace(" ", "-")
+
+
+def _collect_anchors(path: Path) -> set[str]:
+    slugs: set[str] = set()
+    counts: dict[str, int] = {}
+    in_fence = False
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.strip().startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        m = re.match(r"^#{1,6}\s+(.+?)\s*#*$", line)
+        if not m:
+            continue
+        base = _github_heading_slug(m.group(1))
+        if base in counts:
+            counts[base] += 1
+            slugs.add(f"{base}-{counts[base]}")
+        else:
+            counts[base] = 0
+            slugs.add(base)
+    return slugs
+
+
+def check_links() -> None:
+    docs = [ROOT / rel for rel in ACTIVE_MARKDOWN_DOCS if (ROOT / rel).exists()]
+    docs.extend(sorted((ROOT / "docs").glob("*.md")))
+
+    anchor_cache: dict[Path, set[str]] = {}
+    errors: list[str] = []
+
+    for doc in docs:
+        text = doc.read_text(encoding="utf-8", errors="replace")
+        in_fence = False
+        for lineno, line in enumerate(text.splitlines(), 1):
+            if line.strip().startswith("```"):
+                in_fence = not in_fence
+                continue
+            if in_fence:
+                continue
+            # Strip inline code spans so literal markdown syntax inside backticks is ignored.
+            scan = re.sub(r"`[^`]*`", "", line)
+            for link in re.findall(r"(?<!\!)\[[^\]]+\]\(([^)]+)\)", scan):
+                if link.startswith(("http://", "https://", "mailto:")):
+                    continue
+                path_part, _, anchor = link.partition("#")
+                target = (doc.parent / path_part).resolve() if path_part else doc.resolve()
+                if not target.exists():
+                    errors.append(
+                        f"{doc.relative_to(ROOT).as_posix()}:{lineno}: broken path ({link})"
+                    )
+                    continue
+                if anchor and target.is_file() and target.suffix.lower() == ".md":
+                    if target not in anchor_cache:
+                        anchor_cache[target] = _collect_anchors(target)
+                    if anchor not in anchor_cache[target]:
+                        errors.append(
+                            f"{doc.relative_to(ROOT).as_posix()}:{lineno}: broken anchor ({link})"
+                        )
+
+    if errors:
+        for err in errors:
+            print(f"  ERROR: {err}", file=sys.stderr)
+        raise RuntimeError(f"{len(errors)} broken internal documentation link(s)")
+
+    print(f"  OK: {len(docs)} active Markdown documents checked with 0 broken links/anchors")
+
+
+def check_fmt() -> None:
+    run_cmd(["cargo", "fmt", "--all", "--", "--check"])
+
+
+def check_clippy() -> None:
+    run_cmd(["cargo", "clippy", "--locked", "--workspace", "--all-targets", "--", "-D", "warnings"])
+
+
+def check_isolated() -> None:
+    commands = [
+        ["cargo", "check", "--locked", "-p", "kilox", "--no-default-features", "--lib"],
+        ["cargo", "check", "--locked", "-p", "kilox", "--lib"],
+        ["cargo", "check", "--locked", "-p", "kilox-ffi", "--lib"],
+        ["cargo", "test", "--locked", "-p", "kilox-ffi"],
+        ["cargo", "test", "--locked", "-p", "kilox-ffi", "--no-default-features"],
+        ["cargo", "test", "--locked", "-p", "kilox-audio", "--no-default-features"],
+        [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "kilox-audio",
+            "--no-default-features",
+            "--features",
+            "aac",
+        ],
+        [
+            "cargo",
+            "clippy",
+            "--locked",
+            "-p",
+            "kilox-desktop",
+            "--no-default-features",
+            "--all-targets",
+            "--",
+            "-D",
+            "warnings",
+        ],
+        ["cargo", "test", "--locked", "-p", "kilox-desktop", "--no-default-features"],
+    ]
+    for cmd in commands:
+        run_cmd(cmd)
+
+
+def check_cross() -> None:
+    run_cmd(
+        [
+            "cargo",
+            "check",
+            "--locked",
+            "--target",
+            "wasm32-unknown-unknown",
+            "-p",
+            "kilox-ffi",
+            "--no-default-features",
+        ]
+    )
+    run_cmd(
+        [
+            "cargo",
+            "check",
+            "--locked",
+            "--target",
+            "aarch64-linux-android",
+            "-p",
+            "kilox-android",
+        ]
+    )
+
+
+def check_doc() -> None:
+    run_cmd(["cargo", "doc", "--locked", "--workspace", "--no-deps"])
+
+
+def check_tests() -> None:
+    run_cmd(["cargo", "test", "--locked", "--workspace", "--no-fail-fast"])
+
+
+def check_fast_tests() -> None:
+    run_cmd(
+        [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "kilox-classfile",
+            "-p",
+            "kilox-host",
+            "-p",
+            "kilox-graphics",
+            "-p",
+            "kilox-3d",
+            "-p",
+            "kilox-audio",
+            "-p",
+            "kilox-vm",
+            "-p",
+            "kilox-midp",
+            "-p",
+            "kilox-ffi",
+            "-p",
+            "kilox-libretro",
+            "-p",
+            "kilox-desktop",
+            "--no-fail-fast",
+        ]
+    )
+
+
+CHECKS = {
+    "classlib": check_classlib,
+    "file-sizes": check_file_sizes,
+    "licenses": check_licenses,
+    "links": check_links,
+    "fmt": check_fmt,
+    "clippy": check_clippy,
+    "isolated": check_isolated,
+    "cross": check_cross,
+    "doc": check_doc,
+    "tests": check_tests,
+    "fast-tests": check_fast_tests,
+}
+
+FAST_SEQUENCE = ("file-sizes", "licenses", "links", "fmt", "clippy", "fast-tests")
+FULL_SEQUENCE = (
+    "classlib",
+    "file-sizes",
+    "licenses",
+    "links",
+    "fmt",
+    "clippy",
+    "isolated",
+    "cross",
+    "doc",
+    "tests",
+)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Kilox single-door verification gate")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--fast",
+        action="store_true",
+        help="Run quick local gate (guardrails, fmt, clippy, crate unit tests)",
+    )
+    mode.add_argument(
+        "--full",
+        action="store_true",
+        help="Run full CI-equivalent verification gate (default)",
+    )
+    mode.add_argument(
+        "--only",
+        type=str,
+        help="Comma-separated list of specific checks to run",
+    )
+    args = parser.parse_args()
+
+    if args.only:
+        selected = [item.strip() for item in args.only.split(",") if item.strip()]
+        unknown = [name for name in selected if name not in CHECKS]
+        if unknown:
+            print(
+                f"Unknown check(s): {', '.join(unknown)}. Valid: {', '.join(CHECKS)}",
+                file=sys.stderr,
+            )
+            return 2
+    elif args.fast:
+        selected = list(FAST_SEQUENCE)
+    else:
+        selected = list(FULL_SEQUENCE)
+
+    t_total = time.monotonic()
+    for name in selected:
+        print(f"\n==> [{name}]", flush=True)
+        t0 = time.monotonic()
+        try:
+            CHECKS[name]()
+        except Exception as exc:
+            print(f"FAILED [{name}] ({time.monotonic() - t0:.2f}s): {exc}", file=sys.stderr)
+            return 1
+        print(f"<== [{name}] PASS ({time.monotonic() - t0:.2f}s)", flush=True)
+
+    print(f"\nALL CHECKS PASSED ({len(selected)} checks in {time.monotonic() - t_total:.2f}s)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

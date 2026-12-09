@@ -20,6 +20,9 @@ pub(crate) fn test_device() -> Option<(MutexGuard<'static, ()>, wgpu::Device, wg
                 force_fallback_adapter: true,
                 ..Default::default()
             })) else {
+                if std::env::var_os("KILOX_REQUIRE_GPU_TESTS").is_some() {
+                    panic!("KILOX_REQUIRE_GPU_TESTS is set, but no hardware or software GPU adapter was found ({err})");
+                }
                 eprintln!("skipped offscreen GPU test: no hardware or software adapter ({err})");
                 return None;
             };

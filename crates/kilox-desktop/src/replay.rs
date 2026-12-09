@@ -70,6 +70,7 @@ impl InputRecording {
     }
 
     /// Serializes this recording to pretty-printed JSON on disk.
+    #[cfg(any(feature = "wgpu", test))]
     pub fn save(&self, path: &Path) -> Result<(), String> {
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             fs::create_dir_all(parent).map_err(|err| {
@@ -83,7 +84,8 @@ impl InputRecording {
     }
 }
 
-/// Live frame-indexed input recorder used in GUI and CLI software windows.
+/// Live frame-indexed input recorder used in interactive GUI and CLI windows.
+#[cfg(any(feature = "wgpu", test))]
 #[derive(Debug, Clone)]
 pub struct InputRecorder {
     jar_name: Option<String>,
@@ -95,6 +97,7 @@ pub struct InputRecorder {
     events: Vec<RecordedInputEvent>,
 }
 
+#[cfg(any(feature = "wgpu", test))]
 impl InputRecorder {
     pub fn new(
         jar_name: Option<String>,

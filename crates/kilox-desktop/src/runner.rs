@@ -1,27 +1,32 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Desktop event loop, rendering, input dispatch, and headless smoke mode.
+//! Desktop CLI session runner, headless smoke execution, and shared input dispatch.
 
+#[cfg(feature = "wgpu")]
 use std::collections::BTreeSet;
 use std::fs;
+#[cfg(feature = "wgpu")]
 use std::time::{Duration, Instant};
 
-use kilox::presentation::Presentation;
-use kilox::session::{KeyInput, MidletRuntime, MidletState, PointerInput, TimedInput};
-use kilox::surface::Point;
-use minifb::{Key, KeyRepeat, MouseButton, MouseMode, Window, WindowOptions};
+#[cfg(feature = "wgpu")]
+use kilox::session::{KeyInput, TimedInput};
+use kilox::session::{MidletRuntime, MidletState};
 
-use crate::audio::DesktopAudio;
 use crate::config::{Renderer, RunConfig};
+#[cfg(feature = "wgpu")]
 use crate::diagnostics::{ConsoleChannel, DiagnosticsHub};
-use crate::keymap::{key_transition, map_key, softkey_slot, KeyEvents};
-use crate::replay::{InputRecorder, InputRecording, InputReplayer};
+#[cfg(feature = "wgpu")]
+use crate::keymap::{key_transition, map_key, softkey_slot, DesktopKey};
+#[cfg(feature = "wgpu")]
+use crate::replay::InputRecorder;
+use crate::replay::{InputRecording, InputReplayer};
 use crate::runtime_log::RuntimeLog;
 use crate::save;
+#[cfg(feature = "wgpu")]
+use crate::session::try_activate_softkey_command;
 use crate::session::{
-    boot_midlet, count_non_black_pixels, enqueue_pointer, format_runtime_error, open_runtime,
-    read_jar_bounded, surface_frame_hash, try_activate_softkey_command, visible_command_labels,
-    write_png, write_ppm, DesktopSession, OpenRuntimeParams, MAX_SPEED_MULTIPLIER,
-    MIN_SPEED_MULTIPLIER,
+    boot_midlet, count_non_black_pixels, format_runtime_error, open_runtime, read_jar_bounded,
+    surface_frame_hash, visible_command_labels, write_png, write_ppm, DesktopSession,
+    OpenRuntimeParams,
 };
 
 pub fn run(config: &RunConfig) -> Result<(), String> {
@@ -56,8 +61,8 @@ fn run_session(config: &RunConfig, log: &mut RuntimeLog) -> Result<(), String> {
         device_profile: config.device_profile,
     })?;
 
-    let shared_gpu = config.renderer_3d == Renderer::Gpu
-        && config.renderer == Renderer::Gpu
+    let shared_gpu = cfg!(feature = "wgpu")
+        && config.renderer_3d == Renderer::Gpu
         && config.smoke_ticks.is_none();
     if config.renderer_3d == Renderer::Gpu && !shared_gpu {
         #[cfg(feature = "wgpu")]
@@ -80,15 +85,15 @@ fn run_session(config: &RunConfig, log: &mut RuntimeLog) -> Result<(), String> {
     let result = if let Some(ticks) = config.smoke_ticks {
         run_smoke(&mut session, config, ticks, log)
     } else {
-        match config.renderer {
-            Renderer::Software => run_window(&mut session, config, log),
-            #[cfg(feature = "wgpu")]
-            Renderer::Gpu => crate::gpu_window::run(session.runtime_mut(), config, log)
-                .map_err(|err| err.to_string()),
-            #[cfg(not(feature = "wgpu"))]
-            Renderer::Gpu => Err("GPU windows require a build with --features wgpu".to_owned()),
-        }
-        .and_then(|()| dump_window_frame(session.runtime_mut(), config))
+        #[cfg(feature = "wgpu")]
+        let window_result = crate::gpu_window::run(session.runtime_mut(), config, log)
+            .map_err(|err| err.to_string());
+        #[cfg(not(feature = "wgpu"))]
+        let window_result: Result<(), String> = Err(
+            "interactive windows require a build with --features wgpu (or pass --smoke-ticks for headless execution)"
+                .to_owned(),
+        );
+        window_result.and_then(|()| dump_window_frame(session.runtime_mut(), config))
     };
 
     session.flush_diagnostics();
@@ -174,259 +179,6 @@ fn run_smoke(
     Ok(())
 }
 
-fn run_window(
-    session: &mut DesktopSession,
-    config: &RunConfig,
-    log: &mut RuntimeLog,
-) -> Result<(), String> {
-    let logical = (config.width, config.height);
-    let out_w = config.width * config.scale;
-    let out_h = config.height * config.scale;
-    let presentation = Presentation::new(logical, logical, (out_w, out_h))
-        .map_err(|err| format!("invalid window dimensions {out_w}x{out_h}: {err}"))?;
-
-    let title_base = config
-        .jar_path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("MIDlet");
-
-    let mut window = Window::new(
-        &format!("Kilox - {title_base}"),
-        out_w as usize,
-        out_h as usize,
-        WindowOptions {
-            resize: false,
-            ..WindowOptions::default()
-        },
-    )
-    .map_err(|err| format!("failed to create desktop window: {err}"))?;
-    window.set_target_fps(config.fps as usize);
-    let key_events = KeyEvents::default();
-    window.set_input_callback(Box::new(key_events.clone()));
-
-    let mut frame_buffer = vec![0u32; (out_w as usize) * (out_h as usize)];
-    let mut held_keys = BTreeSet::new();
-    let mut command_keys = BTreeSet::new();
-    let mut pointer_down = false;
-    let mut last_pointer: Option<Point> = None;
-    let mut paused = false;
-    let frame_work_budget =
-        Duration::from_nanos((1_000_000_000u64 / u64::from(config.fps)) * 5 / 6);
-    let mut last_title = String::new();
-
-    let mut audio = DesktopAudio::start(config)?;
-    let mut last_tick = Instant::now();
-    let mut recorder = config.record_path.as_ref().map(|_| {
-        InputRecorder::new(
-            Some(title_base.to_owned()),
-            Some(save::digest_hex(session.runtime().package_digest())),
-            config.width,
-            config.height,
-            config.fps,
-        )
-    });
-    let mut replayer = match &config.replay_path {
-        Some(path) => Some(InputReplayer::new(InputRecording::load(path)?)),
-        None => None,
-    };
-    let mut replay_tick = 0u32;
-
-    eprintln!(
-        "Kilox desktop running '{}' ({}x{} @ {}x scale). P: pause, F5/F8: quick save/load, F6/F7: speed, Esc: quit.",
-        config.jar_path.display(),
-        config.width,
-        config.height,
-        config.scale
-    );
-
-    while window.is_open() && !window.is_key_down(Key::Escape) {
-        let mut edges = key_events.take();
-        if window.is_key_pressed(Key::P, KeyRepeat::No) {
-            paused = !paused;
-            if paused {
-                session.runtime_mut().pause();
-                if let Some(audio_sink) = &mut audio {
-                    audio_sink.sync(session.runtime_mut(), true)?;
-                }
-            } else {
-                session.runtime_mut().resume();
-                last_tick = Instant::now();
-                let down: BTreeSet<_> = window
-                    .get_keys()
-                    .into_iter()
-                    .filter(|&key| map_key(key).is_some())
-                    .collect();
-                edges.clear();
-                edges.extend(down.difference(&held_keys).map(|&key| (key, true)));
-                edges.extend(held_keys.difference(&down).map(|&key| (key, false)));
-            }
-        }
-
-        if window.is_key_pressed(Key::F5, KeyRepeat::No) {
-            match session.save_quick_checkpoint() {
-                Ok(bytes) => eprintln!("Quick checkpoint saved ({bytes} bytes)"),
-                Err(err) => eprintln!("warning: {err}"),
-            }
-        }
-        if window.is_key_pressed(Key::F8, KeyRepeat::No) {
-            match session.restore_quick_checkpoint(audio.as_mut()) {
-                Ok(true) => {
-                    last_tick = Instant::now();
-                    eprintln!("Quick checkpoint restored");
-                }
-                Ok(false) => eprintln!("No quick checkpoint saved yet (press F5 first)"),
-                Err(err) => eprintln!("warning: {err}"),
-            }
-        }
-        if window.is_key_pressed(Key::F6, KeyRepeat::No) {
-            let next = (session.speed_multiplier() * 0.5).max(MIN_SPEED_MULTIPLIER);
-            session.set_speed_multiplier(next);
-            eprintln!("Speed: {:.2}x", session.speed_multiplier());
-        }
-        if window.is_key_pressed(Key::F7, KeyRepeat::No) {
-            let next = (session.speed_multiplier() * 2.0).min(MAX_SPEED_MULTIPLIER);
-            session.set_speed_multiplier(next);
-            eprintln!("Speed: {:.2}x", session.speed_multiplier());
-        }
-
-        if !paused {
-            if let Some(audio_sink) = &audio {
-                audio_sink.poll_delivery(session.runtime_mut())?;
-            }
-            if let Some(rep) = &mut replayer {
-                rep.apply_tick(replay_tick, session);
-                replay_tick = replay_tick.saturating_add(1);
-            } else {
-                for &key in &held_keys {
-                    if window.is_key_down(key)
-                        && !edges.iter().any(|&(edge, _)| edge == key)
-                        && window.is_key_pressed(key, KeyRepeat::Yes)
-                    {
-                        dispatch_key_repeat(session.runtime_mut(), key, &command_keys);
-                    }
-                }
-                dispatch_keyboard_with_recorder(
-                    session.runtime_mut(),
-                    edges,
-                    &mut held_keys,
-                    &mut command_keys,
-                    recorder.as_mut(),
-                );
-                dispatch_pointer(
-                    session.runtime_mut(),
-                    &window,
-                    &presentation,
-                    &mut pointer_down,
-                    &mut last_pointer,
-                    recorder.as_mut(),
-                );
-            }
-
-            if replayer.is_some() {
-                let frame_nanos = 1_000_000_000u64 / u64::from(config.fps.max(1));
-                session
-                    .drive_scaled(frame_nanos, config.step_budget)
-                    .map_err(|err| {
-                        format_runtime_error("MIDlet stopped with fault", &err, session.runtime())
-                    })?;
-            } else {
-                session
-                    .drive_frame_budgeted(config.step_budget, &mut last_tick, frame_work_budget)
-                    .map_err(|err| {
-                        format_runtime_error("MIDlet stopped with fault", &err, session.runtime())
-                    })?;
-            }
-            if let Some(rec) = &mut recorder {
-                rec.advance_tick();
-            }
-            log.sample(session.runtime());
-            if session.runtime().state() == Some(MidletState::Destroyed) {
-                eprintln!("MIDlet notified exit (Destroyed).");
-                if !config.console {
-                    print_guest_stderr(session.runtime());
-                }
-                break;
-            }
-            if let Some(audio_sink) = &mut audio {
-                audio_sink.sync(session.runtime_mut(), false)?;
-            }
-        }
-
-        if window.is_key_pressed(Key::F12, KeyRepeat::No) {
-            log.snapshot(session.runtime(), "manual snapshot");
-            let snap = session.telemetry();
-            session.diagnostics_mut().push(
-                snap.virtual_time_ms,
-                ConsoleChannel::Host,
-                format!(
-                    "Snapshot: state={} threads={} objects={} steps={} gc={}",
-                    snap.state,
-                    snap.thread_count,
-                    snap.object_count,
-                    snap.executed_steps,
-                    snap.gc_collections
-                ),
-            );
-        }
-
-        let cmds = visible_command_labels(session.runtime());
-        let speed = session.speed_multiplier();
-        let speed_tag = if (speed - 1.0).abs() > f32::EPSILON {
-            format!(" [{speed:.2}x]")
-        } else {
-            String::new()
-        };
-        let pause_tag = if paused { " [PAUSED]" } else { "" };
-        let cmd_tag = if cmds.is_empty() {
-            String::new()
-        } else {
-            format!(" | Commands: {}", cmds.join(" / "))
-        };
-        let title = format!("Kilox - {title_base}{pause_tag}{speed_tag}{cmd_tag}");
-        if title != last_title {
-            window.set_title(&title);
-            last_title = title;
-        }
-
-        if let Some(surface) = session.runtime().session().presented_surface() {
-            presentation
-                .present_into_rgb(surface, &mut frame_buffer)
-                .map_err(|err| format!("presentation error: {err}"))?;
-        }
-
-        window
-            .update_with_buffer(&frame_buffer, out_w as usize, out_h as usize)
-            .map_err(|err| format!("failed to update window framebuffer: {err}"))?;
-
-        if session.runtime().state() == Some(MidletState::Destroyed) {
-            eprintln!("MIDlet notified exit (Destroyed).");
-            if !config.console {
-                print_guest_stderr(session.runtime());
-            }
-            break;
-        }
-    }
-
-    if let (Some(path), Some(rec)) = (&config.record_path, recorder) {
-        let hash = session
-            .runtime()
-            .session()
-            .presented_surface()
-            .map(surface_frame_hash);
-        let recording = rec.finish(hash);
-        recording.save(path)?;
-        eprintln!(
-            "Saved input recording ({} ticks, {} events) to {}",
-            recording.total_ticks,
-            recording.events.len(),
-            path.display()
-        );
-    }
-
-    Ok(())
-}
-
 pub(crate) fn dump_window_frame(
     runtime: &mut MidletRuntime,
     config: &RunConfig,
@@ -451,6 +203,7 @@ pub(crate) fn dump_window_frame(
     Ok(())
 }
 
+#[cfg(feature = "wgpu")]
 pub(crate) fn print_guest_stderr(runtime: &MidletRuntime) {
     let mut hub = DiagnosticsHub::new(256, false);
     hub.poll_guest_streams(runtime);
@@ -472,9 +225,10 @@ pub(crate) fn drive_window_frame(
     crate::session::drive_runtime_frame_budgeted(runtime, step_budget, last_tick, work_budget, 1.0)
 }
 
+#[cfg(feature = "wgpu")]
 pub(crate) fn dispatch_key_repeat(
     runtime: &mut MidletRuntime,
-    key: Key,
+    key: DesktopKey,
     command_keys: &BTreeSet<i32>,
 ) {
     if let Some(code) = map_key(key).filter(|code| !command_keys.contains(code)) {
@@ -489,17 +243,8 @@ pub(crate) fn dispatch_key_repeat(
 #[cfg(feature = "wgpu")]
 pub(crate) fn dispatch_keyboard(
     runtime: &mut MidletRuntime,
-    edges: impl IntoIterator<Item = (Key, bool)>,
-    held_keys: &mut BTreeSet<Key>,
-    command_keys: &mut BTreeSet<i32>,
-) {
-    dispatch_keyboard_with_recorder(runtime, edges, held_keys, command_keys, None);
-}
-
-fn dispatch_keyboard_with_recorder(
-    runtime: &mut MidletRuntime,
-    edges: impl IntoIterator<Item = (Key, bool)>,
-    held_keys: &mut BTreeSet<Key>,
+    edges: impl IntoIterator<Item = (DesktopKey, bool)>,
+    held_keys: &mut BTreeSet<DesktopKey>,
     command_keys: &mut BTreeSet<i32>,
     mut recorder: Option<&mut InputRecorder>,
 ) {
@@ -533,48 +278,5 @@ fn dispatch_keyboard_with_recorder(
             at_nanos: now,
             key: event,
         });
-    }
-}
-
-fn dispatch_pointer(
-    runtime: &mut MidletRuntime,
-    window: &Window,
-    presentation: &Presentation,
-    pointer_down: &mut bool,
-    last_pointer: &mut Option<Point>,
-    recorder: Option<&mut InputRecorder>,
-) {
-    let is_down = window.get_mouse_down(MouseButton::Left);
-    let logical_point = window.get_mouse_pos(MouseMode::Discard).and_then(|(x, y)| {
-        presentation.map_input(Point {
-            x: x as i32,
-            y: y as i32,
-        })
-    });
-
-    let event = match (is_down, *pointer_down, logical_point) {
-        (true, false, Some(pt)) => {
-            *pointer_down = true;
-            *last_pointer = Some(pt);
-            Some(PointerInput::Pressed(pt))
-        }
-        (true, true, Some(pt)) if *last_pointer != Some(pt) => {
-            *last_pointer = Some(pt);
-            Some(PointerInput::Dragged(pt))
-        }
-        (false, true, pt) => {
-            *pointer_down = false;
-            let release_pt = pt.or(*last_pointer);
-            *last_pointer = None;
-            release_pt.map(PointerInput::Released)
-        }
-        _ => None,
-    };
-
-    if let Some(pointer_event) = event {
-        if let Some(rec) = recorder {
-            rec.record_pointer(pointer_event);
-        }
-        enqueue_pointer(runtime, pointer_event);
     }
 }

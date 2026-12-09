@@ -16,14 +16,13 @@ use std::time::{Duration, Instant};
 
 use kilox::session::{KeyInput, MidletState};
 use kilox_wgpu::{PublishedScreen, WgpuRenderer3d};
-use minifb::Key;
 use winit::keyboard::KeyCode;
 
 use crate::audio::DesktopAudio;
 use crate::config::Renderer;
 use crate::diagnostics::ConsoleChannel;
 use crate::gpu_window::input::map_key as map_winit_key;
-use crate::keymap::{key_transition, map_key, softkey_slot};
+use crate::keymap::{key_transition, map_key, softkey_slot, DesktopKey};
 use crate::library::{DesktopPrefs, GameProfileConfig};
 use crate::replay::InputReplayer;
 use crate::save;
@@ -55,7 +54,7 @@ struct KiloxGuiApp {
     player: Option<ActivePlayer>,
     dev_panels: DevPanelsState,
     sweep: SweepViewState,
-    held_keys: BTreeSet<Key>,
+    held_keys: BTreeSet<DesktopKey>,
     command_keys: BTreeSet<i32>,
     last_frame_instant: Instant,
     last_vm_tick: Instant,

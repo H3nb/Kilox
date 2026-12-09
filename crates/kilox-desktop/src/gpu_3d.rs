@@ -74,6 +74,9 @@ mod tests {
                         ..Default::default()
                     }))
                 else {
+                    if std::env::var_os("KILOX_REQUIRE_GPU_TESTS").is_some() {
+                        panic!("KILOX_REQUIRE_GPU_TESTS is set, but no hardware or software GPU adapter was found ({error})");
+                    }
                     eprintln!("skipped guest GPU test: no hardware or software adapter ({error})");
                     return None;
                 };

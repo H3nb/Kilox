@@ -19,24 +19,24 @@ Third-party bundled assets (such as GNU Unifont under `assets/fonts/`) remain un
 
 Before adding any new crate to `Cargo.toml`:
 1. Confirm the Rust standard library or existing workspace crates are not sufficient.
-2. Verify all direct and transitive dependencies use `GPL-3.0-only`-compatible licenses (such as `MIT`, `Apache-2.0`, `Zlib`, `BSD-2-Clause`, `BSD-3-Clause`, `0BSD`, `ISC`, or weak copyleft `MPL-2.0` where explicitly approved). **Do not add `GPL-2.0-only` crates.**
+2. Verify all direct and transitive dependencies pass `python tools/verify.py --only licenses` (`GPL-3.0-only`-compatible: `MIT`, `Apache-2.0`, `Zlib`, `BSD-2-Clause`, `BSD-3-Clause`, `BSL-1.0`, `0BSD`, `ISC`, `CC0-1.0`, `Unlicense`, or explicitly approved weak copyleft `MPL-2.0`). **Do not add `GPL-2.0-only` crates or incompatible third-party font crates (such as `epaint_default_fonts` / `Ubuntu-font-1.0`).**
    - Current `MPL-2.0` exception: optional `symphonia` (`isomp4` + `aac` only, gated behind `kilox-audio`'s `aac` feature) for streaming MP4/M4A/3GPP/ADTS AAC decoding; `kilox-vm` remains free of `symphonia`/`MPL-2.0`.
 3. Commit `Cargo.lock` so builds stay reproducible.
 
 ## Locked release inputs
 
-The A.3 inventory uses `cargo metadata --locked --format-version 1` and `cargo tree --locked -p <package> --target <triple> -e normal,build`, adding `--features wgpu` for the GPU configurations. For each selected registry package, the audit matched the cached `.crate` SHA-256 to `Cargo.lock`, inspected its published manifest and located packaged license and attribution material. Counts are distinct package-version pairs and include build dependencies.
+Every external registry crate in `Cargo.lock` is automatically verified for `GPL-3.0-only` compatibility by `python tools/verify.py --only licenses` (run in CI and locally). Release dependency counts below use `cargo metadata --locked --format-version 1` and `cargo tree --locked -p <package> --target <triple> -e normal,build` (distinct external registry package-version pairs, including build dependencies):
 
 | Cargo configuration | Windows x64 | Linux x64 | macOS arm64 | Android arm64 |
 | --- | ---: | ---: | ---: | ---: |
-| `kilox-desktop` default | 66 | 78 | 61 | |
-| `kilox-desktop --features wgpu` | 125 | 133 | 107 | |
+| `kilox-desktop --no-default-features` (headless CLI) | 53 | 53 | 53 | |
+| `kilox-desktop` default (`gui` + `wgpu`) | 182 | 212 | 179 | |
 | `kilox-ffi` default | 42 | 42 | 42 | |
-| `kilox-android --features wgpu` | | | | 109 |
+| `kilox-android --features wgpu` | | | | 117 |
 
-The union contains 181 registry packages. Declared licenses provide a GPLv3-compatible path across these graphs. This includes the permissive terms, `CC0-1.0`, and the conditional `MPL-2.0` path below. Keep the chosen license text and copyright and attribution notices for each shipped component. For source packages, also retain the notices in vendored build inputs. The `AND` clauses in `encoding_rs 0.8.44` and `unicode-ident 1.0.27` require `LICENSE-WHATWG` (BSD-3-Clause, with `COPYRIGHT`) and `LICENSE-UNICODE` (Unicode-3.0), respectively, in addition to the chosen MIT or Apache terms. Preserve Khronos attribution in the `khronos_api 3.1.0` XML inputs. [FSF license compatibility list](https://www.gnu.org/licenses/license-list.html).
+The union across these release graphs contains 284 distinct external registry packages (353 across all targets/dev dependencies in `Cargo.lock`). Declared SPDX expressions provide a GPLv3-compatible path across every graph (`MIT`, `Apache-2.0`, `Zlib`, `BSD-2-Clause`, `BSD-3-Clause`, `BSL-1.0`, `ISC`, `0BSD`, `CC0-1.0`, `Unlicense`, `Unicode-3.0`, and the audited `MPL-2.0` path below). Keep the chosen license text and copyright/attribution notices for each shipped component. The `AND` clauses in `encoding_rs 0.8.44` and `unicode-ident 1.0.27` require `LICENSE-WHATWG` (BSD-3-Clause, with `COPYRIGHT`) and `LICENSE-UNICODE` (Unicode-3.0), respectively, in addition to the chosen MIT or Apache terms. Preserve Khronos attribution in the `khronos_api 3.1.0` XML inputs. [FSF license compatibility list](https://www.gnu.org/licenses/license-list.html).
 
-`wgpu` and `naga` 29.0.4 and `minifb 0.29.0` ship MIT and Apache-2.0 texts. `winit 0.30.13` and `cpal 0.18.2` ship Apache-2.0 texts. Thirty archives lack a standalone license or attribution file. Recover required texts and notices from the exact upstream revision in `.cargo_vcs_info.json` where the archive omits them. Examples include the JNI workspace notices for `jni 0.22.4`, the Android `ndk-sys 0.6.0+11769913` workspace notices, and `rustysynth 1.3.8`'s MIT `LICENSE.txt`, which also credits MeltySynth. [JNI license](https://github.com/jni-rs/jni-rs/blob/5ae9458a4ec44c5318f37ddc7569c1d4ae8a69e7/LICENSE-MIT), [NDK license](https://github.com/rust-mobile/ndk/blob/49bbbba16c58ff63cb8a0ad0eca5a9fb7ecaec25/LICENSE-MIT), [RustySynth license](https://github.com/sinshu/rustysynth/blob/8aa60afb3c14be0fd53d3ef40ef44a7ff8b72a45/LICENSE.txt).
+`kilox-desktop` enables `egui 0.35.0` with `default-features = false` (omitting `epaint_default_fonts` and its `Ubuntu-font-1.0` / third-party font bundle) and reuses Kilox's own audited SIL OFL 1.1 Fira Sans/Mono outlines via `kilox-wgpu`. `wgpu` and `naga` 29.0.4 ship MIT and Apache-2.0 texts; `winit 0.30.13`, `cpal 0.18.2`, `egui 0.35.0`, `rfd 0.17.2`, and `serde 1.0.229` offer MIT and/or Apache-2.0 paths. Where an upstream `.crate` archive omits standalone license files, recover required texts and notices from the exact upstream revision in `.cargo_vcs_info.json` (e.g., `jni 0.22.4`, `ndk-sys 0.6.0+11769913`, and `rustysynth 1.3.8`, which credits MeltySynth). [JNI license](https://github.com/jni-rs/jni-rs/blob/5ae9458a4ec44c5318f37ddc7569c1d4ae8a69e7/LICENSE-MIT), [NDK license](https://github.com/rust-mobile/ndk/blob/49bbbba16c58ff63cb8a0ad0eca5a9fb7ecaec25/LICENSE-MIT), [RustySynth license](https://github.com/sinshu/rustysynth/blob/8aa60afb3c14be0fd53d3ef40ef44a7ff8b72a45/LICENSE.txt).
 
 ### AMR-NB
 

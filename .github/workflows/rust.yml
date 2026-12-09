@@ -20,6 +20,7 @@ jobs:
     timeout-minutes: 30
     env:
       CARGO_PROFILE_TEST_DEBUG: '0'
+      KILOX_REQUIRE_GPU_TESTS: '1'
     steps:
       - name: Check out source
         uses: actions/checkout@v7
@@ -41,10 +42,10 @@ jobs:
           distribution: microsoft
           java-version: '17'
 
-      - name: Install desktop audio and window build dependencies
+      - name: Install desktop audio, window, and software Vulkan (lavapipe) dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libwayland-dev libx11-dev libxkbcommon-dev pkg-config
+          sudo apt-get install -y libasound2-dev libwayland-dev libx11-dev libxkbcommon-dev pkg-config mesa-vulkan-drivers
 
       - name: Record toolchain
         run: |
@@ -53,36 +54,5 @@ jobs:
           javac -version
           python3 --version
 
-      - name: Check classlib reproducibility
-        run: python3 tools/build_classlib.py --check
-
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-
-      - name: Lint all workspace targets
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
-
-      # Each command selects one package so workspace tests cannot enable extra features.
-      - name: Check standalone facade and embedding builds
-        run: |
-          cargo check --locked -p kilox --no-default-features --lib
-          cargo check --locked -p kilox --lib
-          cargo check --locked -p kilox-ffi --lib
-          cargo test --locked -p kilox-ffi
-          cargo test --locked -p kilox-ffi --no-default-features
-
-      - name: Test standalone audio with and without AAC
-        run: |
-          cargo test --locked -p kilox-audio --no-default-features
-          cargo test --locked -p kilox-audio --no-default-features --features aac
-
-      - name: Check cross-platform embedding targets (WASM & Android)
-        run: |
-          cargo check --locked --target wasm32-unknown-unknown -p kilox-ffi --no-default-features
-          cargo check --locked --target aarch64-linux-android -p kilox-android
-
-      - name: Build workspace API documentation
-        run: cargo doc --locked --workspace --no-deps
-
-      - name: Run workspace unit, integration and documentation tests
-        run: cargo test --locked --workspace --no-fail-fast
+      - name: Run full Kilox verification gate
+        run: python3 tools/verify.py --full

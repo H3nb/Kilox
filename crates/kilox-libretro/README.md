@@ -16,10 +16,10 @@ Use the directories configured in RetroArch if they differ from the defaults bel
 
 | File | Location |
 | --- | --- |
-| Optional SoundFont | `system/kilox/soundfont.sf2`, followed by `system/default.sf2` |
+| Optional custom SoundFont | `system/kilox/soundfont.sf2`, followed by `system/default.sf2` (overrides built-in GM SoundBank) |
 | MIDlet RMS saves | `saves/kilox/<sha256>.rms`, keyed by the JAR contents |
 
-MIDI needs a usable SoundFont. PCM and tones are available independently. When the frontend supplies no save directory, RMS lasts for the current session.
+Kilox ships with a built-in lossless AOSP SONiVOX GM SoundBank so MIDI plays out of the box; placing a custom `.sf2` file in the directory above overrides it. PCM and tones are available independently. When the frontend supplies no save directory, RMS lasts for the current session.
 
 ## Controls
 
@@ -95,7 +95,7 @@ Install into RetroArch on Android (use the official sideload/GitHub or F-Droid A
 1. Copy `target/aarch64-linux-android/release/kilox_libretro_android.so` (and optionally `crates/kilox-libretro/kilox_libretro.info`) to your Android device (for example `/sdcard/Download/`).
 2. Optional metadata: copy `kilox_libretro.info` into `/storage/emulated/0/RetroArch/info/` and point **Settings → Directory → Core Info** to that directory (RetroArch Android defaults Core Info to app-private `/data/user/0/com.retroarch/info`).
 3. In RetroArch, open **Load Core → Install or Restore a Core**, then pick `kilox_libretro_android.so`.
-4. For MIDI music, copy a General MIDI `.sf2` file (up to 256 MiB) to `<RetroArch system dir>/kilox/soundfont.sf2` or `<RetroArch system dir>/default.sf2` (check **Settings → Directory → System/BIOS**, usually `/storage/emulated/0/RetroArch/system`). SoundFont loading works even without `kilox_libretro.info`.
+4. *(Optional)* Kilox bundles a built-in General MIDI SoundBank so MIDI works out of the box. To override it with a custom bank, copy a `.sf2` file (up to 256 MiB) to `<RetroArch system dir>/kilox/soundfont.sf2` or `<RetroArch system dir>/default.sf2` (check **Settings → Directory → System/BIOS**, usually `/storage/emulated/0/RetroArch/system`). SoundFont loading works even without `kilox_libretro.info`.
 5. *(Recommended for mobile)* Copy the official J2ME phone touch overlay folder `crates/kilox-libretro/overlays/kilox-j2me/` into RetroArch's overlays directory (for example `/storage/emulated/0/RetroArch/overlays/kilox-j2me/`), then select `kilox-j2me.cfg` under **Quick Menu → On-Screen Overlay → Overlay Preset**. Tap **PAD** on the overlay to cycle between **Portrait Keypad**, **Landscape Handheld**, and **Touch-Only Minimal** (for touchscreen MIDlets).
 6. Open **Load Content** and select a standard Java ME `.jar` MIDlet (clean-room test fixtures such as `tests/fixtures/classlib-game-48_0.jar`, `midi-rms-48_0.jar`, and `m3g-world.jar` can be used for a quick smoke check).
 

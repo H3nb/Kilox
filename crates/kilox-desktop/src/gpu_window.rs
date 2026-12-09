@@ -16,7 +16,6 @@ use kilox::{
     surface::Point,
 };
 use kilox_wgpu::{Effect, Sampling};
-use minifb::Key;
 use winit::{
     application::ApplicationHandler,
     dpi::{PhysicalPosition, PhysicalSize},
@@ -29,12 +28,15 @@ use winit::{
 use crate::{
     audio::DesktopAudio,
     config::{Filter, Renderer, RunConfig, Shader},
+    keymap::DesktopKey,
+    replay::InputRecorder,
     runner::{
         boot_with_log, dispatch_key_repeat, dispatch_keyboard, drive_window_frame,
         print_guest_stderr,
     },
     runtime_log::RuntimeLog,
-    session::{enqueue_pointer, format_runtime_error},
+    save,
+    session::{enqueue_pointer, format_runtime_error, surface_frame_hash},
 };
 
 use self::{
@@ -80,6 +82,15 @@ pub(super) fn run(
         .and_then(|name| name.to_str())
         .unwrap_or("MIDlet");
     let now = Instant::now();
+    let recorder = config.record_path.as_ref().map(|_| {
+        InputRecorder::new(
+            Some(title_base.to_owned()),
+            Some(save::digest_hex(runtime.package_digest())),
+            config.width,
+            config.height,
+            config.fps,
+        )
+    });
     let mut app = App {
         runtime,
         config,
@@ -100,10 +111,26 @@ pub(super) fn run(
         command_keys: BTreeSet::new(),
         mouse: None,
         pointer: PointerCapture::default(),
+        recorder,
     };
     event_loop
         .run_app(&mut app)
         .map_err(WindowError::EventLoop)?;
+    if let (Some(path), Some(rec)) = (&config.record_path, app.recorder) {
+        let hash = app
+            .runtime
+            .session()
+            .presented_surface()
+            .map(surface_frame_hash);
+        let recording = rec.finish(hash);
+        recording.save(path).map_err(WindowError::Guest)?;
+        eprintln!(
+            "Saved input recording ({} ticks, {} events) to {}",
+            recording.total_ticks,
+            recording.events.len(),
+            path.display()
+        );
+    }
     app.error.map_or(Ok(()), Err)
 }
 
@@ -122,11 +149,12 @@ struct App<'a> {
     last_tick: Instant,
     next_frame: Instant,
     frame_interval: Duration,
-    held_keys: BTreeSet<Key>,
-    physical_keys: BTreeSet<Key>,
+    held_keys: BTreeSet<DesktopKey>,
+    physical_keys: BTreeSet<DesktopKey>,
     command_keys: BTreeSet<i32>,
     mouse: Option<PhysicalPosition<f64>>,
     pointer: PointerCapture,
+    recorder: Option<InputRecorder>,
 }
 
 impl App<'_> {
@@ -201,6 +229,9 @@ impl App<'_> {
                     self.runtime,
                 ))
             })?;
+            if let Some(rec) = &mut self.recorder {
+                rec.advance_tick();
+            }
             self.log.sample(self.runtime);
             if self.runtime.state() == Some(MidletState::Destroyed) {
                 eprintln!("MIDlet notified exit (Destroyed).");
@@ -278,6 +309,7 @@ impl App<'_> {
                     [(key, pressed)],
                     &mut self.held_keys,
                     &mut self.command_keys,
+                    self.recorder.as_mut(),
                 );
             } else if event.repeat && !self.paused && self.held_keys.contains(&key) {
                 dispatch_key_repeat(self.runtime, key, &self.command_keys);
@@ -314,6 +346,7 @@ impl App<'_> {
                 edges,
                 &mut self.held_keys,
                 &mut self.command_keys,
+                self.recorder.as_mut(),
             );
         }
         Ok(())
@@ -332,6 +365,7 @@ impl App<'_> {
                 releases,
                 &mut self.held_keys,
                 &mut self.command_keys,
+                self.recorder.as_mut(),
             );
         }
     }
@@ -361,6 +395,9 @@ impl App<'_> {
             TouchPhase::Cancelled => self.pointer.release(source, None),
         };
         if let Some(event) = event {
+            if let Some(rec) = &mut self.recorder {
+                rec.record_pointer(event);
+            }
             enqueue_pointer(self.runtime, event);
         }
     }

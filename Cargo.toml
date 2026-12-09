@@ -35,10 +35,13 @@ categories = ["emulators", "virtualization"]
 publish = false
 
 [features]
-default = ["software-3d"]
+default = []
 fs = ["kilox-midp/fs"]
-# Compatibility flag. Software 3D is built with or without this feature.
-software-3d = ["kilox-vm/software-3d", "kilox-midp/software-3d"]
+
+[profile.test]
+# Omit PDB/DWARF debuginfo for test binaries (matches CI CARGO_PROFILE_TEST_DEBUG=0)
+# to avoid multi-gigabyte target/ bloat and speed up incremental test linking.
+debug = 0
 
 [dependencies]
 kilox-classfile = { path = "crates/kilox-classfile" }

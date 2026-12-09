@@ -26,6 +26,10 @@ use kilox_host::{
     Surface, TextureFormat3d, TextureKey, TextureUpload, Viewport3d,
 };
 
+pub(crate) fn embedded_outline_slices() -> Option<[&'static [u8]; 6]> {
+    resident::load_embedded_outline_slices().ok()
+}
+
 use self::{
     draw::Draw,
     rescale::Rescale,

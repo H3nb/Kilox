@@ -808,7 +808,8 @@ fn load_font(data: &'static [u8]) -> Result<FontRef<'static>, RenderError3d> {
     FontRef::try_from_slice(data).map_err(|_| RenderError3d::BackendFailure)
 }
 
-fn load_embedded_outlines() -> Result<[FontRef<'static>; OUTLINE_FACE_COUNT], RenderError3d> {
+pub(crate) fn load_embedded_outline_slices(
+) -> Result<[&'static [u8]; OUTLINE_FACE_COUNT], RenderError3d> {
     static ARCHIVE: OnceLock<Option<Box<[u8]>>> = OnceLock::new();
     let archive = ARCHIVE
         .get_or_init(|| {
@@ -844,6 +845,11 @@ fn load_embedded_outlines() -> Result<[FontRef<'static>; OUTLINE_FACE_COUNT], Re
     if cursor != archive.len() {
         return Err(RenderError3d::BackendFailure);
     }
+    Ok(slices)
+}
+
+fn load_embedded_outlines() -> Result<[FontRef<'static>; OUTLINE_FACE_COUNT], RenderError3d> {
+    let slices = load_embedded_outline_slices()?;
     Ok([
         load_font(slices[0])?,
         load_font(slices[1])?,

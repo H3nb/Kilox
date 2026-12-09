@@ -11,10 +11,8 @@ categories = ["emulators", "virtualization"]
 publish = false
 
 [features]
-default = ["software-3d"]
+default = []
 fs = ["kilox-host/std-fs"]
-# Forward the VM's compatibility flag without gating renderer support.
-software-3d = ["kilox-vm/software-3d"]
 
 [dependencies]
 kilox-audio = { path = "../kilox-audio", default-features = false }

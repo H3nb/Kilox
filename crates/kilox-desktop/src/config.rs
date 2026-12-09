@@ -47,6 +47,7 @@ pub struct RunConfig {
     pub main_class: Option<String>,
     pub width: u32,
     pub height: u32,
+    #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
     pub scale: u32,
     pub fps: u32,
     pub renderer: Renderer,
@@ -59,7 +60,9 @@ pub struct RunConfig {
     pub device_profile: DeviceProfile,
     pub save_dir: Option<PathBuf>,
     pub no_save: bool,
+    #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
     pub soundfont: Option<PathBuf>,
+    #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
     pub no_audio: bool,
     pub smoke_ticks: Option<u32>,
     pub dump_ppm: Option<PathBuf>,
@@ -67,6 +70,7 @@ pub struct RunConfig {
     pub log_path: Option<PathBuf>,
     pub console: bool,
     pub trace_mask: TraceMask,
+    #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
     pub record_path: Option<PathBuf>,
     pub replay_path: Option<PathBuf>,
 }

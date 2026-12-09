@@ -10,6 +10,7 @@ mod text_atlas;
 
 pub use self::screen::PublishedScreen;
 pub(super) use self::screen::Screen;
+pub(crate) use self::text_atlas::load_embedded_outline_slices;
 
 use self::{
     composite::Composite,

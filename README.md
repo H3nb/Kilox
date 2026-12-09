@@ -12,9 +12,9 @@ It is architected as a deterministic, memory-safe VM core (`#![forbid(unsafe_cod
 
 ## Highlights
 
-- **Clean-room CLDC 1.1 & MIDP 2.0–2.1 Runtime:** Dual-tier bytecode engine (compact `HotOp` fast-path + canonical reference interpreter with bit-for-bit parity tests), deterministic mark-sweep GC, virtual clock, thread scheduler, durable RMS, and **258 clean-room Java classes** across split `classlib/` profile bundles (`cldc`, `midp`, `shared-3d`).
-- **2D & Scalable 3D Graphics:** CPU software renderer by default plus optional `wgpu` GPU presentation (nearest/linear, CRT shader) and HD 2D/3D rasterization (`--3d-scale 2|3|4`) supporting **JSR-184 M3G 1.1**, **JSR-239 OpenGL ES 1.1 / EGL**, and **Mascot Capsule Micro3D V3** (full packed MBAC v5 + MTRA v4/v5).
-- **Audio & Media (`kilox-audio`):** Lock-free buffered mixer with SoundFont SF2 MIDI synthesis (`rustysynth`), real-time `MIDIControl`, WAV/PCM, AMR-NB, MP3, optional AAC, iMelody, SMAF, and JSR-135 tone sequences.
+- **Clean-room CLDC 1.1 & MIDP 2.0–2.1 Runtime:** Dual-tier bytecode engine (compact `HotOp` fast-path + canonical reference interpreter with bit-for-bit parity tests), deterministic mark-sweep GC, virtual clock, thread scheduler, durable RMS, and clean-room Java standard libraries across split `classlib/` profile bundles (`cldc`, `midp`, `shared-3d`).
+- **2D & Scalable 3D Graphics:** CPU software renderer by default plus `wgpu` GPU presentation (nearest/linear, CRT shader) and HD 2D/3D rasterization (`--3d-scale 2..16`) supporting **JSR-184 M3G 1.1**, **JSR-239 OpenGL ES 1.1 / EGL**, and **Mascot Capsule Micro3D V3** (full packed MBAC v5 + MTRA v4/v5).
+- **Audio & Media (`kilox-audio`):** Lock-free buffered mixer with built-in lossless AOSP SONiVOX GM SoundBank + custom SoundFont SF2 MIDI synthesis (`rustysynth`), real-time `MIDIControl`, WAV/PCM, AMR-NB, MP3, optional AAC, iMelody, SMAF, and JSR-135 tone sequences.
 - **Vendor Extensions & Device Profiles:** Configurable profiles (`k800i`, `generic`, `nokia-s40`, `nokia-touch`, `siemens`) including **Nokia UI 1.0–2.0 (non-OS)**, `DirectGraphics`, multi-touch, and gesture recognition.
 - **Modern Save/Load State & Developer Workbench:** Atomic binary snapshots (`KiloxEngine::save_state` / `load_state` & Libretro `retro_serialize`), default `egui` + `wgpu` desktop GUI (Library, Player, Save Slots, Dev Console, Heap Inspector / Value Scanner / RAM Watch, Visual Batch Sweep), deterministic TAS replay, `--trace`, `diagnose`, `audit`, and parallel `sweep`.
 - **Cross-Platform Embedding:** Owned `'static + Send`, zero-`std::fs` `KiloxEngine` (`kilox-ffi`), ARM64 **Android** JNI + Vulkan host (`android/`), and **Libretro** C ABI core (`kilox-libretro`).
@@ -38,7 +38,7 @@ It is architected as a deterministic, memory-safe VM core (`#![forbid(unsafe_cod
 | `kilox-libretro` | Libretro C ABI v1 core with video, audio, input, RMS, SoundFont, and `retro_serialize` |
 | `kilox-android` | Single-owner Android JNI boundary and app-private RMS adapter (paired with [`android/`](android/README.md)) |
 | `kilox` (`src/lib.rs`) | Thin root facade re-exporting core workspace crates |
-| `classlib/` | 258 clean-room Java sources built reproducibly into `cldc`, `midp`, and `shared-3d` JARs |
+| `classlib/` | Clean-room Java sources built reproducibly into `cldc`, `midp`, and `shared-3d` JARs |
 
 ---
 
@@ -57,9 +57,9 @@ cargo run --release -p kilox-desktop -- path/to/game.jar --trace exceptions,prob
 cargo run -p kilox-desktop -- tests/fixtures/lcdui-form-command-48_0.jar
 cargo run -p kilox-desktop -- tests/fixtures/classlib-game-48_0.jar --width 4 --height 4 --scale 8
 
-# Opt in to GPU presentation with CRT scanlines or 4x HD 3D rendering
-cargo run --release -p kilox-desktop --features wgpu -- path/to/game.jar --renderer gpu --shader crt
-cargo run --release -p kilox-desktop --features wgpu -- tests/fixtures/m3g-hd-screen.jar --renderer gpu --3d gpu --3d-scale 4
+# Launch with GPU presentation (CRT scanlines) or 4x HD 3D rendering (`gui`/`wgpu` enabled by default)
+cargo run --release -p kilox-desktop -- path/to/game.jar --renderer gpu --shader crt
+cargo run --release -p kilox-desktop -- tests/fixtures/m3g-hd-screen.jar --renderer gpu --3d gpu --3d-scale 4
 
 # Single-command triage bundle (static audit, trace, hotspots, contact sheet)
 cargo run --release -p kilox-desktop --no-default-features -- diagnose path/to/game.jar --out-dir triage/
@@ -83,20 +83,14 @@ cargo build --locked --release -p kilox-libretro
 
 ## Verification Gate
 
+Local checks and GitHub Actions CI run the exact same single-door script:
+
 ```sh
-# Verify clean-room classlib reproducibility (required after editing classlib/src/)
-python tools/build_classlib.py --check
+# Quick local iteration (guardrails, fmt, clippy, crate unit tests)
+python tools/verify.py --fast
 
-# Formatting & Clippy lints
-cargo fmt --all -- --check
-cargo clippy --locked --workspace --all-targets -- -D warnings
-
-# Cross-platform target checks
-cargo check --locked --target wasm32-unknown-unknown -p kilox-ffi --no-default-features
-cargo check --locked --target aarch64-linux-android -p kilox-android
-
-# Full workspace tests
-cargo test --locked --workspace --no-fail-fast
+# Full CI-equivalent verification gate
+python tools/verify.py --full
 ```
 
 ---

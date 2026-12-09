@@ -11,9 +11,7 @@ categories = ["emulators", "virtualization"]
 publish = false
 
 [features]
-default = ["software-3d"]
-# Compatibility flag. The software renderer is an unconditional dependency.
-software-3d = []
+default = []
 
 [dependencies]
 encoding_rs = "0.8.44"

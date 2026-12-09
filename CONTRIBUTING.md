@@ -27,20 +27,12 @@ Full architectural guardrails live in [AGENTS.md](AGENTS.md). In brief:
 
 ## 4. Mandatory Verification Gate
 
-Run these checks locally before opening a pull request:
+Run the unified verification script (identical to GitHub Actions CI) before opening a pull request:
 
 ```sh
-# Required whenever classlib/src/ or classlib/stubs/ changes:
-python tools/build_classlib.py --check
+# Quick local iteration (guardrails, fmt, clippy, crate unit tests):
+python tools/verify.py --fast
 
-# Formatting & lint:
-cargo fmt --all -- --check
-cargo clippy --locked --workspace --all-targets -- -D warnings
-
-# Cross-platform checks:
-cargo check --locked --target wasm32-unknown-unknown -p kilox-ffi --no-default-features
-cargo check --locked --target aarch64-linux-android -p kilox-android
-
-# Full workspace tests:
-cargo test --locked --workspace --no-fail-fast
+# Full CI-equivalent gate (required before PR):
+python tools/verify.py --full
 ```

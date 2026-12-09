@@ -236,17 +236,9 @@ These items are independent of feature phases and should be closed whenever the 
 ## Mandatory Verification Gate (Every Commit)
 
 ```sh
-# 1. Required whenever classlib/src/ or classlib/stubs/ changes:
-python tools/build_classlib.py --check
+# Fast local iteration (guardrails, fmt, clippy, crate unit tests):
+python tools/verify.py --fast
 
-# 2. Formatting & lint:
-cargo fmt --all -- --check
-cargo clippy --locked --workspace --all-targets -- -D warnings
-
-# 3. Cross-platform compilation checks:
-cargo check --locked --target wasm32-unknown-unknown -p kilox-ffi --no-default-features
-cargo check --locked --target aarch64-linux-android -p kilox-android
-
-# 4. Workspace tests:
-cargo test --locked --workspace --no-fail-fast
+# Full CI-equivalent gate (required before completion):
+python tools/verify.py --full
 ```

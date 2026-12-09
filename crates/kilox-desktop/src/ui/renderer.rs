@@ -385,12 +385,36 @@ impl GpuSurfaceState {
 }
 
 fn configure_theme(ctx: &egui::Context) {
+    configure_fonts(ctx);
     let mut visuals = egui::Visuals::dark();
     visuals.window_corner_radius = egui::CornerRadius::same(8);
     visuals.panel_fill = egui::Color32::from_rgb(20, 22, 28);
     visuals.extreme_bg_color = egui::Color32::from_rgb(13, 15, 20);
     visuals.selection.bg_fill = egui::Color32::from_rgb(46, 114, 198);
     ctx.set_visuals(visuals);
+}
+
+fn configure_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::empty();
+    if let Some((sans, mono)) = kilox_wgpu::embedded_ui_fonts() {
+        fonts.font_data.insert(
+            "fira_sans".to_owned(),
+            Arc::new(egui::FontData::from_static(sans)),
+        );
+        fonts.font_data.insert(
+            "fira_mono".to_owned(),
+            Arc::new(egui::FontData::from_static(mono)),
+        );
+        fonts.families.insert(
+            egui::FontFamily::Proportional,
+            vec!["fira_sans".to_owned(), "fira_mono".to_owned()],
+        );
+        fonts.families.insert(
+            egui::FontFamily::Monospace,
+            vec!["fira_mono".to_owned(), "fira_sans".to_owned()],
+        );
+    }
+    ctx.set_fonts(fonts);
 }
 
 struct HostApp<C: GuiController> {
@@ -525,4 +549,39 @@ pub(super) fn run_host_loop<C: GuiController>(controller: C) -> Result<(), Strin
         return Err(err);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn configure_theme_loads_embedded_fira_fonts_for_proportional_and_monospace() {
+        let ctx = egui::Context::default();
+        configure_theme(&ctx);
+        let mut proportional_w = 0.0f32;
+        let mut monospace_w = 0.0f32;
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let prop_galley = ui.painter().layout_no_wrap(
+                "Kilox — MIDP 2.1 · 240x320".to_owned(),
+                egui::FontId::proportional(14.0),
+                egui::Color32::WHITE,
+            );
+            let mono_galley = ui.painter().layout_no_wrap(
+                "0x00FF_1234 — 60 FPS".to_owned(),
+                egui::FontId::monospace(13.0),
+                egui::Color32::WHITE,
+            );
+            proportional_w = prop_galley.size().x;
+            monospace_w = mono_galley.size().x;
+        });
+        assert!(
+            proportional_w > 40.0,
+            "expected proportional Fira layout width > 40, got {proportional_w}"
+        );
+        assert!(
+            monospace_w > 40.0,
+            "expected monospace Fira layout width > 40, got {monospace_w}"
+        );
+    }
 }

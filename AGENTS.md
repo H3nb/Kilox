@@ -8,7 +8,7 @@ Start with this file and only the specific document in [docs/README.md](docs/REA
 
 1. **Clean-room & `GPL-3.0-only`:** All authored code is `GPL-3.0-only` and written independently from public JVM/CLDC/MIDP/JSR/vendor specifications and original reasoning. **Never** read, copy, translate, or adapt source code, decompilations, or internals from other VMs/emulators (including KEmulator, FreeJ2ME, MicroEmulator, or JL-Mod Plus). Never commit copyrighted games, proprietary JDK/SDK binaries, or TCK/RI assets.
 2. **Memory safety & panic-free library boundary:** Keep `#![forbid(unsafe_code)]` outside the `kilox-android` and `kilox-libretro` host crates. These use `#![deny(unsafe_code)]` with per-item opt-ins for JNI exports, Android native-window and surface ownership, or Libretro C exports, frontend pointers, and callbacks, respectively. Each exception requires a `// SAFETY:` comment. Keep the VM single-owner and do not require `Sync`. Validate untrusted guest inputs (JARs, class files, descriptors, array bounds, division/NaN/projection guards) explicitly. Do not introduce new `.unwrap()`, `.expect()`, or `panic!()` in production paths (`kilox-vm` enforces `#![cfg_attr(not(test), deny(clippy::unwrap_used))]`). Return typed errors (`Result` / `ExecutionError`).
-3. **Minimal, license-compatible dependencies:** Prefer `std` and existing workspace crates. Never duplicate crate responsibilities (e.g., do not pull archive/ZIP crates into `kilox-graphics` or root `kilox` when `kilox-classfile` owns them). Verify `GPL-3.0-only`-compatible transitive licenses (`MIT`, `Apache-2.0`, `Zlib`, `BSD`, `ISC`, `0BSD`; **never `GPL-2.0-only`**) and preserve `Cargo.lock`.
+3. **Minimal, license-compatible dependencies (explicit approval required):** Prefer `std` and existing workspace crates. Never duplicate crate responsibilities (e.g., do not pull archive/ZIP crates into `kilox-graphics` or root `kilox` when `kilox-classfile` owns them). **Never add a new external crate to `Cargo.toml` without explicit user approval.** Every direct and transitive dependency must pass `python tools/verify.py --only licenses` (`GPL-3.0-only`-compatible; never `GPL-2.0-only`, `Ubuntu-font-1.0`, or unaudited `MPL-2.0`), preserve `Cargo.lock`, and update `docs/licensing.md` in the same commit.
 4. **Publication & branch boundary:** Work directly on `dev` in a single workspace (no extra Git worktrees unless explicitly requested). Do **not** merge into `main`, push to GitHub, or publish releases without explicit user approval.
 
 ## 2. Engineering Discipline & Scope Control
@@ -16,7 +16,8 @@ Start with this file and only the specific document in [docs/README.md](docs/REA
 - **Decision hierarchy:** When trade-offs arise, prioritize in this order: **Correctness & Safety > Clarity & Simplicity > Performance on hot paths**.
 - **Understand before editing:** Read the relevant implementation, affected contracts, and invariants before writing code.
 - **Simplest complete design:** Express intended behavior as clearly and directly as possible. Avoid speculative abstractions, unnecessary duplication, and excessive coupling. Every abstraction must serve a concrete current need.
-- **Strict scope discipline (no drive-by refactors):** Limit structural cleanup strictly to code directly touched by the active task. If you spot unrelated technical debt, report it briefly instead of expanding the diff.
+- **Plan before coding (non-SE owner safeguard):** Before implementing any new feature or multi-file refactor, state a brief 5-line plan (goal, affected files, whether any new external crate is needed, and how it will be verified) and stay strictly within the agreed scope. Do not invent unplanned "bonus features" outside the user's request or `docs/KILOX_AI_EXECUTION_PLAN.md`.
+- **Strict scope discipline (no drive-by refactors):** Limit structural cleanup strictly to code directly touched by the active task. Keep each increment small and atomic (split work exceeding ~500–800 lines of new code into sequential verified sub-tasks). If you spot unrelated technical debt, report it briefly instead of expanding the diff.
 - **Self-explanatory code & honest tests:** Prefer clear naming and control flow; use comments to explain *why* (invariants or spec subtleties), not *what*. Every bug fix must include a focused regression test verifying real observable behavior (pixels, audio, state, exceptions). **Never weaken or delete existing assertions** just to make a test pass.
 
 ## 3. Architecture, Performance & Anti-Contradiction Guardrails
@@ -25,7 +26,7 @@ To prevent drift across multiple AI providers/harnesses, follow these invariants
 
 - **Workspace Layout (13 crates):**
   - `kilox-classfile`, `kilox-host`, `kilox-graphics`, `kilox-3d`, `kilox-audio`, `kilox-vm` (core VM engine + `classlib` loader + `NativeRegistry` + in-memory `records`), `kilox-midp` (`HeadlessSession`, `MidletRuntime`, `DeviceProfile`, `timeline`, `pacing`, optional `fs` `RecordSlot`), `kilox-ffi` (`'static + Send`, zero-`std::fs` `KiloxEngine`), `kilox-desktop`, `kilox-wgpu` (optional host-side framebuffer presentation), `kilox-android` (JNI and app-private RMS), `kilox-libretro` (Libretro C ABI host), plus thin root facade `kilox` (`src/lib.rs`).
-- **No god files (target < 600–800 lines):** **Never grow any existing file > 1,000 lines**—any task adding substantial logic to an oversized module (`crates/kilox-vm/src/execution/vm/interpreter.rs`, `crates/kilox-vm/src/execution/midp_ui/ui.rs`, `crates/kilox-vm/src/execution/vm/verify.rs`, `crates/kilox-vm/src/execution/vm/bundle.rs`, `crates/kilox-vm/src/execution/vm/hot_loop.rs`, `crates/kilox-vm/src/execution/vm/scheduler.rs`, `crates/kilox-vm/src/execution/vm/prepare.rs`) must extract a focused helper submodule instead of appending to the monolith.
+- **No god files (enforced by `tools/verify.py --only file-sizes`):** Keep new production Rust files under **600–800 lines** (hard cap **1,000 lines**). Legacy files already above 1,000 lines have frozen ceilings in `tools/verify.py` (`LEGACY_FILE_CEILINGS`)—**never grow them**; extract a focused helper submodule instead and lower the ceiling whenever a file is refactored smaller.
 - **Standard libraries belong in `classlib/src/` + `NativeRegistry`:** Write all new pure-Java CLDC/MIDP/JSR/vendor classes in `classlib/src/` (compiled into `classlib/kilox-classlib-{cldc,midp,shared-3d}.jar` via `python tools/build_classlib.py`). Wire low-level VM/host hooks through `crates/kilox-vm/src/execution/natives.rs` (`Op::NativeCall`). **Never** add new hardcoded `ClassId`, `Op`, or `ObjectBody` variants for pure-Java library classes, and never leave empty pure-Java bodies shadowing native hooks.
 - **Dual-interpreter & GC pre-flight discipline:**
   - Any semantic change to bytecode execution in `crates/kilox-vm/src/execution/vm/interpreter.rs` **must** be audited against `crates/kilox-vm/src/execution/vm/hot_loop.rs` and `crates/kilox-vm/src/execution/vm/hot_ops.rs` so fast-path and slow-path behavior never diverge.
@@ -65,21 +66,20 @@ Keep documentation lean, LF-terminated (`.gitattributes`), and non-overlapping�
 | [Audit execution plan](docs/AUDIT_EXECUTION_PLAN.md) | Audit findings, acceptance criteria, and closure evidence | An audit item is completed or reprioritized |
 | [Architecture review](docs/KILOX_ARCHITECTURE_REVIEW.md) | Evidence and design criteria for reaching the profile boundary | Review findings or design criteria change |
 
-## 6. Verification Gate (Run Before Completing Any Task)
+## 6. Verification Gate (Single Source of Truth)
 
-Work in small, atomic increments (1–2 sub-tasks per session) and run:
+Local development and GitHub Actions CI share the exact same verification entrypoint ([tools/verify.py](tools/verify.py)). Work in small, atomic increments (1–2 sub-tasks per session) and run:
 
 ```sh
-# Required whenever classlib/src/ or classlib/stubs/ is modified:
-python tools/build_classlib.py --check
+# Fast iteration loop (guardrails, fmt, clippy, crate unit tests):
+python tools/verify.py --fast
 
-# Mandatory formatting & lint gate:
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-
-# Focused test verification (expand to affected crates/integration suites):
-cargo test --locked -p kilox-host -p kilox-graphics -p kilox-3d -p kilox-audio -p kilox-desktop
-cargo test --locked --test classlib_runtime_tests --test surface_tests --test presentation_tests --test session_tests
+# Mandatory full CI-equivalent gate before completing any task:
+# (classlib reproducibility, file-sizes, SPDX licenses, doc links, fmt, clippy,
+#  isolated feature builds, wasm32 + aarch64-linux-android checks, cargo doc, workspace tests)
+python tools/verify.py --full
 ```
+
+Whenever `classlib/src/` or `classlib/stubs/` is modified, rebuild the profile JARs first with `python tools/build_classlib.py` and verify with `python tools/verify.py --full`. Avoid putting brittle hand-maintained counts (LOC, test counts, class counts) into prose docs.
 
 Escalate to the user before major architectural pivots, destructive Git actions, adding new external crates, or changing licensing/public repo state.

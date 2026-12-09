@@ -127,6 +127,7 @@ impl DiagnosticsHub {
     }
 
     /// Resets stream cursors after a snapshot restore or runtime reload.
+    #[cfg(feature = "gui")]
     pub fn reset_stream_cursors(&mut self, runtime: &MidletRuntime) {
         let scheduler = runtime.session().scheduler();
         self.stdout_cursor = scheduler.standard_output().map_or(0, <[i8]>::len);

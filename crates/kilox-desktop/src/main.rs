@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "wgpu")]
 mod audio;
 mod audit;
 mod config;
