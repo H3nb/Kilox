@@ -229,9 +229,9 @@ impl MethodProgram {
             | Op::StringInit(_)
             | Op::ThreadInit(_)
             | Op::ProfileCall(ProfileCall::CommandInit(_))
-            | Op::GameCanvasInit
-            | Op::GameCanvas(_)
-            | Op::Form(_)
+            | Op::ProfileCall(ProfileCall::GameCanvasInit)
+            | Op::ProfileCall(ProfileCall::GameCanvas(_))
+            | Op::ProfileCall(ProfileCall::Form(_))
             | Op::ByteIo(_)
             | Op::ProfileCall(ProfileCall::HttpCall(_))
             | Op::ThrowableTraceLength
@@ -247,7 +247,7 @@ impl MethodProgram {
             | Op::ProfileCall(ProfileCall::Media(_))
             | Op::ClassCall(_)
             | Op::ProfileCall(ProfileCall::RmsCall(_))
-            | Op::Lcdui(_) => {
+            | Op::ProfileCall(ProfileCall::Lcdui(_)) => {
                 return self.step_builtin_op(instruction, index, out, environment);
             }
             Op::ArrayCopy

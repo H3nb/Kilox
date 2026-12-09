@@ -4,7 +4,7 @@
 use super::ui;
 use crate::execution::vm::{
     error, BundleMethodQueue, ClassEnvironment, ClassId, ClassInfo, Instruction, MethodDeclaration,
-    MethodProgram, Op, PrepareError, PrepareErrorKind, ReturnType, ValueType,
+    MethodProgram, Op, PrepareError, PrepareErrorKind, ProfileCall, ReturnType, ValueType,
 };
 
 pub(super) const CLASS_NAME: &[u8] = b"javax/microedition/lcdui/game/GameCanvas";
@@ -197,7 +197,7 @@ fn constructor_method(canvas_constructor: usize, access_flags: u16) -> MethodPro
         },
         Instruction {
             pc: 2,
-            op: Op::GameCanvasInit,
+            op: Op::ProfileCall(ProfileCall::GameCanvasInit),
         },
         Instruction {
             pc: 3,
@@ -247,7 +247,7 @@ fn call_method(call: GameCanvasCall, access_flags: u16) -> MethodProgram {
     }
     instructions.push(Instruction {
         pc: instructions.len(),
-        op: Op::GameCanvas(call),
+        op: Op::ProfileCall(ProfileCall::GameCanvas(call)),
     });
     let result = call.result();
     instructions.push(Instruction {

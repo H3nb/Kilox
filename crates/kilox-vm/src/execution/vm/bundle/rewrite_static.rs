@@ -133,7 +133,7 @@ pub(super) fn rewrite_invoke_static<'bytes>(
         return Ok(());
     }
     if let Some(call) = LcduiCall::resolve(target_owner, name, descriptor, true) {
-        instruction.op = Op::Lcdui(call);
+        instruction.op = Op::ProfileCall(ProfileCall::Lcdui(call));
         return Ok(());
     }
     if is_system_arraycopy(target_owner, name, descriptor) {

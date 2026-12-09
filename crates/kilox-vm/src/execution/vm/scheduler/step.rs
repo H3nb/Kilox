@@ -597,10 +597,10 @@ impl SchedulerMachine {
                 ) || matches!(
                     next_op,
                     Some(
-                        Op::Lcdui(LcduiCall::Ui(_))
-                            | Op::Form(_)
+                        Op::ProfileCall(ProfileCall::Lcdui(LcduiCall::Ui(_)))
+                            | Op::ProfileCall(ProfileCall::Form(_))
                             | Op::ProfileCall(ProfileCall::CommandCall(_))
-                            | Op::GameCanvas(_)
+                            | Op::ProfileCall(ProfileCall::GameCanvas(_))
                             | Op::MidletNotify(_, _)
                             | Op::NativeCall(_)
                             | Op::CallInstance(_)

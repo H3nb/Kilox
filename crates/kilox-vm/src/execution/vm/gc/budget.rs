@@ -217,12 +217,12 @@ pub(in crate::execution) fn allocation_need(
             )
         }
         Op::ProfileCall(ProfileCall::RmsCall(_)) => Some(AllocationNeed::Object),
-        Op::GameCanvasInit => {
+        Op::ProfileCall(ProfileCall::GameCanvasInit) => {
             let (width, height) = machine.ui.as_ref()?.screen.dimensions();
             Some(AllocationNeed::Image(width as usize * height as usize * 4))
         }
-        Op::GameCanvas(_) => Some(AllocationNeed::Object),
-        Op::Form(_) => Some(AllocationNeed::Object),
+        Op::ProfileCall(ProfileCall::GameCanvas(_)) => Some(AllocationNeed::Object),
+        Op::ProfileCall(ProfileCall::Form(_)) => Some(AllocationNeed::Object),
         Op::NewMultiArray { class, dimensions } => {
             let start = frame.stack.len().checked_sub(usize::from(dimensions))?;
             match multi_array::plan(
@@ -253,7 +253,7 @@ pub(in crate::execution) fn allocation_need(
                 (*length as usize).saturating_mul(kind.element_bytes()),
             ))
         }
-        Op::Lcdui(call) => {
+        Op::ProfileCall(ProfileCall::Lcdui(call)) => {
             if let LcduiCall::StreamImage(stream_call) = call {
                 let count = call.parameters().len();
                 let args = frame.stack.get(frame.stack.len().checked_sub(count)?..)?;

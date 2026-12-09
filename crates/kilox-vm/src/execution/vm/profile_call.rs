@@ -19,6 +19,10 @@ pub(in crate::execution) enum ProfileCall {
     HttpCall(http_connection::Call),
     RmsCall(RmsCall),
     Media(media::Call),
+    GameCanvasInit,
+    GameCanvas(GameCanvasCall),
+    Form(form_binding::Call),
+    Lcdui(LcduiCall),
 }
 
 /// Stable name for the typed profile-call payload carried by `Op::ProfileCall`.

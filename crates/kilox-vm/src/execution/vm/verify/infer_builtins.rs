@@ -45,7 +45,7 @@ impl MethodProgram {
                 }
                 vec![index + 1]
             }
-            Op::GameCanvasInit => {
+            Op::ProfileCall(ProfileCall::GameCanvasInit) => {
                 if !self.constructor
                     || self.owner != ClassId::GameCanvas
                     || self.name != b"<init>"
@@ -58,7 +58,7 @@ impl MethodProgram {
                 }
                 vec![index + 1]
             }
-            Op::GameCanvas(call) => {
+            Op::ProfileCall(ProfileCall::GameCanvas(call)) => {
                 let (name, descriptor) = call.signature();
                 let result = call.result();
                 if self.owner != ClassId::GameCanvas
@@ -102,7 +102,7 @@ impl MethodProgram {
                 }
                 vec![index + 1]
             }
-            Op::Form(call) => {
+            Op::ProfileCall(ProfileCall::Form(call)) => {
                 let (name, descriptor) = call.signature();
                 let parameters = call.parameters(environment).ok_or_else(|| {
                     error(instruction.pc, PrepareErrorKind::InvalidMethodReference)
@@ -410,7 +410,7 @@ impl MethodProgram {
                 }
                 vec![index + 1]
             }
-            Op::Lcdui(call) => {
+            Op::ProfileCall(ProfileCall::Lcdui(call)) => {
                 for parameter in call.parameters_in(environment).iter().rev() {
                     let value = pop_type(&mut out.stack, instruction.pc)?;
                     if !assignable_to(value, *parameter, environment) {

@@ -179,7 +179,7 @@ impl IntMachine {
         owns_monitor: bool,
         mut scheduler: Option<&mut SchedulerInstructionContext<'_, '_>>,
     ) -> Option<Step> {
-        if instruction.op == Op::GameCanvasInit {
+        if instruction.op == Op::ProfileCall(ProfileCall::GameCanvasInit) {
             return Some(match self.initialize_game_canvas(current) {
                 Ok(()) => {
                     self.frames[current].position += 1;
@@ -191,7 +191,7 @@ impl IntMachine {
                 }
             });
         }
-        if let Op::GameCanvas(call) = instruction.op {
+        if let Op::ProfileCall(ProfileCall::GameCanvas(call)) = instruction.op {
             return Some(self.step_game_canvas(
                 current,
                 call,
@@ -200,7 +200,7 @@ impl IntMachine {
                 scheduler.as_ref().map(|c| c.thread_id),
             ));
         }
-        if let Op::Form(call) = instruction.op {
+        if let Op::ProfileCall(ProfileCall::Form(call)) = instruction.op {
             let services = scheduler
                 .as_ref()
                 .and_then(|context| context.session_services.as_deref());
@@ -589,7 +589,7 @@ impl IntMachine {
                 }
             });
         }
-        if let Op::Lcdui(call) = instruction.op {
+        if let Op::ProfileCall(ProfileCall::Lcdui(call)) = instruction.op {
             let context_id = scheduler.as_ref().map(|context| context.thread_id);
             let services = scheduler.and_then(|context| context.session_services.as_deref());
             return Some(self.step_lcdui(

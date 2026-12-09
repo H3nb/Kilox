@@ -133,7 +133,7 @@ pub(super) fn rewrite_invoke_virtual<'bytes>(
             return Ok(());
         }
         if let Some(call) = LcduiCall::resolve(target_owner_name, name, descriptor, false) {
-            instruction.op = Op::Lcdui(call);
+            instruction.op = Op::ProfileCall(ProfileCall::Lcdui(call));
             return Ok(());
         }
     }

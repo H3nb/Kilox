@@ -5,7 +5,8 @@ use super::ui;
 use crate::execution::vm::{
     bootstrap_super_constructor, error, parse_reference_descriptor_in, rebuild_instance_layouts,
     BundleMethodQueue, ClassEnvironment, ClassId, ClassInfo, FieldProgram, Instruction,
-    MethodDeclaration, MethodProgram, Op, PrepareError, PrepareErrorKind, ReturnType, ValueType,
+    MethodDeclaration, MethodProgram, Op, PrepareError, PrepareErrorKind, ProfileCall, ReturnType,
+    ValueType,
 };
 
 const SCREEN_NAME: &[u8] = b"javax/microedition/lcdui/Screen";
@@ -489,7 +490,7 @@ fn constructor_method(
     }
     instructions.push(Instruction {
         pc: instructions.len(),
-        op: Op::Form(call),
+        op: Op::ProfileCall(ProfileCall::Form(call)),
     });
     instructions.push(Instruction {
         pc: instructions.len(),
@@ -535,7 +536,7 @@ fn call_method(
     }
     instructions.push(Instruction {
         pc: instructions.len(),
-        op: Op::Form(call),
+        op: Op::ProfileCall(ProfileCall::Form(call)),
     });
     let result = call.result();
     instructions.push(Instruction {

@@ -8,7 +8,7 @@ use crate::execution::cldc::byte_io;
 use crate::execution::vm::{
     error, gc, heap_object, ArrayKind, BundleMethodQueue, ClassId, Comparison, ExecutionError,
     Instruction, IntMachine, MethodProgram, NativeFault, ObjectBody, ObjectId, ObjectRecord, Op,
-    PrepareError, PrepareErrorKind, ReturnType, Value, ValueType,
+    PrepareError, PrepareErrorKind, ProfileCall, ReturnType, Value, ValueType,
 };
 use crate::graphics::image::{PngDecodeError, RasterImage, MAX_ENCODED_PNG_BYTES};
 
@@ -44,7 +44,7 @@ pub(in crate::execution) enum Call {
 
 impl Call {
     fn op(self) -> Op {
-        Op::Lcdui(LcduiCall::StreamImage(self))
+        Op::ProfileCall(ProfileCall::Lcdui(LcduiCall::StreamImage(self)))
     }
 
     pub(super) fn parameters(self) -> &'static [ValueType] {

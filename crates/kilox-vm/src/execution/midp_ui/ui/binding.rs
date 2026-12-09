@@ -11,7 +11,7 @@ use crate::execution::vm::{
     bootstrap_super_constructor, enqueue_bundle_method, error, select_class_implementation,
     vm_program_references_class as program_references_class, BundleMethodQueue, ClassEnvironment,
     ClassId, ClassInfo, Instruction, IntProgram, MethodDeclaration, MethodProgram, Op,
-    PrepareError, PrepareErrorKind, ReturnType, ValueType,
+    PrepareError, PrepareErrorKind, ProfileCall, ReturnType, ValueType,
 };
 
 pub(in crate::execution) fn references_call_serially(classes: &[ClassFile<'_>]) -> bool {
@@ -590,7 +590,7 @@ fn native_method(call: UiCall, access_flags: u16, environment: &ClassEnvironment
     }
     instructions.push(Instruction {
         pc: instructions.len(),
-        op: Op::Lcdui(LcduiCall::Ui(call)),
+        op: Op::ProfileCall(ProfileCall::Lcdui(LcduiCall::Ui(call))),
     });
     let result = call.result_in(environment);
     instructions.push(Instruction {
@@ -631,7 +631,7 @@ pub(in crate::execution) fn builtin_call(method: &MethodProgram) -> Option<UiCal
         return None;
     }
     method.instructions.iter().find_map(|i| match i.op {
-        Op::Lcdui(LcduiCall::Ui(call)) => Some(call),
+        Op::ProfileCall(ProfileCall::Lcdui(LcduiCall::Ui(call))) => Some(call),
         _ => None,
     })
 }
