@@ -1,16 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-
-mod draw;
-mod geometry;
-mod mipmap;
-mod rescale;
-mod resident;
-mod scale;
-mod target;
-mod target_ops;
-mod textures;
-mod uniform;
-
 use std::{
     future::Future,
     sync::{
@@ -26,11 +14,7 @@ use kilox_host::{
     Surface, TextureFormat3d, TextureKey, TextureUpload, Viewport3d,
 };
 
-pub(crate) fn embedded_outline_slices() -> Option<[&'static [u8]; 6]> {
-    resident::load_embedded_outline_slices().ok()
-}
-
-use self::{
+use super::{
     draw::Draw,
     rescale::Rescale,
     scale::RasterSize,
@@ -38,6 +22,11 @@ use self::{
     target_ops::TargetOps,
     textures::Textures,
 };
+use super::{geometry, resident, scale};
+
+pub(crate) fn embedded_outline_slices() -> Option<[&'static [u8]; 6]> {
+    super::resident::load_embedded_outline_slices().ok()
+}
 
 /// Framebuffer transfer counts for one renderer. Texture and vertex uploads are separate.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -51,39 +40,36 @@ pub struct TransferStats3d {
     pub draw_pipeline_creations: u64,
 }
 
-pub use resident::PublishedScreen;
-pub use scale::GPU_3D_ATTACHMENT_BUDGET_BYTES;
-
 /// Fixed-function 3D renderer on a native wgpu device.
 ///
 /// Bound color and depth live in GPU attachments until resolve. Immediate
 /// draws use separate attachments and load/store the caller's logical pixels.
 pub struct WgpuRenderer3d {
-    gpu: Gpu,
-    active: Option<Bound>,
-    reusable: Option<(RenderTarget3d, Attachments)>,
-    immediate: Option<(RenderTarget3d, Attachments)>,
-    screen_scale: u32,
-    rescale: Option<Rescale>,
-    transfers: Transfers,
-    target_ops: TargetOps,
-    draw: Draw,
-    textures: Textures,
-    stats: TransferStats3d,
-    resident: Option<resident::Screen>,
-    prefer_cpu_immediate_images: bool,
+    pub(super) gpu: Gpu,
+    pub(super) active: Option<Bound>,
+    pub(super) reusable: Option<(RenderTarget3d, Attachments)>,
+    pub(super) immediate: Option<(RenderTarget3d, Attachments)>,
+    pub(super) screen_scale: u32,
+    pub(super) rescale: Option<Rescale>,
+    pub(super) transfers: Transfers,
+    pub(super) target_ops: TargetOps,
+    pub(super) draw: Draw,
+    pub(super) textures: Textures,
+    pub(super) stats: TransferStats3d,
+    pub(super) resident: Option<resident::Screen>,
+    pub(super) prefer_cpu_immediate_images: bool,
 }
 
-struct Bound {
-    id: RenderTarget3d,
-    clip: Rect,
-    attachments: Attachments,
+pub(super) struct Bound {
+    pub(super) id: RenderTarget3d,
+    pub(super) clip: Rect,
+    pub(super) attachments: Attachments,
 }
 
-pub(super) struct Gpu {
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-    lost: Arc<AtomicBool>,
+pub(crate) struct Gpu {
+    pub(super) device: wgpu::Device,
+    pub(super) queue: wgpu::Queue,
+    pub(super) lost: Arc<AtomicBool>,
 }
 
 impl WgpuRenderer3d {
@@ -189,7 +175,7 @@ fn screen_color(pass: Option<&(RenderTarget3d, Attachments)>) -> Option<&wgpu::T
     matches!(id, RenderTarget3d::Screen { .. }).then_some(&att.color)
 }
 
-fn upload_color(
+pub(super) fn upload_color(
     gpu: &Gpu,
     rescale: &mut Option<Rescale>,
     transfers: &mut Transfers,
@@ -471,14 +457,14 @@ impl Renderer3d for WgpuRenderer3d {
 }
 
 impl Gpu {
-    fn check_live(&self) -> Result<(), RenderError3d> {
+    pub(super) fn check_live(&self) -> Result<(), RenderError3d> {
         if self.lost.load(Ordering::Acquire) {
             return Err(RenderError3d::BackendFailure);
         }
         Ok(())
     }
 
-    fn checked<T>(&self, action: impl FnOnce() -> T) -> Result<T, RenderError3d> {
+    pub(super) fn checked<T>(&self, action: impl FnOnce() -> T) -> Result<T, RenderError3d> {
         self.check_live()?;
         let result = block_on(super::checked(&self.device, action)).map_err(|error| {
             #[cfg(test)]
@@ -492,7 +478,7 @@ impl Gpu {
         Ok(result)
     }
 
-    fn uniform(&self, label: &str) -> wgpu::Buffer {
+    pub(super) fn uniform(&self, label: &str) -> wgpu::Buffer {
         self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some(label),
             size: 64,
@@ -501,7 +487,7 @@ impl Gpu {
         })
     }
 
-    fn write_words(&self, buffer: &wgpu::Buffer, words: [u32; 16]) {
+    pub(super) fn write_words(&self, buffer: &wgpu::Buffer, words: [u32; 16]) {
         let mut bytes = [0; 64];
         for (out, word) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(words) {
             *out = word.to_le_bytes();
@@ -509,7 +495,7 @@ impl Gpu {
         self.queue.write_buffer(buffer, 0, &bytes);
     }
 
-    fn encoder(&self) -> wgpu::CommandEncoder {
+    pub(super) fn encoder(&self) -> wgpu::CommandEncoder {
         self.device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("Kilox 3D"),
@@ -517,7 +503,7 @@ impl Gpu {
     }
 }
 
-fn uniform_entry() -> wgpu::BindGroupLayoutEntry {
+pub(super) fn uniform_entry() -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding: 0,
         visibility: wgpu::ShaderStages::FRAGMENT,
@@ -554,13 +540,3 @@ pub(crate) fn block_on<T>(future: impl Future<Output = T>) -> T {
         }
     }
 }
-
-#[cfg(test)]
-mod hd_tests;
-#[cfg(test)]
-mod tests;
-
-#[cfg(test)]
-mod resident_2d_tests;
-#[cfg(test)]
-mod resident_tests;

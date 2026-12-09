@@ -58,13 +58,6 @@ LEGACY_INLINE_TEST_CEILINGS: dict[str, int] = {}
 # Frozen legacy ceilings for parent/module-root Rust files (lib.rs, mod.rs, or foo.rs with prod submodules) (> 400).
 LEGACY_PARENT_CEILINGS: dict[str, int] = {
     "crates/kilox-vm/src/execution/vm/class_reflection.rs": 779,
-    "crates/kilox-classfile/src/archive.rs": 513,
-    "crates/kilox-wgpu/src/render3d/mod.rs": 556,
-    "crates/kilox-host/src/vfs.rs": 541,
-    "crates/kilox-vm/src/execution/natives/gles.rs": 527,
-    "crates/kilox-libretro/src/lib.rs": 494,
-    "crates/kilox-desktop/src/gpu_window.rs": 492,
-    "crates/kilox-wgpu/src/lib.rs": 445,
 }
 
 # Frozen legacy ceilings for test Rust files (> 800).
