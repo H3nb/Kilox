@@ -6,11 +6,10 @@ use kilox_graphics::graphics::{
 };
 use kilox_host::{DrawCommand2d, FontSpec, Point, Renderer3d, Shape2d};
 
-use super::super::{
-    font::text_error,
-    lcdui::{graphics_error, LcduiFault},
+use super::super::{font::text_error, lcdui::graphics_error};
+use crate::execution::vm::{
+    object_index, ExecutionError, IntMachine, NativeFault, ObjectBody, ObjectId,
 };
-use crate::execution::vm::{object_index, ExecutionError, IntMachine, ObjectBody, ObjectId};
 
 fn argb(state: &GraphicsState) -> u32 {
     state.color() | (u32::from(state.alpha()) << 24)
@@ -103,7 +102,7 @@ impl IntMachine {
         units: &[u16],
         position: Point,
         anchor: i32,
-    ) -> Result<bool, LcduiFault> {
+    ) -> Result<bool, NativeFault> {
         let Some(screen) = self
             .renderer_3d
             .as_deref_mut()
@@ -151,7 +150,7 @@ impl IntMachine {
         state: &GraphicsState,
         shape: Shape2d,
         triangle_color: Option<u32>,
-    ) -> Result<bool, LcduiFault> {
+    ) -> Result<bool, NativeFault> {
         let Some(screen) = self
             .renderer_3d
             .as_deref_mut()
@@ -199,7 +198,7 @@ impl IntMachine {
         transform: ImageTransform,
         destination: Point,
         anchor: ImageAnchor,
-    ) -> Result<bool, LcduiFault> {
+    ) -> Result<bool, NativeFault> {
         let source_is_hd = self.is_hd_image(source_id);
         let Some(screen) = self
             .renderer_3d
@@ -271,7 +270,7 @@ impl IntMachine {
         transform: ImageTransform,
         destination: Point,
         anchor: ImageAnchor,
-    ) -> Result<bool, LcduiFault> {
+    ) -> Result<bool, NativeFault> {
         if !self.is_hd_image(source_id) {
             return Ok(false);
         }

@@ -38,10 +38,10 @@ impl IntMachine {
                     return Step::Advanced { next_pc: self.pc() };
                 }
                 Ok(None) => {}
-                Err(LcduiFault::Guest(exception)) => {
+                Err(NativeFault::Guest(exception)) => {
                     return self.throw_implicit_exception(exception, pc, owns_monitor);
                 }
-                Err(LcduiFault::Host(reason)) => {
+                Err(NativeFault::Host(reason)) => {
                     self.outcome = MachineOutcome::Failed(reason);
                     return Step::Failed(reason);
                 }
@@ -56,10 +56,10 @@ impl IntMachine {
             services,
         ) {
             Ok(result) => result,
-            Err(LcduiFault::Guest(exception)) => {
+            Err(NativeFault::Guest(exception)) => {
                 return self.throw_implicit_exception(exception, pc, owns_monitor);
             }
-            Err(LcduiFault::Host(reason)) => {
+            Err(NativeFault::Host(reason)) => {
                 self.outcome = MachineOutcome::Failed(reason);
                 return Step::Failed(reason);
             }

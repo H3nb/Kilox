@@ -8,14 +8,13 @@
 use super::{
     form,
     form_render::{self, WrappedLines, LINE_GAP},
-    lcdui::LcduiFault,
     ui::{self, displayable},
 };
 use crate::execution::midp_media as media;
 use crate::execution::natives;
 use crate::execution::vm::{
     gc, heap_object, ClassEnvironment, ClassId, ExecutionError, IntFrame, IntMachine, IntProgram,
-    ObjectBody, ObjectId, ObjectRecord, SessionServiceHandler, Value,
+    NativeFault, ObjectBody, ObjectId, ObjectRecord, SessionServiceHandler, Value,
 };
 use crate::graphics::image::RasterImage;
 use crate::graphics::text::BitmapFont;
@@ -317,7 +316,7 @@ pub(in crate::execution) fn invoke_native(
     machine: &mut IntMachine,
     frame_index: usize,
     services: Option<&dyn SessionServiceHandler>,
-) -> Result<Option<Value>, LcduiFault> {
+) -> Result<Option<Value>, NativeFault> {
     let frame = machine
         .frames
         .get(frame_index)
@@ -381,7 +380,7 @@ pub(in crate::execution) fn invoke_native(
         natives::NativeId::LcduiAlertPlaySound => {
             let display_id = match arg0 {
                 Some(Value::Object(did)) => did,
-                Some(Value::Null) => return Err(LcduiFault::Guest(ClassId::NullPointerException)),
+                Some(Value::Null) => return Err(NativeFault::Guest(ClassId::NullPointerException)),
                 _ => return Err(ExecutionError::UnsupportedClassOperation.into()),
             };
             let valid_display = heap_object(&machine.objects, display_id).is_some_and(|obj| {

@@ -6,7 +6,7 @@ mod texture;
 
 mod draw;
 
-use super::{LcduiFault, NativeId};
+use super::{NativeFault, NativeId};
 use crate::execution::vm::{
     object_index, ArrayKind, ExecutionError, IntMachine, ObjectBody, TraceCategory, Value,
 };
@@ -19,7 +19,7 @@ pub(super) fn invoke(
     id: NativeId,
     machine: &mut IntMachine,
     frame: usize,
-) -> Result<Option<Value>, LcduiFault> {
+) -> Result<Option<Value>, NativeFault> {
     let locals = &machine.frames[frame].locals;
     // These native entry points use static, single-slot arguments.
     let mut args = [Value::Null; 13];

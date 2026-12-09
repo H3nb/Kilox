@@ -9,10 +9,8 @@
 //! Row spacing, title height, line wrapping and scrolling remain host layout
 //! policy; this is not a complete LCDUI layout engine.
 
-use super::{
-    choice::ChoiceGroupKind, font::FontSpec, form_items::CustomItemSlot, lcdui::LcduiFault,
-    ui::UiState,
-};
+use super::{choice::ChoiceGroupKind, font::FontSpec, form_items::CustomItemSlot, ui::UiState};
+use crate::execution::vm::NativeFault;
 use crate::execution::{ExecutionError, ObjectId};
 use crate::graphics::text::BitmapFont;
 use crate::graphics::{Graphics, GraphicsState, ImageAnchor, ImageTransform, Region};
@@ -72,8 +70,8 @@ pub(super) fn paint_canvas_command_row(
     let mut state = GraphicsState::from_parts((width, height), row.origin, row, WHITE)
         .map_err(|_| ExecutionError::InvalidHeapState)?;
     let host_error = |error| match error {
-        LcduiFault::Host(error) => error,
-        LcduiFault::Guest(_) => ExecutionError::InvalidHeapState,
+        NativeFault::Host(error) => error,
+        NativeFault::Guest(_) => ExecutionError::InvalidHeapState,
     };
     let font = BitmapFont::system();
     let parts = title_parts(label, width, row.height, side_padding(width), font)?;

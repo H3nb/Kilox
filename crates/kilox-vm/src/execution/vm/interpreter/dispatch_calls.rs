@@ -425,14 +425,14 @@ impl IntMachine {
                     frame.position += 1;
                     return Some(Step::Advanced { next_pc: self.pc() });
                 }
-                Err(LcduiFault::Guest(class)) => {
+                Err(NativeFault::Guest(class)) => {
                     return Some(self.throw_implicit_exception(
                         class,
                         instruction.pc,
                         owns_monitor,
                     ));
                 }
-                Err(LcduiFault::Host(reason)) => {
+                Err(NativeFault::Host(reason)) => {
                     self.outcome = MachineOutcome::Failed(reason);
                     return Some(Step::Failed(reason));
                 }

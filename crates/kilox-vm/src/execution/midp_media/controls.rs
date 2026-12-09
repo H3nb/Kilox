@@ -11,8 +11,8 @@ use super::player::{
 use super::{get, player_mut, INVALID, WRONG_STATE};
 use crate::class_library::string::JavaString;
 use crate::execution::cldc::strings::StringFault;
-use crate::execution::midp_ui::lcdui::LcduiFault;
 use crate::execution::natives::NativeId;
+use crate::execution::vm::NativeFault;
 use crate::execution::vm::{
     gc, heap_object_mut, ArrayKind, ClassId, ExecutionError, IntFrame, IntMachine, ObjectBody,
     ObjectId, ObjectRecord, SessionServiceHandler, Value,
@@ -384,10 +384,10 @@ pub(super) fn extract_player_metadata(
         .into_boxed_slice()
 }
 
-fn map_fault(fault: StringFault) -> LcduiFault {
+fn map_fault(fault: StringFault) -> NativeFault {
     match fault {
-        StringFault::Guest(class) => LcduiFault::Guest(class),
-        StringFault::Host(reason) => LcduiFault::Host(reason),
+        StringFault::Guest(class) => NativeFault::Guest(class),
+        StringFault::Host(reason) => NativeFault::Host(reason),
     }
 }
 
@@ -395,7 +395,7 @@ fn local_native_int(
     machine: &IntMachine,
     frame_index: usize,
     slot: usize,
-) -> Result<i32, LcduiFault> {
+) -> Result<i32, NativeFault> {
     match machine.frames[frame_index]
         .locals
         .get(slot)
@@ -412,14 +412,14 @@ pub(in crate::execution) fn invoke_control_native(
     machine: &mut IntMachine,
     frame_index: usize,
     services: Option<&dyn SessionServiceHandler>,
-) -> Result<Option<Value>, LcduiFault> {
+) -> Result<Option<Value>, NativeFault> {
     let Some(Value::Object(player_id)) = machine.frames[frame_index]
         .locals
         .first()
         .copied()
         .flatten()
     else {
-        return Err(LcduiFault::Guest(ClassId::IllegalStateException));
+        return Err(NativeFault::Guest(ClassId::IllegalStateException));
     };
     let now = services.map(SessionServiceHandler::now_nanos);
     match id {
@@ -492,7 +492,7 @@ pub(in crate::execution) fn invoke_control_native(
             let Some(Value::Object(arr_id)) =
                 machine.frames[frame_index].locals.get(1).copied().flatten()
             else {
-                return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
+                return Err(NativeFault::Guest(ClassId::IllegalArgumentException));
             };
             let offset = local_native_int(machine, frame_index, 2)?;
             let length = local_native_int(machine, frame_index, 3)?;
@@ -500,13 +500,13 @@ pub(in crate::execution) fn invoke_control_native(
                 .byte_array(arr_id)
                 .ok_or(ExecutionError::InvalidHeapState)?;
             let Ok(start) = usize::try_from(offset) else {
-                return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
+                return Err(NativeFault::Guest(ClassId::IllegalArgumentException));
             };
             let Ok(len) = usize::try_from(length) else {
-                return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
+                return Err(NativeFault::Guest(ClassId::IllegalArgumentException));
             };
             let Some(slice) = start.checked_add(len).and_then(|end| raw.get(start..end)) else {
-                return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
+                return Err(NativeFault::Guest(ClassId::IllegalArgumentException));
             };
             let bytes: Vec<u8> = slice.iter().map(|&b| b as u8).collect();
             let consumed = machine

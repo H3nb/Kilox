@@ -6,9 +6,7 @@ mod dispatch;
 mod draw;
 mod image;
 
-pub(in crate::execution) use call::{
-    is_lcdui_object_class, stroke_constant, LcduiCall, LcduiFault,
-};
+pub(in crate::execution) use call::{is_lcdui_object_class, stroke_constant, LcduiCall};
 pub(super) use image::png_error;
 pub(in crate::execution) use image::{
     copy_image_allocation, encoded_image_allocation, graphics_error, named_image_allocation,

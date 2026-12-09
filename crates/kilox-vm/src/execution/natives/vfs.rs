@@ -9,7 +9,7 @@ use kilox_host::{VfsAccess, VfsError, VfsPath, VirtualFileSystem};
 use super::NativeId;
 use crate::execution::cldc::strings::StringFault;
 use crate::execution::midp_net_rms::http_connection;
-use crate::execution::midp_ui::LcduiFault;
+use crate::execution::vm::NativeFault;
 use crate::execution::vm::{
     enqueue_bundle_method, error, gc::AllocationNeed, ArrayKind, BundleMethodQueue, ClassId,
     ExecutionError, IntFrame, IntMachine, MachineOutcome, Op, PrepareError, PrepareErrorKind,
@@ -259,7 +259,7 @@ pub(super) fn invoke(
     machine: &mut IntMachine,
     frame_index: usize,
     services: Option<&mut dyn SessionServiceHandler>,
-) -> Result<Option<Value>, LcduiFault> {
+) -> Result<Option<Value>, NativeFault> {
     match id {
         NativeId::VfsIsSupported => {
             let supported = services
@@ -293,10 +293,10 @@ pub(super) fn invoke(
 
 fn require_vfs(
     services: Option<&dyn SessionServiceHandler>,
-) -> Result<&dyn VirtualFileSystem, LcduiFault> {
+) -> Result<&dyn VirtualFileSystem, NativeFault> {
     services
         .and_then(SessionServiceHandler::vfs)
-        .ok_or(LcduiFault::Guest(ClassId::ConnectionNotFoundException))
+        .ok_or(NativeFault::Guest(ClassId::ConnectionNotFoundException))
 }
 
 fn now_millis(services: Option<&dyn SessionServiceHandler>) -> i64 {
@@ -309,7 +309,7 @@ fn local_string(
     machine: &IntMachine,
     frame_index: usize,
     slot: usize,
-) -> Result<String, LcduiFault> {
+) -> Result<String, NativeFault> {
     let val = machine.frames[frame_index]
         .locals
         .get(slot)
@@ -317,7 +317,7 @@ fn local_string(
         .flatten()
         .unwrap_or(Value::Null);
     if val == Value::Null {
-        return Err(LcduiFault::Guest(ClassId::NullPointerException));
+        return Err(NativeFault::Guest(ClassId::NullPointerException));
     }
     let text = machine.string_value(val).map_err(map_string_fault)?;
     Ok(String::from_utf16_lossy(text.as_units()))
@@ -329,7 +329,7 @@ fn local_string_read(machine: &IntMachine, frame: &IntFrame, slot: usize) -> Opt
     Some(String::from_utf16_lossy(text.as_units()))
 }
 
-fn local_int(machine: &IntMachine, frame_index: usize, slot: usize) -> Result<i32, LcduiFault> {
+fn local_int(machine: &IntMachine, frame_index: usize, slot: usize) -> Result<i32, NativeFault> {
     match machine.frames[frame_index]
         .locals
         .get(slot)
@@ -341,7 +341,7 @@ fn local_int(machine: &IntMachine, frame_index: usize, slot: usize) -> Result<i3
     }
 }
 
-fn local_long(machine: &IntMachine, frame_index: usize, slot: usize) -> Result<i64, LcduiFault> {
+fn local_long(machine: &IntMachine, frame_index: usize, slot: usize) -> Result<i64, NativeFault> {
     match machine.frames[frame_index]
         .locals
         .get(slot)
@@ -357,34 +357,34 @@ fn parse_url_arg(
     machine: &IntMachine,
     frame_index: usize,
     slot: usize,
-) -> Result<VfsPath, LcduiFault> {
+) -> Result<VfsPath, NativeFault> {
     let raw = local_string(machine, frame_index, slot)?;
     VfsPath::parse_file_url(&raw).map_err(map_vfs_error)
 }
 
-fn map_string_fault(fault: StringFault) -> LcduiFault {
+fn map_string_fault(fault: StringFault) -> NativeFault {
     match fault {
-        StringFault::Guest(class) => LcduiFault::Guest(class),
-        StringFault::Host(err) => LcduiFault::Host(err),
+        StringFault::Guest(class) => NativeFault::Guest(class),
+        StringFault::Host(err) => NativeFault::Host(err),
     }
 }
 
-fn map_vfs_error(err: VfsError) -> LcduiFault {
+fn map_vfs_error(err: VfsError) -> NativeFault {
     match err {
         VfsError::InvalidUrl | VfsError::InvalidName => {
-            LcduiFault::Guest(ClassId::IllegalArgumentException)
+            NativeFault::Guest(ClassId::IllegalArgumentException)
         }
-        VfsError::PermissionDenied => LcduiFault::Guest(ClassId::SecurityException),
-        VfsError::AllocationFailed => LcduiFault::Host(ExecutionError::AllocationFailed),
-        _ => LcduiFault::Guest(ClassId::IoException),
+        VfsError::PermissionDenied => NativeFault::Guest(ClassId::SecurityException),
+        VfsError::AllocationFailed => NativeFault::Host(ExecutionError::AllocationFailed),
+        _ => NativeFault::Guest(ClassId::IoException),
     }
 }
 
-fn check_mode_permission(access: VfsAccess, mode: i32) -> Result<(), LcduiFault> {
+fn check_mode_permission(access: VfsAccess, mode: i32) -> Result<(), NativeFault> {
     let needs_read = matches!(mode, MODE_READ | MODE_READ_WRITE);
     let needs_write = matches!(mode, MODE_WRITE | MODE_READ_WRITE);
     if (needs_read && !access.can_read()) || (needs_write && !access.can_write()) {
-        return Err(LcduiFault::Guest(ClassId::SecurityException));
+        return Err(NativeFault::Guest(ClassId::SecurityException));
     }
     Ok(())
 }

@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::classfile::{Code, Constant, Member};
-use crate::execution::vm::{prepare_bundle_program_with_classlibs, BundleMode, ClasslibBundle};
+use crate::execution::vm::{
+    prepare_bundle_program_with_classlibs, BundleMode, ClasslibBundle, NativeFault,
+};
 
 #[test]
 fn item_preferred_size_validation_executes_cleanly() {
@@ -140,7 +142,7 @@ fn item_preferred_size_validation_executes_cleanly() {
             Call::ItemSetPreferredSize,
             &[Value::Object(item_id), Value::Int(-2), Value::Int(10)],
         ),
-        Err(LcduiFault::Guest(ClassId::IllegalArgumentException))
+        Err(NativeFault::Guest(ClassId::IllegalArgumentException))
     ));
     assert!(machine
         .call_form(

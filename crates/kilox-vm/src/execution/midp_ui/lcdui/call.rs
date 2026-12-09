@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::execution::vm::{ClassEnvironment, ClassId, ExecutionError, ValueType};
+use crate::execution::vm::{ClassEnvironment, ClassId, ValueType};
 use crate::graphics::StrokeStyle;
 
 pub(in crate::execution) fn stroke_constant(
@@ -372,21 +372,5 @@ impl LcduiCall {
             | Self::GetClipHeight => Some(ValueType::Int),
             _ => None,
         }
-    }
-}
-
-pub(in crate::execution) enum LcduiFault {
-    Guest(ClassId),
-    Host(ExecutionError),
-}
-
-impl From<kilox_host::RenderError3d> for LcduiFault {
-    fn from(error: kilox_host::RenderError3d) -> Self {
-        ExecutionError::from(error).into()
-    }
-}
-impl From<ExecutionError> for LcduiFault {
-    fn from(value: ExecutionError) -> Self {
-        Self::Host(value)
     }
 }

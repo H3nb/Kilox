@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::call::{LcduiCall, LcduiFault};
+use super::call::LcduiCall;
 use super::draw;
 use super::draw::blit;
 use super::image::{
@@ -9,7 +9,7 @@ use super::image::{
 };
 use crate::execution::vm::{
     distinct_objects_mut, heap_object, object_index, ClassId, ExecutionError, GraphicsTarget,
-    IntMachine, ObjectBody, ObjectId, ObjectRecord, SessionServiceHandler, Value,
+    IntMachine, NativeFault, ObjectBody, ObjectId, ObjectRecord, SessionServiceHandler, Value,
 };
 use crate::graphics::{
     image::{ImageRegionCopyError, RasterImage},
@@ -49,9 +49,9 @@ impl IntMachine {
         &self,
         value: Value,
         class: ClassId,
-    ) -> Result<usize, LcduiFault> {
+    ) -> Result<usize, NativeFault> {
         if value == Value::Null {
-            return Err(LcduiFault::Guest(ClassId::NullPointerException));
+            return Err(NativeFault::Guest(ClassId::NullPointerException));
         }
         let Value::Object(id) = value else {
             return Err(ExecutionError::UnsupportedClassOperation.into());
@@ -68,7 +68,7 @@ impl IntMachine {
         Ok(index)
     }
 
-    pub(in crate::execution) fn reserve_lcdui_object(&mut self) -> Result<(), LcduiFault> {
+    pub(in crate::execution) fn reserve_lcdui_object(&mut self) -> Result<(), NativeFault> {
         if self.objects.len() >= self.heap_limits.object_records {
             return Err(ExecutionError::ObjectLimitExceeded.into());
         }
@@ -101,7 +101,7 @@ impl IntMachine {
         &self,
         width: i32,
         height: i32,
-    ) -> Result<(), LcduiFault> {
+    ) -> Result<(), NativeFault> {
         let pixels = (width as u64)
             .checked_mul(height as u64)
             .filter(|count| *count <= MAX_PIXELS as u64)
@@ -119,7 +119,7 @@ impl IntMachine {
     pub(in crate::execution::midp_ui) fn snapshot_image_for_display(
         &mut self,
         source: Option<ObjectId>,
-    ) -> Result<Option<ObjectId>, LcduiFault> {
+    ) -> Result<Option<ObjectId>, NativeFault> {
         let Some(id) = source else {
             return Ok(None);
         };
@@ -148,7 +148,7 @@ impl IntMachine {
         call: LcduiCall,
         arguments: &[Value],
         context_id: Option<u64>,
-    ) -> Result<Option<Value>, LcduiFault> {
+    ) -> Result<Option<Value>, NativeFault> {
         self.call_lcdui_with_services(call, arguments, context_id, ClassId::Object, None)
     }
 
@@ -159,7 +159,7 @@ impl IntMachine {
         context_id: Option<u64>,
         caller: ClassId,
         services: Option<&dyn SessionServiceHandler>,
-    ) -> Result<Option<Value>, LcduiFault> {
+    ) -> Result<Option<Value>, NativeFault> {
         if let LcduiCall::StreamImage(call) = call {
             return self.call_image_stream(call, arguments);
         }
@@ -229,7 +229,7 @@ impl IntMachine {
                 .immutable_region_copy(request.region, request.transform)
                 .map_err(|error| match error {
                     ImageRegionCopyError::InvalidRegion => {
-                        LcduiFault::Guest(ClassId::IllegalArgumentException)
+                        NativeFault::Guest(ClassId::IllegalArgumentException)
                     }
                     ImageRegionCopyError::Surface(error) => surface_error(error),
                 })?;
@@ -249,7 +249,7 @@ impl IntMachine {
                 None
             };
             if width <= 0 || height <= 0 {
-                return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
+                return Err(NativeFault::Guest(ClassId::IllegalArgumentException));
             }
             let process_alpha = if source.is_some() {
                 match int(arguments[3]) {
@@ -265,7 +265,7 @@ impl IntMachine {
                     unreachable!("validated RGB array")
                 };
                 if (data.len() as u64) < width as u64 * height as u64 {
-                    return Err(LcduiFault::Guest(ClassId::ArrayIndexOutOfBoundsException));
+                    return Err(NativeFault::Guest(ClassId::ArrayIndexOutOfBoundsException));
                 }
             }
             self.check_image_budget(width, height)?;
@@ -297,7 +297,7 @@ impl IntMachine {
                     unreachable!("validated image")
                 };
                 if !image.is_mutable() {
-                    return Err(LcduiFault::Guest(ClassId::IllegalStateException));
+                    return Err(NativeFault::Guest(ClassId::IllegalStateException));
                 }
                 self.reserve_lcdui_object()?;
                 let ObjectBody::Image(image) = &self.objects[receiver].body else {
@@ -394,15 +394,15 @@ impl IntMachine {
                     LcduiCall::SetColor => state.set_color(int(arguments[1]) as u32),
                     LcduiCall::SetRgbColor => state
                         .set_rgb(int(arguments[1]), int(arguments[2]), int(arguments[3]))
-                        .map_err(|_| LcduiFault::Guest(ClassId::IllegalArgumentException))?,
+                        .map_err(|_| NativeFault::Guest(ClassId::IllegalArgumentException))?,
                     LcduiCall::SetGrayScale => state
                         .set_gray_scale(int(arguments[1]))
-                        .map_err(|_| LcduiFault::Guest(ClassId::IllegalArgumentException))?,
+                        .map_err(|_| NativeFault::Guest(ClassId::IllegalArgumentException))?,
                     LcduiCall::SetStrokeStyle => {
                         let style = match int(arguments[1]) {
                             0 => StrokeStyle::Solid,
                             1 => StrokeStyle::Dotted,
-                            _ => return Err(LcduiFault::Guest(ClassId::IllegalArgumentException)),
+                            _ => return Err(NativeFault::Guest(ClassId::IllegalArgumentException)),
                         };
                         state.set_stroke_style(style);
                     }
@@ -439,7 +439,7 @@ impl IntMachine {
                         // MIDP requires drawRegion to throw IllegalArgumentException on self-draw,
                         // while drawImage self-drawing is undefined and used by real MIDlets.
                         if call == LcduiCall::DrawRegion {
-                            return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
+                            return Err(NativeFault::Guest(ClassId::IllegalArgumentException));
                         }
                         self.sync_hd_image_for_cpu_write(target_id)?;
                         let snapshot = match &self.objects[source].body {
@@ -575,7 +575,7 @@ impl IntMachine {
                         (id, self.lcdui_index(Value::Object(id), ClassId::Image)?)
                     }
                     GraphicsTarget::Screen { .. } => {
-                        return Err(LcduiFault::Guest(ClassId::IllegalStateException))
+                        return Err(NativeFault::Guest(ClassId::IllegalStateException))
                     }
                 };
                 let anchor = ImageAnchor::try_from(int(arguments[7])).map_err(graphics_error)?;

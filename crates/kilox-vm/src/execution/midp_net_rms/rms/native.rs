@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::execution::midp_ui::lcdui::LcduiFault;
 use crate::execution::natives;
+use crate::execution::vm::NativeFault;
 use crate::execution::vm::{
     gc, heap_object, ArrayKind, ClassId, ExecutionError, IntFrame, IntMachine, ObjectBody,
     ObjectRecord, SchedulerMachine, SessionServiceHandler, Value,
@@ -12,11 +12,11 @@ pub(in crate::execution) fn invoke_native(
     machine: &mut IntMachine,
     frame_index: usize,
     services: Option<&dyn SessionServiceHandler>,
-) -> Result<Option<Value>, LcduiFault> {
+) -> Result<Option<Value>, NativeFault> {
     let locals = &machine.frames[frame_index].locals;
     let store_id = match locals.first().copied().flatten() {
         Some(Value::Object(id)) => id,
-        Some(Value::Null) => return Err(LcduiFault::Guest(ClassId::NullPointerException)),
+        Some(Value::Null) => return Err(NativeFault::Guest(ClassId::NullPointerException)),
         _ => return Err(ExecutionError::InvalidHeapState.into()),
     };
     match id {
@@ -43,7 +43,7 @@ pub(in crate::execution) fn invoke_native(
             match version {
                 Some(version) => Ok(Some(Value::Long(i64::from(version)))),
                 None if require_open => {
-                    Err(LcduiFault::Guest(ClassId::RecordStoreNotOpenException))
+                    Err(NativeFault::Guest(ClassId::RecordStoreNotOpenException))
                 }
                 None => Ok(Some(Value::Long(-1))),
             }
@@ -60,11 +60,11 @@ pub(in crate::execution) fn invoke_native(
                 return Err(ExecutionError::SessionServiceUnavailable.into());
             };
             if *opens == 0 {
-                return Err(LcduiFault::Guest(ClassId::RecordStoreNotOpenException));
+                return Err(NativeFault::Guest(ClassId::RecordStoreNotOpenException));
             }
             let snapshots = records
                 .record_snapshots(name, false)
-                .map_err(|_| LcduiFault::Guest(ClassId::RecordStoreNotOpenException))?;
+                .map_err(|_| NativeFault::Guest(ClassId::RecordStoreNotOpenException))?;
             let mut ids = Vec::new();
             ids.try_reserve_exact(snapshots.len())
                 .map_err(|_| ExecutionError::AllocationFailed)?;

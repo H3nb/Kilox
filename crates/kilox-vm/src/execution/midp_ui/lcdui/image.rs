@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::call::LcduiFault;
 use crate::execution::cldc::strings;
+use crate::execution::vm::NativeFault;
 use crate::execution::vm::{
     class_reflection, gc, heap_object, object_index, ClassId, ExecutionError, IntMachine,
     ObjectBody, ObjectRecord, SessionServiceHandler, Value,
@@ -22,9 +22,9 @@ pub(super) fn int(value: Value) -> i32 {
 pub(super) fn encoded_image_source<'a>(
     arguments: &[Value],
     objects: &'a [ObjectRecord],
-) -> Result<&'a [i8], LcduiFault> {
+) -> Result<&'a [i8], NativeFault> {
     if arguments[0] == Value::Null {
-        return Err(LcduiFault::Guest(ClassId::NullPointerException));
+        return Err(NativeFault::Guest(ClassId::NullPointerException));
     }
     let Value::Object(id) = arguments[0] else {
         return Err(ExecutionError::UnsupportedClassOperation.into());
@@ -36,7 +36,7 @@ pub(super) fn encoded_image_source<'a>(
     if object.class != ClassId::ByteArray || !object.construction_complete {
         return Err(ExecutionError::UnsupportedClassOperation.into());
     }
-    let invalid_range = || LcduiFault::Guest(ClassId::ArrayIndexOutOfBoundsException);
+    let invalid_range = || NativeFault::Guest(ClassId::ArrayIndexOutOfBoundsException);
     let offset = usize::try_from(int(arguments[1])).map_err(|_| invalid_range())?;
     let length = usize::try_from(int(arguments[2]))
         .ok()
@@ -50,7 +50,7 @@ pub(super) fn encoded_image_source<'a>(
     Ok(source)
 }
 
-pub(super) fn encoded_image_dimensions(source: &[i8]) -> Result<(u32, u32), LcduiFault> {
+pub(super) fn encoded_image_dimensions(source: &[i8]) -> Result<(u32, u32), NativeFault> {
     if source.len() > MAX_ENCODED_PNG_BYTES {
         return Err(png_error(PngDecodeError::LimitsExceeded));
     }
@@ -83,34 +83,34 @@ pub(super) fn named_image_resource<'a>(
     caller: ClassId,
     name: Value,
     services: Option<&'a dyn SessionServiceHandler>,
-) -> Result<Cow<'a, [u8]>, LcduiFault> {
+) -> Result<Cow<'a, [u8]>, NativeFault> {
     if name == Value::Null {
-        return Err(LcduiFault::Guest(ClassId::NullPointerException));
+        return Err(NativeFault::Guest(ClassId::NullPointerException));
     }
     let name = machine.string_value(name).map_err(|error| match error {
-        strings::StringFault::Guest(class) => LcduiFault::Guest(class),
-        strings::StringFault::Host(reason) => LcduiFault::Host(reason),
+        strings::StringFault::Guest(class) => NativeFault::Guest(class),
+        strings::StringFault::Host(reason) => NativeFault::Host(reason),
     })?;
     let path = class_reflection::resource_path(&machine.program.class_environment, caller, name)
-        .ok_or(LcduiFault::Guest(ClassId::IoException))?;
-    let services = services.ok_or(LcduiFault::Guest(ClassId::IoException))?;
+        .ok_or(NativeFault::Guest(ClassId::IoException))?;
+    let services = services.ok_or(NativeFault::Guest(ClassId::IoException))?;
     services
         .read_resource(&path, MAX_ENCODED_PNG_BYTES)
-        .map_err(|_| LcduiFault::Guest(ClassId::IoException))?
-        .ok_or(LcduiFault::Guest(ClassId::IoException))
+        .map_err(|_| NativeFault::Guest(ClassId::IoException))?
+        .ok_or(NativeFault::Guest(ClassId::IoException))
 }
 
-pub(super) fn named_image_decode_error(error: PngDecodeError) -> LcduiFault {
+pub(super) fn named_image_decode_error(error: PngDecodeError) -> NativeFault {
     match error {
         PngDecodeError::InvalidData | PngDecodeError::DecoderInvariant => {
-            LcduiFault::Guest(ClassId::IoException)
+            NativeFault::Guest(ClassId::IoException)
         }
         PngDecodeError::LimitsExceeded => ExecutionError::ImageLimitExceeded.into(),
         PngDecodeError::AllocationFailed => ExecutionError::AllocationFailed.into(),
     }
 }
 
-pub(super) fn named_image_dimensions(source: &[u8]) -> Result<(u32, u32), LcduiFault> {
+pub(super) fn named_image_dimensions(source: &[u8]) -> Result<(u32, u32), NativeFault> {
     RasterImage::encoded_dimensions(source).map_err(named_image_decode_error)
 }
 
@@ -139,9 +139,9 @@ pub(super) struct RegionImageRequest {
 pub(super) fn region_image_request(
     arguments: &[Value],
     objects: &[ObjectRecord],
-) -> Result<RegionImageRequest, LcduiFault> {
+) -> Result<RegionImageRequest, NativeFault> {
     if arguments[0] == Value::Null {
-        return Err(LcduiFault::Guest(ClassId::NullPointerException));
+        return Err(NativeFault::Guest(ClassId::NullPointerException));
     }
     let Value::Object(source_id) = arguments[0] else {
         return Err(ExecutionError::UnsupportedClassOperation.into());
@@ -219,9 +219,9 @@ pub(in crate::execution) fn encoded_image_allocation(
     }
 }
 
-pub(in crate::execution::midp_ui) fn png_error(error: PngDecodeError) -> LcduiFault {
+pub(in crate::execution::midp_ui) fn png_error(error: PngDecodeError) -> NativeFault {
     match error {
-        PngDecodeError::InvalidData => LcduiFault::Guest(ClassId::IllegalArgumentException),
+        PngDecodeError::InvalidData => NativeFault::Guest(ClassId::IllegalArgumentException),
         PngDecodeError::LimitsExceeded => ExecutionError::ImageLimitExceeded.into(),
         PngDecodeError::AllocationFailed => ExecutionError::AllocationFailed.into(),
         PngDecodeError::DecoderInvariant => ExecutionError::UnsupportedClassOperation.into(),
@@ -237,20 +237,20 @@ pub(super) fn region(arguments: &[Value]) -> Region {
     }
 }
 
-pub(super) fn surface_error(error: SurfaceError) -> LcduiFault {
+pub(super) fn surface_error(error: SurfaceError) -> NativeFault {
     match error {
         SurfaceError::AllocationFailed => ExecutionError::AllocationFailed.into(),
         _ => ExecutionError::UnsupportedClassOperation.into(),
     }
 }
 
-pub(in crate::execution) fn graphics_error(error: GraphicsError) -> LcduiFault {
+pub(in crate::execution) fn graphics_error(error: GraphicsError) -> NativeFault {
     match error {
         GraphicsError::InvalidRegion
         | GraphicsError::InvalidScanlength
         | GraphicsError::InvalidAnchor
-        | GraphicsError::InvalidTransform => LcduiFault::Guest(ClassId::IllegalArgumentException),
-        GraphicsError::ArrayBounds => LcduiFault::Guest(ClassId::ArrayIndexOutOfBoundsException),
+        | GraphicsError::InvalidTransform => NativeFault::Guest(ClassId::IllegalArgumentException),
+        GraphicsError::ArrayBounds => NativeFault::Guest(ClassId::ArrayIndexOutOfBoundsException),
         _ => ExecutionError::UnsupportedClassOperation.into(),
     }
 }

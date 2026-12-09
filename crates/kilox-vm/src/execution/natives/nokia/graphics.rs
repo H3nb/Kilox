@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::execution::midp_ui::lcdui::{graphics_error, LcduiFault};
+use crate::execution::midp_ui::lcdui::graphics_error;
 use crate::execution::midp_ui::screen_raster::SurfaceBlit;
 use crate::execution::vm::{
     distinct_objects_mut, object_index, ClassId, ExecutionError, GraphicsTarget, IntMachine,
-    ObjectBody, ObjectRecord, Value,
+    NativeFault, ObjectBody, ObjectRecord, Value,
 };
 use crate::graphics::image::RasterImage;
 use crate::graphics::nokia::{IntPixelFormat, Manipulation, NokiaError, ShortPixelFormat};
@@ -13,12 +13,12 @@ use crate::surface::{Point, Surface, SurfaceError};
 pub(in crate::execution::natives) fn create_image(
     machine: &mut IntMachine,
     frame_index: usize,
-) -> Result<Option<Value>, LcduiFault> {
+) -> Result<Option<Value>, NativeFault> {
     let width = local_int(machine, frame_index, 0)?;
     let height = local_int(machine, frame_index, 1)?;
     let argb = local_int(machine, frame_index, 2)? as u32;
     if width <= 0 || height <= 0 {
-        return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
+        return Err(NativeFault::Guest(ClassId::IllegalArgumentException));
     }
     machine.check_image_budget(width, height)?;
     machine.reserve_lcdui_object()?;
@@ -33,7 +33,7 @@ pub(in crate::execution::natives) fn create_image(
 pub(in crate::execution::natives) fn set_argb_color(
     machine: &mut IntMachine,
     frame_index: usize,
-) -> Result<Option<Value>, LcduiFault> {
+) -> Result<Option<Value>, NativeFault> {
     let g_idx = local_graphics(machine, frame_index, 0)?;
     let argb = local_int(machine, frame_index, 1)? as u32;
     let ObjectBody::Graphics { state, .. } = &mut machine.objects[g_idx].body else {
@@ -46,7 +46,7 @@ pub(in crate::execution::natives) fn set_argb_color(
 pub(in crate::execution::natives) fn get_alpha_component(
     machine: &mut IntMachine,
     frame_index: usize,
-) -> Result<Option<Value>, LcduiFault> {
+) -> Result<Option<Value>, NativeFault> {
     let g_idx = local_graphics(machine, frame_index, 0)?;
     let ObjectBody::Graphics { state, .. } = &machine.objects[g_idx].body else {
         return Err(ExecutionError::InvalidHeapState.into());
@@ -57,7 +57,7 @@ pub(in crate::execution::natives) fn get_alpha_component(
 pub(in crate::execution::natives) fn draw_image(
     machine: &mut IntMachine,
     frame_index: usize,
-) -> Result<Option<Value>, LcduiFault> {
+) -> Result<Option<Value>, NativeFault> {
     let g_idx = local_graphics(machine, frame_index, 0)?;
     let img_val = local_value(machine, frame_index, 1)?;
     let img_idx = machine.lcdui_index(img_val, ClassId::Image)?;
@@ -221,7 +221,7 @@ pub(super) fn distinct_three_objects_mut(
 pub(in crate::execution::natives) fn draw_triangle(
     machine: &mut IntMachine,
     frame_index: usize,
-) -> Result<Option<Value>, LcduiFault> {
+) -> Result<Option<Value>, NativeFault> {
     let g_idx = local_graphics(machine, frame_index, 0)?;
     let a = Point {
         x: local_int(machine, frame_index, 1)?,
@@ -269,11 +269,11 @@ pub(in crate::execution::natives) fn draw_triangle(
 pub(in crate::execution::natives) fn fill_polygon(
     machine: &mut IntMachine,
     frame: usize,
-) -> Result<Option<Value>, LcduiFault> {
+) -> Result<Option<Value>, NativeFault> {
     let graphics = local_graphics(machine, frame, 0)?;
     let x = local_array(machine, frame, 1, ClassId::IntArray)?;
     let y = local_array(machine, frame, 3, ClassId::IntArray)?;
-    let out_of_bounds = || LcduiFault::Guest(ClassId::ArrayIndexOutOfBoundsException);
+    let out_of_bounds = || NativeFault::Guest(ClassId::ArrayIndexOutOfBoundsException);
     let count = usize::try_from(local_int(machine, frame, 5)?).map_err(|_| out_of_bounds())?;
     let coordinate_range = |index: usize, offset| {
         let offset =
@@ -306,7 +306,7 @@ pub(in crate::execution::natives) fn fill_polygon(
 pub(in crate::execution::natives) fn draw_int_pixels(
     machine: &mut IntMachine,
     frame_index: usize,
-) -> Result<Option<Value>, LcduiFault> {
+) -> Result<Option<Value>, NativeFault> {
     let g_idx = local_graphics(machine, frame_index, 0)?;
     let arr_idx = local_array(machine, frame_index, 1, ClassId::IntArray)?;
     let transparency = local_int(machine, frame_index, 2)? != 0;
@@ -341,7 +341,7 @@ pub(in crate::execution::natives) fn draw_int_pixels(
 pub(in crate::execution::natives) fn draw_short_pixels(
     machine: &mut IntMachine,
     frame_index: usize,
-) -> Result<Option<Value>, LcduiFault> {
+) -> Result<Option<Value>, NativeFault> {
     let g_idx = local_graphics(machine, frame_index, 0)?;
     let arr_idx = local_array(machine, frame_index, 1, ClassId::ShortArray)?;
     let transparency = local_int(machine, frame_index, 2)? != 0;
@@ -376,7 +376,7 @@ pub(in crate::execution::natives) fn draw_short_pixels(
 pub(in crate::execution::natives) fn get_int_pixels(
     machine: &mut IntMachine,
     frame_index: usize,
-) -> Result<Option<Value>, LcduiFault> {
+) -> Result<Option<Value>, NativeFault> {
     let g_idx = local_graphics(machine, frame_index, 0)?;
     let arr_idx = local_array(machine, frame_index, 1, ClassId::IntArray)?;
     let layout = RgbLayout {
@@ -414,7 +414,7 @@ pub(in crate::execution::natives) fn get_int_pixels(
 pub(in crate::execution::natives) fn get_short_pixels(
     machine: &mut IntMachine,
     frame_index: usize,
-) -> Result<Option<Value>, LcduiFault> {
+) -> Result<Option<Value>, NativeFault> {
     let g_idx = local_graphics(machine, frame_index, 0)?;
     let arr_idx = local_array(machine, frame_index, 1, ClassId::ShortArray)?;
     let layout = RgbLayout {
@@ -453,8 +453,8 @@ pub(super) fn with_graphics(
     machine: &mut IntMachine,
     g_idx: usize,
     read: bool,
-    action: impl FnOnce(&mut Graphics<'_>) -> Result<(), LcduiFault>,
-) -> Result<(), LcduiFault> {
+    action: impl FnOnce(&mut Graphics<'_>) -> Result<(), NativeFault>,
+) -> Result<(), NativeFault> {
     let target = match &machine.objects[g_idx].body {
         ObjectBody::Graphics { target, .. } => target.clone(),
         _ => return Err(ExecutionError::InvalidHeapState.into()),
@@ -502,7 +502,7 @@ pub(super) fn local_value(
     machine: &IntMachine,
     frame_index: usize,
     slot: usize,
-) -> Result<Value, LcduiFault> {
+) -> Result<Value, NativeFault> {
     machine.frames[frame_index]
         .locals
         .get(slot)
@@ -515,7 +515,7 @@ pub(super) fn local_int(
     machine: &IntMachine,
     frame_index: usize,
     slot: usize,
-) -> Result<i32, LcduiFault> {
+) -> Result<i32, NativeFault> {
     match local_value(machine, frame_index, slot)? {
         Value::Int(v) => Ok(v),
         _ => Err(ExecutionError::InvalidHeapState.into()),
@@ -526,7 +526,7 @@ pub(super) fn local_graphics(
     machine: &IntMachine,
     frame_index: usize,
     slot: usize,
-) -> Result<usize, LcduiFault> {
+) -> Result<usize, NativeFault> {
     let value = local_value(machine, frame_index, slot)?;
     machine.lcdui_index(value, ClassId::Graphics)
 }
@@ -536,10 +536,10 @@ pub(super) fn local_array(
     frame_index: usize,
     slot: usize,
     expected: ClassId,
-) -> Result<usize, LcduiFault> {
+) -> Result<usize, NativeFault> {
     let value = local_value(machine, frame_index, slot)?;
     if value == Value::Null {
-        return Err(LcduiFault::Guest(ClassId::NullPointerException));
+        return Err(NativeFault::Guest(ClassId::NullPointerException));
     }
     let Value::Object(id) = value else {
         return Err(ExecutionError::InvalidHeapState.into());
@@ -551,19 +551,19 @@ pub(super) fn local_array(
     Ok(idx)
 }
 
-pub(super) fn surface_fault(err: SurfaceError) -> LcduiFault {
+pub(super) fn surface_fault(err: SurfaceError) -> NativeFault {
     match err {
         SurfaceError::AllocationFailed => ExecutionError::AllocationFailed.into(),
-        _ => LcduiFault::Guest(ClassId::IllegalArgumentException),
+        _ => NativeFault::Guest(ClassId::IllegalArgumentException),
     }
 }
 
-pub(super) fn nokia_fault(err: NokiaError) -> LcduiFault {
+pub(super) fn nokia_fault(err: NokiaError) -> NativeFault {
     match err {
         NokiaError::Graphics(g) => graphics_error(g),
         NokiaError::Surface(s) => surface_fault(s),
         NokiaError::InvalidManipulation | NokiaError::UnsupportedFormat => {
-            LcduiFault::Guest(ClassId::IllegalArgumentException)
+            NativeFault::Guest(ClassId::IllegalArgumentException)
         }
     }
 }

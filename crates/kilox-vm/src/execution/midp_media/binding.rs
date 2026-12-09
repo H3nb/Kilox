@@ -2,7 +2,6 @@
 
 use crate::classfile::{ClassFile, Constant};
 use crate::execution::cldc::byte_io::{self};
-use crate::execution::midp_ui::form;
 use crate::execution::vm::{
     enqueue_bundle_method, error, parse_reference_descriptor_in, BundleMethodQueue,
     ClassEnvironment, ClassId, ClassInfo, ExceptionHandlerProgram, Instruction, IntProgram,
@@ -204,7 +203,7 @@ impl Call {
 }
 
 pub(in crate::execution) fn referenced(classes: &[ClassFile<'_>]) -> bool {
-    form::references(
+    crate::execution::vm::references(
         classes,
         &[
             b"javax/microedition/media/Manager",

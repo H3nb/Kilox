@@ -3,7 +3,6 @@
 
 use super::{byte_io, strings::StringCall};
 use crate::classfile::ClassFile;
-use crate::execution::midp_ui::form;
 use crate::execution::vm::{
     ensure_runtime_exception_constructor, error, parse_reference_descriptor_in, ArrayKind,
     BundleMethodQueue, ClassEnvironment, ClassId, ClassInfo, Comparison, FieldProgram, Instruction,
@@ -21,7 +20,7 @@ const ABSTRACT: u16 = 0x0400;
 const LOCK_FIELD: &[u8] = b"lock";
 
 pub(in crate::execution) fn referenced(classes: &[ClassFile<'_>]) -> bool {
-    form::references(classes, &[NAME])
+    crate::execution::vm::references(classes, &[NAME])
 }
 
 pub(in crate::execution) fn register(environment: &mut ClassEnvironment) {

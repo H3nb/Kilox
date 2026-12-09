@@ -76,7 +76,7 @@ pub(in crate::execution) fn build_class_environment_with_guest_count(
         http_connection::register_classes(&mut environment);
     }
     checked_exception::register(&mut environment, class_files);
-    if form::references(class_files, &[b"java/util/Enumeration"]) {
+    if references(class_files, &[b"java/util/Enumeration"]) {
         environment.enable_enumeration();
     }
     command::register_classes(&mut environment);

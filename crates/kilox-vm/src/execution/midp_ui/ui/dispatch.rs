@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::super::{alert, form, form_render, game_canvas, lcdui::LcduiFault};
+use super::super::{alert, form, form_render, game_canvas};
 use super::binding::UiCall;
 use super::displayable;
 use super::displayable::{clipped_region, union};
@@ -8,15 +8,15 @@ use super::state::{UiServiceBatch, UiServiceWaiter};
 use crate::class_library::string::JavaString;
 use crate::execution::cldc::strings;
 use crate::execution::vm::{
-    heap_object, ClassId, ExecutionError, GraphicsTarget, IntMachine, ObjectBody, ObjectId,
-    ObjectRecord, SessionServiceHandler, TraceCategory, Value,
+    heap_object, ClassId, ExecutionError, GraphicsTarget, IntMachine, NativeFault, ObjectBody,
+    ObjectId, ObjectRecord, SessionServiceHandler, TraceCategory, Value,
 };
 use crate::surface::{Point, Rect};
 
 impl IntMachine {
-    fn ui_object(&self, value: Value, class: ClassId) -> Result<ObjectId, LcduiFault> {
+    fn ui_object(&self, value: Value, class: ClassId) -> Result<ObjectId, NativeFault> {
         if value == Value::Null {
-            return Err(LcduiFault::Guest(ClassId::NullPointerException));
+            return Err(NativeFault::Guest(ClassId::NullPointerException));
         }
         let Value::Object(id) = value else {
             return Err(ExecutionError::UnsupportedClassOperation.into());
@@ -39,7 +39,7 @@ impl IntMachine {
         call: UiCall,
         arguments: &[Value],
         services: Option<&dyn SessionServiceHandler>,
-    ) -> Result<Option<Value>, LcduiFault> {
+    ) -> Result<Option<Value>, NativeFault> {
         let receiver = self.ui_object(
             arguments[0],
             if call == UiCall::GetDisplay {
@@ -108,7 +108,7 @@ impl IntMachine {
                 };
                 if let Some(id) = return_to {
                     if alert::is_alert(&self.program.class_environment, &self.objects, id) {
-                        return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
+                        return Err(NativeFault::Guest(ClassId::IllegalArgumentException));
                     }
                     if !ui.knows_displayable(&self.program.class_environment, &self.objects, id) {
                         return Err(ExecutionError::UnsupportedClassOperation.into());
@@ -324,19 +324,19 @@ impl IntMachine {
                 };
                 result
                     .map(|value| Some(Value::Int(value)))
-                    .ok_or(LcduiFault::Guest(ClassId::IllegalArgumentException))
+                    .ok_or(NativeFault::Guest(ClassId::IllegalArgumentException))
             }
             UiCall::GetKeyName => {
                 let Value::Int(code) = arguments[1] else {
                     return Err(ExecutionError::UnsupportedClassOperation.into());
                 };
                 let name = displayable::key_name(code)
-                    .ok_or(LcduiFault::Guest(ClassId::IllegalArgumentException))?;
+                    .ok_or(NativeFault::Guest(ClassId::IllegalArgumentException))?;
                 let text = JavaString::from_modified_utf8(name.as_bytes())
                     .map_err(|_| ExecutionError::UnsupportedClassOperation)?;
                 let id = self.allocate_string(text, false).map_err(|err| match err {
-                    strings::StringFault::Guest(c) => LcduiFault::Guest(c),
-                    strings::StringFault::Host(h) => LcduiFault::Host(h),
+                    strings::StringFault::Guest(c) => NativeFault::Guest(c),
+                    strings::StringFault::Host(h) => NativeFault::Host(h),
                 })?;
                 Ok(Some(Value::Object(id)))
             }
@@ -388,7 +388,7 @@ impl IntMachine {
                     3 => 0x00ff_ffff,
                     4 => 0x0080_8080,
                     5 => 0x0000_0080,
-                    _ => return Err(LcduiFault::Guest(ClassId::IllegalArgumentException)),
+                    _ => return Err(NativeFault::Guest(ClassId::IllegalArgumentException)),
                 };
                 Ok(Some(Value::Int(color)))
             }
@@ -432,7 +432,7 @@ impl IntMachine {
         &self,
         arguments: &[Value],
         context: Option<u64>,
-    ) -> Result<Option<ObjectId>, LcduiFault> {
+    ) -> Result<Option<ObjectId>, NativeFault> {
         let receiver = self.ui_object(arguments[0], ClassId::Canvas)?;
         let ui = self
             .ui
@@ -541,7 +541,7 @@ pub(super) fn register_command(
     argument: Option<ObjectId>,
     commands: &mut Vec<ObjectId>,
     listener: &mut Option<ObjectId>,
-) -> Result<(), LcduiFault> {
+) -> Result<(), NativeFault> {
     match call {
         UiCall::AddCommand => {
             let command = argument.expect("non-null command");

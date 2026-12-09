@@ -18,7 +18,7 @@ pub(in crate::execution) mod vfs;
 
 use std::ops::{Deref, DerefMut};
 
-use crate::execution::midp_ui::lcdui::LcduiFault;
+use crate::execution::vm::NativeFault;
 
 pub(super) use dispatch::{device_backlight_level, invoke, record_user_activity};
 pub(super) use registry::{build_method_program, NativeId};

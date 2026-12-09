@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::game_canvas_binding::GameCanvasCall;
-use super::lcdui::{LcduiCall, LcduiFault};
+use super::lcdui::LcduiCall;
 use super::ui;
 use crate::execution::vm::{
-    heap_object, ClassId, ExecutionError, IntMachine, MachineOutcome, ObjectBody, ObjectId,
-    ObjectRecord, Step, Value,
+    heap_object, ClassId, ExecutionError, IntMachine, MachineOutcome, NativeFault, ObjectBody,
+    ObjectId, ObjectRecord, Step, Value,
 };
 use crate::surface::{Point, Rect};
 
@@ -123,7 +123,7 @@ impl IntMachine {
         );
         let buffer = match buffer {
             Ok(Some(Value::Object(id))) => id,
-            Err(LcduiFault::Host(reason)) => return Err(reason),
+            Err(NativeFault::Host(reason)) => return Err(reason),
             _ => return Err(ExecutionError::InvalidConstructorState),
         };
         self.ui
@@ -159,8 +159,10 @@ impl IntMachine {
                 frame.position += 1;
                 Step::Advanced { next_pc: self.pc() }
             }
-            Err(LcduiFault::Guest(class)) => self.throw_implicit_exception(class, pc, owns_monitor),
-            Err(LcduiFault::Host(reason)) => {
+            Err(NativeFault::Guest(class)) => {
+                self.throw_implicit_exception(class, pc, owns_monitor)
+            }
+            Err(NativeFault::Host(reason)) => {
                 self.outcome = MachineOutcome::Failed(reason);
                 Step::Failed(reason)
             }
@@ -172,10 +174,10 @@ impl IntMachine {
         call: GameCanvasCall,
         args: &[Value],
         context_id: Option<u64>,
-    ) -> Result<Option<Value>, LcduiFault> {
+    ) -> Result<Option<Value>, NativeFault> {
         let id = match args[0] {
             Value::Object(id) => id,
-            Value::Null => return Err(LcduiFault::Guest(ClassId::NullPointerException)),
+            Value::Null => return Err(NativeFault::Guest(ClassId::NullPointerException)),
             _ => return Err(ExecutionError::UnsupportedClassOperation.into()),
         };
         let ui = self

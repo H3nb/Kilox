@@ -27,7 +27,7 @@ pub(in crate::execution) fn referenced(classes: &[ClassFile<'_>]) -> bool {
         CONNECTOR_NAME,
         NOT_FOUND_NAME,
     ];
-    crate::execution::midp_ui::form::references(classes, &NAMES)
+    crate::execution::vm::references(classes, &NAMES)
         || classes.iter().any(|class| {
             class
                 .constant_pool

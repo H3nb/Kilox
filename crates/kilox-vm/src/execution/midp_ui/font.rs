@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! MIDP Font and Graphics text on the deterministic bitmap renderer.
 
-use super::lcdui::{self, LcduiFault};
+use super::lcdui;
 use crate::classfile::{ClassFile, Constant};
 use crate::execution::vm::{
     distinct_objects_mut, error, field_reference, heap_object, ClassEnvironment, ClassId,
-    ExecutionError, FieldConstantValue, FieldProgram, GraphicsTarget, IntMachine, ObjectBody,
-    ObjectRecord, PrepareError, PrepareErrorKind, Value, ValueType,
+    ExecutionError, FieldConstantValue, FieldProgram, GraphicsTarget, IntMachine, NativeFault,
+    ObjectBody, ObjectRecord, PrepareError, PrepareErrorKind, Value, ValueType,
 };
 use crate::graphics::text::{BitmapFont, TextError};
 use crate::graphics::Graphics;
@@ -291,9 +291,9 @@ fn int(value: Value) -> i32 {
     value
 }
 
-pub(super) fn text_error(error: TextError) -> LcduiFault {
+pub(super) fn text_error(error: TextError) -> NativeFault {
     match error {
-        TextError::InvalidAnchor => LcduiFault::Guest(ClassId::IllegalArgumentException),
+        TextError::InvalidAnchor => NativeFault::Guest(ClassId::IllegalArgumentException),
         _ => ExecutionError::UnsupportedClassOperation.into(),
     }
 }
@@ -302,8 +302,8 @@ fn range(
     units: &[u16],
     args: &[Value],
     bounds: ClassId,
-) -> Result<std::ops::Range<usize>, LcduiFault> {
-    let invalid = || LcduiFault::Guest(bounds);
+) -> Result<std::ops::Range<usize>, NativeFault> {
+    let invalid = || NativeFault::Guest(bounds);
     let start = usize::try_from(int(args[0])).map_err(|_| invalid())?;
     let length = usize::try_from(int(args[1])).map_err(|_| invalid())?;
     let end = start
@@ -319,9 +319,9 @@ impl IntMachine {
         call: TextCall,
         arguments: &[Value],
         context: Option<u64>,
-    ) -> Result<Option<Value>, LcduiFault> {
+    ) -> Result<Option<Value>, NativeFault> {
         if call.is_static() {
-            let invalid = || LcduiFault::Guest(ClassId::IllegalArgumentException);
+            let invalid = || NativeFault::Guest(ClassId::IllegalArgumentException);
             let font = match call {
                 TextCall::Default => FontSpec::default(),
                 TextCall::ForRole if matches!(int(arguments[0]), 0 | 1) => FontSpec::default(),
@@ -376,7 +376,7 @@ impl IntMachine {
         Ok(Some(Value::Int(result)))
     }
 
-    fn font_object(&mut self, spec: FontSpec) -> Result<Value, LcduiFault> {
+    fn font_object(&mut self, spec: FontSpec) -> Result<Value, NativeFault> {
         if let Some(object) = self
             .objects
             .iter()
@@ -393,7 +393,7 @@ impl IntMachine {
         call: TextCall,
         receiver: usize,
         args: &[Value],
-    ) -> Result<Option<Value>, LcduiFault> {
+    ) -> Result<Option<Value>, NativeFault> {
         let ObjectBody::Graphics {
             target,
             state,

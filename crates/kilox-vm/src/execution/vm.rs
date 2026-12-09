@@ -25,7 +25,7 @@ use super::midp_net_rms::{
 use super::midp_ui::{
     command, font, form, form_binding, form_items, game_canvas_binding, image_stream,
     is_lcdui_object_class, lcdui, nokia_touch, ui, CommandCall, CommandConstructor, GameCanvasCall,
-    LcduiCall, LcduiFault,
+    LcduiCall,
 };
 use super::natives;
 #[cfg(test)]
@@ -43,6 +43,7 @@ pub(super) mod checked_exception;
 mod class_env;
 pub(super) mod class_init;
 pub(super) mod class_reflection;
+mod class_refs;
 mod classlib;
 #[cfg(test)]
 mod compat_tests;
@@ -59,6 +60,7 @@ mod lazy_link;
 mod member_names;
 mod monitors;
 mod multi_array;
+mod native_fault;
 pub(super) mod object_methods;
 pub(super) mod out_of_memory;
 mod prepare;
@@ -129,7 +131,9 @@ pub(super) use class_env::{
     ClassEnvironment, ClassInfo, ExceptionHandlerProgram, FieldConstantValue, FieldProgram,
     Instruction, MethodDeclaration, MethodProgram, ReturnType, ValueType,
 };
+pub(in crate::execution) use class_refs::references;
 pub(super) use interpreter::{double_result, float_result};
+pub(in crate::execution) use native_fault::NativeFault;
 pub(super) use prepare::{
     field_reference, method_reference, parse_reference_descriptor_in, referenced_class_name,
 };

@@ -152,7 +152,7 @@ impl UiState {
         draw: impl FnOnce(Graphics<'_>) -> Result<T, E>,
     ) -> Result<T, E>
     where
-        E: From<ExecutionError> + From<super::lcdui::LcduiFault>,
+        E: From<ExecutionError> + From<crate::execution::vm::NativeFault>,
     {
         self.with_screen_layer(renderer, state.physical_clip(), |surface, layer| {
             let graphics = if layer {

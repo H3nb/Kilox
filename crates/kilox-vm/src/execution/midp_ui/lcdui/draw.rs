@@ -2,8 +2,8 @@
 //! Decodes LCDUI draw arguments before choosing a screen or image target.
 
 use super::super::screen_raster::SurfaceBlit;
-use super::{graphics_error, int, region, LcduiCall, LcduiFault};
-use crate::execution::vm::{ExecutionError, ObjectBody, Value};
+use super::{graphics_error, int, region, LcduiCall};
+use crate::execution::vm::{ExecutionError, NativeFault, ObjectBody, Value};
 use crate::graphics::{Graphics, ImageAnchor, ImageTransform, RgbLayout};
 use crate::surface::Point;
 use kilox_host::Shape2d;
@@ -49,7 +49,7 @@ pub(super) fn image_blit<'a>(
     call: LcduiCall,
     source: &'a ObjectBody,
     arguments: &[Value],
-) -> Result<SurfaceBlit<'a>, LcduiFault> {
+) -> Result<SurfaceBlit<'a>, NativeFault> {
     let ObjectBody::Image(image) = source else {
         return Err(ExecutionError::InvalidHeapState.into());
     };
@@ -82,7 +82,7 @@ pub(super) fn blit(
     graphics: &mut Graphics<'_>,
     source: &ObjectBody,
     arguments: &[Value],
-) -> Result<(), LcduiFault> {
+) -> Result<(), NativeFault> {
     if call != LcduiCall::DrawRgb {
         return image_blit(call, source, arguments)?.draw(graphics);
     }

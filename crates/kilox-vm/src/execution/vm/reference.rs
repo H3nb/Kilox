@@ -15,7 +15,7 @@ pub(super) fn is_weak_reference(environment: &ClassEnvironment, class: ClassId) 
 }
 
 pub(super) fn register(environment: &mut ClassEnvironment, classes: &[ClassFile<'_>]) {
-    if !form::references(classes, &[NAME, WEAK_NAME]) {
+    if !references(classes, &[NAME, WEAK_NAME]) {
         return;
     }
     for (id, name, superclass, constructor, constructor_flags) in [

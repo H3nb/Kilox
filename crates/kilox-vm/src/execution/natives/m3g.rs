@@ -11,7 +11,7 @@ use kilox_host::{
 };
 
 use super::Renderer3dSlot;
-use crate::execution::midp_ui::lcdui::LcduiFault;
+use crate::execution::vm::NativeFault;
 use crate::execution::vm::{
     object_index, ClassId, ExecutionError, GraphicsTarget, IntMachine, ObjectBody, TraceCategory,
     Value,
@@ -69,7 +69,7 @@ impl M3gRuntime {
 pub(super) fn bind_target(
     machine: &mut IntMachine,
     frame_index: usize,
-) -> Result<Option<Value>, LcduiFault> {
+) -> Result<Option<Value>, NativeFault> {
     let g_val = local_value(machine, frame_index, 0)?;
     let img_w = local_int(machine, frame_index, 1)?;
     let img_h = local_int(machine, frame_index, 2)?;
@@ -103,7 +103,7 @@ pub(super) fn bind_target(
                     ),
                 );
             }
-            return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
+            return Err(NativeFault::Guest(ClassId::IllegalArgumentException));
         }
         match target_kind {
             GraphicsTarget::Screen { .. } => {
@@ -153,12 +153,12 @@ pub(super) fn bind_target(
         (clip, origin)
     } else {
         if img_w <= 0 || img_h <= 0 {
-            return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
+            return Err(NativeFault::Guest(ClassId::IllegalArgumentException));
         }
         let w = img_w as u32;
         let h = img_h as u32;
         if w > 1024 || h > 1024 {
-            return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
+            return Err(NativeFault::Guest(ClassId::IllegalArgumentException));
         }
         let Value::Object(pixels) = img_pixels_val else {
             return Err(ExecutionError::InvalidHeapState.into());
@@ -205,7 +205,7 @@ pub(super) fn bind_target(
 pub(super) fn release_target(
     machine: &mut IntMachine,
     frame_index: usize,
-) -> Result<Option<Value>, LcduiFault> {
+) -> Result<Option<Value>, NativeFault> {
     let g_val = local_value(machine, frame_index, 0)?;
     let img_fmt = local_int(machine, frame_index, 1)?;
     let img_pixels_val = local_value(machine, frame_index, 2)?;
@@ -244,7 +244,7 @@ fn resolve_target(
     graphics: Value,
     format: i32,
     pixels: Value,
-) -> Result<(), LcduiFault> {
+) -> Result<(), NativeFault> {
     if graphics == Value::Null {
         let Value::Object(id) = pixels else {
             return Err(ExecutionError::InvalidHeapState.into());
@@ -329,7 +329,7 @@ fn resolve_target(
 pub(super) fn clear(
     machine: &mut IntMachine,
     frame_index: usize,
-) -> Result<Option<Value>, LcduiFault> {
+) -> Result<Option<Value>, NativeFault> {
     let vp_x = local_int(machine, frame_index, 0)?;
     let vp_y = local_int(machine, frame_index, 1)?;
     let vp_w = local_int(machine, frame_index, 2)?.max(0) as u32;

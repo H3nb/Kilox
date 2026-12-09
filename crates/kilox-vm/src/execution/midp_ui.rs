@@ -23,13 +23,13 @@ pub(super) mod ui;
 pub use choice::ChoiceGroupKind;
 pub(super) use command::{CommandCall, CommandConstructor};
 pub(super) use game_canvas_binding::GameCanvasCall;
-pub(super) use lcdui::{is_lcdui_object_class, LcduiCall, LcduiFault};
+pub(super) use lcdui::{is_lcdui_object_class, LcduiCall};
 pub use ui::{
     DisplayChoiceElement, DisplayChoiceGroup, DisplayCommand, DisplayList, DisplayListKind,
     DisplayTextField,
 };
 
-use super::vm::{ClassId, SessionServiceHandler, Value};
+use super::vm::{ClassId, NativeFault, SessionServiceHandler, Value};
 
 /// Dispatches MIDP 2.0 `Display.vibrate(int)` and `Display.flashBacklight(int)`
 /// to an optional host [`kilox_host::DeviceFeedback`] adapter.
@@ -37,9 +37,9 @@ pub(super) fn invoke_display_feedback(
     vibrate: bool,
     duration: i32,
     services: Option<&dyn SessionServiceHandler>,
-) -> Result<Option<Value>, LcduiFault> {
+) -> Result<Option<Value>, NativeFault> {
     if duration < 0 {
-        return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
+        return Err(NativeFault::Guest(ClassId::IllegalArgumentException));
     }
     let Some(feedback) = services.and_then(SessionServiceHandler::device_feedback) else {
         return Ok(Some(Value::Int(0)));
@@ -118,11 +118,11 @@ mod feedback_tests {
     fn display_feedback_validates_negative_and_returns_false_without_host_adapter() {
         assert!(matches!(
             invoke_display_feedback(true, -1, None),
-            Err(LcduiFault::Guest(ClassId::IllegalArgumentException))
+            Err(NativeFault::Guest(ClassId::IllegalArgumentException))
         ));
         assert!(matches!(
             invoke_display_feedback(false, -5, None),
-            Err(LcduiFault::Guest(ClassId::IllegalArgumentException))
+            Err(NativeFault::Guest(ClassId::IllegalArgumentException))
         ));
         assert!(matches!(
             invoke_display_feedback(true, 200, None),

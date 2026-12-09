@@ -46,13 +46,13 @@ pub(in crate::execution) fn register(
     environment: &mut ClassEnvironment,
     classes: &[ClassFile<'_>],
 ) {
-    let no_such_element = form::references(classes, &[NO_SUCH_ELEMENT]).then_some((
+    let no_such_element = references(classes, &[NO_SUCH_ELEMENT]).then_some((
         ClassId::NoSuchElementException,
         NO_SUCH_ELEMENT,
         ClassId::RuntimeException,
     ));
     let security = (environment.class(ClassId::SecurityException).is_none()
-        && (form::references(classes, &[b"java/lang/SecurityException"])
+        && (references(classes, &[b"java/lang/SecurityException"])
             || system::exit_referenced(classes)))
     .then_some((
         ClassId::SecurityException,

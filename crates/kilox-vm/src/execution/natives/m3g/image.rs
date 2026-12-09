@@ -2,7 +2,7 @@
 
 use kilox_host::{RenderError3d, Renderer3d, Surface, TextureFormat3d};
 
-use crate::execution::midp_ui::lcdui::LcduiFault;
+use crate::execution::vm::NativeFault;
 use crate::execution::vm::{
     object_index, ArrayKind, ClassId, ExecutionError, IntMachine, ObjectBody, Value,
 };
@@ -19,13 +19,13 @@ const M3G_IMAGE_RGBA: i32 = 100;
 pub(in crate::execution) fn zlib_inflate(
     machine: &mut IntMachine,
     frame_index: usize,
-) -> Result<Option<Value>, LcduiFault> {
+) -> Result<Option<Value>, NativeFault> {
     let src_val = local_value(machine, frame_index, 0)?;
     let offset = local_int(machine, frame_index, 1)?;
     let len = local_int(machine, frame_index, 2)?;
     let expected = local_int(machine, frame_index, 3)?;
     if src_val == Value::Null || offset < 0 || len <= 0 || expected < 0 {
-        return Err(LcduiFault::Guest(ClassId::IoException));
+        return Err(NativeFault::Guest(ClassId::IoException));
     }
     let offset = offset as usize;
     let len = len as usize;
@@ -35,7 +35,7 @@ pub(in crate::execution) fn zlib_inflate(
     let end = offset
         .checked_add(len)
         .filter(|&end| end <= src_len)
-        .ok_or(LcduiFault::Guest(ClassId::IoException))?;
+        .ok_or(NativeFault::Guest(ClassId::IoException))?;
     machine.array_allocation_budget(ArrayKind::Byte, expected)?;
     let compressed: Vec<u8> = byte_array_slice(machine, src_val)?[offset..end]
         .iter()
@@ -43,9 +43,9 @@ pub(in crate::execution) fn zlib_inflate(
         .collect();
     let inflated =
         miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&compressed, expected.max(1))
-            .map_err(|_| LcduiFault::Guest(ClassId::IoException))?;
+            .map_err(|_| NativeFault::Guest(ClassId::IoException))?;
     if inflated.len() != expected {
-        return Err(LcduiFault::Guest(ClassId::IoException));
+        return Err(NativeFault::Guest(ClassId::IoException));
     }
 
     let arr_id =
@@ -117,7 +117,7 @@ pub(super) fn local_value(
     machine: &IntMachine,
     frame_index: usize,
     slot: usize,
-) -> Result<Value, LcduiFault> {
+) -> Result<Value, NativeFault> {
     machine.frames[frame_index]
         .locals
         .get(slot)
@@ -130,14 +130,14 @@ pub(super) fn local_int(
     machine: &IntMachine,
     frame_index: usize,
     slot: usize,
-) -> Result<i32, LcduiFault> {
+) -> Result<i32, NativeFault> {
     match local_value(machine, frame_index, slot)? {
         Value::Int(v) => Ok(v),
         _ => Err(ExecutionError::InvalidHeapState.into()),
     }
 }
 
-pub(super) fn int_array_slice(machine: &IntMachine, value: Value) -> Result<&[i32], LcduiFault> {
+pub(super) fn int_array_slice(machine: &IntMachine, value: Value) -> Result<&[i32], NativeFault> {
     let Value::Object(id) = value else {
         return Err(ExecutionError::InvalidHeapState.into());
     };
@@ -148,7 +148,7 @@ pub(super) fn int_array_slice(machine: &IntMachine, value: Value) -> Result<&[i3
     }
 }
 
-pub(super) fn float_array_slice(machine: &IntMachine, value: Value) -> Result<&[u32], LcduiFault> {
+pub(super) fn float_array_slice(machine: &IntMachine, value: Value) -> Result<&[u32], NativeFault> {
     let Value::Object(id) = value else {
         return Err(ExecutionError::InvalidHeapState.into());
     };
@@ -159,7 +159,7 @@ pub(super) fn float_array_slice(machine: &IntMachine, value: Value) -> Result<&[
     }
 }
 
-pub(super) fn byte_array_slice(machine: &IntMachine, value: Value) -> Result<&[i8], LcduiFault> {
+pub(super) fn byte_array_slice(machine: &IntMachine, value: Value) -> Result<&[i8], NativeFault> {
     let Value::Object(id) = value else {
         return Err(ExecutionError::InvalidHeapState.into());
     };
@@ -170,7 +170,7 @@ pub(super) fn byte_array_slice(machine: &IntMachine, value: Value) -> Result<&[i
     }
 }
 
-pub(super) fn short_array_slice(machine: &IntMachine, value: Value) -> Result<&[i16], LcduiFault> {
+pub(super) fn short_array_slice(machine: &IntMachine, value: Value) -> Result<&[i16], NativeFault> {
     let Value::Object(id) = value else {
         return Err(ExecutionError::InvalidHeapState.into());
     };

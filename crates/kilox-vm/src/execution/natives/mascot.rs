@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::{render_target::Info, LcduiFault, NativeId, Renderer3dSlot};
+use super::{render_target::Info, NativeFault, NativeId, Renderer3dSlot};
 use crate::execution::vm::{
     heap_object, ArrayKind, ExecutionError, IntMachine, ObjectBody, TraceCategory, Value,
 };
@@ -14,7 +14,7 @@ pub(super) fn invoke(
     id: NativeId,
     machine: &mut IntMachine,
     frame: usize,
-) -> Result<Option<Value>, LcduiFault> {
+) -> Result<Option<Value>, NativeFault> {
     let locals = &machine.frames[frame].locals;
     let arg = |i: usize| {
         locals
@@ -79,7 +79,7 @@ pub(super) fn invoke(
     Ok(Some(Value::Int(value)))
 }
 
-fn load_figure(machine: &mut IntMachine, data: Value) -> Result<Option<Value>, LcduiFault> {
+fn load_figure(machine: &mut IntMachine, data: Value) -> Result<Option<Value>, NativeFault> {
     let ObjectBody::ByteArray(bytes) = body(machine, data)? else {
         return Err(ExecutionError::InvalidHeapState.into());
     };
@@ -104,7 +104,7 @@ fn load_figure(machine: &mut IntMachine, data: Value) -> Result<Option<Value>, L
     Ok(Some(Value::Object(array)))
 }
 
-fn load_action_table(machine: &mut IntMachine, data: Value) -> Result<Option<Value>, LcduiFault> {
+fn load_action_table(machine: &mut IntMachine, data: Value) -> Result<Option<Value>, NativeFault> {
     let ObjectBody::ByteArray(bytes) = body(machine, data)? else {
         return Err(ExecutionError::InvalidHeapState.into());
     };

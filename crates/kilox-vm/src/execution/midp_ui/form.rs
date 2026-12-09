@@ -2,14 +2,13 @@
 //! Guest-owned high-level Form container and shared Item metadata helpers.
 
 use super::{
-    choice, form_binding::Call, form_items, form_render, lcdui::LcduiFault,
-    text_field_value as text_field, ui,
+    choice, form_binding::Call, form_items, form_render, text_field_value as text_field, ui,
 };
-use crate::classfile::{ClassFile, Constant};
+use crate::classfile::ClassFile;
 use crate::execution::vm::{
-    heap_object, heap_object_mut, ClassEnvironment, ClassId, ExecutionError, IntMachine,
-    IntProgram, MachineOutcome, ObjectBody, ObjectId, ObjectRecord, SchedulerActivationError,
-    SchedulerMachine, SessionServiceHandler, Step, Value,
+    heap_object, heap_object_mut, references, ClassEnvironment, ClassId, ExecutionError,
+    IntMachine, IntProgram, MachineOutcome, NativeFault, ObjectBody, ObjectId, ObjectRecord,
+    SchedulerActivationError, SchedulerMachine, SessionServiceHandler, Step, Value,
 };
 use crate::graphics::image::RasterImage;
 use crate::surface::Surface;
@@ -28,35 +27,6 @@ pub(in crate::execution) fn referenced_in_bundle(classes: &[ClassFile<'_>]) -> (
         item_state_listener || references(classes, NAMES),
         item_state_listener,
     )
-}
-
-pub(in crate::execution) fn references(classes: &[ClassFile<'_>], names: &[&[u8]]) -> bool {
-    classes.iter().any(|class| {
-        let uses_descriptor = |index| {
-            class.utf8_bytes(index).is_some_and(|descriptor| {
-                names.iter().any(|api| {
-                    descriptor.windows(api.len() + 2).any(|part| {
-                        part[0] == b'L'
-                            && part[part.len() - 1] == b';'
-                            && &part[1..part.len() - 1] == *api
-                    })
-                })
-            })
-        };
-        class.constant_pool.iter().any(|entry| match entry {
-            Constant::Class { name_index } => class.utf8_bytes(*name_index).is_some_and(|name| {
-                names.contains(&name) || name.starts_with(b"[") && uses_descriptor(*name_index)
-            }),
-            Constant::NameAndType {
-                descriptor_index, ..
-            } => uses_descriptor(*descriptor_index),
-            _ => false,
-        }) || class
-            .fields
-            .iter()
-            .chain(&class.methods)
-            .any(|member| uses_descriptor(member.descriptor_index))
-    })
 }
 
 pub(in crate::execution) fn uses(program: &IntProgram) -> bool {
@@ -326,14 +296,14 @@ pub(super) fn int(value: Value) -> i32 {
     }
 }
 
-pub(super) fn index(value: Value, len: usize, insertion: bool) -> Result<usize, LcduiFault> {
+pub(super) fn index(value: Value, len: usize, insertion: bool) -> Result<usize, NativeFault> {
     let Value::Int(value) = value else {
         return Err(ExecutionError::InvalidHeapState.into());
     };
     usize::try_from(value)
         .ok()
         .filter(|&index| index < len || insertion && index == len)
-        .ok_or(LcduiFault::Guest(ClassId::IndexOutOfBoundsException))
+        .ok_or(NativeFault::Guest(ClassId::IndexOutOfBoundsException))
 }
 
 impl IntMachine {
@@ -360,17 +330,19 @@ impl IntMachine {
                 frame.position += 1;
                 Step::Advanced { next_pc: self.pc() }
             }
-            Err(LcduiFault::Guest(class)) => self.throw_implicit_exception(class, pc, owns_monitor),
-            Err(LcduiFault::Host(error)) => {
+            Err(NativeFault::Guest(class)) => {
+                self.throw_implicit_exception(class, pc, owns_monitor)
+            }
+            Err(NativeFault::Host(error)) => {
                 self.outcome = MachineOutcome::Failed(error);
                 Step::Failed(error)
             }
         }
     }
 
-    fn call_form(&mut self, call: Call, args: &[Value]) -> Result<Option<Value>, LcduiFault> {
+    fn call_form(&mut self, call: Call, args: &[Value]) -> Result<Option<Value>, NativeFault> {
         let receiver =
-            nullable_object(args[0]).ok_or(LcduiFault::Guest(ClassId::NullPointerException))?;
+            nullable_object(args[0]).ok_or(NativeFault::Guest(ClassId::NullPointerException))?;
         match call {
             Call::FormInit | Call::FormInitItems => {
                 let items = if let Some(array) = args.get(2).copied().and_then(nullable_object) {
@@ -411,7 +383,7 @@ impl IntMachine {
             Call::ItemSetLayout => {
                 let layout = int(args[1]);
                 if (layout & !VALID_ITEM_LAYOUT_MASK) != 0 {
-                    return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
+                    return Err(NativeFault::Guest(ClassId::IllegalArgumentException));
                 }
                 set_item_layout(&mut self.objects, receiver, layout);
                 if let Some(owner) = item_owner(&self.objects, receiver) {
@@ -423,7 +395,7 @@ impl IntMachine {
             }
             Call::ItemSetPreferredSize => {
                 if int(args[1]) < -1 || int(args[2]) < -1 {
-                    return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
+                    return Err(NativeFault::Guest(ClassId::IllegalArgumentException));
                 }
                 if let Some(owner) = item_owner(&self.objects, receiver) {
                     if let Some(form) = get_mut(&mut self.objects, owner) {
@@ -438,7 +410,7 @@ impl IntMachine {
             Call::ItemGetMinimumHeight => Ok(Some(Value::Int(16))),
             Call::ItemAddCommand => {
                 if nullable_object(args[1]).is_none() {
-                    return Err(LcduiFault::Guest(ClassId::NullPointerException));
+                    return Err(NativeFault::Guest(ClassId::NullPointerException));
                 }
                 Ok(None)
             }
@@ -447,10 +419,10 @@ impl IntMachine {
             | Call::SetItemCommandListener => Ok(None),
             Call::ItemNotifyStateChanged => {
                 let Some(owner) = item_owner(&self.objects, receiver) else {
-                    return Err(LcduiFault::Guest(ClassId::IllegalStateException));
+                    return Err(NativeFault::Guest(ClassId::IllegalStateException));
                 };
                 let Some(form) = get_mut(&mut self.objects, owner) else {
-                    return Err(LcduiFault::Guest(ClassId::IllegalStateException));
+                    return Err(NativeFault::Guest(ClassId::IllegalStateException));
                 };
                 form.dirty = true;
                 if form.listener.is_some() && !form.pending_state_items.contains(&receiver) {
@@ -500,7 +472,7 @@ impl IntMachine {
         }
     }
 
-    fn form_initial_items(&self, array: ObjectId) -> Result<Vec<ObjectId>, LcduiFault> {
+    fn form_initial_items(&self, array: ObjectId) -> Result<Vec<ObjectId>, NativeFault> {
         let ObjectBody::ReferenceArray(values) = &heap_object(&self.objects, array)
             .ok_or(ExecutionError::InvalidHeapState)?
             .body
@@ -514,13 +486,13 @@ impl IntMachine {
         // Validate the entire array before linking any item to this constructor's receiver.
         for &id in values {
             if id.0 == 0 {
-                return Err(LcduiFault::Guest(ClassId::NullPointerException));
+                return Err(NativeFault::Guest(ClassId::NullPointerException));
             }
             if !is_item_object(&self.program.class_environment, &self.objects, id) {
                 return Err(ExecutionError::InvalidHeapState.into());
             }
             if item_owner(&self.objects, id).is_some() || items.contains(&id) {
-                return Err(LcduiFault::Guest(ClassId::IllegalStateException));
+                return Err(NativeFault::Guest(ClassId::IllegalStateException));
             }
             items.push(id);
         }
@@ -532,7 +504,7 @@ impl IntMachine {
         class_name: &[u8],
         field_name: &[u8],
         value: ObjectId,
-    ) -> Result<ObjectId, LcduiFault> {
+    ) -> Result<ObjectId, NativeFault> {
         let item_class = self
             .program
             .class_environment
@@ -565,7 +537,7 @@ impl IntMachine {
         call: Call,
         receiver: ObjectId,
         args: &[Value],
-    ) -> Result<Option<Value>, LcduiFault> {
+    ) -> Result<Option<Value>, NativeFault> {
         let len = get(&self.objects, receiver)
             .ok_or(ExecutionError::InvalidHeapState)?
             .items
@@ -580,11 +552,11 @@ impl IntMachine {
             index(args[1], len, call == Call::Insert)?
         };
         let value = nullable_object(args[if append { 1 } else { 2 }])
-            .ok_or(LcduiFault::Guest(ClassId::NullPointerException))?;
+            .ok_or(NativeFault::Guest(ClassId::NullPointerException))?;
         if !matches!(call, Call::AppendString | Call::AppendImage)
             && item_owner(&self.objects, value).is_some()
         {
-            return Err(LcduiFault::Guest(ClassId::IllegalStateException));
+            return Err(NativeFault::Guest(ClassId::IllegalStateException));
         }
         if call != Call::Set {
             get_mut(&mut self.objects, receiver)

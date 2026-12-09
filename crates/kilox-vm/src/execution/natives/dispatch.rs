@@ -3,9 +3,10 @@
 use crate::execution::cldc::{double_text, legacy_charset, strings};
 use crate::execution::midp_media as media;
 use crate::execution::midp_net_rms::rms;
-use crate::execution::midp_ui::{alert, form_items, lcdui::LcduiFault};
+use crate::execution::midp_ui::{alert, form_items};
 use crate::execution::vm::{
-    out_of_memory, ClassId, ExecutionError, IntMachine, IntProgram, SessionServiceHandler, Value,
+    out_of_memory, ClassId, ExecutionError, IntMachine, IntProgram, NativeFault,
+    SessionServiceHandler, Value,
 };
 
 use super::gles;
@@ -20,7 +21,7 @@ pub(in crate::execution) fn invoke(
     machine: &mut IntMachine,
     frame_index: usize,
     services: Option<&mut dyn SessionServiceHandler>,
-) -> Result<Option<Value>, LcduiFault> {
+) -> Result<Option<Value>, NativeFault> {
     if matches!(
         id,
         NativeId::VfsIsSupported
@@ -65,7 +66,7 @@ pub(in crate::execution) fn invoke(
             Ok(Some(Value::Long(out_of_memory::heap_memory(machine).0)))
         }
         NativeId::RuntimeFreeMemory => Ok(Some(Value::Long(out_of_memory::heap_memory(machine).1))),
-        NativeId::ByteArrayOutputClosed => Err(LcduiFault::Guest(ClassId::IoException)),
+        NativeId::ByteArrayOutputClosed => Err(NativeFault::Guest(ClassId::IoException)),
         NativeId::ByteArrayOutputCapacity => {
             use crate::class_library::byte_array_output::MAX_BUFFER_BYTES;
             let locals = &machine.frames[frame_index].locals;
@@ -119,11 +120,11 @@ pub(in crate::execution) fn invoke(
                 if id == NativeId::MidletCheckPermission {
                     return Ok(Some(Value::Int(0)));
                 }
-                return Err(LcduiFault::Guest(ClassId::NullPointerException));
+                return Err(NativeFault::Guest(ClassId::NullPointerException));
             }
             let text = machine.string_value(enc).map_err(|error| match error {
-                strings::StringFault::Guest(class) => LcduiFault::Guest(class),
-                strings::StringFault::Host(reason) => LcduiFault::Host(reason),
+                strings::StringFault::Guest(class) => NativeFault::Guest(class),
+                strings::StringFault::Host(reason) => NativeFault::Host(reason),
             })?;
             let units = text.as_units();
             let value = match id {
@@ -156,11 +157,11 @@ pub(in crate::execution) fn invoke(
         NativeId::FloatParse => {
             let input = machine.frames[frame_index].locals[0].unwrap_or(Value::Null);
             let text = machine.string_value(input).map_err(|error| match error {
-                strings::StringFault::Guest(class) => LcduiFault::Guest(class),
-                strings::StringFault::Host(reason) => LcduiFault::Host(reason),
+                strings::StringFault::Guest(class) => NativeFault::Guest(class),
+                strings::StringFault::Host(reason) => NativeFault::Host(reason),
             })?;
             let bits = double_text::parse_float(text.as_units())?
-                .ok_or(LcduiFault::Guest(ClassId::NumberFormatException))?;
+                .ok_or(NativeFault::Guest(ClassId::NumberFormatException))?;
             Ok(Some(Value::Float(bits)))
         }
         NativeId::M3gBindTarget => m3g::bind_target(machine, frame_index),
@@ -225,23 +226,23 @@ pub(in crate::execution) fn invoke(
     }
 }
 
-fn map_media_fault(fault: strings::StringFault) -> LcduiFault {
+fn map_media_fault(fault: strings::StringFault) -> NativeFault {
     match fault {
-        strings::StringFault::Guest(class) => LcduiFault::Guest(class),
-        strings::StringFault::Host(reason) => LcduiFault::Host(reason),
+        strings::StringFault::Guest(class) => NativeFault::Guest(class),
+        strings::StringFault::Host(reason) => NativeFault::Host(reason),
     }
 }
 
 fn invoke_tone_set_sequence(
     machine: &mut IntMachine,
     frame_index: usize,
-) -> Result<Option<Value>, LcduiFault> {
+) -> Result<Option<Value>, NativeFault> {
     let locals = &machine.frames[frame_index].locals;
     let Some(Value::Object(player_id)) = locals.first().copied().flatten() else {
-        return Err(LcduiFault::Guest(ClassId::IllegalStateException));
+        return Err(NativeFault::Guest(ClassId::IllegalStateException));
     };
     let Some(Value::Object(seq_id)) = locals.get(1).copied().flatten() else {
-        return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
+        return Err(NativeFault::Guest(ClassId::IllegalArgumentException));
     };
     let sequence = machine
         .byte_array(seq_id)
@@ -256,7 +257,7 @@ fn invoke_tone_set_sequence(
 fn invoke_nokia_sound_freq(
     machine: &mut IntMachine,
     frame_index: usize,
-) -> Result<Option<Value>, LcduiFault> {
+) -> Result<Option<Value>, NativeFault> {
     let locals = &machine.frames[frame_index].locals;
     let Some(Value::Int(freq)) = locals.first().copied().flatten() else {
         return Err(ExecutionError::InvalidHeapState.into());
@@ -274,10 +275,10 @@ fn invoke_nokia_sound_data(
     machine: &mut IntMachine,
     frame_index: usize,
     services: Option<&dyn SessionServiceHandler>,
-) -> Result<Option<Value>, LcduiFault> {
+) -> Result<Option<Value>, NativeFault> {
     let locals = &machine.frames[frame_index].locals;
     let Some(Value::Object(data_id)) = locals.first().copied().flatten() else {
-        return Err(LcduiFault::Guest(ClassId::NullPointerException));
+        return Err(NativeFault::Guest(ClassId::NullPointerException));
     };
     let Some(Value::Int(format_type)) = locals.get(1).copied().flatten() else {
         return Err(ExecutionError::InvalidHeapState.into());

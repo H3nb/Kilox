@@ -1,14 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::execution::vm::NativeFault;
 use kilox_graphics::graphics::{
     text::BitmapFont, Graphics, GraphicsState, ImageAnchor, ImageTransform, Region, StrokeStyle,
 };
 use kilox_host::{DrawCommand2d, FontSpec, Point, Renderer3d, Shape2d, Surface};
 
-use super::super::{
-    font::text_error,
-    lcdui::{graphics_error, LcduiFault},
-    ui::UiState,
-};
+use super::super::{font::text_error, lcdui::graphics_error, ui::UiState};
 use crate::execution::ExecutionError;
 
 pub(in crate::execution) struct SurfaceBlit<'a> {
@@ -41,7 +38,7 @@ impl<'a> SurfaceBlit<'a> {
         }
     }
 
-    pub fn draw(&self, graphics: &mut Graphics<'_>) -> Result<(), LcduiFault> {
+    pub fn draw(&self, graphics: &mut Graphics<'_>) -> Result<(), NativeFault> {
         graphics
             .draw_region(
                 self.image,
@@ -59,9 +56,9 @@ impl UiState {
         &mut self,
         mut renderer: Option<&mut (dyn Renderer3d + Send + 'static)>,
         state: &mut GraphicsState,
-        command: impl FnOnce(&GraphicsState) -> Result<Option<DrawCommand2d<'a>>, LcduiFault>,
-        rasterize: impl FnOnce(Graphics<'_>) -> Result<(), LcduiFault>,
-    ) -> Result<(), LcduiFault> {
+        command: impl FnOnce(&GraphicsState) -> Result<Option<DrawCommand2d<'a>>, NativeFault>,
+        rasterize: impl FnOnce(Graphics<'_>) -> Result<(), NativeFault>,
+    ) -> Result<(), NativeFault> {
         if let Some(screen) = renderer
             .as_deref_mut()
             .and_then(Renderer3d::resident_screen)
@@ -84,7 +81,7 @@ impl UiState {
         state: &mut GraphicsState,
         shape: Shape2d,
         triangle_color: Option<u32>,
-    ) -> Result<(), LcduiFault> {
+    ) -> Result<(), NativeFault> {
         self.draw_screen_2d(
             renderer,
             state,
@@ -107,7 +104,7 @@ impl UiState {
         renderer: Option<&mut (dyn Renderer3d + Send + 'static)>,
         state: &mut GraphicsState,
         blit: SurfaceBlit<'_>,
-    ) -> Result<(), LcduiFault> {
+    ) -> Result<(), NativeFault> {
         self.draw_screen_2d(
             renderer,
             state,
@@ -134,7 +131,7 @@ impl UiState {
         units: &[u16],
         position: Point,
         anchor: i32,
-    ) -> Result<(), LcduiFault> {
+    ) -> Result<(), NativeFault> {
         self.draw_screen_2d(
             renderer,
             state,

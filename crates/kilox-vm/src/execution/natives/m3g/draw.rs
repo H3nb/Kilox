@@ -7,7 +7,7 @@ use kilox_host::{
     MAX_LIGHTS, MAX_TEX_UNITS,
 };
 
-use crate::execution::midp_ui::lcdui::LcduiFault;
+use crate::execution::vm::NativeFault;
 use crate::execution::vm::{ExecutionError, IntMachine, Value};
 
 use super::super::Renderer3dSlot;
@@ -21,7 +21,7 @@ use super::M3gRuntime;
 pub(in crate::execution) fn draw_batch(
     machine: &mut IntMachine,
     frame_index: usize,
-) -> Result<Option<Value>, LcduiFault> {
+) -> Result<Option<Value>, NativeFault> {
     let mut rt = machine.m3g_runtime.take().unwrap_or_default();
     let mut renderer = machine
         .renderer_3d
@@ -38,7 +38,7 @@ fn draw_batch_with_runtime(
     frame_index: usize,
     rt: &mut M3gRuntime,
     renderer: &mut dyn Renderer3d,
-) -> Result<Option<Value>, LcduiFault> {
+) -> Result<Option<Value>, NativeFault> {
     let ints_val = local_value(machine, frame_index, 0)?;
     let floats_val = local_value(machine, frame_index, 1)?;
     let pos_b_val = local_value(machine, frame_index, 2)?;

@@ -3,12 +3,12 @@
 
 use std::io::{self, Read};
 
-use super::lcdui::{self, LcduiCall, LcduiFault};
+use super::lcdui::{self, LcduiCall};
 use crate::execution::cldc::byte_io;
 use crate::execution::vm::{
     error, gc, heap_object, ArrayKind, BundleMethodQueue, ClassId, Comparison, ExecutionError,
-    Instruction, IntMachine, MethodProgram, ObjectBody, ObjectId, ObjectRecord, Op, PrepareError,
-    PrepareErrorKind, ReturnType, Value, ValueType,
+    Instruction, IntMachine, MethodProgram, NativeFault, ObjectBody, ObjectId, ObjectRecord, Op,
+    PrepareError, PrepareErrorKind, ReturnType, Value, ValueType,
 };
 use crate::graphics::image::{PngDecodeError, RasterImage, MAX_ENCODED_PNG_BYTES};
 
@@ -24,7 +24,7 @@ const SEGMENT_COUNT: usize = MAX_ENCODED_PNG_BYTES.div_ceil(SEGMENT_BYTES);
 const PNG_HEADER_BYTES: usize = 33; // Signature and complete IHDR.
 const CHUNK_HEADER_BYTES: usize = 8;
 const CHUNK_CRC_BYTES: usize = 4;
-const IO: LcduiFault = LcduiFault::Guest(ClassId::IoException);
+const IO: NativeFault = NativeFault::Guest(ClassId::IoException);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::execution) enum Call {
@@ -391,7 +391,7 @@ fn read_range<const N: usize>(
     objects: &[ObjectRecord],
     segments: &[ObjectId],
     start: usize,
-) -> Result<[u8; N], LcduiFault> {
+) -> Result<[u8; N], NativeFault> {
     if start > MAX_ENCODED_PNG_BYTES - N {
         return Err(IO);
     }
@@ -407,12 +407,12 @@ fn read_range<const N: usize>(
 fn png_dimensions(
     objects: &[ObjectRecord],
     segments: &[ObjectId],
-) -> Result<(u32, u32), LcduiFault> {
+) -> Result<(u32, u32), NativeFault> {
     let header = read_range::<PNG_HEADER_BYTES>(objects, segments, 0)?;
     RasterImage::png_dimensions(&header).map_err(stream_error)
 }
 
-fn is_jpeg(objects: &[ObjectRecord], segments: &[ObjectId]) -> Result<bool, LcduiFault> {
+fn is_jpeg(objects: &[ObjectRecord], segments: &[ObjectId]) -> Result<bool, NativeFault> {
     Ok(read_range::<2>(objects, segments, 0)? == [0xff, 0xd8])
 }
 
@@ -461,7 +461,7 @@ fn image_dimensions(
     objects: &[ObjectRecord],
     slots: &[ObjectId],
     length: usize,
-) -> Result<(u32, u32), LcduiFault> {
+) -> Result<(u32, u32), NativeFault> {
     if length >= 2 && is_jpeg(objects, slots)? {
         RasterImage::jpeg_dimensions_from_reader(SegmentReader::new(objects, slots, length))
             .map_err(stream_error)
@@ -472,7 +472,7 @@ fn image_dimensions(
     }
 }
 
-fn stream_error(error: PngDecodeError) -> LcduiFault {
+fn stream_error(error: PngDecodeError) -> NativeFault {
     match error {
         PngDecodeError::InvalidData => IO,
         other => lcdui::png_error(other),
@@ -486,14 +486,14 @@ fn int(value: Value) -> i32 {
     value
 }
 
-fn offset(value: Value) -> Result<usize, LcduiFault> {
+fn offset(value: Value) -> Result<usize, NativeFault> {
     usize::try_from(int(value))
         .ok()
         .filter(|&n| n <= MAX_ENCODED_PNG_BYTES)
         .ok_or(IO)
 }
 
-fn read_size(position: usize, end: usize) -> Result<usize, LcduiFault> {
+fn read_size(position: usize, end: usize) -> Result<usize, NativeFault> {
     let remaining = end
         .checked_sub(position)
         .filter(|&size| size > 0)
@@ -538,7 +538,7 @@ impl IntMachine {
         &mut self,
         call: Call,
         args: &[Value],
-    ) -> Result<Option<Value>, LcduiFault> {
+    ) -> Result<Option<Value>, NativeFault> {
         let result = match call {
             Call::Segment => {
                 let segment = segment_index(args[1])?;
@@ -626,7 +626,7 @@ impl IntMachine {
         Ok(Some(result))
     }
 
-    fn decode_stream_image(&mut self, array: Value, length: usize) -> Result<Value, LcduiFault> {
+    fn decode_stream_image(&mut self, array: Value, length: usize) -> Result<Value, NativeFault> {
         let slots = segments(&self.objects, array)?;
         let (width, height) = image_dimensions(&self.objects, slots, length)?;
         self.check_image_budget(width as i32, height as i32)?;
