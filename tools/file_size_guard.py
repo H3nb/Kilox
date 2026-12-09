@@ -39,7 +39,6 @@ ARCHITECTURAL_EXCEPTIONS: dict[str, tuple[int, str]] = {
 # Never grow these numbers; split by responsibility and lower the ceiling whenever a file shrinks.
 LEGACY_PROD_CEILINGS: dict[str, int] = {
     "crates/kilox-vm/src/execution/vm/interpreter.rs": 3772,
-    "crates/kilox-vm/src/execution/midp_ui/ui.rs": 3145,
     "crates/kilox-vm/src/execution/vm/verify.rs": 2769,
     "crates/kilox-vm/src/execution/vm/bundle.rs": 2708,
     "crates/kilox-vm/src/execution/vm/prepare.rs": 1909,
