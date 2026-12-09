@@ -1,0 +1,256 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use super::call::LcduiFault;
+use crate::execution::cldc::strings;
+use crate::execution::vm::{
+    class_reflection, gc, heap_object, object_index, ClassId, ExecutionError, IntMachine,
+    ObjectBody, ObjectRecord, SessionServiceHandler, Value,
+};
+use crate::graphics::{
+    image::{PngDecodeError, RasterImage, MAX_ENCODED_PNG_BYTES},
+    GraphicsError, ImageTransform, Region,
+};
+use crate::surface::SurfaceError;
+use std::borrow::Cow;
+
+pub(super) fn int(value: Value) -> i32 {
+    let Value::Int(value) = value else {
+        unreachable!("verified LCDUI integer argument")
+    };
+    value
+}
+
+pub(super) fn encoded_image_source<'a>(
+    arguments: &[Value],
+    objects: &'a [ObjectRecord],
+) -> Result<&'a [i8], LcduiFault> {
+    if arguments[0] == Value::Null {
+        return Err(LcduiFault::Guest(ClassId::NullPointerException));
+    }
+    let Value::Object(id) = arguments[0] else {
+        return Err(ExecutionError::UnsupportedClassOperation.into());
+    };
+    let object = heap_object(objects, id).ok_or(ExecutionError::UnsupportedClassOperation)?;
+    let ObjectBody::ByteArray(data) = &object.body else {
+        return Err(ExecutionError::UnsupportedClassOperation.into());
+    };
+    if object.class != ClassId::ByteArray || !object.construction_complete {
+        return Err(ExecutionError::UnsupportedClassOperation.into());
+    }
+    let invalid_range = || LcduiFault::Guest(ClassId::ArrayIndexOutOfBoundsException);
+    let offset = usize::try_from(int(arguments[1])).map_err(|_| invalid_range())?;
+    let length = usize::try_from(int(arguments[2]))
+        .ok()
+        .filter(|length| *length > 0)
+        .ok_or_else(invalid_range)?;
+    let end = offset.checked_add(length).ok_or_else(invalid_range)?;
+    let source = data.get(offset..end).ok_or_else(invalid_range)?;
+    if source.len() > MAX_ENCODED_PNG_BYTES {
+        return Err(ExecutionError::ImageLimitExceeded.into());
+    }
+    Ok(source)
+}
+
+pub(super) fn encoded_image_dimensions(source: &[i8]) -> Result<(u32, u32), LcduiFault> {
+    if source.len() > MAX_ENCODED_PNG_BYTES {
+        return Err(png_error(PngDecodeError::LimitsExceeded));
+    }
+    // Fast-path PNG & GIF without copying the full buffer; JPEG headers may follow APP/DQT markers.
+    if source.len() >= 8
+        && source[..8]
+            .iter()
+            .map(|&b| b as u8)
+            .eq(*b"\x89PNG\r\n\x1a\n")
+    {
+        let slice = source
+            .get(..33)
+            .ok_or_else(|| png_error(PngDecodeError::InvalidData))?;
+        let mut header = [0u8; 33];
+        for (byte, value) in header.iter_mut().zip(slice) {
+            *byte = *value as u8;
+        }
+        return RasterImage::png_dimensions(&header).map_err(png_error);
+    }
+    let mut encoded = Vec::new();
+    encoded
+        .try_reserve_exact(source.len())
+        .map_err(|_| ExecutionError::AllocationFailed)?;
+    encoded.extend(source.iter().map(|&byte| byte as u8));
+    RasterImage::encoded_dimensions(&encoded).map_err(png_error)
+}
+
+pub(super) fn named_image_resource<'a>(
+    machine: &IntMachine,
+    caller: ClassId,
+    name: Value,
+    services: Option<&'a dyn SessionServiceHandler>,
+) -> Result<Cow<'a, [u8]>, LcduiFault> {
+    if name == Value::Null {
+        return Err(LcduiFault::Guest(ClassId::NullPointerException));
+    }
+    let name = machine.string_value(name).map_err(|error| match error {
+        strings::StringFault::Guest(class) => LcduiFault::Guest(class),
+        strings::StringFault::Host(reason) => LcduiFault::Host(reason),
+    })?;
+    let path = class_reflection::resource_path(&machine.program.class_environment, caller, name)
+        .ok_or(LcduiFault::Guest(ClassId::IoException))?;
+    let services = services.ok_or(LcduiFault::Guest(ClassId::IoException))?;
+    services
+        .read_resource(&path, MAX_ENCODED_PNG_BYTES)
+        .map_err(|_| LcduiFault::Guest(ClassId::IoException))?
+        .ok_or(LcduiFault::Guest(ClassId::IoException))
+}
+
+pub(super) fn named_image_decode_error(error: PngDecodeError) -> LcduiFault {
+    match error {
+        PngDecodeError::InvalidData | PngDecodeError::DecoderInvariant => {
+            LcduiFault::Guest(ClassId::IoException)
+        }
+        PngDecodeError::LimitsExceeded => ExecutionError::ImageLimitExceeded.into(),
+        PngDecodeError::AllocationFailed => ExecutionError::AllocationFailed.into(),
+    }
+}
+
+pub(super) fn named_image_dimensions(source: &[u8]) -> Result<(u32, u32), LcduiFault> {
+    RasterImage::encoded_dimensions(source).map_err(named_image_decode_error)
+}
+
+pub(in crate::execution) fn named_image_allocation(
+    machine: &IntMachine,
+    caller: ClassId,
+    arguments: &[Value],
+    services: Option<&dyn SessionServiceHandler>,
+) -> gc::AllocationNeed {
+    let dimensions = named_image_resource(machine, caller, arguments[0], services)
+        .and_then(|source| named_image_dimensions(&source));
+    match dimensions {
+        Ok((width, height)) => gc::AllocationNeed::Image(width as usize * height as usize * 4),
+        Err(_) => gc::AllocationNeed::Object,
+    }
+}
+
+pub(super) struct RegionImageRequest {
+    pub(super) source_index: usize,
+    pub(super) region: Region,
+    pub(super) transform: ImageTransform,
+    pub(super) width: u32,
+    pub(super) height: u32,
+}
+
+pub(super) fn region_image_request(
+    arguments: &[Value],
+    objects: &[ObjectRecord],
+) -> Result<RegionImageRequest, LcduiFault> {
+    if arguments[0] == Value::Null {
+        return Err(LcduiFault::Guest(ClassId::NullPointerException));
+    }
+    let Value::Object(source_id) = arguments[0] else {
+        return Err(ExecutionError::UnsupportedClassOperation.into());
+    };
+    let source_index =
+        object_index(objects, source_id).ok_or(ExecutionError::UnsupportedClassOperation)?;
+    let source_object = &objects[source_index];
+    if source_object.class != ClassId::Image || !source_object.construction_complete {
+        return Err(ExecutionError::UnsupportedClassOperation.into());
+    }
+    let ObjectBody::Image(source) = &source_object.body else {
+        return Err(ExecutionError::UnsupportedClassOperation.into());
+    };
+    let region = Region {
+        x: int(arguments[1]),
+        y: int(arguments[2]),
+        width: int(arguments[3]),
+        height: int(arguments[4]),
+    };
+    let transform = ImageTransform::try_from(int(arguments[5])).map_err(graphics_error)?;
+    let (width, height) = source
+        .region_dimensions(region, transform)
+        .map_err(graphics_error)?;
+    Ok(RegionImageRequest {
+        source_index,
+        region,
+        transform,
+        width,
+        height,
+    })
+}
+
+pub(in crate::execution) fn copy_image_allocation(
+    arguments: &[Value],
+    objects: &[ObjectRecord],
+) -> gc::AllocationNeed {
+    let Some(Value::Object(id)) = arguments.first().copied() else {
+        return gc::AllocationNeed::Object;
+    };
+    let Some(object) = heap_object(objects, id) else {
+        return gc::AllocationNeed::Object;
+    };
+    let ObjectBody::Image(source) = &object.body else {
+        return gc::AllocationNeed::Object;
+    };
+    if !source.is_mutable() {
+        return gc::AllocationNeed::Object;
+    }
+    let (width, height) = source.surface().dimensions();
+    gc::AllocationNeed::Image(width as usize * height as usize * 4)
+}
+
+pub(in crate::execution) fn region_image_allocation(
+    arguments: &[Value],
+    objects: &[ObjectRecord],
+) -> gc::AllocationNeed {
+    match region_image_request(arguments, objects) {
+        Ok(request) => {
+            gc::AllocationNeed::Image(request.width as usize * request.height as usize * 4)
+        }
+        Err(_) => gc::AllocationNeed::Object,
+    }
+}
+
+// Called before operands leave the stack, so the byte array remains a GC root.
+// Only the fixed IHDR is copied; decoding/allocation belongs to the native call.
+pub(in crate::execution) fn encoded_image_allocation(
+    arguments: &[Value],
+    objects: &[ObjectRecord],
+) -> gc::AllocationNeed {
+    let dimensions = encoded_image_source(arguments, objects).and_then(encoded_image_dimensions);
+    match dimensions {
+        Ok((width, height)) => gc::AllocationNeed::Image(width as usize * height as usize * 4),
+        Err(_) => gc::AllocationNeed::Object,
+    }
+}
+
+pub(in crate::execution::midp_ui) fn png_error(error: PngDecodeError) -> LcduiFault {
+    match error {
+        PngDecodeError::InvalidData => LcduiFault::Guest(ClassId::IllegalArgumentException),
+        PngDecodeError::LimitsExceeded => ExecutionError::ImageLimitExceeded.into(),
+        PngDecodeError::AllocationFailed => ExecutionError::AllocationFailed.into(),
+        PngDecodeError::DecoderInvariant => ExecutionError::UnsupportedClassOperation.into(),
+    }
+}
+
+pub(super) fn region(arguments: &[Value]) -> Region {
+    Region {
+        x: int(arguments[0]),
+        y: int(arguments[1]),
+        width: int(arguments[2]),
+        height: int(arguments[3]),
+    }
+}
+
+pub(super) fn surface_error(error: SurfaceError) -> LcduiFault {
+    match error {
+        SurfaceError::AllocationFailed => ExecutionError::AllocationFailed.into(),
+        _ => ExecutionError::UnsupportedClassOperation.into(),
+    }
+}
+
+pub(in crate::execution) fn graphics_error(error: GraphicsError) -> LcduiFault {
+    match error {
+        GraphicsError::InvalidRegion
+        | GraphicsError::InvalidScanlength
+        | GraphicsError::InvalidAnchor
+        | GraphicsError::InvalidTransform => LcduiFault::Guest(ClassId::IllegalArgumentException),
+        GraphicsError::ArrayBounds => LcduiFault::Guest(ClassId::ArrayIndexOutOfBoundsException),
+        _ => ExecutionError::UnsupportedClassOperation.into(),
+    }
+}

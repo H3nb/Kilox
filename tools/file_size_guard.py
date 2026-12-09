@@ -44,10 +44,8 @@ LEGACY_PROD_CEILINGS: dict[str, int] = {
     "crates/kilox-vm/src/execution/vm/prepare.rs": 1909,
     "crates/kilox-vm/src/execution/midp_net_rms/http_connection.rs": 1941,
     "crates/kilox-vm/src/execution/vm/scheduler.rs": 1919,
-    "crates/kilox-vm/src/execution/midp_ui/lcdui.rs": 1288,
     "crates/kilox-vm/src/execution/cldc/strings.rs": 1171,
     "crates/kilox-vm/src/execution/vm/class_env.rs": 1107,
-    "crates/kilox-vm/src/execution/midp_ui/form_items.rs": 1080,
     "crates/kilox-vm/src/execution/vm/inspect.rs": 1000,
     "crates/kilox-vm/src/execution/cldc/java_thread.rs": 952,
     "crates/kilox-vm/src/execution/cldc/byte_io.rs": 931,
@@ -57,7 +55,6 @@ LEGACY_PROD_CEILINGS: dict[str, int] = {
     "crates/kilox-vm/src/execution/vm/checked_exception.rs": 791,
     "crates/kilox-vm/src/execution/vm/class_reflection.rs": 779,
     "crates/kilox-vm/src/execution/vm/gc.rs": 764,
-    "crates/kilox-vm/src/execution/midp_ui/form_render.rs": 767,
     "crates/kilox-vm/src/execution/natives/nokia.rs": 737,
     "crates/kilox-vm/src/records.rs": 729,
 }
@@ -67,7 +64,6 @@ LEGACY_INLINE_TEST_CEILINGS: dict[str, int] = {}
 
 # Frozen legacy ceilings for parent/module-root Rust files (lib.rs, mod.rs, or foo.rs with prod submodules) (> 400).
 LEGACY_PARENT_CEILINGS: dict[str, int] = {
-    "crates/kilox-vm/src/execution/midp_ui/lcdui.rs": 1288,
     "crates/kilox-vm/src/execution/vm/class_reflection.rs": 779,
     "crates/kilox-classfile/src/archive.rs": 513,
     "crates/kilox-wgpu/src/render3d/mod.rs": 556,
