@@ -578,6 +578,8 @@ impl SchedulerMachine {
                 .map(|frame| {
                     self.engine.program.methods[frame.method].instructions[frame.position].op
                 });
+            let profile_call = next_op
+                .and_then(|op| MidpCall::resolve(op, &self.engine.program.class_environment));
             let step = self.step_with_session_flags(
                 Some(&mut *services),
                 need_timer_wake,
@@ -585,7 +587,7 @@ impl SchedulerMachine {
             );
             need_timer_wake = matches!(next_op, Some(Op::JavaThread(_) | Op::ObjectMonitor(_)));
             need_media_pump = self.engine.profile.uses_media_flag()
-                && (matches!(next_op, Some(Op::ProfileCall(ProfileCall::Media(_))))
+                && (matches!(profile_call, Some(MidpCall::Media(_)))
                     || matches!(
                         step,
                         SchedulerStep::Returned { .. }
@@ -603,15 +605,15 @@ impl SchedulerMachine {
                         | SchedulerStep::MonitorBlocked { .. }
                 ) || matches!(
                     next_op,
+                    Some(Op::NativeCall(_) | Op::CallInstance(_) | Op::Call(_))
+                ) || matches!(
+                    profile_call,
                     Some(
-                        Op::ProfileCall(ProfileCall::Lcdui(LcduiCall::Ui(_)))
-                            | Op::ProfileCall(ProfileCall::Form(_))
-                            | Op::ProfileCall(ProfileCall::CommandCall(_))
-                            | Op::ProfileCall(ProfileCall::GameCanvas(_))
-                            | Op::ProfileCall(ProfileCall::MidletNotify(_, _))
-                            | Op::NativeCall(_)
-                            | Op::CallInstance(_)
-                            | Op::Call(_)
+                        MidpCall::Lcdui(LcduiCall::Ui(_))
+                            | MidpCall::Form(_)
+                            | MidpCall::CommandCall(_)
+                            | MidpCall::GameCanvas(_)
+                            | MidpCall::MidletNotify(_, _)
                     )
                 ));
 

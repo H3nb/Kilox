@@ -225,15 +225,14 @@ impl MethodProgram {
                 vec![index + 1]
             }
             Op::InitializeClass(_) | Op::InitializeConstants(_) => vec![index + 1],
+            Op::ProfileCall(id) => {
+                self.verify_profile_call(id, instruction.pc, out, environment)?;
+                vec![index + 1]
+            }
             Op::StringLiteral(_)
             | Op::StringInit(_)
             | Op::ThreadInit(_)
-            | Op::ProfileCall(ProfileCall::CommandInit(_))
-            | Op::ProfileCall(ProfileCall::GameCanvasInit)
-            | Op::ProfileCall(ProfileCall::GameCanvas(_))
-            | Op::ProfileCall(ProfileCall::Form(_))
             | Op::ByteIo(_)
-            | Op::ProfileCall(ProfileCall::HttpCall(_))
             | Op::ThrowableTraceLength
             | Op::ThrowableTraceFrame
             | Op::JavaThread(_)
@@ -243,11 +242,7 @@ impl MethodProgram {
             | Op::ScalarBits(_)
             | Op::BoxedIntegral(_)
             | Op::Math(_)
-            | Op::ProfileCall(ProfileCall::CommandCall(_))
-            | Op::ProfileCall(ProfileCall::Media(_))
-            | Op::ClassCall(_)
-            | Op::ProfileCall(ProfileCall::RmsCall(_))
-            | Op::ProfileCall(ProfileCall::Lcdui(_)) => {
+            | Op::ClassCall(_) => {
                 return self.step_builtin_op(instruction, index, out, environment);
             }
             Op::ArrayCopy
@@ -387,10 +382,8 @@ impl MethodProgram {
                     .map_err(|kind| error(instruction.pc, kind))?;
                 vec![index + 1]
             }
-            Op::ProfileCall(ProfileCall::MidletNotify(_, _))
-            | Op::ProfileCall(ProfileCall::MidletAppProperty(_))
-            | Op::ProfileCall(ProfileCall::MidletPlatformRequest(_))
-            | Op::SessionCall(_)
+
+            Op::SessionCall(_)
             | Op::CurrentTimeMillis
             | Op::SystemGc
             | Op::NativeCall(_)

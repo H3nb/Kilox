@@ -6,7 +6,7 @@ use crate::execution::midp_profile::MidpOperand;
 use crate::execution::vm::MidpClass;
 use crate::execution::vm::{
     error, BundleMethodQueue, ClassEnvironment, ClassId, ClassInfo, Instruction, MethodDeclaration,
-    MethodProgram, Op, PrepareError, PrepareErrorKind, ProfileCall, ReturnType, ValueType,
+    MethodProgram, MidpCall, Op, PrepareError, PrepareErrorKind, ReturnType, ValueType,
 };
 
 pub(super) const CLASS_NAME: &[u8] = b"javax/microedition/lcdui/game/GameCanvas";
@@ -169,6 +169,7 @@ pub(in crate::execution) fn enqueue_builtin(
         constructor_method(
             canvas_constructor,
             declaration.access_flags,
+            MidpCall::GameCanvasInit.op(queue.environment, pc)?,
             queue.environment,
         )
     } else {
@@ -183,7 +184,12 @@ pub(in crate::execution) fn enqueue_builtin(
                     )
             })
             .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
-        call_method(call, declaration.access_flags, queue.environment)
+        call_method(
+            call,
+            declaration.access_flags,
+            MidpCall::GameCanvas(call).op(queue.environment, pc)?,
+            queue.environment,
+        )
     };
 
     let id = queue.methods.len();
@@ -204,6 +210,7 @@ pub(in crate::execution) fn enqueue_builtin(
 fn constructor_method(
     canvas_constructor: usize,
     access_flags: u16,
+    profile_op: Op,
     environment: &ClassEnvironment,
 ) -> MethodProgram {
     let instructions = vec![
@@ -217,7 +224,7 @@ fn constructor_method(
         },
         Instruction {
             pc: 2,
-            op: Op::ProfileCall(ProfileCall::GameCanvasInit),
+            op: profile_op,
         },
         Instruction {
             pc: 3,
@@ -246,6 +253,7 @@ fn constructor_method(
 fn call_method(
     call: GameCanvasCall,
     access_flags: u16,
+    profile_op: Op,
     environment: &ClassEnvironment,
 ) -> MethodProgram {
     let (name, descriptor) = call.signature();
@@ -275,7 +283,7 @@ fn call_method(
     }
     instructions.push(Instruction {
         pc: instructions.len(),
-        op: Op::ProfileCall(ProfileCall::GameCanvas(call)),
+        op: profile_op,
     });
     let result = call.result(environment);
     instructions.push(Instruction {

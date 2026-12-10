@@ -6,6 +6,7 @@ mod infer;
 mod infer_builtins;
 mod infer_calls;
 mod infer_ops;
+mod profile_calls;
 mod types;
 
 use super::*;

@@ -123,7 +123,7 @@ pub(super) fn rewrite_invoke_static<'bytes>(
                 let mut queue = bundle_queue!();
                 rms_binding::enqueue_event_dispatch(&mut queue, instruction.pc)?;
             }
-            instruction.op = Op::ProfileCall(ProfileCall::RmsCall(call));
+            instruction.op = MidpCall::RmsCall(call).op(environment, instruction.pc)?;
         }
         return Ok(());
     }
@@ -133,7 +133,7 @@ pub(super) fn rewrite_invoke_static<'bytes>(
         return Ok(());
     }
     if let Some(call) = LcduiCall::resolve(target_owner, name, descriptor, true) {
-        instruction.op = Op::ProfileCall(ProfileCall::Lcdui(call));
+        instruction.op = MidpCall::Lcdui(call).op(environment, instruction.pc)?;
         return Ok(());
     }
     if is_system_arraycopy(target_owner, name, descriptor) {
@@ -341,6 +341,7 @@ pub(super) fn rewrite_invoke_special<'bytes>(
             symbolic_owner,
             descriptor,
             methods,
+            environment,
             instruction.pc,
         )?);
         return Ok(());
@@ -463,13 +464,15 @@ pub(super) fn rewrite_invoke_special<'bytes>(
         if resolved_owner == environment.midp_id(MidpClass::Midlet)
             && is_midlet_app_property(name, descriptor)
         {
-            instruction.op = Op::ProfileCall(ProfileCall::MidletAppProperty(symbolic_owner));
+            instruction.op =
+                MidpCall::MidletAppProperty(symbolic_owner).op(environment, instruction.pc)?;
             return Ok(());
         }
         if resolved_owner == environment.midp_id(MidpClass::Midlet)
             && is_midlet_platform_request(name, descriptor)
         {
-            instruction.op = Op::ProfileCall(ProfileCall::MidletPlatformRequest(symbolic_owner));
+            instruction.op =
+                MidpCall::MidletPlatformRequest(symbolic_owner).op(environment, instruction.pc)?;
             return Ok(());
         }
         if resolved_owner == ClassId::Object {
@@ -549,7 +552,8 @@ pub(super) fn rewrite_invoke_special<'bytes>(
         }
         if target_owner == environment.midp_id(MidpClass::Midlet) {
             if let Some(notification) = MidletNotification::resolve(name, descriptor) {
-                instruction.op = Op::ProfileCall(ProfileCall::MidletNotify(notification, owner));
+                instruction.op =
+                    MidpCall::MidletNotify(notification, owner).op(environment, instruction.pc)?;
                 return Ok(());
             }
         }

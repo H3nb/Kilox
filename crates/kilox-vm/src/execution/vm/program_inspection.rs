@@ -122,26 +122,21 @@ pub(in crate::execution) fn program_references_class(
                             }
                             false
                         }
-                        Op::ProfileCall(ProfileCall::Media(call)) => {
-                            call.operands_in(&program.class_environment)
-                                .into_iter()
-                                .any(matches_type)
-                                || call
-                                    .result(&program.class_environment)
-                                    .is_some_and(matches_type)
-                        }
+
+                        Op::ProfileCall(id) => program
+                            .class_environment
+                            .profile_call(id)
+                            .is_some_and(|call| {
+                                let signature = &call.signature;
+                                signature.parameters.iter().copied().any(matches_type)
+                                    || signature.result.is_some_and(matches_type)
+                                    || signature.receiver.is_some_and(&matches)
+                            }),
                         Op::ClassCall(call) => {
                             call.parameters().iter().copied().any(matches_type)
                                 || matches_type(call.result())
                         }
-                        Op::ProfileCall(ProfileCall::RmsCall(call)) => {
-                            call.parameters_in(&program.class_environment)
-                                .into_iter()
-                                .any(matches_type)
-                                || call
-                                    .result(&program.class_environment)
-                                    .is_some_and(matches_type)
-                        }
+
                         _ => false,
                     })
         })
@@ -159,8 +154,8 @@ pub(in crate::execution) fn uses_strings(program: &IntProgram) -> bool {
                 matches!(
                     i.op,
                     Op::StringLiteral(_)
-                        | Op::ProfileCall(ProfileCall::MidletAppProperty(..))
-                        | Op::ProfileCall(ProfileCall::MidletPlatformRequest(..))
+
+
                         | Op::StringCall(_)
                         | Op::DoubleText(_)
                         | Op::FloatText(_)

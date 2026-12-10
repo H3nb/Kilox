@@ -7,7 +7,7 @@ use crate::execution::vm::MidpClass;
 use crate::execution::vm::{
     enqueue_bundle_method, error, parse_reference_descriptor_in, BundleMethodQueue,
     ClassEnvironment, ClassId, ClassInfo, ExceptionHandlerProgram, Instruction, IntProgram,
-    MethodDeclaration, MethodProgram, Op, PrepareError, PrepareErrorKind, ProfileCall, ReturnType,
+    MethodDeclaration, MethodProgram, MidpCall, Op, PrepareError, PrepareErrorKind, ReturnType,
     ValueType,
 };
 
@@ -444,17 +444,6 @@ fn declaration(call: Call, access_flags: u16) -> MethodDeclaration {
     }
 }
 
-pub(in crate::execution) fn generated(
-    method: &MethodProgram,
-    environment: &ClassEnvironment,
-) -> bool {
-    [
-        environment.midp_id(MidpClass::MediaManager),
-        environment.midp_id(MidpClass::PcmPlayer),
-    ]
-    .contains(&method.owner)
-}
-
 pub(in crate::execution) fn enqueue(
     owner: ClassId,
     index: usize,
@@ -515,7 +504,7 @@ pub(in crate::execution) fn enqueue(
                 (
                     vec![
                         Op::LoadReference(0),
-                        Op::ProfileCall(ProfileCall::Media(call)),
+                        MidpCall::Media(call).op(queue.environment, pc)?,
                         Op::ReturnReference,
                     ],
                     locals,
@@ -534,7 +523,7 @@ pub(in crate::execution) fn enqueue(
             (
                 vec![
                     Op::LoadReference(0),
-                    Op::ProfileCall(ProfileCall::Media(call)),
+                    MidpCall::Media(call).op(queue.environment, pc)?,
                     Op::Duplicate,
                     Op::NullBranch(true, 6),
                     Op::CallInstance(close),
@@ -561,7 +550,7 @@ pub(in crate::execution) fn enqueue(
                 });
                 local += parameter.local_slots();
             }
-            ops.push(Op::ProfileCall(ProfileCall::Media(call)));
+            ops.push(MidpCall::Media(call).op(queue.environment, pc)?);
             ops.push(match return_type {
                 ReturnType::Int => Op::ReturnInt,
                 ReturnType::Long => Op::ReturnLong,

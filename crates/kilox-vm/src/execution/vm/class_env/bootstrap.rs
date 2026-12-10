@@ -195,6 +195,7 @@ impl super::ClassEnvironment {
             bootstrap,
             users: Vec::new(),
             midp_classes: Default::default(),
+            profile_calls: Vec::new(),
             guest_class_count: 0,
             guest_offset: 0,
             library_field_count: 0,

@@ -12,8 +12,8 @@ use crate::execution::vm::MidpClass;
 use crate::execution::vm::{
     bootstrap_super_constructor, enqueue_bundle_method, error, select_class_implementation,
     vm_program_references_class as program_references_class, BundleMethodQueue, ClassEnvironment,
-    ClassId, ClassInfo, Instruction, IntProgram, MethodDeclaration, MethodProgram, Op,
-    PrepareError, PrepareErrorKind, ProfileCall, ReturnType, ValueType,
+    ClassId, ClassInfo, Instruction, IntProgram, MethodDeclaration, MethodProgram, MidpCall, Op,
+    PrepareError, PrepareErrorKind, ReturnType, ValueType,
 };
 
 pub(in crate::execution) fn references_call_serially(classes: &[ClassFile<'_>]) -> bool {
@@ -548,7 +548,12 @@ pub(in crate::execution) fn enqueue_builtin(
                     declaration.descriptor.as_slice(),
                 )
     }) {
-        native_method(call, declaration.access_flags, queue.environment)
+        native_method(
+            call,
+            declaration.access_flags,
+            MidpCall::Lcdui(LcduiCall::Ui(call)).op(queue.environment, pc)?,
+            queue.environment,
+        )
     } else if owner == queue.environment.midp_id(MidpClass::Canvas)
         && is_canvas_callback((
             declaration.name.as_slice(),
@@ -600,7 +605,12 @@ pub(in crate::execution) fn enqueue_builtin(
     Ok(id)
 }
 
-fn native_method(call: UiCall, access_flags: u16, environment: &ClassEnvironment) -> MethodProgram {
+fn native_method(
+    call: UiCall,
+    access_flags: u16,
+    profile_op: Op,
+    environment: &ClassEnvironment,
+) -> MethodProgram {
     let (name, descriptor) = call.signature();
     let is_static = call == UiCall::GetDisplay;
     let parameters = call.parameters_in(environment);
@@ -628,7 +638,7 @@ fn native_method(call: UiCall, access_flags: u16, environment: &ClassEnvironment
     }
     instructions.push(Instruction {
         pc: instructions.len(),
-        op: Op::ProfileCall(ProfileCall::Lcdui(LcduiCall::Ui(call))),
+        op: profile_op,
     });
     let result = call.result_in(environment);
     instructions.push(Instruction {
@@ -671,8 +681,11 @@ pub(in crate::execution) fn builtin_call(
     if !is_ui_class(method.owner, environment) {
         return None;
     }
-    method.instructions.iter().find_map(|i| match i.op {
-        Op::ProfileCall(ProfileCall::Lcdui(LcduiCall::Ui(call))) => Some(call),
-        _ => None,
-    })
+    method
+        .instructions
+        .iter()
+        .find_map(|i| match MidpCall::resolve(i.op, environment) {
+            Some(MidpCall::Lcdui(LcduiCall::Ui(call))) => Some(call),
+            _ => None,
+        })
 }

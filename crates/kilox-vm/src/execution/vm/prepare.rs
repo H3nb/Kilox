@@ -16,8 +16,8 @@ impl IntProgram {
             .flat_map(|method| &method.instructions)
             .any(|instruction| {
                 matches!(
-                    instruction.op,
-                    Op::ProfileCall(ProfileCall::MidletAppProperty(..))
+                    MidpCall::resolve(instruction.op, &self.class_environment),
+                    Some(MidpCall::MidletAppProperty(..))
                 )
             })
     }

@@ -3,8 +3,8 @@
 use crate::execution::vm::MidpClass;
 use crate::execution::vm::{
     error, parameter_local_slots, parse_reference_descriptor_in, BundleMethodQueue,
-    ClassEnvironment, ClassId, Instruction, MethodProgram, Op, PrepareError, PrepareErrorKind,
-    ProfileCall, ReturnType, ValueType,
+    ClassEnvironment, ClassId, Instruction, MethodProgram, MidpCall, Op, PrepareError,
+    PrepareErrorKind, ReturnType, ValueType,
 };
 
 use super::{CONNECTOR_NAME, DATA_INPUT_STREAM, DATA_OUTPUT_STREAM};
@@ -354,7 +354,7 @@ pub(in crate::execution) fn enqueue_builtin(
     );
     instructions.push(Instruction {
         pc: instructions.len(),
-        op: Op::ProfileCall(ProfileCall::HttpCall(call)),
+        op: MidpCall::HttpCall(call).op(queue.environment, pc)?,
     });
     let op = match return_type {
         ReturnType::Void => Op::ReturnVoid,

@@ -7,7 +7,7 @@ use super::{Call, INPUT};
 use crate::execution::cldc::byte_io;
 use crate::execution::vm::{
     distinct_objects_mut, object_index, ArrayKind, BundleMethodQueue, ClassId, Comparison,
-    ExecutionError, IntMachine, ObjectBody, Op, PrepareError, ProfileCall, Value,
+    ExecutionError, IntMachine, MidpCall, ObjectBody, Op, PrepareError, Value,
 };
 
 const INITIAL_STREAM_BUFFER_BYTES: i32 = 4096;
@@ -26,7 +26,7 @@ pub(super) fn factory(
     Ok(vec![
         Op::LoadReference(0),
         Op::LoadReference(1),
-        Op::ProfileCall(ProfileCall::Media(Call::CheckStream)),
+        MidpCall::Media(Call::CheckStream).op(queue.environment, pc)?,
         Op::Push(INITIAL_STREAM_BUFFER_BYTES),
         Op::NewArray(ArrayKind::Byte),
         Op::StoreReference(2),
@@ -42,7 +42,7 @@ pub(super) fn factory(
         Op::Push(limit),
         Op::CompareBranch(Comparison::Equal, AT_LIMIT),
         Op::LoadReference(2),
-        Op::ProfileCall(ProfileCall::Media(Call::GrowStreamBuffer)),
+        MidpCall::Media(Call::GrowStreamBuffer).op(queue.environment, pc)?,
         Op::StoreReference(2),
         Op::LoadReference(0),
         Op::LoadReference(2),
@@ -60,17 +60,17 @@ pub(super) fn factory(
         Op::LoadInt(3),
         Op::LoadReference(2),
         Op::ArrayLength,
-        Op::ProfileCall(ProfileCall::Media(Call::Accumulate)),
+        MidpCall::Media(Call::Accumulate).op(queue.environment, pc)?,
         Op::StoreInt(3),
         Op::Goto(LOOP),
         Op::LoadReference(0),
         Op::CallInstance(single),
-        Op::ProfileCall(ProfileCall::Media(Call::CheckEnd)),
+        MidpCall::Media(Call::CheckEnd).op(queue.environment, pc)?,
         Op::LoadReference(0),
         Op::LoadReference(1),
         Op::LoadReference(2),
         Op::LoadInt(3),
-        Op::ProfileCall(ProfileCall::Media(Call::CreateStream)),
+        MidpCall::Media(Call::CreateStream).op(queue.environment, pc)?,
         Op::ReturnReference,
     ])
 }

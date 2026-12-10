@@ -13,45 +13,6 @@ impl MethodProgram {
         call_sites: &[CallSiteProgram],
     ) -> Result<Vec<usize>, PrepareError> {
         let successors = match instruction.op {
-            Op::ProfileCall(ProfileCall::MidletNotify(_, owner)) => {
-                let receiver = pop_type(&mut out.stack, instruction.pc)?;
-                if !assignable_to(receiver, ValueType::Reference(owner), environment) {
-                    return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
-                }
-                vec![index + 1]
-            }
-            Op::ProfileCall(ProfileCall::MidletAppProperty(owner)) => {
-                if !assignable_to(
-                    pop_type(&mut out.stack, instruction.pc)?,
-                    ValueType::Reference(ClassId::String),
-                    environment,
-                ) || !assignable_to(
-                    pop_type(&mut out.stack, instruction.pc)?,
-                    ValueType::Reference(owner),
-                    environment,
-                ) {
-                    return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
-                }
-                out.stack.push(verification_value_type(ValueType::Reference(
-                    ClassId::String,
-                )));
-                vec![index + 1]
-            }
-            Op::ProfileCall(ProfileCall::MidletPlatformRequest(owner)) => {
-                if !assignable_to(
-                    pop_type(&mut out.stack, instruction.pc)?,
-                    ValueType::Reference(ClassId::String),
-                    environment,
-                ) || !assignable_to(
-                    pop_type(&mut out.stack, instruction.pc)?,
-                    ValueType::Reference(owner),
-                    environment,
-                ) {
-                    return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
-                }
-                out.stack.push(VerificationValue::Int);
-                vec![index + 1]
-            }
             Op::SessionCall(service) => {
                 for _ in 0..service.argument_count() {
                     if pop_type(&mut out.stack, instruction.pc)? != VerificationValue::Int {

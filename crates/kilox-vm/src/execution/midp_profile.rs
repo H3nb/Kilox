@@ -6,6 +6,8 @@
 //! usage flag, M3G runtime, the host 3D renderer slot, the scheduler UI
 //! foreground override, and the deterministic profile object arena.
 
+pub(in crate::execution) mod calls;
+
 use crate::execution::midp_arena::MidpObjectArena;
 use crate::execution::midp_ui::ui::UiState;
 use crate::execution::natives::{m3g::M3gRuntime, Renderer3dSlot};

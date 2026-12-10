@@ -69,7 +69,7 @@ const INVALID: StringFault = StringFault::Guest(ClassId::IllegalArgumentExceptio
 const WRONG_STATE: StringFault = StringFault::Guest(ClassId::IllegalStateException);
 
 pub(super) use binding::{
-    enqueue, generated, is_listener_callback, listeners_referenced, referenced, register, uses,
+    enqueue, is_listener_callback, listeners_referenced, referenced, register, uses,
     uses_listeners, Call,
 };
 pub(super) use controls::{invoke_control_native, metadata_keys_allocation};

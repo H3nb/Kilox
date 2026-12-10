@@ -6,7 +6,7 @@ use crate::execution::vm::MidpClass;
 use crate::execution::vm::{
     bootstrap_super_constructor, error, parse_reference_descriptor_in, rebuild_instance_layouts,
     BundleMethodQueue, ClassEnvironment, ClassId, ClassInfo, FieldProgram, Instruction,
-    MethodDeclaration, MethodProgram, Op, PrepareError, PrepareErrorKind, ProfileCall, ReturnType,
+    MethodDeclaration, MethodProgram, MidpCall, Op, PrepareError, PrepareErrorKind, ReturnType,
     ValueType,
 };
 
@@ -483,7 +483,14 @@ pub(in crate::execution) fn enqueue_builtin(
             let parameters = call
                 .parameters(queue.environment)
                 .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
-            constructor_method(owner, call, parent, declaration.access_flags, parameters)
+            constructor_method(
+                owner,
+                call,
+                parent,
+                declaration.access_flags,
+                parameters,
+                MidpCall::Form(call).op(queue.environment, pc)?,
+            )
         } else {
             let parameters = call
                 .parameters(queue.environment)
@@ -493,6 +500,7 @@ pub(in crate::execution) fn enqueue_builtin(
                 call,
                 declaration.access_flags,
                 parameters,
+                MidpCall::Form(call).op(queue.environment, pc)?,
                 queue.environment,
             )
         }
@@ -519,6 +527,7 @@ fn constructor_method(
     parent: usize,
     access_flags: u16,
     parameters: Vec<ValueType>,
+    profile_op: Op,
 ) -> MethodProgram {
     let mut instructions = vec![
         Instruction {
@@ -544,7 +553,7 @@ fn constructor_method(
     }
     instructions.push(Instruction {
         pc: instructions.len(),
-        op: Op::ProfileCall(ProfileCall::Form(call)),
+        op: profile_op,
     });
     instructions.push(Instruction {
         pc: instructions.len(),
@@ -574,6 +583,7 @@ fn call_method(
     call: Call,
     access_flags: u16,
     parameters: Vec<ValueType>,
+    profile_op: Op,
     environment: &ClassEnvironment,
 ) -> MethodProgram {
     let (name, descriptor) = call.signature();
@@ -591,7 +601,7 @@ fn call_method(
     }
     instructions.push(Instruction {
         pc: instructions.len(),
-        op: Op::ProfileCall(ProfileCall::Form(call)),
+        op: profile_op,
     });
     let result = call.result(environment);
     instructions.push(Instruction {

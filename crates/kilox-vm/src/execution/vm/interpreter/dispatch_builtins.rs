@@ -177,41 +177,8 @@ impl IntMachine {
         instruction: &Instruction,
         reserved_frames: usize,
         owns_monitor: bool,
-        mut scheduler: Option<&mut SchedulerInstructionContext<'_, '_>>,
+        scheduler: Option<&mut SchedulerInstructionContext<'_, '_>>,
     ) -> Option<Step> {
-        if instruction.op == Op::ProfileCall(ProfileCall::GameCanvasInit) {
-            return Some(match self.initialize_game_canvas(current) {
-                Ok(()) => {
-                    self.frames[current].position += 1;
-                    Step::Advanced { next_pc: self.pc() }
-                }
-                Err(error) => {
-                    self.outcome = MachineOutcome::Failed(error);
-                    Step::Failed(error)
-                }
-            });
-        }
-        if let Op::ProfileCall(ProfileCall::GameCanvas(call)) = instruction.op {
-            return Some(self.step_game_canvas(
-                current,
-                call,
-                instruction.pc,
-                owns_monitor,
-                scheduler.as_ref().map(|c| c.thread_id),
-            ));
-        }
-        if let Op::ProfileCall(ProfileCall::Form(call)) = instruction.op {
-            let services = scheduler
-                .as_ref()
-                .and_then(|context| context.session_services.as_deref());
-            return Some(self.step_form(current, call, instruction.pc, owns_monitor, services));
-        }
-        if let Op::ProfileCall(ProfileCall::Media(call)) = instruction.op {
-            let services = scheduler
-                .as_ref()
-                .and_then(|context| context.session_services.as_deref());
-            return Some(self.step_media(current, call, instruction.pc, owns_monitor, services));
-        }
         if let Op::ClassCall(call) = instruction.op {
             if call == ClassCall::ForName {
                 return Some(self.step_for_name(
@@ -241,16 +208,7 @@ impl IntMachine {
         ) {
             return Some(checked_exception::step_trace(self, current, instruction.op));
         }
-        if let Op::ProfileCall(ProfileCall::RmsCall(call)) = instruction.op {
-            return Some(self.step_rms(
-                current,
-                call,
-                instruction.pc,
-                owns_monitor,
-                reserved_frames,
-                scheduler,
-            ));
-        }
+
         if matches!(
             instruction.op,
             Op::StringLiteral(_) | Op::StringCall(_) | Op::StringInit(_)
@@ -381,44 +339,11 @@ impl IntMachine {
             frame.position += 1;
             return Some(Step::Advanced { next_pc: self.pc() });
         }
-        if let Op::ProfileCall(ProfileCall::CommandInit(constructor)) = instruction.op {
-            match self.initialize_command(current, constructor) {
-                Ok(()) => {
-                    self.frames[current].position += 1;
-                    return Some(Step::Advanced { next_pc: self.pc() });
-                }
-                Err(command::CommandFault::Guest(class)) => {
-                    return Some(self.throw_implicit_exception(
-                        class,
-                        instruction.pc,
-                        owns_monitor,
-                    ));
-                }
-                Err(command::CommandFault::Host(reason)) => {
-                    self.outcome = MachineOutcome::Failed(reason);
-                    return Some(Step::Failed(reason));
-                }
-            }
-        }
-        if let Op::ProfileCall(ProfileCall::CommandCall(call)) = instruction.op {
-            return Some(self.step_command(current, call, instruction.pc, owns_monitor));
-        }
+
         if let Op::ByteIo(call) = instruction.op {
             return Some(self.step_byte_io(current, call, instruction.pc, owns_monitor));
         }
-        if let Op::ProfileCall(ProfileCall::HttpCall(call)) = instruction.op {
-            let services = scheduler
-                .as_mut()
-                .and_then(|context| context.reborrowed_session_services());
-            return Some(http_connection::step(
-                self,
-                call,
-                current,
-                instruction.pc,
-                owns_monitor,
-                services,
-            ));
-        }
+
         if let Op::ThreadInit(constructor) = instruction.op {
             let Some(receiver) = self.frames[current].invocation_receiver else {
                 self.outcome = MachineOutcome::Failed(ExecutionError::InvalidConstructorState);
@@ -589,18 +514,7 @@ impl IntMachine {
                 }
             });
         }
-        if let Op::ProfileCall(ProfileCall::Lcdui(call)) = instruction.op {
-            let context_id = scheduler.as_ref().map(|context| context.thread_id);
-            let services = scheduler.and_then(|context| context.session_services.as_deref());
-            return Some(self.step_lcdui(
-                current,
-                call,
-                instruction.pc,
-                owns_monitor,
-                context_id,
-                services,
-            ));
-        }
+
         None
     }
 }

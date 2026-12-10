@@ -19,14 +19,11 @@ use super::cldc::{
     StringFault, SystemCall, ThreadCall, ThreadConstructor,
 };
 use super::midp_media as media;
-use super::midp_net_rms::{
-    http_connection, rms, rms_binding, RmsCall, RmsMutation, RmsServiceError,
-};
+use super::midp_net_rms::{http_connection, rms_binding, RmsCall, RmsMutation, RmsServiceError};
 pub(in crate::execution) use super::midp_profile::MidpClass;
 use super::midp_ui::{
     command, font, form, form_binding, form_items, game_canvas_binding, image_stream,
-    is_lcdui_object_class, lcdui, nokia_touch, ui, CommandCall, CommandConstructor, GameCanvasCall,
-    LcduiCall,
+    is_lcdui_object_class, lcdui, nokia_touch, ui, CommandCall, LcduiCall,
 };
 use super::natives;
 #[cfg(test)]
@@ -125,6 +122,7 @@ pub(super) use super::midp_arena::{
     profile_handle, DisplayProfile, GraphicsProfile, MidpObjectArena, RecordStoreProfile,
     TAG_DISPLAY, TAG_FONT, TAG_FORM, TAG_GRAPHICS, TAG_IMAGE, TAG_PLAYER, TAG_RECORD_STORE,
 };
+pub(super) use super::midp_profile::calls::MidpCall;
 pub(super) use super::midp_profile::MidpProfileState;
 pub(super) use bundle::{
     enqueue_bundle_method, inherit_bootstrap_fields, rebuild_instance_layouts, BundleMethodQueue,
@@ -148,7 +146,9 @@ pub(super) use prepare::{
     field_reference, method_reference, parse_reference_descriptor_in, referenced_class_name,
 };
 pub(super) use profile::{NoProfile, VmProfile};
-pub(super) use profile_call::{ProfileCall, ProfileCallId};
+pub(super) use profile_call::{
+    ProfileCallId, ProfileCallSignature, ProfileCallSpec, ProfileMethodConstraint,
+};
 pub(super) use program_inspection::program_references_class as vm_program_references_class;
 pub(super) use state::{
     distinct_objects_mut, heap_object, heap_object_mut, object_index, GraphicsTarget,

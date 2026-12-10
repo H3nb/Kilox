@@ -7,8 +7,8 @@ use crate::execution::vm::MidpClass;
 use crate::execution::vm::{
     bootstrap_super_constructor, error, heap_object, heap_object_mut, BundleMethodQueue,
     ClassEnvironment, ClassId, ClassInfo, ExecutionError, FieldProgram, Instruction, IntMachine,
-    IntProgram, MethodDeclaration, MethodProgram, ObjectBody, ObjectId, ObjectRecord, Op,
-    PrepareError, PrepareErrorKind, ProfileCall, ReturnType, Value, ValueType,
+    IntProgram, MethodDeclaration, MethodProgram, MidpCall, ObjectBody, ObjectId, ObjectRecord, Op,
+    PrepareError, PrepareErrorKind, ReturnType, Value, ValueType,
 };
 
 const SHORT_LABEL_SLOT: usize = 0;
@@ -314,7 +314,12 @@ pub(in crate::execution) fn enqueue_builtin(
     }
     let call = CommandCall::resolve(COMMAND_NAME, &declaration.name, &declaration.descriptor)
         .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
-    let method = native_method(call, declaration.access_flags, owner);
+    let method = native_method(
+        call,
+        declaration.access_flags,
+        owner,
+        MidpCall::CommandCall(call).op(queue.environment, pc)?,
+    );
     queue
         .methods
         .try_reserve(1)
@@ -330,7 +335,12 @@ pub(in crate::execution) fn enqueue_builtin(
     Ok(id)
 }
 
-fn native_method(call: CommandCall, access_flags: u16, owner: ClassId) -> MethodProgram {
+fn native_method(
+    call: CommandCall,
+    access_flags: u16,
+    owner: ClassId,
+    profile_op: Op,
+) -> MethodProgram {
     let (name, descriptor) = call.signature();
     let result = call.result();
     let return_op = match result {
@@ -348,7 +358,7 @@ fn native_method(call: CommandCall, access_flags: u16, owner: ClassId) -> Method
             },
             Instruction {
                 pc: 1,
-                op: Op::ProfileCall(ProfileCall::CommandCall(call)),
+                op: profile_op,
             },
             Instruction {
                 pc: 2,
@@ -382,6 +392,7 @@ pub(in crate::execution) fn constructor_target(
     owner: ClassId,
     descriptor: &[u8],
     methods: &mut Vec<Option<MethodProgram>>,
+    environment: &mut ClassEnvironment,
     pc: usize,
 ) -> Result<usize, PrepareError> {
     let constructor = CommandConstructor::resolve(descriptor)
@@ -397,11 +408,19 @@ pub(in crate::execution) fn constructor_target(
         .try_reserve(1)
         .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
     let id = methods.len();
-    methods.push(Some(constructor_method(constructor, owner)));
+    methods.push(Some(constructor_method(
+        constructor,
+        owner,
+        MidpCall::CommandInit(constructor).op(environment, pc)?,
+    )));
     Ok(id)
 }
 
-fn constructor_method(constructor: CommandConstructor, owner: ClassId) -> MethodProgram {
+fn constructor_method(
+    constructor: CommandConstructor,
+    owner: ClassId,
+    profile_op: Op,
+) -> MethodProgram {
     let (name, descriptor) = constructor.signature();
     let mut method = bootstrap_super_constructor(owner, 1);
     method.parameters = constructor.parameters();
@@ -411,7 +430,7 @@ fn constructor_method(constructor: CommandConstructor, owner: ClassId) -> Method
         2,
         Instruction {
             pc: 4,
-            op: Op::ProfileCall(ProfileCall::CommandInit(constructor)),
+            op: profile_op,
         },
     );
     method.instructions[3].pc = 5;

@@ -116,6 +116,17 @@ impl IntMachine {
             self.frames[current].position += 1;
             return Step::Advanced { next_pc: self.pc() };
         }
+        if let Op::ProfileCall(id) = instruction.op {
+            return super::super::super::midp_profile::calls::invoke_call(
+                id,
+                self,
+                current,
+                &instruction,
+                reserved_frames,
+                owns_monitor,
+                scheduler,
+            );
+        }
         if let Some(step) = self.try_step_call_and_service_op(
             current,
             &instruction,
