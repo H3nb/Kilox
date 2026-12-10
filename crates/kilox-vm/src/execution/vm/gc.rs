@@ -10,9 +10,9 @@ use mark::Marker;
 mod budget;
 mod mark;
 
+pub use budget::AllocationNeed;
 pub(in crate::execution) use budget::{
     allocation_need, array_bytes, array_under_pressure, incomplete_cleanup, under_pressure,
-    AllocationNeed,
 };
 #[allow(unused_imports)]
 pub(in crate::execution) use mark::CollectionPlan;

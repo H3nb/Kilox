@@ -109,16 +109,20 @@ fn compile_one_method<'bytes>(
                 .environment
                 .class_name(owner)
                 .expect("known native owner");
-            let native_id =
-                natives::NativeId::resolve(owner_name, &declaration.name, &declaration.descriptor)
-                    .ok_or_else(|| {
-                        error(
-                            0,
-                            PrepareErrorKind::UnsupportedNativeMethod(
-                                "unregistered classlib native method",
-                            ),
-                        )
-                    })?;
+            let native_id = natives::NativeId::resolve(
+                state.environment,
+                owner_name,
+                &declaration.name,
+                &declaration.descriptor,
+            )
+            .ok_or_else(|| {
+                error(
+                    0,
+                    PrepareErrorKind::UnsupportedNativeMethod(
+                        "unregistered classlib native method",
+                    ),
+                )
+            })?;
             let (parameters, return_type) =
                 parse_reference_descriptor_in(&declaration.descriptor, state.environment)
                     .ok_or_else(|| error(0, PrepareErrorKind::InvalidMethodReference))?;

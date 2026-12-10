@@ -4,7 +4,8 @@
 use super::{calls::MidpCall, MidpClass, MidpProfileState};
 use crate::execution::midp_arena::MidpObjectArena;
 use crate::execution::midp_ui::{command, form_binding, ui::UiState};
-use crate::execution::natives::{self, m3g::M3gRuntime, Renderer3dSlot};
+use crate::execution::natives::{self, Renderer3dSlot};
+use crate::execution::profile_native::m3g_pass::M3gRuntime;
 use crate::execution::vm::{
     ExecutionError, IntMachine, MidletNotification, ObjectId, OwnedCallbackArgument, Value,
     VmProfile,
@@ -72,8 +73,9 @@ impl dyn VmProfile {
 impl IntMachine {
     /// Installs the host renderer for M3G, OpenGL ES 1.1, and Mascot Capsule v3.
     pub fn set_renderer_3d(&mut self, renderer: Box<dyn kilox_host::Renderer3d + Send>) {
+        let software = self.renderer_factory();
         if let Some(profile) = self.profile.midp_mut() {
-            profile.renderer_3d = Some(Renderer3dSlot::new(renderer));
+            profile.renderer_3d = Some(Renderer3dSlot::new(renderer, software));
         }
     }
 }

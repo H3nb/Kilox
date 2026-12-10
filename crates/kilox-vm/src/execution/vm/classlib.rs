@@ -31,6 +31,11 @@ pub enum ClasslibBundle {
     Cldc,
     /// Static embedded profile JAR bytes (e.g. `midp`, `shared-3d`, future `doja`/`wipi`).
     StaticArchive(&'static [u8]),
+    #[doc(hidden)]
+    ProfileArchive {
+        bytes: &'static [u8],
+        profile: super::ProfileFactory,
+    },
     /// Owned profile JAR bytes (`'static + Send`).
     OwnedArchive(Arc<[u8]>),
 }
@@ -39,10 +44,20 @@ impl ClasslibBundle {
     fn as_bytes(&self) -> &[u8] {
         match self {
             Self::Cldc => CLDC_CLASSLIB_JAR,
-            Self::StaticArchive(bytes) => bytes,
+            Self::StaticArchive(bytes) | Self::ProfileArchive { bytes, .. } => bytes,
             Self::OwnedArchive(bytes) => bytes,
         }
     }
+}
+
+pub(super) fn profile_factory(bundles: &[ClasslibBundle]) -> super::ProfileFactory {
+    bundles
+        .iter()
+        .find_map(|bundle| match bundle {
+            ClasslibBundle::ProfileArchive { profile, .. } => Some(*profile),
+            _ => None,
+        })
+        .unwrap_or_else(crate::execution::bundle_profile_factory)
 }
 
 pub(super) struct ClasslibCatalog<'a> {
@@ -89,12 +104,12 @@ pub(super) fn collect_needed_classes(
     archive: &ClasslibCatalog<'_>,
     guest_classes: &[ClassFile<'_>],
     mode: BundleMode,
+    profile: &dyn ProfileBootstrap,
 ) -> Result<Vec<Vec<u8>>, PrepareError> {
     let mut guest_names: BTreeSet<Vec<u8>> = BTreeSet::new();
     let mut worklist: VecDeque<Vec<u8>> = VecDeque::new();
     let mut seen: BTreeSet<Vec<u8>> = BTreeSet::new();
     let uses_for_name = guest_classes.iter().any(references_class_for_name);
-    let profile = crate::execution::bundle_profile_factory().bootstrap();
     let midlet = mode == BundleMode::MidletSession;
     if midlet {
         let name = super::out_of_memory::CLASS_NAME.to_vec();

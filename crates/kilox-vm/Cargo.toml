@@ -18,8 +18,6 @@ encoding_rs = "0.8.44"
 kilox-classfile = { path = "../kilox-classfile" }
 kilox-host = { path = "../kilox-host" }
 kilox-graphics = { path = "../kilox-graphics" }
-kilox-3d = { path = "../kilox-3d" }
-miniz_oxide = { version = "0.9.1", default-features = false }
 
 [dev-dependencies]
 rawzip = { version = "0.5.2", default-features = false, features = ["std"] }

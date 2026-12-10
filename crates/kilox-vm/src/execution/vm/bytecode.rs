@@ -324,7 +324,8 @@ pub(in crate::execution) enum Op {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(in crate::execution) enum ClassId {
+#[non_exhaustive]
+pub enum ClassId {
     BoxedByte,
     BoxedLong,
     Object,
@@ -385,7 +386,8 @@ pub(in crate::execution) enum ClassId {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::execution) enum ArrayKind {
+#[non_exhaustive]
+pub enum ArrayKind {
     Int,
     Byte,
     Boolean,

@@ -14,6 +14,7 @@ pub use kilox_host::{presentation, surface};
 pub use kilox_vm::execution;
 pub use kilox_vm::snapshot;
 
+mod profile;
 pub mod session;
 
 const MIDP_CLASSLIB_JAR: &[u8] = include_bytes!("../../../classlib/kilox-classlib-midp.jar");
@@ -24,7 +25,10 @@ const SHARED_3D_CLASSLIB_JAR: &[u8] =
 pub fn midp_classlib_bundles() -> [execution::ClasslibBundle; 3] {
     [
         execution::ClasslibBundle::Cldc,
-        execution::ClasslibBundle::StaticArchive(MIDP_CLASSLIB_JAR),
+        execution::ClasslibBundle::ProfileArchive {
+            bytes: MIDP_CLASSLIB_JAR,
+            profile: profile::factory(),
+        },
         execution::ClasslibBundle::StaticArchive(SHARED_3D_CLASSLIB_JAR),
     ]
 }

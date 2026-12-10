@@ -15,9 +15,11 @@ default = []
 fs = ["kilox-host/std-fs"]
 
 [dependencies]
+kilox-3d = { path = "../kilox-3d" }
 kilox-audio = { path = "../kilox-audio", default-features = false }
 kilox-classfile = { path = "../kilox-classfile" }
 kilox-host = { path = "../kilox-host" }
 kilox-graphics = { path = "../kilox-graphics" }
 kilox-vm = { path = "../kilox-vm", default-features = false }
+miniz_oxide = { version = "0.9.1", default-features = false }
 sha2 = { version = "0.11.1", default-features = false }

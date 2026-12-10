@@ -2,7 +2,8 @@
 use super::super::*;
 
 #[derive(Clone, Copy)]
-pub(in crate::execution) enum AllocationNeed {
+#[non_exhaustive]
+pub enum AllocationNeed {
     Object,
     ObjectFields(usize),
     Array(usize),

@@ -4,6 +4,7 @@ use super::compile::{compile_queued_methods, BundleCompileState};
 use super::*;
 
 pub(super) fn prepare_bundle_program_inner(
+    profile: ProfileFactory,
     class_files: &[ClassFile<'_>],
     guest_class_count: usize,
     roots: &[(&[u8], &[u8], &[u8])],
@@ -31,6 +32,7 @@ pub(super) fn prepare_bundle_program_inner(
     );
     let mut string_literals = Vec::new();
     let (mut environment, mut fields) = MidpLinker.build_environment(
+        profile,
         class_files,
         guest_class_count,
         allow_session_services,

@@ -6,69 +6,60 @@ mod texture;
 
 mod draw;
 
-use super::{NativeFault, NativeId};
-use crate::execution::vm::{
-    object_index, ArrayKind, ExecutionError, IntMachine, ObjectBody, TraceCategory, Value,
-};
 use draw::{blend_factor, clear, draw, floats, reserved};
 use kilox_host::{
     BlendEquation, BlendFunc, CompareFunc, CullMode, FogMode, FogState, Light3d, LightKind,
     Material3d, PipelineState3d, Point, Rect, ShadingMode, Viewport3d, Winding,
 };
+use kilox_vm::execution::profile_native::{self, ArrayKind, ArrayView, NativeFault, NativeId};
+use kilox_vm::execution::{ExecutionError, IntMachine, Value};
 pub(super) fn invoke(
     id: NativeId,
     machine: &mut IntMachine,
     frame: usize,
 ) -> Result<Option<Value>, NativeFault> {
-    let locals = &machine.frames[frame].locals;
+    let locals =
+        profile_native::frame_locals(machine, frame).ok_or(ExecutionError::InvalidHeapState)?;
     // These native entry points use static, single-slot arguments.
     let mut args = [Value::Null; 13];
     for (arg, local) in args.iter_mut().zip(locals) {
         *arg = local.ok_or(ExecutionError::InvalidHeapState)?;
     }
     let result = match id {
-        NativeId::GlesMaxPixels => ArrayKind::Float
-            .element_limit(machine.heap_limits)
-            .min(machine.heap_limits.image_bytes / 4)
+        NativeId::GlesMaxPixels => profile_native::array_limit(machine, ArrayKind::Float)
+            .min(profile_native::image_pixel_limit(machine))
             .min(kilox_host::MAX_PIXELS) as i32,
         NativeId::GlesTargetInfo => match target::Info::resolve(machine, args[0]) {
             Some(info) => {
-                let index = array_index(machine, args[1])?;
-                let ObjectBody::IntArray(data) = &mut machine.objects[index].body else {
-                    return Err(ExecutionError::InvalidHeapState.into());
-                };
+                let data = profile_native::int_array_mut(machine, args[1])?;
                 let output = data.get_mut(..2).ok_or(ExecutionError::InvalidHeapState)?;
                 output[0] = info.size.0 as i32;
                 output[1] = info.size.1 as i32;
                 info.kind
             }
             None => {
-                if machine.trace_enabled(TraceCategory::Graphics3d) {
-                    machine.record_trace_at_frame(
-                        TraceCategory::Graphics3d,
-                        frame,
-                        None,
+                if profile_native::tracing_graphics(machine) {
+                    profile_native::record_trace(
+                        machine,
+                        Some(frame),
                         "GLES targetInfo returned unsupported target (0)".to_owned(),
                     );
                 }
                 0
             }
         },
-        NativeId::GlesSameTarget => i32::from(
-            target::place(machine, args[0])
-                .zip(target::place(machine, args[1]))
-                .is_some_and(|(a, b)| a == b),
-        ),
+        NativeId::GlesSameTarget => {
+            i32::from(target::Info::same_location(machine, args[0], args[1]))
+        }
         NativeId::GlesCanDraw => i32::from(target::Info::resolve(machine, args[0]).is_some()),
         NativeId::GlesCopy => i32::from(target::copy(machine, &args)?),
         NativeId::GlesRead => i32::from(target::read(machine, &args)?),
         NativeId::GlesClear => {
             let ok = clear(machine, &args)?;
-            if !ok && machine.trace_enabled(TraceCategory::Graphics3d) {
-                machine.record_trace_at_frame(
-                    TraceCategory::Graphics3d,
-                    frame,
-                    None,
+            if !ok && profile_native::tracing_graphics(machine) {
+                profile_native::record_trace(
+                    machine,
+                    Some(frame),
                     "GLES clear returned false (invalid target or state)".to_owned(),
                 );
             }
@@ -76,11 +67,10 @@ pub(super) fn invoke(
         }
         NativeId::GlesDraw => {
             let ok = draw(machine, &args)?;
-            if !ok && machine.trace_enabled(TraceCategory::Graphics3d) {
-                machine.record_trace_at_frame(
-                    TraceCategory::Graphics3d,
-                    frame,
-                    None,
+            if !ok && profile_native::tracing_graphics(machine) {
+                profile_native::record_trace(
+                    machine,
+                    Some(frame),
                     "GLES draw returned false (invalid target or batch)".to_owned(),
                 );
             }
@@ -103,25 +93,16 @@ fn integer(value: Value) -> Result<i32, ExecutionError> {
     }
 }
 
-fn array_index(machine: &IntMachine, value: Value) -> Result<usize, ExecutionError> {
-    if let Value::Object(id) = value {
-        object_index(&machine.objects, id).ok_or(ExecutionError::InvalidHeapState)
-    } else {
-        Err(ExecutionError::InvalidHeapState)
-    }
-}
-
 fn float_array(machine: &IntMachine, value: Value) -> Result<&[u32], ExecutionError> {
-    match &machine.objects[array_index(machine, value)?].body {
-        ObjectBody::FloatArray(values) => Ok(values),
+    match profile_native::array_view(machine, value)? {
+        ArrayView::Floats(values) => Ok(values),
         _ => Err(ExecutionError::InvalidHeapState),
     }
 }
 
 fn raster_state(machine: &IntMachine, value: Value) -> Result<[i32; 19], ExecutionError> {
-    match &machine.objects[array_index(machine, value)?].body {
-        ObjectBody::IntArray(data) => data
-            .as_ref()
+    match profile_native::array_view(machine, value)? {
+        ArrayView::Ints(data) => data
             .try_into()
             .map_err(|_| ExecutionError::InvalidHeapState),
         _ => Err(ExecutionError::InvalidHeapState),

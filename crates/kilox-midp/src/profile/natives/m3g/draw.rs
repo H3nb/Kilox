@@ -7,30 +7,25 @@ use kilox_host::{
     MAX_LIGHTS, MAX_TEX_UNITS,
 };
 
-use crate::execution::vm::NativeFault;
-use crate::execution::vm::{ExecutionError, IntMachine, Value};
+use kilox_vm::execution::profile_native::{self, m3g_pass, NativeFault};
+use kilox_vm::execution::{ExecutionError, IntMachine, Value};
 
-use super::super::Renderer3dSlot;
 use super::image::{
     byte_array_slice, float_array_slice, int_array_slice, local_value, map_texture_format,
     short_array_slice,
 };
 use super::lighting;
-use super::M3gRuntime;
+use m3g_pass::M3gRuntime;
 
-pub(in crate::execution) fn draw_batch(
+pub(in crate::profile::natives) fn draw_batch(
     machine: &mut IntMachine,
     frame_index: usize,
 ) -> Result<Option<Value>, NativeFault> {
-    let mut rt = machine.profile.m3g_slot()?.take().unwrap_or_default();
-    let mut renderer = machine
-        .profile
-        .renderer_slot()?
-        .take()
-        .unwrap_or_else(Renderer3dSlot::default_software);
+    let mut rt = m3g_pass::exchange_runtime(machine, None)?.unwrap_or_default();
+    let mut renderer = profile_native::take_renderer(machine)?;
     let result = draw_batch_with_runtime(machine, frame_index, &mut rt, &mut *renderer);
-    *machine.profile.renderer_slot()? = Some(renderer);
-    *machine.profile.m3g_slot()? = Some(rt);
+    profile_native::set_renderer(machine, renderer)?;
+    m3g_pass::exchange_runtime(machine, Some(rt))?;
     result
 }
 
@@ -191,7 +186,7 @@ fn draw_batch_with_runtime(
             let mipmaps = level_filter != 208;
             let key = TextureKey {
                 id: TextureId::M3g {
-                    pixels: owner.0,
+                    pixels: owner.logical_id(),
                     mipmaps,
                 },
                 version: u64::from(ints[ib + 9] as u32) | (u64::from(ints[ib + 10] as u32) << 32),

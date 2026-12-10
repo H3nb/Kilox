@@ -1,21 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::execution::vm::MidpClass;
 use kilox_host::vfs::{wildcard_match, MAX_VFS_DEPTH};
 use kilox_host::{VfsAttributePatch, VfsEntryKind, VfsError};
-
-use crate::class_library::string::JavaString;
-use crate::execution::vm::NativeFault;
-use crate::execution::vm::{
-    heap_object_mut, ClassId, ExecutionError, IntMachine, ObjectBody, SessionServiceHandler, Value,
-};
+use kilox_vm::execution::profile_native::{self, alloc_string_array, ClassId, NativeFault};
+use kilox_vm::execution::{ExecutionError, IntMachine, SessionServiceHandler, Value};
 
 use super::{
-    check_mode_permission, local_int, local_long, local_string, map_string_fault, map_vfs_error,
-    now_millis, parse_url_arg, require_vfs, ATTR_HIDDEN, ATTR_READABLE, ATTR_WRITABLE,
-    MAX_DIR_WALK_NODES, PART_NAME, PART_PATH, PART_URL, STAT_AVAIL_SIZE, STAT_CAN_READ,
-    STAT_CAN_WRITE, STAT_EXISTS, STAT_IS_DIR, STAT_IS_HIDDEN, STAT_LAST_MODIFIED, STAT_SIZE,
-    STAT_TOTAL_SIZE, STAT_USED_SIZE,
+    check_mode_permission, connection_not_found, local_int, local_long, local_string,
+    map_vfs_error, now_millis, parse_url_arg, require_vfs, ATTR_HIDDEN, ATTR_READABLE,
+    ATTR_WRITABLE, MAX_DIR_WALK_NODES, PART_NAME, PART_PATH, PART_URL, STAT_AVAIL_SIZE,
+    STAT_CAN_READ, STAT_CAN_WRITE, STAT_EXISTS, STAT_IS_DIR, STAT_IS_HIDDEN, STAT_LAST_MODIFIED,
+    STAT_SIZE, STAT_TOTAL_SIZE, STAT_USED_SIZE,
 };
 
 pub(super) fn list_roots(
@@ -48,7 +43,10 @@ pub(super) fn open_check(
         _ => path.is_root() || path.trailing_slash(),
     };
     let canonical = path.escaped_url(is_dir);
-    Ok(Some(alloc_java_string(machine, &canonical)?))
+    Ok(Some(profile_native::alloc_modified_utf8(
+        machine,
+        canonical.as_bytes(),
+    )?))
 }
 
 pub(super) fn validate_stream(
@@ -200,9 +198,7 @@ pub(super) fn create_file(
     let now = now_millis(services.as_deref());
     let vfs = services
         .and_then(SessionServiceHandler::vfs_mut)
-        .ok_or(NativeFault::Guest(
-            machine.midp_id(MidpClass::ConnectionNotFoundException),
-        ))?;
+        .ok_or(NativeFault::Guest(connection_not_found(machine)))?;
     vfs.create_file(&path, now).map_err(map_vfs_error)?;
     Ok(None)
 }
@@ -216,9 +212,7 @@ pub(super) fn mkdir(
     let now = now_millis(services.as_deref());
     let vfs = services
         .and_then(SessionServiceHandler::vfs_mut)
-        .ok_or(NativeFault::Guest(
-            machine.midp_id(MidpClass::ConnectionNotFoundException),
-        ))?;
+        .ok_or(NativeFault::Guest(connection_not_found(machine)))?;
     vfs.mkdir(&path, now).map_err(map_vfs_error)?;
     Ok(None)
 }
@@ -231,9 +225,7 @@ pub(super) fn delete_entry(
     let path = parse_url_arg(machine, frame_index, 0)?;
     let vfs = services
         .and_then(SessionServiceHandler::vfs_mut)
-        .ok_or(NativeFault::Guest(
-            machine.midp_id(MidpClass::ConnectionNotFoundException),
-        ))?;
+        .ok_or(NativeFault::Guest(connection_not_found(machine)))?;
     vfs.delete(&path).map_err(map_vfs_error)?;
     Ok(None)
 }
@@ -247,9 +239,7 @@ pub(super) fn rename_entry(
     let new_name = local_string(machine, frame_index, 1)?;
     let vfs = services
         .and_then(SessionServiceHandler::vfs_mut)
-        .ok_or(NativeFault::Guest(
-            machine.midp_id(MidpClass::ConnectionNotFoundException),
-        ))?;
+        .ok_or(NativeFault::Guest(connection_not_found(machine)))?;
     let meta = vfs
         .stat(&path)
         .map_err(map_vfs_error)?
@@ -260,7 +250,10 @@ pub(super) fn rename_entry(
         .map_err(map_vfs_error)?;
     vfs.rename(&path, &target).map_err(map_vfs_error)?;
     let canonical = target.escaped_url(is_dir);
-    Ok(Some(alloc_java_string(machine, &canonical)?))
+    Ok(Some(profile_native::alloc_modified_utf8(
+        machine,
+        canonical.as_bytes(),
+    )?))
 }
 
 pub(super) fn truncate_file(
@@ -276,9 +269,7 @@ pub(super) fn truncate_file(
     let now = now_millis(services.as_deref());
     let vfs = services
         .and_then(SessionServiceHandler::vfs_mut)
-        .ok_or(NativeFault::Guest(
-            machine.midp_id(MidpClass::ConnectionNotFoundException),
-        ))?;
+        .ok_or(NativeFault::Guest(connection_not_found(machine)))?;
     vfs.truncate(&path, new_len as u64, now)
         .map_err(map_vfs_error)?;
     Ok(None)
@@ -309,9 +300,7 @@ pub(super) fn set_attr(
     };
     let vfs = services
         .and_then(SessionServiceHandler::vfs_mut)
-        .ok_or(NativeFault::Guest(
-            machine.midp_id(MidpClass::ConnectionNotFoundException),
-        ))?;
+        .ok_or(NativeFault::Guest(connection_not_found(machine)))?;
     vfs.set_attributes(&path, patch).map_err(map_vfs_error)?;
     Ok(None)
 }
@@ -350,7 +339,10 @@ pub(super) fn set_file_connection(
         _ => next.is_root() || next.trailing_slash(),
     };
     let canonical = next.escaped_url(is_dir);
-    Ok(Some(alloc_java_string(machine, &canonical)?))
+    Ok(Some(profile_native::alloc_modified_utf8(
+        machine,
+        canonical.as_bytes(),
+    )?))
 }
 
 pub(super) fn path_part(
@@ -372,7 +364,10 @@ pub(super) fn path_part(
         PART_URL => path.escaped_url(is_dir),
         _ => return Err(NativeFault::Guest(ClassId::IllegalArgumentException)),
     };
-    Ok(Some(alloc_java_string(machine, &text)?))
+    Ok(Some(profile_native::alloc_modified_utf8(
+        machine,
+        text.as_bytes(),
+    )?))
 }
 
 pub(super) fn read_at(
@@ -386,12 +381,7 @@ pub(super) fn read_at(
     if offset < 0 {
         return Err(NativeFault::Guest(ClassId::IllegalArgumentException));
     }
-    let arr_val = machine.frames[frame_index]
-        .locals
-        .get(3)
-        .copied()
-        .flatten()
-        .unwrap_or(Value::Null);
+    let arr_val = profile_native::local(machine, frame_index, 3).unwrap_or(Value::Null);
     let Value::Object(arr_id) = arr_val else {
         return Err(NativeFault::Guest(ClassId::NullPointerException));
     };
@@ -411,12 +401,8 @@ pub(super) fn read_at(
     let n = vfs
         .read_at(&path, offset as u64, &mut temp)
         .map_err(map_vfs_error)?;
-    let Some(record) = heap_object_mut(&mut machine.objects, arr_id) else {
-        return Err(ExecutionError::InvalidHeapState.into());
-    };
-    let ObjectBody::ByteArray(dst) = &mut record.body else {
-        return Err(ExecutionError::InvalidHeapState.into());
-    };
+    let dst =
+        profile_native::byte_array_mut(machine, arr_id).ok_or(ExecutionError::InvalidHeapState)?;
     for (slot, &byte) in dst[start..start + n].iter_mut().zip(&temp[..n]) {
         *slot = byte as i8;
     }
@@ -434,12 +420,7 @@ pub(super) fn write_at(
     if offset < 0 {
         return Err(NativeFault::Guest(ClassId::IllegalArgumentException));
     }
-    let arr_val = machine.frames[frame_index]
-        .locals
-        .get(3)
-        .copied()
-        .flatten()
-        .unwrap_or(Value::Null);
+    let arr_val = profile_native::local(machine, frame_index, 3).unwrap_or(Value::Null);
     let Value::Object(arr_id) = arr_val else {
         return Err(NativeFault::Guest(ClassId::NullPointerException));
     };
@@ -458,9 +439,7 @@ pub(super) fn write_at(
     let now = now_millis(services.as_deref());
     let vfs = services
         .and_then(SessionServiceHandler::vfs_mut)
-        .ok_or(NativeFault::Guest(
-            machine.midp_id(MidpClass::ConnectionNotFoundException),
-        ))?;
+        .ok_or(NativeFault::Guest(connection_not_found(machine)))?;
     let written = vfs
         .write_at(&path, offset as u64, &payload, now)
         .map_err(map_vfs_error)?;
@@ -475,48 +454,7 @@ pub(super) fn sync_file(
     let path = parse_url_arg(machine, frame_index, 0)?;
     let vfs = services
         .and_then(SessionServiceHandler::vfs_mut)
-        .ok_or(NativeFault::Guest(
-            machine.midp_id(MidpClass::ConnectionNotFoundException),
-        ))?;
+        .ok_or(NativeFault::Guest(connection_not_found(machine)))?;
     vfs.sync(&path).map_err(map_vfs_error)?;
     Ok(None)
-}
-
-pub(super) fn alloc_java_string(
-    machine: &mut IntMachine,
-    text: &str,
-) -> Result<Value, NativeFault> {
-    let java = JavaString::from_modified_utf8(text.as_bytes())
-        .map_err(|err| map_string_fault(err.into()))?;
-    let id = machine
-        .allocate_string(java, false)
-        .map_err(map_string_fault)?;
-    Ok(Value::Object(id))
-}
-
-pub(super) fn alloc_string_array(
-    machine: &mut IntMachine,
-    items: &[String],
-) -> Result<Value, NativeFault> {
-    let array_class = machine
-        .program
-        .class_environment
-        .reference_array_of(ClassId::String)
-        .ok_or(ExecutionError::InvalidHeapState)?;
-    let arr_id = machine.allocate_array(array_class, items.len())?;
-    for (idx, item) in items.iter().enumerate() {
-        let Value::Object(str_id) = alloc_java_string(machine, item)? else {
-            return Err(ExecutionError::InvalidHeapState.into());
-        };
-        let Some(record) = heap_object_mut(&mut machine.objects, arr_id) else {
-            return Err(ExecutionError::InvalidHeapState.into());
-        };
-        let ObjectBody::ReferenceArray(slots) = &mut record.body else {
-            return Err(ExecutionError::InvalidHeapState.into());
-        };
-        if let Some(slot) = slots.get_mut(idx) {
-            *slot = str_id;
-        }
-    }
-    Ok(Value::Object(arr_id))
 }

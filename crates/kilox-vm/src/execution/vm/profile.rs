@@ -219,6 +219,7 @@ pub(in crate::execution) trait VmProfile: Send + Any + Debug {
 pub(in crate::execution) trait ProfileBootstrap {
     fn build_environment(
         &self,
+        profile: ProfileFactory,
         classes: &[super::ClassFile<'_>],
         guest_class_count: usize,
         allow_services: bool,
@@ -228,6 +229,7 @@ pub(in crate::execution) trait ProfileBootstrap {
 
     fn prepare_bundle(
         &self,
+        profile: ProfileFactory,
         classes: &[super::ClassFile<'_>],
         guest_class_count: usize,
         roots: &[(&[u8], &[u8], &[u8])],
@@ -329,8 +331,9 @@ pub(in crate::execution) trait ProfileBootstrap {
 
 /// Prepared programs carry a factory so construction never infers a profile from class indices.
 #[derive(Clone, Copy)]
-pub(in crate::execution) struct ProfileFactory {
+pub struct ProfileFactory {
     name: &'static str,
+    native_bindings: Option<crate::execution::profile_native::NativeBindings>,
     create: fn(&IntProgram) -> Box<dyn VmProfile>,
     linker: fn() -> &'static dyn ProfileBootstrap,
 }
@@ -343,9 +346,25 @@ impl ProfileFactory {
     ) -> Self {
         Self {
             name,
+            native_bindings: None,
             create,
             linker,
         }
+    }
+
+    #[doc(hidden)]
+    pub const fn with_native_bindings(
+        mut self,
+        bindings: crate::execution::profile_native::NativeBindings,
+    ) -> Self {
+        self.native_bindings = Some(bindings);
+        self
+    }
+
+    pub(in crate::execution) fn native_bindings(
+        self,
+    ) -> Option<crate::execution::profile_native::NativeBindings> {
+        self.native_bindings
     }
 
     pub(in crate::execution) fn bootstrap(self) -> &'static dyn ProfileBootstrap {
@@ -402,6 +421,7 @@ impl VmProfile for NoProfile {
 impl ProfileBootstrap for NoProfile {
     fn build_environment(
         &self,
+        _profile: ProfileFactory,
         _classes: &[super::ClassFile<'_>],
         _count: usize,
         _services: bool,
@@ -416,6 +436,7 @@ impl ProfileBootstrap for NoProfile {
 
     fn prepare_bundle(
         &self,
+        _profile: ProfileFactory,
         _classes: &[super::ClassFile<'_>],
         _count: usize,
         _roots: &[(&[u8], &[u8], &[u8])],

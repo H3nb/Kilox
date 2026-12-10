@@ -3,6 +3,7 @@
 use super::*;
 
 pub(in crate::execution) fn build_class_environment_with_guest_count(
+    profile: ProfileFactory,
     class_files: &[ClassFile<'_>],
     guest_class_count: usize,
     allow_session_services: bool,
@@ -123,6 +124,9 @@ pub(in crate::execution) fn build_class_environment_with_guest_count(
         }) {
             environment.enable_midlet_state_change_exception();
         }
+    }
+    if let Some(bindings) = profile.native_bindings() {
+        environment.profile_factory = environment.profile_factory.with_native_bindings(bindings);
     }
     environment.guest_offset = environment.users.len();
     environment
@@ -474,7 +478,8 @@ pub(in crate::execution) fn build_class_environment_with_guest_count(
                             ) > MAX_PARAMETER_SLOTS
                         },
                     )
-                    || natives::NativeId::resolve(owner_name, name, descriptor).is_none()
+                    || natives::NativeId::resolve(&environment, owner_name, name, descriptor)
+                        .is_none()
                 {
                     return Err(error(
                         0,

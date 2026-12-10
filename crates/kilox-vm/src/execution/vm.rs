@@ -134,9 +134,11 @@ pub(super) use bundle::{
 };
 #[cfg(test)]
 pub(super) use bundle::{prepare_bundle_program, prepare_bundle_program_with_classlibs};
+pub use bytecode::ArrayKind;
+pub use bytecode::ClassId;
 #[allow(unused_imports)]
 pub(super) use bytecode::{};
-pub(super) use bytecode::{ArrayKind, ClassId, Comparison, Op};
+pub(super) use bytecode::{Comparison, Op};
 pub(super) use callback_resolution::prepared_callback as vm_prepared_callback;
 pub(super) use class_env::{
     error, is_host_callback_access, parameter_local_slots, reject_protected_guest_call,
@@ -146,16 +148,16 @@ pub(super) use class_env::{
 };
 pub(in crate::execution) use class_refs::references;
 pub(super) use interpreter::{double_result, float_result};
-pub(in crate::execution) use native_fault::NativeFault;
+pub use native_fault::NativeFault;
 pub(super) use prepare::{
     field_reference, method_reference, parse_reference_descriptor_in, referenced_class_name,
 };
 #[cfg(test)]
 pub(super) use profile::NoProfile;
+pub use profile::ProfileFactory;
 pub(super) use profile::{
-    MarkRoot, ProfileBootstrap, ProfileCallDispatcher, ProfileEventPump, ProfileFactory,
-    ProfileSnapshotPrepare, ProfileSnapshotSection, SnapshotStageContext, StagedProfileSnapshot,
-    VmProfile,
+    MarkRoot, ProfileBootstrap, ProfileCallDispatcher, ProfileEventPump, ProfileSnapshotPrepare,
+    ProfileSnapshotSection, SnapshotStageContext, StagedProfileSnapshot, VmProfile,
 };
 pub(super) use profile_call::{
     ProfileCallId, ProfileCallSignature, ProfileCallSpec, ProfileMethodConstraint,

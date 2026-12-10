@@ -28,6 +28,7 @@ pub(in crate::execution) struct MidpLinker;
 impl ProfileBootstrap for MidpLinker {
     fn build_environment(
         &self,
+        profile: ProfileFactory,
         classes: &[ClassFile<'_>],
         count: usize,
         services: bool,
@@ -35,6 +36,7 @@ impl ProfileBootstrap for MidpLinker {
         strings: &mut Vec<JavaString>,
     ) -> Result<(ClassEnvironment, Vec<FieldProgram>), PrepareError> {
         env_builder::build_class_environment_with_guest_count(
+            profile,
             classes,
             count,
             services,
@@ -45,13 +47,14 @@ impl ProfileBootstrap for MidpLinker {
 
     fn prepare_bundle(
         &self,
+        profile: ProfileFactory,
         classes: &[ClassFile<'_>],
         count: usize,
         roots: &[(&[u8], &[u8], &[u8])],
         callbacks: &[CallbackEntry<'_>],
         mode: BundleMode,
     ) -> Result<IntProgram, PrepareError> {
-        bootstrap::prepare_bundle_program_inner(classes, count, roots, callbacks, mode)
+        bootstrap::prepare_bundle_program_inner(profile, classes, count, roots, callbacks, mode)
     }
 
     fn enqueue_builtin(
@@ -122,7 +125,7 @@ impl ProfileBootstrap for MidpLinker {
             for name in [
                 http_connection::DATA_INPUT_STREAM,
                 http_connection::DATA_OUTPUT_STREAM,
-                natives::vfs::KILOX_CONNECTOR_NAME,
+                http_connection::KILOX_CONNECTOR_NAME,
             ] {
                 enqueue(name);
             }

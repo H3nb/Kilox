@@ -118,9 +118,9 @@ pub(super) fn step_open(
             owns_monitor,
         );
     };
-    if let Some(step) = crate::execution::natives::vfs::try_dispatch_file_connector(
-        machine, call, current, start, pc, &url,
-    ) {
+    if let Some(step) =
+        super::file_router::try_dispatch_file_connector(machine, call, current, start, pc, &url)
+    {
         return step;
     }
     let parsed = match parse_http_url(&url) {

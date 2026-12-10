@@ -1,10 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! MIDP profile state hosted behind `vm::VmProfile` (L3.4b1: state move).
-//!
-//! Holds every MIDP-typed field that used to live directly on `IntMachine`
-//! and `SchedulerMachine`: the UI session, media player registry, media
-//! usage flag, M3G runtime, the host 3D renderer slot, the scheduler UI
-//! foreground override, and the deterministic profile object arena.
+//! VM lifecycle hooks for the MIDP UI, media, renderer, and object arena.
 
 pub(in crate::execution) mod calls;
 
@@ -31,7 +26,8 @@ mod snapshot;
 
 use crate::execution::midp_arena::{MidpObjectArena, TAG_FORM, TAG_PLAYER, TAG_RECORD_STORE};
 use crate::execution::midp_ui::ui::UiState;
-use crate::execution::natives::{m3g::M3gRuntime, Renderer3dSlot};
+use crate::execution::natives::Renderer3dSlot;
+use crate::execution::profile_native::m3g_pass::M3gRuntime;
 use crate::execution::vm::{
     gc::AllocationNeed, heap::ObjectHeap, ExecutionError, IntFrame, IntMachine, MarkRoot,
     ProfileCallDispatcher, ProfileCallId, SessionServiceHandler,

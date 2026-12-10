@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 
-pub(in crate::execution) enum NativeFault {
+#[non_exhaustive]
+pub enum NativeFault {
     Guest(ClassId),
     Host(ExecutionError),
 }

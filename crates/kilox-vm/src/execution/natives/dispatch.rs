@@ -9,11 +9,6 @@ use crate::execution::vm::{
     SessionServiceHandler, Value,
 };
 
-use super::gles;
-use super::m3g;
-use super::mascot;
-use super::nokia;
-use super::vfs;
 use super::NativeId;
 
 pub(in crate::execution) fn invoke(
@@ -24,7 +19,45 @@ pub(in crate::execution) fn invoke(
 ) -> Result<Option<Value>, NativeFault> {
     if matches!(
         id,
-        NativeId::VfsIsSupported
+        NativeId::NokiaCreateImage
+            | NativeId::NokiaSetArgbColor
+            | NativeId::NokiaGetAlphaComponent
+            | NativeId::NokiaDrawImage
+            | NativeId::NokiaDrawTriangle
+            | NativeId::NokiaFillPolygon
+            | NativeId::NokiaDrawIntPixels
+            | NativeId::NokiaDrawShortPixels
+            | NativeId::NokiaGetIntPixels
+            | NativeId::NokiaGetShortPixels
+            | NativeId::NokiaDeviceSetLights
+            | NativeId::NokiaDeviceStartVibra
+            | NativeId::NokiaDeviceStopVibra
+            | NativeId::NokiaDeviceFlashLights
+            | NativeId::NokiaDeviceGetUserInactivityTime
+            | NativeId::NokiaDeviceResetUserInactivityTime
+            | NativeId::NokiaClipboardCopy
+            | NativeId::NokiaTouchIsSupported
+            | NativeId::M3gBindTarget
+            | NativeId::M3gReleaseTarget
+            | NativeId::M3gClear
+            | NativeId::M3gDrawBatch
+            | NativeId::M3gZlibInflate
+            | NativeId::GlesTargetInfo
+            | NativeId::GlesMaxPixels
+            | NativeId::GlesSameTarget
+            | NativeId::GlesCanDraw
+            | NativeId::GlesCopy
+            | NativeId::GlesClear
+            | NativeId::GlesDraw
+            | NativeId::GlesRead
+            | NativeId::GlesDownsample
+            | NativeId::MascotTargetPixels
+            | NativeId::MascotValidBitmap
+            | NativeId::MascotDraw
+            | NativeId::MascotLoadFigure
+            | NativeId::MascotLoadActionTable
+            | NativeId::MascotDrawFigure
+            | NativeId::VfsIsSupported
             | NativeId::VfsListRoots
             | NativeId::VfsOpenCheck
             | NativeId::VfsValidateStream
@@ -43,25 +76,16 @@ pub(in crate::execution) fn invoke(
             | NativeId::VfsWriteAt
             | NativeId::VfsSync
     ) {
-        return vfs::invoke(id, machine, frame_index, services);
+        let bindings = machine
+            .program
+            .class_environment
+            .profile_factory
+            .native_bindings()
+            .ok_or(ExecutionError::UnsupportedClassOperation)?;
+        return (bindings.dispatch)(id, machine, frame_index, services);
     }
     let services = services.as_deref();
     match id {
-        NativeId::GlesTargetInfo
-        | NativeId::GlesMaxPixels
-        | NativeId::GlesSameTarget
-        | NativeId::GlesCanDraw
-        | NativeId::GlesCopy
-        | NativeId::GlesClear
-        | NativeId::GlesDraw
-        | NativeId::GlesRead
-        | NativeId::GlesDownsample => gles::invoke(id, machine, frame_index),
-        NativeId::MascotTargetPixels
-        | NativeId::MascotValidBitmap
-        | NativeId::MascotDraw
-        | NativeId::MascotLoadFigure
-        | NativeId::MascotLoadActionTable
-        | NativeId::MascotDrawFigure => mascot::invoke(id, machine, frame_index),
         NativeId::RuntimeTotalMemory => {
             Ok(Some(Value::Long(out_of_memory::heap_memory(machine).0)))
         }
@@ -81,32 +105,6 @@ pub(in crate::execution) fn invoke(
             let capacity = (i64::from(*current) * 2).min(limit).max(*required);
             Ok(Some(Value::Int(capacity as i32)))
         }
-        NativeId::NokiaCreateImage => nokia::create_image(machine, frame_index),
-        NativeId::NokiaSetArgbColor => nokia::set_argb_color(machine, frame_index),
-        NativeId::NokiaGetAlphaComponent => nokia::get_alpha_component(machine, frame_index),
-        NativeId::NokiaDrawImage => nokia::draw_image(machine, frame_index),
-        NativeId::NokiaDrawTriangle => nokia::draw_triangle(machine, frame_index),
-        NativeId::NokiaFillPolygon => nokia::fill_polygon(machine, frame_index),
-        NativeId::NokiaDrawIntPixels => nokia::draw_int_pixels(machine, frame_index),
-        NativeId::NokiaDrawShortPixels => nokia::draw_short_pixels(machine, frame_index),
-        NativeId::NokiaGetIntPixels => nokia::get_int_pixels(machine, frame_index),
-        NativeId::NokiaGetShortPixels => nokia::get_short_pixels(machine, frame_index),
-        NativeId::NokiaDeviceSetLights => nokia::device_set_lights(machine, frame_index, services),
-        NativeId::NokiaDeviceStartVibra => {
-            nokia::device_start_vibra(machine, frame_index, services)
-        }
-        NativeId::NokiaDeviceStopVibra => nokia::device_stop_vibra(services),
-        NativeId::NokiaDeviceFlashLights => {
-            nokia::device_flash_lights(machine, frame_index, services)
-        }
-        NativeId::NokiaDeviceGetUserInactivityTime => {
-            nokia::device_get_user_inactivity_time(machine, services)
-        }
-        NativeId::NokiaDeviceResetUserInactivityTime => {
-            nokia::device_reset_user_inactivity_time(machine, services)
-        }
-        NativeId::NokiaClipboardCopy => nokia::clipboard_copy(machine, frame_index, services),
-        NativeId::NokiaTouchIsSupported => nokia::multitouch_supported(services),
         NativeId::ResolveInputStreamEncoding
         | NativeId::ResolveLegacyEncoding
         | NativeId::MidletCheckPermission => {
@@ -164,11 +162,6 @@ pub(in crate::execution) fn invoke(
                 .ok_or(NativeFault::Guest(ClassId::NumberFormatException))?;
             Ok(Some(Value::Float(bits)))
         }
-        NativeId::M3gBindTarget => m3g::bind_target(machine, frame_index),
-        NativeId::M3gReleaseTarget => m3g::release_target(machine, frame_index),
-        NativeId::M3gClear => m3g::clear(machine, frame_index),
-        NativeId::M3gDrawBatch => m3g::draw_batch(machine, frame_index),
-        NativeId::M3gZlibInflate => m3g::zlib_inflate(machine, frame_index),
         NativeId::MediaToneSetSequence => invoke_tone_set_sequence(machine, frame_index),
         NativeId::MediaSetRate
         | NativeId::MediaGetRate
@@ -205,7 +198,45 @@ pub(in crate::execution) fn invoke(
         | NativeId::LcduiSnapshotImage
         | NativeId::LcduiEffectiveAlertTimeout
         | NativeId::LcduiAlertPlaySound => alert::invoke_native(id, machine, frame_index, services),
-        NativeId::VfsIsSupported
+        NativeId::NokiaCreateImage
+        | NativeId::NokiaSetArgbColor
+        | NativeId::NokiaGetAlphaComponent
+        | NativeId::NokiaDrawImage
+        | NativeId::NokiaDrawTriangle
+        | NativeId::NokiaFillPolygon
+        | NativeId::NokiaDrawIntPixels
+        | NativeId::NokiaDrawShortPixels
+        | NativeId::NokiaGetIntPixels
+        | NativeId::NokiaGetShortPixels
+        | NativeId::NokiaDeviceSetLights
+        | NativeId::NokiaDeviceStartVibra
+        | NativeId::NokiaDeviceStopVibra
+        | NativeId::NokiaDeviceFlashLights
+        | NativeId::NokiaDeviceGetUserInactivityTime
+        | NativeId::NokiaDeviceResetUserInactivityTime
+        | NativeId::NokiaClipboardCopy
+        | NativeId::NokiaTouchIsSupported
+        | NativeId::M3gBindTarget
+        | NativeId::M3gReleaseTarget
+        | NativeId::M3gClear
+        | NativeId::M3gDrawBatch
+        | NativeId::M3gZlibInflate
+        | NativeId::GlesTargetInfo
+        | NativeId::GlesMaxPixels
+        | NativeId::GlesSameTarget
+        | NativeId::GlesCanDraw
+        | NativeId::GlesCopy
+        | NativeId::GlesClear
+        | NativeId::GlesDraw
+        | NativeId::GlesRead
+        | NativeId::GlesDownsample
+        | NativeId::MascotTargetPixels
+        | NativeId::MascotValidBitmap
+        | NativeId::MascotDraw
+        | NativeId::MascotLoadFigure
+        | NativeId::MascotLoadActionTable
+        | NativeId::MascotDrawFigure
+        | NativeId::VfsIsSupported
         | NativeId::VfsListRoots
         | NativeId::VfsOpenCheck
         | NativeId::VfsValidateStream
@@ -293,9 +324,20 @@ pub(in crate::execution) fn device_backlight_level(
     program: &IntProgram,
     statics: &[Value],
 ) -> Option<u8> {
-    nokia::device_backlight_level(program, statics)
+    let bindings = program
+        .class_environment
+        .profile_factory
+        .native_bindings()?;
+    (bindings.backlight_level)(program, statics)
 }
 
 pub(in crate::execution) fn record_user_activity(machine: &mut IntMachine, now_nanos: u64) {
-    nokia::record_user_activity(machine, now_nanos);
+    if let Some(bindings) = machine
+        .program
+        .class_environment
+        .profile_factory
+        .native_bindings()
+    {
+        (bindings.record_activity)(machine, now_nanos);
+    }
 }

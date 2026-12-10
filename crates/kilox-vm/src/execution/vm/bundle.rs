@@ -16,9 +16,15 @@ pub(in crate::execution) fn build_class_environment(
     application: bool,
     strings: &mut Vec<JavaString>,
 ) -> Result<(ClassEnvironment, Vec<FieldProgram>), PrepareError> {
-    crate::execution::bundle_profile_factory()
-        .bootstrap()
-        .build_environment(classes, classes.len(), allow_services, application, strings)
+    let profile = crate::execution::bundle_profile_factory();
+    profile.bootstrap().build_environment(
+        profile,
+        classes,
+        classes.len(),
+        allow_services,
+        application,
+        strings,
+    )
 }
 
 pub(in crate::execution) use queue::{
@@ -48,8 +54,11 @@ pub(in crate::execution) fn prepare_bundle_program_with_classlibs(
     mode: BundleMode,
     classlibs: &[ClasslibBundle],
 ) -> Result<IntProgram, PrepareError> {
+    let profile = classlib::profile_factory(classlibs);
+    let bootstrap = profile.bootstrap();
     let classlib = classlib::open(classlibs)?;
-    let classlib_buffers = classlib::collect_needed_classes(&classlib, class_files, mode)?;
+    let classlib_buffers =
+        classlib::collect_needed_classes(&classlib, class_files, mode, bootstrap)?;
     let mut parsed_classlib: Vec<ClassFile<'_>> = Vec::with_capacity(classlib_buffers.len());
     for bytes in &classlib_buffers {
         let parsed = parse_class(bytes).map_err(|_| {
@@ -72,18 +81,18 @@ pub(in crate::execution) fn prepare_bundle_program_with_classlibs(
     } else {
         class_files
     };
-    if parsed_classlib.is_empty() {
-        return crate::execution::bundle_profile_factory()
-            .bootstrap()
-            .prepare_bundle(guests, guests.len(), roots, callbacks, mode);
-    }
-    let mut all_classes: Vec<ClassFile<'_>> =
-        Vec::with_capacity(guests.len() + parsed_classlib.len());
-    all_classes.extend(guests.iter().cloned());
-    all_classes.extend(parsed_classlib);
-    crate::execution::bundle_profile_factory()
-        .bootstrap()
-        .prepare_bundle(&all_classes, guests.len(), roots, callbacks, mode)
+    let all_classes;
+    let classes = if parsed_classlib.is_empty() {
+        guests
+    } else {
+        all_classes = guests
+            .iter()
+            .cloned()
+            .chain(parsed_classlib)
+            .collect::<Vec<_>>();
+        &all_classes
+    };
+    bootstrap.prepare_bundle(profile, classes, guests.len(), roots, callbacks, mode)
 }
 
 #[cfg(test)]

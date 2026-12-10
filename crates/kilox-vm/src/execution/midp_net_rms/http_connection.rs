@@ -6,6 +6,8 @@ use std::time::Duration;
 use crate::execution::vm::{ClassId, Value, ValueType};
 
 mod binding;
+mod file_router;
+pub(in crate::execution) use file_router::{lower_connector_call, KILOX_CONNECTOR_NAME};
 mod schema;
 mod step;
 mod stream;

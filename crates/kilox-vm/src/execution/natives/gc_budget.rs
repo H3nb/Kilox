@@ -10,9 +10,7 @@ use crate::execution::midp_media as media;
 use crate::execution::midp_net_rms::rms;
 use crate::execution::midp_ui::alert;
 use crate::execution::vm::gc::AllocationNeed;
-use crate::execution::vm::{
-    heap_object, ArrayKind, IntFrame, IntMachine, ObjectBody, SessionServiceHandler, Value,
-};
+use crate::execution::vm::{IntFrame, IntMachine, SessionServiceHandler, Value};
 
 pub(in crate::execution) fn allocation_need(
     id: NativeId,
@@ -42,38 +40,19 @@ pub(in crate::execution) fn allocation_need(
             }
             _ => Some(AllocationNeed::Object),
         },
-        NativeId::MascotLoadFigure => {
-            let bytes = match frame.locals.first().copied().flatten() {
-                Some(Value::Object(id)) => match heap_object(objects, id).map(|obj| &obj.body) {
-                    Some(ObjectBody::ByteArray(data)) => {
-                        kilox_3d::mascot::Mbac::parse(data).map(|model| {
-                            model
-                                .decoded_words()
-                                .saturating_mul(ArrayKind::Int.element_bytes())
-                        })
-                    }
-                    _ => None,
-                },
-                _ => None,
-            };
-            Some(bytes.map_or(AllocationNeed::Object, AllocationNeed::Array))
-        }
-        NativeId::MascotLoadActionTable => {
-            let bytes = match frame.locals.first().copied().flatten() {
-                Some(Value::Object(id)) => match heap_object(objects, id).map(|obj| &obj.body) {
-                    Some(ObjectBody::ByteArray(data)) => {
-                        kilox_3d::mascot::Mtra::parse(data).map(|table| {
-                            table
-                                .decoded_words()
-                                .saturating_mul(ArrayKind::Int.element_bytes())
-                        })
-                    }
-                    _ => None,
-                },
-                _ => None,
-            };
-            Some(bytes.map_or(AllocationNeed::Object, AllocationNeed::Array))
-        }
+        NativeId::MascotLoadFigure
+        | NativeId::MascotLoadActionTable
+        | NativeId::VfsListRoots
+        | NativeId::VfsList
+        | NativeId::VfsOpenCheck
+        | NativeId::VfsRename
+        | NativeId::VfsSetFileConnection
+        | NativeId::VfsPathPart => machine
+            .program
+            .class_environment
+            .profile_factory
+            .native_bindings()
+            .and_then(|bindings| (bindings.budget)(id, machine, frame, services)),
         NativeId::MediaToneSetSequence => Some(AllocationNeed::Audio(16_000 * 8 * 2)),
         NativeId::MediaMetaDataKeys => Some(media::metadata_keys_allocation(
             frame,
@@ -118,13 +97,6 @@ pub(in crate::execution) fn allocation_need(
             machine.midp_id(crate::execution::vm::MidpClass::Image),
         )),
         NativeId::LcduiAlertPlaySound => Some(alert::play_sound_allocation()),
-        NativeId::VfsListRoots | NativeId::VfsList => Some(super::vfs::list_allocation_need(
-            id, machine, frame, services,
-        )),
-        NativeId::VfsOpenCheck
-        | NativeId::VfsRename
-        | NativeId::VfsSetFileConnection
-        | NativeId::VfsPathPart => Some(super::vfs::string_allocation_need()),
 
         // Pure query / state / host hooks that never allocate guest heap objects or exceptions.
         NativeId::RuntimeFreeMemory

@@ -6,10 +6,9 @@ use crate::execution::vm::{
     MethodProgram, Op, ReturnType, ValueType,
 };
 
-use super::vfs;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::execution) enum NativeId {
+#[non_exhaustive]
+pub enum NativeId {
     RuntimeFreeMemory,
     RuntimeTotalMemory,
     ByteArrayOutputCapacity,
@@ -107,19 +106,11 @@ pub(in crate::execution) enum NativeId {
 
 impl NativeId {
     pub(in crate::execution) fn resolve(
+        environment: &ClassEnvironment,
         owner: &[u8],
         name: &[u8],
         descriptor: &[u8],
     ) -> Option<Self> {
-        const DIRECT_IMPL: &[u8] = b"com/nokia/mid/ui/DirectGraphicsImpl";
-        const DEVICE_CONTROL: &[u8] = b"com/nokia/mid/ui/DeviceControl";
-        const M3G_G3D: &[u8] = b"javax/microedition/m3g/Graphics3D";
-        const EGL: &[u8] = b"javax/microedition/khronos/egl/KiloxEGL";
-        const GLES: &[u8] = b"javax/microedition/khronos/opengles/KiloxGL";
-        const MASCOT: &[u8] = b"com/mascotcapsule/micro3d/v3/Graphics3D";
-        const MASCOT_TEXTURE: &[u8] = b"com/mascotcapsule/micro3d/v3/Texture";
-        const MASCOT_FIGURE: &[u8] = b"com/mascotcapsule/micro3d/v3/Figure";
-        const MASCOT_ACTION: &[u8] = b"com/mascotcapsule/micro3d/v3/ActionTable";
         match (owner, name, descriptor) {
             (b"java/io/InputStreamReader", b"encodingCode", b"(Ljava/lang/String;)I") => {
                 Some(Self::ResolveInputStreamEncoding)
@@ -141,120 +132,8 @@ impl NativeId {
             }
             (b"java/lang/Runtime", b"freeMemory", b"()J") => Some(Self::RuntimeFreeMemory),
             (b"java/lang/Runtime", b"totalMemory", b"()J") => Some(Self::RuntimeTotalMemory),
-            (
-                b"com/nokia/mid/ui/DirectUtils",
-                b"nativeCreateImage",
-                b"(III)Ljavax/microedition/lcdui/Image;",
-            ) => Some(Self::NokiaCreateImage),
-            (DIRECT_IMPL, b"nativeSetARGBColor", b"(Ljavax/microedition/lcdui/Graphics;I)V") => {
-                Some(Self::NokiaSetArgbColor)
-            }
-            (
-                DIRECT_IMPL,
-                b"nativeGetAlphaComponent",
-                b"(Ljavax/microedition/lcdui/Graphics;)I",
-            ) => Some(Self::NokiaGetAlphaComponent),
-            (
-                DIRECT_IMPL,
-                b"nativeDrawImage",
-                b"(Ljavax/microedition/lcdui/Graphics;Ljavax/microedition/lcdui/Image;IIII)V",
-            ) => Some(Self::NokiaDrawImage),
-            (
-                DIRECT_IMPL,
-                b"nativeDrawTriangle",
-                b"(Ljavax/microedition/lcdui/Graphics;IIIIIIIZ)V",
-            ) => Some(Self::NokiaDrawTriangle),
-            (
-                DIRECT_IMPL,
-                b"nativeFillPolygon",
-                b"(Ljavax/microedition/lcdui/Graphics;[II[IIII)V",
-            ) => Some(Self::NokiaFillPolygon),
-            (
-                DIRECT_IMPL,
-                b"nativeDrawIntPixels",
-                b"(Ljavax/microedition/lcdui/Graphics;[IZIIIIIIII)V",
-            ) => Some(Self::NokiaDrawIntPixels),
-            (
-                DIRECT_IMPL,
-                b"nativeDrawShortPixels",
-                b"(Ljavax/microedition/lcdui/Graphics;[SZIIIIIIII)V",
-            ) => Some(Self::NokiaDrawShortPixels),
-            (
-                DIRECT_IMPL,
-                b"nativeGetIntPixels",
-                b"(Ljavax/microedition/lcdui/Graphics;[IIIIIIII)V",
-            ) => Some(Self::NokiaGetIntPixels),
-            (
-                DIRECT_IMPL,
-                b"nativeGetShortPixels",
-                b"(Ljavax/microedition/lcdui/Graphics;[SIIIIIII)V",
-            ) => Some(Self::NokiaGetShortPixels),
-            (DEVICE_CONTROL, b"setLights", b"(II)V") => Some(Self::NokiaDeviceSetLights),
-            (DEVICE_CONTROL, b"startVibra", b"(IJ)V") => Some(Self::NokiaDeviceStartVibra),
-            (DEVICE_CONTROL, b"stopVibra", b"()V") => Some(Self::NokiaDeviceStopVibra),
-            (DEVICE_CONTROL, b"flashLights", b"(J)V") => Some(Self::NokiaDeviceFlashLights),
-            (DEVICE_CONTROL, b"getUserInactivityTime", b"()I") => {
-                Some(Self::NokiaDeviceGetUserInactivityTime)
-            }
-            (DEVICE_CONTROL, b"resetUserInactivityTime", b"()V") => {
-                Some(Self::NokiaDeviceResetUserInactivityTime)
-            }
-            (b"com/nokia/mid/ui/Clipboard", b"copyToClipboard", b"(Ljava/lang/String;)V") => {
-                Some(Self::NokiaClipboardCopy)
-            }
-            (b"com/nokia/mid/ui/NokiaTouchDispatcher", b"nativeIsMultitouchSupported", b"()Z") => {
-                Some(Self::NokiaTouchIsSupported)
-            }
-            (M3G_G3D, b"nativeBindTarget", b"(Ljavax/microedition/lcdui/Graphics;III[BZI[I)V") => {
-                Some(Self::M3gBindTarget)
-            }
-            (M3G_G3D, b"nativeReleaseTarget", b"(Ljavax/microedition/lcdui/Graphics;I[B)V") => {
-                Some(Self::M3gReleaseTarget)
-            }
-            (M3G_G3D, b"nativeClear", b"(IIIIZIZIII[BIIIIII)V") => Some(Self::M3gClear),
-            (M3G_G3D, b"nativeDrawBatch", b"([I[F[B[S[B[S[B[B[S[B[S[I[B[B)V") => {
-                Some(Self::M3gDrawBatch)
-            }
-            (b"javax/microedition/m3g/Loader", b"nativeZlibInflate", b"([BIII)[B") => {
-                Some(Self::M3gZlibInflate)
-            }
             (b"java/lang/Float", b"nativeParseFloat", b"(Ljava/lang/String;)F") => {
                 Some(Self::FloatParse)
-            }
-            (EGL, b"nativeTargetInfo", b"(Ljavax/microedition/lcdui/Graphics;[I)I") => {
-                Some(Self::GlesTargetInfo)
-            }
-            (EGL, b"nativeMaxPixels", b"()I") => Some(Self::GlesMaxPixels),
-            (
-                EGL,
-                b"nativeSameTarget",
-                b"(Ljava/lang/Object;Ljavax/microedition/lcdui/Graphics;)Z",
-            ) => Some(Self::GlesSameTarget),
-            (EGL, b"nativeCanDraw", b"(Ljava/lang/Object;)Z") => Some(Self::GlesCanDraw),
-            (EGL, b"nativeCopy", b"(Ljava/lang/Object;Ljava/lang/Object;II)Z") => {
-                Some(Self::GlesCopy)
-            }
-            (GLES, b"nativeClear", b"(Ljava/lang/Object;[F[IIIF)Z") => Some(Self::GlesClear),
-            (
-                GLES,
-                b"nativeDraw",
-                b"(Ljava/lang/Object;[F[I[F[FII[F[F[B[SI[[Ljava/lang/Object;)Z",
-            ) => Some(Self::GlesDraw),
-            (GLES, b"downsample", b"([B[BIII)V") => Some(Self::GlesDownsample),
-            (GLES, b"nativeRead", b"(Ljava/lang/Object;IIII[I)Z") => Some(Self::GlesRead),
-            (MASCOT, b"targetPixels", b"(Ljavax/microedition/lcdui/Graphics;)I") => {
-                Some(Self::MascotTargetPixels)
-            }
-            (MASCOT_TEXTURE, b"validBitmap", b"([B)Z") => Some(Self::MascotValidBitmap),
-            (MASCOT_FIGURE, b"load", b"([B)[I") => Some(Self::MascotLoadFigure),
-            (MASCOT_ACTION, b"load", b"([B)[I") => Some(Self::MascotLoadActionTable),
-            (
-                MASCOT,
-                b"drawModel",
-                b"(Ljavax/microedition/lcdui/Graphics;[F[I[I[IIILjava/lang/Object;[BZ)Z",
-            ) => Some(Self::MascotDrawFigure),
-            (MASCOT, b"drawBatch", b"(Ljavax/microedition/lcdui/Graphics;[F[I[I[I[I[I[B[BZ)Z") => {
-                Some(Self::MascotDraw)
             }
             (
                 b"javax/microedition/media/control/KiloxToneControl",
@@ -393,7 +272,10 @@ impl NativeId {
                 b"playAlertSound",
                 b"(Ljavax/microedition/lcdui/Display;I)Z",
             ) => Some(Self::LcduiAlertPlaySound),
-            _ => vfs::resolve(owner, name, descriptor),
+            _ => environment
+                .profile_factory
+                .native_bindings()
+                .and_then(|bindings| (bindings.resolve)(owner, name, descriptor)),
         }
     }
 

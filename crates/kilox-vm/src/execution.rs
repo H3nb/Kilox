@@ -11,6 +11,8 @@ mod midp_net_rms;
 mod midp_profile;
 mod midp_ui;
 mod natives;
+#[doc(hidden)]
+pub mod profile_native;
 mod snapshot;
 mod vm;
 
@@ -58,6 +60,10 @@ pub const LARGE_MIDLET_HEAP_USER_INSTANCE_FIELD_SLOTS: usize = 262_144;
 pub const MAX_VIRTUAL_NANOS: u64 = i64::MAX as u64;
 pub const MIDLET_SCHEDULER_QUANTUM: u8 = 255;
 
-fn bundle_profile_factory() -> vm::ProfileFactory {
+#[doc(hidden)]
+pub use vm::ProfileFactory;
+
+#[doc(hidden)]
+pub fn bundle_profile_factory() -> ProfileFactory {
     midp_profile::factory()
 }

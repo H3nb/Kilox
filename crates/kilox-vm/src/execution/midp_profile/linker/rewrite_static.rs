@@ -97,7 +97,7 @@ pub(super) fn rewrite_invoke_static<'bytes>(
     }
     if let Some(call) = http_connection::open_call(target_owner, name, descriptor) {
         let mut queue = bundle_queue!();
-        instruction.op = natives::vfs::lower_connector_call(
+        instruction.op = http_connection::lower_connector_call(
             &mut queue,
             target_owner,
             name,
@@ -218,7 +218,7 @@ pub(super) fn rewrite_invoke_static<'bytes>(
             .class_name(declaring_owner)
             .expect("known native owner");
         if environment.is_bootstrap_class(declaring_owner)
-            && natives::NativeId::resolve(owner_name, name, descriptor).is_some()
+            && natives::NativeId::resolve(environment, owner_name, name, descriptor).is_some()
         {
             // Fall through to enqueue and invoke the registered classlib native wrapper.
         } else {

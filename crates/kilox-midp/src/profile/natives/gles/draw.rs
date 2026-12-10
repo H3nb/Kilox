@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::super::Renderer3dSlot;
-use super::{array_index, float_array, integer, intersect, pipeline, raster_state, rectangle};
+use super::{float_array, integer, intersect, pipeline, raster_state, rectangle};
 use super::{target, texture};
-use crate::execution::vm::{ExecutionError, IntMachine, ObjectBody, Value};
 use kilox_host::{BlendFactor, DrawBatch3d, PrimitiveKind, Renderer3d};
+use kilox_vm::execution::profile_native::{self, ArrayView};
+use kilox_vm::execution::{ExecutionError, IntMachine, Value};
 
 pub(super) fn clear(machine: &mut IntMachine, args: &[Value]) -> Result<bool, ExecutionError> {
     let Some(target) = target::Info::resolve(machine, args[0]) else {
@@ -28,23 +28,11 @@ pub(super) fn clear(machine: &mut IntMachine, args: &[Value]) -> Result<bool, Ex
     }
     let write_color = mask & 0x4000 != 0 && color_mask != 0;
     let write_depth = mask & 0x0100 != 0 && state[8] & 2 != 0;
-    let on_screen = matches!(target.place, super::super::render_target::Place::Screen(_));
+    let on_screen = target.is_screen();
     if on_screen && write_color {
-        if let Some(profile) = machine.profile.midp_mut() {
-            if let Some(screen) = profile
-                .renderer_3d
-                .as_deref_mut()
-                .and_then(|renderer| renderer.resident_screen())
-            {
-                profile
-                    .ui
-                    .as_mut()
-                    .ok_or(ExecutionError::InvalidHeapState)?
-                    .flush_screen_layer(screen)?;
-            }
-        }
+        profile_native::flush_screen_layer(machine)?;
     }
-    let mut renderer = machine.profile.renderer_slot()?.take();
+    let mut renderer = profile_native::exchange_renderer(machine, None)?;
     let resident = if on_screen {
         renderer
             .as_deref_mut()
@@ -63,7 +51,7 @@ pub(super) fn clear(machine: &mut IntMachine, args: &[Value]) -> Result<bool, Ex
                 let Value::Object(owner) = args[1] else {
                     return Err(ExecutionError::InvalidHeapState);
                 };
-                screen.clear_depth(owner.0, area, f32::from_bits(depth_value))?;
+                screen.clear_depth(owner.logical_id(), area, f32::from_bits(depth_value))?;
             }
             if write_color {
                 screen.clear_color(surface, area, color, color_mask)?;
@@ -84,25 +72,17 @@ pub(super) fn clear(machine: &mut IntMachine, args: &[Value]) -> Result<bool, Ex
         }
         Ok(())
     });
-    *machine.profile.renderer_slot()? = renderer;
+    profile_native::exchange_renderer(machine, renderer)?;
     if gpu_color {
-        machine
-            .profile
-            .ui_mut()
-            .ok_or(ExecutionError::InvalidHeapState)?
-            .mark_screen_rendered();
+        profile_native::mark_screen_rendered(machine)?;
     }
     result
 }
 
 pub(super) fn draw(machine: &mut IntMachine, args: &[Value]) -> Result<bool, ExecutionError> {
-    let mut renderer = machine
-        .profile
-        .renderer_slot()?
-        .take()
-        .unwrap_or_else(Renderer3dSlot::default_software);
+    let mut renderer = profile_native::take_renderer(machine)?;
     let result = draw_with_renderer(machine, args, &mut *renderer);
-    *machine.profile.renderer_slot()? = Some(renderer);
+    profile_native::set_renderer(machine, renderer)?;
     result
 }
 
@@ -152,8 +132,7 @@ fn draw_with_renderer(
         )
         .ok_or(ExecutionError::InvalidHeapState)?;
     let colors = if args[9] != Value::Null {
-        let ObjectBody::ByteArray(bytes) = &machine.objects[array_index(machine, args[9])?].body
-        else {
+        let ArrayView::Bytes(bytes) = profile_native::array_view(machine, args[9])? else {
             return Err(ExecutionError::InvalidHeapState);
         };
         let mut colors = reserved(count)?;
@@ -173,8 +152,7 @@ fn draw_with_renderer(
     let indices = if args[10] != Value::Null {
         let n =
             usize::try_from(integer(args[11])?).map_err(|_| ExecutionError::InvalidHeapState)?;
-        let ObjectBody::ShortArray(words) = &machine.objects[array_index(machine, args[10])?].body
-        else {
+        let ArrayView::Shorts(words) = profile_native::array_view(machine, args[10])? else {
             return Err(ExecutionError::InvalidHeapState);
         };
         let mut indices = reserved(n)?;

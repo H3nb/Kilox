@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::{array_index, float_array, floats, integer, reserved};
-use crate::execution::vm::{ExecutionError, IntMachine, ObjectBody, ObjectId, Value};
+use super::{float_array, floats, integer, reserved};
 use kilox_host::{
     FilterMode, PipelineState3d, Renderer3d, TexEnvMode, TextureCoords3d, TextureFormat3d,
     TextureId, TextureKey, TextureUnitState, WrapMode, MAX_TEX_UNITS,
 };
+use kilox_vm::execution::profile_native::{self, ArrayView};
+use kilox_vm::execution::{ExecutionError, IntMachine, ObjectId, Value};
 
 const MAX_LEVELS: usize = 11;
 
@@ -24,15 +25,15 @@ impl Coordinates {
 }
 
 fn references(machine: &IntMachine, value: Value) -> Result<&[ObjectId], ExecutionError> {
-    match &machine.objects[array_index(machine, value)?].body {
-        ObjectBody::ReferenceArray(values) => Ok(values),
+    match profile_native::array_view(machine, value)? {
+        ArrayView::References(values) => Ok(values),
         _ => Err(ExecutionError::InvalidHeapState),
     }
 }
 
 fn pixels(machine: &IntMachine, id: ObjectId) -> Result<&[i8], ExecutionError> {
-    match &machine.objects[array_index(machine, Value::Object(id))?].body {
-        ObjectBody::ByteArray(values) => Ok(values),
+    match profile_native::array_view(machine, Value::Object(id))? {
+        ArrayView::Bytes(values) => Ok(values),
         _ => Err(ExecutionError::InvalidHeapState),
     }
 }
@@ -53,7 +54,7 @@ pub(super) fn prepare(
         return Err(ExecutionError::InvalidHeapState);
     }
     for (unit, &data) in units.iter().enumerate() {
-        if data.0 == 0 {
+        if data.logical_id() == 0 {
             continue;
         }
         let &[description, levels, coordinates, env_color] =
@@ -61,19 +62,21 @@ pub(super) fn prepare(
         else {
             return Err(ExecutionError::InvalidHeapState);
         };
-        let ObjectBody::IntArray(description) =
-            &machine.objects[array_index(machine, Value::Object(description))?].body
+        let ArrayView::Ints(description) =
+            profile_native::array_view(machine, Value::Object(description))?
         else {
             return Err(ExecutionError::InvalidHeapState);
         };
         // See GlesTextureUnit.prepare for the guest transfer layout.
         let &[width, height, format, wrap_s, wrap_t, min, mag, env, version_lo, version_hi, mips, n] =
-            description.as_ref()
+            description
         else {
             return Err(ExecutionError::InvalidHeapState);
         };
         let key = TextureKey {
-            id: TextureId::Gles { levels: levels.0 },
+            id: TextureId::Gles {
+                levels: levels.logical_id(),
+            },
             version: (u64::from(version_hi as u32) << 32) | u64::from(version_lo as u32),
         };
         if !renderer.has_texture(key) {
@@ -165,8 +168,6 @@ fn filter(value: i32) -> FilterMode {
 }
 
 pub(super) fn downsample(machine: &mut IntMachine, args: &[Value]) -> Result<(), ExecutionError> {
-    let source = array_index(machine, args[0])?;
-    let dest = array_index(machine, args[1])?;
     let [width, height, components] =
         [args[2], args[3], args[4]].map(|value| integer(value).map(|n| n as usize));
     let (width, height, components) = (width?, height?, components?);
@@ -178,15 +179,7 @@ pub(super) fn downsample(machine: &mut IntMachine, args: &[Value]) -> Result<(),
     if !(1..=4).contains(&components) || width == 0 || height == 0 || src_len.is_none() {
         return Err(ExecutionError::InvalidHeapState);
     }
-    let [source, dest] = machine
-        .objects
-        .get_disjoint_mut([source, dest])
-        .map_err(|_| ExecutionError::InvalidHeapState)?;
-    let (ObjectBody::ByteArray(source), ObjectBody::ByteArray(dest)) =
-        (&source.body, &mut dest.body)
-    else {
-        return Err(ExecutionError::InvalidHeapState);
-    };
+    let (source, dest) = profile_native::byte_array_pair(machine, args[0], args[1])?;
     if Some(source.len()) != src_len || dest.len() != out_width * out_height * components {
         return Err(ExecutionError::InvalidHeapState);
     }

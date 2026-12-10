@@ -13,7 +13,7 @@ use super::*;
 /// vendor classes without duplicating hardcoded allowlists.
 pub fn supported_standard_classes(bundles: &[ClasslibBundle]) -> BTreeSet<String> {
     let mut env = ClassEnvironment::bootstrap();
-    crate::execution::bundle_profile_factory()
+    classlib::profile_factory(bundles)
         .bootstrap()
         .register_standard_classes(&mut env);
 

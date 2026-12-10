@@ -1,17 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::execution::vm::MidpClass;
 use kilox_host::{
     RenderError3d, RenderTarget3d, RenderTargetId, Renderer3d, Surface, TextureFormat3d,
 };
-
-use crate::execution::vm::NativeFault;
-use crate::execution::vm::{
-    object_index, ArrayKind, ClassId, ExecutionError, GraphicsTarget, IntMachine, ObjectBody, Value,
+use kilox_vm::execution::profile_native::{
+    self, m3g_pass, ArrayKind, ArrayView, ClassId, NativeFault,
 };
-
-use super::super::Renderer3dSlot;
-use super::M3gRuntime;
+use kilox_vm::execution::{ExecutionError, IntMachine, Value};
 
 const M3G_IMAGE_ALPHA: i32 = 96;
 const M3G_IMAGE_LUMINANCE: i32 = 97;
@@ -19,7 +14,7 @@ const M3G_IMAGE_LUMINANCE_ALPHA: i32 = 98;
 const M3G_IMAGE_RGB: i32 = 99;
 const M3G_IMAGE_RGBA: i32 = 100;
 
-pub(in crate::execution) fn zlib_inflate(
+pub(in crate::profile::natives) fn zlib_inflate(
     machine: &mut IntMachine,
     frame_index: usize,
 ) -> Result<Option<Value>, NativeFault> {
@@ -39,7 +34,7 @@ pub(in crate::execution) fn zlib_inflate(
         .checked_add(len)
         .filter(|&end| end <= src_len)
         .ok_or(NativeFault::Guest(ClassId::IoException))?;
-    machine.array_allocation_budget(ArrayKind::Byte, expected)?;
+    profile_native::check_array_allocation(machine, ArrayKind::Byte, expected)?;
     let compressed: Vec<u8> = byte_array_slice(machine, src_val)?[offset..end]
         .iter()
         .map(|&byte| byte as u8)
@@ -51,8 +46,10 @@ pub(in crate::execution) fn zlib_inflate(
         return Err(NativeFault::Guest(ClassId::IoException));
     }
 
-    let arr_id =
-        machine.install_byte_array(inflated.into_iter().map(|byte| byte as i8).collect())?;
+    let arr_id = profile_native::install_byte_array(
+        machine,
+        inflated.into_iter().map(|byte| byte as i8).collect(),
+    )?;
     Ok(Some(Value::Object(arr_id)))
 }
 
@@ -121,11 +118,7 @@ pub(super) fn local_value(
     frame_index: usize,
     slot: usize,
 ) -> Result<Value, NativeFault> {
-    machine.frames[frame_index]
-        .locals
-        .get(slot)
-        .copied()
-        .flatten()
+    profile_native::local(machine, frame_index, slot)
         .ok_or_else(|| ExecutionError::InvalidHeapState.into())
 }
 
@@ -141,62 +134,32 @@ pub(super) fn local_int(
 }
 
 pub(super) fn int_array_slice(machine: &IntMachine, value: Value) -> Result<&[i32], NativeFault> {
-    let Value::Object(id) = value else {
-        return Err(ExecutionError::InvalidHeapState.into());
-    };
-    let idx = object_index(&machine.objects, id).ok_or(ExecutionError::InvalidHeapState)?;
-    match &machine.objects[idx].body {
-        ObjectBody::IntArray(arr) => Ok(arr),
+    match profile_native::array_view(machine, value)? {
+        ArrayView::Ints(arr) => Ok(arr),
         _ => Err(ExecutionError::InvalidHeapState.into()),
     }
 }
 
 pub(super) fn float_array_slice(machine: &IntMachine, value: Value) -> Result<&[u32], NativeFault> {
-    let Value::Object(id) = value else {
-        return Err(ExecutionError::InvalidHeapState.into());
-    };
-    let idx = object_index(&machine.objects, id).ok_or(ExecutionError::InvalidHeapState)?;
-    match &machine.objects[idx].body {
-        ObjectBody::FloatArray(arr) => Ok(arr),
+    match profile_native::array_view(machine, value)? {
+        ArrayView::Floats(arr) => Ok(arr),
         _ => Err(ExecutionError::InvalidHeapState.into()),
     }
 }
 
 pub(super) fn byte_array_slice(machine: &IntMachine, value: Value) -> Result<&[i8], NativeFault> {
-    let Value::Object(id) = value else {
-        return Err(ExecutionError::InvalidHeapState.into());
-    };
-    let idx = object_index(&machine.objects, id).ok_or(ExecutionError::InvalidHeapState)?;
-    match &machine.objects[idx].body {
-        ObjectBody::ByteArray(arr) => Ok(arr),
+    match profile_native::array_view(machine, value)? {
+        ArrayView::Bytes(arr) => Ok(arr),
         _ => Err(ExecutionError::InvalidHeapState.into()),
     }
 }
 
 pub(super) fn short_array_slice(machine: &IntMachine, value: Value) -> Result<&[i16], NativeFault> {
-    let Value::Object(id) = value else {
-        return Err(ExecutionError::InvalidHeapState.into());
-    };
-    let idx = object_index(&machine.objects, id).ok_or(ExecutionError::InvalidHeapState)?;
-    match &machine.objects[idx].body {
-        ObjectBody::ShortArray(arr) => Ok(arr),
+    match profile_native::array_view(machine, value)? {
+        ArrayView::Shorts(arr) => Ok(arr),
         _ => Err(ExecutionError::InvalidHeapState.into()),
     }
 }
-pub(super) fn ensure_runtime(
-    machine: &mut IntMachine,
-) -> Result<(&mut M3gRuntime, &mut dyn Renderer3d), ExecutionError> {
-    let profile = machine
-        .profile
-        .midp_mut()
-        .ok_or(ExecutionError::UnsupportedClassOperation)?;
-    let rt = profile.m3g_runtime.get_or_insert_with(M3gRuntime::default);
-    let renderer = profile
-        .renderer_3d
-        .get_or_insert_with(Renderer3dSlot::default_software);
-    Ok((rt, &mut **renderer))
-}
-
 pub(super) fn resolve_target(
     machine: &mut IntMachine,
     renderer: &mut dyn Renderer3d,
@@ -211,17 +174,15 @@ pub(super) fn resolve_target(
         };
         let (width, height) = target.dimensions();
         let expected = RenderTarget3d::Offscreen {
-            id: RenderTargetId::M3gPixels(id.0),
+            id: RenderTargetId::M3gPixels(id.logical_id()),
             width,
             height,
         };
         if target != expected {
             return Err(RenderError3d::TargetMismatch.into());
         }
-        let idx = object_index(&machine.objects, id).ok_or(ExecutionError::InvalidHeapState)?;
-        let ObjectBody::ByteArray(bytes) = &mut machine.objects[idx].body else {
-            return Err(ExecutionError::InvalidHeapState.into());
-        };
+        let bytes =
+            profile_native::byte_array_mut(machine, id).ok_or(ExecutionError::InvalidHeapState)?;
         let bpp = m3g_color_components(format)?;
         if bytes.len() != width as usize * height as usize * bpp {
             return Err(RenderError3d::InvalidTexture.into());
@@ -233,68 +194,5 @@ pub(super) fn resolve_target(
         return Ok(());
     }
 
-    let g_idx = machine.lcdui_index(graphics, machine.midp_id(MidpClass::Graphics))?;
-    let place = {
-        let graphics_id = machine.objects[g_idx].id;
-        let Some(profile) = machine.profile_graphics(graphics_id) else {
-            return Err(ExecutionError::InvalidHeapState.into());
-        };
-        profile.target.clone()
-    };
-    let (actual, surface) = match place {
-        GraphicsTarget::Screen { .. } => {
-            let ui = machine
-                .profile
-                .ui_mut()
-                .ok_or(RenderError3d::TargetMismatch)?;
-            let (width, height) = ui.screen.dimensions();
-            let actual = RenderTarget3d::Screen { width, height };
-            if actual != target {
-                return Err(RenderError3d::TargetMismatch.into());
-            }
-            if let Some(screen) = renderer.resident_screen() {
-                ui.flush_screen_layer(screen)?;
-                screen.end_3d(target)?;
-                ui.mark_screen_rendered();
-                return Ok(());
-            }
-            (actual, &mut ui.screen)
-        }
-        GraphicsTarget::Image(image_id) => {
-            let index =
-                machine.lcdui_index(Value::Object(image_id), machine.midp_id(MidpClass::Image))?;
-            let image_slot =
-                match crate::execution::vm::profile_handle(&machine.objects[index].body) {
-                    Some((crate::execution::vm::TAG_IMAGE, slot)) => slot,
-                    _ => return Err(ExecutionError::InvalidHeapState.into()),
-                };
-            let Some(image) = machine.profile.arena_mut()?.image_mut(image_slot) else {
-                return Err(ExecutionError::InvalidHeapState.into());
-            };
-            let (width, height) = image.surface().dimensions();
-            let actual = RenderTarget3d::Offscreen {
-                id: RenderTargetId::LcduiImage(image_id.0),
-                width,
-                height,
-            };
-            if target != actual {
-                return Err(RenderError3d::TargetMismatch.into());
-            }
-            (
-                actual,
-                image
-                    .render_surface()
-                    .ok_or(RenderError3d::TargetMismatch)?,
-            )
-        }
-    };
-    if target != actual {
-        return Err(RenderError3d::TargetMismatch.into());
-    }
-    renderer.end_target(target, Some(surface))?;
-    for px in surface.pixels_mut_preserving_opacity() {
-        *px |= 0xff00_0000;
-    }
-    surface.set_known_opaque(true);
-    Ok(())
+    m3g_pass::end_lcd_target(machine, renderer, target, graphics)
 }

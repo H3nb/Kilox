@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Borrow VM-owned LCDUI color and depth attachments for immediate 3D draws.
 
+mod pixels;
+
 use crate::execution::midp_ui::screen_raster;
 use crate::execution::vm::{
     heap_object_mut, object_index, ExecutionError, GraphicsTarget, IntMachine, ObjectBody,
@@ -42,18 +44,15 @@ pub(in crate::execution::natives) fn place(machine: &IntMachine, value: Value) -
 }
 
 #[derive(Copy, Clone)]
-pub(in crate::execution::natives) struct Info {
+pub struct Info {
     pub(in crate::execution::natives) place: Place,
-    pub(in crate::execution::natives) size: (u32, u32),
-    pub(in crate::execution::natives) clip: Rect,
-    pub(in crate::execution::natives) kind: i32,
+    pub size: (u32, u32),
+    pub clip: Rect,
+    pub kind: i32,
 }
 
 impl Info {
-    pub(in crate::execution::natives) fn resolve(
-        machine: &IntMachine,
-        value: Value,
-    ) -> Option<Self> {
+    pub fn resolve(machine: &IntMachine, value: Value) -> Option<Self> {
         let place = place(machine, value)?;
         let (size, clip, kind) = match place {
             Place::Screen(canvas) => {
@@ -113,7 +112,7 @@ impl Info {
         }
     }
 
-    pub(in crate::execution::natives) fn with_draw(
+    pub fn with_draw(
         self,
         machine: &mut IntMachine,
         depth: Value,
@@ -189,7 +188,7 @@ impl Info {
         result
     }
 
-    pub(in crate::execution::natives) fn with_attachments(
+    pub fn with_attachments(
         self,
         machine: &mut IntMachine,
         depth: Value,
@@ -264,7 +263,7 @@ impl Info {
     }
 }
 
-pub(in crate::execution::natives) struct Immediate<'a> {
+pub struct Immediate<'a> {
     renderer: &'a mut dyn Renderer3d,
     target: RenderTarget3d,
     surface: &'a mut Surface,
@@ -275,7 +274,7 @@ pub(in crate::execution::natives) struct Immediate<'a> {
 }
 
 impl Immediate<'_> {
-    pub(in crate::execution::natives) fn clear_depth(&mut self) -> Result<(), ExecutionError> {
+    pub fn clear_depth(&mut self) -> Result<(), ExecutionError> {
         if let RenderTarget3d::Screen { width, height } = self.target {
             if let Some(screen) = self.renderer.resident_screen() {
                 screen.clear_depth(
@@ -293,7 +292,7 @@ impl Immediate<'_> {
         Ok(())
     }
 
-    pub(in crate::execution::natives) fn draw(
+    pub fn draw(
         &mut self,
         clip: Rect,
         state: &PipelineState3d,
