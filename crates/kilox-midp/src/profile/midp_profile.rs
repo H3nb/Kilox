@@ -41,12 +41,8 @@ impl VmProfile for MidpProfileState {
         self
     }
 
-    fn set_renderer_3d(
-        &mut self,
-        renderer: Box<dyn kilox_host::Renderer3d + Send>,
-        software: Option<crate::profile::native_api::RendererFactory>,
-    ) {
-        self.renderer_3d = Some(Renderer3dSlot::new(renderer, software));
+    fn set_renderer_3d(&mut self, renderer: Box<dyn kilox_host::Renderer3d + Send>) {
+        self.renderer_3d = Some(Renderer3dSlot::new(renderer));
     }
 
     fn uses_media_flag(&self) -> bool {

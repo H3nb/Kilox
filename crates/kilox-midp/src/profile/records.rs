@@ -372,3 +372,17 @@ fn read<const N: usize>(bytes: &mut &[u8]) -> Result<[u8; N], RecordError> {
     *bytes = rest;
     Ok(*word)
 }
+
+pub enum RmsMutation<'a> {
+    Create(&'a str),
+    DeleteStore(&'a str),
+    Add(&'a str, &'a [u8]),
+    Set(&'a str, u32, &'a [u8]),
+    DeleteRecord(&'a str, u32),
+}
+
+pub enum RmsServiceError {
+    Unavailable,
+    Record(RecordError),
+    Commit,
+}

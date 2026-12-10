@@ -3,13 +3,13 @@
 
 #[allow(unused_imports)]
 use crate::profile::extensions::*;
+use crate::records::{SessionRecords, MAX_WIRE_BYTES};
 use kilox_host::{PlatformRequest, PlatformRequestDisposition, Surface};
 use kilox_vm::execution::{
     read_activation_error, read_object_id, read_scheduler_failure_unchecked,
     write_activation_error, write_object_id, write_scheduler_failure, ExecutionError,
     StagedSchedulerSnapshot,
 };
-use kilox_vm::records::{SessionRecords, MAX_WIRE_BYTES};
 use kilox_vm::snapshot::{Decoder, Encoder, SnapshotError, SNAPSHOT_SCHEMA_VERSION};
 
 use super::midlet::Lifecycle;

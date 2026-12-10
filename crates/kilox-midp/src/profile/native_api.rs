@@ -12,13 +12,13 @@ use crate::profile::vm::{
 use kilox_vm::class_library::string::JavaString;
 use kilox_vm::execution::cldc::strings::StringFault;
 
+pub(crate) use crate::profile::natives::NativeId;
 pub use crate::profile::render_target::Info as RenderTarget;
 pub(crate) use crate::profile::vm::gc::AllocationNeed;
 pub(crate) use crate::profile::vm::ArrayKind;
 use crate::profile::vm::{heap_object, IntFrame, TraceCategory};
 pub(crate) use crate::profile::vm::{ClassId, NativeFault};
 use kilox_host::Point;
-pub use kilox_vm::execution::profile_native::{NativeId, RendererFactory};
 
 pub fn local(machine: &IntMachine, frame: usize, slot: usize) -> Option<Value> {
     machine
@@ -138,11 +138,11 @@ pub fn graphics_translation(machine: &IntMachine, id: ObjectId) -> Option<Point>
 }
 
 pub fn take_renderer(machine: &mut IntMachine) -> Result<Renderer3dSlot, ExecutionError> {
-    let factory = renderer_factory(machine);
-    match machine.profile.renderer_slot()?.take() {
-        Some(renderer) => Ok(renderer),
-        None => Renderer3dSlot::default_software(factory),
-    }
+    Ok(machine
+        .profile
+        .renderer_slot()?
+        .take()
+        .unwrap_or_else(Renderer3dSlot::default_software))
 }
 
 pub fn set_renderer(
@@ -314,24 +314,18 @@ use std::ops::{Deref, DerefMut};
 pub struct Renderer3dSlot {
     primary: Box<dyn kilox_host::Renderer3d + Send>,
     immediate_images: Option<Box<dyn kilox_host::Renderer3d + Send>>,
-    software: Option<RendererFactory>,
 }
 
 impl Renderer3dSlot {
-    pub(crate) fn new(
-        renderer: Box<dyn kilox_host::Renderer3d + Send>,
-        software: Option<RendererFactory>,
-    ) -> Self {
+    pub(crate) fn new(renderer: Box<dyn kilox_host::Renderer3d + Send>) -> Self {
         Self {
             primary: renderer,
             immediate_images: None,
-            software,
         }
     }
 
-    pub fn default_software(software: Option<RendererFactory>) -> Result<Self, ExecutionError> {
-        let factory = software.ok_or(ExecutionError::UnsupportedClassOperation)?;
-        Ok(Self::new(factory(), software))
+    pub fn default_software() -> Self {
+        Self::new(software_renderer())
     }
 
     pub fn for_mascot(
@@ -341,9 +335,7 @@ impl Renderer3dSlot {
         if matches!(target.place, crate::profile::render_target::Place::Image(_))
             && self.primary.prefers_cpu_immediate_images()
         {
-            if let Some(software) = self.software {
-                return &mut **self.immediate_images.get_or_insert_with(software);
-            }
+            return &mut **self.immediate_images.get_or_insert_with(software_renderer);
         }
         &mut *self.primary
     }
@@ -383,11 +375,6 @@ impl DerefMut for Renderer3dSlot {
     }
 }
 
-pub(crate) fn renderer_factory(machine: &IntMachine) -> Option<RendererFactory> {
-    machine
-        .program
-        .class_environment
-        .profile_factory
-        .native_bindings()
-        .map(|bindings| bindings.renderer)
+fn software_renderer() -> Box<dyn kilox_host::Renderer3d + Send> {
+    Box::new(kilox_3d::SoftwareRenderer3d::new())
 }

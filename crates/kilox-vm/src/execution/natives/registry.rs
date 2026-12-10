@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::execution::profile_native::ProfileNativeId;
 use crate::execution::vm::{
     parameter_local_slots, ClassEnvironment, ClassId, Instruction, MethodDeclaration,
     MethodProgram, Op, ReturnType, ValueType,
@@ -12,95 +13,12 @@ pub enum NativeId {
     RuntimeTotalMemory,
     ByteArrayOutputCapacity,
     ByteArrayOutputClosed,
-    NokiaCreateImage,
-    NokiaSetArgbColor,
-    NokiaGetAlphaComponent,
-    NokiaDrawImage,
-    NokiaDrawTriangle,
-    NokiaFillPolygon,
-    NokiaDrawIntPixels,
-    NokiaDrawShortPixels,
-    NokiaGetIntPixels,
-    NokiaGetShortPixels,
-    NokiaDeviceSetLights,
-    NokiaDeviceStartVibra,
-    NokiaDeviceStopVibra,
-    NokiaDeviceFlashLights,
-    NokiaDeviceGetUserInactivityTime,
-    NokiaDeviceResetUserInactivityTime,
-    NokiaClipboardCopy,
-    NokiaTouchIsSupported,
     ResolveInputStreamEncoding,
     ResolveLegacyEncoding,
     DecodeLegacyStep,
     EncodeLegacyChar,
-    MidletCheckPermission,
     FloatParse,
-    M3gBindTarget,
-    M3gReleaseTarget,
-    M3gClear,
-    M3gDrawBatch,
-    M3gZlibInflate,
-    GlesTargetInfo,
-    GlesMaxPixels,
-    GlesSameTarget,
-    GlesCanDraw,
-    GlesCopy,
-    GlesClear,
-    GlesDraw,
-    GlesRead,
-    GlesDownsample,
-    MascotTargetPixels,
-    MascotValidBitmap,
-    MascotDraw,
-    MascotLoadFigure,
-    MascotLoadActionTable,
-    MascotDrawFigure,
-    MediaToneSetSequence,
-    MediaSetRate,
-    MediaGetRate,
-    MediaSetTempo,
-    MediaGetTempo,
-    MediaSetPitch,
-    MediaGetPitch,
-    MediaMidiGetProgram,
-    MediaMidiGetChannelVolume,
-    MediaMidiSetProgram,
-    MediaMidiShortEvent,
-    MediaMidiLongEvent,
-    MediaMidiSetChannelVolume,
-    MediaSetStopTime,
-    MediaGetStopTime,
-    MediaMetaDataKeys,
-    MediaMetaDataValue,
-    NokiaSoundCreateFreq,
-    NokiaSoundCreateData,
-    RmsRecordIds,
-    RmsStoreVersion,
-    RmsStoreListeners,
-    LcduiItemNotifyDirty,
-    LcduiScreenNotifyDirty,
-    LcduiSnapshotImage,
-    LcduiEffectiveAlertTimeout,
-    LcduiAlertPlaySound,
-    VfsIsSupported,
-    VfsListRoots,
-    VfsOpenCheck,
-    VfsValidateStream,
-    VfsStatLong,
-    VfsDirectorySize,
-    VfsList,
-    VfsCreateFile,
-    VfsMkdir,
-    VfsDelete,
-    VfsRename,
-    VfsTruncate,
-    VfsSetAttr,
-    VfsSetFileConnection,
-    VfsPathPart,
-    VfsReadAt,
-    VfsWriteAt,
-    VfsSync,
+    Profile(ProfileNativeId),
 }
 
 impl NativeId {
@@ -134,147 +52,11 @@ impl NativeId {
             (b"java/lang/Float", b"nativeParseFloat", b"(Ljava/lang/String;)F") => {
                 Some(Self::FloatParse)
             }
-            (
-                b"javax/microedition/media/control/KiloxToneControl",
-                b"nativeSetSequence",
-                b"(Ljavax/microedition/media/Player;[B)V",
-            ) => Some(Self::MediaToneSetSequence),
-            (
-                b"javax/microedition/media/control/KiloxRateControl"
-                | b"javax/microedition/media/control/KiloxTempoControl",
-                b"nativeSetRate",
-                b"(Ljavax/microedition/media/Player;I)I",
-            ) => Some(Self::MediaSetRate),
-            (
-                b"javax/microedition/media/control/KiloxRateControl"
-                | b"javax/microedition/media/control/KiloxTempoControl",
-                b"nativeGetRate",
-                b"(Ljavax/microedition/media/Player;)I",
-            ) => Some(Self::MediaGetRate),
-            (
-                b"javax/microedition/media/control/KiloxTempoControl",
-                b"nativeSetTempo",
-                b"(Ljavax/microedition/media/Player;I)I",
-            ) => Some(Self::MediaSetTempo),
-            (
-                b"javax/microedition/media/control/KiloxTempoControl",
-                b"nativeGetTempo",
-                b"(Ljavax/microedition/media/Player;)I",
-            ) => Some(Self::MediaGetTempo),
-            (
-                b"javax/microedition/media/control/KiloxPitchControl",
-                b"nativeSetPitch",
-                b"(Ljavax/microedition/media/Player;I)I",
-            ) => Some(Self::MediaSetPitch),
-            (
-                b"javax/microedition/media/control/KiloxPitchControl",
-                b"nativeGetPitch",
-                b"(Ljavax/microedition/media/Player;)I",
-            ) => Some(Self::MediaGetPitch),
-            (
-                b"javax/microedition/media/control/KiloxMidiControl",
-                b"nativeGetProgram",
-                b"(Ljavax/microedition/media/Player;I)I",
-            ) => Some(Self::MediaMidiGetProgram),
-            (
-                b"javax/microedition/media/control/KiloxMidiControl",
-                b"nativeGetChannelVolume",
-                b"(Ljavax/microedition/media/Player;I)I",
-            ) => Some(Self::MediaMidiGetChannelVolume),
-            (
-                b"javax/microedition/media/control/KiloxMidiControl",
-                b"nativeSetProgram",
-                b"(Ljavax/microedition/media/Player;III)V",
-            ) => Some(Self::MediaMidiSetProgram),
-            (
-                b"javax/microedition/media/control/KiloxMidiControl",
-                b"nativeShortMidiEvent",
-                b"(Ljavax/microedition/media/Player;III)V",
-            ) => Some(Self::MediaMidiShortEvent),
-            (
-                b"javax/microedition/media/control/KiloxMidiControl",
-                b"nativeLongMidiEvent",
-                b"(Ljavax/microedition/media/Player;[BII)I",
-            ) => Some(Self::MediaMidiLongEvent),
-            (
-                b"javax/microedition/media/control/KiloxMidiControl",
-                b"nativeSetChannelVolume",
-                b"(Ljavax/microedition/media/Player;II)V",
-            ) => Some(Self::MediaMidiSetChannelVolume),
-            (
-                b"javax/microedition/media/control/KiloxStopTimeControl",
-                b"nativeSetStopTime",
-                b"(Ljavax/microedition/media/Player;J)V",
-            ) => Some(Self::MediaSetStopTime),
-            (
-                b"javax/microedition/media/control/KiloxStopTimeControl",
-                b"nativeGetStopTime",
-                b"(Ljavax/microedition/media/Player;)J",
-            ) => Some(Self::MediaGetStopTime),
-            (
-                b"javax/microedition/media/control/KiloxMetaDataControl",
-                b"nativeGetKeys",
-                b"(Ljavax/microedition/media/Player;)[Ljava/lang/String;",
-            ) => Some(Self::MediaMetaDataKeys),
-            (
-                b"javax/microedition/media/control/KiloxMetaDataControl",
-                b"nativeGetKeyValue",
-                b"(Ljavax/microedition/media/Player;Ljava/lang/String;)Ljava/lang/String;",
-            ) => Some(Self::MediaMetaDataValue),
-            (
-                b"com/nokia/mid/sound/Sound" | b"com/siemens/mp/game/Sound",
-                b"nativeCreateFreqPlayer",
-                b"(IJ)Ljavax/microedition/media/Player;",
-            ) => Some(Self::NokiaSoundCreateFreq),
-            (
-                b"com/nokia/mid/sound/Sound",
-                b"nativeCreateDataPlayer",
-                b"([BI)Ljavax/microedition/media/Player;",
-            ) => Some(Self::NokiaSoundCreateData),
-            (
-                b"javax/microedition/rms/RecordEnumerationImpl",
-                b"recordIds",
-                b"(Ljavax/microedition/rms/RecordStore;)[I",
-            ) => Some(Self::RmsRecordIds),
-            (
-                b"javax/microedition/rms/RecordEnumerationImpl",
-                b"storeVersion",
-                b"(Ljavax/microedition/rms/RecordStore;Z)J",
-            ) => Some(Self::RmsStoreVersion),
-            (
-                b"javax/microedition/rms/RecordStoreEvents",
-                b"listeners",
-                b"(Ljavax/microedition/rms/RecordStore;)[Ljavax/microedition/rms/RecordListener;",
-            ) => Some(Self::RmsStoreListeners),
-            (
-                b"javax/microedition/lcdui/LcduiBridge",
-                b"notifyItemDirty",
-                b"(Ljavax/microedition/lcdui/Item;)V",
-            ) => Some(Self::LcduiItemNotifyDirty),
-            (
-                b"javax/microedition/lcdui/LcduiBridge",
-                b"notifyScreenDirty",
-                b"(Ljavax/microedition/lcdui/Screen;ZZ)V",
-            ) => Some(Self::LcduiScreenNotifyDirty),
-            (
-                b"javax/microedition/lcdui/LcduiBridge",
-                b"snapshotImage",
-                b"(Ljavax/microedition/lcdui/Image;)Ljavax/microedition/lcdui/Image;",
-            ) => Some(Self::LcduiSnapshotImage),
-            (
-                b"javax/microedition/lcdui/LcduiBridge",
-                b"effectiveAlertTimeout",
-                b"(Ljavax/microedition/lcdui/Alert;I)I",
-            ) => Some(Self::LcduiEffectiveAlertTimeout),
-            (
-                b"javax/microedition/lcdui/LcduiBridge",
-                b"playAlertSound",
-                b"(Ljavax/microedition/lcdui/Display;I)Z",
-            ) => Some(Self::LcduiAlertPlaySound),
             _ => environment
                 .profile_factory
                 .native_bindings()
-                .and_then(|bindings| (bindings.resolve)(owner, name, descriptor)),
+                .and_then(|bindings| (bindings.resolve)(owner, name, descriptor))
+                .map(Self::Profile),
         }
     }
 
@@ -283,107 +65,19 @@ impl NativeId {
         environment: &ClassEnvironment,
     ) -> Option<ValueType> {
         match self {
-            Self::NokiaSetArgbColor
-            | Self::ByteArrayOutputClosed
-            | Self::NokiaDrawImage
-            | Self::NokiaDrawTriangle
-            | Self::NokiaFillPolygon
-            | Self::NokiaDrawIntPixels
-            | Self::NokiaDrawShortPixels
-            | Self::NokiaGetIntPixels
-            | Self::NokiaGetShortPixels
-            | Self::NokiaDeviceSetLights
-            | Self::NokiaDeviceStartVibra
-            | Self::NokiaDeviceStopVibra
-            | Self::NokiaDeviceFlashLights
-            | Self::NokiaDeviceResetUserInactivityTime
-            | Self::NokiaClipboardCopy
-            | Self::M3gBindTarget
-            | Self::M3gReleaseTarget
-            | Self::M3gClear
-            | Self::M3gDrawBatch
-            | Self::GlesDownsample
-            | Self::MediaToneSetSequence
-            | Self::MediaMidiSetProgram
-            | Self::MediaMidiShortEvent
-            | Self::MediaMidiSetChannelVolume
-            | Self::MediaSetStopTime => None,
-            Self::RuntimeFreeMemory
-            | Self::RuntimeTotalMemory
-            | Self::DecodeLegacyStep
-            | Self::RmsStoreVersion
-            | Self::MediaGetStopTime => Some(ValueType::Long),
-            Self::MediaMetaDataKeys => environment
-                .reference_array_of(ClassId::String)
-                .map(ValueType::Reference),
-            Self::MediaMetaDataValue => Some(ValueType::Reference(ClassId::String)),
-            Self::NokiaCreateImage => environment
-                .id_for_name(b"javax/microedition/lcdui/Image")
-                .map(ValueType::Reference),
-            Self::NokiaSoundCreateFreq | Self::NokiaSoundCreateData => environment
-                .id_for_name(b"javax/microedition/media/Player")
-                .map(ValueType::Reference),
-            Self::M3gZlibInflate => Some(ValueType::Reference(ClassId::ByteArray)),
-            Self::MascotLoadFigure | Self::MascotLoadActionTable | Self::RmsRecordIds => {
-                Some(ValueType::Reference(ClassId::IntArray))
-            }
-            Self::RmsStoreListeners => environment
-                .id_for_name(b"[Ljavax/microedition/rms/RecordListener;")
-                .map(ValueType::Reference),
-            Self::FloatParse => Some(ValueType::Float),
-            Self::NokiaGetAlphaComponent
-            | Self::NokiaDeviceGetUserInactivityTime
-            | Self::NokiaTouchIsSupported
-            | Self::ByteArrayOutputCapacity
-            | Self::ResolveInputStreamEncoding
-            | Self::ResolveLegacyEncoding
-            | Self::EncodeLegacyChar
-            | Self::MidletCheckPermission
-            | Self::GlesTargetInfo
-            | Self::GlesMaxPixels
-            | Self::GlesSameTarget
-            | Self::GlesCanDraw
-            | Self::GlesCopy
-            | Self::GlesClear
-            | Self::GlesDraw
-            | Self::GlesRead
-            | Self::MascotTargetPixels
-            | Self::MascotValidBitmap
-            | Self::MascotDraw
-            | Self::MascotDrawFigure
-            | Self::MediaSetRate
-            | Self::MediaGetRate
-            | Self::MediaSetTempo
-            | Self::MediaGetTempo
-            | Self::MediaSetPitch
-            | Self::MediaGetPitch
-            | Self::MediaMidiGetProgram
-            | Self::MediaMidiGetChannelVolume
-            | Self::MediaMidiLongEvent
-            | Self::LcduiEffectiveAlertTimeout
-            | Self::LcduiAlertPlaySound => Some(ValueType::Int),
-            Self::LcduiSnapshotImage => environment
-                .id_for_name(b"javax/microedition/lcdui/Image")
-                .map(ValueType::Reference),
-            Self::LcduiItemNotifyDirty
-            | Self::LcduiScreenNotifyDirty
-            | Self::VfsCreateFile
-            | Self::VfsMkdir
-            | Self::VfsDelete
-            | Self::VfsTruncate
-            | Self::VfsSetAttr
-            | Self::VfsSync => None,
-            Self::VfsIsSupported | Self::VfsReadAt | Self::VfsWriteAt => Some(ValueType::Int),
-            Self::VfsValidateStream | Self::VfsStatLong | Self::VfsDirectorySize => {
+            Self::ByteArrayOutputClosed => None,
+            Self::RuntimeFreeMemory | Self::RuntimeTotalMemory | Self::DecodeLegacyStep => {
                 Some(ValueType::Long)
             }
-            Self::VfsOpenCheck
-            | Self::VfsRename
-            | Self::VfsSetFileConnection
-            | Self::VfsPathPart => Some(ValueType::Reference(ClassId::String)),
-            Self::VfsListRoots | Self::VfsList => environment
-                .reference_array_of(ClassId::String)
-                .map(ValueType::Reference),
+            Self::FloatParse => Some(ValueType::Float),
+            Self::ByteArrayOutputCapacity
+            | Self::ResolveInputStreamEncoding
+            | Self::ResolveLegacyEncoding
+            | Self::EncodeLegacyChar => Some(ValueType::Int),
+            Self::Profile(index) => environment
+                .profile_factory
+                .native_bindings()
+                .and_then(|bindings| (bindings.result)(index, environment)),
         }
     }
 }

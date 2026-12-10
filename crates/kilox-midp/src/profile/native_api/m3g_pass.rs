@@ -77,7 +77,6 @@ pub fn begin_lcd_target(
     depth_buffer: bool,
     overwrite: bool,
 ) -> Result<(), NativeFault> {
-    let software = crate::profile::native_api::renderer_factory(machine);
     match prepared.graphics {
         GraphicsTarget::Screen { .. } => {
             let profile = machine
@@ -94,7 +93,7 @@ pub fn begin_lcd_target(
             };
             let rt = profile.m3g_runtime.get_or_insert_with(M3gRuntime::default);
             if profile.renderer_3d.is_none() {
-                profile.renderer_3d = Some(Renderer3dSlot::default_software(software)?);
+                profile.renderer_3d = Some(Renderer3dSlot::default_software());
             }
             let renderer = profile
                 .renderer_3d
@@ -134,7 +133,7 @@ pub fn begin_lcd_target(
             let initial = (!overwrite).then_some(image.surface());
             let rt = profile.m3g_runtime.get_or_insert_with(M3gRuntime::default);
             if profile.renderer_3d.is_none() {
-                profile.renderer_3d = Some(Renderer3dSlot::default_software(software)?);
+                profile.renderer_3d = Some(Renderer3dSlot::default_software());
             }
             let renderer = profile
                 .renderer_3d
@@ -235,14 +234,13 @@ pub fn exchange_runtime(
 pub fn ensure_runtime(
     machine: &mut IntMachine,
 ) -> Result<(&mut M3gRuntime, &mut dyn Renderer3d), ExecutionError> {
-    let software = crate::profile::native_api::renderer_factory(machine);
     let profile = machine
         .profile
         .midp_mut()
         .ok_or(ExecutionError::UnsupportedClassOperation)?;
     let rt = profile.m3g_runtime.get_or_insert_with(M3gRuntime::default);
     if profile.renderer_3d.is_none() {
-        profile.renderer_3d = Some(Renderer3dSlot::default_software(software)?);
+        profile.renderer_3d = Some(Renderer3dSlot::default_software());
     }
     let renderer = profile
         .renderer_3d

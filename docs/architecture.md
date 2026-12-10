@@ -22,9 +22,9 @@ kilox/
 │   ├── kilox-3d/          # Shared fixed-function software 3D rasterizer (M3G, GLES, Mascot Capsule)
 │   ├── kilox-audio/       # Media decoders, PCM resampler/mixer, SF2 MIDI synthesizer (optional `aac` and `std-fs`)
 │   ├── kilox-vm/          # Core VM engine (`execution/{vm,cldc,snapshot,natives}`):
-│   │                      # CLDC classlib, native registry, VM snapshot codec, and in-memory RMS records
+│   │                      # CLDC classlib, native dispatch, and VM snapshot codec
 │   ├── kilox-midp/        # MIDP profile bindings and session layer: HeadlessSession, MidletRuntime, DeviceProfile,
-│   │                      # timeline, pacing, wall_clock, resource_streams, and optional `fs` RecordSlot
+│   │                      # timeline, resource streams, in-memory RMS, and optional `fs` RecordSlot
 │   ├── kilox-ffi/         # Thin, zero-`std::fs`, `'static + Send` KiloxEngine facade (UniFFI/WASM/C ready)
 │   ├── kilox-wgpu/        # WGSL presentation and native scalable Renderer3d
 │   ├── kilox-android/     # JNI token ownership and app-private RMS host adapter
@@ -51,7 +51,7 @@ The VM engine sources under `crates/kilox-vm/src/execution/vm/` are grouped by r
 
 ## Profile Boundary Target & Remaining Technical Debt
 
-- **Current VM boundary.** `kilox-midp` owns MIDlet sessions, M3G, GLES, Mascot Capsule, Nokia device and drawing bindings, and JSR-75 native file operations. It supplies a software renderer through its classlib profile. `kilox-vm` owns the shared bundle loader, interpreter, heap, and monitors. It has no graphics, 3D, or audio dependencies. The MIDP profile supplies LCDUI, MMAPI, RMS, and HTTP runtime state and snapshot codecs from `kilox-midp/src/profile/`. CLDC 1.0/1.1 is the baseline for MIDP and future DoJa and WIPI-Java profiles.
+- **Current VM boundary.** `kilox-vm` owns the CLDC library, shared bundle loader, interpreter, heap, and monitors. `kilox-midp/src/profile/` owns MIDP property defaults, LCDUI, MMAPI, HTTP, RMS storage and codecs, plus the M3G, GLES, Mascot Capsule, Nokia, and JSR-75 bindings. The MIDP profile registers its own native IDs, return types, and allocation budgets behind the VM's opaque profile-native IDs. CLDC 1.0/1.1 is the baseline for MIDP and future DoJa and WIPI-Java profiles.
 
 - **VM profile boundary:** Each program selects a profile at preparation. Plain CLDC programs use zero-sized `NoProfile`. MIDP bundle preparation selects `midp_classlib_bundles()` or passes `midp_profile_bundle()` alongside caller-selected Java archives. The MIDP adapter owns its class linking policies, per-call dispatch, scheduler events, GC roots, and profile state in snapshots. The interpreter and verifier identify profile calls by opaque IDs backed by a signature table in the prepared program.
 - **Legacy Java boundaries:** Classlib owns `RecordEnumeration`, `RecordEnumerationImpl`, `RecordFilter`, `RecordComparator`, and `RecordStoreEvents` dispatch; `RecordStore` retains its VM binding with three thin native hooks (`RmsRecordIds`, `RmsStoreVersion`, `RmsStoreListeners`) and listener ownership. `StringBuffer` stores an ordinary `char[]`. `String(StringBuffer)` takes a synchronized snapshot through `toString`. `Timer` and `TimerTask` own their queue in Java. Their worker uses guest `Thread` and `Object.wait(long)`, making pending deadlines visible through the scheduler's existing monitor waits. A later schedule can restart the worker after an empty queue. `Random`, `Hashtable`, `Vector`/`Stack`, `Layer`/`Sprite`, and all high-level LCDUI widgets (`Alert`/`AlertType`, `List`, `Choice`/`ChoiceGroup`, `StringItem`, `TextField`, `TextBox`, `Gauge`, `DateField`, `CustomItem`, `ImageItem`, `Spacer`) run from classlib as ordinary `ObjectBody::Instance` objects and render/interact through `alert.rs`, `choice.rs`, `list.rs`, `ui_displayable.rs`, and `form_items.rs` via thin `LcduiBridge` hooks. Base stream classes (`InputStream`, `OutputStream`, `Reader`, `Writer`, `OutputStreamWriter`), `RecordStore`, `HttpConnection`, and core native LCDUI handles (`Display`, `Displayable`/`Screen`/`Item`, `Form`, `Canvas`, `Graphics`, `Image`, `Font`) retain VM bindings.

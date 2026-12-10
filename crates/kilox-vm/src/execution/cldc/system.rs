@@ -88,40 +88,11 @@ fn property<'a>(
         Some(b"CLDC-1.1")
     } else if matches(b"microedition.platform") {
         Some(b"Kilox")
-    } else if matches(b"microedition.profiles") && environment.application_base.is_some() {
-        Some(b"MIDP-2.1")
-    } else if (matches(b"microedition.m3g.version") || matches(b"microedition.media.version"))
-        && environment.application_base.is_some()
-    {
-        Some(b"1.1")
-    } else if environment.application_base.is_some() && matches(b"supports.mixing") {
-        Some(b"true")
-    } else if environment.application_base.is_some() && matches(b"supports.audio.capture") {
-        Some(
-            if services.is_some_and(SessionServiceHandler::audio_capture_supported) {
-                b"true"
-            } else {
-                b"false"
-            },
-        )
-    } else if environment.application_base.is_some() && matches(b"supports.video.capture") {
-        Some(
-            if services.is_some_and(SessionServiceHandler::video_capture_supported) {
-                b"true"
-            } else {
-                b"false"
-            },
-        )
-    } else if environment.application_base.is_some() && matches(b"supports.recording") {
-        Some(
-            if services.is_some_and(SessionServiceHandler::media_recording_supported) {
-                b"true"
-            } else {
-                b"false"
-            },
-        )
     } else {
-        None
+        environment
+            .profile_factory
+            .bootstrap()
+            .default_system_property(environment, services, key)
     }
 }
 

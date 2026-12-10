@@ -17,6 +17,26 @@ pub(super) fn invoke(
     services: Option<&dyn SessionServiceHandler>,
 ) -> Result<Option<Value>, NativeFault> {
     match id {
+        NativeId::MidletCheckPermission => {
+            let permission = machine.frames[frame_index]
+                .locals
+                .get(1)
+                .copied()
+                .flatten()
+                .unwrap_or(Value::Null);
+            if permission == Value::Null {
+                return Ok(Some(Value::Int(0)));
+            }
+            let text = machine
+                .string_value(permission)
+                .map_err(|error| match error {
+                    strings::StringFault::Guest(class) => NativeFault::Guest(class),
+                    strings::StringFault::Host(reason) => NativeFault::Host(reason),
+                })?;
+            Ok(Some(Value::Int(services.map_or(0, |service| {
+                service.check_permission(text.as_units())
+            }))))
+        }
         NativeId::MediaToneSetSequence => invoke_tone_set_sequence(machine, frame_index),
         NativeId::MediaSetRate
         | NativeId::MediaGetRate
@@ -137,7 +157,7 @@ pub(super) fn allocation_need(
             frame,
             objects,
             machine.profile.arena(),
-            services.and_then(SessionServiceHandler::rms_records),
+            services.and_then(rms::session_records),
         )),
         NativeId::RmsStoreListeners => Some(rms::store_listeners_allocation(
             frame,

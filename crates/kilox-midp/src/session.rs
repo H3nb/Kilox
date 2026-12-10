@@ -21,6 +21,7 @@ mod wall_clock;
 
 pub use crate::execution::{CallbackArgument, CallbackEntry};
 pub use crate::execution::{MidletHeapLimits, MidletHeapProfile};
+pub use crate::records::{RecordError, SessionRecords};
 pub use device::DeviceProfile;
 pub use headless::{HeadlessSession, SessionError};
 pub use kilox_host::InputEvent;
@@ -30,7 +31,6 @@ pub use kilox_host::{
     PlatformRequestPolicy, RecordStorage, RecordStorageError, VfsAccess, VfsLimits, VfsRoot,
     VirtualFileSystem,
 };
-pub use kilox_vm::records::{RecordError, SessionRecords};
 pub use midlet::{
     MidletError, MidletFault, MidletLimits, MidletOperation, MidletPackageError, MidletRuntime,
     MidletState,

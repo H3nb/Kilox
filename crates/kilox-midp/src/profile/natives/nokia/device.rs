@@ -7,10 +7,7 @@ const DEVICE_CONTROL_CLASS: &[u8] = b"com/nokia/mid/ui/DeviceControl";
 const DEVICE_BACKLIGHT_FIELD: &[u8] = b"backlightLevelPlusOne";
 const DEVICE_ACTIVITY_FIELD: &[u8] = b"lastActivityNanos";
 
-pub(in crate::profile::natives) fn device_backlight_level(
-    program: &IntProgram,
-    statics: &[Value],
-) -> Option<u8> {
+pub(crate) fn device_backlight_level(program: &IntProgram, statics: &[Value]) -> Option<u8> {
     let slot =
         native_api::static_field_slot(program, DEVICE_CONTROL_CLASS, DEVICE_BACKLIGHT_FIELD)?;
     match statics.get(slot)? {
@@ -19,7 +16,7 @@ pub(in crate::profile::natives) fn device_backlight_level(
     }
 }
 
-pub(in crate::profile::natives) fn record_user_activity(machine: &mut IntMachine, now_nanos: u64) {
+pub(crate) fn record_user_activity(machine: &mut IntMachine, now_nanos: u64) {
     native_api::set_native_static(
         machine,
         DEVICE_CONTROL_CLASS,

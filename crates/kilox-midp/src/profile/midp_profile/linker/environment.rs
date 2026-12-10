@@ -14,7 +14,10 @@ pub(super) fn register_bundle_classes(
     reference::register(environment, class_files);
     let http_referenced = http_connection::referenced(class_files);
     byte_io::register_classes(environment);
-    if midlet && !http_referenced && references_midlet_platform_request(class_files) {
+    if midlet
+        && !http_referenced
+        && super::lifecycle::references_midlet_platform_request(class_files)
+    {
         environment.enable_connection_not_found_exception();
     }
     byte_input::register_classes(
@@ -160,7 +163,7 @@ pub(super) fn install_bundle_methods(
             program_method: Some(methods.len()),
         };
         methods.push(Some(natives::build_method_program(
-            natives::NativeId::MidletCheckPermission,
+            crate::profile::natives::NativeId::MidletCheckPermission.in_vm(),
             environment.midp_id(MidpClass::Midlet),
             &permission,
             vec![ValueType::Reference(ClassId::String)],

@@ -174,16 +174,8 @@ impl SchedulerMachine {
         self.engine.profile.set_foreground_override(value);
     }
 
-    /// Installs a host-provided 3D rendering backend shared by M3G, OpenGL ES 1.1,
-    /// and Mascot Capsule v3.
+    /// Installs the host-provided rendering backend for the active profile.
     pub fn set_renderer_3d(&mut self, renderer: Box<dyn kilox_host::Renderer3d + Send>) {
-        let software = self
-            .engine
-            .program
-            .class_environment
-            .profile_factory
-            .native_bindings()
-            .map(|bindings| bindings.renderer);
-        self.engine.profile.set_renderer_3d(renderer, software);
+        self.engine.profile.set_renderer_3d(renderer);
     }
 }

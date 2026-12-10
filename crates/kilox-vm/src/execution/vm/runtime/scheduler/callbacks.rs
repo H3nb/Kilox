@@ -77,7 +77,10 @@ impl SchedulerMachine {
             .engine
             .resolve_host_handle(receiver)
             .ok_or(SchedulerActivationError::InvalidReceiver)?;
-        let argument = argument.into_owned(self.engine.host_object_scope)?;
+        let argument = argument.into_owned(
+            self.engine.host_object_scope,
+            &self.engine.program.class_environment,
+        )?;
         self.activate_typed_callback_owned(launch_index, receiver, name, argument)
     }
 
@@ -121,7 +124,10 @@ impl SchedulerMachine {
             .engine
             .resolve_host_handle(receiver)
             .ok_or(SchedulerActivationError::InvalidReceiver)?;
-        let argument = argument.into_owned(self.engine.host_object_scope)?;
+        let argument = argument.into_owned(
+            self.engine.host_object_scope,
+            &self.engine.program.class_environment,
+        )?;
         let (descriptor, _, _) = argument.into_frame_arguments();
         if self.engine.profile.has_presentation()
             && heap_object(&self.engine.objects, receiver).is_some_and(|object| {

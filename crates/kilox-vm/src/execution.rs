@@ -28,20 +28,19 @@ pub use snapshot::{
 };
 pub use vm::{
     last_prepare_error_detail, last_runtime_error_detail, supported_standard_classes,
-    CallbackArgument, CallbackEntry, ClasslibBundle, ExecutionError, HeapObjectDetail,
-    HeapObjectKind, HeapObjectSummary, HostBindingError, HostEventError, HostIdentity,
-    HostIdentityError, HostIdentityProvider, HostObjectHandle, HostOperation,
+    ApplicationNotification, CallbackArgument, CallbackEntry, ClasslibBundle, ExecutionError,
+    HeapObjectDetail, HeapObjectKind, HeapObjectSummary, HostBindingError, HostEventError,
+    HostIdentity, HostIdentityError, HostIdentityProvider, HostObjectHandle, HostOperation,
     HostPreconditionFailure, HostRequest, HostTerminalOutcome, HostToken, InspectError,
     InspectedField, InspectedValue, IntFrame, IntMachine, IntProgram, MidletHeapLimits,
-    MidletHeapProfile, MidletNotification, ObjectId, OwnedCallbackArgument, PackageProgramError,
-    PrepareError, PrepareErrorKind, PrimitiveScanHit, PrimitiveScanQuery, PrimitiveValue,
-    ReferenceProgramError, SchedulerActivationError, SchedulerFailure, SchedulerHostPrecondition,
-    SchedulerMachine, SchedulerRunStop, SchedulerStep, SchedulerTerminalOutcome,
-    SchedulerThreadState, SessionCallOutcome, SessionService, SessionServiceHandler,
-    StaticFieldEntry, Step, ThrowableTraceFrame, TraceCategory, TraceEvent, TraceMask, Value,
-    WatchAddress, DEFAULT_TRACE_CAPACITY,
+    MidletHeapProfile, ObjectId, OwnedCallbackArgument, PackageProgramError, PrepareError,
+    PrepareErrorKind, PrimitiveScanHit, PrimitiveScanQuery, PrimitiveValue, ReferenceProgramError,
+    SchedulerActivationError, SchedulerFailure, SchedulerHostPrecondition, SchedulerMachine,
+    SchedulerRunStop, SchedulerStep, SchedulerTerminalOutcome, SchedulerThreadState,
+    SessionCallOutcome, SessionService, SessionServiceHandler, StaticFieldEntry, Step,
+    ThrowableTraceFrame, TraceCategory, TraceEvent, TraceMask, Value, WatchAddress,
+    DEFAULT_TRACE_CAPACITY,
 };
-pub use vm::{RmsMutation, RmsServiceError};
 
 // Host policy: one run call cannot monopolize the caller indefinitely.
 pub const MAX_RUN_STEPS: usize = 65_536;

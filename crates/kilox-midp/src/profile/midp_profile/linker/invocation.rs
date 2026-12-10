@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use super::lifecycle::{is_midlet_app_property, is_midlet_platform_request, resolve_notification};
 use super::*;
 #[allow(unused_imports)]
 use crate::profile::extensions::*;
@@ -68,7 +69,7 @@ pub(super) fn lower_application_call(
         }
     }
     if !matches!(stage, ApplicationCallStage::SpecialResolve) {
-        return MidletNotification::resolve(name, descriptor)
+        return resolve_notification(name, descriptor)
             .map(|notification| MidpCall::MidletNotify(notification, receiver).op(env, pc))
             .transpose();
     }

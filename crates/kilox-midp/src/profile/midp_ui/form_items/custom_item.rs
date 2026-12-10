@@ -495,7 +495,10 @@ impl CustomItemEventsExt for SchedulerMachine {
                                 if let Ok(context) = self.spawn_callback_owned(
                                     receiver,
                                     form_binding::ITEM_STATE_CHANGED.0,
-                                    OwnedCallbackArgument::Item(gauge_id),
+                                    OwnedCallbackArgument::Reference(
+                                        form_binding::ITEM_STATE_CHANGED.1,
+                                        gauge_id,
+                                    ),
                                 ) {
                                     ui.active = Some(ui::UiActivation {
                                         context,
@@ -661,8 +664,12 @@ impl CustomItemEventsExt for SchedulerMachine {
                 slot: graphics_slot,
             },
         });
-        let arg =
-            OwnedCallbackArgument::GraphicsSize(graphics, slot.width as i32, slot.height as i32);
+        let arg = OwnedCallbackArgument::ReferenceAndInts(
+            CUSTOM_PAINT.1,
+            graphics,
+            slot.width as i32,
+            slot.height as i32,
+        );
         let context = match self.spawn_callback_owned(slot.id, CUSTOM_PAINT.0, arg) {
             Ok(context) => context,
             Err(_) => {

@@ -62,12 +62,7 @@ pub trait VmProfile: Send + Any + Debug {
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
 
-    fn set_renderer_3d(
-        &mut self,
-        _renderer: Box<dyn kilox_host::Renderer3d + Send>,
-        _software: Option<crate::execution::profile_native::RendererFactory>,
-    ) {
-    }
+    fn set_renderer_3d(&mut self, _renderer: Box<dyn kilox_host::Renderer3d + Send>) {}
 
     fn uses_media_flag(&self) -> bool {
         false
@@ -241,6 +236,19 @@ pub trait DeferredBundleMethods {
 }
 
 pub trait ProfileBootstrap {
+    fn graphics_callback_descriptor(&self) -> Option<&'static [u8]> {
+        None
+    }
+
+    fn default_system_property(
+        &self,
+        _environment: &ClassEnvironment,
+        _services: Option<&dyn SessionServiceHandler>,
+        _key: &[u16],
+    ) -> Option<&'static [u8]> {
+        None
+    }
+
     fn register_bundle_classes(
         &self,
         environment: &mut ClassEnvironment,

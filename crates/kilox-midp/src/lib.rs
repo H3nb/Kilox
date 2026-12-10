@@ -28,11 +28,14 @@ pub mod execution {
         ChoiceGroupKind, DisplayChoiceElement, DisplayChoiceGroup, DisplayCommand, DisplayList,
         DisplayListKind, DisplayTextField,
     };
+    pub use crate::records::{RmsMutation, RmsServiceError};
+    pub use kilox_vm::execution::ApplicationNotification as MidletNotification;
     pub use kilox_vm::execution::*;
 }
 pub use kilox_vm::snapshot;
 
 mod profile;
+pub(crate) use profile::records;
 pub mod session;
 
 const MIDP_CLASSLIB_JAR: &[u8] = include_bytes!("../../../classlib/kilox-classlib-midp.jar");

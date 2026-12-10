@@ -7,7 +7,7 @@ use crate::profile::vm::{
     gc, heap_object, profile_handle, ArrayKind, ClassId, ExecutionError, IntFrame, IntMachine,
     MidpObjectArena, ObjectBody, ObjectRecord, SchedulerMachine, SessionServiceHandler, Value,
 };
-use kilox_vm::records::SessionRecords;
+use crate::records::SessionRecords;
 
 #[allow(unused_imports)]
 use crate::profile::extensions::*;
@@ -32,7 +32,7 @@ pub(crate) fn invoke_native(
             let Some(store) = machine.profile_record_store(store_id) else {
                 return Err(ExecutionError::InvalidHeapState.into());
             };
-            let Some(records) = services.and_then(SessionServiceHandler::rms_records) else {
+            let Some(records) = services.and_then(super::session_records) else {
                 return Err(ExecutionError::SessionServiceUnavailable.into());
             };
             let version = if store.opens != 0 {
@@ -52,7 +52,7 @@ pub(crate) fn invoke_native(
             let Some(store) = machine.profile_record_store(store_id) else {
                 return Err(ExecutionError::InvalidHeapState.into());
             };
-            let Some(records) = services.and_then(SessionServiceHandler::rms_records) else {
+            let Some(records) = services.and_then(super::session_records) else {
                 return Err(ExecutionError::SessionServiceUnavailable.into());
             };
             if store.opens == 0 {

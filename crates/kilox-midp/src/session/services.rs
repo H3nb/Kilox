@@ -4,17 +4,17 @@
 use crate::profile::extensions::*;
 use std::borrow::Cow;
 
+use crate::records::SessionRecords;
 use kilox_host::{
     HttpRequest, HttpResponse, HttpTransport, HttpTransportError, InputEvent, PlatformRequest,
     PlatformRequestDisposition, PlatformRequestPolicy, RecordStorage,
 };
-use kilox_vm::records::{RecordError, SessionRecords};
 
 use crate::archive::{ArchiveError, PackageArchive};
 use crate::descriptor::AppProperties;
 use crate::execution::{
-    ExecutionError, MidletNotification, RmsMutation, RmsServiceError, SessionCallOutcome,
-    SessionService, SessionServiceHandler, MAX_VIRTUAL_NANOS,
+    ExecutionError, MidletNotification, SessionCallOutcome, SessionService, SessionServiceHandler,
+    MAX_VIRTUAL_NANOS,
 };
 use crate::surface::{Point, Rect, Surface};
 
@@ -49,21 +49,6 @@ pub(super) struct ServiceState<'a, 'jar, 'transport> {
     pub(super) pending_platform_request: &'a mut Option<PlatformRequest>,
     pub(super) next_platform_request_sequence: &'a mut u64,
     pub(super) midlet: Option<&'a mut Lifecycle>,
-}
-
-fn apply_rms_mutation(
-    records: &mut SessionRecords,
-    mutation: RmsMutation<'_>,
-) -> Result<Option<u32>, RecordError> {
-    match mutation {
-        RmsMutation::Create(store) => records.create_store(store).map(|_| None),
-        RmsMutation::DeleteStore(store) => records.delete_store(store).map(|_| None),
-        RmsMutation::Add(store, payload) => records.add_record(store, payload).map(Some),
-        RmsMutation::Set(store, id, payload) => {
-            records.set_record(store, id, payload).map(|()| None)
-        }
-        RmsMutation::DeleteRecord(store, id) => records.delete_record(store, id).map(|()| None),
-    }
 }
 
 impl SessionServiceHandler for ServiceState<'_, '_, '_> {
@@ -240,28 +225,39 @@ impl SessionServiceHandler for ServiceState<'_, '_, '_> {
             })
     }
 
-    fn rms_records(&self) -> Option<&SessionRecords> {
+    fn profile_state(&self) -> Option<&dyn std::any::Any> {
         Some(self.records)
     }
 
-    fn rms_mutate(&mut self, mutation: RmsMutation<'_>) -> Result<Option<u32>, RmsServiceError> {
-        let Some(storage) = self.record_storage.as_deref_mut() else {
-            return apply_rms_mutation(self.records, mutation).map_err(RmsServiceError::Record);
-        };
-
-        let mut candidate = self
-            .records
-            .staged_clone()
-            .map_err(RmsServiceError::Record)?;
-        let result =
-            apply_rms_mutation(&mut candidate, mutation).map_err(RmsServiceError::Record)?;
-        super::record_slot::save_to_storage(storage, self.package_digest, &candidate)
-            .map_err(|_| RmsServiceError::Commit)?;
-        *self.records = candidate;
-        Ok(result)
+    fn profile_state_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        if self.record_storage.is_some() {
+            None
+        } else {
+            Some(self.records)
+        }
     }
 
-    fn notify_midlet(&mut self, notification: MidletNotification) -> Result<(), ExecutionError> {
+    fn commit_profile_state(
+        &mut self,
+        candidate: &mut dyn std::any::Any,
+    ) -> Result<(), ExecutionError> {
+        let records = candidate
+            .downcast_mut::<SessionRecords>()
+            .ok_or(ExecutionError::SessionServiceRejected)?;
+        let storage = self
+            .record_storage
+            .as_deref_mut()
+            .ok_or(ExecutionError::SessionServiceUnavailable)?;
+        super::record_slot::save_to_storage(storage, self.package_digest, records)
+            .map_err(|_| ExecutionError::SessionServiceRejected)?;
+        *self.records = std::mem::take(records);
+        Ok(())
+    }
+
+    fn notify_application(
+        &mut self,
+        notification: MidletNotification,
+    ) -> Result<(), ExecutionError> {
         let lifecycle = self
             .midlet
             .as_deref_mut()

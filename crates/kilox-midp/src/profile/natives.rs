@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod budget;
 pub(crate) mod gles;
+mod id;
 pub(crate) mod m3g;
 pub(crate) mod mascot;
 pub(crate) mod nokia;
@@ -9,14 +11,19 @@ pub(crate) mod registry;
 pub(crate) mod vfs;
 
 pub(crate) use super::native_api::Renderer3dSlot;
-pub(crate) use kilox_vm::execution::natives::{device_backlight_level, record_user_activity};
+pub(crate) use id::NativeId;
+pub(crate) use nokia::{device_backlight_level, record_user_activity};
 
 use kilox_vm::execution::profile_native::NativeBindings;
-pub(crate) use kilox_vm::execution::profile_native::NativeId;
 
 pub(super) const BINDINGS: NativeBindings = NativeBindings {
-    resolve: registry::resolve,
-    dispatch: |id, machine, frame, services| {
+    resolve: |owner, name, desc| registry::resolve(owner, name, desc).map(NativeId::index),
+    result: |index, environment| {
+        NativeId::from_index(index).and_then(|id| registry::result(id, environment))
+    },
+    dispatch: |index, machine, frame, services| {
+        let id = NativeId::from_index(index)
+            .ok_or(crate::execution::ExecutionError::UnsupportedClassOperation)?;
         let feedback = services.as_deref();
         match id {
             NativeId::NokiaCreateImage => nokia::create_image(machine, frame),
@@ -85,18 +92,8 @@ pub(super) const BINDINGS: NativeBindings = NativeBindings {
             _ => platform::invoke(id, machine, frame, feedback),
         }
     },
-    budget: |id, machine, frame, services| match id {
-        NativeId::VfsListRoots | NativeId::VfsList => {
-            Some(vfs::list_allocation_need(id, machine, frame, services))
-        }
-        NativeId::VfsOpenCheck
-        | NativeId::VfsRename
-        | NativeId::VfsSetFileConnection
-        | NativeId::VfsPathPart => Some(vfs::string_allocation_need()),
-        _ => mascot::allocation_need(id, machine, frame)
-            .or_else(|| platform::allocation_need(id, machine, frame, services)),
+    budget: |index, machine, frame, services| {
+        NativeId::from_index(index)
+            .and_then(|id| budget::allocation_need(id, machine, frame, services))
     },
-    renderer: || Box::new(kilox_3d::SoftwareRenderer3d::new()),
-    backlight_level: nokia::device_backlight_level,
-    record_activity: nokia::record_user_activity,
 };

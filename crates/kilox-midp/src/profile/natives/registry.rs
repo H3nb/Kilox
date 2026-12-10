@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::profile::native_api::NativeId;
+use super::NativeId;
+use crate::profile::vm::{ClassEnvironment, ClassId, ValueType};
 
 pub(super) fn resolve(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<NativeId> {
     const DIRECT_IMPL: &[u8] = b"com/nokia/mid/ui/DirectGraphicsImpl";
@@ -115,6 +116,241 @@ pub(super) fn resolve(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<Na
         (MASCOT, b"drawBatch", b"(Ljavax/microedition/lcdui/Graphics;[F[I[I[I[I[I[B[BZ)Z") => {
             Some(NativeId::MascotDraw)
         }
+        (
+            b"javax/microedition/media/control/KiloxToneControl",
+            b"nativeSetSequence",
+            b"(Ljavax/microedition/media/Player;[B)V",
+        ) => Some(NativeId::MediaToneSetSequence),
+        (
+            b"javax/microedition/media/control/KiloxRateControl"
+            | b"javax/microedition/media/control/KiloxTempoControl",
+            b"nativeSetRate",
+            b"(Ljavax/microedition/media/Player;I)I",
+        ) => Some(NativeId::MediaSetRate),
+        (
+            b"javax/microedition/media/control/KiloxRateControl"
+            | b"javax/microedition/media/control/KiloxTempoControl",
+            b"nativeGetRate",
+            b"(Ljavax/microedition/media/Player;)I",
+        ) => Some(NativeId::MediaGetRate),
+        (
+            b"javax/microedition/media/control/KiloxTempoControl",
+            b"nativeSetTempo",
+            b"(Ljavax/microedition/media/Player;I)I",
+        ) => Some(NativeId::MediaSetTempo),
+        (
+            b"javax/microedition/media/control/KiloxTempoControl",
+            b"nativeGetTempo",
+            b"(Ljavax/microedition/media/Player;)I",
+        ) => Some(NativeId::MediaGetTempo),
+        (
+            b"javax/microedition/media/control/KiloxPitchControl",
+            b"nativeSetPitch",
+            b"(Ljavax/microedition/media/Player;I)I",
+        ) => Some(NativeId::MediaSetPitch),
+        (
+            b"javax/microedition/media/control/KiloxPitchControl",
+            b"nativeGetPitch",
+            b"(Ljavax/microedition/media/Player;)I",
+        ) => Some(NativeId::MediaGetPitch),
+        (
+            b"javax/microedition/media/control/KiloxMidiControl",
+            b"nativeGetProgram",
+            b"(Ljavax/microedition/media/Player;I)I",
+        ) => Some(NativeId::MediaMidiGetProgram),
+        (
+            b"javax/microedition/media/control/KiloxMidiControl",
+            b"nativeGetChannelVolume",
+            b"(Ljavax/microedition/media/Player;I)I",
+        ) => Some(NativeId::MediaMidiGetChannelVolume),
+        (
+            b"javax/microedition/media/control/KiloxMidiControl",
+            b"nativeSetProgram",
+            b"(Ljavax/microedition/media/Player;III)V",
+        ) => Some(NativeId::MediaMidiSetProgram),
+        (
+            b"javax/microedition/media/control/KiloxMidiControl",
+            b"nativeShortMidiEvent",
+            b"(Ljavax/microedition/media/Player;III)V",
+        ) => Some(NativeId::MediaMidiShortEvent),
+        (
+            b"javax/microedition/media/control/KiloxMidiControl",
+            b"nativeLongMidiEvent",
+            b"(Ljavax/microedition/media/Player;[BII)I",
+        ) => Some(NativeId::MediaMidiLongEvent),
+        (
+            b"javax/microedition/media/control/KiloxMidiControl",
+            b"nativeSetChannelVolume",
+            b"(Ljavax/microedition/media/Player;II)V",
+        ) => Some(NativeId::MediaMidiSetChannelVolume),
+        (
+            b"javax/microedition/media/control/KiloxStopTimeControl",
+            b"nativeSetStopTime",
+            b"(Ljavax/microedition/media/Player;J)V",
+        ) => Some(NativeId::MediaSetStopTime),
+        (
+            b"javax/microedition/media/control/KiloxStopTimeControl",
+            b"nativeGetStopTime",
+            b"(Ljavax/microedition/media/Player;)J",
+        ) => Some(NativeId::MediaGetStopTime),
+        (
+            b"javax/microedition/media/control/KiloxMetaDataControl",
+            b"nativeGetKeys",
+            b"(Ljavax/microedition/media/Player;)[Ljava/lang/String;",
+        ) => Some(NativeId::MediaMetaDataKeys),
+        (
+            b"javax/microedition/media/control/KiloxMetaDataControl",
+            b"nativeGetKeyValue",
+            b"(Ljavax/microedition/media/Player;Ljava/lang/String;)Ljava/lang/String;",
+        ) => Some(NativeId::MediaMetaDataValue),
+        (
+            b"com/nokia/mid/sound/Sound" | b"com/siemens/mp/game/Sound",
+            b"nativeCreateFreqPlayer",
+            b"(IJ)Ljavax/microedition/media/Player;",
+        ) => Some(NativeId::NokiaSoundCreateFreq),
+        (
+            b"com/nokia/mid/sound/Sound",
+            b"nativeCreateDataPlayer",
+            b"([BI)Ljavax/microedition/media/Player;",
+        ) => Some(NativeId::NokiaSoundCreateData),
+        (
+            b"javax/microedition/rms/RecordEnumerationImpl",
+            b"recordIds",
+            b"(Ljavax/microedition/rms/RecordStore;)[I",
+        ) => Some(NativeId::RmsRecordIds),
+        (
+            b"javax/microedition/rms/RecordEnumerationImpl",
+            b"storeVersion",
+            b"(Ljavax/microedition/rms/RecordStore;Z)J",
+        ) => Some(NativeId::RmsStoreVersion),
+        (
+            b"javax/microedition/rms/RecordStoreEvents",
+            b"listeners",
+            b"(Ljavax/microedition/rms/RecordStore;)[Ljavax/microedition/rms/RecordListener;",
+        ) => Some(NativeId::RmsStoreListeners),
+        (
+            b"javax/microedition/lcdui/LcduiBridge",
+            b"notifyItemDirty",
+            b"(Ljavax/microedition/lcdui/Item;)V",
+        ) => Some(NativeId::LcduiItemNotifyDirty),
+        (
+            b"javax/microedition/lcdui/LcduiBridge",
+            b"notifyScreenDirty",
+            b"(Ljavax/microedition/lcdui/Screen;ZZ)V",
+        ) => Some(NativeId::LcduiScreenNotifyDirty),
+        (
+            b"javax/microedition/lcdui/LcduiBridge",
+            b"snapshotImage",
+            b"(Ljavax/microedition/lcdui/Image;)Ljavax/microedition/lcdui/Image;",
+        ) => Some(NativeId::LcduiSnapshotImage),
+        (
+            b"javax/microedition/lcdui/LcduiBridge",
+            b"effectiveAlertTimeout",
+            b"(Ljavax/microedition/lcdui/Alert;I)I",
+        ) => Some(NativeId::LcduiEffectiveAlertTimeout),
+        (
+            b"javax/microedition/lcdui/LcduiBridge",
+            b"playAlertSound",
+            b"(Ljavax/microedition/lcdui/Display;I)Z",
+        ) => Some(NativeId::LcduiAlertPlaySound),
         _ => super::vfs::resolve(owner, name, descriptor),
+    }
+}
+
+pub(super) fn result(id: NativeId, environment: &ClassEnvironment) -> Option<ValueType> {
+    match id {
+        NativeId::NokiaSetArgbColor
+        | NativeId::NokiaDrawImage
+        | NativeId::NokiaDrawTriangle
+        | NativeId::NokiaFillPolygon
+        | NativeId::NokiaDrawIntPixels
+        | NativeId::NokiaDrawShortPixels
+        | NativeId::NokiaGetIntPixels
+        | NativeId::NokiaGetShortPixels
+        | NativeId::NokiaDeviceSetLights
+        | NativeId::NokiaDeviceStartVibra
+        | NativeId::NokiaDeviceStopVibra
+        | NativeId::NokiaDeviceFlashLights
+        | NativeId::NokiaDeviceResetUserInactivityTime
+        | NativeId::NokiaClipboardCopy
+        | NativeId::M3gBindTarget
+        | NativeId::M3gReleaseTarget
+        | NativeId::M3gClear
+        | NativeId::M3gDrawBatch
+        | NativeId::GlesDownsample
+        | NativeId::MediaToneSetSequence
+        | NativeId::MediaMidiSetProgram
+        | NativeId::MediaMidiShortEvent
+        | NativeId::MediaMidiSetChannelVolume
+        | NativeId::MediaSetStopTime => None,
+        NativeId::RmsStoreVersion | NativeId::MediaGetStopTime => Some(ValueType::Long),
+        NativeId::MediaMetaDataKeys => environment
+            .reference_array_of(ClassId::String)
+            .map(ValueType::Reference),
+        NativeId::MediaMetaDataValue => Some(ValueType::Reference(ClassId::String)),
+        NativeId::NokiaCreateImage => environment
+            .id_for_name(b"javax/microedition/lcdui/Image")
+            .map(ValueType::Reference),
+        NativeId::NokiaSoundCreateFreq | NativeId::NokiaSoundCreateData => environment
+            .id_for_name(b"javax/microedition/media/Player")
+            .map(ValueType::Reference),
+        NativeId::M3gZlibInflate => Some(ValueType::Reference(ClassId::ByteArray)),
+        NativeId::MascotLoadFigure | NativeId::MascotLoadActionTable | NativeId::RmsRecordIds => {
+            Some(ValueType::Reference(ClassId::IntArray))
+        }
+        NativeId::RmsStoreListeners => environment
+            .id_for_name(b"[Ljavax/microedition/rms/RecordListener;")
+            .map(ValueType::Reference),
+        NativeId::NokiaGetAlphaComponent
+        | NativeId::NokiaDeviceGetUserInactivityTime
+        | NativeId::NokiaTouchIsSupported
+        | NativeId::MidletCheckPermission
+        | NativeId::GlesTargetInfo
+        | NativeId::GlesMaxPixels
+        | NativeId::GlesSameTarget
+        | NativeId::GlesCanDraw
+        | NativeId::GlesCopy
+        | NativeId::GlesClear
+        | NativeId::GlesDraw
+        | NativeId::GlesRead
+        | NativeId::MascotTargetPixels
+        | NativeId::MascotValidBitmap
+        | NativeId::MascotDraw
+        | NativeId::MascotDrawFigure
+        | NativeId::MediaSetRate
+        | NativeId::MediaGetRate
+        | NativeId::MediaSetTempo
+        | NativeId::MediaGetTempo
+        | NativeId::MediaSetPitch
+        | NativeId::MediaGetPitch
+        | NativeId::MediaMidiGetProgram
+        | NativeId::MediaMidiGetChannelVolume
+        | NativeId::MediaMidiLongEvent
+        | NativeId::LcduiEffectiveAlertTimeout
+        | NativeId::LcduiAlertPlaySound => Some(ValueType::Int),
+        NativeId::LcduiSnapshotImage => environment
+            .id_for_name(b"javax/microedition/lcdui/Image")
+            .map(ValueType::Reference),
+        NativeId::LcduiItemNotifyDirty
+        | NativeId::LcduiScreenNotifyDirty
+        | NativeId::VfsCreateFile
+        | NativeId::VfsMkdir
+        | NativeId::VfsDelete
+        | NativeId::VfsTruncate
+        | NativeId::VfsSetAttr
+        | NativeId::VfsSync => None,
+        NativeId::VfsIsSupported | NativeId::VfsReadAt | NativeId::VfsWriteAt => {
+            Some(ValueType::Int)
+        }
+        NativeId::VfsValidateStream | NativeId::VfsStatLong | NativeId::VfsDirectorySize => {
+            Some(ValueType::Long)
+        }
+        NativeId::VfsOpenCheck
+        | NativeId::VfsRename
+        | NativeId::VfsSetFileConnection
+        | NativeId::VfsPathPart => Some(ValueType::Reference(ClassId::String)),
+        NativeId::VfsListRoots | NativeId::VfsList => environment
+            .reference_array_of(ClassId::String)
+            .map(ValueType::Reference),
     }
 }

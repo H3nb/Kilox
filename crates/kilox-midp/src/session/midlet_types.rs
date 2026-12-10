@@ -113,6 +113,7 @@ impl Lifecycle {
             }
             MidletNotification::ResumeRequested => self.resume_requested = true,
             MidletNotification::Paused => {}
+            _ => {}
         }
     }
 }

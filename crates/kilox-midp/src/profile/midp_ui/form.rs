@@ -661,7 +661,10 @@ impl ItemStateEventsExt for SchedulerMachine {
         match self.spawn_callback_owned(
             receiver,
             super::form_binding::ITEM_STATE_CHANGED.0,
-            crate::profile::vm::OwnedCallbackArgument::Item(item_id),
+            crate::profile::vm::OwnedCallbackArgument::Reference(
+                super::form_binding::ITEM_STATE_CHANGED.1,
+                item_id,
+            ),
         ) {
             Ok(context) => {
                 ui.active = Some(ui::UiActivation {

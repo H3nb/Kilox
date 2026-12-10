@@ -43,7 +43,7 @@ pub(crate) fn allocation_need(
             frame,
             objects,
             machine.profile.arena(),
-            services.and_then(SessionServiceHandler::rms_records),
+            services.and_then(rms::session_records),
         ),
         MidpCall::RmsCall(_) => Some(AllocationNeed::Object),
         MidpCall::GameCanvasInit => {

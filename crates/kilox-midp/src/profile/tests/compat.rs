@@ -38,7 +38,7 @@ fn native_call_uncaught_guest_exception_unwinds_without_monitor_error() {
         instructions: vec![
             Instruction {
                 pc: 0,
-                op: Op::NativeCall(NativeId::NokiaSoundCreateData),
+                op: Op::NativeCall(NativeId::NokiaSoundCreateData.in_vm()),
             },
             Instruction {
                 pc: 1,

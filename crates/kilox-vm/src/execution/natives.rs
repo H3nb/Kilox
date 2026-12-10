@@ -11,5 +11,4 @@ pub(super) mod gc_budget;
 mod registry;
 
 pub(super) use dispatch::invoke;
-pub use dispatch::{device_backlight_level, record_user_activity};
 pub use registry::{build_method_program, NativeId};

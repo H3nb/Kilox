@@ -7,12 +7,12 @@ use crate::profile::vm::{
     profile_handle, ClassId, ExecutionError, MidpObjectArena, ObjectId, ObjectRecord,
     SessionServiceHandler, TAG_RECORD_STORE,
 };
-use kilox_vm::records::{RecordError, SessionRecords};
+use crate::records::{RecordError, SessionRecords};
 
 pub(crate) mod native;
 pub(crate) mod ops;
 
-pub use kilox_vm::execution::{RmsMutation, RmsServiceError};
+use crate::records::{RmsMutation, RmsServiceError};
 pub(crate) enum RmsFault {
     Guest(ClassId),
     Profile(MidpClass),
@@ -46,10 +46,49 @@ fn valid_name(name: &str) -> bool {
     !name.is_empty() && name.chars().count() <= MAX_NAME_CHARS
 }
 
+pub(crate) fn session_records(services: &dyn SessionServiceHandler) -> Option<&SessionRecords> {
+    services.profile_state()?.downcast_ref()
+}
+
 fn records(services: &dyn SessionServiceHandler) -> Result<&SessionRecords, RmsFault> {
+    session_records(services).ok_or(ExecutionError::SessionServiceUnavailable.into())
+}
+
+fn mutate_records(
+    services: &mut dyn SessionServiceHandler,
+    mutation: RmsMutation<'_>,
+) -> Result<Option<u32>, RmsServiceError> {
+    if let Some(records) = services.profile_state_mut() {
+        let records = records
+            .downcast_mut::<SessionRecords>()
+            .ok_or(RmsServiceError::Unavailable)?;
+        return apply_rms_mutation(records, mutation).map_err(RmsServiceError::Record);
+    }
+
+    let mut candidate = session_records(services)
+        .ok_or(RmsServiceError::Unavailable)?
+        .staged_clone()
+        .map_err(RmsServiceError::Record)?;
+    let result = apply_rms_mutation(&mut candidate, mutation).map_err(RmsServiceError::Record)?;
     services
-        .rms_records()
-        .ok_or(ExecutionError::SessionServiceUnavailable.into())
+        .commit_profile_state(&mut candidate)
+        .map_err(|_| RmsServiceError::Commit)?;
+    Ok(result)
+}
+
+fn apply_rms_mutation(
+    records: &mut SessionRecords,
+    mutation: RmsMutation<'_>,
+) -> Result<Option<u32>, RecordError> {
+    match mutation {
+        RmsMutation::Create(store) => records.create_store(store).map(|_| None),
+        RmsMutation::DeleteStore(store) => records.delete_store(store).map(|_| None),
+        RmsMutation::Add(store, payload) => records.add_record(store, payload).map(Some),
+        RmsMutation::Set(store, id, payload) => {
+            records.set_record(store, id, payload).map(|()| None)
+        }
+        RmsMutation::DeleteRecord(store, id) => records.delete_record(store, id).map(|()| None),
+    }
 }
 
 fn open_handle(

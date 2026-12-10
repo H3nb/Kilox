@@ -188,7 +188,7 @@ impl ProfileCallDispatchExt for IntMachine {
                 .as_mut()
                 .and_then(|context| context.session_services.as_deref_mut())
                 .ok_or(ExecutionError::SessionServiceUnavailable)
-                .and_then(|services| services.notify_midlet(notification));
+                .and_then(|services| services.notify_application(notification));
             if let Err(error) = result {
                 self.outcome = MachineOutcome::Failed(error);
                 return Some(Step::Failed(error));

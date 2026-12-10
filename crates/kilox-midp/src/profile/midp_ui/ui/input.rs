@@ -347,9 +347,12 @@ impl DisplayTimingExt for SchedulerMachine {
                 slot: graphics_slot,
             },
         });
-        if let Err(error) =
-            self.start_ui_callback(ui, current, 2, OwnedCallbackArgument::Graphics(graphics))
-        {
+        if let Err(error) = self.start_ui_callback(
+            ui,
+            current,
+            2,
+            OwnedCallbackArgument::Reference(super::PAINT_CALLBACK.1, graphics),
+        ) {
             self.engine.objects.pop();
             self.engine
                 .profile

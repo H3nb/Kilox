@@ -9,7 +9,7 @@ use crate::profile::extensions::*;
 use kilox_host::storage::FileRecordStorage;
 use kilox_host::{RecordStorage, RecordStorageError};
 
-use kilox_vm::records::{RecordError, SessionRecords, MAX_WIRE_BYTES};
+use crate::records::{RecordError, SessionRecords, MAX_WIRE_BYTES};
 
 const MAGIC: &[u8; 8] = b"J2MREC\0\0";
 const VERSION: u16 = 1;

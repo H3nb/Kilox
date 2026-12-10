@@ -10,6 +10,7 @@ mod midp_profile;
 pub(crate) mod midp_ui;
 mod native_api;
 mod natives;
+pub(crate) mod records;
 mod render_target;
 #[cfg(test)]
 mod tests;
@@ -32,6 +33,7 @@ mod vm {
     pub(crate) use super::midp_arena::*;
     pub(crate) use super::midp_profile::calls::MidpCall;
     pub(crate) use super::midp_profile::MidpClass;
+    pub(crate) use crate::execution::MidletNotification;
     pub(crate) use kilox_classfile::classfile::{ClassFile, Constant};
     pub(crate) use kilox_vm::execution::vm::*;
     pub(crate) use kilox_vm::execution::*;

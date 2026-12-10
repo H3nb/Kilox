@@ -5,6 +5,7 @@ use crate::profile::extensions::*;
 pub(crate) mod callbacks;
 
 pub(crate) mod invocation;
+pub(crate) mod lifecycle;
 
 pub(crate) mod environment;
 
@@ -23,6 +24,19 @@ use crate::profile::vm::*;
 pub(crate) struct MidpLinker;
 
 impl ProfileBootstrap for MidpLinker {
+    fn graphics_callback_descriptor(&self) -> Option<&'static [u8]> {
+        Some(ui::PAINT_CALLBACK.1)
+    }
+
+    fn default_system_property(
+        &self,
+        environment: &ClassEnvironment,
+        services: Option<&dyn SessionServiceHandler>,
+        key: &[u16],
+    ) -> Option<&'static [u8]> {
+        classlib_support::default_system_property(environment, services, key)
+    }
+
     fn register_bundle_classes(
         &self,
         environment: &mut ClassEnvironment,

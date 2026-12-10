@@ -4,10 +4,10 @@ use super::midp_net_rms::http_connection;
 use super::midp_profile::MidpProfileState;
 use super::midp_ui::{command, form_binding, ui};
 use super::vm::*;
+use crate::profile::natives::NativeId;
 use kilox_classfile::archive::PackageArchive;
 use kilox_classfile::classfile::{parse_class, ClassFile, Code, Constant};
 use kilox_vm::class_library::string::JavaString;
-use kilox_vm::execution::natives::NativeId;
 use kilox_vm::execution::vm::gc::Marker;
 
 mod arrays;

@@ -18,7 +18,11 @@ fn platform_request_and_gcf_share_one_connection_not_found_exception() {
     }
     for (class, gcf) in [(with_gcf, true), (without_gcf, false)] {
         let classes = [class];
-        assert!(references_midlet_platform_request(&classes));
+        assert!(
+            crate::profile::midp_profile::linker::lifecycle::references_midlet_platform_request(
+                &classes
+            )
+        );
         assert_eq!(http_connection::referenced(&classes), gcf);
         let (environment, _) = build_class_environment(
             crate::profile::factory(),

@@ -6,8 +6,8 @@ use std::borrow::Cow;
 
 use sha2::{Digest, Sha256};
 
+use crate::records::SessionRecords;
 use kilox_host::{HttpTransport, PlatformRequest, PlatformRequestPolicy, RecordStorage};
-use kilox_vm::records::SessionRecords;
 
 use crate::archive::{
     ArchiveError, ManifestError, ManifestMain, OwnedPackageArchive, PackageArchive,

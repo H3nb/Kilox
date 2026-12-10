@@ -138,11 +138,11 @@ pub use state::{
 };
 pub use trace::{TraceCategory, TraceEvent, TraceMask, DEFAULT_TRACE_CAPACITY};
 pub use types::{
-    CallbackArgument, CallbackEntry, HostBindingError, HostEventError, HostIdentity,
-    HostIdentityError, HostIdentityProvider, HostOperation, HostPreconditionFailure, HostRequest,
-    HostTerminalOutcome, HostToken, MidletNotification, OwnedCallbackArgument, PackageProgramError,
-    PrepareError, PrepareErrorKind, ReferenceProgramError, RmsMutation, RmsServiceError,
-    SessionCallOutcome, SessionService, SessionServiceHandler,
+    ApplicationNotification, CallbackArgument, CallbackEntry, HostBindingError, HostEventError,
+    HostIdentity, HostIdentityError, HostIdentityProvider, HostOperation, HostPreconditionFailure,
+    HostRequest, HostTerminalOutcome, HostToken, OwnedCallbackArgument, PackageProgramError,
+    PrepareError, PrepareErrorKind, ReferenceProgramError, SessionCallOutcome, SessionService,
+    SessionServiceHandler,
 };
 
 // Internal VM contracts exposed to sibling execution subsystems (`cldc`, `midp_*`, `snapshot`, `natives`).

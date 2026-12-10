@@ -73,10 +73,7 @@ pub trait RendererExt {
 
 impl RendererExt for IntMachine {
     fn set_renderer_3d(&mut self, renderer: Box<dyn kilox_host::Renderer3d + Send>) {
-        let software = crate::profile::native_api::renderer_factory(self);
-        if let Some(profile) = self.profile.midp_mut() {
-            profile.renderer_3d = Some(Renderer3dSlot::new(renderer, software));
-        }
+        self.profile.set_renderer_3d(renderer);
     }
 }
 

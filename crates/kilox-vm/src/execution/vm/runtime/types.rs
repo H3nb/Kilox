@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use crate::records::RecordError;
+use std::any::Any;
 
 pub static NEXT_HOST_OBJECT_SCOPE: AtomicU64 = AtomicU64::new(1);
 
@@ -80,14 +80,23 @@ pub enum CallbackArgument {
 }
 
 impl CallbackArgument {
-    pub fn into_owned(self, scope: u64) -> Result<OwnedCallbackArgument, SchedulerActivationError> {
+    pub(super) fn into_owned(
+        self,
+        scope: u64,
+        environment: &ClassEnvironment,
+    ) -> Result<OwnedCallbackArgument, SchedulerActivationError> {
         Ok(match self {
             Self::None => OwnedCallbackArgument::None,
             Self::Int(value) => OwnedCallbackArgument::Int(value),
             Self::Boolean(value) => OwnedCallbackArgument::Boolean(value),
             Self::IntPair(first, second) => OwnedCallbackArgument::IntPair(first, second),
             Self::Graphics(handle) if handle.scope == scope => {
-                OwnedCallbackArgument::Graphics(handle.object_id)
+                let descriptor = environment
+                    .profile_factory
+                    .bootstrap()
+                    .graphics_callback_descriptor()
+                    .ok_or(SchedulerActivationError::InvalidArgument)?;
+                OwnedCallbackArgument::Reference(descriptor, handle.object_id)
             }
             Self::Graphics(_) => return Err(SchedulerActivationError::InvalidArgument),
         })
@@ -100,10 +109,9 @@ pub enum OwnedCallbackArgument {
     Int(i32),
     Boolean(bool),
     IntPair(i32, i32),
-    Graphics(ObjectId),
-    GraphicsSize(ObjectId, i32, i32),
-    Command(ObjectId, ObjectId),
-    Item(ObjectId),
+    Reference(&'static [u8], ObjectId),
+    ReferenceAndInts(&'static [u8], ObjectId, i32, i32),
+    ReferencePair(&'static [u8], ObjectId, ObjectId),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,19 +164,19 @@ pub trait SessionServiceHandler {
     fn pointer_supported(&self) -> bool {
         true
     }
-    /// Whether Nokia multipoint touch and gesture recognition are supported on this device profile.
+    /// Whether the host supports multipoint touch.
     fn multitouch_supported(&self) -> bool {
         false
     }
-    /// Optional host callback for Nokia `DeviceControl` light and vibration feedback.
+    /// Optional host device feedback for lights and vibration.
     fn device_feedback(&self) -> Option<&dyn kilox_host::DeviceFeedback> {
         None
     }
-    /// Optional host callback for Nokia `Clipboard.copyToClipboard`.
+    /// Optional host clipboard access.
     fn host_clipboard(&self) -> Option<&dyn kilox_host::HostClipboard> {
         None
     }
-    /// Returns the MIDP permission status without requesting user interaction.
+    /// Returns the application permission status without requesting user interaction.
     fn check_permission(&self, _permission: &[u16]) -> i32 {
         0
     }
@@ -192,7 +200,7 @@ pub trait SessionServiceHandler {
     fn audio_decoder(&self) -> Option<&dyn kilox_host::audio::AudioDecoder> {
         None
     }
-    /// Optional host-provided virtual filesystem for JSR-75 `FileConnection`.
+    /// Optional host-provided virtual filesystem.
     fn vfs(&self) -> Option<&dyn kilox_host::VirtualFileSystem> {
         None
     }
@@ -227,19 +235,31 @@ pub trait SessionServiceHandler {
     ) -> Result<Option<std::borrow::Cow<'_, [u8]>>, ExecutionError> {
         Err(ExecutionError::SessionServiceUnavailable)
     }
-    fn rms_records(&self) -> Option<&crate::records::SessionRecords> {
+    /// Read-only session state supplied by the active profile's host.
+    fn profile_state(&self) -> Option<&dyn Any> {
         None
     }
-    fn rms_mutate(&mut self, _mutation: RmsMutation<'_>) -> Result<Option<u32>, RmsServiceError> {
-        Err(RmsServiceError::Unavailable)
+
+    /// Direct access when the host does not require a durable commit.
+    fn profile_state_mut(&mut self) -> Option<&mut dyn Any> {
+        None
     }
+
+    /// Persist a staged copy of profile state before replacing the live state.
+    fn commit_profile_state(&mut self, _candidate: &mut dyn Any) -> Result<(), ExecutionError> {
+        Err(ExecutionError::SessionServiceUnavailable)
+    }
+
     fn call(
         &mut self,
         service: SessionService,
         arguments: [i32; 3],
     ) -> Result<SessionCallOutcome, ExecutionError>;
 
-    fn notify_midlet(&mut self, _notification: MidletNotification) -> Result<(), ExecutionError> {
+    fn notify_application(
+        &mut self,
+        _notification: ApplicationNotification,
+    ) -> Result<(), ExecutionError> {
         Err(ExecutionError::SessionServiceUnavailable)
     }
 
@@ -256,48 +276,11 @@ pub trait SessionServiceHandler {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MidletNotification {
+#[non_exhaustive]
+pub enum ApplicationNotification {
     Paused,
     Destroyed,
     ResumeRequested,
-}
-
-impl MidletNotification {
-    pub fn resolve(name: &[u8], descriptor: &[u8]) -> Option<Self> {
-        if descriptor != b"()V" {
-            return None;
-        }
-        match name {
-            b"notifyPaused" => Some(Self::Paused),
-            b"notifyDestroyed" => Some(Self::Destroyed),
-            b"resumeRequest" => Some(Self::ResumeRequested),
-            _ => None,
-        }
-    }
-}
-
-pub fn is_midlet_app_property(name: &[u8], descriptor: &[u8]) -> bool {
-    name == b"getAppProperty" && descriptor == b"(Ljava/lang/String;)Ljava/lang/String;"
-}
-
-pub fn is_midlet_platform_request(name: &[u8], descriptor: &[u8]) -> bool {
-    name == b"platformRequest" && descriptor == b"(Ljava/lang/String;)Z"
-}
-
-pub fn references_midlet_platform_request(classes: &[ClassFile<'_>]) -> bool {
-    classes.iter().any(|class| {
-        class.constant_pool.iter().any(|constant| {
-            let Constant::NameAndType {
-                name_index,
-                descriptor_index,
-            } = constant
-            else {
-                return false;
-            };
-            class.utf8_bytes(*name_index) == Some(b"platformRequest")
-                && class.utf8_bytes(*descriptor_index) == Some(b"(Ljava/lang/String;)Z")
-        })
-    })
 }
 
 pub enum SessionCallOutcome {
@@ -467,20 +450,6 @@ pub enum HostTerminalOutcome {
     Cancelled,
 }
 
-pub enum RmsMutation<'a> {
-    Create(&'a str),
-    DeleteStore(&'a str),
-    Add(&'a str, &'a [u8]),
-    Set(&'a str, u32, &'a [u8]),
-    DeleteRecord(&'a str, u32),
-}
-
-pub enum RmsServiceError {
-    Unavailable,
-    Record(RecordError),
-    Commit,
-}
-
 impl OwnedCallbackArgument {
     #[doc(hidden)]
     pub fn into_frame_arguments(self) -> (&'static [u8], [Value; 3], usize) {
@@ -497,24 +466,17 @@ impl OwnedCallbackArgument {
                 [Value::Int(first), Value::Int(second), Value::Null],
                 2,
             ),
-            Self::Graphics(id) => (
-                b"(Ljavax/microedition/lcdui/Graphics;)V",
-                [Value::Object(id), Value::Null, Value::Null],
-                1,
-            ),
-            Self::GraphicsSize(id, width, height) => (
-                b"(Ljavax/microedition/lcdui/Graphics;II)V",
-                [Value::Object(id), Value::Int(width), Value::Int(height)],
+            Self::Reference(descriptor, id) => {
+                (descriptor, [Value::Object(id), Value::Null, Value::Null], 1)
+            }
+            Self::ReferenceAndInts(descriptor, id, first, second) => (
+                descriptor,
+                [Value::Object(id), Value::Int(first), Value::Int(second)],
                 3,
             ),
-            Self::Item(id) => (
-                b"(Ljavax/microedition/lcdui/Item;)V",
-                [Value::Object(id), Value::Null, Value::Null],
-                1,
-            ),
-            Self::Command(command, canvas) => (
-                b"(Ljavax/microedition/lcdui/Command;Ljavax/microedition/lcdui/Displayable;)V",
-                [Value::Object(command), Value::Object(canvas), Value::Null],
+            Self::ReferencePair(descriptor, first, second) => (
+                descriptor,
+                [Value::Object(first), Value::Object(second), Value::Null],
                 2,
             ),
         }

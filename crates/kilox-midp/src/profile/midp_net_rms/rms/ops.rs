@@ -6,12 +6,13 @@ use crate::profile::vm::{
     ObjectBody, ObjectId, ObjectRecord, RecordStoreProfile, SchedulerInstructionContext,
     SessionServiceHandler, Step, TraceCategory, Value, MAX_FRAMES, TAG_RECORD_STORE,
 };
+use crate::records::RecordError;
 use kilox_vm::class_library::string::JavaString;
 use kilox_vm::execution::cldc::strings::StringFault;
-use kilox_vm::records::RecordError;
 
 use super::{
-    open_handle, records, valid_name, RmsFault, RmsMutation, RmsServiceError, MAX_NAME_CHARS,
+    mutate_records, open_handle, records, valid_name, RmsFault, RmsMutation, RmsServiceError,
+    MAX_NAME_CHARS,
 };
 #[allow(unused_imports)]
 use crate::profile::extensions::*;
@@ -200,7 +201,7 @@ impl RecordStoreDispatchExt for IntMachine {
                 if !records(services)?.store_names().any(|store| store == name) {
                     return Err(RmsFault::Profile(MidpClass::RecordStoreNotFoundException));
                 }
-                services.rms_mutate(RmsMutation::DeleteStore(&name))?;
+                mutate_records(services, RmsMutation::DeleteStore(&name))?;
                 return Ok(None);
             }
             RmsCall::ListRecordStores => {
@@ -311,8 +312,7 @@ impl RecordStoreDispatchExt for IntMachine {
         match call {
             RmsCall::AddRecord => {
                 let payload = payload(&self.objects, args[1], int(args[2])?, int(args[3])?)?;
-                let id = services
-                    .rms_mutate(RmsMutation::Add(name, &payload))?
+                let id = mutate_records(services, RmsMutation::Add(name, &payload))?
                     .ok_or(ExecutionError::InvalidHeapState)?;
                 Ok(Some(Value::Int(id as i32)))
             }
@@ -362,19 +362,24 @@ impl RecordStoreDispatchExt for IntMachine {
             RmsCall::SetRecord => {
                 read_record(services, name, args[1])?;
                 let payload = payload(&self.objects, args[2], int(args[3])?, int(args[4])?)?;
-                services.rms_mutate(RmsMutation::Set(name, int(args[1])? as u32, &payload))?;
+                mutate_records(
+                    services,
+                    RmsMutation::Set(name, int(args[1])? as u32, &payload),
+                )?;
                 Ok(None)
             }
             RmsCall::DeleteRecord => {
                 read_record(services, name, args[1])?;
-                services
-                    .rms_mutate(RmsMutation::DeleteRecord(name, int(args[1])? as u32))
-                    .map_err(|error| match error {
-                        RmsServiceError::Record(RecordError::LimitExceeded) => {
-                            RmsFault::Profile(MidpClass::RecordStoreException)
-                        }
-                        error => error.into(),
-                    })?;
+                mutate_records(
+                    services,
+                    RmsMutation::DeleteRecord(name, int(args[1])? as u32),
+                )
+                .map_err(|error| match error {
+                    RmsServiceError::Record(RecordError::LimitExceeded) => {
+                        RmsFault::Profile(MidpClass::RecordStoreException)
+                    }
+                    error => error.into(),
+                })?;
                 Ok(None)
             }
             RmsCall::GetNumRecords => {
@@ -483,7 +488,7 @@ impl RecordStoreDispatchExt for IntMachine {
             .map_err(|_| ExecutionError::AllocationFailed)?;
         let id = self.available_object_id()?;
         if !exists {
-            services.rms_mutate(RmsMutation::Create(&name))?;
+            mutate_records(services, RmsMutation::Create(&name))?;
         }
         let slot = self
             .profile

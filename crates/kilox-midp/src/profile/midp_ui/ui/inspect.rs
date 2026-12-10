@@ -199,7 +199,7 @@ impl VisibleDisplayExt for SchedulerMachine {
         let context = self.spawn_callback_owned(
             receiver,
             form_binding::ITEM_STATE_CHANGED.0,
-            OwnedCallbackArgument::Item(item),
+            OwnedCallbackArgument::Reference(form_binding::ITEM_STATE_CHANGED.1, item),
         )?;
         self.engine
             .profile
@@ -226,7 +226,7 @@ impl VisibleDisplayExt for SchedulerMachine {
         let context = self.spawn_callback_owned(
             receiver,
             command::ACTION.0,
-            OwnedCallbackArgument::Command(command, displayable),
+            OwnedCallbackArgument::ReferencePair(command::ACTION.1, command, displayable),
         )?;
         Ok(UiActivation {
             context,

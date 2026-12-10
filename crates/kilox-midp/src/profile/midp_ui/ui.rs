@@ -12,10 +12,13 @@ mod inspection_types;
 pub(crate) mod pump;
 pub(crate) mod state;
 
+pub(crate) const PAINT_CALLBACK: (&[u8], &[u8]) =
+    (b"paint", b"(Ljavax/microedition/lcdui/Graphics;)V");
+
 pub(crate) const CALLBACKS: &[(&[u8], &[u8])] = &[
     (b"sizeChanged", b"(II)V"),
     (b"showNotify", b"()V"),
-    (b"paint", b"(Ljavax/microedition/lcdui/Graphics;)V"),
+    PAINT_CALLBACK,
     (b"keyPressed", b"(I)V"),
     (b"keyReleased", b"(I)V"),
     (b"hideNotify", b"()V"),
