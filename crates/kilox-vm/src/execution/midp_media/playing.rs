@@ -324,9 +324,11 @@ pub(in crate::execution) fn player_mut<'a>(
     objects: &[ObjectRecord],
     arena: &'a mut MidpObjectArena,
     id: ObjectId,
-) -> &'a mut Player {
-    let slot = player_slot(objects, id).expect("Player record");
-    arena.player_mut(slot).expect("Player record")
+) -> Result<&'a mut Player, ExecutionError> {
+    let slot = player_slot(objects, id).ok_or(ExecutionError::InvalidHeapState)?;
+    arena
+        .player_mut(slot)
+        .ok_or(ExecutionError::InvalidHeapState)
 }
 
 pub(in crate::execution) fn audio_bytes_for_players(

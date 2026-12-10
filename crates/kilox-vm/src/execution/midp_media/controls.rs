@@ -36,7 +36,7 @@ impl IntMachine {
         now: Option<u64>,
     ) -> Result<i32, StringFault> {
         self.require_live_player(player_id)?;
-        let player = player_mut(&self.objects, &mut self.midp_arena, player_id);
+        let player = player_mut(&self.objects, &mut self.midp_arena, player_id)?;
         if let Some(now) = now {
             if player.deadline().is_some_and(|deadline| deadline <= now) {
                 player.sync_due(now)?;
@@ -68,7 +68,7 @@ impl IntMachine {
         now: Option<u64>,
     ) -> Result<i32, StringFault> {
         self.require_live_player(player_id)?;
-        let player = player_mut(&self.objects, &mut self.midp_arena, player_id);
+        let player = player_mut(&self.objects, &mut self.midp_arena, player_id)?;
         if let Some(now) = now {
             if player.deadline().is_some_and(|deadline| deadline <= now) {
                 player.sync_due(now)?;
@@ -99,7 +99,7 @@ impl IntMachine {
         millisemitones: i32,
     ) -> Result<i32, StringFault> {
         self.require_live_player(player_id)?;
-        let player = player_mut(&self.objects, &mut self.midp_arena, player_id);
+        let player = player_mut(&self.objects, &mut self.midp_arena, player_id)?;
         let clamped = millisemitones.clamp(MIN_PITCH_MILLI, MAX_PITCH_MILLI);
         player.pitch_milli = clamped;
         Ok(clamped)
@@ -126,7 +126,7 @@ impl IntMachine {
 
     fn midi_state_mut(&mut self, player_id: ObjectId) -> Result<&mut MidiDeviceState, StringFault> {
         self.require_live_player(player_id)?;
-        let player = player_mut(&self.objects, &mut self.midp_arena, player_id);
+        let player = player_mut(&self.objects, &mut self.midp_arena, player_id)?;
         if player.midi_state.is_none() {
             player.midi_state = Some(Box::new(MidiDeviceState::default()));
         }
@@ -235,7 +235,7 @@ impl IntMachine {
         now: Option<u64>,
     ) -> Result<(), StringFault> {
         self.require_live_player(player_id)?;
-        let player = player_mut(&self.objects, &mut self.midp_arena, player_id);
+        let player = player_mut(&self.objects, &mut self.midp_arena, player_id)?;
         if let Some(now) = now {
             if player.deadline().is_some_and(|deadline| deadline <= now) {
                 player.sync_due(now)?;
@@ -274,7 +274,7 @@ impl IntMachine {
         now: Option<u64>,
     ) -> Result<i64, StringFault> {
         self.require_live_player(player_id)?;
-        let player = player_mut(&self.objects, &mut self.midp_arena, player_id);
+        let player = player_mut(&self.objects, &mut self.midp_arena, player_id)?;
         if let Some(now) = now {
             if player.deadline().is_some_and(|deadline| deadline <= now) {
                 player.sync_due(now)?;

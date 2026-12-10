@@ -53,7 +53,7 @@ impl SchedulerMachine {
                 diagnostics::record_runtime_detail(format!("pump_media retire_callback: {e:?}"));
                 ExecutionError::InvalidHeapState
             })?;
-            let state = player_mut(&self.engine.objects, &mut self.engine.midp_arena, player);
+            let state = player_mut(&self.engine.objects, &mut self.engine.midp_arena, player)?;
             state.events.pending.pop_front();
             state.events.active = None;
         }
@@ -143,7 +143,7 @@ impl SchedulerMachine {
                     _ => ExecutionError::InvalidHeapState,
                 }
             })?;
-        player_mut(&self.engine.objects, &mut self.engine.midp_arena, player)
+        player_mut(&self.engine.objects, &mut self.engine.midp_arena, player)?
             .events
             .active = Some(id);
         Ok(())

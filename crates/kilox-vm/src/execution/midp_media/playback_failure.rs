@@ -74,7 +74,7 @@ impl SchedulerMachine {
         }) {
             self.retire_callback(context)
                 .map_err(|_| ExecutionError::InvalidHeapState)?;
-            player_mut(&self.engine.objects, &mut self.engine.midp_arena, player)
+            player_mut(&self.engine.objects, &mut self.engine.midp_arena, player)?
                 .events
                 .source_cleanup = None;
         }
@@ -115,7 +115,7 @@ impl SchedulerMachine {
             .map_err(|_| ExecutionError::AllocationFailed)?;
         let id = context.id;
         self.contexts.push(context);
-        player_mut(&self.engine.objects, &mut self.engine.midp_arena, player)
+        player_mut(&self.engine.objects, &mut self.engine.midp_arena, player)?
             .events
             .source_cleanup = Some(SourceCleanup {
             source,

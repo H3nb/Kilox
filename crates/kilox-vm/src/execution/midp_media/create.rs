@@ -127,7 +127,7 @@ impl IntMachine {
         let Value::Object(id) = self.install_clip(MediaClip::Wave(clip), None)? else {
             return Err(ExecutionError::InvalidHeapState.into());
         };
-        let player = player_mut(&self.objects, &mut self.midp_arena, id);
+        let player = player_mut(&self.objects, &mut self.midp_arena, id)?;
         player.volume = clamped_volume;
         player.start(now);
         Ok(())
@@ -199,7 +199,7 @@ impl IntMachine {
         if total_after > MAX_DECODED_AUDIO_BYTES {
             return Err(INVALID);
         }
-        let player = player_mut(&self.objects, &mut self.midp_arena, player_id);
+        let player = player_mut(&self.objects, &mut self.midp_arena, player_id)?;
         player.clip = Some(next_clip);
         player.position = 0;
         Ok(())

@@ -222,7 +222,9 @@ impl IntMachine {
             }
             _ => {}
         }
-        let state = self.profile_player_mut(receiver).expect("validated Player");
+        let Some(state) = self.profile_player_mut(receiver) else {
+            return Err(ExecutionError::InvalidHeapState.into());
+        };
         if call != Call::Close && state.deadline().is_some_and(|deadline| deadline <= now) {
             state.sync_due(now)?;
         } else {
