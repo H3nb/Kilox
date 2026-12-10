@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+pub(super) mod bootstrap;
+pub(super) mod compile;
+pub(super) mod env_builder;
 mod instance_layout;
 mod queue;
+mod rewrite_static;
+mod rewrite_virtual;
 
 use super::*;
 
@@ -16,9 +21,8 @@ pub(in crate::execution) fn build_class_environment(
     application: bool,
     strings: &mut Vec<JavaString>,
 ) -> Result<(ClassEnvironment, Vec<FieldProgram>), PrepareError> {
-    let profile = crate::execution::bundle_profile_factory();
-    profile.bootstrap().build_environment(
-        profile,
+    env_builder::build_class_environment_with_guest_count(
+        crate::execution::bundle_profile_factory(),
         classes,
         classes.len(),
         allow_services,
@@ -92,7 +96,7 @@ pub(in crate::execution) fn prepare_bundle_program_with_classlibs(
             .collect::<Vec<_>>();
         &all_classes
     };
-    bootstrap.prepare_bundle(profile, classes, guests.len(), roots, callbacks, mode)
+    bootstrap::prepare_bundle_program_inner(profile, classes, guests.len(), roots, callbacks, mode)
 }
 
 #[cfg(test)]

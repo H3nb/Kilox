@@ -287,3 +287,23 @@ fn constructor_putfield_before_super_executes_at_runtime() {
     let mut machine = IntMachine::new(program);
     assert_eq!(machine.run(1_000), Some(55));
 }
+
+#[test]
+fn bundled_cldc_program_runs_with_no_profile() -> Result<(), String> {
+    let classes = [ClasslibBundle::ProfileArchive {
+        bytes: include_bytes!("../../../../../../classlib/kilox-classlib-cldc.jar"),
+        profile: ProfileFactory::default(),
+    }];
+    let program = IntProgram::prepare_class_bundle_from_jar_with_classlibs(
+        include_bytes!("../../../../../../tests/fixtures/arraycopy-45_3.jar"),
+        b"ArrayCopyProof",
+        b"shiftRight",
+        b"()I",
+        &classes,
+    )
+    .map_err(|error| format!("{error:?}"))?;
+    let mut machine = IntMachine::new(program);
+    assert!(machine.profile.as_any().is::<NoProfile>());
+    assert_eq!(machine.run(1_000), Some(3));
+    Ok(())
+}

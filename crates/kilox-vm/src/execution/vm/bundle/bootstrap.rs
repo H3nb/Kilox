@@ -3,7 +3,7 @@
 use super::compile::{compile_queued_methods, BundleCompileState};
 use super::*;
 
-pub(super) fn prepare_bundle_program_inner(
+pub(in crate::execution) fn prepare_bundle_program_inner(
     profile: ProfileFactory,
     class_files: &[ClassFile<'_>],
     guest_class_count: usize,
@@ -30,15 +30,17 @@ pub(super) fn prepare_bundle_program_inner(
         mode,
         BundleMode::Session | BundleMode::ConstructorSession | BundleMode::MidletSession
     );
+    let bootstrap = profile.bootstrap();
     let mut string_literals = Vec::new();
-    let (mut environment, mut fields) = MidpLinker.build_environment(
-        profile,
-        class_files,
-        guest_class_count,
-        allow_session_services,
-        midlet,
-        &mut string_literals,
-    )?;
+    let (mut environment, mut fields) =
+        super::env_builder::build_class_environment_with_guest_count(
+            profile,
+            class_files,
+            guest_class_count,
+            allow_session_services,
+            midlet,
+            &mut string_literals,
+        )?;
     let thread_referenced = java_thread::thread_class_referenced_in_bundle(class_files)
         || environment
             .users
@@ -77,7 +79,10 @@ pub(super) fn prepare_bundle_program_inner(
                 PrepareErrorKind::UnsupportedMethod("entry class must be public"),
             ));
         }
-        if midlet && !environment.is_class_assignable(owner, environment.midp_id(MidpClass::Midlet))
+        if midlet
+            && !environment
+                .application_base
+                .is_some_and(|base| environment.is_class_assignable(owner, base))
         {
             return Err(error(
                 0,
@@ -197,70 +202,7 @@ pub(super) fn prepare_bundle_program_inner(
         ClassId::IllegalMonitorStateException,
         roots.len() + 3,
     )));
-    if midlet {
-        let method_id = methods.len();
-        let mut constructor =
-            bootstrap_super_constructor(environment.midp_id(MidpClass::Midlet), 1);
-        constructor.access_flags = 0x0004;
-        methods.push(Some(constructor));
-        environment
-            .class_mut(environment.midp_id(MidpClass::Midlet))
-            .expect("MIDlet bootstrap class")
-            .methods
-            .push(MethodDeclaration {
-                name: b"<init>".to_vec(),
-                descriptor: b"()V".to_vec(),
-                access_flags: 0x0004,
-                program_method: Some(method_id),
-            });
-        let permission = MethodDeclaration {
-            name: b"checkPermission".to_vec(),
-            descriptor: b"(Ljava/lang/String;)I".to_vec(),
-            access_flags: 0x0011,
-            program_method: Some(methods.len()),
-        };
-        methods.push(Some(natives::build_method_program(
-            natives::NativeId::MidletCheckPermission,
-            environment.midp_id(MidpClass::Midlet),
-            &permission,
-            vec![ValueType::Reference(ClassId::String)],
-            ReturnType::Int,
-            false,
-        )));
-        environment
-            .class_mut(environment.midp_id(MidpClass::Midlet))
-            .ok_or_else(|| error(0, PrepareErrorKind::InvalidClassReference))?
-            .methods
-            .push(permission);
-    }
-    if environment
-        .class(environment.midp_id(MidpClass::MidletStateChangeException))
-        .is_some()
-    {
-        let method_id = methods.len();
-        methods.push(Some(bootstrap_super_constructor(
-            environment.midp_id(MidpClass::MidletStateChangeException),
-            roots.len() + 2,
-        )));
-        environment
-            .class_mut(environment.midp_id(MidpClass::MidletStateChangeException))
-            .expect("MIDletStateChangeException bootstrap class")
-            .methods
-            .push(MethodDeclaration {
-                name: b"<init>".to_vec(),
-                descriptor: b"()V".to_vec(),
-                access_flags: 0x0001,
-                program_method: Some(method_id),
-            });
-    }
-
-    ui::register_methods(&mut environment)?;
-    if environment
-        .class(environment.midp_id(MidpClass::Form))
-        .is_some()
-    {
-        form_binding::register_methods(&mut environment)?;
-    }
+    bootstrap.install_bundle_methods(&mut environment, &mut methods, roots.len(), midlet)?;
 
     for ((owner, member_index), method_id) in &method_ids {
         let declaration = environment
@@ -294,41 +236,7 @@ pub(super) fn prepare_bundle_program_inner(
         let (owner, member_index) = callback_member(queue.environment, callback)?;
         enqueue_bundle_method(owner, member_index, &mut queue, 0)?;
     }
-    let canvas_classes = queue
-        .environment
-        .users
-        .iter()
-        .filter(|c| {
-            !c.is_abstract
-                && !c.is_interface
-                && queue
-                    .environment
-                    .is_assignable(c.id, queue.environment.midp_id(MidpClass::Canvas))
-        })
-        .map(|c| c.id)
-        .collect::<Vec<_>>();
-    for &class in &canvas_classes {
-        for &(name, descriptor) in ui::CALLBACKS {
-            let (owner, index) =
-                select_class_implementation(queue.environment, class, name, descriptor)
-                    .ok_or_else(|| error(0, PrepareErrorKind::UnresolvedMethod))?;
-            enqueue_bundle_method(owner, index, &mut queue, 0)?;
-        }
-    }
-    let command_listener = queue.environment.midp_id(MidpClass::CommandListener);
-    let item_listener = queue.environment.midp_id(MidpClass::ItemStateListener);
-    ui::prepare_listeners(&mut queue, command_listener, command::ACTION)?;
-    ui::prepare_listeners(&mut queue, item_listener, form_binding::ITEM_STATE_CHANGED)?;
-    form_items::prepare_custom_item_callbacks(&mut queue)?;
-    if ui::references_call_serially(class_files) {
-        ui::prepare_listeners(&mut queue, ClassId::Runnable, (b"run", b"()V"))?;
-    }
-    let pointer_canvases = allow_session_services.then_some(canvas_classes);
-    let media_listeners = media::uses_listeners(&environment);
-    let media_cleanup = environment
-        .class(environment.midp_id(MidpClass::MediaManager))
-        .is_some();
-    let nokia_touch_prepared = false;
+    let mut deferred = bootstrap.prepare_bundle_callbacks(&mut queue, allow_session_services)?;
     let prepare_reflective_initializers = false;
     let reflective_initializers_prepared = false;
     {
@@ -348,10 +256,7 @@ pub(super) fn prepare_bundle_program_inner(
             stack_maps: &mut stack_maps,
             string_literals: &mut string_literals,
             reflection_callers: &mut reflection_callers,
-            pointer_canvases,
-            media_listeners,
-            media_cleanup,
-            nokia_touch_prepared,
+            deferred: deferred.as_deref_mut(),
             prepare_reflective_initializers,
             reflective_initializers_prepared,
         };

@@ -38,93 +38,18 @@ pub(in crate::execution) fn build_class_environment_with_guest_count(
     }
 
     let mut environment = ClassEnvironment::bootstrap();
-    environment.enable_lcdui_objects();
     environment.guest_class_count = guest_class_count;
     environment.library_field_count = class_files[guest_class_count..]
         .iter()
         .map(|class| class.fields.len())
         .sum();
-    reference::register(&mut environment, class_files);
-    let http_referenced = http_connection::referenced(class_files);
-    byte_io::register_classes(&mut environment);
-    if midlet && !http_referenced && references_midlet_platform_request(class_files) {
-        environment.enable_connection_not_found_exception();
-    }
-    byte_input::register_classes(
+    let bootstrap = profile.bootstrap();
+    bootstrap.register_bundle_classes(
         &mut environment,
-        allow_session_services && class_reflection::resource_referenced(class_files),
-    );
-    reader::register(&mut environment);
-    if writer::referenced(class_files) {
-        writer::register(&mut environment);
-    }
-    if http_referenced {
-        http_connection::register_classes(&mut environment);
-    }
-    checked_exception::register(&mut environment, class_files);
-    if references(class_files, &[b"java/util/Enumeration"]) {
-        environment.enable_enumeration();
-    }
-    command::register_classes(&mut environment);
-    rms_binding::register_classes(&mut environment);
-    class_reflection::register_classes(&mut environment);
-    let media = allow_session_services && media::referenced(class_files);
-    let media_listeners = media && media::listeners_referenced(class_files);
-    boxed_integral::Kind::Long.register_if_used(&mut environment, class_files, media_listeners);
-    boxed_integral::Kind::Int.register_if_used(&mut environment, class_files, false);
-    boxed_integral::Kind::Byte.register_if_used(&mut environment, class_files, false);
-    object_methods::register(&mut environment);
-    if media {
-        media::register(&mut environment, media_listeners);
-    }
-    standard_streams::register(&mut environment, class_files)?;
-    let command_referenced = command::referenced_in_bundle(class_files);
-    let command_object_referenced = command::command_object_referenced_in_bundle(class_files);
-    let (form_referenced, item_state_listener) = if midlet {
-        form::referenced_in_bundle(class_files)
-    } else {
-        (false, false)
-    };
-    if midlet
-        && (command_referenced
-            || form_referenced
-            || class_files.iter().any(|class| {
-                class.constant_pool.iter().any(|constant| match constant {
-                    Constant::Class { name_index } => {
-                        class.utf8_bytes(*name_index).is_some_and(|name| {
-                            matches!(
-                                name,
-                                b"javax/microedition/lcdui/Canvas"
-                                    | b"javax/microedition/lcdui/Display"
-                                    | b"javax/microedition/lcdui/Displayable"
-                                    | b"javax/microedition/lcdui/game/GameCanvas"
-                            )
-                        })
-                    }
-                    _ => false,
-                })
-            }))
-    {
-        environment.enable_ui();
-        if form_referenced {
-            form_binding::register_classes(&mut environment, item_state_listener);
-        }
-    }
-    if midlet {
-        environment.enable_midlet();
-        // Keep the earlier bootstrap/method identity for bundles that do not
-        // reference the optional lifecycle exception.
-        if class_files.iter().any(|class| {
-            class.constant_pool.iter().any(|constant| match constant {
-                Constant::Class { name_index } => {
-                    class.utf8_bytes(*name_index) == Some(MIDLET_STATE_CHANGE_EXCEPTION)
-                }
-                _ => false,
-            })
-        }) {
-            environment.enable_midlet_state_change_exception();
-        }
-    }
+        class_files,
+        allow_session_services,
+        midlet,
+    )?;
     if let Some(bindings) = profile.native_bindings() {
         environment.profile_factory = environment.profile_factory.with_native_bindings(bindings);
     }
@@ -228,17 +153,7 @@ pub(in crate::execution) fn build_class_environment_with_guest_count(
                 return Err(error(0, PrepareErrorKind::InvalidClassReference));
             }
             if index < guest_class_count
-                && (is_lcdui_object_class(parent, &environment)
-                    || [
-                        environment.midp_id(MidpClass::Display),
-                        environment.midp_id(MidpClass::Displayable),
-                    ]
-                    .contains(&parent)
-                    || [
-                        environment.midp_id(MidpClass::Screen),
-                        environment.midp_id(MidpClass::Item),
-                    ]
-                    .contains(&parent))
+                && !bootstrap.permits_platform_subclass(&environment, parent)
             {
                 diagnostics::record_prepare_detail(format!(
                     "class '{}' cannot subclass platform class '{}'",
@@ -302,11 +217,7 @@ pub(in crate::execution) fn build_class_environment_with_guest_count(
     environment.enable_descriptor_arrays(class_files)?;
 
     let mut fields = Vec::new();
-    let mut static_slot = if http_referenced {
-        http_connection::ensure_fields(&mut environment, &mut fields, 0)?
-    } else {
-        0
-    };
+    let mut static_slot = bootstrap.install_early_bundle_fields(&mut environment, &mut fields)?;
     for (class_index, class) in class_files.iter().enumerate() {
         let owner = ClassId::User((class_index + environment.guest_offset) as u16);
         let owner_name = class.class_name_bytes().unwrap_or(b"<unknown>");
@@ -625,17 +536,13 @@ pub(in crate::execution) fn build_class_environment_with_guest_count(
     if thread_referenced {
         java_thread::ensure_fields(&mut environment, &mut fields, 0)?;
     }
-    if command_object_referenced {
-        command::ensure_fields(&mut environment, &mut fields, 0)?;
-    }
-    font::register_constants(class_files, &mut environment, &mut fields)?;
+    bootstrap.install_bundle_fields_before_layout(class_files, &mut environment, &mut fields)?;
     if standard_streams::has_standard(&environment) {
         byte_io::ensure_fields(&mut environment, &mut fields, 0)?;
     } else {
         rebuild_instance_layouts(&mut environment, &mut fields)?;
     }
     standard_streams::install_fields(&mut environment, &mut fields)?;
-    ui::displayable::install_displayable_fields(&mut environment, &mut fields, class_files)?;
-    form_binding::install_item_fields(&mut environment, &mut fields)?;
+    bootstrap.install_bundle_fields_after_layout(class_files, &mut environment, &mut fields)?;
     Ok((environment, fields))
 }

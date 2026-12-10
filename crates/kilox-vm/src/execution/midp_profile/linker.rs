@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-#[path = "linker/bootstrap.rs"]
-mod bootstrap;
+#[path = "linker/callbacks.rs"]
+mod callbacks;
+
+#[path = "linker/invocation.rs"]
+mod invocation;
+
+#[path = "linker/environment.rs"]
+mod environment;
+
 #[path = "linker/classlib_support.rs"]
 mod classlib_support;
-#[path = "linker/compile.rs"]
-mod compile;
-#[path = "linker/env_builder.rs"]
-mod env_builder;
-#[path = "linker/rewrite_static.rs"]
-mod rewrite_static;
-#[path = "linker/rewrite_virtual.rs"]
-mod rewrite_virtual;
 
+use super::profile::{ApplicationCallStage, DeferredBundleMethods};
 use super::*;
 use crate::execution::midp_media as media;
 use crate::execution::midp_net_rms::{http_connection, rms_binding, RmsCall};
@@ -26,35 +26,172 @@ use crate::execution::vm::ProfileBootstrap;
 pub(in crate::execution) struct MidpLinker;
 
 impl ProfileBootstrap for MidpLinker {
-    fn build_environment(
+    fn register_bundle_classes(
         &self,
-        profile: ProfileFactory,
-        classes: &[ClassFile<'_>],
-        count: usize,
-        services: bool,
-        application: bool,
-        strings: &mut Vec<JavaString>,
-    ) -> Result<(ClassEnvironment, Vec<FieldProgram>), PrepareError> {
-        env_builder::build_class_environment_with_guest_count(
-            profile,
-            classes,
-            count,
-            services,
-            application,
-            strings,
+        environment: &mut ClassEnvironment,
+        class_files: &[ClassFile<'_>],
+        allow_session_services: bool,
+        midlet: bool,
+    ) -> Result<(), PrepareError> {
+        environment::register_bundle_classes(
+            environment,
+            class_files,
+            allow_session_services,
+            midlet,
         )
     }
 
-    fn prepare_bundle(
+    fn permits_platform_subclass(&self, environment: &ClassEnvironment, parent: ClassId) -> bool {
+        !is_lcdui_object_class(parent, environment)
+            && ![
+                environment.midp_id(MidpClass::Display),
+                environment.midp_id(MidpClass::Displayable),
+                environment.midp_id(MidpClass::Screen),
+                environment.midp_id(MidpClass::Item),
+            ]
+            .contains(&parent)
+    }
+
+    fn install_early_bundle_fields(
         &self,
-        profile: ProfileFactory,
-        classes: &[ClassFile<'_>],
-        count: usize,
-        roots: &[(&[u8], &[u8], &[u8])],
-        callbacks: &[CallbackEntry<'_>],
-        mode: BundleMode,
-    ) -> Result<IntProgram, PrepareError> {
-        bootstrap::prepare_bundle_program_inner(profile, classes, count, roots, callbacks, mode)
+        environment: &mut ClassEnvironment,
+        fields: &mut Vec<FieldProgram>,
+    ) -> Result<usize, PrepareError> {
+        environment::install_early_bundle_fields(environment, fields)
+    }
+
+    fn install_bundle_fields_before_layout(
+        &self,
+        class_files: &[ClassFile<'_>],
+        environment: &mut ClassEnvironment,
+        fields: &mut Vec<FieldProgram>,
+    ) -> Result<(), PrepareError> {
+        environment::install_bundle_fields_before_layout(class_files, environment, fields)
+    }
+
+    fn install_bundle_fields_after_layout(
+        &self,
+        class_files: &[ClassFile<'_>],
+        environment: &mut ClassEnvironment,
+        fields: &mut Vec<FieldProgram>,
+    ) -> Result<(), PrepareError> {
+        environment::install_bundle_fields_after_layout(class_files, environment, fields)
+    }
+
+    fn install_bundle_methods(
+        &self,
+        environment: &mut ClassEnvironment,
+        methods: &mut Vec<Option<MethodProgram>>,
+        root_count: usize,
+        midlet: bool,
+    ) -> Result<(), PrepareError> {
+        environment::install_bundle_methods(environment, methods, root_count, midlet)
+    }
+
+    fn prepare_bundle_callbacks(
+        &self,
+        queue: &mut BundleMethodQueue<'_, '_>,
+        allow_session_services: bool,
+    ) -> Result<Option<Box<dyn DeferredBundleMethods>>, PrepareError> {
+        callbacks::prepare_bundle_callbacks(queue, allow_session_services)
+    }
+
+    fn integer_constant(&self, owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<i32> {
+        lcdui::stroke_constant(owner, name, descriptor)
+    }
+
+    fn lower_library_call(
+        &self,
+        (owner, name, descriptor): (&[u8], &[u8], &[u8]),
+        is_static: bool,
+        allow_session_services: bool,
+        queue: &mut BundleMethodQueue<'_, '_>,
+        pc: usize,
+    ) -> Result<Option<Op>, PrepareError> {
+        invocation::lower_library_call(
+            (owner, name, descriptor),
+            is_static,
+            allow_session_services,
+            queue,
+            pc,
+        )
+    }
+
+    fn unsupported_virtual_member(
+        &self,
+        (owner, name, descriptor): (&[u8], &[u8], &[u8]),
+    ) -> Option<&'static str> {
+        http_connection::unsupported_member(owner, name, descriptor)
+    }
+
+    fn requires_exact_owner(&self, env: &ClassEnvironment, class: ClassId) -> bool {
+        class == env.midp_id(MidpClass::RecordStore)
+    }
+
+    fn lower_profile_constructor(
+        &self,
+        owner: ClassId,
+        name: &[u8],
+        descriptor: &[u8],
+        methods: &mut Vec<Option<MethodProgram>>,
+        env: &mut ClassEnvironment,
+        pc: usize,
+    ) -> Result<Option<Op>, PrepareError> {
+        invocation::lower_profile_constructor(owner, name, descriptor, methods, env, pc)
+    }
+
+    fn lower_application_call(
+        &self,
+        env: &mut ClassEnvironment,
+        declaring: ClassId,
+        receiver: ClassId,
+        (name, descriptor): (&[u8], &[u8]),
+        stage: ApplicationCallStage,
+        pc: usize,
+    ) -> Result<Option<Op>, PrepareError> {
+        invocation::lower_application_call(env, declaring, receiver, (name, descriptor), stage, pc)
+    }
+
+    fn permits_protected_profile_call(
+        &self,
+        env: &ClassEnvironment,
+        caller: ClassId,
+        declaring: ClassId,
+        access_flags: u16,
+        name: &[u8],
+        descriptor: &[u8],
+    ) -> bool {
+        game_canvas_binding::permits_protected_get_graphics(
+            env,
+            caller,
+            declaring,
+            access_flags,
+            name,
+            descriptor,
+        )
+    }
+
+    fn has_integer_query(
+        &self,
+        env: &ClassEnvironment,
+        declaring: ClassId,
+        name: &[u8],
+        descriptor: &[u8],
+    ) -> bool {
+        (name, descriptor) == (b"isShown", b"()Z")
+            && declaring == env.midp_id(MidpClass::Displayable)
+    }
+
+    fn includes_builtin_receiver(&self, env: &ClassEnvironment, class: &ClassInfo) -> bool {
+        [
+            env.midp_id(MidpClass::PcmPlayer),
+            env.midp_id(MidpClass::Display),
+            env.midp_id(MidpClass::Form),
+            env.midp_id(MidpClass::HttpConnectionImpl),
+            env.midp_id(MidpClass::HttpInputStream),
+        ]
+        .contains(&class.id)
+            || class.id == env.midp_id(MidpClass::Command) && !class.declared_fields.is_empty()
     }
 
     fn enqueue_builtin(

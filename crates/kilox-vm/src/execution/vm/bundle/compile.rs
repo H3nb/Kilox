@@ -9,28 +9,25 @@ const ACC_FINAL: u16 = 0x0010;
 const ACC_SYNCHRONIZED: u16 = 0x0020;
 const ACC_NATIVE: u16 = 0x0100;
 
-pub(super) struct BundleCompileState<'a, 'bytes> {
-    pub(super) class_files: &'a [ClassFile<'bytes>],
-    pub(super) mode: BundleMode,
-    pub(super) midlet: bool,
-    pub(super) allow_session_services: bool,
-    pub(super) entry_count: usize,
-    pub(super) environment: &'a mut ClassEnvironment,
-    pub(super) fields: &'a mut Vec<FieldProgram>,
-    pub(super) methods: &'a mut Vec<Option<MethodProgram>>,
-    pub(super) pending: &'a mut VecDeque<(ClassId, usize)>,
-    pub(super) method_ids: &'a mut BTreeMap<(ClassId, usize), usize>,
-    pub(super) user_method_count: &'a mut usize,
-    pub(super) call_sites: &'a mut Vec<CallSiteProgram>,
-    pub(super) stack_maps: &'a mut BTreeMap<usize, Vec<stack_map::Frame>>,
-    pub(super) string_literals: &'a mut Vec<JavaString>,
-    pub(super) reflection_callers: &'a mut std::collections::BTreeSet<ClassId>,
-    pub(super) pointer_canvases: Option<Vec<ClassId>>,
-    pub(super) media_listeners: bool,
-    pub(super) media_cleanup: bool,
-    pub(super) nokia_touch_prepared: bool,
-    pub(super) prepare_reflective_initializers: bool,
-    pub(super) reflective_initializers_prepared: bool,
+pub(in crate::execution) struct BundleCompileState<'a, 'bytes> {
+    pub(in crate::execution) class_files: &'a [ClassFile<'bytes>],
+    pub(in crate::execution) mode: BundleMode,
+    pub(in crate::execution) midlet: bool,
+    pub(in crate::execution) allow_session_services: bool,
+    pub(in crate::execution) entry_count: usize,
+    pub(in crate::execution) environment: &'a mut ClassEnvironment,
+    pub(in crate::execution) fields: &'a mut Vec<FieldProgram>,
+    pub(in crate::execution) methods: &'a mut Vec<Option<MethodProgram>>,
+    pub(in crate::execution) pending: &'a mut VecDeque<(ClassId, usize)>,
+    pub(in crate::execution) method_ids: &'a mut BTreeMap<(ClassId, usize), usize>,
+    pub(in crate::execution) user_method_count: &'a mut usize,
+    pub(in crate::execution) call_sites: &'a mut Vec<CallSiteProgram>,
+    pub(in crate::execution) stack_maps: &'a mut BTreeMap<usize, Vec<stack_map::Frame>>,
+    pub(in crate::execution) string_literals: &'a mut Vec<JavaString>,
+    pub(in crate::execution) reflection_callers: &'a mut std::collections::BTreeSet<ClassId>,
+    pub(in crate::execution) deferred: Option<&'a mut (dyn DeferredBundleMethods + 'static)>,
+    pub(in crate::execution) prepare_reflective_initializers: bool,
+    pub(in crate::execution) reflective_initializers_prepared: bool,
 }
 
 pub(super) fn compile_queued_methods<'bytes>(
@@ -48,19 +45,13 @@ pub(super) fn compile_queued_methods<'bytes>(
                 fields: state.fields,
                 call_sites: state.call_sites,
             };
-            if let Some(canvases) = state.pointer_canvases.take() {
-                ui::prepare_pointer_callbacks(&mut queue, &canvases)?;
-            } else if !state.nokia_touch_prepared {
-                state.nokia_touch_prepared = true;
-                nokia_touch::prepare_dispatcher(&mut queue)?;
-            } else if std::mem::take(&mut state.media_listeners) {
-                let listener = queue.environment.midp_id(MidpClass::PlayerListener);
-                ui::prepare_listeners(&mut queue, listener, media::UPDATE)?;
-            } else if std::mem::take(&mut state.media_cleanup) {
-                media::prepare_stream_cleanup(&mut queue)?;
-            } else if state.prepare_reflective_initializers
-                && !state.reflective_initializers_prepared
-            {
+            if let Some(deferred) = state.deferred.as_deref_mut() {
+                if deferred.enqueue_next(&mut queue)? {
+                    continue;
+                }
+                state.deferred = None;
+            }
+            if state.prepare_reflective_initializers && !state.reflective_initializers_prepared {
                 state.reflective_initializers_prepared = true;
                 for index in 0..queue.environment.users.len() {
                     let class = queue.environment.users[index].id;
@@ -351,7 +342,11 @@ fn rewrite_constant_or_field<'bytes>(
                     math::read_constant(instruction.op, name, descriptor, instruction.pc)?;
                 return Ok(());
             }
-            if let Some(stroke) = lcdui::stroke_constant(field_owner_name, name, descriptor) {
+            if let Some(stroke) = environment.profile_factory.bootstrap().integer_constant(
+                field_owner_name,
+                name,
+                descriptor,
+            ) {
                 if !matches!(instruction.op, Op::GetStatic(_)) {
                     return Err(error(
                         instruction.pc,

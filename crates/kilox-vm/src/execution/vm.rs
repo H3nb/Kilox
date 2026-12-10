@@ -156,8 +156,9 @@ pub(super) use prepare::{
 pub(super) use profile::NoProfile;
 pub use profile::ProfileFactory;
 pub(super) use profile::{
-    MarkRoot, ProfileBootstrap, ProfileCallDispatcher, ProfileEventPump, ProfileSnapshotPrepare,
-    ProfileSnapshotSection, SnapshotStageContext, StagedProfileSnapshot, VmProfile,
+    DeferredBundleMethods, MarkRoot, ProfileBootstrap, ProfileCallDispatcher, ProfileEventPump,
+    ProfileSnapshotPrepare, ProfileSnapshotSection, SnapshotStageContext, StagedProfileSnapshot,
+    VmProfile,
 };
 pub(super) use profile_call::{
     ProfileCallId, ProfileCallSignature, ProfileCallSpec, ProfileMethodConstraint,

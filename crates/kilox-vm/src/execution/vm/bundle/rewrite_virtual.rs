@@ -2,6 +2,7 @@
 
 use super::compile::BundleCompileState;
 use super::*;
+use crate::execution::vm::profile::ApplicationCallStage;
 
 const ACC_PUBLIC: u16 = 0x0001;
 const ACC_PRIVATE: u16 = 0x0002;
@@ -9,7 +10,7 @@ const ACC_STATIC: u16 = 0x0008;
 const ACC_ABSTRACT: u16 = 0x0400;
 
 #[allow(unused_variables, clippy::too_many_arguments)]
-pub(super) fn rewrite_invoke_virtual<'bytes>(
+pub(in crate::execution) fn rewrite_invoke_virtual<'bytes>(
     state: &mut BundleCompileState<'_, 'bytes>,
     class: &ClassFile<'bytes>,
     owner: ClassId,
@@ -78,7 +79,9 @@ pub(super) fn rewrite_invoke_virtual<'bytes>(
             PrepareErrorKind::InvalidMethodReference,
         ));
     }
-    if let Some(reason) = http_connection::unsupported_member(target_owner_name, name, descriptor) {
+    let bootstrap = environment.profile_factory.bootstrap();
+    let call = (target_owner_name, name, descriptor);
+    if let Some(reason) = bootstrap.unsupported_virtual_member(call) {
         return Err(error(
             instruction.pc,
             PrepareErrorKind::UnsupportedMethod(reason),
@@ -91,49 +94,27 @@ pub(super) fn rewrite_invoke_virtual<'bytes>(
             instruction.op = Op::BoxedIntegral(call);
             return Ok(());
         }
-        if let Some(call) = RmsCall::resolve(target_owner_name, name, descriptor, false) {
-            if call == RmsCall::EnumerateRecords {
-                let mut queue = BundleMethodQueue {
-                    class_files,
-                    environment,
-                    methods,
-                    queued: pending,
-                    method_ids,
-                    user_method_count,
-                    fields,
-                    call_sites,
-                };
-                instruction.op = Op::Call(rms_binding::enqueue_enumeration_factory(
-                    &mut queue,
-                    instruction.pc,
-                )?);
-            } else {
-                if matches!(
-                    call,
-                    RmsCall::AddRecord | RmsCall::SetRecord | RmsCall::DeleteRecord
-                ) {
-                    let mut queue = BundleMethodQueue {
-                        class_files,
-                        environment,
-                        methods,
-                        queued: pending,
-                        method_ids,
-                        user_method_count,
-                        fields,
-                        call_sites,
-                    };
-                    rms_binding::enqueue_event_dispatch(&mut queue, instruction.pc)?;
-                }
-                instruction.op = MidpCall::RmsCall(call).op(environment, instruction.pc)?;
-            }
+        if let Some(op) = bootstrap.lower_library_call(
+            call,
+            false,
+            allow_session_services,
+            &mut BundleMethodQueue {
+                class_files,
+                environment,
+                methods,
+                queued: pending,
+                method_ids,
+                user_method_count,
+                fields,
+                call_sites,
+            },
+            instruction.pc,
+        )? {
+            instruction.op = op;
             return Ok(());
         }
         if let Some(call) = StringCall::resolve(target_owner_name, name, descriptor) {
             instruction.op = Op::StringCall(call);
-            return Ok(());
-        }
-        if let Some(call) = LcduiCall::resolve(target_owner_name, name, descriptor, false) {
-            instruction.op = MidpCall::Lcdui(call).op(environment, instruction.pc)?;
             return Ok(());
         }
     }
@@ -186,7 +167,7 @@ pub(super) fn rewrite_invoke_virtual<'bytes>(
         instruction.op = Op::ClassCall(call);
         return Ok(());
     }
-    if resolved.0 == environment.midp_id(MidpClass::RecordStore) {
+    if bootstrap.requires_exact_owner(environment, resolved.0) {
         return Err(error(
             instruction.pc,
             PrepareErrorKind::UnsupportedMethod("RecordStore calls require the exact API owner"),
@@ -196,7 +177,7 @@ pub(super) fn rewrite_invoke_virtual<'bytes>(
         .class(resolved.0)
         .expect("resolved owner")
         .methods[resolved.1];
-    let protected_get_graphics = game_canvas_binding::permits_protected_get_graphics(
+    let protected_get_graphics = bootstrap.permits_protected_profile_call(
         environment,
         owner,
         resolved.0,
@@ -214,15 +195,15 @@ pub(super) fn rewrite_invoke_virtual<'bytes>(
             PrepareErrorKind::InvalidMethodReference,
         ));
     }
-    let (parameters, return_type) = if (name, descriptor) == (b"isShown", b"()Z")
-        && resolved.0 == environment.midp_id(MidpClass::Displayable)
-        || (resolved.0, name, descriptor) == (ClassId::Thread, b"isAlive", b"()Z")
-    {
-        (Vec::new(), ReturnType::Int)
-    } else {
-        lazy_link::parse_reference_descriptor_in_mode(descriptor, environment, midlet)
-            .ok_or_else(|| error(instruction.pc, PrepareErrorKind::InvalidMethodReference))?
-    };
+    let (parameters, return_type) =
+        if bootstrap.has_integer_query(environment, resolved.0, name, descriptor)
+            || (resolved.0, name, descriptor) == (ClassId::Thread, b"isAlive", b"()Z")
+        {
+            (Vec::new(), ReturnType::Int)
+        } else {
+            lazy_link::parse_reference_descriptor_in_mode(descriptor, environment, midlet)
+                .ok_or_else(|| error(instruction.pc, PrepareErrorKind::InvalidMethodReference))?
+        };
     if let Op::InvokeInterface {
         count, reserved, ..
     } = instruction.op
@@ -239,28 +220,26 @@ pub(super) fn rewrite_invoke_virtual<'bytes>(
             ));
         }
     }
-    if !is_interface_instruction && resolved.0 == environment.midp_id(MidpClass::Midlet) {
-        if is_midlet_app_property(name, descriptor) {
-            instruction.op =
-                MidpCall::MidletAppProperty(symbolic_owner).op(environment, instruction.pc)?;
-            return Ok(());
-        }
-        if is_midlet_platform_request(name, descriptor) {
-            instruction.op =
-                MidpCall::MidletPlatformRequest(symbolic_owner).op(environment, instruction.pc)?;
-            return Ok(());
-        }
-        if let Some(notification) = MidletNotification::resolve(name, descriptor) {
-            instruction.op = MidpCall::MidletNotify(notification, symbolic_owner)
-                .op(environment, instruction.pc)?;
+    let declaration_flags = declaration.access_flags;
+    let declaration_method = declaration.program_method;
+    if !is_interface_instruction {
+        if let Some(op) = bootstrap.lower_application_call(
+            environment,
+            resolved.0,
+            symbolic_owner,
+            (name, descriptor),
+            ApplicationCallStage::Virtual,
+            instruction.pc,
+        )? {
+            instruction.op = op;
             return Ok(());
         }
     }
     // ProGuard and some obfuscators rewrite private helper calls
     // to `invokevirtual`; JVMS treats private methods as non-virtual
     // within the declaring class, so route them through `Special`.
-    if declaration.access_flags & ACC_PRIVATE != 0 {
-        let target_id = match declaration.program_method {
+    if declaration_flags & ACC_PRIVATE != 0 {
+        let target_id = match declaration_method {
             Some(id) => id,
             None => {
                 let mut queue = BundleMethodQueue {
@@ -291,7 +270,7 @@ pub(super) fn rewrite_invoke_virtual<'bytes>(
     }
     // JVMS Second Edition invokevirtual only considers a declaring
     // class whose code can access the resolved method.
-    let package_private = is_package_private_method(declaration.access_flags);
+    let package_private = is_package_private_method(declaration_flags);
     let receiver_owner = if protected_get_graphics {
         owner
     } else if protected_guest {
@@ -307,20 +286,10 @@ pub(super) fn rewrite_invoke_virtual<'bytes>(
         .iter()
         .chain(environment.bootstrap.iter().filter(|c| {
             object_method
-                || [
-                    ClassId::PackageInputStream,
-                    ClassId::WeakReference,
-                    environment.midp_id(MidpClass::PcmPlayer),
-                    environment.midp_id(MidpClass::Display),
-                    environment.midp_id(MidpClass::Form),
-                    environment.midp_id(MidpClass::HttpConnectionImpl),
-                    environment.midp_id(MidpClass::HttpInputStream),
-                ]
-                .contains(&c.id)
+                || [ClassId::PackageInputStream, ClassId::WeakReference].contains(&c.id)
                 || (c.id == ClassId::Thread && !c.declared_fields.is_empty())
                 || (c.id == ClassId::StandardOutputSink && !c.declared_fields.is_empty())
-                || (c.id == environment.midp_id(MidpClass::Command)
-                    && !c.declared_fields.is_empty())
+                || bootstrap.includes_builtin_receiver(environment, c)
                 || (checked_exception::is_dispatch_method(name, descriptor)
                     && environment.is_throwable(c.id))
         }))

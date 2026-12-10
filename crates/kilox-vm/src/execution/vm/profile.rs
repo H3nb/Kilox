@@ -216,26 +216,175 @@ pub(in crate::execution) trait VmProfile: Send + Any + Debug {
     fn state_eq(&self, other: &dyn VmProfile) -> bool;
 }
 
-pub(in crate::execution) trait ProfileBootstrap {
-    fn build_environment(
-        &self,
-        profile: ProfileFactory,
-        classes: &[super::ClassFile<'_>],
-        guest_class_count: usize,
-        allow_services: bool,
-        application: bool,
-        strings: &mut Vec<super::JavaString>,
-    ) -> Result<(ClassEnvironment, Vec<super::FieldProgram>), super::PrepareError>;
+#[derive(Clone, Copy)]
+pub(in crate::execution) enum ApplicationCallStage {
+    Virtual,
+    SpecialResolve,
+    SpecialTarget,
+}
 
-    fn prepare_bundle(
+pub(in crate::execution) trait DeferredBundleMethods {
+    fn enqueue_next(
+        &mut self,
+        queue: &mut super::BundleMethodQueue<'_, '_>,
+    ) -> Result<bool, super::PrepareError>;
+}
+
+pub(in crate::execution) trait ProfileBootstrap {
+    fn register_bundle_classes(
         &self,
-        profile: ProfileFactory,
-        classes: &[super::ClassFile<'_>],
-        guest_class_count: usize,
-        roots: &[(&[u8], &[u8], &[u8])],
-        callbacks: &[super::CallbackEntry<'_>],
-        mode: super::BundleMode,
-    ) -> Result<IntProgram, super::PrepareError>;
+        environment: &mut ClassEnvironment,
+        class_files: &[super::ClassFile<'_>],
+        allow_session_services: bool,
+        _application: bool,
+    ) -> Result<(), super::PrepareError> {
+        use super::*;
+        reference::register(environment, class_files);
+        byte_io::register_classes(environment);
+        byte_input::register_classes(
+            environment,
+            allow_session_services && class_reflection::resource_referenced(class_files),
+        );
+        reader::register(environment);
+        if writer::referenced(class_files) {
+            writer::register(environment);
+        }
+        checked_exception::register(environment, class_files);
+        if references(class_files, &[b"java/util/Enumeration"]) {
+            environment.enable_enumeration();
+        }
+        class_reflection::register_classes(environment);
+        boxed_integral::Kind::Long.register_if_used(environment, class_files, false);
+        boxed_integral::Kind::Int.register_if_used(environment, class_files, false);
+        boxed_integral::Kind::Byte.register_if_used(environment, class_files, false);
+        object_methods::register(environment);
+        standard_streams::register(environment, class_files)
+    }
+
+    fn permits_platform_subclass(&self, _env: &ClassEnvironment, _parent: ClassId) -> bool {
+        true
+    }
+
+    fn install_early_bundle_fields(
+        &self,
+        _environment: &mut ClassEnvironment,
+        _fields: &mut Vec<super::FieldProgram>,
+    ) -> Result<usize, super::PrepareError> {
+        Ok(0)
+    }
+
+    fn install_bundle_fields_before_layout(
+        &self,
+        _class_files: &[super::ClassFile<'_>],
+        _environment: &mut ClassEnvironment,
+        _fields: &mut Vec<super::FieldProgram>,
+    ) -> Result<(), super::PrepareError> {
+        Ok(())
+    }
+
+    fn install_bundle_fields_after_layout(
+        &self,
+        _class_files: &[super::ClassFile<'_>],
+        _environment: &mut ClassEnvironment,
+        _fields: &mut Vec<super::FieldProgram>,
+    ) -> Result<(), super::PrepareError> {
+        Ok(())
+    }
+
+    fn install_bundle_methods(
+        &self,
+        _environment: &mut ClassEnvironment,
+        _methods: &mut Vec<Option<super::MethodProgram>>,
+        _root_count: usize,
+        _application: bool,
+    ) -> Result<(), super::PrepareError> {
+        Ok(())
+    }
+
+    fn prepare_bundle_callbacks(
+        &self,
+        _queue: &mut super::BundleMethodQueue<'_, '_>,
+        _allow_session_services: bool,
+    ) -> Result<Option<Box<dyn DeferredBundleMethods>>, super::PrepareError> {
+        Ok(None)
+    }
+
+    fn integer_constant(&self, _owner: &[u8], _name: &[u8], _descriptor: &[u8]) -> Option<i32> {
+        None
+    }
+
+    fn lower_library_call(
+        &self,
+        _call: (&[u8], &[u8], &[u8]),
+        _is_static: bool,
+        _services: bool,
+        _queue: &mut super::BundleMethodQueue<'_, '_>,
+        _pc: usize,
+    ) -> Result<Option<super::Op>, super::PrepareError> {
+        Ok(None)
+    }
+
+    fn unsupported_virtual_member(&self, _call: (&[u8], &[u8], &[u8])) -> Option<&'static str> {
+        None
+    }
+
+    fn requires_exact_owner(&self, _env: &ClassEnvironment, _class: ClassId) -> bool {
+        false
+    }
+
+    fn lower_profile_constructor(
+        &self,
+        _owner: ClassId,
+        _name: &[u8],
+        _descriptor: &[u8],
+        _methods: &mut Vec<Option<super::MethodProgram>>,
+        _env: &mut ClassEnvironment,
+        _pc: usize,
+    ) -> Result<Option<super::Op>, super::PrepareError> {
+        Ok(None)
+    }
+
+    fn lower_application_call(
+        &self,
+        _env: &mut ClassEnvironment,
+        _declaring: ClassId,
+        _receiver: ClassId,
+        _signature: (&[u8], &[u8]),
+        _stage: ApplicationCallStage,
+        _pc: usize,
+    ) -> Result<Option<super::Op>, super::PrepareError> {
+        Ok(None)
+    }
+
+    fn permits_protected_profile_call(
+        &self,
+        _env: &ClassEnvironment,
+        _caller: ClassId,
+        _declaring: ClassId,
+        _access_flags: u16,
+        _name: &[u8],
+        _descriptor: &[u8],
+    ) -> bool {
+        false
+    }
+
+    fn has_integer_query(
+        &self,
+        _env: &ClassEnvironment,
+        _declaring: ClassId,
+        _name: &[u8],
+        _descriptor: &[u8],
+    ) -> bool {
+        false
+    }
+
+    fn includes_builtin_receiver(
+        &self,
+        _env: &ClassEnvironment,
+        _class: &super::ClassInfo,
+    ) -> bool {
+        false
+    }
 
     fn enqueue_builtin(
         &self,
@@ -418,34 +567,4 @@ impl VmProfile for NoProfile {
     }
 }
 
-impl ProfileBootstrap for NoProfile {
-    fn build_environment(
-        &self,
-        _profile: ProfileFactory,
-        _classes: &[super::ClassFile<'_>],
-        _count: usize,
-        _services: bool,
-        _application: bool,
-        _strings: &mut Vec<super::JavaString>,
-    ) -> Result<(ClassEnvironment, Vec<super::FieldProgram>), super::PrepareError> {
-        Err(super::error(
-            0,
-            super::PrepareErrorKind::UnsupportedMethod("a bundle linker is required"),
-        ))
-    }
-
-    fn prepare_bundle(
-        &self,
-        _profile: ProfileFactory,
-        _classes: &[super::ClassFile<'_>],
-        _count: usize,
-        _roots: &[(&[u8], &[u8], &[u8])],
-        _callbacks: &[super::CallbackEntry<'_>],
-        _mode: super::BundleMode,
-    ) -> Result<IntProgram, super::PrepareError> {
-        Err(super::error(
-            0,
-            super::PrepareErrorKind::UnsupportedMethod("a bundle linker is required"),
-        ))
-    }
-}
+impl ProfileBootstrap for NoProfile {}

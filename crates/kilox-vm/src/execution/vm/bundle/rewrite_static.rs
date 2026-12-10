@@ -2,6 +2,7 @@
 
 use super::compile::BundleCompileState;
 use super::*;
+use crate::execution::vm::profile::ApplicationCallStage;
 
 const ACC_PUBLIC: u16 = 0x0001;
 const ACC_PRIVATE: u16 = 0x0002;
@@ -10,7 +11,7 @@ const ACC_SUPER: u16 = 0x0020;
 const ACC_NATIVE: u16 = 0x0100;
 
 #[allow(unused_variables, clippy::too_many_arguments)]
-pub(super) fn rewrite_invoke_static<'bytes>(
+pub(in crate::execution) fn rewrite_invoke_static<'bytes>(
     state: &mut BundleCompileState<'_, 'bytes>,
     class: &ClassFile<'bytes>,
     owner: ClassId,
@@ -95,45 +96,16 @@ pub(super) fn rewrite_invoke_static<'bytes>(
         instruction.op = Op::ClassCall(call);
         return Ok(());
     }
-    if let Some(call) = http_connection::open_call(target_owner, name, descriptor) {
-        let mut queue = bundle_queue!();
-        instruction.op = http_connection::lower_connector_call(
-            &mut queue,
-            target_owner,
-            name,
-            descriptor,
-            call,
-            allow_session_services,
-            instruction.pc,
-        )?;
-        return Ok(());
-    }
-    if let Some(call) = RmsCall::resolve(target_owner, name, descriptor, true) {
-        if call == RmsCall::EnumerateRecords {
-            let mut queue = bundle_queue!();
-            instruction.op = Op::Call(rms_binding::enqueue_enumeration_factory(
-                &mut queue,
-                instruction.pc,
-            )?);
-        } else {
-            if matches!(
-                call,
-                RmsCall::AddRecord | RmsCall::SetRecord | RmsCall::DeleteRecord
-            ) {
-                let mut queue = bundle_queue!();
-                rms_binding::enqueue_event_dispatch(&mut queue, instruction.pc)?;
-            }
-            instruction.op = MidpCall::RmsCall(call).op(environment, instruction.pc)?;
-        }
-        return Ok(());
-    }
-    if image_stream::resolves(target_owner, name, descriptor) {
-        let mut queue = bundle_queue!();
-        instruction.op = Op::Call(image_stream::enqueue(&mut queue, instruction.pc)?);
-        return Ok(());
-    }
-    if let Some(call) = LcduiCall::resolve(target_owner, name, descriptor, true) {
-        instruction.op = MidpCall::Lcdui(call).op(environment, instruction.pc)?;
+    let bootstrap = environment.profile_factory.bootstrap();
+    let call = (target_owner, name, descriptor);
+    if let Some(op) = bootstrap.lower_library_call(
+        call,
+        true,
+        allow_session_services,
+        &mut bundle_queue!(),
+        instruction.pc,
+    )? {
+        instruction.op = op;
         return Ok(());
     }
     if is_system_arraycopy(target_owner, name, descriptor) {
@@ -196,7 +168,7 @@ pub(super) fn rewrite_invoke_static<'bytes>(
         }
         return Err(error(instruction.pc, PrepareErrorKind::UnresolvedMethod));
     };
-    if declaring_owner == environment.midp_id(MidpClass::RecordStore) {
+    if bootstrap.requires_exact_owner(environment, declaring_owner) {
         return Err(error(
             instruction.pc,
             PrepareErrorKind::UnsupportedMethod("RecordStore calls require the exact API owner"),
@@ -250,7 +222,7 @@ pub(super) fn rewrite_invoke_static<'bytes>(
 }
 
 #[allow(unused_variables, clippy::too_many_arguments)]
-pub(super) fn rewrite_invoke_special<'bytes>(
+pub(in crate::execution) fn rewrite_invoke_special<'bytes>(
     state: &mut BundleCompileState<'_, 'bytes>,
     class: &ClassFile<'bytes>,
     owner: ClassId,
@@ -336,14 +308,16 @@ pub(super) fn rewrite_invoke_special<'bytes>(
         });
         return Ok(());
     }
-    if symbolic_owner == environment.midp_id(MidpClass::Command) && name == b"<init>" {
-        instruction.op = Op::Call(command::constructor_target(
-            symbolic_owner,
-            descriptor,
-            methods,
-            environment,
-            instruction.pc,
-        )?);
+    let bootstrap = environment.profile_factory.bootstrap();
+    if let Some(op) = bootstrap.lower_profile_constructor(
+        symbolic_owner,
+        name,
+        descriptor,
+        methods,
+        environment,
+        instruction.pc,
+    )? {
+        instruction.op = op;
         return Ok(());
     }
     if symbolic_owner == ClassId::NumberFormatException && name == b"<init>" && descriptor == b"()V"
@@ -461,18 +435,15 @@ pub(super) fn rewrite_invoke_special<'bytes>(
             }
             return Err(unresolved());
         };
-        if resolved_owner == environment.midp_id(MidpClass::Midlet)
-            && is_midlet_app_property(name, descriptor)
-        {
-            instruction.op =
-                MidpCall::MidletAppProperty(symbolic_owner).op(environment, instruction.pc)?;
-            return Ok(());
-        }
-        if resolved_owner == environment.midp_id(MidpClass::Midlet)
-            && is_midlet_platform_request(name, descriptor)
-        {
-            instruction.op =
-                MidpCall::MidletPlatformRequest(symbolic_owner).op(environment, instruction.pc)?;
+        if let Some(op) = bootstrap.lower_application_call(
+            environment,
+            resolved_owner,
+            symbolic_owner,
+            (name, descriptor),
+            ApplicationCallStage::SpecialResolve,
+            instruction.pc,
+        )? {
+            instruction.op = op;
             return Ok(());
         }
         if resolved_owner == ClassId::Object {
@@ -492,7 +463,7 @@ pub(super) fn rewrite_invoke_special<'bytes>(
             .class(resolved_owner)
             .expect("resolved owner")
             .methods[resolved_index];
-        let protected_get_graphics = game_canvas_binding::permits_protected_get_graphics(
+        let protected_get_graphics = bootstrap.permits_protected_profile_call(
             environment,
             owner,
             resolved_owner,
@@ -550,12 +521,16 @@ pub(super) fn rewrite_invoke_special<'bytes>(
         {
             reject_protected_guest_call(target_flags, instruction.pc)?;
         }
-        if target_owner == environment.midp_id(MidpClass::Midlet) {
-            if let Some(notification) = MidletNotification::resolve(name, descriptor) {
-                instruction.op =
-                    MidpCall::MidletNotify(notification, owner).op(environment, instruction.pc)?;
-                return Ok(());
-            }
+        if let Some(op) = bootstrap.lower_application_call(
+            environment,
+            target_owner,
+            owner,
+            (name, descriptor),
+            ApplicationCallStage::SpecialTarget,
+            instruction.pc,
+        )? {
+            instruction.op = op;
+            return Ok(());
         }
         let target_id = environment
             .class(target_owner)
