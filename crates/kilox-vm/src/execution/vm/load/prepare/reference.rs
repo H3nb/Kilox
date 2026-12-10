@@ -49,9 +49,7 @@ impl IntProgram {
         if class.major_version != 48
             || class.minor_version != 0
             || class_id_for_name(guest_name, b"").is_some()
-            || ProfileFactory::default()
-                .bootstrap()
-                .reserved_reference_class(guest_name)
+            || guest_name.starts_with(b"javax/microedition/")
             || guest_name == DOUBLE_CLASS_NAME
             || guest_name == FLOAT_CLASS_NAME
             || guest_name == SYSTEM_CLASS_NAME

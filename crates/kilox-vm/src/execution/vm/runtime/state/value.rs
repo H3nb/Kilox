@@ -209,6 +209,8 @@ pub fn runtime_value_assignable(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExecutionError {
+    /// The prepared program cannot be started by the single-root interpreter.
+    InvalidEntryPoint,
     /// A VM-owned invariant failed after preparation or runtime validation.
     InternalInvariant(&'static str),
     CallDepthExceeded,

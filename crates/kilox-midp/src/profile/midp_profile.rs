@@ -6,10 +6,7 @@ use crate::profile::extensions::*;
 pub(crate) mod access;
 pub(crate) mod calls;
 pub(crate) mod classes;
-pub(crate) use classes::{
-    reserved_reference_class_name, MidpClass, MidpClassIds, MidpOperand,
-    MIDLET_STATE_CHANGE_EXCEPTION,
-};
+pub(crate) use classes::{MidpClass, MidpClassIds, MidpOperand, MIDLET_STATE_CHANGE_EXCEPTION};
 pub(crate) mod events;
 pub(crate) mod linker;
 pub(crate) mod snapshot;

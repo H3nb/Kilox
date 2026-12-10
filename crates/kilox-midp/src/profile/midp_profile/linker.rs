@@ -354,10 +354,6 @@ impl ProfileBootstrap for MidpLinker {
         http_connection::uses(program) || media::uses_listeners(&program.class_environment)
     }
 
-    fn reserved_reference_class(&self, name: &[u8]) -> bool {
-        crate::profile::midp_profile::reserved_reference_class_name(name)
-    }
-
     fn excludes_eager_array(&self, classes: &[Option<ClassId>], class: ClassId) -> bool {
         let ids = crate::profile::midp_profile::MidpClassIds(classes);
         http_connection::is_class(class, &ids) || self.late_eager_array(classes, class)

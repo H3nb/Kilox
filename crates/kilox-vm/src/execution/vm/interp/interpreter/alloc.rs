@@ -87,15 +87,25 @@ impl IntMachine {
             .then_some(handle.object_id)
     }
 
-    pub fn create(program: IntProgram, arguments: &[Value]) -> Self {
-        let frame = IntFrame::new(
-            program.entry,
-            &program.methods[program.entry],
-            None,
-            arguments,
-            None,
-        );
+    pub(super) fn create(program: IntProgram, arguments: &[Value]) -> Self {
+        let frame = program.methods.get(program.entry).and_then(|entry| {
+            let parameters_match = matches!(
+                (entry.parameters.as_slice(), arguments),
+                ([], []) | ([ValueType::Int], [Value::Int(_)])
+            );
+            (program.entries.as_slice() == [program.entry]
+                && entry.is_static
+                && entry.return_type == ReturnType::Int
+                && entry.max_locals >= arguments.len()
+                && !entry.instructions.is_empty()
+                && parameters_match)
+                .then(|| IntFrame::new(program.entry, entry, None, arguments, None))
+        });
         let mut machine = Self::without_frames(program);
+        let Some(frame) = frame else {
+            machine.outcome = MachineOutcome::Failed(ExecutionError::InvalidEntryPoint);
+            return machine;
+        };
         machine.frames.push(frame);
         if let Err(reason) = standard_streams::install_standard(&mut machine)
             .and_then(|()| machine.reserve_out_of_memory())

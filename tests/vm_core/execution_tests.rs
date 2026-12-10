@@ -3,7 +3,9 @@
 //! Not CLDC verification: fixtures have no legacy StackMap preverification.
 
 use kilox::classfile::{parse_class, Constant};
-use kilox::execution::{IntMachine, IntProgram, PrepareError, PrepareErrorKind, Step, Value};
+use kilox::execution::{
+    ExecutionError, IntMachine, IntProgram, PrepareError, PrepareErrorKind, Step, Value,
+};
 
 const CLASS: &[u8] = include_bytes!("../fixtures/compiled/MinimalClass.class");
 const LOCALS: &[u8] = include_bytes!("../fixtures/compiled/LocalArithmetic.class");
@@ -112,6 +114,26 @@ fn reference_program_rejects_malformed_angle_bracket_entry_name() {
             .unwrap_err()
             .kind,
         PrepareErrorKind::InvalidMethodName
+    );
+}
+
+#[test]
+fn single_root_constructors_reject_the_wrong_argument_shape() {
+    let class = parse_class(LOCALS).unwrap();
+    let mut missing_argument = IntMachine::new(IntProgram::prepare(&class, b"evaluate").unwrap());
+    assert_eq!(
+        missing_argument.step(),
+        Step::AlreadyFailed(ExecutionError::InvalidEntryPoint)
+    );
+
+    let mut unexpected_argument = IntMachine::with_int_arg(
+        IntProgram::prepare_reference_program_from_bytes(REFERENCE_IDENTITY, b"evaluate", b"()I")
+            .unwrap(),
+        7,
+    );
+    assert_eq!(
+        unexpected_argument.step(),
+        Step::AlreadyFailed(ExecutionError::InvalidEntryPoint)
     );
 }
 

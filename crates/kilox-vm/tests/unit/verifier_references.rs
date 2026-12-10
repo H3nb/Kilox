@@ -168,6 +168,8 @@ fn reference_experiment_rejects_bootstrap_object_shadowing_and_wrong_superclass(
         b"java/lang/NegativeArraySizeException",
         b"java/lang/ArrayStoreException",
         b"java/lang/System",
+        b"javax/microedition/lcdui/Image",
+        b"javax/microedition/lcdui/Graphics",
         b"java/lang/IllegalArgumentException",
         b"java/lang/IllegalStateException",
         b"java/lang/ArithmeticException",

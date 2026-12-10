@@ -28,30 +28,17 @@ impl IntMachine {
         Step::Failed(reason)
     }
 
+    /// Create a single-root machine for a `()I` entry.
+    ///
+    /// Incompatible launch plans produce a machine in the failed state.
     pub fn new(program: IntProgram) -> Self {
-        assert_eq!(
-            program.entries.len(),
-            1,
-            "use SchedulerMachine for a multi-root program"
-        );
-        assert!(
-            program.methods[program.entry].parameters.is_empty(),
-            "use with_int_arg for (I)I"
-        );
         Self::create(program, &[])
     }
 
+    /// Create a single-root machine for an `(I)I` entry.
+    ///
+    /// Incompatible launch plans produce a machine in the failed state.
     pub fn with_int_arg(program: IntProgram, value: i32) -> Self {
-        assert_eq!(
-            program.entries.len(),
-            1,
-            "use SchedulerMachine for a multi-root program"
-        );
-        assert_eq!(
-            program.methods[program.entry].parameters,
-            [ValueType::Int],
-            "use new for ()I"
-        );
         Self::create(program, &[Value::Int(value)])
     }
 

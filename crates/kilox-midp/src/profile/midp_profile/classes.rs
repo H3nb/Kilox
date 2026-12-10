@@ -159,32 +159,6 @@ impl MidpOperand {
     }
 }
 
-pub(crate) fn reserved_reference_class_name(name: &[u8]) -> bool {
-    matches!(
-        name,
-        b"javax/microedition/io/Connection"
-            | b"javax/microedition/io/InputConnection"
-            | b"javax/microedition/io/OutputConnection"
-            | b"javax/microedition/io/StreamConnection"
-            | b"javax/microedition/io/ContentConnection"
-            | b"javax/microedition/io/HttpConnection"
-            | b"javax/microedition/io/Connector"
-            | b"javax/microedition/io/ConnectionNotFoundException"
-            | b"javax/microedition/lcdui/Image"
-            | b"javax/microedition/lcdui/Graphics"
-            | b"javax/microedition/lcdui/Font"
-            | b"javax/microedition/lcdui/game/GameCanvas"
-            | b"javax/microedition/lcdui/Command"
-            | b"javax/microedition/lcdui/CommandListener"
-            | b"javax/microedition/rms/RecordStore"
-            | b"javax/microedition/rms/RecordStoreException"
-            | b"javax/microedition/rms/RecordStoreNotFoundException"
-            | b"javax/microedition/rms/RecordStoreNotOpenException"
-            | b"javax/microedition/rms/RecordStoreFullException"
-            | b"javax/microedition/rms/InvalidRecordIDException"
-    )
-}
-
 impl MidpClassIds<'_> {
     pub(crate) fn exception_name(&self, class: ClassId) -> Option<&'static str> {
         [

@@ -480,10 +480,6 @@ pub trait ProfileBootstrap {
         false
     }
 
-    fn reserved_reference_class(&self, _name: &[u8]) -> bool {
-        false
-    }
-
     fn excludes_eager_array(&self, _classes: &[Option<ClassId>], _class: ClassId) -> bool {
         false
     }

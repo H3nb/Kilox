@@ -61,8 +61,8 @@ pub fn build_class_environment_with_guest_count(
             .class_name_bytes()
             .ok_or_else(|| error(0, PrepareErrorKind::InvalidClassReference))?;
         if index < guest_class_count
-            && midlet
-            && (name.starts_with(b"java/") || name.starts_with(b"javax/"))
+            && (name.starts_with(b"javax/microedition/")
+                || midlet && (name.starts_with(b"java/") || name.starts_with(b"javax/")))
         {
             return Err(error(0, PrepareErrorKind::InvalidClassReference));
         }

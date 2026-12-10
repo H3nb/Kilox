@@ -361,6 +361,7 @@ fn write_execution_error(enc: &mut Encoder<'_>, err: ExecutionError) -> Result<(
         ExecutionError::UnsupportedClassOperation => enc.write_u8(19),
         ExecutionError::SessionServiceUnavailable => enc.write_u8(20),
         ExecutionError::SessionServiceRejected => enc.write_u8(21),
+        ExecutionError::InvalidEntryPoint => enc.write_u8(22),
     }
 }
 
@@ -401,6 +402,7 @@ fn read_execution_error(dec: &mut Decoder<'_>) -> Result<ExecutionError, Snapsho
         19 => Ok(ExecutionError::UnsupportedClassOperation),
         20 => Ok(ExecutionError::SessionServiceUnavailable),
         21 => Ok(ExecutionError::SessionServiceRejected),
+        22 => Ok(ExecutionError::InvalidEntryPoint),
         _ => Err(SnapshotError::CorruptData),
     }
 }

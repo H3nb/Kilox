@@ -39,7 +39,12 @@ impl IntMachine {
     }
     pub fn pc(&self) -> usize {
         self.frame_pc(self.frames.len().saturating_sub(1))
-            .unwrap_or_else(|| self.program.methods[self.program.entry].code_len)
+            .unwrap_or_else(|| {
+                self.program
+                    .methods
+                    .get(self.program.entry)
+                    .map_or(0, |method| method.code_len)
+            })
     }
     pub fn operand_stack(&self) -> &[Value] {
         self.frames

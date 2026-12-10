@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use kilox::execution::{
-    ExecutionError, IntProgram, ReferenceProgramError, SchedulerMachine, SchedulerRunStop,
-    SchedulerStep, SchedulerTerminalOutcome, SchedulerThreadState, Value,
+    ExecutionError, IntMachine, IntProgram, ReferenceProgramError, SchedulerMachine,
+    SchedulerRunStop, SchedulerStep, SchedulerTerminalOutcome, SchedulerThreadState, Step, Value,
 };
 
 const SCHEDULER_PROOF: &[u8] = include_bytes!("../fixtures/compiled/SchedulerProof.class");
@@ -21,6 +21,22 @@ fn prepare() -> SchedulerMachine {
     let program = IntProgram::prepare_scheduler_program_from_bytes(SCHEDULER_PROOF, ROOTS)
         .expect("prepare original shared scheduler program");
     SchedulerMachine::new(program).expect("create all launch contexts atomically")
+}
+
+#[test]
+fn single_root_constructors_reject_scheduler_programs_without_panicking() {
+    let program = IntProgram::prepare_scheduler_program_from_bytes(SCHEDULER_PROOF, ROOTS).unwrap();
+    assert!(SchedulerMachine::new(program.clone()).is_ok());
+    for mut machine in [
+        IntMachine::new(program.clone()),
+        IntMachine::with_int_arg(program, 7),
+    ] {
+        assert_eq!(
+            machine.step(),
+            Step::AlreadyFailed(ExecutionError::InvalidEntryPoint)
+        );
+        assert_eq!(machine.run(10), None);
+    }
 }
 
 #[test]
