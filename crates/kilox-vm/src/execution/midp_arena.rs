@@ -395,7 +395,7 @@ fn handle_slot(
 impl IntMachine {
     pub(in crate::execution) fn profile_display(&self, id: ObjectId) -> Option<&DisplayProfile> {
         let slot = handle_slot(&self.objects, id, TAG_DISPLAY)?;
-        self.midp_arena.display(slot)
+        self.profile.arena().display(slot)
     }
 
     pub(in crate::execution) fn profile_record_store(
@@ -403,7 +403,7 @@ impl IntMachine {
         id: ObjectId,
     ) -> Option<&RecordStoreProfile> {
         let slot = handle_slot(&self.objects, id, TAG_RECORD_STORE)?;
-        self.midp_arena.record_store(slot)
+        self.profile.arena().record_store(slot)
     }
 
     pub(in crate::execution) fn profile_record_store_mut(
@@ -411,27 +411,27 @@ impl IntMachine {
         id: ObjectId,
     ) -> Option<&mut RecordStoreProfile> {
         let slot = handle_slot(&self.objects, id, TAG_RECORD_STORE)?;
-        self.midp_arena.record_store_mut(slot)
+        self.profile.arena_mut().record_store_mut(slot)
     }
 
     pub(in crate::execution) fn profile_image(&self, id: ObjectId) -> Option<&RasterImage> {
         let slot = handle_slot(&self.objects, id, TAG_IMAGE)?;
-        self.midp_arena.image(slot)
+        self.profile.arena().image(slot)
     }
 
     pub(in crate::execution) fn profile_player(&self, id: ObjectId) -> Option<&Player> {
         let slot = handle_slot(&self.objects, id, TAG_PLAYER)?;
-        self.midp_arena.player(slot)
+        self.profile.arena().player(slot)
     }
 
     pub(in crate::execution) fn profile_player_mut(&mut self, id: ObjectId) -> Option<&mut Player> {
         let slot = handle_slot(&self.objects, id, TAG_PLAYER)?;
-        self.midp_arena.player_mut(slot)
+        self.profile.arena_mut().player_mut(slot)
     }
 
     pub(in crate::execution) fn profile_graphics(&self, id: ObjectId) -> Option<&GraphicsProfile> {
         let slot = handle_slot(&self.objects, id, TAG_GRAPHICS)?;
-        self.midp_arena.graphics(slot)
+        self.profile.arena().graphics(slot)
     }
 
     pub(in crate::execution) fn profile_graphics_mut(
@@ -439,7 +439,7 @@ impl IntMachine {
         id: ObjectId,
     ) -> Option<&mut GraphicsProfile> {
         let slot = handle_slot(&self.objects, id, TAG_GRAPHICS)?;
-        self.midp_arena.graphics_mut(slot)
+        self.profile.arena_mut().graphics_mut(slot)
     }
 
     /// Instance fields of either a plain instance or a Form-backed object
@@ -452,7 +452,8 @@ impl IntMachine {
                 tag: TAG_FORM,
                 slot,
             } => self
-                .midp_arena
+                .profile
+                .arena()
                 .form(*slot)
                 .map(|form| form.fields.as_slice()),
             _ => None,
@@ -473,7 +474,8 @@ impl IntMachine {
         };
         if let Some(slot) = form_slot {
             return self
-                .midp_arena
+                .profile
+                .arena_mut()
                 .form_mut(slot)
                 .map(|form| form.fields.as_mut_slice());
         }

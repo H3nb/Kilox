@@ -21,7 +21,7 @@ use kilox_host::audio::AudioFormat;
 
 impl IntMachine {
     fn require_live_player(&self, player_id: ObjectId) -> Result<(), StringFault> {
-        let state = get(&self.objects, &self.midp_arena, player_id)
+        let state = get(&self.objects, self.profile.arena(), player_id)
             .ok_or(ExecutionError::InvalidHeapState)?;
         if state.phase == Phase::Closed {
             return Err(WRONG_STATE);
@@ -36,7 +36,7 @@ impl IntMachine {
         now: Option<u64>,
     ) -> Result<i32, StringFault> {
         self.require_live_player(player_id)?;
-        let player = player_mut(&self.objects, &mut self.midp_arena, player_id)?;
+        let player = player_mut(&self.objects, self.profile.arena_mut(), player_id)?;
         if let Some(now) = now {
             if player.deadline().is_some_and(|deadline| deadline <= now) {
                 player.sync_due(now)?;
@@ -53,7 +53,7 @@ impl IntMachine {
         &self,
         player_id: ObjectId,
     ) -> Result<i32, StringFault> {
-        let state = get(&self.objects, &self.midp_arena, player_id)
+        let state = get(&self.objects, self.profile.arena(), player_id)
             .ok_or(ExecutionError::InvalidHeapState)?;
         if state.phase == Phase::Closed {
             return Err(WRONG_STATE);
@@ -68,7 +68,7 @@ impl IntMachine {
         now: Option<u64>,
     ) -> Result<i32, StringFault> {
         self.require_live_player(player_id)?;
-        let player = player_mut(&self.objects, &mut self.midp_arena, player_id)?;
+        let player = player_mut(&self.objects, self.profile.arena_mut(), player_id)?;
         if let Some(now) = now {
             if player.deadline().is_some_and(|deadline| deadline <= now) {
                 player.sync_due(now)?;
@@ -85,7 +85,7 @@ impl IntMachine {
         &self,
         player_id: ObjectId,
     ) -> Result<i32, StringFault> {
-        let state = get(&self.objects, &self.midp_arena, player_id)
+        let state = get(&self.objects, self.profile.arena(), player_id)
             .ok_or(ExecutionError::InvalidHeapState)?;
         if state.phase == Phase::Closed {
             return Err(WRONG_STATE);
@@ -99,7 +99,7 @@ impl IntMachine {
         millisemitones: i32,
     ) -> Result<i32, StringFault> {
         self.require_live_player(player_id)?;
-        let player = player_mut(&self.objects, &mut self.midp_arena, player_id)?;
+        let player = player_mut(&self.objects, self.profile.arena_mut(), player_id)?;
         let clamped = millisemitones.clamp(MIN_PITCH_MILLI, MAX_PITCH_MILLI);
         player.pitch_milli = clamped;
         Ok(clamped)
@@ -109,7 +109,7 @@ impl IntMachine {
         &self,
         player_id: ObjectId,
     ) -> Result<i32, StringFault> {
-        let state = get(&self.objects, &self.midp_arena, player_id)
+        let state = get(&self.objects, self.profile.arena(), player_id)
             .ok_or(ExecutionError::InvalidHeapState)?;
         if state.phase == Phase::Closed {
             return Err(WRONG_STATE);
@@ -126,7 +126,7 @@ impl IntMachine {
 
     fn midi_state_mut(&mut self, player_id: ObjectId) -> Result<&mut MidiDeviceState, StringFault> {
         self.require_live_player(player_id)?;
-        let player = player_mut(&self.objects, &mut self.midp_arena, player_id)?;
+        let player = player_mut(&self.objects, self.profile.arena_mut(), player_id)?;
         if player.midi_state.is_none() {
             player.midi_state = Some(Box::new(MidiDeviceState::default()));
         }
@@ -142,7 +142,7 @@ impl IntMachine {
         channel: i32,
     ) -> Result<i32, StringFault> {
         let ch = Self::require_midi_channel(channel)?;
-        let state = get(&self.objects, &self.midp_arena, player_id)
+        let state = get(&self.objects, self.profile.arena(), player_id)
             .ok_or(ExecutionError::InvalidHeapState)?;
         if state.phase == Phase::Closed {
             return Err(WRONG_STATE);
@@ -159,7 +159,7 @@ impl IntMachine {
         channel: i32,
     ) -> Result<i32, StringFault> {
         let ch = Self::require_midi_channel(channel)?;
-        let state = get(&self.objects, &self.midp_arena, player_id)
+        let state = get(&self.objects, self.profile.arena(), player_id)
             .ok_or(ExecutionError::InvalidHeapState)?;
         if state.phase == Phase::Closed {
             return Err(WRONG_STATE);
@@ -235,7 +235,7 @@ impl IntMachine {
         now: Option<u64>,
     ) -> Result<(), StringFault> {
         self.require_live_player(player_id)?;
-        let player = player_mut(&self.objects, &mut self.midp_arena, player_id)?;
+        let player = player_mut(&self.objects, self.profile.arena_mut(), player_id)?;
         if let Some(now) = now {
             if player.deadline().is_some_and(|deadline| deadline <= now) {
                 player.sync_due(now)?;
@@ -274,7 +274,7 @@ impl IntMachine {
         now: Option<u64>,
     ) -> Result<i64, StringFault> {
         self.require_live_player(player_id)?;
-        let player = player_mut(&self.objects, &mut self.midp_arena, player_id)?;
+        let player = player_mut(&self.objects, self.profile.arena_mut(), player_id)?;
         if let Some(now) = now {
             if player.deadline().is_some_and(|deadline| deadline <= now) {
                 player.sync_due(now)?;
@@ -292,7 +292,7 @@ impl IntMachine {
         player_id: ObjectId,
     ) -> Result<Value, StringFault> {
         self.require_live_player(player_id)?;
-        let count = get(&self.objects, &self.midp_arena, player_id)
+        let count = get(&self.objects, self.profile.arena(), player_id)
             .ok_or(ExecutionError::InvalidHeapState)?
             .metadata
             .len();
@@ -304,7 +304,7 @@ impl IntMachine {
         let array_id = self.allocate_array(class, count)?;
         for idx in 0..count {
             let units: Vec<u16> = {
-                let state = get(&self.objects, &self.midp_arena, player_id)
+                let state = get(&self.objects, self.profile.arena(), player_id)
                     .ok_or(ExecutionError::InvalidHeapState)?;
                 let Some((key, _)) = state.metadata.get(idx) else {
                     return Err(ExecutionError::InvalidHeapState.into());
@@ -336,7 +336,7 @@ impl IntMachine {
             return Err(INVALID);
         }
         let key_units = self.string_value(key_val)?.as_units();
-        let state = get(&self.objects, &self.midp_arena, player_id)
+        let state = get(&self.objects, self.profile.arena(), player_id)
             .ok_or(ExecutionError::InvalidHeapState)?;
         let found_units: Option<Vec<u16>> = state.metadata.iter().find_map(|(k, v)| {
             k.encode_utf16()

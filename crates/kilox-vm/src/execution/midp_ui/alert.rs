@@ -345,7 +345,7 @@ pub(in crate::execution) fn invoke_native(
             };
             let reset_scroll = matches!(arg1, Some(Value::Int(v)) if v != 0);
             let reset_timer = matches!(arg2, Some(Value::Int(v)) if v != 0);
-            if let Some(ui) = &mut machine.ui {
+            if let Some(ui) = machine.profile.ui_mut() {
                 let state = ui.screen_state_mut(screen_id);
                 state.dirty = true;
                 state.painted_key = None;
@@ -362,7 +362,7 @@ pub(in crate::execution) fn invoke_native(
             let source = match arg0 {
                 Some(Value::Null) | None => None,
                 Some(Value::Object(img_id)) => {
-                    if image(&machine.objects, &machine.midp_arena, img_id).is_none() {
+                    if image(&machine.objects, machine.profile.arena(), img_id).is_none() {
                         return Err(ExecutionError::UnsupportedClassOperation.into());
                     }
                     Some(img_id)
@@ -380,11 +380,11 @@ pub(in crate::execution) fn invoke_native(
                 Some(Value::Int(v)) => v,
                 _ => DEFAULT_TIMEOUT,
             };
-            let timeout = machine.ui.as_ref().map_or(configured, |ui| {
+            let timeout = machine.profile.ui().map_or(configured, |ui| {
                 effective_timeout(
                     &machine.program,
                     &machine.objects,
-                    &machine.midp_arena,
+                    machine.profile.arena(),
                     ui.screen_state(alert_id),
                     alert_id,
                     &ui.screen,

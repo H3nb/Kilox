@@ -86,7 +86,7 @@ impl SchedulerMachine {
         if wake_timers {
             self.wake_due_timers(now);
         }
-        let media = if pump_media && self.engine.uses_media {
+        let media = if pump_media && self.engine.profile.uses_media_flag() {
             self.pump_media(now)
         } else {
             Ok(())
@@ -128,8 +128,8 @@ impl SchedulerMachine {
                 .all(|context| context.terminal.is_some())
                 && !media::has_playing(
                     &self.engine.objects,
-                    &self.engine.midp_arena,
-                    &self.engine.player_objects,
+                    self.engine.profile.arena(),
+                    self.engine.profile.player_objects(),
                 ) {
                 SchedulerStep::Complete
             } else {
@@ -446,8 +446,8 @@ impl SchedulerMachine {
     /// Returns true while a `Canvas.paint(Graphics)` callback is actively executing.
     pub fn is_painting(&self) -> bool {
         self.engine
-            .ui
-            .as_ref()
+            .profile
+            .ui()
             .is_some_and(ui::UiState::is_painting)
     }
 
@@ -532,8 +532,8 @@ impl SchedulerMachine {
                 .all(|context| context.terminal.is_some())
                 && !media::has_playing(
                     &self.engine.objects,
-                    &self.engine.midp_arena,
-                    &self.engine.player_objects,
+                    self.engine.profile.arena(),
+                    self.engine.profile.player_objects(),
                 )
             {
                 SchedulerRunStop::Complete
@@ -553,8 +553,8 @@ impl SchedulerMachine {
         let limit = budget.min(MAX_RUN_STEPS);
         let mut steps = 0usize;
         let mut need_timer_wake = true;
-        let mut need_media_pump = self.engine.uses_media;
-        let mut need_ui_pump = self.engine.ui.is_some();
+        let mut need_media_pump = self.engine.profile.uses_media_flag();
+        let mut need_ui_pump = self.engine.profile.ui().is_some();
 
         while steps < limit {
             if !need_timer_wake
@@ -584,7 +584,7 @@ impl SchedulerMachine {
                 need_media_pump,
             );
             need_timer_wake = matches!(next_op, Some(Op::JavaThread(_) | Op::ObjectMonitor(_)));
-            need_media_pump = self.engine.uses_media
+            need_media_pump = self.engine.profile.uses_media_flag()
                 && (matches!(next_op, Some(Op::ProfileCall(ProfileCall::Media(_))))
                     || matches!(
                         step,
@@ -592,7 +592,7 @@ impl SchedulerMachine {
                             | SchedulerStep::ReturnedVoid { .. }
                             | SchedulerStep::Uncaught { .. }
                     ));
-            need_ui_pump = self.engine.ui.is_some()
+            need_ui_pump = self.engine.profile.ui().is_some()
                 && (matches!(
                     step,
                     SchedulerStep::Returned { .. }
@@ -636,7 +636,7 @@ impl SchedulerMachine {
                 SchedulerStep::Paused => return SchedulerRunStop::Paused,
                 SchedulerStep::Quiescent => return SchedulerRunStop::Quiescent,
                 SchedulerStep::Complete => {
-                    return if self.engine.ui.is_some() && services.ui_input().is_some() {
+                    return if self.engine.profile.ui().is_some() && services.ui_input().is_some() {
                         SchedulerRunStop::BudgetExhausted
                     } else {
                         SchedulerRunStop::Complete
@@ -647,7 +647,7 @@ impl SchedulerMachine {
 
         let stop = self.classify_budget_stop();
         if stop == SchedulerRunStop::Complete
-            && self.engine.ui.is_some()
+            && self.engine.profile.ui().is_some()
             && services.ui_input().is_some()
         {
             SchedulerRunStop::BudgetExhausted

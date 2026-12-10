@@ -186,7 +186,7 @@ pub(in crate::execution) fn record_read_allocation(
 
 impl SchedulerMachine {
     pub fn has_open_record_stores(&self) -> bool {
-        let arena = &self.engine.midp_arena;
+        let arena = self.engine.profile.arena();
         self.engine.objects.iter().any(|object| {
             matches!(profile_handle(&object.body), Some((TAG_RECORD_STORE, slot))
                 if arena.record_store(slot).is_some_and(|store| store.opens != 0))

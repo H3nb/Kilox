@@ -178,7 +178,7 @@ impl IntMachine {
     ) -> Result<CollectionPlan, ExecutionError> {
         let mut marker = Marker::new(
             &self.objects,
-            &self.midp_arena,
+            self.profile.arena(),
             &self.program.class_environment,
             reference::referent_slot(&self.program),
         )?;
@@ -188,9 +188,9 @@ impl IntMachine {
         for object in &self.objects {
             if matches!(object.body, ObjectBody::String { interned: true, .. })
                 || matches!(object.body, ObjectBody::ProfileHandle { tag: TAG_RECORD_STORE, slot }
-                    if self.midp_arena.record_store(slot).is_some_and(|store| store.opens != 0))
+                    if self.profile.arena().record_store(slot).is_some_and(|store| store.opens != 0))
                 || matches!(object.body, ObjectBody::ProfileHandle { tag: TAG_PLAYER, slot }
-                    if self.midp_arena.player(slot).is_some_and(media::active_player))
+                    if self.profile.arena().player(slot).is_some_and(media::active_player))
             {
                 marker.object(object.id)?;
             }
@@ -237,7 +237,7 @@ impl IntMachine {
                 )?;
             }
         }
-        if let Some(ui) = &self.ui {
+        if let Some(ui) = self.profile.ui() {
             for id in [
                 ui.display,
                 ui.current,
@@ -280,7 +280,7 @@ impl IntMachine {
                 }
             }
         }
-        marker.finish(self.ui.as_ref())
+        marker.finish(self.profile.ui())
     }
 
     pub(in crate::execution) fn apply_collection(
@@ -332,7 +332,7 @@ impl IntMachine {
         for (object, marked) in self.objects.iter().zip(&plan.marked) {
             if !marked {
                 if let ObjectBody::ProfileHandle { tag, slot } = object.body {
-                    dead_image_bytes += self.midp_arena.memory_bytes(tag, slot);
+                    dead_image_bytes += self.profile.arena().memory_bytes(tag, slot);
                     dead_handles.push((tag, slot));
                 }
             }
@@ -350,9 +350,9 @@ impl IntMachine {
         });
         self.image_bytes -= dead_image_bytes;
         for (tag, slot) in dead_handles {
-            self.midp_arena.reclaim(tag, slot);
+            self.profile.arena_mut().reclaim(tag, slot);
         }
-        if let Some(renderer) = &mut self.renderer_3d {
+        if let Some(renderer) = self.profile.renderer_3d_mut() {
             renderer.retain_textures(&mut |owner| {
                 heap_object(&self.objects, ObjectId(owner)).is_some()
             });
@@ -362,12 +362,13 @@ impl IntMachine {
                 });
             }
         }
-        if !self.player_objects.is_empty() {
-            self.player_objects
+        if !self.profile.player_objects().is_empty() {
+            self.profile
+                .player_objects_mut()
                 .retain(|&id| heap_object(&self.objects, id).is_some());
         }
         // Canvas, Form, and pure-Java Screen registry entries are weak; current/pending/active selections are roots.
-        if let Some(ui) = &mut self.ui {
+        if let Some(ui) = self.profile.ui_mut() {
             ui.retain_live_objects(&self.objects);
         }
         self.user_instance_field_slots_total = None;

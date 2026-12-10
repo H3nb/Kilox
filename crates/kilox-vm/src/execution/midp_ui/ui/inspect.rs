@@ -111,10 +111,10 @@ struct CommandTarget<'a> {
 
 impl SchedulerMachine {
     pub(super) fn visible_displayable_for_input(&self) -> Option<ObjectId> {
-        let ui = self.engine.ui.as_ref()?;
+        let ui = self.engine.profile.ui()?;
         if !ui.foreground
             || !ui.desired_foreground
-            || !self.ui_foreground_override.unwrap_or(ui.started)
+            || !self.foreground_override().unwrap_or(ui.started)
             || ui.pending.is_some()
         {
             return None;
@@ -124,7 +124,7 @@ impl SchedulerMachine {
 
     fn visible_command_target(&self) -> Option<CommandTarget<'_>> {
         let id = self.visible_displayable_for_input()?;
-        if let Some(form) = form::get(&self.engine.objects, &self.engine.midp_arena, id) {
+        if let Some(form) = form::get(&self.engine.objects, self.engine.profile.arena(), id) {
             return Some(CommandTarget {
                 id,
                 commands: &form.commands,
@@ -137,7 +137,7 @@ impl SchedulerMachine {
             &self.engine.objects,
             id,
         ) {
-            let ui = self.engine.ui.as_ref()?;
+            let ui = self.engine.profile.ui()?;
             let (commands, listener) = ui
                 .screen_state(id)
                 .map_or((&[][..], None), |s| (s.commands.as_slice(), s.listener));
@@ -155,7 +155,7 @@ impl SchedulerMachine {
                 implicit_dismiss,
             });
         }
-        let ui = self.engine.ui.as_ref()?;
+        let ui = self.engine.profile.ui()?;
         let canvas = ui.canvas(id).filter(|canvas| canvas.shown)?;
         Some(CommandTarget {
             id,
@@ -169,7 +169,12 @@ impl SchedulerMachine {
     pub fn visible_list(&self) -> Option<DisplayList<'_>> {
         let id = self.visible_displayable_for_input()?;
         let objects = &self.engine.objects;
-        let state = list::view(&self.engine.program, objects, &self.engine.midp_arena, id)?;
+        let state = list::view(
+            &self.engine.program,
+            objects,
+            self.engine.profile.arena(),
+            id,
+        )?;
         let kind = if state.implicit {
             DisplayListKind::Implicit
         } else if state.choices.kind == ChoiceGroupKind::Multiple {
@@ -185,7 +190,7 @@ impl SchedulerMachine {
             select_command: state.visible_select().map(|id| self.engine.host_handle(id)),
             choices: state.choices,
             objects,
-            arena: &self.engine.midp_arena,
+            arena: self.engine.profile.arena(),
         })
     }
 
@@ -205,13 +210,13 @@ impl SchedulerMachine {
         if self.visible_displayable_for_input() != Some(id) {
             return Err(Error::InvalidContext);
         }
-        let ui = self.engine.ui.as_ref().ok_or(Error::InvalidContext)?;
+        let ui = self.engine.profile.ui().ok_or(Error::InvalidContext)?;
         if ui.active.is_some() {
             return Err(Error::ContextStillActive);
         }
         let listener = ui.screen_state(id).and_then(|s| s.listener);
         let activation = self.apply_list_selection(listener, id, index)?;
-        if let Some(ui) = &mut self.engine.ui {
+        if let Some(ui) = self.engine.profile.ui_mut() {
             ui.screen_state_mut(id).dirty = true;
             ui.active = activation;
         }
@@ -229,7 +234,7 @@ impl SchedulerMachine {
             let state = list::view(
                 &self.engine.program,
                 &self.engine.objects,
-                &self.engine.midp_arena,
+                self.engine.profile.arena(),
                 id,
             )
             .ok_or(Error::InvalidReceiver)?;
@@ -280,7 +285,7 @@ impl SchedulerMachine {
         let info = displayable::text_box_info(
             &self.engine.program,
             &self.engine.objects,
-            &self.engine.midp_arena,
+            self.engine.profile.arena(),
             id,
         )?;
         let password = info.constraints & text_field_value::PASSWORD != 0;
@@ -313,8 +318,8 @@ impl SchedulerMachine {
         }
         if self
             .engine
-            .ui
-            .as_ref()
+            .profile
+            .ui()
             .is_some_and(|ui| ui.active.is_some())
         {
             return Err(Error::ContextStillActive);
@@ -322,7 +327,7 @@ impl SchedulerMachine {
         let info = displayable::text_box_info(
             &self.engine.program,
             &self.engine.objects,
-            &self.engine.midp_arena,
+            self.engine.profile.arena(),
             id,
         )
         .ok_or(Error::InvalidReceiver)?;
@@ -352,13 +357,13 @@ impl SchedulerMachine {
         if !displayable::write_text_box_string(
             &self.engine.program,
             &mut self.engine.objects,
-            &mut self.engine.midp_arena,
+            self.engine.profile.arena_mut(),
             id,
             value_id,
         ) {
             return Err(Error::InvalidReceiver);
         }
-        if let Some(ui) = &mut self.engine.ui {
+        if let Some(ui) = self.engine.profile.ui_mut() {
             ui.screen_state_mut(id).painted_key = None;
         }
         Ok(true)
@@ -368,7 +373,7 @@ impl SchedulerMachine {
     pub fn visible_text_fields(&self) -> impl Iterator<Item = DisplayTextField<'_>> {
         let program = &self.engine.program;
         let objects = &self.engine.objects;
-        let arena = &self.engine.midp_arena;
+        let arena = self.engine.profile.arena();
         self.visible_displayable_for_input()
             .and_then(|id| form::get(objects, arena, id))
             .into_iter()
@@ -390,7 +395,7 @@ impl SchedulerMachine {
     pub fn visible_choice_groups(&self) -> impl Iterator<Item = DisplayChoiceGroup<'_>> {
         let program = &self.engine.program;
         let objects = &self.engine.objects;
-        let arena = &self.engine.midp_arena;
+        let arena = self.engine.profile.arena();
         self.visible_displayable_for_input()
             .and_then(|id| form::get(objects, arena, id))
             .into_iter()
@@ -448,8 +453,8 @@ impl SchedulerMachine {
             .ok_or(Error::InvalidContext)?;
         if self
             .engine
-            .ui
-            .as_ref()
+            .profile
+            .ui()
             .expect("foreground Form")
             .active
             .is_some()
@@ -464,9 +469,13 @@ impl SchedulerMachine {
         displayable: ObjectId,
         item: ObjectId,
     ) -> Result<(), SchedulerActivationError> {
-        let Some(receiver) = form::get(&self.engine.objects, &self.engine.midp_arena, displayable)
-            .expect("foreground Form")
-            .listener
+        let Some(receiver) = form::get(
+            &self.engine.objects,
+            self.engine.profile.arena(),
+            displayable,
+        )
+        .expect("foreground Form")
+        .listener
         else {
             return Ok(());
         };
@@ -475,7 +484,11 @@ impl SchedulerMachine {
             form_binding::ITEM_STATE_CHANGED.0,
             OwnedCallbackArgument::Item(item),
         )?;
-        self.engine.ui.as_mut().expect("foreground Form").active = Some(UiActivation {
+        self.engine
+            .profile
+            .ui_mut()
+            .expect("foreground Form")
+            .active = Some(UiActivation {
             context,
             displayable,
             kind: ITEM_STATE_EVENT,
@@ -539,7 +552,7 @@ impl SchedulerMachine {
         form_items::write_text_field_string(
             &self.engine.program,
             &mut self.engine.objects,
-            &mut self.engine.midp_arena,
+            self.engine.profile.arena_mut(),
             id,
             value,
         );
@@ -554,7 +567,7 @@ impl SchedulerMachine {
                 let list = list::view(
                     &self.engine.program,
                     &self.engine.objects,
-                    &self.engine.midp_arena,
+                    self.engine.profile.arena(),
                     target.id,
                 );
                 let configured_select = list.as_ref().and_then(|l| l.select);
@@ -601,7 +614,7 @@ impl SchedulerMachine {
         let list = list::view(
             &self.engine.program,
             &self.engine.objects,
-            &self.engine.midp_arena,
+            self.engine.profile.arena(),
             displayable,
         );
         let configured_select = list.as_ref().and_then(|l| l.select);
@@ -613,7 +626,7 @@ impl SchedulerMachine {
         {
             return Err(SchedulerActivationError::InvalidArgument);
         }
-        let ui = self.engine.ui.as_ref().expect("visible displayable");
+        let ui = self.engine.profile.ui().expect("visible displayable");
         if ui.active.is_some() {
             return Err(SchedulerActivationError::ContextStillActive);
         }
@@ -624,7 +637,7 @@ impl SchedulerMachine {
         } else {
             return Err(SchedulerActivationError::InvalidContext);
         };
-        let ui = self.engine.ui.as_mut().expect("visible displayable");
+        let ui = self.engine.profile.ui_mut().expect("visible displayable");
         if let Some(alert) = &mut ui.alert {
             alert.timer = AlertTimer::Fired;
             if activation.is_none() {

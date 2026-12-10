@@ -30,19 +30,21 @@ pub(super) fn clear(machine: &mut IntMachine, args: &[Value]) -> Result<bool, Ex
     let write_depth = mask & 0x0100 != 0 && state[8] & 2 != 0;
     let on_screen = matches!(target.place, super::super::render_target::Place::Screen(_));
     if on_screen && write_color {
-        if let Some(screen) = machine
-            .renderer_3d
-            .as_deref_mut()
-            .and_then(|renderer| renderer.resident_screen())
-        {
-            machine
-                .ui
-                .as_mut()
-                .ok_or(ExecutionError::InvalidHeapState)?
-                .flush_screen_layer(screen)?;
+        if let Some(profile) = machine.profile.midp_mut() {
+            if let Some(screen) = profile
+                .renderer_3d
+                .as_deref_mut()
+                .and_then(|renderer| renderer.resident_screen())
+            {
+                profile
+                    .ui
+                    .as_mut()
+                    .ok_or(ExecutionError::InvalidHeapState)?
+                    .flush_screen_layer(screen)?;
+            }
         }
     }
-    let mut renderer = machine.renderer_3d.take();
+    let mut renderer = machine.profile.renderer_3d_mut().take();
     let resident = if on_screen {
         renderer
             .as_deref_mut()
@@ -82,11 +84,11 @@ pub(super) fn clear(machine: &mut IntMachine, args: &[Value]) -> Result<bool, Ex
         }
         Ok(())
     });
-    machine.renderer_3d = renderer;
+    *machine.profile.renderer_3d_mut() = renderer;
     if gpu_color {
         machine
-            .ui
-            .as_mut()
+            .profile
+            .ui_mut()
             .ok_or(ExecutionError::InvalidHeapState)?
             .mark_screen_rendered();
     }
@@ -95,11 +97,12 @@ pub(super) fn clear(machine: &mut IntMachine, args: &[Value]) -> Result<bool, Ex
 
 pub(super) fn draw(machine: &mut IntMachine, args: &[Value]) -> Result<bool, ExecutionError> {
     let mut renderer = machine
-        .renderer_3d
+        .profile
+        .renderer_3d_mut()
         .take()
         .unwrap_or_else(Renderer3dSlot::default_software);
     let result = draw_with_renderer(machine, args, &mut *renderer);
-    machine.renderer_3d = Some(renderer);
+    *machine.profile.renderer_3d_mut() = Some(renderer);
     result
 }
 

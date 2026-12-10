@@ -112,7 +112,7 @@ fn large_user_instance_field_limit_rejects_without_heap_mutation() {
     assert_eq!(
         user_instance_field_slots(
             &machine.objects,
-            &machine.midp_arena,
+            machine.profile.arena(),
             &machine.program.class_environment
         ),
         Some(LARGE_MIDLET_HEAP_USER_INSTANCE_FIELD_SLOTS)
@@ -160,7 +160,7 @@ fn large_user_instance_field_pressure_collects_reclaimable_objects() {
     assert_eq!(
         user_instance_field_slots(
             &machine.engine.objects,
-            &machine.engine.midp_arena,
+            machine.engine.profile.arena(),
             &machine.engine.program.class_environment
         ),
         Some(LARGE_MIDLET_HEAP_USER_INSTANCE_FIELD_SLOTS)
@@ -173,7 +173,7 @@ fn large_user_instance_field_pressure_collects_reclaimable_objects() {
     assert_eq!(
         user_instance_field_slots(
             &machine.engine.objects,
-            &machine.engine.midp_arena,
+            machine.engine.profile.arena(),
             &machine.engine.program.class_environment
         ),
         Some(0)
@@ -182,7 +182,7 @@ fn large_user_instance_field_pressure_collects_reclaimable_objects() {
     assert_eq!(
         user_instance_field_slots(
             &machine.engine.objects,
-            &machine.engine.midp_arena,
+            machine.engine.profile.arena(),
             &machine.engine.program.class_environment
         ),
         Some(8_192)
@@ -265,7 +265,7 @@ fn large_reflective_allocation_pressure_collects_reclaimable_fields() {
     assert_eq!(
         user_instance_field_slots(
             &machine.engine.objects,
-            &machine.engine.midp_arena,
+            machine.engine.profile.arena(),
             &machine.engine.program.class_environment
         ),
         Some(0)

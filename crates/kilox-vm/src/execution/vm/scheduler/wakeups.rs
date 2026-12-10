@@ -52,7 +52,7 @@ impl SchedulerMachine {
         // The active LCDUI callback and startup before the first Canvas
         // get the same scheduling opportunity as the highest guest priority,
         // even when the MIDlet never calls Thread.setPriority.
-        let display_context = self.engine.ui.as_ref().and_then(|ui| {
+        let display_context = self.engine.profile.ui().and_then(|ui| {
             ui.active
                 .map(|active| active.context)
                 .or_else(|| self.initial_canvas_startup(ui))

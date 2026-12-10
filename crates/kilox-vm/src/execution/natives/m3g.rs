@@ -103,7 +103,11 @@ pub(super) fn bind_target(
         }
         match target_kind {
             GraphicsTarget::Screen { .. } => {
-                let Some(ui) = machine.ui.as_mut() else {
+                let profile = machine
+                    .profile
+                    .midp_mut()
+                    .ok_or(ExecutionError::InvalidHeapState)?;
+                let Some(ui) = profile.ui.as_mut() else {
                     return Err(ExecutionError::InvalidHeapState.into());
                 };
                 let (screen_w, screen_h) = ui.screen.dimensions();
@@ -111,8 +115,8 @@ pub(super) fn bind_target(
                     width: screen_w,
                     height: screen_h,
                 };
-                let rt = machine.m3g_runtime.get_or_insert_with(M3gRuntime::default);
-                let renderer = machine
+                let rt = profile.m3g_runtime.get_or_insert_with(M3gRuntime::default);
+                let renderer = profile
                     .renderer_3d
                     .get_or_insert_with(Renderer3dSlot::default_software);
                 // Preserve existing screen pixels outside the active Canvas clip (e.g. softkey bar).
@@ -133,7 +137,11 @@ pub(super) fn bind_target(
                         Some((crate::execution::vm::TAG_IMAGE, slot)) => slot,
                         _ => return Err(ExecutionError::InvalidHeapState.into()),
                     };
-                let Some(image) = machine.midp_arena.image(image_slot) else {
+                let profile = machine
+                    .profile
+                    .midp_mut()
+                    .ok_or(ExecutionError::InvalidHeapState)?;
+                let Some(image) = profile.arena.image(image_slot) else {
                     return Err(ExecutionError::InvalidHeapState.into());
                 };
                 let target = RenderTarget3d::Offscreen {
@@ -142,8 +150,8 @@ pub(super) fn bind_target(
                     height: dims.1,
                 };
                 let initial = (!overwrite).then_some(image.surface());
-                let rt = machine.m3g_runtime.get_or_insert_with(M3gRuntime::default);
-                let renderer = machine
+                let rt = profile.m3g_runtime.get_or_insert_with(M3gRuntime::default);
+                let renderer = profile
                     .renderer_3d
                     .get_or_insert_with(Renderer3dSlot::default_software);
                 renderer.begin_target(target, clip, depth_buffer, initial)?;
@@ -212,12 +220,14 @@ pub(super) fn release_target(
     let img_pixels_val = local_value(machine, frame_index, 2)?;
 
     let target = machine
-        .m3g_runtime
+        .profile
+        .m3g_runtime_mut()
         .as_ref()
         .and_then(|runtime| runtime.bound_target)
         .ok_or(RenderError3d::NoActiveTarget)?;
     let mut renderer = machine
-        .renderer_3d
+        .profile
+        .renderer_3d_mut()
         .take()
         .ok_or(RenderError3d::NoActiveTarget)?;
     let result = resolve_target(
@@ -228,9 +238,9 @@ pub(super) fn release_target(
         img_fmt,
         img_pixels_val,
     );
-    machine.renderer_3d = Some(renderer);
+    *machine.profile.renderer_3d_mut() = Some(renderer);
     if result.is_ok() {
-        if let Some(runtime) = &mut machine.m3g_runtime {
+        if let Some(runtime) = machine.profile.m3g_runtime_mut() {
             runtime.bound_target = None;
         }
     }

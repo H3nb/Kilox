@@ -255,7 +255,7 @@ impl IntMachine {
             }
             if method.owner == MIDP_CANVAS && method.constructor {
                 let id = active.invocation_receiver.expect("Canvas receiver");
-                let Some(ui) = self.ui.as_mut() else {
+                let Some(ui) = self.profile.ui_mut() else {
                     self.outcome =
                         MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
                     return Some(Step::Failed(ExecutionError::UnsupportedClassOperation));

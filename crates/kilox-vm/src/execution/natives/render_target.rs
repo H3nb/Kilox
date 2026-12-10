@@ -57,7 +57,7 @@ impl Info {
         let place = place(machine, value)?;
         let (size, clip, kind) = match place {
             Place::Screen(canvas) => {
-                let ui = machine.ui.as_ref()?;
+                let ui = machine.profile.ui()?;
                 let active = ui
                     .active
                     .filter(|active| active.kind == 2 && active.displayable == canvas)?;
@@ -84,7 +84,7 @@ impl Info {
                         height: size.1,
                     },
                 };
-                let is_game_canvas = machine.ui.as_ref().is_some_and(|ui| {
+                let is_game_canvas = machine.profile.ui().is_some_and(|ui| {
                     ui.canvases.iter().any(|canvas| {
                         canvas
                             .game
@@ -105,7 +105,7 @@ impl Info {
 
     fn surface(self, machine: &IntMachine) -> Option<&Surface> {
         match self.place {
-            Place::Screen(_) => Some(&machine.ui.as_ref()?.screen),
+            Place::Screen(_) => Some(&machine.profile.ui()?.screen),
             Place::Image(i) => {
                 let id = machine.objects.get(i)?.id;
                 machine.profile_image(id).map(|image| image.surface())
@@ -130,14 +130,14 @@ impl Info {
                     if let Some((crate::execution::vm::TAG_IMAGE, slot)) =
                         crate::execution::vm::profile_handle(&machine.objects[index].body)
                     {
-                        if let Some(image) = machine.midp_arena.image_mut(slot) {
+                        if let Some(image) = machine.profile.arena_mut().image_mut(slot) {
                             if let Some(surface) = image.render_surface() {
                                 let _ = screen.read_offscreen(image_id.0, surface)?;
                             }
                         }
                     }
                     screen.invalidate_offscreen(image_id.0);
-                    if let Some(ui) = &mut machine.ui {
+                    if let Some(ui) = machine.profile.ui_mut() {
                         ui.raster.hd_images.remove(&image_id);
                     }
                 }
@@ -146,8 +146,8 @@ impl Info {
         if matches!(self.place, Place::Screen(_)) {
             if let Some(screen) = renderer.resident_screen() {
                 let ui = machine
-                    .ui
-                    .as_mut()
+                    .profile
+                    .ui_mut()
                     .ok_or(ExecutionError::InvalidHeapState)?;
                 ui.flush_screen_layer(screen)?;
                 if ui.raster.depth_owner != Some(owner) {
@@ -178,8 +178,8 @@ impl Info {
         });
         if changed {
             let ui = machine
-                .ui
-                .as_mut()
+                .profile
+                .ui_mut()
                 .ok_or(ExecutionError::InvalidHeapState)?;
             ui.mark_screen_rendered();
             if depth_changed {
@@ -214,8 +214,8 @@ impl Info {
         match self.place {
             Place::Screen(_) => {
                 let screen = &mut machine
-                    .ui
-                    .as_mut()
+                    .profile
+                    .ui_mut()
                     .ok_or(ExecutionError::InvalidHeapState)?
                     .screen;
                 let ObjectBody::FloatArray(values) = &mut machine.objects[index].body else {
@@ -235,7 +235,7 @@ impl Info {
                     Some((crate::execution::vm::TAG_IMAGE, slot)) => slot,
                     _ => return Err(ExecutionError::InvalidHeapState),
                 };
-                let Some(image) = machine.midp_arena.image_mut(image_slot) else {
+                let Some(image) = machine.profile.arena_mut().image_mut(image_slot) else {
                     return Err(ExecutionError::InvalidHeapState);
                 };
                 let depth_id = machine.objects[index].id;

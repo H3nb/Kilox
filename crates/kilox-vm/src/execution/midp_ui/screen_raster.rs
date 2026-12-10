@@ -240,8 +240,11 @@ pub(in crate::execution) fn sync_depth_owner(
 
 impl IntMachine {
     pub(in crate::execution) fn sync_screen(&mut self) -> Result<(), ExecutionError> {
-        if let Some(ui) = &mut self.ui {
-            ui.read_screen(self.renderer_3d.as_deref_mut())?;
+        if let Some(profile) = self.profile.midp_mut() {
+            if let Some(ui) = profile.ui.as_mut() {
+                let renderer = profile.renderer_3d.as_deref_mut();
+                ui.read_screen(renderer)?;
+            }
         }
         Ok(())
     }
@@ -252,14 +255,15 @@ impl SchedulerMachine {
     pub fn sync_ui_surface(&mut self) -> Result<(), ExecutionError> {
         self.engine.sync_screen()?;
         self.engine.sync_all_hd_images()?;
-        if let Some(ui) = &mut self.engine.ui {
-            if let Some(screen) = self
-                .engine
-                .renderer_3d
-                .as_deref_mut()
-                .and_then(Renderer3d::resident_screen)
-            {
-                sync_depth_owner(screen, &mut self.engine.objects, &mut ui.raster.depth_owner)?;
+        if let Some(profile) = self.engine.profile.midp_mut() {
+            if let Some(ui) = profile.ui.as_mut() {
+                if let Some(screen) = profile
+                    .renderer_3d
+                    .as_deref_mut()
+                    .and_then(Renderer3d::resident_screen)
+                {
+                    sync_depth_owner(screen, &mut self.engine.objects, &mut ui.raster.depth_owner)?;
+                }
             }
         }
         Ok(())
@@ -267,12 +271,14 @@ impl SchedulerMachine {
 
     /// Reads the completed frame without observing a paint in progress.
     pub fn read_presented_ui_surface(&mut self) -> Result<Option<&Surface>, ExecutionError> {
-        let Some(ui) = &mut self.engine.ui else {
+        let Some(profile) = self.engine.profile.midp_mut() else {
+            return Ok(None);
+        };
+        let Some(ui) = profile.ui.as_mut() else {
             return Ok(None);
         };
         if ui.raster.published_gpu {
-            let screen = self
-                .engine
+            let screen = profile
                 .renderer_3d
                 .as_deref_mut()
                 .and_then(Renderer3d::resident_screen)

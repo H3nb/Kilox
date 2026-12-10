@@ -120,7 +120,7 @@ impl SchedulerMachine {
             .unwrap_or(u64::MAX)
             .saturating_add(1);
 
-        Ok(Self {
+        let mut machine = Self {
             engine,
             contexts,
             monitors,
@@ -133,10 +133,11 @@ impl SchedulerMachine {
             priority_skips: BTreeMap::new(),
             next_thread_id,
             next_timer_sequence: 1,
-            ui_foreground_override: Some(false),
             failure: None,
             executed_steps: 0,
-        })
+        };
+        machine.set_foreground_override(Some(false));
+        Ok(machine)
     }
 
     pub fn thread_count(&self) -> usize {

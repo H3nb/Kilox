@@ -212,7 +212,6 @@ pub struct SchedulerMachine {
     pub(in crate::execution) priority_skips: BTreeMap<u64, u16>,
     pub(in crate::execution) next_thread_id: u64,
     pub(in crate::execution) next_timer_sequence: u64,
-    pub(in crate::execution) ui_foreground_override: Option<bool>,
     pub(in crate::execution) failure: Option<SchedulerFailure>,
     pub(in crate::execution) executed_steps: u64,
 }
@@ -227,7 +226,7 @@ impl PartialEq for SchedulerMachine {
             && self.remaining_quantum == other.remaining_quantum
             && self.next_thread_id == other.next_thread_id
             && self.next_timer_sequence == other.next_timer_sequence
-            && self.ui_foreground_override == other.ui_foreground_override
+            && self.foreground_override() == other.foreground_override()
             && self.failure == other.failure
     }
 }

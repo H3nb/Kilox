@@ -214,15 +214,15 @@ fn framework_size_changed_overflow_unwinds_as_guest_error_only_for_size_changed(
         graphics: None,
         delivery: None,
     });
-    machine.ui = Some(ui);
+    machine.midp_profile_mut().ui = Some(ui);
     assert_eq!(
         machine.step_exception(Step::Failed(ExecutionError::CallDepthExceeded), 4, 0, false,),
         Step::Failed(ExecutionError::CallDepthExceeded)
     );
 
     machine
-        .ui
-        .as_mut()
+        .profile
+        .ui_mut()
         .expect("ui")
         .active
         .as_mut()
@@ -672,7 +672,7 @@ fn initial_canvas_startup_yields_when_start_app_polls_is_shown() {
         string_literals: Vec::new(),
     };
     let mut scheduler = SchedulerMachine::new(program).expect("valid scheduler");
-    scheduler.ui_foreground_override = None;
+    scheduler.set_foreground_override(None);
     let mut ui = ui::UiState::new(crate::surface::Surface::new(16, 16, 0).expect("surface"));
     let canvas_id = ObjectId(7);
     ui.started = true;

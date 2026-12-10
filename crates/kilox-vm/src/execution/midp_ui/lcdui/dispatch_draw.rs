@@ -38,7 +38,8 @@ impl IntMachine {
             _ => unreachable!("validated Graphics target"),
         };
         let Some((state, image)) = self
-            .midp_arena
+            .profile
+            .arena_mut()
             .bind_graphics_and_image_mut(graphics_slot, image_slot)
         else {
             unreachable!("validated Graphics target")
@@ -75,14 +76,19 @@ impl IntMachine {
                 Some((TAG_GRAPHICS, slot)) => slot,
                 _ => unreachable!("validated Graphics target"),
             };
-            let Some(graphics_profile) = self.midp_arena.graphics_mut(graphics_slot) else {
+            let profile = self
+                .profile
+                .midp_mut()
+                .ok_or(ExecutionError::InvalidHeapState)?;
+            let Some(graphics_profile) = profile.arena.graphics_mut(graphics_slot) else {
                 unreachable!("Graphics")
             };
             let state = &mut graphics_profile.state;
-            self.ui
+            profile
+                .ui
                 .as_mut()
                 .ok_or(ExecutionError::InvalidHeapState)?
-                .draw_screen_shape(self.renderer_3d.as_deref_mut(), state, shape, None)?;
+                .draw_screen_shape(profile.renderer_3d.as_deref_mut(), state, shape, None)?;
             return Ok(None);
         }
         let GraphicsTarget::Image(target_id) = target else {
@@ -108,7 +114,8 @@ impl IntMachine {
             _ => unreachable!("validated Graphics target"),
         };
         let Some((state, image)) = self
-            .midp_arena
+            .profile
+            .arena_mut()
             .bind_graphics_and_image_mut(graphics_slot, image_slot)
         else {
             unreachable!("validated Graphics target")

@@ -64,6 +64,7 @@ mod native_fault;
 pub(super) mod object_methods;
 pub(super) mod out_of_memory;
 mod prepare;
+mod profile;
 mod profile_call;
 mod program_inspection;
 mod reference;
@@ -123,6 +124,7 @@ pub(super) use super::midp_arena::{
     profile_handle, DisplayProfile, GraphicsProfile, MidpObjectArena, RecordStoreProfile,
     TAG_DISPLAY, TAG_FONT, TAG_FORM, TAG_GRAPHICS, TAG_IMAGE, TAG_PLAYER, TAG_RECORD_STORE,
 };
+pub(super) use super::midp_profile::MidpProfileState;
 pub(super) use bundle::{
     enqueue_bundle_method, inherit_bootstrap_fields, rebuild_instance_layouts, BundleMethodQueue,
 };
@@ -156,6 +158,7 @@ pub(in crate::execution) use native_fault::NativeFault;
 pub(super) use prepare::{
     field_reference, method_reference, parse_reference_descriptor_in, referenced_class_name,
 };
+pub(super) use profile::{NoProfile, VmProfile};
 pub(super) use profile_call::{ProfileCall, ProfileCallId};
 pub(super) use program_inspection::program_references_class as vm_program_references_class;
 pub(super) use state::{

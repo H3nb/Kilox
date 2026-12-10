@@ -27,7 +27,7 @@ impl IntMachine {
         argument: Value,
         now: u64,
     ) -> Result<Option<Value>, StringFault> {
-        let state = get(&self.objects, &self.midp_arena, receiver)
+        let state = get(&self.objects, self.profile.arena(), receiver)
             .ok_or(ExecutionError::InvalidHeapState)?;
         if state.phase == Phase::Closed {
             return match call {

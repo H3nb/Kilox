@@ -89,7 +89,7 @@ impl SchedulerMachine {
         argument: OwnedCallbackArgument,
     ) -> Result<u64, SchedulerActivationError> {
         let (descriptor, arguments, count) = argument.into_frame_arguments();
-        if self.engine.ui.is_some()
+        if self.engine.profile.ui().is_some()
             && ui::is_canvas_callback((name, descriptor))
             && heap_object(&self.engine.objects, receiver).is_some_and(|o| {
                 self.engine
@@ -121,7 +121,7 @@ impl SchedulerMachine {
             .ok_or(SchedulerActivationError::InvalidReceiver)?;
         let argument = argument.into_owned(self.engine.host_object_scope)?;
         let (descriptor, _, _) = argument.into_frame_arguments();
-        if self.engine.ui.is_some()
+        if self.engine.profile.ui().is_some()
             && ui::is_canvas_callback((name, descriptor))
             && heap_object(&self.engine.objects, receiver).is_some_and(|o| {
                 self.engine

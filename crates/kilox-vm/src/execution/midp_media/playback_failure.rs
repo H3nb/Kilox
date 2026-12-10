@@ -64,25 +64,31 @@ impl SchedulerMachine {
     pub(in crate::execution::midp_media) fn pump_failed_source_cleanup(
         &mut self,
     ) -> Result<(), ExecutionError> {
-        while let Some((player, context)) = self.engine.player_objects.iter().find_map(|&id| {
-            let cleanup = get(&self.engine.objects, &self.engine.midp_arena, id)?
-                .events
-                .source_cleanup?;
-            let context = cleanup.context?;
-            self.context(context)?.terminal?;
-            Some((id, context))
-        }) {
+        while let Some((player, context)) =
+            self.engine.profile.player_objects().iter().find_map(|&id| {
+                let cleanup = get(&self.engine.objects, self.engine.profile.arena(), id)?
+                    .events
+                    .source_cleanup?;
+                let context = cleanup.context?;
+                self.context(context)?.terminal?;
+                Some((id, context))
+            })
+        {
             self.retire_callback(context)
                 .map_err(|_| ExecutionError::InvalidHeapState)?;
-            player_mut(&self.engine.objects, &mut self.engine.midp_arena, player)?
-                .events
-                .source_cleanup = None;
+            player_mut(
+                &self.engine.objects,
+                self.engine.profile.arena_mut(),
+                player,
+            )?
+            .events
+            .source_cleanup = None;
         }
         if self.contexts.len() >= MAX_THREADS {
             return Ok(());
         }
-        let Some((player, source)) = self.engine.player_objects.iter().find_map(|&id| {
-            let cleanup = get(&self.engine.objects, &self.engine.midp_arena, id)?
+        let Some((player, source)) = self.engine.profile.player_objects().iter().find_map(|&id| {
+            let cleanup = get(&self.engine.objects, self.engine.profile.arena(), id)?
                 .events
                 .source_cleanup?;
             cleanup.context.is_none().then_some((id, cleanup.source))
@@ -115,9 +121,13 @@ impl SchedulerMachine {
             .map_err(|_| ExecutionError::AllocationFailed)?;
         let id = context.id;
         self.contexts.push(context);
-        player_mut(&self.engine.objects, &mut self.engine.midp_arena, player)?
-            .events
-            .source_cleanup = Some(SourceCleanup {
+        player_mut(
+            &self.engine.objects,
+            self.engine.profile.arena_mut(),
+            player,
+        )?
+        .events
+        .source_cleanup = Some(SourceCleanup {
             source,
             context: Some(id),
         });

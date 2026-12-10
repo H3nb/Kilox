@@ -637,7 +637,7 @@ impl IntMachine {
                 RasterImage::from_jpeg_reader(SegmentReader::new(&self.objects, slots, length))
                     .map_err(stream_error)?;
             return Ok({
-                let slot = self.midp_arena.insert_image(image);
+                let slot = self.profile.arena_mut().insert_image(image);
                 self.commit_lcdui_object(
                     MIDP_IMAGE,
                     ObjectBody::ProfileHandle {
@@ -658,7 +658,7 @@ impl IntMachine {
         }
         let image = RasterImage::from_png(&encoded).map_err(stream_error)?;
         Ok({
-            let slot = self.midp_arena.insert_image(image);
+            let slot = self.profile.arena_mut().insert_image(image);
             self.commit_lcdui_object(
                 MIDP_IMAGE,
                 ObjectBody::ProfileHandle {

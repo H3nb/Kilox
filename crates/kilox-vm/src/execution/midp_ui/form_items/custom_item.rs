@@ -28,7 +28,7 @@ pub(in crate::execution) fn notify_item_dirty(machine: &mut IntMachine, item_arg
         return;
     };
     if let Some(owner) = form::item_owner(&machine.objects, item_id) {
-        if let Some(form) = form::get_mut(&machine.objects, &mut machine.midp_arena, owner) {
+        if let Some(form) = form::get_mut(&machine.objects, machine.profile.arena_mut(), owner) {
             form.dirty = true;
         }
     }
@@ -105,7 +105,7 @@ impl SchedulerMachine {
         write_gauge_value(
             &self.engine.program,
             &mut self.engine.objects,
-            &mut self.engine.midp_arena,
+            self.engine.profile.arena_mut(),
             id,
             clamped,
         );
@@ -172,7 +172,7 @@ impl SchedulerMachine {
         write_date_field_object(
             &self.engine.program,
             &mut self.engine.objects,
-            &mut self.engine.midp_arena,
+            self.engine.profile.arena_mut(),
             id,
             date_obj,
         );
@@ -192,14 +192,16 @@ impl SchedulerMachine {
             if Some(form_id) == target && foreground {
                 return None;
             }
-            let form = form::get(&self.engine.objects, &self.engine.midp_arena, form_id)?;
+            let form = form::get(&self.engine.objects, self.engine.profile.arena(), form_id)?;
             form.shown_custom_items.first().map(|&id| (form_id, id))
         }) else {
             return Ok(false);
         };
-        if let Some(form) =
-            form::get_mut(&self.engine.objects, &mut self.engine.midp_arena, form_id)
-        {
+        if let Some(form) = form::get_mut(
+            &self.engine.objects,
+            self.engine.profile.arena_mut(),
+            form_id,
+        ) {
             form.shown_custom_items.retain(|&id| id != item_id);
         }
         self.start_custom_item_callback(
@@ -221,20 +223,22 @@ impl SchedulerMachine {
     ) -> Result<(), ExecutionError> {
         // 1. Deliver showNotify() once for each CustomItem on this foreground Form.
         let items_snapshot: Vec<ObjectId> =
-            form::get(&self.engine.objects, &self.engine.midp_arena, form_id)
+            form::get(&self.engine.objects, self.engine.profile.arena(), form_id)
                 .map(|f| f.items.clone())
                 .unwrap_or_default();
         let shown_snapshot: Vec<ObjectId> =
-            form::get(&self.engine.objects, &self.engine.midp_arena, form_id)
+            form::get(&self.engine.objects, self.engine.profile.arena(), form_id)
                 .map(|f| f.shown_custom_items.clone())
                 .unwrap_or_default();
         for &item_id in &items_snapshot {
             if custom_item_info(&self.engine.program, &self.engine.objects, item_id).is_some()
                 && !shown_snapshot.contains(&item_id)
             {
-                if let Some(form) =
-                    form::get_mut(&self.engine.objects, &mut self.engine.midp_arena, form_id)
-                {
+                if let Some(form) = form::get_mut(
+                    &self.engine.objects,
+                    self.engine.profile.arena_mut(),
+                    form_id,
+                ) {
                     form.shown_custom_items.push(item_id);
                 }
                 if self.start_custom_item_callback(
@@ -255,7 +259,7 @@ impl SchedulerMachine {
         let avail_w = screen_w
             .saturating_sub(form_render::side_padding(screen_w).saturating_mul(2))
             .max(1);
-        let avail_h = form::get(&self.engine.objects, &self.engine.midp_arena, form_id)
+        let avail_h = form::get(&self.engine.objects, self.engine.profile.arena(), form_id)
             .map(|f| form::content_height(&self.engine.objects, f, &ui.screen))
             .unwrap_or(1)
             .max(1);
@@ -264,9 +268,11 @@ impl SchedulerMachine {
                 custom_item_info(&self.engine.program, &self.engine.objects, item_id)
             {
                 if !info.measured {
-                    if let Some(form) =
-                        form::get_mut(&self.engine.objects, &mut self.engine.midp_arena, form_id)
-                    {
+                    if let Some(form) = form::get_mut(
+                        &self.engine.objects,
+                        self.engine.profile.arena_mut(),
+                        form_id,
+                    ) {
                         form.dirty = true;
                     }
                     if self.start_custom_item_callback(
@@ -284,14 +290,14 @@ impl SchedulerMachine {
         }
 
         // 3. Paint the Form background/widgets and compute CustomItem slots if dirty or newly visible.
-        if let Some(form) = form::get(&self.engine.objects, &self.engine.midp_arena, form_id) {
+        if let Some(form) = form::get(&self.engine.objects, self.engine.profile.arena(), form_id) {
             if form.dirty || previous_visible != Some(form_id) {
                 let scroll = form.scroll;
-                ui.cpu_write(self.engine.renderer_3d.as_deref_mut())?;
+                ui.cpu_write(self.engine.profile.renderer_3d_mut().as_deref_mut())?;
                 form::paint(
                     &self.engine.program,
                     &mut self.engine.objects,
-                    &mut self.engine.midp_arena,
+                    self.engine.profile.arena_mut(),
                     form_id,
                     &mut ui.screen,
                     scroll,
@@ -301,7 +307,7 @@ impl SchedulerMachine {
 
         // 4. Paint any visible CustomItem whose slot is dirty.
         let slots: Vec<CustomItemSlot> =
-            form::get(&self.engine.objects, &self.engine.midp_arena, form_id)
+            form::get(&self.engine.objects, self.engine.profile.arena(), form_id)
                 .map(|f| f.custom_slots.clone())
                 .unwrap_or_default();
         for slot in &slots {
@@ -400,26 +406,32 @@ impl SchedulerMachine {
                         if let Some(gauge_id) = step_interactive_gauge(
                             &self.engine.program,
                             &mut self.engine.objects,
-                            &mut self.engine.midp_arena,
+                            self.engine.profile.arena_mut(),
                             form_id,
                             delta,
                         ) {
-                            let scroll =
-                                form::get(&self.engine.objects, &self.engine.midp_arena, form_id)
-                                    .map_or(0, |f| f.scroll);
-                            ui.cpu_write(self.engine.renderer_3d.as_deref_mut())?;
+                            let scroll = form::get(
+                                &self.engine.objects,
+                                self.engine.profile.arena(),
+                                form_id,
+                            )
+                            .map_or(0, |f| f.scroll);
+                            ui.cpu_write(self.engine.profile.renderer_3d_mut().as_deref_mut())?;
                             form::paint(
                                 &self.engine.program,
                                 &mut self.engine.objects,
-                                &mut self.engine.midp_arena,
+                                self.engine.profile.arena_mut(),
                                 form_id,
                                 &mut ui.screen,
                                 scroll,
                             )?;
                             handler.consume_ui_input();
-                            if let Some(receiver) =
-                                form::get(&self.engine.objects, &self.engine.midp_arena, form_id)
-                                    .and_then(|f| f.listener)
+                            if let Some(receiver) = form::get(
+                                &self.engine.objects,
+                                self.engine.profile.arena(),
+                                form_id,
+                            )
+                            .and_then(|f| f.listener)
                             {
                                 if let Ok(context) = self.spawn_callback_owned(
                                     receiver,
@@ -474,16 +486,16 @@ impl SchedulerMachine {
 
                     if let KeyInput::Pressed(code) = key {
                         if let Some(current_scroll) =
-                            form::get(&self.engine.objects, &self.engine.midp_arena, form_id)
+                            form::get(&self.engine.objects, self.engine.profile.arena(), form_id)
                                 .map(|f| f.scroll)
                         {
                             let requested = ui::scroll_line(current_scroll, code);
                             if requested != current_scroll {
-                                ui.cpu_write(self.engine.renderer_3d.as_deref_mut())?;
+                                ui.cpu_write(self.engine.profile.renderer_3d_mut().as_deref_mut())?;
                                 form::paint(
                                     &self.engine.program,
                                     &mut self.engine.objects,
-                                    &mut self.engine.midp_arena,
+                                    self.engine.profile.arena_mut(),
                                     form_id,
                                     &mut ui.screen,
                                     requested,
@@ -565,17 +577,16 @@ impl SchedulerMachine {
         )
         .map_err(|_| ExecutionError::UnsupportedClassOperation)?;
         let lease = self.next_thread_id;
-        let graphics_slot =
-            self.engine
-                .midp_arena
-                .insert_graphics(crate::execution::vm::GraphicsProfile {
-                    target: GraphicsTarget::Screen {
-                        canvas: form_id,
-                        lease,
-                    },
-                    state,
-                    font: None,
-                });
+        let graphics_slot = self.engine.profile.arena_mut().insert_graphics(
+            crate::execution::vm::GraphicsProfile {
+                target: GraphicsTarget::Screen {
+                    canvas: form_id,
+                    lease,
+                },
+                state,
+                font: None,
+            },
+        );
         self.engine.objects.push(ObjectRecord {
             id: graphics,
             class: MIDP_GRAPHICS,
@@ -593,7 +604,8 @@ impl SchedulerMachine {
             Err(_) => {
                 self.engine.objects.pop();
                 self.engine
-                    .midp_arena
+                    .profile
+                    .arena_mut()
                     .reclaim(crate::execution::vm::TAG_GRAPHICS, graphics_slot);
                 return Err(ExecutionError::UnsupportedClassOperation);
             }

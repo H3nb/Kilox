@@ -18,13 +18,13 @@ pub(in crate::execution) fn heap_memory(machine: &IntMachine) -> (i64, i64) {
     });
     let value_bytes = std::mem::size_of::<Value>();
     let record_bytes = std::mem::size_of::<ObjectRecord>();
-    let audio_capacity = if machine.uses_media {
+    let audio_capacity = if machine.profile.uses_media_flag() {
         media::AUDIO_HEAP_BUDGET
     } else {
         0
     };
-    let audio_used = if machine.uses_media {
-        media::audio_bytes(&machine.objects, &machine.midp_arena)
+    let audio_used = if machine.profile.uses_media_flag() {
+        media::audio_bytes(&machine.objects, machine.profile.arena())
     } else {
         0
     };
@@ -124,8 +124,8 @@ impl IntMachine {
         if step == Step::Failed(ExecutionError::CallDepthExceeded)
             && !owns_monitor
             && self
-                .ui
-                .as_ref()
+                .profile
+                .ui()
                 .and_then(|ui| ui.active)
                 .is_some_and(|active| active.context == thread_id && active.kind == 0)
             && self

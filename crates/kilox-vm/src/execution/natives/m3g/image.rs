@@ -184,8 +184,9 @@ pub(super) fn short_array_slice(machine: &IntMachine, value: Value) -> Result<&[
     }
 }
 pub(super) fn ensure_runtime(machine: &mut IntMachine) -> (&mut M3gRuntime, &mut dyn Renderer3d) {
-    let rt = machine.m3g_runtime.get_or_insert_with(M3gRuntime::default);
-    let renderer = machine
+    let profile = machine.midp_profile_mut();
+    let rt = profile.m3g_runtime.get_or_insert_with(M3gRuntime::default);
+    let renderer = profile
         .renderer_3d
         .get_or_insert_with(Renderer3dSlot::default_software);
     (rt, &mut **renderer)
@@ -237,7 +238,10 @@ pub(super) fn resolve_target(
     };
     let (actual, surface) = match place {
         GraphicsTarget::Screen { .. } => {
-            let ui = machine.ui.as_mut().ok_or(RenderError3d::TargetMismatch)?;
+            let ui = machine
+                .profile
+                .ui_mut()
+                .ok_or(RenderError3d::TargetMismatch)?;
             let (width, height) = ui.screen.dimensions();
             let actual = RenderTarget3d::Screen { width, height };
             if actual != target {
@@ -258,7 +262,7 @@ pub(super) fn resolve_target(
                     Some((crate::execution::vm::TAG_IMAGE, slot)) => slot,
                     _ => return Err(ExecutionError::InvalidHeapState.into()),
                 };
-            let Some(image) = machine.midp_arena.image_mut(image_slot) else {
+            let Some(image) = machine.profile.arena_mut().image_mut(image_slot) else {
                 return Err(ExecutionError::InvalidHeapState.into());
             };
             let (width, height) = image.surface().dimensions();

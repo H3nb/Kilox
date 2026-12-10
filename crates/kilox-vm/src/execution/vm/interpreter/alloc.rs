@@ -17,10 +17,8 @@ impl IntMachine {
     /// ([Rust `Clone` and `PartialEq`/`Eq`](https://doc.rust-lang.org/std/clone/trait.Clone.html#clone-and-partialeqeq)).
     pub fn fork_detached(&self) -> Self {
         Self {
-            ui: self.ui.clone(),
             program: self.program.clone(),
             hot_methods: std::sync::Arc::clone(&self.hot_methods),
-            uses_media: self.uses_media,
             uses_byte_io: self.uses_byte_io,
             incomplete_cleanup_always: self.incomplete_cleanup_always,
             call_site_flags: self.call_site_flags.clone(),
@@ -32,7 +30,6 @@ impl IntMachine {
             string_bytes: self.string_bytes,
             image_bytes: self.image_bytes,
             fixed_array_bytes: self.fixed_array_bytes,
-            player_objects: self.player_objects.clone(),
             literal_string_ids: self.literal_string_ids.clone(),
             user_instance_field_slots_total: self.user_instance_field_slots_total,
             heap_limits: self.heap_limits,
@@ -54,12 +51,10 @@ impl IntMachine {
                 self.host_binding
             },
             host_object_scope: next_host_object_scope(),
-            m3g_runtime: None,
-            renderer_3d: None,
             gc_collections: 0,
             gc_reclaimed_objects: 0,
             trace: None,
-            midp_arena: self.midp_arena.clone(),
+            profile: self.profile.fork_detached(),
         }
     }
 
@@ -179,10 +174,24 @@ impl IntMachine {
             })
             .collect();
         let hot_methods = hot_ops::compile_program(&program);
+        let profile: Box<dyn VmProfile> = if program
+            .class_environment
+            .users
+            .iter()
+            .any(|info| {
+                !is_placeholder_name(&info.name)
+                    && matches!(info.id, ClassId::User(index) if usize::from(index) >= program.class_environment.guest_offset && program.class_environment.guest_offset > 0)
+            }) {
+            Box::new(MidpProfileState {
+                uses_media,
+                ..MidpProfileState::default()
+            })
+        } else {
+            Box::new(NoProfile::default())
+        };
         Self {
             program,
             hot_methods,
-            uses_media,
             uses_byte_io,
             incomplete_cleanup_always,
             call_site_flags,
@@ -194,7 +203,6 @@ impl IntMachine {
             string_bytes: 0,
             image_bytes: 0,
             fixed_array_bytes: 0,
-            player_objects: Vec::new(),
             literal_string_ids: vec![None; literal_count],
             user_instance_field_slots_total: Some((0, 0)),
             heap_limits,
@@ -202,7 +210,6 @@ impl IntMachine {
             next_object_id: 1,
             incomplete_scan_from: 1,
             incomplete_clean: true,
-            ui: None,
             static_fields,
             class_initialization,
             user_class_initialized,
@@ -213,12 +220,10 @@ impl IntMachine {
             next_request_sequence: 1,
             host_binding: HostBindingState::Unbound,
             host_object_scope: next_host_object_scope(),
-            m3g_runtime: None,
-            renderer_3d: None,
             gc_collections: 0,
             gc_reclaimed_objects: 0,
             trace: None,
-            midp_arena: MidpObjectArena::new(),
+            profile,
         }
     }
 
@@ -484,7 +489,7 @@ impl IntMachine {
                     Some(total) => total,
                     None => user_instance_field_slots(
                         &self.objects,
-                        &self.midp_arena,
+                        self.profile.arena(),
                         &self.program.class_environment,
                     )
                     .ok_or(ExecutionError::InvalidHeapState)?,
@@ -519,9 +524,9 @@ impl IntMachine {
             &self.program.class_environment,
             class,
             fields,
-            &mut self.midp_arena,
+            self.profile.arena_mut(),
         );
-        if let Some(ui) = &mut self.ui {
+        if let Some(ui) = self.profile.ui_mut() {
             ui.register_if_form(id, &body);
         }
         self.objects.push(ObjectRecord {
@@ -545,7 +550,7 @@ impl IntMachine {
                     Some(total),
                     user_instance_field_slots(
                         &self.objects,
-                        &self.midp_arena,
+                        self.profile.arena(),
                         &self.program.class_environment
                     )
                 );
@@ -554,7 +559,7 @@ impl IntMachine {
         }
         user_instance_field_slots(
             &self.objects,
-            &self.midp_arena,
+            self.profile.arena(),
             &self.program.class_environment,
         )
     }
@@ -575,7 +580,7 @@ impl IntMachine {
         debug_assert!(!self.program.class_environment.is_bundle_class(record.class));
         self.string_bytes += record.string_bytes();
         self.image_bytes += match profile_handle(&record.body) {
-            Some((tag, slot)) => self.midp_arena.memory_bytes(tag, slot),
+            Some((tag, slot)) => self.profile.arena().memory_bytes(tag, slot),
             None => record.image_bytes(),
         };
         self.fixed_array_bytes += record.fixed_array_bytes();

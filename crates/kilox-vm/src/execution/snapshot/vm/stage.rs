@@ -130,7 +130,7 @@ impl SchedulerMachine {
         };
 
         let has_ui = dec.read_bool()?;
-        let ui = match (has_ui, &self.engine.ui) {
+        let ui = match (has_ui, self.engine.profile.ui()) {
             (false, None) => None,
             (true, Some(existing)) => Some(read_ui_state(dec, existing.screen.dimensions())?),
             _ => return Err(SnapshotError::ProgramMismatch),

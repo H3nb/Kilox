@@ -337,9 +337,9 @@ impl IntMachine {
             self.validate_screen_graphics(receiver, context)?;
             return self.graphics_text(call, receiver, args);
         }
-        let spec = read_font(&self.midp_arena, &self.objects[receiver])
+        let spec = read_font(self.profile.arena(), &self.objects[receiver])
             .ok_or(ExecutionError::UnsupportedClassOperation)?;
-        let screen = self.ui.as_ref().map(|ui| ui.screen.dimensions());
+        let screen = self.profile.ui().map(|ui| ui.screen.dimensions());
         let font = spec.bitmap(screen);
         let result = match call {
             TextCall::Face => i32::from(spec.face),
@@ -377,12 +377,12 @@ impl IntMachine {
         if let Some(object) = self
             .objects
             .iter()
-            .find(|object| read_font(&self.midp_arena, object) == Some(spec))
+            .find(|object| read_font(self.profile.arena(), object) == Some(spec))
         {
             return Ok(Value::Object(object.id));
         }
         self.reserve_lcdui_object()?;
-        let slot = self.midp_arena.insert_font(spec);
+        let slot = self.profile.arena_mut().insert_font(spec);
         Ok(self.commit_lcdui_object(
             MIDP_FONT,
             ObjectBody::ProfileHandle {
@@ -430,10 +430,10 @@ impl IntMachine {
         let spec = match font {
             None => FontSpec::default(),
             Some(id) => heap_object(&self.objects, id)
-                .and_then(|object| read_font(&self.midp_arena, object))
+                .and_then(|object| read_font(self.profile.arena(), object))
                 .ok_or(ExecutionError::UnsupportedClassOperation)?,
         };
-        let screen = self.ui.as_ref().map(|ui| ui.screen.dimensions());
+        let screen = self.profile.ui().map(|ui| ui.screen.dimensions());
         let bitmap = spec.bitmap(screen);
         let coordinates = &args[args.len() - 3..];
         let point = Point {
@@ -482,7 +482,8 @@ impl IntMachine {
         };
         if let Some((image_id, image)) = image {
             let units_copy: Option<Vec<u16>> = if self
-                .renderer_3d
+                .profile
+                .renderer_3d_mut()
                 .as_deref_mut()
                 .and_then(kilox_host::Renderer3d::resident_screen)
                 .is_some_and(|s| s.supports_2d_commands())
@@ -511,7 +512,7 @@ impl IntMachine {
             let (_, image_slot) = profile_handle(&self.objects[image].body)
                 .filter(|(tag, _)| *tag == TAG_IMAGE)
                 .unwrap_or_else(|| unreachable!("validated image"));
-            let Some(img) = self.midp_arena.image_mut(image_slot) else {
+            let Some(img) = self.profile.arena_mut().image_mut(image_slot) else {
                 unreachable!("validated image");
             };
             let graphics = img
@@ -525,11 +526,16 @@ impl IntMachine {
             let units = source
                 .map(|i| text_units(&self.objects[i]))
                 .unwrap_or(&character);
-            self.ui
+            let profile = self
+                .profile
+                .midp_mut()
+                .ok_or(ExecutionError::InvalidHeapState)?;
+            profile
+                .ui
                 .as_mut()
                 .ok_or(ExecutionError::InvalidHeapState)?
                 .draw_screen_text(
-                    self.renderer_3d.as_deref_mut(),
+                    profile.renderer_3d.as_deref_mut(),
                     &mut state,
                     (bitmap, spec.screen_font(bitmap)),
                     &units[selection],

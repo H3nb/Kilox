@@ -67,11 +67,12 @@ pub(super) fn invoke(
                 arg(9)?,
             ];
             let mut renderer = machine
-                .renderer_3d
+                .profile
+                .renderer_3d_mut()
                 .take()
                 .unwrap_or_else(Renderer3dSlot::default_software);
             let result = draw(machine, args, &mut renderer, model);
-            machine.renderer_3d = Some(renderer);
+            *machine.profile.renderer_3d_mut() = Some(renderer);
             i32::from(result?)
         }
         _ => return Err(ExecutionError::InvalidHeapState.into()),
@@ -531,7 +532,7 @@ mod tests {
                 .unwrap();
         }
 
-        machine.engine.renderer_3d = Some(renderer);
+        *machine.engine.profile.renderer_3d_mut() = Some(renderer);
 
         // While rooted, GC retains both opaque and colorkey variants.
         machine.engine.static_fields.push(Value::Object(bmp_id));
@@ -541,7 +542,12 @@ mod tests {
             .plan_collection(&[], &[])
             .expect("plan succeeds");
         machine.engine.apply_collection(keep_plan, &mut [], None);
-        let kept_renderer = machine.engine.renderer_3d.as_ref().expect("renderer kept");
+        let kept_renderer = machine
+            .engine
+            .profile
+            .renderer_3d_mut()
+            .as_ref()
+            .expect("renderer kept");
         assert!(kept_renderer.has_texture(opaque.unit.texture));
         assert!(kept_renderer.has_texture(keyed.unit.texture));
         assert!(kept_renderer.has_texture(m3g));
@@ -555,7 +561,12 @@ mod tests {
             .plan_collection(&[], &[])
             .expect("sweep plan succeeds");
         machine.engine.apply_collection(sweep_plan, &mut [], None);
-        let swept_renderer = machine.engine.renderer_3d.as_ref().expect("renderer swept");
+        let swept_renderer = machine
+            .engine
+            .profile
+            .renderer_3d_mut()
+            .as_ref()
+            .expect("renderer swept");
         assert!(!swept_renderer.has_texture(opaque.unit.texture));
         assert!(!swept_renderer.has_texture(keyed.unit.texture));
         assert!(!swept_renderer.has_texture(m3g));

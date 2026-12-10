@@ -72,7 +72,7 @@ impl IntMachine {
     }
 
     pub(in crate::execution) fn commit_lcdui_image(&mut self, image: RasterImage) -> Value {
-        let slot = self.midp_arena.insert_image(image);
+        let slot = self.profile.arena_mut().insert_image(image);
         self.commit_lcdui_object(
             MIDP_IMAGE,
             ObjectBody::ProfileHandle {
@@ -212,7 +212,7 @@ impl IntMachine {
             return Ok(Some(self.commit_lcdui_image(image)));
         }
         if call == LcduiCall::CreateImageRegion {
-            let request = region_image_request(arguments, &self.objects, &self.midp_arena)?;
+            let request = region_image_request(arguments, &self.objects, self.profile.arena())?;
             let source_id = self.objects[request.source_index].id;
             self.sync_hd_image_for_read(source_id)?;
             self.check_image_budget(request.width as i32, request.height as i32)?;
@@ -298,7 +298,7 @@ impl IntMachine {
                     };
                     GraphicsState::new(image.surface())
                 };
-                let slot = self.midp_arena.insert_graphics(GraphicsProfile {
+                let slot = self.profile.arena_mut().insert_graphics(GraphicsProfile {
                     target: GraphicsTarget::Image(receiver_id),
                     state,
                     font: None,
@@ -335,7 +335,7 @@ impl IntMachine {
                 let (_tag, image_slot) = profile_handle(&self.objects[receiver].body)
                     .filter(|(tag, _)| *tag == TAG_IMAGE)
                     .unwrap_or_else(|| unreachable!("validated image readback bodies"));
-                let Some(image) = self.midp_arena.image(image_slot) else {
+                let Some(image) = self.profile.arena().image(image_slot) else {
                     unreachable!("validated image readback bodies")
                 };
                 let output_id = self.objects[output].id;
@@ -468,7 +468,8 @@ impl IntMachine {
                             _ => unreachable!("validated Graphics target"),
                         };
                         let Some((state, image)) = self
-                            .midp_arena
+                            .profile
+                            .arena_mut()
                             .bind_graphics_and_image_mut(graphics_slot, image_slot)
                         else {
                             unreachable!("validated Graphics target")
@@ -528,7 +529,8 @@ impl IntMachine {
                     };
                     if call == LcduiCall::DrawRgb {
                         let Some((state, image)) = self
-                            .midp_arena
+                            .profile
+                            .arena_mut()
                             .bind_graphics_and_image_mut(graphics_slot, target_slot)
                         else {
                             unreachable!("validated Graphics target")
@@ -548,11 +550,11 @@ impl IntMachine {
                             Some((TAG_IMAGE, slot)) => slot,
                             _ => unreachable!("validated Graphics target"),
                         };
-                        let Some((state, image, source_image)) = self.midp_arena.bind_draw_target(
-                            graphics_slot,
-                            target_slot,
-                            source_slot,
-                        ) else {
+                        let Some((state, image, source_image)) = self
+                            .profile
+                            .arena_mut()
+                            .bind_draw_target(graphics_slot, target_slot, source_slot)
+                        else {
                             unreachable!("validated Graphics target")
                         };
                         let mut graphics = image.bind_graphics(state).map_err(graphics_error)?;
@@ -605,13 +607,20 @@ impl IntMachine {
                         _ => unreachable!("validated Graphics"),
                     };
                     if call == LcduiCall::DrawRgb {
-                        let Some(graphics_profile) = self.midp_arena.graphics_mut(graphics_slot)
+                        let profile = self
+                            .profile
+                            .midp_mut()
+                            .ok_or(ExecutionError::InvalidHeapState)?;
+                        let Some(graphics_profile) = profile.arena.graphics_mut(graphics_slot)
                         else {
                             unreachable!("validated Graphics")
                         };
                         let state = &mut graphics_profile.state;
-                        let ui = self.ui.as_mut().ok_or(ExecutionError::InvalidHeapState)?;
-                        let renderer = self.renderer_3d.as_deref_mut();
+                        let ui = profile
+                            .ui
+                            .as_mut()
+                            .ok_or(ExecutionError::InvalidHeapState)?;
+                        let renderer = profile.renderer_3d.as_deref_mut();
                         let ObjectBody::IntArray(data) = &self.objects[source].body else {
                             unreachable!("validated Graphics")
                         };
@@ -628,15 +637,22 @@ impl IntMachine {
                             Some((TAG_IMAGE, slot)) => slot,
                             _ => unreachable!("validated Graphics"),
                         };
-                        let Some((state, source_image)) = self
-                            .midp_arena
+                        let profile = self
+                            .profile
+                            .midp_mut()
+                            .ok_or(ExecutionError::InvalidHeapState)?;
+                        let Some((state, source_image)) = profile
+                            .arena
                             .bind_graphics_state_and_image(graphics_slot, source_slot)
                         else {
                             unreachable!("validated Graphics")
                         };
                         let image = draw::image_blit(call, source_image, &arguments[1..])?;
-                        let ui = self.ui.as_mut().ok_or(ExecutionError::InvalidHeapState)?;
-                        let renderer = self.renderer_3d.as_deref_mut();
+                        let ui = profile
+                            .ui
+                            .as_mut()
+                            .ok_or(ExecutionError::InvalidHeapState)?;
+                        let renderer = profile.renderer_3d.as_deref_mut();
                         ui.draw_screen_blit(renderer, state, image)?;
                     }
                 }

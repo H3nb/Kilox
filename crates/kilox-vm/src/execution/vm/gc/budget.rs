@@ -218,13 +218,13 @@ pub(in crate::execution) fn allocation_need(
             rms::record_read_allocation(
                 frame,
                 objects,
-                &machine.midp_arena,
+                machine.profile.arena(),
                 services.and_then(SessionServiceHandler::rms_records),
             )
         }
         Op::ProfileCall(ProfileCall::RmsCall(_)) => Some(AllocationNeed::Object),
         Op::ProfileCall(ProfileCall::GameCanvasInit) => {
-            let (width, height) = machine.ui.as_ref()?.screen.dimensions();
+            let (width, height) = machine.profile.ui()?.screen.dimensions();
             Some(AllocationNeed::Image(width as usize * height as usize * 4))
         }
         Op::ProfileCall(ProfileCall::GameCanvas(_)) => Some(AllocationNeed::Object),
@@ -284,7 +284,7 @@ pub(in crate::execution) fn allocation_need(
                 return Some(lcdui::copy_image_allocation(
                     args,
                     objects,
-                    &machine.midp_arena,
+                    machine.profile.arena(),
                 ));
             }
             if call == LcduiCall::CreateImageRegion {
@@ -293,7 +293,7 @@ pub(in crate::execution) fn allocation_need(
                 return Some(lcdui::region_image_allocation(
                     args,
                     objects,
-                    &machine.midp_arena,
+                    machine.profile.arena(),
                 ));
             }
             if call == LcduiCall::Ui(super::super::ui::UiCall::GetKeyName) {
@@ -390,8 +390,8 @@ pub(in crate::execution) fn under_pressure(engine: &IntMachine, need: Allocation
             }),
         AllocationNeed::Audio(bytes) => media::audio_under_pressure_for_players(
             &engine.objects,
-            &engine.midp_arena,
-            &engine.player_objects,
+            engine.profile.arena(),
+            engine.profile.player_objects(),
             bytes,
         ),
         AllocationNeed::String(requested) => string_under_pressure(engine, requested),

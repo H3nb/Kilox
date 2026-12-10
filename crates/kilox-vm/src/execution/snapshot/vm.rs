@@ -137,7 +137,8 @@ impl SchedulerMachine {
     pub fn save_snapshot_payload(&mut self, enc: &mut Encoder<'_>) -> Result<(), SnapshotError> {
         if self
             .engine
-            .m3g_runtime
+            .profile
+            .m3g_runtime_mut()
             .as_ref()
             .is_some_and(natives::m3g::M3gRuntime::has_bound_target)
         {
@@ -156,8 +157,8 @@ impl SchedulerMachine {
         self.sync_ui_surface()?;
         if self
             .engine
-            .ui
-            .as_ref()
+            .profile
+            .ui()
             .is_some_and(|ui| ui.raster.published_gpu && ui.is_painting())
         {
             let _ = self.read_presented_ui_surface()?;
@@ -165,7 +166,7 @@ impl SchedulerMachine {
 
         let engine = &self.engine;
         enc.write_u64(engine.next_object_id)?;
-        write_heap(enc, &engine.objects, &engine.midp_arena)?;
+        write_heap(enc, &engine.objects, engine.profile.arena())?;
 
         write_frames(enc, &engine.frames)?;
         enc.write_usize(engine.literal_string_ids.len())?;
@@ -189,7 +190,7 @@ impl SchedulerMachine {
         enc.write_u64(engine.next_request_sequence)?;
         enc.write_bool(matches!(engine.host_binding, HostBindingState::Retired))?;
 
-        match &engine.ui {
+        match engine.profile.ui() {
             None => enc.write_bool(false)?,
             Some(ui) => {
                 enc.write_bool(true)?;
@@ -247,7 +248,7 @@ impl SchedulerMachine {
         }
         enc.write_u64(self.next_thread_id)?;
         enc.write_u64(self.next_timer_sequence)?;
-        match self.ui_foreground_override {
+        match self.foreground_override() {
             None => enc.write_u8(0)?,
             Some(false) => enc.write_u8(1)?,
             Some(true) => enc.write_u8(2)?,
@@ -272,11 +273,11 @@ impl SchedulerMachine {
         engine.exited_method_monitors.clear();
         let object_count = staged.heap.heap.len();
         engine.objects = staged.heap.heap;
-        engine.midp_arena = staged.heap.arena;
+        *engine.profile.arena_mut() = staged.heap.arena;
         engine.string_bytes = staged.heap.string_bytes;
         engine.image_bytes = staged.heap.image_bytes;
         engine.fixed_array_bytes = staged.heap.fixed_array_bytes;
-        engine.player_objects = staged.heap.player_objects;
+        engine.midp_profile_mut().player_objects = staged.heap.player_objects;
         engine.user_instance_field_slots_total =
             Some((object_count, staged.heap.user_instance_field_slots));
         engine.literal_string_ids = staged.literal_string_ids;
@@ -293,12 +294,12 @@ impl SchedulerMachine {
         engine.pending_host_call = None;
         engine.next_request_sequence = staged.next_request_sequence;
         engine.host_binding = staged.host_binding;
-        engine.ui = staged.ui.map(|ui| ui.with_rebuilt_forms(&engine.objects));
+        engine.midp_profile_mut().ui = staged.ui.map(|ui| ui.with_rebuilt_forms(&engine.objects));
         engine.host_object_scope = next_host_object_scope();
-        if let Some(m3g) = &mut engine.m3g_runtime {
+        if let Some(m3g) = engine.profile.m3g_runtime_mut() {
             m3g.clear_bound_target();
         }
-        if let Some(renderer) = &mut engine.renderer_3d {
+        if let Some(renderer) = engine.profile.renderer_3d_mut() {
             renderer.invalidate_caches();
         }
         engine.gc_collections = staged.gc_collections;
@@ -315,7 +316,7 @@ impl SchedulerMachine {
         self.priority_skips = staged.priority_skips;
         self.next_thread_id = staged.next_thread_id;
         self.next_timer_sequence = staged.next_timer_sequence;
-        self.ui_foreground_override = staged.ui_foreground_override;
+        self.set_foreground_override(staged.ui_foreground_override);
         self.failure = staged.failure;
         self.executed_steps = staged.executed_steps;
     }

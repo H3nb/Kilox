@@ -15,8 +15,8 @@ fn argb(state: &GraphicsState) -> u32 {
 
 impl IntMachine {
     pub(in crate::execution) fn is_hd_image(&self, id: ObjectId) -> bool {
-        self.ui
-            .as_ref()
+        self.profile
+            .ui()
             .is_some_and(|ui| ui.raster.hd_images.contains(&id))
     }
 
@@ -30,12 +30,15 @@ impl IntMachine {
         if !self.is_hd_image(id) {
             return Ok(());
         }
-        let Some(screen) = self
+        let Some(profile) = self.profile.midp_mut() else {
+            return Ok(());
+        };
+        let Some(screen) = profile
             .renderer_3d
             .as_deref_mut()
             .and_then(Renderer3d::resident_screen)
         else {
-            if let Some(ui) = &mut self.ui {
+            if let Some(ui) = profile.ui.as_mut() {
                 ui.raster.hd_images.remove(&id);
             }
             return Ok(());
@@ -44,7 +47,7 @@ impl IntMachine {
             if let Some((crate::execution::vm::TAG_IMAGE, slot)) =
                 crate::execution::vm::profile_handle(&self.objects[index].body)
             {
-                if let Some(image) = self.midp_arena.image_mut(slot) {
+                if let Some(image) = profile.arena.image_mut(slot) {
                     if let Some(surface) = image.render_surface() {
                         let _ = screen.read_offscreen(id.0, surface)?;
                     }
@@ -65,13 +68,14 @@ impl IntMachine {
         }
         self.sync_hd_image_for_read(id)?;
         if let Some(screen) = self
-            .renderer_3d
+            .profile
+            .renderer_3d_mut()
             .as_deref_mut()
             .and_then(Renderer3d::resident_screen)
         {
             screen.invalidate_offscreen(id.0);
         }
-        if let Some(ui) = &mut self.ui {
+        if let Some(ui) = self.profile.ui_mut() {
             ui.raster.hd_images.remove(&id);
         }
         Ok(())
@@ -81,8 +85,8 @@ impl IntMachine {
     /// before snapshot export or host inspection).
     pub(in crate::execution) fn sync_all_hd_images(&mut self) -> Result<(), ExecutionError> {
         let ids: Vec<ObjectId> = self
-            .ui
-            .as_ref()
+            .profile
+            .ui()
             .map(|ui| ui.raster.hd_images.iter().copied().collect())
             .unwrap_or_default();
         for id in ids {
@@ -105,7 +109,10 @@ impl IntMachine {
         position: Point,
         anchor: i32,
     ) -> Result<bool, NativeFault> {
-        let Some(screen) = self
+        let Some(profile) = self.profile.midp_mut() else {
+            return Ok(false);
+        };
+        let Some(screen) = profile
             .renderer_3d
             .as_deref_mut()
             .and_then(Renderer3d::resident_screen)
@@ -121,7 +128,7 @@ impl IntMachine {
         if tag != crate::execution::vm::TAG_IMAGE {
             return Ok(false);
         }
-        let Some(image) = self.midp_arena.image(image_slot) else {
+        let Some(image) = profile.arena.image(image_slot) else {
             return Ok(false);
         };
         if !image.is_mutable() {
@@ -144,7 +151,7 @@ impl IntMachine {
             .submit_offscreen_2d(target_id.0, image.surface(), &cmd)
             .map_err(ExecutionError::from)?
         {
-            if let Some(ui) = &mut self.ui {
+            if let Some(ui) = self.profile.ui_mut() {
                 ui.raster.hd_images.insert(target_id);
             }
             return Ok(true);
@@ -161,7 +168,10 @@ impl IntMachine {
         shape: Shape2d,
         triangle_color: Option<u32>,
     ) -> Result<bool, NativeFault> {
-        let Some(screen) = self
+        let Some(profile) = self.profile.midp_mut() else {
+            return Ok(false);
+        };
+        let Some(screen) = profile
             .renderer_3d
             .as_deref_mut()
             .and_then(Renderer3d::resident_screen)
@@ -177,7 +187,7 @@ impl IntMachine {
         if tag != crate::execution::vm::TAG_IMAGE {
             return Ok(false);
         }
-        let Some(image) = self.midp_arena.image(image_slot) else {
+        let Some(image) = profile.arena.image(image_slot) else {
             return Ok(false);
         };
         if !image.is_mutable() {
@@ -195,7 +205,7 @@ impl IntMachine {
             .submit_offscreen_2d(target_id.0, image.surface(), &cmd)
             .map_err(ExecutionError::from)?
         {
-            if let Some(ui) = &mut self.ui {
+            if let Some(ui) = self.profile.ui_mut() {
                 ui.raster.hd_images.insert(target_id);
             }
             return Ok(true);
@@ -218,7 +228,10 @@ impl IntMachine {
         anchor: ImageAnchor,
     ) -> Result<bool, NativeFault> {
         let source_is_hd = self.is_hd_image(source_id);
-        let Some(screen) = self
+        let Some(profile) = self.profile.midp_mut() else {
+            return Ok(false);
+        };
+        let Some(screen) = profile
             .renderer_3d
             .as_deref_mut()
             .and_then(Renderer3d::resident_screen)
@@ -236,10 +249,9 @@ impl IntMachine {
             Some((crate::execution::vm::TAG_IMAGE, slot)) => slot,
             _ => return Ok(false),
         };
-        let (Some(dst_img), Some(src_img)) = (
-            self.midp_arena.image(dst_slot),
-            self.midp_arena.image(src_slot),
-        ) else {
+        let (Some(dst_img), Some(src_img)) =
+            (profile.arena.image(dst_slot), profile.arena.image(src_slot))
+        else {
             return Ok(false);
         };
         if !dst_img.is_mutable() {
@@ -279,7 +291,7 @@ impl IntMachine {
                 .map_err(ExecutionError::from)?
         };
         if accepted {
-            if let Some(ui) = &mut self.ui {
+            if let Some(ui) = self.profile.ui_mut() {
                 ui.raster.hd_images.insert(target_id);
             }
             return Ok(true);
@@ -302,7 +314,10 @@ impl IntMachine {
         if !self.is_hd_image(source_id) {
             return Ok(false);
         }
-        let Some(screen) = self
+        let Some(profile) = self.profile.midp_mut() else {
+            return Ok(false);
+        };
+        let Some(screen) = profile
             .renderer_3d
             .as_deref_mut()
             .and_then(Renderer3d::resident_screen)
@@ -315,7 +330,7 @@ impl IntMachine {
             Some((crate::execution::vm::TAG_IMAGE, slot)) => slot,
             _ => return Ok(false),
         };
-        let Some(src_img) = self.midp_arena.image(src_slot) else {
+        let Some(src_img) = profile.arena.image(src_slot) else {
             return Ok(false);
         };
         let Some(cmd) = state
@@ -334,7 +349,10 @@ impl IntMachine {
         else {
             return Ok(false);
         };
-        let ui = self.ui.as_mut().ok_or(ExecutionError::InvalidHeapState)?;
+        let ui = profile
+            .ui
+            .as_mut()
+            .ok_or(ExecutionError::InvalidHeapState)?;
         ui.flush_screen_layer(screen)?;
         if screen
             .blit_offscreen_to_screen(&ui.screen, source_id.0, source, transform, top_left, clip)

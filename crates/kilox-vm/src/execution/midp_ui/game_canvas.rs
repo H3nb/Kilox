@@ -106,8 +106,8 @@ impl IntMachine {
             .ok_or(ExecutionError::InvalidConstructorState)?;
         let suppress = frame.locals[1] != Some(Value::Int(0));
         let ui = self
-            .ui
-            .as_ref()
+            .profile
+            .ui()
             .ok_or(ExecutionError::InvalidConstructorState)?;
         let canvas = ui
             .canvas(id)
@@ -126,8 +126,8 @@ impl IntMachine {
             Err(NativeFault::Host(reason)) => return Err(reason),
             _ => return Err(ExecutionError::InvalidConstructorState),
         };
-        self.ui
-            .as_mut()
+        self.profile
+            .ui_mut()
             .and_then(|ui| ui.canvas_mut(id))
             .expect("constructor Canvas remains registered")
             .game = Some(GameCanvasState {
@@ -181,8 +181,8 @@ impl IntMachine {
             _ => return Err(ExecutionError::UnsupportedClassOperation.into()),
         };
         let ui = self
-            .ui
-            .as_mut()
+            .profile
+            .ui_mut()
             .ok_or(ExecutionError::UnsupportedClassOperation)?;
         let display = ui.screen.dimensions();
         let canvas = ui
@@ -219,9 +219,16 @@ impl IntMachine {
                     let is_hd = self.is_hd_image(buffer);
                     let mut flushed_hd = false;
                     if is_hd {
-                        let ui = self.ui.as_mut().expect("existing UI");
+                        let profile = self
+                            .profile
+                            .midp_mut()
+                            .ok_or(ExecutionError::UnsupportedClassOperation)?;
+                        let ui = profile
+                            .ui
+                            .as_mut()
+                            .ok_or(ExecutionError::UnsupportedClassOperation)?;
                         let painting = ui.is_painting();
-                        if let Some(screen) = self
+                        if let Some(screen) = profile
                             .renderer_3d
                             .as_deref_mut()
                             .and_then(|renderer| renderer.resident_screen())
@@ -233,7 +240,7 @@ impl IntMachine {
                             {
                                 ui.mark_screen_rendered();
                                 if !painting {
-                                    ui.publish_raster(self.renderer_3d.as_deref_mut())?;
+                                    ui.publish_raster(profile.renderer_3d.as_deref_mut())?;
                                 }
                                 flushed_hd = true;
                             }
@@ -248,12 +255,19 @@ impl IntMachine {
                         )
                         .filter(|(tag, _)| *tag == crate::execution::vm::TAG_IMAGE)
                         .ok_or(ExecutionError::InvalidHeapState)?;
-                        let Some(image) = self.midp_arena.image(image_slot) else {
+                        let profile = self
+                            .profile
+                            .midp_mut()
+                            .ok_or(ExecutionError::UnsupportedClassOperation)?;
+                        let Some(image) = profile.arena.image(image_slot) else {
                             return Err(ExecutionError::InvalidHeapState.into());
                         };
-                        let ui = self.ui.as_mut().expect("existing UI");
+                        let ui = profile
+                            .ui
+                            .as_mut()
+                            .ok_or(ExecutionError::UnsupportedClassOperation)?;
                         let painting = ui.is_painting();
-                        if let Some(screen) = self
+                        if let Some(screen) = profile
                             .renderer_3d
                             .as_deref_mut()
                             .and_then(|renderer| renderer.resident_screen())
@@ -264,7 +278,7 @@ impl IntMachine {
                                 .map_err(ExecutionError::from)?;
                             ui.mark_screen_rendered();
                             if !painting {
-                                ui.publish_raster(self.renderer_3d.as_deref_mut())?;
+                                ui.publish_raster(profile.renderer_3d.as_deref_mut())?;
                             }
                         } else {
                             ui.screen.blit(image.surface(), rect, rect.origin);

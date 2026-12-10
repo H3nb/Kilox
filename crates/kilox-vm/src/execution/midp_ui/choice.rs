@@ -313,7 +313,7 @@ impl IntMachine {
             return;
         }
         if let Some(owner) = form::item_owner(&self.objects, id) {
-            if let Some(form) = form::get_mut(&self.objects, &mut self.midp_arena, owner) {
+            if let Some(form) = form::get_mut(&self.objects, self.profile.arena_mut(), owner) {
                 form.dirty = true;
             }
         }

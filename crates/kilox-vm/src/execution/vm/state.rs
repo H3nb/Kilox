@@ -79,7 +79,6 @@ pub(in crate::execution) const CALL_SITE_MAY_BYTE_IO: u8 = 1 << 1;
 pub struct IntMachine {
     pub(in crate::execution) program: IntProgram,
     pub(in crate::execution) hot_methods: std::sync::Arc<[hot_ops::HotMethod]>,
-    pub(in crate::execution) uses_media: bool,
     pub(in crate::execution) uses_byte_io: bool,
     pub(in crate::execution) incomplete_cleanup_always: bool,
     pub(in crate::execution) call_site_flags: Vec<u8>,
@@ -91,7 +90,6 @@ pub struct IntMachine {
     pub(in crate::execution) string_bytes: usize,
     pub(in crate::execution) image_bytes: usize,
     pub(in crate::execution) fixed_array_bytes: usize,
-    pub(in crate::execution) player_objects: Vec<ObjectId>,
     pub(in crate::execution) literal_string_ids: Vec<Option<ObjectId>>,
     pub(in crate::execution) user_instance_field_slots_total: Option<(usize, usize)>,
     pub(in crate::execution) heap_limits: MidletHeapLimits,
@@ -112,14 +110,11 @@ pub struct IntMachine {
     pub(in crate::execution) pending_host_call: Option<PendingHostCall>,
     pub(in crate::execution) next_request_sequence: u64,
     pub(in crate::execution) host_binding: HostBindingState,
-    pub(in crate::execution) ui: Option<ui::UiState>,
     pub(in crate::execution) host_object_scope: u64,
-    pub(in crate::execution) m3g_runtime: Option<natives::m3g::M3gRuntime>,
-    pub(in crate::execution) renderer_3d: Option<natives::Renderer3dSlot>,
     pub(in crate::execution) gc_collections: u64,
     pub(in crate::execution) gc_reclaimed_objects: u64,
     pub(in crate::execution) trace: Option<trace::DiagnosticTrace>,
-    pub(in crate::execution) midp_arena: super::super::midp_arena::MidpObjectArena,
+    pub(in crate::execution) profile: Box<dyn VmProfile>,
 }
 
 impl PartialEq for IntMachine {
@@ -135,8 +130,7 @@ impl PartialEq for IntMachine {
             && self.pending_host_call == other.pending_host_call
             && self.next_request_sequence == other.next_request_sequence
             && self.host_binding == other.host_binding
-            && self.ui == other.ui
-            && self.midp_arena == other.midp_arena
+            && self.profile.state_eq(other.profile.as_ref())
     }
 }
 
@@ -172,14 +166,47 @@ pub enum Step {
 }
 
 impl IntMachine {
+    pub(in crate::execution) fn midp_profile(&self) -> Option<&MidpProfileState> {
+        self.profile.as_any().downcast_ref()
+    }
+
+    /// Returns the MIDP profile state, installing a default one when the
+    /// machine currently runs without a profile (pure CLDC preparation).
+    pub(in crate::execution) fn midp_profile_mut(&mut self) -> &mut MidpProfileState {
+        if self
+            .profile
+            .as_any()
+            .downcast_ref::<MidpProfileState>()
+            .is_none()
+        {
+            self.profile = Box::new(MidpProfileState::default());
+        }
+        match self.profile.as_any_mut().downcast_mut::<MidpProfileState>() {
+            Some(state) => state,
+            // Unreachable: a non-MIDP profile was replaced above. Leak a
+            // detached default rather than panicking on this total API.
+            None => Box::leak(Box::new(MidpProfileState::default())),
+        }
+    }
+
     /// Installs a host-provided 3D rendering backend shared by M3G, OpenGL ES 1.1,
     /// and Mascot Capsule v3. Replaces any previously installed backend.
     pub fn set_renderer_3d(&mut self, renderer: Box<dyn kilox_host::Renderer3d + Send>) {
-        self.renderer_3d = Some(natives::Renderer3dSlot::new(renderer));
+        self.midp_profile_mut().renderer_3d = Some(natives::Renderer3dSlot::new(renderer));
     }
 }
 
 impl SchedulerMachine {
+    pub(in crate::execution) fn foreground_override(&self) -> Option<bool> {
+        self.engine
+            .midp_profile()
+            .and_then(|state| state.ui_foreground_override)
+    }
+
+    pub(in crate::execution) fn set_foreground_override(&mut self, value: Option<bool>) {
+        self.engine.midp_profile_mut().ui_foreground_override = value;
+    }
+
     /// Installs a host-provided 3D rendering backend shared by M3G, OpenGL ES 1.1,
     /// and Mascot Capsule v3.
     pub fn set_renderer_3d(&mut self, renderer: Box<dyn kilox_host::Renderer3d + Send>) {

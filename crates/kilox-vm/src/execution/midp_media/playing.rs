@@ -183,115 +183,135 @@ impl PlayingAudio<'_> {
 
 impl SchedulerMachine {
     pub fn playing_audio(&self, now: u64) -> impl Iterator<Item = PlayingAudio<'_>> {
-        self.engine.player_objects.iter().filter_map(move |&id| {
-            let player = self.engine.profile_player(id)?;
-            let (position, remaining_passes, active) = player.project(now);
-            let clip = player
-                .clip
-                .as_ref()
-                .filter(|_| active)
-                .and_then(MediaClip::pcm_clip)?;
-            Some(PlayingAudio {
-                player: self.engine.host_handle(id),
-                sample_rate_hz: clip.rate,
-                channels: clip.channels,
-                samples: &clip.samples,
-                frame: clip.frame_at(position),
-                remaining_passes,
-                volume: if player.muted { 0 } else { player.volume },
-                speed_milli: player.effective_speed_milli(),
-                pitch_milli: player.pitch_milli,
+        self.engine
+            .profile
+            .player_objects()
+            .iter()
+            .filter_map(move |&id| {
+                let player = self.engine.profile_player(id)?;
+                let (position, remaining_passes, active) = player.project(now);
+                let clip = player
+                    .clip
+                    .as_ref()
+                    .filter(|_| active)
+                    .and_then(MediaClip::pcm_clip)?;
+                Some(PlayingAudio {
+                    player: self.engine.host_handle(id),
+                    sample_rate_hz: clip.rate,
+                    channels: clip.channels,
+                    samples: &clip.samples,
+                    frame: clip.frame_at(position),
+                    remaining_passes,
+                    volume: if player.muted { 0 } else { player.volume },
+                    speed_milli: player.effective_speed_milli(),
+                    pitch_milli: player.pitch_milli,
+                })
             })
-        })
     }
 
     pub fn playing_midi(&self, now: u64) -> impl Iterator<Item = PlayingMidi<'_>> {
-        self.engine.player_objects.iter().filter_map(move |&id| {
-            let player = self.engine.profile_player(id)?;
-            let (position_nanos, remaining_passes, active) = player.project(now);
-            let Some(MediaClip::Midi(midi)) = player.clip.as_ref().filter(|_| active) else {
-                return None;
-            };
-            Some(PlayingMidi {
-                player: self.engine.host_handle(id),
-                smf_bytes: &midi.bytes,
-                content_hash: midi.fnv64,
-                position_nanos,
-                duration_nanos: midi.duration_nanos,
-                remaining_passes,
-                volume: if player.muted { 0 } else { player.volume },
-                speed_milli: player.effective_speed_milli(),
-                pitch_milli: player.pitch_milli,
-                live_events: player
-                    .midi_state
-                    .as_deref()
-                    .map_or(&[], super::midi_device::MidiDeviceState::events),
+        self.engine
+            .profile
+            .player_objects()
+            .iter()
+            .filter_map(move |&id| {
+                let player = self.engine.profile_player(id)?;
+                let (position_nanos, remaining_passes, active) = player.project(now);
+                let Some(MediaClip::Midi(midi)) = player.clip.as_ref().filter(|_| active) else {
+                    return None;
+                };
+                Some(PlayingMidi {
+                    player: self.engine.host_handle(id),
+                    smf_bytes: &midi.bytes,
+                    content_hash: midi.fnv64,
+                    position_nanos,
+                    duration_nanos: midi.duration_nanos,
+                    remaining_passes,
+                    volume: if player.muted { 0 } else { player.volume },
+                    speed_milli: player.effective_speed_milli(),
+                    pitch_milli: player.pitch_milli,
+                    live_events: player
+                        .midi_state
+                        .as_deref()
+                        .map_or(&[], super::midi_device::MidiDeviceState::events),
+                })
             })
-        })
     }
 
     pub fn playing_mp3(&self, now: u64) -> impl Iterator<Item = PlayingMp3<'_>> {
-        self.engine.player_objects.iter().filter_map(move |&id| {
-            let player = self.engine.profile_player(id)?;
-            let (position_nanos, remaining_passes, active) = player.project(now);
-            let Some(MediaClip::Mp3(mp3)) = player.clip.as_ref().filter(|_| active) else {
-                return None;
-            };
-            Some(PlayingMp3 {
-                player: self.engine.host_handle(id),
-                mp3_bytes: &mp3.bytes,
-                content_hash: mp3.fnv64,
-                sample_rate_hz: mp3.sample_rate_hz,
-                channels: mp3.channels,
-                position_nanos,
-                duration_nanos: mp3.duration_nanos,
-                remaining_passes,
-                volume: if player.muted { 0 } else { player.volume },
-                speed_milli: player.effective_speed_milli(),
-                pitch_milli: player.pitch_milli,
+        self.engine
+            .profile
+            .player_objects()
+            .iter()
+            .filter_map(move |&id| {
+                let player = self.engine.profile_player(id)?;
+                let (position_nanos, remaining_passes, active) = player.project(now);
+                let Some(MediaClip::Mp3(mp3)) = player.clip.as_ref().filter(|_| active) else {
+                    return None;
+                };
+                Some(PlayingMp3 {
+                    player: self.engine.host_handle(id),
+                    mp3_bytes: &mp3.bytes,
+                    content_hash: mp3.fnv64,
+                    sample_rate_hz: mp3.sample_rate_hz,
+                    channels: mp3.channels,
+                    position_nanos,
+                    duration_nanos: mp3.duration_nanos,
+                    remaining_passes,
+                    volume: if player.muted { 0 } else { player.volume },
+                    speed_milli: player.effective_speed_milli(),
+                    pitch_milli: player.pitch_milli,
+                })
             })
-        })
     }
 
     pub fn playing_aac(&self, now: u64) -> impl Iterator<Item = PlayingAac<'_>> {
-        self.engine.player_objects.iter().filter_map(move |&id| {
-            let player = self.engine.profile_player(id)?;
-            let (position_nanos, remaining_passes, active) = player.project(now);
-            let Some(MediaClip::Aac(aac)) = player.clip.as_ref().filter(|_| active) else {
-                return None;
-            };
-            Some(PlayingAac {
-                player: self.engine.host_handle(id),
-                aac_bytes: &aac.bytes,
-                content_hash: aac.fnv64,
-                sample_rate_hz: aac.sample_rate_hz,
-                channels: aac.channels,
-                is_isobmff: aac.is_isobmff,
-                position_nanos,
-                duration_nanos: aac.duration_nanos,
-                remaining_passes,
-                volume: if player.muted { 0 } else { player.volume },
-                speed_milli: player.effective_speed_milli(),
-                pitch_milli: player.pitch_milli,
+        self.engine
+            .profile
+            .player_objects()
+            .iter()
+            .filter_map(move |&id| {
+                let player = self.engine.profile_player(id)?;
+                let (position_nanos, remaining_passes, active) = player.project(now);
+                let Some(MediaClip::Aac(aac)) = player.clip.as_ref().filter(|_| active) else {
+                    return None;
+                };
+                Some(PlayingAac {
+                    player: self.engine.host_handle(id),
+                    aac_bytes: &aac.bytes,
+                    content_hash: aac.fnv64,
+                    sample_rate_hz: aac.sample_rate_hz,
+                    channels: aac.channels,
+                    is_isobmff: aac.is_isobmff,
+                    position_nanos,
+                    duration_nanos: aac.duration_nanos,
+                    remaining_passes,
+                    volume: if player.muted { 0 } else { player.volume },
+                    speed_milli: player.effective_speed_milli(),
+                    pitch_milli: player.pitch_milli,
+                })
             })
-        })
     }
 
     pub fn playing_live_midi(&self, now: u64) -> impl Iterator<Item = PlayingLiveMidi<'_>> {
-        self.engine.player_objects.iter().filter_map(move |&id| {
-            let player = self.engine.profile_player(id)?;
-            let (_, _, active) = player.project(now);
-            if !active || !player.is_midi_device() {
-                return None;
-            }
-            let midi_state = player.midi_state.as_deref()?;
-            Some(PlayingLiveMidi {
-                player: self.engine.host_handle(id),
-                events: midi_state.events(),
-                volume: if player.muted { 0 } else { player.volume },
-                pitch_milli: player.pitch_milli,
+        self.engine
+            .profile
+            .player_objects()
+            .iter()
+            .filter_map(move |&id| {
+                let player = self.engine.profile_player(id)?;
+                let (_, _, active) = player.project(now);
+                if !active || !player.is_midi_device() {
+                    return None;
+                }
+                let midi_state = player.midi_state.as_deref()?;
+                Some(PlayingLiveMidi {
+                    player: self.engine.host_handle(id),
+                    events: midi_state.events(),
+                    volume: if player.muted { 0 } else { player.volume },
+                    pitch_milli: player.pitch_milli,
+                })
             })
-        })
     }
 
     /// Reclaims only messages the host synthesizer has processed.
@@ -299,8 +319,8 @@ impl SchedulerMachine {
         &mut self,
         mut delivered: impl FnMut(HostObjectHandle) -> u64,
     ) {
-        for index in 0..self.engine.player_objects.len() {
-            let id = self.engine.player_objects[index];
+        for index in 0..self.engine.profile.player_objects().len() {
+            let id = self.engine.profile.player_objects()[index];
             let handle = self.engine.host_handle(id);
             if let Some(player) = self.engine.profile_player_mut(id) {
                 if let Some(midi) = &mut player.midi_state {
@@ -311,8 +331,8 @@ impl SchedulerMachine {
     }
 
     pub fn stop_audio(&mut self, now: u64) {
-        for index in 0..self.engine.player_objects.len() {
-            let id = self.engine.player_objects[index];
+        for index in 0..self.engine.profile.player_objects().len() {
+            let id = self.engine.profile.player_objects()[index];
             if let Some(player) = self.engine.profile_player_mut(id) {
                 player.stop(now);
             }

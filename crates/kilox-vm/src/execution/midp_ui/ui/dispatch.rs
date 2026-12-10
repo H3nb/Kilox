@@ -51,8 +51,8 @@ impl IntMachine {
             },
         )?;
         let ui = self
-            .ui
-            .as_ref()
+            .profile
+            .ui()
             .ok_or(ExecutionError::UnsupportedClassOperation)?;
         match call {
             UiCall::GetDisplay => {
@@ -73,7 +73,8 @@ impl IntMachine {
                     .map_err(|_| ExecutionError::AllocationFailed)?;
                 let id = self.available_object_id()?;
                 let slot = self
-                    .midp_arena
+                    .profile
+                    .arena_mut()
                     .insert_display(DisplayProfile { midlet: receiver });
                 self.push_non_user_object(ObjectRecord {
                     id,
@@ -85,7 +86,7 @@ impl IntMachine {
                     },
                     throwable_trace: None,
                 });
-                self.ui.as_mut().expect("UI").display = Some(id);
+                self.profile.ui_mut().expect("UI").display = Some(id);
                 Ok(Some(Value::Object(id)))
             }
             UiCall::GetCurrent => Ok(Some(ui.current.map_or(Value::Null, Value::Object))),
@@ -106,7 +107,7 @@ impl IntMachine {
                     !ui.knows_displayable(
                         &self.program.class_environment,
                         &self.objects,
-                        &self.midp_arena,
+                        self.profile.arena(),
                         id,
                     )
                 }) {
@@ -127,13 +128,13 @@ impl IntMachine {
                     if !ui.knows_displayable(
                         &self.program.class_environment,
                         &self.objects,
-                        &self.midp_arena,
+                        self.profile.arena(),
                         id,
                     ) {
                         return Err(ExecutionError::UnsupportedClassOperation.into());
                     }
                 }
-                let ui = self.ui.as_mut().expect("UI");
+                let ui = self.profile.ui_mut().expect("UI");
                 ui.pending = Some(next);
                 ui.pending_alert_return = return_to;
                 ui.desired_foreground = next.is_some();
@@ -156,7 +157,7 @@ impl IntMachine {
             UiCall::SetCurrentItem => {
                 let item = self.ui_object(arguments[1], MIDP_ITEM)?;
                 if let Some(owner) = form::item_owner(&self.objects, item) {
-                    let ui = self.ui.as_mut().expect("UI");
+                    let ui = self.profile.ui_mut().expect("UI");
                     ui.pending = Some(Some(owner));
                     ui.pending_alert_return = None;
                     ui.desired_foreground = true;
@@ -172,11 +173,11 @@ impl IntMachine {
                 Ok(None)
             }
             UiCall::Width | UiCall::Height => {
-                let form = form::get(&self.objects, &self.midp_arena, receiver);
+                let form = form::get(&self.objects, self.profile.arena(), receiver);
                 if !ui.knows_displayable(
                     &self.program.class_environment,
                     &self.objects,
-                    &self.midp_arena,
+                    self.profile.arena(),
                     receiver,
                 ) {
                     return Err(ExecutionError::UnsupportedClassOperation.into());
@@ -195,7 +196,7 @@ impl IntMachine {
                         let title = displayable::get_title(
                             &self.program,
                             &self.objects,
-                            &self.midp_arena,
+                            self.profile.arena(),
                             receiver,
                         );
                         form_render::content_height(&ui.screen, form::string(&self.objects, title))
@@ -210,14 +211,14 @@ impl IntMachine {
                 let shown = ui.canvas(receiver).is_some_and(|c| c.shown)
                     || ui.foreground
                         && ui.current == Some(receiver)
-                        && (form::get(&self.objects, &self.midp_arena, receiver).is_some()
+                        && (form::get(&self.objects, self.profile.arena(), receiver).is_some()
                             || displayable::is_screen_instance(
                                 &self.program.class_environment,
                                 &self.objects,
                                 receiver,
                             ));
                 if !shown && ui.pending.unwrap_or(ui.current) == Some(receiver) {
-                    if let Some(ui) = &mut self.ui {
+                    if let Some(ui) = self.profile.ui_mut() {
                         ui.startup_polled_shown = true;
                     }
                 }
@@ -227,7 +228,7 @@ impl IntMachine {
                 if !ui.knows_displayable(
                     &self.program.class_environment,
                     &self.objects,
-                    &self.midp_arena,
+                    self.profile.arena(),
                     receiver,
                 ) {
                     return Err(ExecutionError::UnsupportedClassOperation.into());
@@ -236,7 +237,7 @@ impl IntMachine {
                     displayable::get_title(
                         &self.program,
                         &self.objects,
-                        &self.midp_arena,
+                        self.profile.arena(),
                         receiver,
                     )
                     .map_or(Value::Null, Value::Object),
@@ -246,7 +247,7 @@ impl IntMachine {
                 if !ui.knows_displayable(
                     &self.program.class_environment,
                     &self.objects,
-                    &self.midp_arena,
+                    self.profile.arena(),
                     receiver,
                 ) {
                     return Err(ExecutionError::UnsupportedClassOperation.into());
@@ -259,7 +260,7 @@ impl IntMachine {
                 displayable::set_title(
                     &self.program,
                     &mut self.objects,
-                    &mut self.midp_arena,
+                    self.profile.arena_mut(),
                     receiver,
                     title,
                 );
@@ -268,7 +269,7 @@ impl IntMachine {
                     &self.objects,
                     receiver,
                 ) {
-                    if let Some(ui) = &mut self.ui {
+                    if let Some(ui) = self.profile.ui_mut() {
                         let screen = ui.screen_state_mut(receiver);
                         screen.dirty = true;
                         screen.painted_key = None;
@@ -280,7 +281,7 @@ impl IntMachine {
                 if !ui.knows_displayable(
                     &self.program.class_environment,
                     &self.objects,
-                    &self.midp_arena,
+                    self.profile.arena(),
                     receiver,
                 ) {
                     return Err(ExecutionError::UnsupportedClassOperation.into());
@@ -288,7 +289,7 @@ impl IntMachine {
                 Ok(Some(displayable::get_ticker(
                     &self.program,
                     &self.objects,
-                    &self.midp_arena,
+                    self.profile.arena(),
                     receiver,
                 )))
             }
@@ -296,7 +297,7 @@ impl IntMachine {
                 if !ui.knows_displayable(
                     &self.program.class_environment,
                     &self.objects,
-                    &self.midp_arena,
+                    self.profile.arena(),
                     receiver,
                 ) {
                     return Err(ExecutionError::UnsupportedClassOperation.into());
@@ -311,7 +312,7 @@ impl IntMachine {
                 displayable::set_ticker(
                     &self.program,
                     &mut self.objects,
-                    &mut self.midp_arena,
+                    self.profile.arena_mut(),
                     receiver,
                     ticker,
                 );
@@ -330,7 +331,9 @@ impl IntMachine {
                         },
                     )?)
                 };
-                if let Some(form) = form::get_mut(&self.objects, &mut self.midp_arena, receiver) {
+                let display = ui.screen.dimensions();
+                if let Some(form) = form::get_mut(&self.objects, self.profile.arena_mut(), receiver)
+                {
                     register_command(
                         call,
                         argument,
@@ -348,7 +351,11 @@ impl IntMachine {
                         .then(|| alert::dismiss_command_id(&self.program, &self.static_fields))
                         .flatten();
                     if !(is_alert && dismiss.is_some() && argument == dismiss) {
-                        let screen = self.ui.as_mut().expect("UI").screen_state_mut(receiver);
+                        let screen = self
+                            .profile
+                            .ui_mut()
+                            .expect("UI")
+                            .screen_state_mut(receiver);
                         let previous_modal = screen.commands.len() > 1;
                         register_command(
                             call,
@@ -361,10 +368,9 @@ impl IntMachine {
                         }
                     }
                 } else {
-                    let display = ui.screen.dimensions();
                     let canvas = self
-                        .ui
-                        .as_mut()
+                        .profile
+                        .ui_mut()
                         .expect("UI")
                         .canvas_mut(receiver)
                         .ok_or(ExecutionError::UnsupportedClassOperation)?;
@@ -411,7 +417,7 @@ impl IntMachine {
                 let Value::Int(enabled) = arguments[1] else {
                     return Err(ExecutionError::UnsupportedClassOperation.into());
                 };
-                let ui = self.ui.as_mut().expect("UI");
+                let ui = self.profile.ui_mut().expect("UI");
                 let display = ui.screen.dimensions();
                 let canvas = ui
                     .canvas_mut(receiver)
@@ -434,7 +440,7 @@ impl IntMachine {
                     return Ok(None);
                 }
                 let runnable = self.ui_object(arguments[1], ClassId::Runnable)?;
-                let ui = self.ui.as_mut().expect("UI");
+                let ui = self.profile.ui_mut().expect("UI");
                 if ui.serial_runnables.len() >= 256 {
                     return Err(ExecutionError::AllocationFailed.into());
                 }
@@ -482,8 +488,8 @@ impl IntMachine {
                     clipped_region(arguments, width, height)
                 };
                 let canvas = self
-                    .ui
-                    .as_mut()
+                    .profile
+                    .ui_mut()
                     .expect("UI")
                     .canvas_mut(receiver)
                     .expect("Canvas checked above");
@@ -502,8 +508,8 @@ impl IntMachine {
     ) -> Result<Option<ObjectId>, NativeFault> {
         let receiver = self.ui_object(arguments[0], MIDP_CANVAS)?;
         let ui = self
-            .ui
-            .as_ref()
+            .profile
+            .ui()
             .ok_or(ExecutionError::UnsupportedClassOperation)?;
         let canvas = ui
             .canvas(receiver)
@@ -525,8 +531,8 @@ impl IntMachine {
         canvas: ObjectId,
     ) -> Result<(), ExecutionError> {
         let ui = self
-            .ui
-            .as_mut()
+            .profile
+            .ui_mut()
             .ok_or(ExecutionError::UnsupportedClassOperation)?;
         if ui
             .service_waiters
@@ -594,7 +600,7 @@ impl IntMachine {
         &self,
         context: u64,
     ) -> Option<ObjectId> {
-        let ui = self.ui.as_ref()?;
+        let ui = self.profile.ui()?;
         ui.service_waiters
             .iter()
             .chain(ui.service_batches.iter().flat_map(|batch| &batch.waiters))
@@ -639,7 +645,7 @@ impl IntMachine {
         if !is_screen {
             return Ok(());
         }
-        if self.ui.is_some() {
+        if self.profile.ui().is_some() {
             Ok(())
         } else {
             Err(ExecutionError::UnsupportedClassOperation)

@@ -15,11 +15,11 @@ use crate::surface::{Point, Rect, Surface};
 
 impl SchedulerMachine {
     pub(in crate::execution) fn alert_deadline(&self) -> Option<u64> {
-        let ui = self.engine.ui.as_ref()?;
+        let ui = self.engine.profile.ui()?;
         if !ui.foreground
             || ui.pending.is_some()
             || !ui.desired_foreground
-            || !self.ui_foreground_override.unwrap_or(ui.started)
+            || !self.foreground_override().unwrap_or(ui.started)
         {
             return None;
         }
@@ -34,7 +34,7 @@ impl SchedulerMachine {
             for pixel in surface.pixels_mut() {
                 *pixel |= 0xff00_0000;
             }
-            self.engine.ui = Some(UiState::new(surface));
+            self.engine.midp_profile_mut().ui = Some(UiState::new(surface));
             None
         } else {
             Some(surface)
@@ -42,11 +42,11 @@ impl SchedulerMachine {
     }
 
     pub fn ui_surface(&self) -> Option<&Surface> {
-        self.engine.ui.as_ref().map(|ui| &ui.screen)
+        self.engine.profile.ui().map(|ui| &ui.screen)
     }
 
     pub fn presented_ui_surface(&self) -> Option<&Surface> {
-        let ui = self.engine.ui.as_ref()?;
+        let ui = self.engine.profile.ui()?;
         if ui.raster.published_gpu {
             None
         } else if ui.is_painting() {
@@ -58,28 +58,28 @@ impl SchedulerMachine {
 
     pub fn has_active_pointer(&self) -> bool {
         self.engine
-            .ui
-            .as_ref()
+            .profile
+            .ui()
             .and_then(|ui| ui.active)
             .is_some_and(|active| is_pointer(active.kind))
     }
 
     /// The single current Canvas, independently of the foreground grant.
     pub fn current_canvas(&self) -> Option<HostObjectHandle> {
-        let ui = self.engine.ui.as_ref()?;
+        let ui = self.engine.profile.ui()?;
         let id = ui.current?;
         ui.canvas(id).map(|_| self.engine.host_handle(id))
     }
 
     /// The applied display selection, including a high-level screen.
     pub fn current_displayable(&self) -> Option<HostObjectHandle> {
-        let id = self.engine.ui.as_ref()?.current?;
+        let id = self.engine.profile.ui()?.current?;
         Some(self.engine.host_handle(id))
     }
     pub fn display_object(&self) -> Option<HostObjectHandle> {
         self.engine
-            .ui
-            .as_ref()?
+            .profile
+            .ui()?
             .display
             .map(|id| self.engine.host_handle(id))
     }
@@ -88,8 +88,8 @@ impl SchedulerMachine {
             return false;
         };
         self.engine
-            .ui
-            .as_ref()
+            .profile
+            .ui()
             .and_then(|ui| ui.canvas(canvas))
             .is_some_and(|c| c.shown)
     }
@@ -98,12 +98,12 @@ impl SchedulerMachine {
         if self.failure.is_some() {
             return Err(SchedulerActivationError::ExecutionFailed);
         }
+        self.set_foreground_override(Some(foreground));
         let ui = self
             .engine
-            .ui
-            .as_mut()
+            .profile
+            .ui_mut()
             .ok_or(SchedulerActivationError::InvalidContext)?;
-        self.ui_foreground_override = Some(foreground);
         if foreground {
             ui.desired_foreground = true;
         }
@@ -112,21 +112,21 @@ impl SchedulerMachine {
 
     // Only the lifecycle controller may use the saved startup phase for AMS policy.
     pub fn enable_lifecycle_ui_control(&mut self) {
-        self.ui_foreground_override = None;
+        self.set_foreground_override(None);
     }
 
     pub fn ui_started(&self) -> Option<bool> {
-        self.engine.ui.as_ref().map(|ui| ui.started)
+        self.engine.profile.ui().map(|ui| ui.started)
     }
 
     pub fn mark_ui_started(&mut self) {
-        if let Some(ui) = self.engine.ui.as_mut() {
+        if let Some(ui) = self.engine.profile.ui_mut() {
             ui.started = true;
         }
     }
 
     pub(in crate::execution) fn initial_canvas_startup(&self, ui: &UiState) -> Option<u64> {
-        if self.ui_foreground_override.is_some()
+        if self.foreground_override().is_some()
             || !ui.started
             || ui.startup_polled_shown
             || ui.foreground
@@ -152,7 +152,7 @@ impl SchedulerMachine {
     }
 
     pub(in crate::execution) fn ui_work_ready(&self) -> bool {
-        let Some(ui) = &self.engine.ui else {
+        let Some(ui) = self.engine.profile.ui() else {
             return false;
         };
         if self.initial_canvas_startup(ui).is_some() {
@@ -174,7 +174,7 @@ impl SchedulerMachine {
         let Some(id) = ui.current else {
             return false;
         };
-        let allowed = self.ui_foreground_override.unwrap_or(ui.started);
+        let allowed = self.foreground_override().unwrap_or(ui.started);
         if alert::is_alert(
             &self.engine.program.class_environment,
             &self.engine.objects,
@@ -186,14 +186,14 @@ impl SchedulerMachine {
         ) {
             let foreground = ui.desired_foreground
                 && allowed
-                && ui.can_show(&self.engine.objects, &self.engine.midp_arena, id);
+                && ui.can_show(&self.engine.objects, self.engine.profile.arena(), id);
             let dirty = ui.screen_state(id).is_none_or(|s| s.dirty);
             return foreground != ui.foreground || foreground && dirty;
         }
-        if let Some(form) = form::get(&self.engine.objects, &self.engine.midp_arena, id) {
+        if let Some(form) = form::get(&self.engine.objects, self.engine.profile.arena(), id) {
             let foreground = ui.desired_foreground
                 && allowed
-                && ui.can_show(&self.engine.objects, &self.engine.midp_arena, id);
+                && ui.can_show(&self.engine.objects, self.engine.profile.arena(), id);
             return foreground != ui.foreground || foreground && form.dirty;
         }
         if ui
@@ -212,11 +212,15 @@ impl SchedulerMachine {
         }
         ui.desired_foreground
             && allowed
-            && ui.can_show(&self.engine.objects, &self.engine.midp_arena, current.id)
+            && ui.can_show(
+                &self.engine.objects,
+                self.engine.profile.arena(),
+                current.id,
+            )
     }
 
     pub fn lifecycle_contexts_valid(&self) -> bool {
-        let Some(ui) = self.engine.ui.as_ref() else {
+        let Some(ui) = self.engine.profile.ui() else {
             return self
                 .contexts
                 .iter()
@@ -225,7 +229,7 @@ impl SchedulerMachine {
                     context.guest_thread.is_none()
                         && !media::owns_context(
                             &self.engine.objects,
-                            &self.engine.midp_arena,
+                            self.engine.profile.arena(),
                             context.id,
                         )
                 })
@@ -243,7 +247,7 @@ impl SchedulerMachine {
                 context.guest_thread.is_none()
                     && !media::owns_context(
                         &self.engine.objects,
-                        &self.engine.midp_arena,
+                        self.engine.profile.arena(),
                         context.id,
                     )
             })
@@ -288,7 +292,7 @@ impl SchedulerMachine {
         }
         if !ui.foreground
             || !ui.desired_foreground
-            || !self.ui_foreground_override.unwrap_or(ui.started)
+            || !self.foreground_override().unwrap_or(ui.started)
         {
             if let Some(presentation) = &mut ui.alert {
                 presentation.timer = AlertTimer::Idle;
@@ -307,7 +311,7 @@ impl SchedulerMachine {
             let timeout = alert::effective_timeout(
                 &self.engine.program,
                 &self.engine.objects,
-                &self.engine.midp_arena,
+                self.engine.profile.arena(),
                 screen,
                 id,
                 &ui.screen,
@@ -435,17 +439,16 @@ impl SchedulerMachine {
             previous.pixels_mut().copy_from_slice(ui.screen.pixels());
         }
         let lease = self.next_thread_id;
-        let graphics_slot =
-            self.engine
-                .midp_arena
-                .insert_graphics(crate::execution::vm::GraphicsProfile {
-                    target: GraphicsTarget::Screen {
-                        canvas: current,
-                        lease,
-                    },
-                    state,
-                    font: None,
-                });
+        let graphics_slot = self.engine.profile.arena_mut().insert_graphics(
+            crate::execution::vm::GraphicsProfile {
+                target: GraphicsTarget::Screen {
+                    canvas: current,
+                    lease,
+                },
+                state,
+                font: None,
+            },
+        );
         self.engine.objects.push(ObjectRecord {
             id: graphics,
             class: MIDP_GRAPHICS,
@@ -461,7 +464,8 @@ impl SchedulerMachine {
         {
             self.engine.objects.pop();
             self.engine
-                .midp_arena
+                .profile
+                .arena_mut()
                 .reclaim(crate::execution::vm::TAG_GRAPHICS, graphics_slot);
             return Err(error);
         }
@@ -497,7 +501,7 @@ impl SchedulerMachine {
                 .short_label;
             form_render::paint_canvas_command_row(
                 ui,
-                self.engine.renderer_3d.as_deref_mut(),
+                self.engine.profile.renderer_3d_mut().as_deref_mut(),
                 dimensions.1,
                 label,
             )?;

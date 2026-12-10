@@ -63,8 +63,8 @@ pub(super) fn read(machine: &mut IntMachine, args: &[Value]) -> Result<bool, Exe
         Place::Screen(_) => {
             machine.sync_screen()?;
             let surface = &machine
-                .ui
-                .as_ref()
+                .profile
+                .ui()
                 .ok_or(ExecutionError::InvalidHeapState)?
                 .screen;
             convert(surface, &mut machine.objects[output_index].body)
@@ -80,7 +80,7 @@ pub(super) fn read(machine: &mut IntMachine, args: &[Value]) -> Result<bool, Exe
                     Some((crate::execution::vm::TAG_IMAGE, slot)) => slot,
                     _ => return Err(ExecutionError::InvalidHeapState),
                 };
-            let Some(image) = machine.midp_arena.image(image_slot) else {
+            let Some(image) = machine.profile.arena().image(image_slot) else {
                 return Err(ExecutionError::InvalidHeapState);
             };
             let output_id = machine.objects[output_index].id;
@@ -128,7 +128,11 @@ pub(super) fn copy(machine: &mut IntMachine, args: &[Value]) -> Result<bool, Exe
     match source.place {
         Place::Screen(_) => {
             machine.sync_screen()?;
-            let surface = &machine
+            let profile = machine
+                .profile
+                .midp_mut()
+                .ok_or(ExecutionError::InvalidHeapState)?;
+            let surface = &profile
                 .ui
                 .as_ref()
                 .ok_or(ExecutionError::InvalidHeapState)?
@@ -138,7 +142,7 @@ pub(super) fn copy(machine: &mut IntMachine, args: &[Value]) -> Result<bool, Exe
                 Some((crate::execution::vm::TAG_IMAGE, slot)) => slot,
                 _ => return Err(ExecutionError::InvalidHeapState),
             };
-            let Some(dst) = machine.midp_arena.image_mut(dst_slot) else {
+            let Some(dst) = profile.arena.image_mut(dst_slot) else {
                 return Err(ExecutionError::InvalidHeapState);
             };
             copy(surface, dst)
@@ -158,7 +162,10 @@ pub(super) fn copy(machine: &mut IntMachine, args: &[Value]) -> Result<bool, Exe
                 Some((crate::execution::vm::TAG_IMAGE, slot)) => slot,
                 _ => return Err(ExecutionError::InvalidHeapState),
             };
-            let Some((output, input)) = machine.midp_arena.image_mut_and_ref(dst_slot, src_slot)
+            let Some((output, input)) = machine
+                .profile
+                .arena_mut()
+                .image_mut_and_ref(dst_slot, src_slot)
             else {
                 return Err(ExecutionError::InvalidHeapState);
             };

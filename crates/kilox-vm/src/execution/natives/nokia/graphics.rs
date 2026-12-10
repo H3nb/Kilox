@@ -25,7 +25,7 @@ pub(in crate::execution::natives) fn create_image(
     let surface = Surface::new(width as u32, height as u32, argb).map_err(surface_fault)?;
     let image = RasterImage::from_surface(surface, true);
     Ok(Some({
-        let slot = machine.midp_arena.insert_image(image);
+        let slot = machine.profile.arena_mut().insert_image(image);
         machine.commit_lcdui_object(
             MIDP_IMAGE,
             ObjectBody::ProfileHandle {
@@ -128,17 +128,21 @@ pub(in crate::execution::natives) fn draw_image(
                     Some((crate::execution::vm::TAG_IMAGE, slot)) => slot,
                     _ => return Err(ExecutionError::InvalidHeapState.into()),
                 };
-            let Some((state, source)) = machine
-                .midp_arena
+            let profile = machine
+                .profile
+                .midp_mut()
+                .ok_or(ExecutionError::InvalidHeapState)?;
+            let Some((state, source)) = profile
+                .arena
                 .bind_graphics_state_and_image(graphics_slot, source_slot)
             else {
                 return Err(ExecutionError::InvalidHeapState.into());
             };
-            let Some(ui) = machine.ui.as_mut() else {
+            let Some(ui) = profile.ui.as_mut() else {
                 return Err(ExecutionError::InvalidHeapState.into());
             };
             ui.draw_screen_blit(
-                machine.renderer_3d.as_deref_mut(),
+                profile.renderer_3d.as_deref_mut(),
                 state,
                 SurfaceBlit::image(
                     source.surface(),
@@ -214,10 +218,10 @@ pub(in crate::execution::natives) fn draw_image(
                         Some((crate::execution::vm::TAG_IMAGE, slot)) => slot,
                         _ => return Err(ExecutionError::InvalidHeapState.into()),
                     };
-                let Some((state, target_img, source_img)) =
-                    machine
-                        .midp_arena
-                        .bind_draw_target(graphics_slot, target_slot, source_slot)
+                let Some((state, target_img, source_img)) = machine
+                    .profile
+                    .arena_mut()
+                    .bind_draw_target(graphics_slot, target_slot, source_slot)
                 else {
                     return Err(ExecutionError::InvalidHeapState.into());
                 };
@@ -260,7 +264,11 @@ pub(in crate::execution::natives) fn draw_triangle(
             Some((crate::execution::vm::TAG_GRAPHICS, slot)) => slot,
             _ => return Err(ExecutionError::InvalidHeapState.into()),
         };
-        let Some(graphics) = machine.midp_arena.graphics_mut(graphics_slot) else {
+        let profile = machine
+            .profile
+            .midp_mut()
+            .ok_or(ExecutionError::InvalidHeapState)?;
+        let Some(graphics) = profile.arena.graphics_mut(graphics_slot) else {
             return Err(ExecutionError::InvalidHeapState.into());
         };
         let state = &mut graphics.state;
@@ -269,11 +277,11 @@ pub(in crate::execution::natives) fn draw_triangle(
         } else {
             kilox_host::Shape2d::DrawTriangle([a, b, c])
         };
-        machine
+        profile
             .ui
             .as_mut()
             .ok_or(ExecutionError::InvalidHeapState)?
-            .draw_screen_shape(machine.renderer_3d.as_deref_mut(), state, shape, Some(argb))?;
+            .draw_screen_shape(profile.renderer_3d.as_deref_mut(), state, shape, Some(argb))?;
         return Ok(None);
     }
     with_graphics(machine, g_idx, false, |graphics| {
@@ -502,7 +510,8 @@ pub(super) fn with_graphics(
                     _ => return Err(ExecutionError::InvalidHeapState.into()),
                 };
             let Some((state, image)) = machine
-                .midp_arena
+                .profile
+                .arena_mut()
                 .bind_graphics_and_image_mut(graphics_slot, image_slot)
             else {
                 return Err(ExecutionError::InvalidHeapState.into());
@@ -516,20 +525,24 @@ pub(super) fn with_graphics(
                     Some((crate::execution::vm::TAG_GRAPHICS, slot)) => slot,
                     _ => return Err(ExecutionError::InvalidHeapState.into()),
                 };
-            let Some(graphics_profile) = machine.midp_arena.graphics_mut(graphics_slot) else {
+            let profile = machine
+                .profile
+                .midp_mut()
+                .ok_or(ExecutionError::InvalidHeapState)?;
+            let Some(graphics_profile) = profile.arena.graphics_mut(graphics_slot) else {
                 return Err(ExecutionError::InvalidHeapState.into());
             };
             let state = &mut graphics_profile.state;
-            let Some(ui) = machine.ui.as_mut() else {
+            let Some(ui) = profile.ui.as_mut() else {
                 return Err(ExecutionError::InvalidHeapState.into());
             };
             if read {
-                ui.read_screen(machine.renderer_3d.as_deref_mut())?;
+                ui.read_screen(profile.renderer_3d.as_deref_mut())?;
                 let mut graphics =
                     Graphics::bind_screen(&mut ui.screen, state).map_err(graphics_error)?;
                 action(&mut graphics)
             } else {
-                ui.draw_screen(machine.renderer_3d.as_deref_mut(), state, |mut graphics| {
+                ui.draw_screen(profile.renderer_3d.as_deref_mut(), state, |mut graphics| {
                     action(&mut graphics)
                 })
             }

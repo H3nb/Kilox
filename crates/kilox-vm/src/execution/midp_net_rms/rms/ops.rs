@@ -156,7 +156,7 @@ impl IntMachine {
             }
             RmsCall::DeleteRecordStore => {
                 let name = self.rms_name(args[0])?;
-                if open_handle(&self.objects, &self.midp_arena, &name).is_some() {
+                if open_handle(&self.objects, self.profile.arena(), &name).is_some() {
                     return Err(RmsFault::Guest(MIDP_RECORD_STORE_EXCEPTION));
                 }
                 if !records(services)?.store_names().any(|store| store == name) {
@@ -426,7 +426,7 @@ impl IntMachine {
         if !exists && !create {
             return Err(RmsFault::Guest(MIDP_RECORD_STORE_NOT_FOUND_EXCEPTION));
         }
-        if let Some(id) = open_handle(&self.objects, &self.midp_arena, &name) {
+        if let Some(id) = open_handle(&self.objects, self.profile.arena(), &name) {
             if !exists {
                 return Err(RmsFault::Guest(MIDP_RECORD_STORE_EXCEPTION));
             }
@@ -449,11 +449,14 @@ impl IntMachine {
         if !exists {
             services.rms_mutate(RmsMutation::Create(&name))?;
         }
-        let slot = self.midp_arena.insert_record_store(RecordStoreProfile {
-            name,
-            opens: 1,
-            listeners: Vec::new(),
-        });
+        let slot = self
+            .profile
+            .arena_mut()
+            .insert_record_store(RecordStoreProfile {
+                name,
+                opens: 1,
+                listeners: Vec::new(),
+            });
         self.push_non_user_object(ObjectRecord {
             id,
             class: MIDP_RECORD_STORE,

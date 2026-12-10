@@ -31,55 +31,73 @@ fn event_string(
 
 impl SchedulerMachine {
     pub(in crate::execution) fn pump_media(&mut self, now: u64) -> Result<(), ExecutionError> {
-        if self.engine.player_objects.is_empty() {
+        if self.engine.profile.player_objects().is_empty() {
             return Ok(());
         }
         self.pump_failed_source_cleanup()?;
         if !uses_listeners(&self.engine.program.class_environment) {
+            let profile = self
+                .engine
+                .profile
+                .midp_mut()
+                .ok_or(ExecutionError::InvalidHeapState)?;
             return finish_due(
                 &mut self.engine.objects,
-                &mut self.engine.midp_arena,
-                &self.engine.player_objects,
+                &mut profile.arena,
+                &profile.player_objects,
                 now,
             );
         }
-        while let Some((player, context)) = self.engine.player_objects.iter().find_map(|&id| {
-            let player = self.engine.profile_player(id)?;
-            let active = player.events.active?;
-            self.context(active)?.terminal.as_ref()?;
-            Some((id, active))
-        }) {
+        while let Some((player, context)) =
+            self.engine.profile.player_objects().iter().find_map(|&id| {
+                let player = self.engine.profile_player(id)?;
+                let active = player.events.active?;
+                self.context(active)?.terminal.as_ref()?;
+                Some((id, active))
+            })
+        {
             self.retire_callback(context).map_err(|e| {
                 diagnostics::record_runtime_detail(format!("pump_media retire_callback: {e:?}"));
                 ExecutionError::InvalidHeapState
             })?;
-            let state = player_mut(&self.engine.objects, &mut self.engine.midp_arena, player)?;
+            let state = player_mut(
+                &self.engine.objects,
+                self.engine.profile.arena_mut(),
+                player,
+            )?;
             state.events.pending.pop_front();
             state.events.active = None;
         }
+        let profile = self
+            .engine
+            .profile
+            .midp_mut()
+            .ok_or(ExecutionError::InvalidHeapState)?;
         finish_due(
             &mut self.engine.objects,
-            &mut self.engine.midp_arena,
-            &self.engine.player_objects,
+            &mut profile.arena,
+            &profile.player_objects,
             now,
         )?;
         if self.contexts.len() >= MAX_THREADS {
             return Ok(());
         }
-        let Some((player, delivery)) = self.engine.player_objects.iter().find_map(|&id| {
-            let player = self.engine.profile_player(id)?;
-            if player.events.active.is_some() {
-                return None;
-            }
-            player
-                .events
-                .pending
-                .front()
-                .filter(|delivery| {
-                    delivery.kind != Kind::Error || player.events.source_cleanup.is_none()
-                })
-                .map(|&delivery| (id, delivery))
-        }) else {
+        let Some((player, delivery)) =
+            self.engine.profile.player_objects().iter().find_map(|&id| {
+                let player = self.engine.profile_player(id)?;
+                if player.events.active.is_some() {
+                    return None;
+                }
+                player
+                    .events
+                    .pending
+                    .front()
+                    .filter(|delivery| {
+                        delivery.kind != Kind::Error || player.events.source_cleanup.is_none()
+                    })
+                    .map(|&delivery| (id, delivery))
+            })
+        else {
             return Ok(());
         };
         let event_name = delivery.kind.name();
@@ -143,9 +161,13 @@ impl SchedulerMachine {
                     _ => ExecutionError::InvalidHeapState,
                 }
             })?;
-        player_mut(&self.engine.objects, &mut self.engine.midp_arena, player)?
-            .events
-            .active = Some(id);
+        player_mut(
+            &self.engine.objects,
+            self.engine.profile.arena_mut(),
+            player,
+        )?
+        .events
+        .active = Some(id);
         Ok(())
     }
 }

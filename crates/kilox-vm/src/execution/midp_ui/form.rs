@@ -361,7 +361,7 @@ impl IntMachine {
                 for &id in &items {
                     set_item_owner(&mut self.objects, id, Some(receiver));
                 }
-                let form = get_mut(&self.objects, &mut self.midp_arena, receiver)
+                let form = get_mut(&self.objects, self.profile.arena_mut(), receiver)
                     .ok_or(ExecutionError::InvalidHeapState)?;
                 form.title = nullable_object(args[1]);
                 form.dirty = !items.is_empty();
@@ -369,7 +369,7 @@ impl IntMachine {
                 Ok(None)
             }
             Call::SetItemStateListener => {
-                let form = get_mut(&self.objects, &mut self.midp_arena, receiver)
+                let form = get_mut(&self.objects, self.profile.arena_mut(), receiver)
                     .ok_or(ExecutionError::InvalidHeapState)?;
                 form.listener = nullable_object(args[1]);
                 Ok(None)
@@ -381,7 +381,7 @@ impl IntMachine {
                 let value = nullable_object(args[1]);
                 set_item_label(&mut self.objects, receiver, value);
                 if let Some(owner) = item_owner(&self.objects, receiver) {
-                    if let Some(form) = get_mut(&self.objects, &mut self.midp_arena, owner) {
+                    if let Some(form) = get_mut(&self.objects, self.profile.arena_mut(), owner) {
                         form.dirty = true;
                     }
                 }
@@ -395,7 +395,7 @@ impl IntMachine {
                 }
                 set_item_layout(&mut self.objects, receiver, layout);
                 if let Some(owner) = item_owner(&self.objects, receiver) {
-                    if let Some(form) = get_mut(&self.objects, &mut self.midp_arena, owner) {
+                    if let Some(form) = get_mut(&self.objects, self.profile.arena_mut(), owner) {
                         form.dirty = true;
                     }
                 }
@@ -406,7 +406,7 @@ impl IntMachine {
                     return Err(NativeFault::Guest(ClassId::IllegalArgumentException));
                 }
                 if let Some(owner) = item_owner(&self.objects, receiver) {
-                    if let Some(form) = get_mut(&self.objects, &mut self.midp_arena, owner) {
+                    if let Some(form) = get_mut(&self.objects, self.profile.arena_mut(), owner) {
                         form.dirty = true;
                     }
                 }
@@ -429,7 +429,7 @@ impl IntMachine {
                 let Some(owner) = item_owner(&self.objects, receiver) else {
                     return Err(NativeFault::Guest(ClassId::IllegalStateException));
                 };
-                let Some(form) = get_mut(&self.objects, &mut self.midp_arena, owner) else {
+                let Some(form) = get_mut(&self.objects, self.profile.arena_mut(), owner) else {
                     return Err(NativeFault::Guest(ClassId::IllegalStateException));
                 };
                 form.dirty = true;
@@ -442,14 +442,14 @@ impl IntMachine {
                 Ok(None)
             }
             Call::Size => {
-                let count = get(&self.objects, &self.midp_arena, receiver)
+                let count = get(&self.objects, self.profile.arena(), receiver)
                     .ok_or(ExecutionError::InvalidHeapState)?
                     .items
                     .len();
                 Ok(Some(Value::Int(count as i32)))
             }
             Call::Get | Call::Delete => {
-                let form = get_mut(&self.objects, &mut self.midp_arena, receiver)
+                let form = get_mut(&self.objects, self.profile.arena_mut(), receiver)
                     .ok_or(ExecutionError::InvalidHeapState)?;
                 let index = index(args[1], form.items.len(), false)?;
                 if call == Call::Get {
@@ -462,7 +462,7 @@ impl IntMachine {
                 Ok(None)
             }
             Call::DeleteAll => {
-                let form = get_mut(&self.objects, &mut self.midp_arena, receiver)
+                let form = get_mut(&self.objects, self.profile.arena_mut(), receiver)
                     .ok_or(ExecutionError::InvalidHeapState)?;
                 let removed = std::mem::take(&mut form.items);
                 form.pending_state_items.clear();
@@ -546,7 +546,7 @@ impl IntMachine {
         receiver: ObjectId,
         args: &[Value],
     ) -> Result<Option<Value>, NativeFault> {
-        let len = get(&self.objects, &self.midp_arena, receiver)
+        let len = get(&self.objects, self.profile.arena(), receiver)
             .ok_or(ExecutionError::InvalidHeapState)?
             .items
             .len();
@@ -567,7 +567,7 @@ impl IntMachine {
             return Err(NativeFault::Guest(ClassId::IllegalStateException));
         }
         if call != Call::Set {
-            get_mut(&self.objects, &mut self.midp_arena, receiver)
+            get_mut(&self.objects, self.profile.arena_mut(), receiver)
                 .ok_or(ExecutionError::InvalidHeapState)?
                 .items
                 .try_reserve(1)
@@ -580,7 +580,7 @@ impl IntMachine {
         } else {
             value
         };
-        let form = get_mut(&self.objects, &mut self.midp_arena, receiver)
+        let form = get_mut(&self.objects, self.profile.arena_mut(), receiver)
             .ok_or(ExecutionError::InvalidHeapState)?;
         let replaced = if call == Call::Set {
             let old = std::mem::replace(&mut form.items[index], new_item);
@@ -606,7 +606,7 @@ impl SchedulerMachine {
     ) -> Result<bool, ExecutionError> {
         let mut next: Option<(ObjectId, ObjectId)> = None;
         for &form_id in &ui.form_objects {
-            if let Some(form) = get(&self.engine.objects, &self.engine.midp_arena, form_id) {
+            if let Some(form) = get(&self.engine.objects, self.engine.profile.arena(), form_id) {
                 if let Some(&item_id) = form.pending_state_items.first() {
                     next = Some((form_id, item_id));
                     break;
@@ -616,11 +616,15 @@ impl SchedulerMachine {
         let Some((form_id, item_id)) = next else {
             return Ok(false);
         };
-        if let Some(form) = get_mut(&self.engine.objects, &mut self.engine.midp_arena, form_id) {
+        if let Some(form) = get_mut(
+            &self.engine.objects,
+            self.engine.profile.arena_mut(),
+            form_id,
+        ) {
             form.pending_state_items.retain(|&id| id != item_id);
         }
-        let Some(receiver) =
-            get(&self.engine.objects, &self.engine.midp_arena, form_id).and_then(|f| f.listener)
+        let Some(receiver) = get(&self.engine.objects, self.engine.profile.arena(), form_id)
+            .and_then(|f| f.listener)
         else {
             return Ok(false);
         };
