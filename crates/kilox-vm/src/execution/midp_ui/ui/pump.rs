@@ -67,19 +67,31 @@ impl SchedulerMachine {
         } else {
             return Ok(());
         }
-        let Some(mut ui) = self.engine.midp_profile_mut().ui.take() else {
+        let Some(mut ui) = self
+            .engine
+            .profile
+            .midp_mut()
+            .and_then(|profile| profile.ui.take())
+        else {
             return Ok(());
         };
         let mut result = self.pump_ui_inner(&mut ui, handler);
         if result.is_ok() && !ui.is_painting() {
-            result = ui.publish_raster(self.engine.profile.renderer_3d_mut().as_deref_mut());
+            result = ui.publish_raster(
+                self.engine
+                    .profile
+                    .renderer_3d_mut()
+                    .map(|renderer| &mut **renderer),
+            );
         }
         if result.is_ok() && ui.active.is_none() {
             if let Some(runnable) = ui.serial_runnables.pop_front() {
                 result = self.start_serial_runnable(&mut ui, runnable);
             }
         }
-        self.engine.midp_profile_mut().ui = Some(ui);
+        if let Some(profile) = self.engine.profile.midp_mut() {
+            profile.ui = Some(ui);
+        }
         result
     }
 
@@ -133,7 +145,12 @@ impl SchedulerMachine {
                 return Ok(());
             }
             if active.kind == 2 || active.kind == CUSTOM_ITEM_PAINT_EVENT {
-                ui.publish_raster(self.engine.profile.renderer_3d_mut().as_deref_mut())?;
+                ui.publish_raster(
+                    self.engine
+                        .profile
+                        .renderer_3d_mut()
+                        .map(|renderer| &mut **renderer),
+                )?;
             }
             if active.kind == 1 {
                 let display = ui.screen.dimensions();
@@ -198,7 +215,12 @@ impl SchedulerMachine {
                 .screen_state(current)
                 .map_or((true, 0), |s| (s.dirty, s.scroll));
             if dirty || previous_visible != Some(current) {
-                ui.cpu_write(self.engine.profile.renderer_3d_mut().as_deref_mut())?;
+                ui.cpu_write(
+                    self.engine
+                        .profile
+                        .renderer_3d_mut()
+                        .map(|renderer| &mut **renderer),
+                )?;
                 scroll = alert::paint(
                     &self.engine.program,
                     &self.engine.objects,
@@ -215,7 +237,12 @@ impl SchedulerMachine {
                 if let InputEvent::Key(KeyInput::Pressed(code)) = event {
                     let requested = scroll_line(scroll, code);
                     if requested != scroll {
-                        ui.cpu_write(self.engine.profile.renderer_3d_mut().as_deref_mut())?;
+                        ui.cpu_write(
+                            self.engine
+                                .profile
+                                .renderer_3d_mut()
+                                .map(|renderer| &mut **renderer),
+                        )?;
                         scroll = alert::paint(
                             &self.engine.program,
                             &self.engine.objects,
@@ -248,7 +275,12 @@ impl SchedulerMachine {
                 .screen_state(current)
                 .map_or((true, 0), |s| (s.dirty, s.scroll));
             if dirty || previous_visible != Some(current) {
-                ui.cpu_write(self.engine.profile.renderer_3d_mut().as_deref_mut())?;
+                ui.cpu_write(
+                    self.engine
+                        .profile
+                        .renderer_3d_mut()
+                        .map(|renderer| &mut **renderer),
+                )?;
                 scroll = list::paint(
                     &self.engine.program,
                     &self.engine.objects,
@@ -307,7 +339,12 @@ impl SchedulerMachine {
                         ui.screen_state_mut(current).dirty = true;
                     }
                     if ui.screen_state(current).is_some_and(|s| s.dirty) {
-                        ui.cpu_write(self.engine.profile.renderer_3d_mut().as_deref_mut())?;
+                        ui.cpu_write(
+                            self.engine
+                                .profile
+                                .renderer_3d_mut()
+                                .map(|renderer| &mut **renderer),
+                        )?;
                         scroll = list::paint(
                             &self.engine.program,
                             &self.engine.objects,
@@ -346,7 +383,12 @@ impl SchedulerMachine {
             );
             let painted_key = ui.screen_state(current).and_then(|s| s.painted_key);
             if previous_visible != Some(current) || painted_key != Some(key) {
-                ui.cpu_write(self.engine.profile.renderer_3d_mut().as_deref_mut())?;
+                ui.cpu_write(
+                    self.engine
+                        .profile
+                        .renderer_3d_mut()
+                        .map(|renderer| &mut **renderer),
+                )?;
                 let (painted, clamped) = displayable::paint_screen_instance(
                     &self.engine.program,
                     &self.engine.objects,
@@ -364,7 +406,12 @@ impl SchedulerMachine {
                 if let InputEvent::Key(KeyInput::Pressed(code) | KeyInput::Repeated(code)) = event {
                     let requested = scroll_line(scroll, code);
                     if requested != scroll {
-                        ui.cpu_write(self.engine.profile.renderer_3d_mut().as_deref_mut())?;
+                        ui.cpu_write(
+                            self.engine
+                                .profile
+                                .renderer_3d_mut()
+                                .map(|renderer| &mut **renderer),
+                        )?;
                         let (painted, clamped) = displayable::paint_screen_instance(
                             &self.engine.program,
                             &self.engine.objects,
@@ -401,12 +448,15 @@ impl SchedulerMachine {
                                 if displayable::write_text_box_string(
                                     &self.engine.program,
                                     &mut self.engine.objects,
-                                    self.engine.profile.arena_mut(),
+                                    self.engine.profile.arena_mut()?,
                                     current,
                                     value_id,
                                 ) {
                                     ui.cpu_write(
-                                        self.engine.profile.renderer_3d_mut().as_deref_mut(),
+                                        self.engine
+                                            .profile
+                                            .renderer_3d_mut()
+                                            .map(|renderer| &mut **renderer),
                                     )?;
                                     let (painted, clamped) = displayable::paint_screen_instance(
                                         &self.engine.program,

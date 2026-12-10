@@ -100,7 +100,8 @@ impl IntMachine {
     }
 
     pub(in crate::execution) fn without_frames(program: IntProgram) -> Self {
-        Self::without_frames_with_heap_limits(program, MidletHeapLimits::default())
+        let profile = program.class_environment.profile_factory.create(&program);
+        Self::without_frames_with_heap_limits(program, MidletHeapLimits::default(), profile)
     }
 
     #[cfg(test)]
@@ -108,12 +109,18 @@ impl IntMachine {
         program: IntProgram,
         object_record_limit: usize,
     ) -> Self {
-        Self::without_frames_with_heap_limits(program, test_heap_limits(object_record_limit))
+        let profile = program.class_environment.profile_factory.create(&program);
+        Self::without_frames_with_heap_limits(
+            program,
+            test_heap_limits(object_record_limit),
+            profile,
+        )
     }
 
     pub(in crate::execution) fn without_frames_with_heap_limits(
         program: IntProgram,
         heap_limits: MidletHeapLimits,
+        profile: Box<dyn VmProfile>,
     ) -> Self {
         let has_synchronized_methods = program.methods.iter().any(uses_implicit_monitor);
         let class_initialization = class_init::initial_states(&program);
@@ -138,7 +145,6 @@ impl IntMachine {
             .collect();
         let has_pending_class_init = !class_initialization.is_empty();
         let literal_count = program.string_literals.len();
-        let uses_media = media::uses(&program);
         let uses_http = http_connection::uses(&program);
         let uses_byte_io = byte_io::uses(&program);
         let incomplete_cleanup_always =
@@ -176,14 +182,6 @@ impl IntMachine {
             })
             .collect();
         let hot_methods = hot_ops::compile_program(&program);
-        let profile: Box<dyn VmProfile> = if program.class_environment.guest_offset > 0 {
-            Box::new(MidpProfileState {
-                uses_media,
-                ..MidpProfileState::default()
-            })
-        } else {
-            Box::new(NoProfile::default())
-        };
         Self {
             program,
             hot_methods,
@@ -515,15 +513,9 @@ impl IntMachine {
         self.objects
             .try_reserve(1)
             .map_err(|_| ExecutionError::AllocationFailed)?;
-        let body = crate::execution::midp_ui::ui::displayable::init_object_body(
-            &self.program.class_environment,
-            class,
-            fields,
-            self.profile.arena_mut(),
-        );
-        if let Some(ui) = self.profile.ui_mut() {
-            ui.register_if_form(id, &body);
-        }
+        let body =
+            self.profile
+                .initialize_instance(id, class, fields, &self.program.class_environment);
         self.objects.push(ObjectRecord {
             id,
             class,

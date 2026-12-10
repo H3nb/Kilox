@@ -346,7 +346,9 @@ impl IntMachine {
         });
         self.image_bytes -= dead_image_bytes;
         for (tag, slot) in dead_handles {
-            self.profile.arena_mut().reclaim(tag, slot);
+            if let Ok(arena) = self.profile.arena_mut() {
+                arena.reclaim(tag, slot);
+            }
         }
         if let Some(renderer) = self.profile.renderer_3d_mut() {
             renderer.retain_textures(&mut |owner| {
@@ -358,9 +360,9 @@ impl IntMachine {
                 });
             }
         }
-        if !self.profile.player_objects().is_empty() {
-            self.profile
-                .player_objects_mut()
+        if let Some(profile) = self.profile.midp_mut() {
+            profile
+                .player_objects
                 .retain(|&id| heap_object(&self.objects, id).is_some());
         }
         // Canvas, Form, and pure-Java Screen registry entries are weak; current/pending/active selections are roots.

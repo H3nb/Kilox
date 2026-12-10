@@ -44,7 +44,7 @@ pub(super) fn clear(machine: &mut IntMachine, args: &[Value]) -> Result<bool, Ex
             }
         }
     }
-    let mut renderer = machine.profile.renderer_3d_mut().take();
+    let mut renderer = machine.profile.renderer_slot()?.take();
     let resident = if on_screen {
         renderer
             .as_deref_mut()
@@ -84,7 +84,7 @@ pub(super) fn clear(machine: &mut IntMachine, args: &[Value]) -> Result<bool, Ex
         }
         Ok(())
     });
-    *machine.profile.renderer_3d_mut() = renderer;
+    *machine.profile.renderer_slot()? = renderer;
     if gpu_color {
         machine
             .profile
@@ -98,11 +98,11 @@ pub(super) fn clear(machine: &mut IntMachine, args: &[Value]) -> Result<bool, Ex
 pub(super) fn draw(machine: &mut IntMachine, args: &[Value]) -> Result<bool, ExecutionError> {
     let mut renderer = machine
         .profile
-        .renderer_3d_mut()
+        .renderer_slot()?
         .take()
         .unwrap_or_else(Renderer3dSlot::default_software);
     let result = draw_with_renderer(machine, args, &mut *renderer);
-    *machine.profile.renderer_3d_mut() = Some(renderer);
+    *machine.profile.renderer_slot()? = Some(renderer);
     result
 }
 

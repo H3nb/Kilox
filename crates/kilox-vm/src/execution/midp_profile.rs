@@ -8,10 +8,15 @@
 
 pub(in crate::execution) mod calls;
 
+mod access;
+
 use crate::execution::midp_arena::MidpObjectArena;
 use crate::execution::midp_ui::ui::UiState;
 use crate::execution::natives::{m3g::M3gRuntime, Renderer3dSlot};
-use crate::execution::vm::{ClassEnvironment, ClassId, ClassInfo, ObjectId, ValueType, VmProfile};
+use crate::execution::vm::{
+    ClassEnvironment, ClassId, ClassInfo, IntProgram, ObjectBody, ObjectId, ProfileFactory, Value,
+    ValueType, VmProfile,
+};
 
 #[derive(Debug, Default)]
 pub(in crate::execution) struct MidpProfileState {
@@ -33,44 +38,35 @@ impl VmProfile for MidpProfileState {
         self
     }
 
-    fn arena(&self) -> &MidpObjectArena {
-        &self.arena
-    }
-
-    fn arena_mut(&mut self) -> &mut MidpObjectArena {
-        &mut self.arena
-    }
-
-    fn ui(&self) -> Option<&UiState> {
-        self.ui.as_ref()
-    }
-
-    fn ui_mut(&mut self) -> Option<&mut UiState> {
-        self.ui.as_mut()
-    }
-
-    fn player_objects(&self) -> &[ObjectId] {
-        &self.player_objects
-    }
-
-    fn player_objects_mut(&mut self) -> &mut Vec<ObjectId> {
-        &mut self.player_objects
-    }
-
-    fn renderer_3d_mut(&mut self) -> &mut Option<Renderer3dSlot> {
-        &mut self.renderer_3d
-    }
-
-    fn m3g_runtime_mut(&mut self) -> &mut Option<M3gRuntime> {
-        &mut self.m3g_runtime
-    }
-
     fn uses_media_flag(&self) -> bool {
         self.uses_media
     }
 
-    fn has_ui(&self) -> bool {
-        self.ui.is_some()
+    fn foreground_override(&self) -> Option<bool> {
+        self.ui_foreground_override
+    }
+
+    fn set_foreground_override(&mut self, value: Option<bool>) {
+        self.ui_foreground_override = value;
+    }
+
+    fn initialize_instance(
+        &mut self,
+        id: ObjectId,
+        class: ClassId,
+        fields: Vec<Value>,
+        environment: &ClassEnvironment,
+    ) -> ObjectBody {
+        let body = crate::execution::midp_ui::ui::displayable::init_object_body(
+            environment,
+            class,
+            fields,
+            &mut self.arena,
+        );
+        if let Some(ui) = self.ui.as_mut() {
+            ui.register_if_form(id, &body);
+        }
+        body
     }
 
     fn fork_detached(&self) -> Box<dyn VmProfile> {
@@ -90,7 +86,7 @@ impl VmProfile for MidpProfileState {
     fn state_eq(&self, other: &dyn VmProfile) -> bool {
         match other.as_any().downcast_ref::<Self>() {
             Some(other) => self.ui == other.ui && self.arena == other.arena,
-            None => *self.arena() == *other.arena() && !self.has_ui() && !other.has_ui(),
+            None => false,
         }
     }
 }
@@ -173,6 +169,7 @@ impl ClassEnvironment {
         class: MidpClass,
         info: ClassInfo,
     ) -> ClassId {
+        self.profile_factory = ProfileFactory::new("midp", create_midp_profile);
         let id = self.register_profile_class(info);
         self.midp_classes.ids[class as usize] = Some(id);
         id
@@ -308,4 +305,11 @@ impl MidpClassIds {
         .into_iter()
         .find_map(|(key, name)| (self.get(key) == Some(class)).then_some(name))
     }
+}
+
+fn create_midp_profile(program: &IntProgram) -> Box<dyn VmProfile> {
+    Box::new(MidpProfileState {
+        uses_media: crate::execution::midp_media::uses(program),
+        ..MidpProfileState::default()
+    })
 }

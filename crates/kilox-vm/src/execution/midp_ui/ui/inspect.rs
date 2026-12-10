@@ -357,7 +357,10 @@ impl SchedulerMachine {
         if !displayable::write_text_box_string(
             &self.engine.program,
             &mut self.engine.objects,
-            self.engine.profile.arena_mut(),
+            self.engine
+                .profile
+                .arena_mut()
+                .map_err(|_| SchedulerActivationError::ExecutionFailed)?,
             id,
             value_id,
         ) {
@@ -552,7 +555,10 @@ impl SchedulerMachine {
         form_items::write_text_field_string(
             &self.engine.program,
             &mut self.engine.objects,
-            self.engine.profile.arena_mut(),
+            self.engine
+                .profile
+                .arena_mut()
+                .map_err(|_| SchedulerActivationError::ExecutionFailed)?,
             id,
             value,
         );

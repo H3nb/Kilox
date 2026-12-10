@@ -72,15 +72,18 @@ impl IntMachine {
         Ok(())
     }
 
-    pub(in crate::execution) fn commit_lcdui_image(&mut self, image: RasterImage) -> Value {
-        let slot = self.profile.arena_mut().insert_image(image);
-        self.commit_lcdui_object(
+    pub(in crate::execution) fn commit_lcdui_image(
+        &mut self,
+        image: RasterImage,
+    ) -> Result<Value, ExecutionError> {
+        let slot = self.profile.arena_mut()?.insert_image(image);
+        Ok(self.commit_lcdui_object(
             self.midp_id(MidpClass::Image),
             ObjectBody::ProfileHandle {
                 tag: TAG_IMAGE,
                 slot,
             },
-        )
+        ))
     }
 
     pub(in crate::execution) fn commit_lcdui_object(
@@ -139,7 +142,7 @@ impl IntMachine {
             .expect("live image")
             .immutable_copy()
             .map_err(surface_error)?;
-        let Value::Object(id) = self.commit_lcdui_image(snapshot) else {
+        let Value::Object(id) = self.commit_lcdui_image(snapshot)? else {
             unreachable!("image object");
         };
         Ok(Some(id))
@@ -183,7 +186,7 @@ impl IntMachine {
                 .map_err(|_| ExecutionError::AllocationFailed)?;
             encoded.extend(source.iter().map(|byte| *byte as u8));
             let image = RasterImage::from_encoded(&encoded).map_err(png_error)?;
-            return Ok(Some(self.commit_lcdui_image(image)));
+            return Ok(Some(self.commit_lcdui_image(image)?));
         }
         if call == LcduiCall::CreateNamedImage {
             let encoded = named_image_resource(self, caller, arguments[0], services)?;
@@ -191,7 +194,7 @@ impl IntMachine {
             self.check_image_budget(width as i32, height as i32)?;
             self.reserve_lcdui_object()?;
             let image = RasterImage::from_encoded(&encoded).map_err(named_image_decode_error)?;
-            return Ok(Some(self.commit_lcdui_image(image)));
+            return Ok(Some(self.commit_lcdui_image(image)?));
         }
         if call == LcduiCall::CreateImageCopy {
             let source_index = self.lcdui_index(arguments[0], self.midp_id(MidpClass::Image))?;
@@ -210,7 +213,7 @@ impl IntMachine {
                 unreachable!("validated image copy source")
             };
             let image = source.immutable_copy().map_err(surface_error)?;
-            return Ok(Some(self.commit_lcdui_image(image)));
+            return Ok(Some(self.commit_lcdui_image(image)?));
         }
         if call == LcduiCall::CreateImageRegion {
             let request = region_image_request(
@@ -234,7 +237,7 @@ impl IntMachine {
                     }
                     ImageRegionCopyError::Surface(error) => surface_error(error),
                 })?;
-            return Ok(Some(self.commit_lcdui_image(image)));
+            return Ok(Some(self.commit_lcdui_image(image)?));
         }
         if call.is_static() {
             let (width, height) = if call == LcduiCall::CreateImage {
@@ -278,7 +281,7 @@ impl IntMachine {
             } else {
                 RasterImage::new_mutable(width as u32, height as u32).map_err(surface_error)?
             };
-            return Ok(Some(self.commit_lcdui_image(image)));
+            return Ok(Some(self.commit_lcdui_image(image)?));
         }
         let receiver =
             self.lcdui_index(arguments[0], call.owner(&self.program.class_environment))?;
@@ -305,7 +308,7 @@ impl IntMachine {
                     };
                     GraphicsState::new(image.surface())
                 };
-                let slot = self.profile.arena_mut().insert_graphics(GraphicsProfile {
+                let slot = self.profile.arena_mut()?.insert_graphics(GraphicsProfile {
                     target: GraphicsTarget::Image(receiver_id),
                     state,
                     font: None,
@@ -477,7 +480,7 @@ impl IntMachine {
                         };
                         let Some((state, image)) = self
                             .profile
-                            .arena_mut()
+                            .arena_mut()?
                             .bind_graphics_and_image_mut(graphics_slot, image_slot)
                         else {
                             unreachable!("validated Graphics target")
@@ -538,7 +541,7 @@ impl IntMachine {
                     if call == LcduiCall::DrawRgb {
                         let Some((state, image)) = self
                             .profile
-                            .arena_mut()
+                            .arena_mut()?
                             .bind_graphics_and_image_mut(graphics_slot, target_slot)
                         else {
                             unreachable!("validated Graphics target")
@@ -560,7 +563,7 @@ impl IntMachine {
                         };
                         let Some((state, image, source_image)) = self
                             .profile
-                            .arena_mut()
+                            .arena_mut()?
                             .bind_draw_target(graphics_slot, target_slot, source_slot)
                         else {
                             unreachable!("validated Graphics target")

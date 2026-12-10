@@ -183,13 +183,18 @@ pub(super) fn short_array_slice(machine: &IntMachine, value: Value) -> Result<&[
         _ => Err(ExecutionError::InvalidHeapState.into()),
     }
 }
-pub(super) fn ensure_runtime(machine: &mut IntMachine) -> (&mut M3gRuntime, &mut dyn Renderer3d) {
-    let profile = machine.midp_profile_mut();
+pub(super) fn ensure_runtime(
+    machine: &mut IntMachine,
+) -> Result<(&mut M3gRuntime, &mut dyn Renderer3d), ExecutionError> {
+    let profile = machine
+        .profile
+        .midp_mut()
+        .ok_or(ExecutionError::UnsupportedClassOperation)?;
     let rt = profile.m3g_runtime.get_or_insert_with(M3gRuntime::default);
     let renderer = profile
         .renderer_3d
         .get_or_insert_with(Renderer3dSlot::default_software);
-    (rt, &mut **renderer)
+    Ok((rt, &mut **renderer))
 }
 
 pub(super) fn resolve_target(
@@ -263,7 +268,7 @@ pub(super) fn resolve_target(
                     Some((crate::execution::vm::TAG_IMAGE, slot)) => slot,
                     _ => return Err(ExecutionError::InvalidHeapState.into()),
                 };
-            let Some(image) = machine.profile.arena_mut().image_mut(image_slot) else {
+            let Some(image) = machine.profile.arena_mut()?.image_mut(image_slot) else {
                 return Err(ExecutionError::InvalidHeapState.into());
             };
             let (width, height) = image.surface().dimensions();

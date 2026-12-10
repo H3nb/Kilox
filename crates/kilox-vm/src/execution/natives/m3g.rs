@@ -191,7 +191,7 @@ pub(super) fn bind_target(
             height: h,
         };
         let origin = Point { x: 0, y: 0 };
-        let (rt, renderer) = ensure_runtime(machine);
+        let (rt, renderer) = ensure_runtime(machine)?;
         renderer.begin_target(target, clip, depth_buffer, initial.as_ref())?;
         rt.bound_target = Some(target);
         rt.bound_origin = origin;
@@ -229,7 +229,7 @@ pub(super) fn release_target(
         .ok_or(RenderError3d::NoActiveTarget)?;
     let mut renderer = machine
         .profile
-        .renderer_3d_mut()
+        .renderer_slot()?
         .take()
         .ok_or(RenderError3d::NoActiveTarget)?;
     let result = resolve_target(
@@ -240,7 +240,7 @@ pub(super) fn release_target(
         img_fmt,
         img_pixels_val,
     );
-    *machine.profile.renderer_3d_mut() = Some(renderer);
+    *machine.profile.renderer_slot()? = Some(renderer);
     if result.is_ok() {
         if let Some(runtime) = machine.profile.m3g_runtime_mut() {
             runtime.bound_target = None;
@@ -313,7 +313,7 @@ pub(super) fn clear(
         },
     });
 
-    let (rt, renderer) = ensure_runtime(machine);
+    let (rt, renderer) = ensure_runtime(machine)?;
     let vp = Viewport3d {
         x: vp_x.saturating_add(rt.bound_origin.x),
         y: vp_y.saturating_add(rt.bound_origin.y),

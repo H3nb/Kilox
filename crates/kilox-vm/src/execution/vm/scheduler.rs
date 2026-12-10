@@ -69,7 +69,9 @@ impl SchedulerMachine {
             ));
         }
 
-        let mut engine = IntMachine::without_frames_with_heap_limits(program, heap_limits);
+        let profile = program.class_environment.profile_factory.create(&program);
+
+        let mut engine = IntMachine::without_frames_with_heap_limits(program, heap_limits, profile);
         let receiver = constructor_class
             .map(|class| engine.allocate_object(class))
             .transpose()

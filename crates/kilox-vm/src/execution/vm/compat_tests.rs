@@ -171,7 +171,8 @@ fn midp_classlib_contains_tier1_pim_chapi_and_frame_positioning_apis() {
 
 #[test]
 fn framework_size_changed_overflow_unwinds_as_guest_error_only_for_size_changed() {
-    let env = ClassEnvironment::test_environment();
+    let mut env = ClassEnvironment::test_environment();
+    env.enable_ui();
     let method = MethodProgram {
         instructions: vec![
             Instruction {
@@ -216,7 +217,11 @@ fn framework_size_changed_overflow_unwinds_as_guest_error_only_for_size_changed(
         graphics: None,
         delivery: None,
     });
-    machine.midp_profile_mut().ui = Some(ui);
+    let profile = machine.profile.midp_mut();
+    assert!(profile.is_some(), "Canvas machine must have a MIDP profile");
+    if let Some(profile) = profile {
+        profile.ui = Some(ui);
+    }
     assert_eq!(
         machine.step_exception(Step::Failed(ExecutionError::CallDepthExceeded), 4, 0, false,),
         Step::Failed(ExecutionError::CallDepthExceeded)

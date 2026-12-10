@@ -62,6 +62,7 @@ pub(in crate::execution) struct ClassEnvironment {
     pub(in crate::execution) users: Vec<ClassInfo>,
     pub(in crate::execution) midp_classes: MidpClassIds,
     pub(in crate::execution) profile_calls: Vec<ProfileCallSpec>,
+    pub(in crate::execution) profile_factory: ProfileFactory,
     pub(in crate::execution) guest_class_count: usize,
     pub(in crate::execution) guest_offset: usize,
     pub(in crate::execution) library_field_count: usize,

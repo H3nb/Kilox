@@ -22,15 +22,15 @@ pub(in crate::execution) fn draw_batch(
     machine: &mut IntMachine,
     frame_index: usize,
 ) -> Result<Option<Value>, NativeFault> {
-    let mut rt = machine.profile.m3g_runtime_mut().take().unwrap_or_default();
+    let mut rt = machine.profile.m3g_slot()?.take().unwrap_or_default();
     let mut renderer = machine
         .profile
-        .renderer_3d_mut()
+        .renderer_slot()?
         .take()
         .unwrap_or_else(Renderer3dSlot::default_software);
     let result = draw_batch_with_runtime(machine, frame_index, &mut rt, &mut *renderer);
-    *machine.profile.renderer_3d_mut() = Some(renderer);
-    *machine.profile.m3g_runtime_mut() = Some(rt);
+    *machine.profile.renderer_slot()? = Some(renderer);
+    *machine.profile.m3g_slot()? = Some(rt);
     result
 }
 

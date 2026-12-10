@@ -70,7 +70,7 @@ impl IntMachine {
         if let Some(screen) = self
             .profile
             .renderer_3d_mut()
-            .as_deref_mut()
+            .map(|renderer| &mut **renderer)
             .and_then(Renderer3d::resident_screen)
         {
             screen.invalidate_offscreen(id.0);

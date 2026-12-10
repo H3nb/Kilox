@@ -164,7 +164,7 @@ pub(super) fn copy(machine: &mut IntMachine, args: &[Value]) -> Result<bool, Exe
             };
             let Some((output, input)) = machine
                 .profile
-                .arena_mut()
+                .arena_mut()?
                 .image_mut_and_ref(dst_slot, src_slot)
             else {
                 return Err(ExecutionError::InvalidHeapState);

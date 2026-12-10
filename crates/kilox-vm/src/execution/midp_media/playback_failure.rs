@@ -83,7 +83,7 @@ impl SchedulerMachine {
                 .map_err(|_| ExecutionError::InvalidHeapState)?;
             player_mut(
                 &self.engine.objects,
-                self.engine.profile.arena_mut(),
+                self.engine.profile.arena_mut()?,
                 player,
             )?
             .events
@@ -128,7 +128,7 @@ impl SchedulerMachine {
         self.contexts.push(context);
         player_mut(
             &self.engine.objects,
-            self.engine.profile.arena_mut(),
+            self.engine.profile.arena_mut()?,
             player,
         )?
         .events

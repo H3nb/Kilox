@@ -68,11 +68,11 @@ pub(super) fn invoke(
             ];
             let mut renderer = machine
                 .profile
-                .renderer_3d_mut()
+                .renderer_slot()?
                 .take()
                 .unwrap_or_else(Renderer3dSlot::default_software);
             let result = draw(machine, args, &mut renderer, model);
-            *machine.profile.renderer_3d_mut() = Some(renderer);
+            *machine.profile.renderer_slot()? = Some(renderer);
             i32::from(result?)
         }
         _ => return Err(ExecutionError::InvalidHeapState.into()),
@@ -532,7 +532,11 @@ mod tests {
                 .unwrap();
         }
 
-        *machine.engine.profile.renderer_3d_mut() = Some(renderer);
+        let profile = machine.engine.profile.midp_mut();
+        assert!(profile.is_some(), "Mascot machine must have a MIDP profile");
+        if let Some(profile) = profile {
+            profile.renderer_3d = Some(renderer);
+        }
 
         // While rooted, GC retains both opaque and colorkey variants.
         machine.engine.static_fields.push(Value::Object(bmp_id));
@@ -546,7 +550,6 @@ mod tests {
             .engine
             .profile
             .renderer_3d_mut()
-            .as_ref()
             .expect("renderer kept");
         assert!(kept_renderer.has_texture(opaque.unit.texture));
         assert!(kept_renderer.has_texture(keyed.unit.texture));
@@ -565,7 +568,6 @@ mod tests {
             .engine
             .profile
             .renderer_3d_mut()
-            .as_ref()
             .expect("renderer swept");
         assert!(!swept_renderer.has_texture(opaque.unit.texture));
         assert!(!swept_renderer.has_texture(keyed.unit.texture));

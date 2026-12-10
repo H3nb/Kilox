@@ -60,7 +60,7 @@ impl IntMachine {
         let id = self.available_object_id()?;
         let slot = self
             .profile
-            .arena_mut()
+            .arena_mut()?
             .insert_player(Player::new(clip, source, metadata));
         self.push_non_user_object(ObjectRecord {
             id,
@@ -72,7 +72,11 @@ impl IntMachine {
                 slot,
             },
         });
-        self.profile.player_objects_mut().push(id);
+        self.profile
+            .midp_mut()
+            .ok_or(ExecutionError::InvalidHeapState)?
+            .player_objects
+            .push(id);
         Ok(Value::Object(id))
     }
 
@@ -138,7 +142,7 @@ impl IntMachine {
         let Value::Object(id) = self.install_clip(MediaClip::Wave(clip), None)? else {
             return Err(ExecutionError::InvalidHeapState.into());
         };
-        let player = player_mut(&self.objects, self.profile.arena_mut(), id)?;
+        let player = player_mut(&self.objects, self.profile.arena_mut()?, id)?;
         player.volume = clamped_volume;
         player.start(now);
         Ok(())
@@ -213,7 +217,7 @@ impl IntMachine {
         if total_after > MAX_DECODED_AUDIO_BYTES {
             return Err(INVALID);
         }
-        let player = player_mut(&self.objects, self.profile.arena_mut(), player_id)?;
+        let player = player_mut(&self.objects, self.profile.arena_mut()?, player_id)?;
         player.clip = Some(next_clip);
         player.position = 0;
         Ok(())

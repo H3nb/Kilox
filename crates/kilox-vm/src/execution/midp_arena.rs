@@ -101,6 +101,16 @@ fn clear<T>(slab: &mut Vec<Option<T>>, slot: u32) {
 }
 
 impl MidpObjectArena {
+    pub(super) const EMPTY: Self = Self {
+        images: Vec::new(),
+        displays: Vec::new(),
+        forms: Vec::new(),
+        players: Vec::new(),
+        record_stores: Vec::new(),
+        graphics: Vec::new(),
+        fonts: Vec::new(),
+    };
+
     pub(in crate::execution) fn new() -> Self {
         Self::default()
     }
@@ -441,7 +451,7 @@ impl IntMachine {
         id: ObjectId,
     ) -> Option<&mut RecordStoreProfile> {
         let slot = handle_slot(&self.objects, id, TAG_RECORD_STORE)?;
-        self.profile.arena_mut().record_store_mut(slot)
+        self.profile.arena_mut().ok()?.record_store_mut(slot)
     }
 
     pub(in crate::execution) fn profile_image(&self, id: ObjectId) -> Option<&RasterImage> {
@@ -456,7 +466,7 @@ impl IntMachine {
 
     pub(in crate::execution) fn profile_player_mut(&mut self, id: ObjectId) -> Option<&mut Player> {
         let slot = handle_slot(&self.objects, id, TAG_PLAYER)?;
-        self.profile.arena_mut().player_mut(slot)
+        self.profile.arena_mut().ok()?.player_mut(slot)
     }
 
     pub(in crate::execution) fn profile_graphics(&self, id: ObjectId) -> Option<&GraphicsProfile> {
@@ -469,7 +479,7 @@ impl IntMachine {
         id: ObjectId,
     ) -> Option<&mut GraphicsProfile> {
         let slot = handle_slot(&self.objects, id, TAG_GRAPHICS)?;
-        self.profile.arena_mut().graphics_mut(slot)
+        self.profile.arena_mut().ok()?.graphics_mut(slot)
     }
 
     /// Instance fields of either a plain instance or a Form-backed object
@@ -506,6 +516,7 @@ impl IntMachine {
             return self
                 .profile
                 .arena_mut()
+                .ok()?
                 .form_mut(slot)
                 .map(|form| form.fields.as_mut_slice());
         }

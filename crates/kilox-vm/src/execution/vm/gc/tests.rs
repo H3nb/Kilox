@@ -344,10 +344,12 @@ fn profile_arena_round_trips_after_sweeping_its_last_slot() -> Result<(), Box<dy
     let mut restored = SchedulerMachine::new(program).map_err(|error| format!("{error:?}"))?;
     let live = before
         .engine
-        .commit_lcdui_image(RasterImage::new_mutable(1, 1)?);
+        .commit_lcdui_image(RasterImage::new_mutable(1, 1)?)
+        .map_err(|error| format!("{error:?}"))?;
     before
         .engine
-        .commit_lcdui_image(RasterImage::new_mutable(2, 2)?);
+        .commit_lcdui_image(RasterImage::new_mutable(2, 2)?)
+        .map_err(|error| format!("{error:?}"))?;
     // Keep the first image rooted for this collection without changing the saved layout.
     before.engine.static_fields.push(live);
     let plan = before

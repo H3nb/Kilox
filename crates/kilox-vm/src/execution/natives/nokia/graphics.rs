@@ -26,7 +26,7 @@ pub(in crate::execution::natives) fn create_image(
     let surface = Surface::new(width as u32, height as u32, argb).map_err(surface_fault)?;
     let image = RasterImage::from_surface(surface, true);
     Ok(Some({
-        let slot = machine.profile.arena_mut().insert_image(image);
+        let slot = machine.profile.arena_mut()?.insert_image(image);
         machine.commit_lcdui_object(
             machine.midp_id(MidpClass::Image),
             ObjectBody::ProfileHandle {
@@ -222,7 +222,7 @@ pub(in crate::execution::natives) fn draw_image(
                     };
                 let Some((state, target_img, source_img)) = machine
                     .profile
-                    .arena_mut()
+                    .arena_mut()?
                     .bind_draw_target(graphics_slot, target_slot, source_slot)
                 else {
                     return Err(ExecutionError::InvalidHeapState.into());
@@ -514,7 +514,7 @@ pub(super) fn with_graphics(
                 };
             let Some((state, image)) = machine
                 .profile
-                .arena_mut()
+                .arena_mut()?
                 .bind_graphics_and_image_mut(graphics_slot, image_slot)
             else {
                 return Err(ExecutionError::InvalidHeapState.into());

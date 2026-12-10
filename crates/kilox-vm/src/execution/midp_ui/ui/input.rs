@@ -35,7 +35,10 @@ impl SchedulerMachine {
             for pixel in surface.pixels_mut() {
                 *pixel |= 0xff00_0000;
             }
-            self.engine.midp_profile_mut().ui = Some(UiState::new(surface));
+            let Some(profile) = self.engine.profile.midp_mut() else {
+                return Some(surface);
+            };
+            profile.ui = Some(UiState::new(surface));
             None
         } else {
             Some(surface)
@@ -440,7 +443,7 @@ impl SchedulerMachine {
             previous.pixels_mut().copy_from_slice(ui.screen.pixels());
         }
         let lease = self.next_thread_id;
-        let graphics_slot = self.engine.profile.arena_mut().insert_graphics(
+        let graphics_slot = self.engine.profile.arena_mut()?.insert_graphics(
             crate::execution::vm::GraphicsProfile {
                 target: GraphicsTarget::Screen {
                     canvas: current,
@@ -466,7 +469,7 @@ impl SchedulerMachine {
             self.engine.objects.pop();
             self.engine
                 .profile
-                .arena_mut()
+                .arena_mut()?
                 .reclaim(crate::execution::vm::TAG_GRAPHICS, graphics_slot);
             return Err(error);
         }
@@ -502,7 +505,10 @@ impl SchedulerMachine {
                 .short_label;
             form_render::paint_canvas_command_row(
                 ui,
-                self.engine.profile.renderer_3d_mut().as_deref_mut(),
+                self.engine
+                    .profile
+                    .renderer_3d_mut()
+                    .map(|renderer| &mut **renderer),
                 dimensions.1,
                 label,
             )?;

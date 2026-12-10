@@ -123,7 +123,6 @@ pub(super) use super::midp_arena::{
     TAG_DISPLAY, TAG_FONT, TAG_FORM, TAG_GRAPHICS, TAG_IMAGE, TAG_PLAYER, TAG_RECORD_STORE,
 };
 pub(super) use super::midp_profile::calls::MidpCall;
-pub(super) use super::midp_profile::MidpProfileState;
 pub(super) use bundle::{
     enqueue_bundle_method, inherit_bootstrap_fields, rebuild_instance_layouts, BundleMethodQueue,
 };
@@ -145,7 +144,9 @@ pub(in crate::execution) use native_fault::NativeFault;
 pub(super) use prepare::{
     field_reference, method_reference, parse_reference_descriptor_in, referenced_class_name,
 };
-pub(super) use profile::{NoProfile, VmProfile};
+#[cfg(test)]
+pub(super) use profile::NoProfile;
+pub(super) use profile::{ProfileFactory, VmProfile};
 pub(super) use profile_call::{
     ProfileCallId, ProfileCallSignature, ProfileCallSpec, ProfileMethodConstraint,
 };

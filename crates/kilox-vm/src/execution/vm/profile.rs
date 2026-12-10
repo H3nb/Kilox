@@ -1,64 +1,83 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Profile boundary for the core VM (L3.4b1: state move).
-//!
-//! `IntMachine` holds its profile-owned state behind `Box<dyn VmProfile>`
-//! instead of MIDP-typed fields. The MIDP implementation
-//! (`execution::midp_profile::MidpProfileState`) owns the UI, media player
-//! registry, 3D runtime/renderer slots, foreground override, and the
-//! deterministic `MidpObjectArena`. Pure CLDC programs use [`NoProfile`],
-//! whose arena stays empty because no profile objects can be allocated.
+//! Profile state and its VM-facing lifecycle.
 
-use std::any::Any;
-use std::fmt::Debug;
+use std::any::{Any, TypeId};
+use std::fmt::{self, Debug};
 
-use super::super::midp_arena::MidpObjectArena;
-use super::super::midp_profile::MidpProfileState;
-use super::super::midp_ui::ui::UiState;
-use super::super::natives::{m3g::M3gRuntime, Renderer3dSlot};
-use super::ObjectId;
+use super::{ClassEnvironment, ClassId, IntProgram, ObjectBody, ObjectId, Value};
 
-/// Profile state hosted by a machine. Implementations must be deterministic:
-/// iteration order derives from `Vec` storage only, never hash maps.
+/// The machine owns one profile for its entire lifetime.
 pub(in crate::execution) trait VmProfile: Send + Any + Debug {
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
-    fn arena(&self) -> &MidpObjectArena;
-    fn arena_mut(&mut self) -> &mut MidpObjectArena;
-    fn ui(&self) -> Option<&UiState> {
-        None
-    }
-    fn ui_mut(&mut self) -> Option<&mut UiState> {
-        None
-    }
-    fn player_objects(&self) -> &[ObjectId];
-    fn player_objects_mut(&mut self) -> &mut Vec<ObjectId>;
-    fn renderer_3d_mut(&mut self) -> &mut Option<Renderer3dSlot>;
-    fn m3g_runtime_mut(&mut self) -> &mut Option<M3gRuntime>;
+
     fn uses_media_flag(&self) -> bool {
         false
     }
-    /// Downcast helper for call sites that must split-borrow disjoint
-    /// profile fields (e.g. UI state and the 3D renderer) in one call.
-    fn midp_mut(&mut self) -> Option<&mut MidpProfileState> {
-        self.as_any_mut().downcast_mut()
+
+    fn foreground_override(&self) -> Option<bool> {
+        None
     }
-    /// Whether this profile currently holds a UI session. Used only for
-    /// cross-implementation equality, mirroring the pre-trait field compare.
-    fn has_ui(&self) -> bool {
-        false
+
+    fn set_foreground_override(&mut self, _value: Option<bool>) {}
+
+    fn initialize_instance(
+        &mut self,
+        _id: ObjectId,
+        _class: ClassId,
+        fields: Vec<Value>,
+        _environment: &ClassEnvironment,
+    ) -> ObjectBody {
+        ObjectBody::Instance(fields)
     }
+
     fn fork_detached(&self) -> Box<dyn VmProfile>;
     fn state_eq(&self, other: &dyn VmProfile) -> bool;
 }
 
-/// Zero-state profile for pure CLDC programs and reference preparations.
-#[derive(Debug, Default)]
-pub(in crate::execution) struct NoProfile {
-    arena: MidpObjectArena,
-    player_objects: Vec<ObjectId>,
-    renderer_3d: Option<Renderer3dSlot>,
-    m3g_runtime: Option<M3gRuntime>,
+/// Prepared programs carry a factory so construction never infers a profile from class indices.
+#[derive(Clone, Copy)]
+pub(in crate::execution) struct ProfileFactory {
+    name: &'static str,
+    create: fn(&IntProgram) -> Box<dyn VmProfile>,
 }
+
+impl ProfileFactory {
+    pub(in crate::execution) const fn new(
+        name: &'static str,
+        create: fn(&IntProgram) -> Box<dyn VmProfile>,
+    ) -> Self {
+        Self { name, create }
+    }
+
+    pub(in crate::execution) fn create(self, program: &IntProgram) -> Box<dyn VmProfile> {
+        (self.create)(program)
+    }
+}
+
+impl Default for ProfileFactory {
+    fn default() -> Self {
+        Self::new("cldc", |_| Box::new(NoProfile))
+    }
+}
+
+impl Debug for ProfileFactory {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name)
+    }
+}
+
+impl PartialEq for ProfileFactory {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+    }
+}
+
+impl Eq for ProfileFactory {}
+
+/// Zero-state profile for pure CLDC programs.
+#[derive(Debug, Default)]
+pub(in crate::execution) struct NoProfile;
 
 impl VmProfile for NoProfile {
     fn as_any(&self) -> &dyn Any {
@@ -69,40 +88,11 @@ impl VmProfile for NoProfile {
         self
     }
 
-    fn arena(&self) -> &MidpObjectArena {
-        &self.arena
-    }
-
-    fn arena_mut(&mut self) -> &mut MidpObjectArena {
-        &mut self.arena
-    }
-
-    fn player_objects(&self) -> &[ObjectId] {
-        &self.player_objects
-    }
-
-    fn player_objects_mut(&mut self) -> &mut Vec<ObjectId> {
-        &mut self.player_objects
-    }
-
-    fn renderer_3d_mut(&mut self) -> &mut Option<Renderer3dSlot> {
-        &mut self.renderer_3d
-    }
-
-    fn m3g_runtime_mut(&mut self) -> &mut Option<M3gRuntime> {
-        &mut self.m3g_runtime
-    }
-
     fn fork_detached(&self) -> Box<dyn VmProfile> {
-        Box::new(Self {
-            arena: self.arena.clone(),
-            player_objects: self.player_objects.clone(),
-            renderer_3d: None,
-            m3g_runtime: None,
-        })
+        Box::new(Self)
     }
 
     fn state_eq(&self, other: &dyn VmProfile) -> bool {
-        self.arena == *other.arena() && !other.has_ui()
+        other.type_id() == TypeId::of::<Self>()
     }
 }

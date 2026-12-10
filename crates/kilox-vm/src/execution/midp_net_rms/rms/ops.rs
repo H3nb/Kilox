@@ -454,7 +454,7 @@ impl IntMachine {
         }
         let slot = self
             .profile
-            .arena_mut()
+            .arena_mut()?
             .insert_record_store(RecordStoreProfile {
                 name,
                 opens: 1,

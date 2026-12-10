@@ -43,7 +43,7 @@ impl IntMachine {
         };
         let Some((state, image)) = self
             .profile
-            .arena_mut()
+            .arena_mut()?
             .bind_graphics_and_image_mut(graphics_slot, image_slot)
         else {
             unreachable!("validated Graphics target")
@@ -119,7 +119,7 @@ impl IntMachine {
         };
         let Some((state, image)) = self
             .profile
-            .arena_mut()
+            .arena_mut()?
             .bind_graphics_and_image_mut(graphics_slot, image_slot)
         else {
             unreachable!("validated Graphics target")

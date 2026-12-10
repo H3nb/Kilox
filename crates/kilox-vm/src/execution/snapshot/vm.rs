@@ -11,7 +11,6 @@ use std::collections::{BTreeMap, VecDeque};
 use super::objects::{write_class_id, write_heap, write_opt_object_id, write_value, RestoredHeap};
 use super::ui::write_ui_state;
 use crate::execution::midp_ui::ui;
-use crate::execution::natives;
 use crate::execution::vm::{
     class_init, next_host_object_scope, ExecutionError, HostBindingState, IntFrame, MachineOutcome,
     MonitorRecord, ObjectId, SchedulerBlock, SchedulerContext, SchedulerFailure, SchedulerMachine,
@@ -140,7 +139,7 @@ impl SchedulerMachine {
             .profile
             .m3g_runtime_mut()
             .as_ref()
-            .is_some_and(natives::m3g::M3gRuntime::has_bound_target)
+            .is_some_and(|runtime| runtime.has_bound_target())
         {
             return Err(SnapshotError::UnresolvedRenderPass);
         }
@@ -273,11 +272,14 @@ impl SchedulerMachine {
         engine.exited_method_monitors.clear();
         let object_count = staged.heap.heap.len();
         engine.objects = staged.heap.heap;
-        *engine.profile.arena_mut() = staged.heap.arena;
+        if let Some(profile) = engine.profile.midp_mut() {
+            profile.arena = staged.heap.arena;
+            profile.player_objects = staged.heap.player_objects;
+            profile.ui = staged.ui.map(|ui| ui.with_rebuilt_forms(&engine.objects));
+        }
         engine.string_bytes = staged.heap.string_bytes;
         engine.image_bytes = staged.heap.image_bytes;
         engine.fixed_array_bytes = staged.heap.fixed_array_bytes;
-        engine.midp_profile_mut().player_objects = staged.heap.player_objects;
         engine.user_instance_field_slots_total =
             Some((object_count, staged.heap.user_instance_field_slots));
         engine.literal_string_ids = staged.literal_string_ids;
@@ -294,7 +296,6 @@ impl SchedulerMachine {
         engine.pending_host_call = None;
         engine.next_request_sequence = staged.next_request_sequence;
         engine.host_binding = staged.host_binding;
-        engine.midp_profile_mut().ui = staged.ui.map(|ui| ui.with_rebuilt_forms(&engine.objects));
         engine.host_object_scope = next_host_object_scope();
         if let Some(m3g) = engine.profile.m3g_runtime_mut() {
             m3g.clear_bound_target();

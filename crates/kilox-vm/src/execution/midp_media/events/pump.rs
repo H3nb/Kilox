@@ -62,7 +62,7 @@ impl SchedulerMachine {
             })?;
             let state = player_mut(
                 &self.engine.objects,
-                self.engine.profile.arena_mut(),
+                self.engine.profile.arena_mut()?,
                 player,
             )?;
             state.events.pending.pop_front();
@@ -163,7 +163,7 @@ impl SchedulerMachine {
             })?;
         player_mut(
             &self.engine.objects,
-            self.engine.profile.arena_mut(),
+            self.engine.profile.arena_mut()?,
             player,
         )?
         .events

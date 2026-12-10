@@ -274,6 +274,11 @@ impl SchedulerMachine {
             None
         };
         let executed_steps = dec.read_u64()?;
+        if self.engine.profile.midp().is_none()
+            && (ui.is_some() || heap.arena != Default::default())
+        {
+            return Err(SnapshotError::InvalidState);
+        }
 
         Ok(StagedSchedulerSnapshot {
             frames,

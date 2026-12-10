@@ -130,7 +130,7 @@ impl Info {
                     if let Some((crate::execution::vm::TAG_IMAGE, slot)) =
                         crate::execution::vm::profile_handle(&machine.objects[index].body)
                     {
-                        if let Some(image) = machine.profile.arena_mut().image_mut(slot) {
+                        if let Some(image) = machine.profile.arena_mut()?.image_mut(slot) {
                             if let Some(surface) = image.render_surface() {
                                 let _ = screen.read_offscreen(image_id.0, surface)?;
                             }
@@ -235,7 +235,7 @@ impl Info {
                     Some((crate::execution::vm::TAG_IMAGE, slot)) => slot,
                     _ => return Err(ExecutionError::InvalidHeapState),
                 };
-                let Some(image) = machine.profile.arena_mut().image_mut(image_slot) else {
+                let Some(image) = machine.profile.arena_mut()?.image_mut(image_slot) else {
                     return Err(ExecutionError::InvalidHeapState);
                 };
                 let depth_id = machine.objects[index].id;

@@ -165,46 +165,13 @@ pub enum Step {
     AlreadyUncaught(ObjectId),
 }
 
-impl IntMachine {
-    pub(in crate::execution) fn midp_profile(&self) -> Option<&MidpProfileState> {
-        self.profile.as_any().downcast_ref()
-    }
-
-    /// Returns the MIDP profile state, installing a default one when the
-    /// machine currently runs without a profile (pure CLDC preparation).
-    pub(in crate::execution) fn midp_profile_mut(&mut self) -> &mut MidpProfileState {
-        if self
-            .profile
-            .as_any()
-            .downcast_ref::<MidpProfileState>()
-            .is_none()
-        {
-            self.profile = Box::new(MidpProfileState::default());
-        }
-        match self.profile.as_any_mut().downcast_mut::<MidpProfileState>() {
-            Some(state) => state,
-            // Unreachable: a non-MIDP profile was replaced above. Leak a
-            // detached default rather than panicking on this total API.
-            None => Box::leak(Box::new(MidpProfileState::default())),
-        }
-    }
-
-    /// Installs a host-provided 3D rendering backend shared by M3G, OpenGL ES 1.1,
-    /// and Mascot Capsule v3. Replaces any previously installed backend.
-    pub fn set_renderer_3d(&mut self, renderer: Box<dyn kilox_host::Renderer3d + Send>) {
-        self.midp_profile_mut().renderer_3d = Some(natives::Renderer3dSlot::new(renderer));
-    }
-}
-
 impl SchedulerMachine {
     pub(in crate::execution) fn foreground_override(&self) -> Option<bool> {
-        self.engine
-            .midp_profile()
-            .and_then(|state| state.ui_foreground_override)
+        self.engine.profile.foreground_override()
     }
 
     pub(in crate::execution) fn set_foreground_override(&mut self, value: Option<bool>) {
-        self.engine.midp_profile_mut().ui_foreground_override = value;
+        self.engine.profile.set_foreground_override(value);
     }
 
     /// Installs a host-provided 3D rendering backend shared by M3G, OpenGL ES 1.1,

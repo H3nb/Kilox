@@ -73,7 +73,7 @@ impl IntMachine {
                 let id = self.available_object_id()?;
                 let slot = self
                     .profile
-                    .arena_mut()
+                    .arena_mut()?
                     .insert_display(DisplayProfile { midlet: receiver });
                 self.push_non_user_object(ObjectRecord {
                     id,
@@ -259,7 +259,7 @@ impl IntMachine {
                 displayable::set_title(
                     &self.program,
                     &mut self.objects,
-                    self.profile.arena_mut(),
+                    self.profile.arena_mut()?,
                     receiver,
                     title,
                 );
@@ -311,7 +311,7 @@ impl IntMachine {
                 displayable::set_ticker(
                     &self.program,
                     &mut self.objects,
-                    self.profile.arena_mut(),
+                    self.profile.arena_mut()?,
                     receiver,
                     ticker,
                 );
@@ -331,7 +331,8 @@ impl IntMachine {
                     )?)
                 };
                 let display = ui.screen.dimensions();
-                if let Some(form) = form::get_mut(&self.objects, self.profile.arena_mut(), receiver)
+                if let Some(form) =
+                    form::get_mut(&self.objects, self.profile.arena_mut()?, receiver)
                 {
                     register_command(
                         call,

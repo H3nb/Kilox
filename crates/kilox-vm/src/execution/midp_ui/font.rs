@@ -397,7 +397,7 @@ impl IntMachine {
             return Ok(Value::Object(object.id));
         }
         self.reserve_lcdui_object()?;
-        let slot = self.profile.arena_mut().insert_font(spec);
+        let slot = self.profile.arena_mut()?.insert_font(spec);
         Ok(self.commit_lcdui_object(
             self.midp_id(MidpClass::Font),
             ObjectBody::ProfileHandle {
@@ -502,7 +502,7 @@ impl IntMachine {
             let units_copy: Option<Vec<u16>> = if self
                 .profile
                 .renderer_3d_mut()
-                .as_deref_mut()
+                .map(|renderer| &mut **renderer)
                 .and_then(kilox_host::Renderer3d::resident_screen)
                 .is_some_and(|s| s.supports_2d_commands())
             {
@@ -530,7 +530,7 @@ impl IntMachine {
             let (_, image_slot) = profile_handle(&self.objects[image].body)
                 .filter(|(tag, _)| *tag == TAG_IMAGE)
                 .unwrap_or_else(|| unreachable!("validated image"));
-            let Some(img) = self.profile.arena_mut().image_mut(image_slot) else {
+            let Some(img) = self.profile.arena_mut()?.image_mut(image_slot) else {
                 unreachable!("validated image");
             };
             let graphics = img
