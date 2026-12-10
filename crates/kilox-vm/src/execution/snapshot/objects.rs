@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Binary serialization and validation for VM `ClassId`, `Value`, `ObjectHeap`,
-//! `ObjectBody` (all 18 variants), `UiState`, and `IntProgram::layout_digest`.
+//! `ObjectBody` (CLDC variants + `ProfileHandle`), the profile arena block,
+//! `UiState`, and `IntProgram::layout_digest`.
 
 mod arena;
 mod body;

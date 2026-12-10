@@ -427,6 +427,19 @@ fn snapshot_reopens_package_input_streams_and_rejects_corrupt_or_mismatched_inpu
         })
     );
 
+    // 4b. Legacy schema v2 snapshots are rejected cleanly (arena block moved
+    // out of the heap-record body codec in v3).
+    let mut legacy_v2 = valid[..valid.len() - 4].to_vec();
+    legacy_v2[8..12].copy_from_slice(&2u32.to_le_bytes());
+    legacy_v2.extend_from_slice(&crc32_ieee(&legacy_v2).to_le_bytes());
+    assert_eq!(
+        rt.restore_snapshot(&legacy_v2),
+        Err(SnapshotError::UnsupportedVersion {
+            found: 2,
+            expected: SNAPSHOT_SCHEMA_VERSION,
+        })
+    );
+
     // 5. Wrong envelope kind (HeadlessSession snapshot given to MidletRuntime) -> InvalidState
     assert_eq!(
         rt.restore_snapshot(&saved_session),
