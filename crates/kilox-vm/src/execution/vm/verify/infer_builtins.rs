@@ -38,7 +38,7 @@ impl MethodProgram {
             }
             Op::ProfileCall(ProfileCall::CommandInit(_)) => {
                 if !self.constructor
-                    || self.owner != MIDP_COMMAND
+                    || self.owner != environment.midp_id(MidpClass::Command)
                     || !out.constructor_super_initialized
                 {
                     return Err(error(instruction.pc, PrepareErrorKind::InvalidConstructor));
@@ -47,7 +47,7 @@ impl MethodProgram {
             }
             Op::ProfileCall(ProfileCall::GameCanvasInit) => {
                 if !self.constructor
-                    || self.owner != MIDP_GAME_CANVAS
+                    || self.owner != environment.midp_id(MidpClass::GameCanvas)
                     || self.name != b"<init>"
                     || self.descriptor != b"(Z)V"
                     || !out.constructor_super_initialized
@@ -60,12 +60,16 @@ impl MethodProgram {
             }
             Op::ProfileCall(ProfileCall::GameCanvas(call)) => {
                 let (name, descriptor) = call.signature();
-                let result = call.result();
-                if self.owner != MIDP_GAME_CANVAS
+                let result = call.result(environment);
+                if self.owner != environment.midp_id(MidpClass::GameCanvas)
                     || self.constructor
                     || self.name != name
                     || self.descriptor != descriptor
-                    || self.parameters.as_slice() != call.parameters()
+                    || self
+                        .parameters
+                        .iter()
+                        .copied()
+                        .ne(call.parameters().iter().map(|arg| arg.resolve(environment)))
                     || self.return_type
                         != match result {
                             None => ReturnType::Void,
@@ -84,7 +88,7 @@ impl MethodProgram {
                 for parameter in call.parameters().iter().rev() {
                     if !assignable_to(
                         pop_type(&mut out.stack, instruction.pc)?,
-                        *parameter,
+                        parameter.resolve(environment),
                         environment,
                     ) {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
@@ -92,7 +96,7 @@ impl MethodProgram {
                 }
                 if !assignable_to(
                     pop_type(&mut out.stack, instruction.pc)?,
-                    ValueType::Reference(MIDP_GAME_CANVAS),
+                    ValueType::Reference(environment.midp_id(MidpClass::GameCanvas)),
                     environment,
                 ) {
                     return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
@@ -107,14 +111,14 @@ impl MethodProgram {
                 let parameters = call.parameters(environment).ok_or_else(|| {
                     error(instruction.pc, PrepareErrorKind::InvalidMethodReference)
                 })?;
-                let result = call.result();
+                let result = call.result(environment);
                 let return_type = match result {
                     None => ReturnType::Void,
                     Some(ValueType::Int) => ReturnType::Int,
                     Some(ValueType::Reference(class)) => ReturnType::Reference(class),
                     _ => unreachable!("Form result"),
                 };
-                if !call.belongs_to(self.owner)
+                if !call.belongs_to(self.owner, environment)
                     || self.name != name
                     || self.descriptor != descriptor
                     || self.parameters != parameters
@@ -180,7 +184,7 @@ impl MethodProgram {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
                 }
-                if let Some(receiver_class) = call.receiver_class() {
+                if let Some(receiver_class) = call.receiver_class(environment) {
                     if !assignable_to(
                         pop_type(&mut out.stack, instruction.pc)?,
                         ValueType::Reference(receiver_class),
@@ -340,7 +344,7 @@ impl MethodProgram {
             Op::ProfileCall(ProfileCall::CommandCall(call)) => {
                 if !assignable_to(
                     pop_type(&mut out.stack, instruction.pc)?,
-                    ValueType::Reference(MIDP_COMMAND),
+                    ValueType::Reference(environment.midp_id(MidpClass::Command)),
                     environment,
                 ) {
                     return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
@@ -349,7 +353,7 @@ impl MethodProgram {
                 vec![index + 1]
             }
             Op::ProfileCall(ProfileCall::Media(call)) => {
-                if !media::generated(self) {
+                if !media::generated(self, environment) {
                     return Err(error(
                         instruction.pc,
                         PrepareErrorKind::InvalidMethodReference,
@@ -399,7 +403,7 @@ impl MethodProgram {
                 if !call.is_static()
                     && !assignable_to(
                         pop_type(&mut out.stack, instruction.pc)?,
-                        ValueType::Reference(MIDP_RECORD_STORE),
+                        ValueType::Reference(environment.midp_id(MidpClass::RecordStore)),
                         environment,
                     )
                 {
@@ -419,7 +423,11 @@ impl MethodProgram {
                 }
                 if !call.is_static() {
                     let receiver = pop_type(&mut out.stack, instruction.pc)?;
-                    if !assignable_to(receiver, ValueType::Reference(call.owner()), environment) {
+                    if !assignable_to(
+                        receiver,
+                        ValueType::Reference(call.owner(environment)),
+                        environment,
+                    ) {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
                 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::execution::vm::MidpClass;
 use kilox_host::audio::{AudioFormat, MAX_DECODED_AUDIO_BYTES, MAX_ENCODED_AUDIO_BYTES};
 
 use crate::class_library::string::JavaString;
@@ -21,8 +22,8 @@ use super::stream;
 use super::tone;
 use super::{
     audio_bytes_for_players, get, player_mut, Call, MediaClip, Player, AAC, CONTENT_TYPES,
-    DEVICE_LOCATOR, INVALID, LOCATOR, MEDIA_ERROR, MIDI, MIDI_DEVICE_LOCATOR, PCM,
-    TONE_DEVICE_LOCATOR, TONE_SEQ, UNSUPPORTED, WRONG_STATE,
+    DEVICE_LOCATOR, INVALID, LOCATOR, MIDI, MIDI_DEVICE_LOCATOR, TONE_DEVICE_LOCATOR, TONE_SEQ,
+    WRONG_STATE,
 };
 
 impl IntMachine {
@@ -51,7 +52,7 @@ impl IntMachine {
         .saturating_add(clip.audio_bytes())
             > MAX_DECODED_AUDIO_BYTES
         {
-            return Err(UNSUPPORTED);
+            return Err(self.unsupported_media());
         }
         self.objects
             .try_reserve(1)
@@ -63,7 +64,7 @@ impl IntMachine {
             .insert_player(Player::new(clip, source, metadata));
         self.push_non_user_object(ObjectRecord {
             id,
-            class: PCM,
+            class: self.midp_id(MidpClass::PcmPlayer),
             construction_complete: true,
             throwable_trace: None,
             body: ObjectBody::ProfileHandle {
@@ -82,7 +83,7 @@ impl IntMachine {
         source: Option<ObjectId>,
         services: Option<&dyn SessionServiceHandler>,
     ) -> Result<Value, StringFault> {
-        let map_error = |error| media_decode_fault(error, MEDIA_ERROR);
+        let map_error = |error| media_decode_fault(error, self.midp_id(MidpClass::MediaException));
         let (clip, metadata) = match expected {
             Some(MediaFormat::ToneSequence) => {
                 let mut signed = Vec::new();
@@ -100,7 +101,12 @@ impl IntMachine {
                     Some(MediaFormat::Encoded(format)) => Some(format),
                     _ => None,
                 };
-                let clip = decode_audio(services, bytes, hint, MEDIA_ERROR)?;
+                let clip = decode_audio(
+                    services,
+                    bytes,
+                    hint,
+                    self.midp_id(MidpClass::MediaException),
+                )?;
                 let metadata = controls::extract_player_metadata(services, bytes, hint);
                 (clip, metadata)
             }
@@ -108,7 +114,7 @@ impl IntMachine {
         if services.and_then(SessionServiceHandler::aac_playback_supported) == Some(false)
             && matches!(clip, MediaClip::Aac(_))
         {
-            return Err(UNSUPPORTED);
+            return Err(self.unsupported_media());
         }
         self.install_clip_with_metadata(clip, source, metadata)
     }
@@ -241,8 +247,8 @@ impl IntMachine {
         if value == Value::Null {
             return Err(INVALID);
         }
-        let locator =
-            String::from_utf16(self.string_value(value)?.as_units()).map_err(|_| UNSUPPORTED)?;
+        let locator = String::from_utf16(self.string_value(value)?.as_units())
+            .map_err(|_| self.unsupported_media())?;
         if locator.eq_ignore_ascii_case(TONE_DEVICE_LOCATOR) {
             return Ok(ParsedLocator::ToneDevice);
         }
@@ -251,13 +257,13 @@ impl IntMachine {
         }
         let raw_path = locator
             .strip_prefix("resource:/")
-            .ok_or(UNSUPPORTED)?
+            .ok_or(self.unsupported_media())?
             .trim_start_matches('/');
         if raw_path.is_empty()
             || raw_path.ends_with(".class")
             || raw_path.len() > crate::archive::MAX_NAME_BYTES
         {
-            return Err(UNSUPPORTED);
+            return Err(self.unsupported_media());
         }
         Ok(ParsedLocator::Resource(raw_path.to_owned()))
     }
@@ -361,7 +367,7 @@ impl IntMachine {
         } else if smaf_type(text) {
             Ok(Some(MediaFormat::Encoded(AudioFormat::Smaf)))
         } else {
-            Err(UNSUPPORTED)
+            Err(self.unsupported_media())
         }
     }
 }

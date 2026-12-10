@@ -372,6 +372,10 @@ fn profile_arena_round_trips_after_sweeping_its_last_slot() -> Result<(), Box<dy
 
 #[test]
 fn owned_graphics_and_display_edges_mark_their_heap_targets() {
+    let mut environment = ClassEnvironment::test_environment();
+    environment.enable_lcdui_objects();
+    environment.enable_midlet();
+    environment.enable_ui();
     let midlet = ObjectId(1);
     let display = ObjectId(2);
     let image_id = ObjectId(3);
@@ -399,14 +403,14 @@ fn owned_graphics_and_display_edges_mark_their_heap_targets() {
     let objects = vec![
         ObjectRecord {
             id: midlet,
-            class: MIDP_MIDLET,
+            class: environment.midp_id(MidpClass::Midlet),
             construction_complete: true,
             throwable_trace: None,
             body: ObjectBody::Instance(Vec::new()),
         },
         ObjectRecord {
             id: display,
-            class: MIDP_DISPLAY,
+            class: environment.midp_id(MidpClass::Display),
             construction_complete: true,
             throwable_trace: None,
             body: ObjectBody::ProfileHandle {
@@ -416,7 +420,7 @@ fn owned_graphics_and_display_edges_mark_their_heap_targets() {
         },
         ObjectRecord {
             id: image_id,
-            class: MIDP_IMAGE,
+            class: environment.midp_id(MidpClass::Image),
             construction_complete: true,
             throwable_trace: None,
             body: ObjectBody::ProfileHandle {
@@ -426,7 +430,7 @@ fn owned_graphics_and_display_edges_mark_their_heap_targets() {
         },
         ObjectRecord {
             id: image_graphics,
-            class: MIDP_GRAPHICS,
+            class: environment.midp_id(MidpClass::Graphics),
             construction_complete: true,
             throwable_trace: None,
             body: ObjectBody::ProfileHandle {
@@ -436,14 +440,14 @@ fn owned_graphics_and_display_edges_mark_their_heap_targets() {
         },
         ObjectRecord {
             id: canvas,
-            class: MIDP_CANVAS,
+            class: environment.midp_id(MidpClass::Canvas),
             construction_complete: true,
             throwable_trace: None,
             body: ObjectBody::Instance(Vec::new()),
         },
         ObjectRecord {
             id: screen_graphics,
-            class: MIDP_GRAPHICS,
+            class: environment.midp_id(MidpClass::Graphics),
             construction_complete: true,
             throwable_trace: None,
             body: ObjectBody::ProfileHandle {
@@ -460,7 +464,6 @@ fn owned_graphics_and_display_edges_mark_their_heap_targets() {
         },
     ];
     let objects = super::heap::ObjectHeap::from_vec(objects);
-    let environment = ClassEnvironment::test_environment();
     let mut marker = Marker::new(&objects, &arena, &environment, None).unwrap();
     marker.object(display).unwrap();
     marker.object(image_graphics).unwrap();
@@ -472,17 +475,24 @@ fn owned_graphics_and_display_edges_mark_their_heap_targets() {
 
 #[test]
 fn canvas_commands_and_listener_are_heap_edges() {
-    let objects = [MIDP_CANVAS, MIDP_COMMAND, ClassId::User(0)]
-        .into_iter()
-        .enumerate()
-        .map(|(index, class)| ObjectRecord {
-            id: ObjectId(index as u64 + 1),
-            class,
-            construction_complete: true,
-            throwable_trace: None,
-            body: ObjectBody::Instance(Vec::new()),
-        })
-        .collect::<Vec<_>>();
+    let mut environment = ClassEnvironment::test_environment();
+    environment.enable_ui();
+    command::register_classes(&mut environment);
+    let objects = [
+        environment.midp_id(MidpClass::Canvas),
+        environment.midp_id(MidpClass::Command),
+        ClassId::User(0),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, class)| ObjectRecord {
+        id: ObjectId(index as u64 + 1),
+        class,
+        construction_complete: true,
+        throwable_trace: None,
+        body: ObjectBody::Instance(Vec::new()),
+    })
+    .collect::<Vec<_>>();
     let mut ui = ui::UiState::new(Surface::new(1, 1, 0xff00_0000).unwrap());
     let mut canvas = ui::CanvasState::new(ObjectId(1));
     canvas.commands.push(ObjectId(2));
@@ -491,7 +501,6 @@ fn canvas_commands_and_listener_are_heap_edges() {
 
     let objects = super::heap::ObjectHeap::from_vec(objects);
     let arena = MidpObjectArena::new();
-    let environment = ClassEnvironment::test_environment();
     let mut marker = Marker::new(&objects, &arena, &environment, None).unwrap();
     marker.object(ObjectId(1)).unwrap();
     assert_eq!(marker.finish(Some(&ui)).unwrap().reclaimed, 0);

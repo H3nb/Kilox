@@ -153,7 +153,9 @@ impl IntMachine {
                         program
                             .methods
                             .get(target)
-                            .and_then(http_connection::native_call)
+                            .and_then(|method| {
+                                http_connection::native_call(method, &program.class_environment)
+                            })
                             .is_some()
                     })
                 {
@@ -174,14 +176,7 @@ impl IntMachine {
             })
             .collect();
         let hot_methods = hot_ops::compile_program(&program);
-        let profile: Box<dyn VmProfile> = if program
-            .class_environment
-            .users
-            .iter()
-            .any(|info| {
-                !is_placeholder_name(&info.name)
-                    && matches!(info.id, ClassId::User(index) if usize::from(index) >= program.class_environment.guest_offset && program.class_environment.guest_offset > 0)
-            }) {
+        let profile: Box<dyn VmProfile> = if program.class_environment.guest_offset > 0 {
             Box::new(MidpProfileState {
                 uses_media,
                 ..MidpProfileState::default()

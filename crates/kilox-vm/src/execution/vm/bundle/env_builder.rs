@@ -53,8 +53,8 @@ pub(in crate::execution) fn build_class_environment_with_guest_count(
     }
 
     let mut environment = ClassEnvironment::bootstrap();
+    environment.enable_lcdui_objects();
     environment.guest_class_count = guest_class_count;
-    environment.guest_offset = 200;
     environment.library_field_count = class_files[guest_class_count..]
         .iter()
         .map(|class| class.fields.len())
@@ -140,6 +140,7 @@ pub(in crate::execution) fn build_class_environment_with_guest_count(
             environment.enable_midlet_state_change_exception();
         }
     }
+    environment.guest_offset = environment.users.len();
     environment
         .users
         .try_reserve_exact(class_files.len())
@@ -184,12 +185,14 @@ pub(in crate::execution) fn build_class_environment_with_guest_count(
         {
             return Err(error(0, PrepareErrorKind::InvalidClassReference));
         }
-        let id = ClassId::User(u16::try_from(index + 200).map_err(|_| {
-            error(
-                0,
-                PrepareErrorKind::UnsupportedMethod("class bundle count limit"),
-            )
-        })?);
+        let id = ClassId::User(
+            u16::try_from(index + environment.guest_offset).map_err(|_| {
+                error(
+                    0,
+                    PrepareErrorKind::UnsupportedMethod("class bundle count limit"),
+                )
+            })?,
+        );
         let is_interface = class.access_flags & ACC_INTERFACE != 0;
         if is_interface && class.access_flags & ACC_ABSTRACT == 0 {
             return Err(error(0, PrepareErrorKind::InvalidClassAccessFlags));
@@ -203,21 +206,17 @@ pub(in crate::execution) fn build_class_environment_with_guest_count(
             interfaces: Vec::new(),
             is_interface,
             is_abstract: class.access_flags & ACC_ABSTRACT != 0,
+            profile_backed_fields: false,
             instance_field_count: 0,
             instance_layout: Vec::new(),
             declared_fields: Vec::new(),
             methods: Vec::new(),
         };
-        let slot = environment.guest_offset + index;
-        while environment.users.len() <= slot {
-            let next = environment.users.len() as u16;
-            environment.users.push(placeholder_class(next));
-        }
-        environment.users[slot] = info;
+        environment.users.push(info);
     }
 
     for (index, class) in class_files.iter().enumerate() {
-        let id = ClassId::User((index + 200) as u16);
+        let id = ClassId::User((index + environment.guest_offset) as u16);
         let this_name = class.class_name_bytes().unwrap_or(b"<unknown>");
         let is_interface = environment.class(id).expect("inserted class").is_interface;
         let superclass = if class.super_class == 0 {
@@ -241,9 +240,17 @@ pub(in crate::execution) fn build_class_environment_with_guest_count(
                 return Err(error(0, PrepareErrorKind::InvalidClassReference));
             }
             if index < guest_class_count
-                && (is_lcdui_object_class(parent)
-                    || matches!(parent, MIDP_DISPLAY | MIDP_DISPLAYABLE)
-                    || matches!(parent, MIDP_SCREEN | MIDP_ITEM))
+                && (is_lcdui_object_class(parent, &environment)
+                    || [
+                        environment.midp_id(MidpClass::Display),
+                        environment.midp_id(MidpClass::Displayable),
+                    ]
+                    .contains(&parent)
+                    || [
+                        environment.midp_id(MidpClass::Screen),
+                        environment.midp_id(MidpClass::Item),
+                    ]
+                    .contains(&parent))
             {
                 diagnostics::record_prepare_detail(format!(
                     "class '{}' cannot subclass platform class '{}'",
@@ -313,7 +320,7 @@ pub(in crate::execution) fn build_class_environment_with_guest_count(
         0
     };
     for (class_index, class) in class_files.iter().enumerate() {
-        let owner = ClassId::User((class_index + 200) as u16);
+        let owner = ClassId::User((class_index + environment.guest_offset) as u16);
         let owner_name = class.class_name_bytes().unwrap_or(b"<unknown>");
         let class_fields_start = fields.len();
         // ByteArrayOutputStream's layout has always shared the bundle field quota.
@@ -410,7 +417,7 @@ pub(in crate::execution) fn build_class_environment_with_guest_count(
 
     let mut declared_method_count = 0usize;
     for (class_index, class) in class_files.iter().enumerate() {
-        let owner = ClassId::User((class_index + 200) as u16);
+        let owner = ClassId::User((class_index + environment.guest_offset) as u16);
         let owner_is_interface = environment.class(owner).expect("known owner").is_interface;
         if class_index < guest_class_count {
             if class.methods.len() > limits.methods.saturating_sub(declared_method_count) {
@@ -649,14 +656,11 @@ pub(in crate::execution) fn rebuild_instance_layouts(
     fields: &mut [FieldProgram],
 ) -> Result<(), PrepareError> {
     for index in bundle_hierarchy_order(environment)? {
-        if crate::execution::vm::is_placeholder_name(&environment.users[index].name) {
-            continue;
-        }
         let info = &environment.users[index];
-        let mut layout = info
-            .superclass
-            .and_then(|parent| environment.class(parent))
-            .map_or_else(Vec::new, |parent| parent.instance_layout.clone());
+        let parent = info.superclass.and_then(|parent| environment.class(parent));
+        let profile_backed_fields =
+            info.profile_backed_fields || parent.is_some_and(|class| class.profile_backed_fields);
+        let mut layout = parent.map_or_else(Vec::new, |parent| parent.instance_layout.clone());
         for &field_id in &info.declared_fields {
             let field = &mut fields[field_id];
             if !field.is_static {
@@ -665,6 +669,7 @@ pub(in crate::execution) fn rebuild_instance_layouts(
             }
         }
         let class = &mut environment.users[index];
+        class.profile_backed_fields = profile_backed_fields;
         class.instance_field_count = layout.len();
         class.instance_layout = layout;
     }

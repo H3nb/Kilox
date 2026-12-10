@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::execution::vm::MidpClass;
 use kilox_host::vfs::{wildcard_match, MAX_VFS_DEPTH};
 use kilox_host::{VfsAttributePatch, VfsEntryKind, VfsError};
 
@@ -7,7 +8,6 @@ use crate::class_library::string::JavaString;
 use crate::execution::vm::NativeFault;
 use crate::execution::vm::{
     heap_object_mut, ClassId, ExecutionError, IntMachine, ObjectBody, SessionServiceHandler, Value,
-    MIDP_CONNECTION_NOT_FOUND_EXCEPTION,
 };
 
 use super::{
@@ -38,7 +38,7 @@ pub(super) fn open_check(
     frame_index: usize,
     services: Option<&dyn SessionServiceHandler>,
 ) -> Result<Option<Value>, NativeFault> {
-    let vfs = require_vfs(services)?;
+    let vfs = require_vfs(machine, services)?;
     let path = parse_url_arg(machine, frame_index, 0)?;
     let mode = local_int(machine, frame_index, 1)?;
     let access = vfs.permission(path.root());
@@ -56,7 +56,7 @@ pub(super) fn validate_stream(
     frame_index: usize,
     services: Option<&dyn SessionServiceHandler>,
 ) -> Result<Option<Value>, NativeFault> {
-    let vfs = require_vfs(services)?;
+    let vfs = require_vfs(machine, services)?;
     let path = parse_url_arg(machine, frame_index, 0)?;
     let write = local_int(machine, frame_index, 1)? != 0;
     let access = vfs.permission(path.root());
@@ -81,7 +81,7 @@ pub(super) fn stat_long(
     frame_index: usize,
     services: Option<&dyn SessionServiceHandler>,
 ) -> Result<Option<Value>, NativeFault> {
-    let vfs = require_vfs(services)?;
+    let vfs = require_vfs(machine, services)?;
     let path = parse_url_arg(machine, frame_index, 0)?;
     let kind = local_int(machine, frame_index, 1)?;
     let access = vfs.permission(path.root());
@@ -126,7 +126,7 @@ pub(super) fn directory_size(
     frame_index: usize,
     services: Option<&dyn SessionServiceHandler>,
 ) -> Result<Option<Value>, NativeFault> {
-    let vfs = require_vfs(services)?;
+    let vfs = require_vfs(machine, services)?;
     let path = parse_url_arg(machine, frame_index, 0)?;
     let include_subdirs = local_int(machine, frame_index, 1)? != 0;
     if !vfs.permission(path.root()).can_read() {
@@ -168,7 +168,7 @@ pub(super) fn list_dir(
     frame_index: usize,
     services: Option<&dyn SessionServiceHandler>,
 ) -> Result<Option<Value>, NativeFault> {
-    let vfs = require_vfs(services)?;
+    let vfs = require_vfs(machine, services)?;
     let path = parse_url_arg(machine, frame_index, 0)?;
     let filter = local_string(machine, frame_index, 1)?;
     let include_hidden = local_int(machine, frame_index, 2)? != 0;
@@ -200,7 +200,9 @@ pub(super) fn create_file(
     let now = now_millis(services.as_deref());
     let vfs = services
         .and_then(SessionServiceHandler::vfs_mut)
-        .ok_or(NativeFault::Guest(MIDP_CONNECTION_NOT_FOUND_EXCEPTION))?;
+        .ok_or(NativeFault::Guest(
+            machine.midp_id(MidpClass::ConnectionNotFoundException),
+        ))?;
     vfs.create_file(&path, now).map_err(map_vfs_error)?;
     Ok(None)
 }
@@ -214,7 +216,9 @@ pub(super) fn mkdir(
     let now = now_millis(services.as_deref());
     let vfs = services
         .and_then(SessionServiceHandler::vfs_mut)
-        .ok_or(NativeFault::Guest(MIDP_CONNECTION_NOT_FOUND_EXCEPTION))?;
+        .ok_or(NativeFault::Guest(
+            machine.midp_id(MidpClass::ConnectionNotFoundException),
+        ))?;
     vfs.mkdir(&path, now).map_err(map_vfs_error)?;
     Ok(None)
 }
@@ -227,7 +231,9 @@ pub(super) fn delete_entry(
     let path = parse_url_arg(machine, frame_index, 0)?;
     let vfs = services
         .and_then(SessionServiceHandler::vfs_mut)
-        .ok_or(NativeFault::Guest(MIDP_CONNECTION_NOT_FOUND_EXCEPTION))?;
+        .ok_or(NativeFault::Guest(
+            machine.midp_id(MidpClass::ConnectionNotFoundException),
+        ))?;
     vfs.delete(&path).map_err(map_vfs_error)?;
     Ok(None)
 }
@@ -241,7 +247,9 @@ pub(super) fn rename_entry(
     let new_name = local_string(machine, frame_index, 1)?;
     let vfs = services
         .and_then(SessionServiceHandler::vfs_mut)
-        .ok_or(NativeFault::Guest(MIDP_CONNECTION_NOT_FOUND_EXCEPTION))?;
+        .ok_or(NativeFault::Guest(
+            machine.midp_id(MidpClass::ConnectionNotFoundException),
+        ))?;
     let meta = vfs
         .stat(&path)
         .map_err(map_vfs_error)?
@@ -268,7 +276,9 @@ pub(super) fn truncate_file(
     let now = now_millis(services.as_deref());
     let vfs = services
         .and_then(SessionServiceHandler::vfs_mut)
-        .ok_or(NativeFault::Guest(MIDP_CONNECTION_NOT_FOUND_EXCEPTION))?;
+        .ok_or(NativeFault::Guest(
+            machine.midp_id(MidpClass::ConnectionNotFoundException),
+        ))?;
     vfs.truncate(&path, new_len as u64, now)
         .map_err(map_vfs_error)?;
     Ok(None)
@@ -299,7 +309,9 @@ pub(super) fn set_attr(
     };
     let vfs = services
         .and_then(SessionServiceHandler::vfs_mut)
-        .ok_or(NativeFault::Guest(MIDP_CONNECTION_NOT_FOUND_EXCEPTION))?;
+        .ok_or(NativeFault::Guest(
+            machine.midp_id(MidpClass::ConnectionNotFoundException),
+        ))?;
     vfs.set_attributes(&path, patch).map_err(map_vfs_error)?;
     Ok(None)
 }
@@ -309,7 +321,7 @@ pub(super) fn set_file_connection(
     frame_index: usize,
     services: Option<&dyn SessionServiceHandler>,
 ) -> Result<Option<Value>, NativeFault> {
-    let vfs = require_vfs(services)?;
+    let vfs = require_vfs(machine, services)?;
     let current = parse_url_arg(machine, frame_index, 0)?;
     let name = local_string(machine, frame_index, 1)?;
     let mode = local_int(machine, frame_index, 2)?;
@@ -368,7 +380,7 @@ pub(super) fn read_at(
     frame_index: usize,
     services: Option<&dyn SessionServiceHandler>,
 ) -> Result<Option<Value>, NativeFault> {
-    let vfs = require_vfs(services)?;
+    let vfs = require_vfs(machine, services)?;
     let path = parse_url_arg(machine, frame_index, 0)?;
     let offset = local_long(machine, frame_index, 1)?;
     if offset < 0 {
@@ -446,7 +458,9 @@ pub(super) fn write_at(
     let now = now_millis(services.as_deref());
     let vfs = services
         .and_then(SessionServiceHandler::vfs_mut)
-        .ok_or(NativeFault::Guest(MIDP_CONNECTION_NOT_FOUND_EXCEPTION))?;
+        .ok_or(NativeFault::Guest(
+            machine.midp_id(MidpClass::ConnectionNotFoundException),
+        ))?;
     let written = vfs
         .write_at(&path, offset as u64, &payload, now)
         .map_err(map_vfs_error)?;
@@ -461,7 +475,9 @@ pub(super) fn sync_file(
     let path = parse_url_arg(machine, frame_index, 0)?;
     let vfs = services
         .and_then(SessionServiceHandler::vfs_mut)
-        .ok_or(NativeFault::Guest(MIDP_CONNECTION_NOT_FOUND_EXCEPTION))?;
+        .ok_or(NativeFault::Guest(
+            machine.midp_id(MidpClass::ConnectionNotFoundException),
+        ))?;
     vfs.sync(&path).map_err(map_vfs_error)?;
     Ok(None)
 }

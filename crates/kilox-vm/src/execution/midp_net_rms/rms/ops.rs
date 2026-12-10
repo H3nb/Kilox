@@ -2,12 +2,11 @@
 use super::super::rms_binding::{RmsCall, EVENTS_CLASS_NAME};
 use crate::class_library::string::JavaString;
 use crate::execution::cldc::strings::StringFault;
+use crate::execution::vm::MidpClass;
 use crate::execution::vm::{
     heap_object, heap_object_mut, ClassId, ExecutionError, IntFrame, IntMachine, MachineOutcome,
     ObjectBody, ObjectId, ObjectRecord, RecordStoreProfile, SchedulerInstructionContext,
-    SessionServiceHandler, Step, TraceCategory, Value, MAX_FRAMES,
-    MIDP_INVALID_RECORD_ID_EXCEPTION, MIDP_RECORD_STORE, MIDP_RECORD_STORE_EXCEPTION,
-    MIDP_RECORD_STORE_NOT_FOUND_EXCEPTION, MIDP_RECORD_STORE_NOT_OPEN_EXCEPTION, TAG_RECORD_STORE,
+    SessionServiceHandler, Step, TraceCategory, Value, MAX_FRAMES, TAG_RECORD_STORE,
 };
 use crate::records::RecordError;
 
@@ -61,6 +60,7 @@ impl IntMachine {
             };
             let outcome = match &result {
                 Ok(_) => "ok".to_owned(),
+                Err(RmsFault::Profile(class)) => self.trace_class_name(self.midp_id(*class)),
                 Err(RmsFault::Guest(class)) => self.trace_class_name(*class),
                 Err(RmsFault::Host(err)) => format!("host error: {err:?}"),
             };
@@ -114,6 +114,9 @@ impl IntMachine {
                 }
                 Step::Advanced { next_pc: self.pc() }
             }
+            Err(RmsFault::Profile(class)) => {
+                self.throw_implicit_exception(self.midp_id(class), pc, owns_monitor)
+            }
             Err(RmsFault::Guest(class)) => self.throw_implicit_exception(class, pc, owns_monitor),
             Err(RmsFault::Host(reason)) => {
                 self.outcome = MachineOutcome::Failed(reason);
@@ -157,10 +160,10 @@ impl IntMachine {
             RmsCall::DeleteRecordStore => {
                 let name = self.rms_name(args[0])?;
                 if open_handle(&self.objects, self.profile.arena(), &name).is_some() {
-                    return Err(RmsFault::Guest(MIDP_RECORD_STORE_EXCEPTION));
+                    return Err(RmsFault::Profile(MidpClass::RecordStoreException));
                 }
                 if !records(services)?.store_names().any(|store| store == name) {
-                    return Err(RmsFault::Guest(MIDP_RECORD_STORE_NOT_FOUND_EXCEPTION));
+                    return Err(RmsFault::Profile(MidpClass::RecordStoreNotFoundException));
                 }
                 services.rms_mutate(RmsMutation::DeleteStore(&name))?;
                 return Ok(None);
@@ -251,13 +254,13 @@ impl IntMachine {
             return Err(ExecutionError::InvalidHeapState.into());
         };
         if store.opens == 0 {
-            return Err(RmsFault::Guest(MIDP_RECORD_STORE_NOT_OPEN_EXCEPTION));
+            return Err(RmsFault::Profile(MidpClass::RecordStoreNotOpenException));
         }
         if !records(services)?
             .store_names()
             .any(|existing| existing == store.name)
         {
-            return Err(RmsFault::Guest(MIDP_RECORD_STORE_NOT_OPEN_EXCEPTION));
+            return Err(RmsFault::Profile(MidpClass::RecordStoreNotOpenException));
         }
         if call == RmsCall::CloseRecordStore {
             let Some(store) = self.profile_record_store_mut(receiver) else {
@@ -333,7 +336,7 @@ impl IntMachine {
                     .rms_mutate(RmsMutation::DeleteRecord(name, int(args[1])? as u32))
                     .map_err(|error| match error {
                         RmsServiceError::Record(RecordError::LimitExceeded) => {
-                            RmsFault::Guest(MIDP_RECORD_STORE_EXCEPTION)
+                            RmsFault::Profile(MidpClass::RecordStoreException)
                         }
                         error => error.into(),
                     })?;
@@ -424,11 +427,11 @@ impl IntMachine {
     ) -> Result<ObjectId, RmsFault> {
         let exists = records(services)?.store_names().any(|store| store == name);
         if !exists && !create {
-            return Err(RmsFault::Guest(MIDP_RECORD_STORE_NOT_FOUND_EXCEPTION));
+            return Err(RmsFault::Profile(MidpClass::RecordStoreNotFoundException));
         }
         if let Some(id) = open_handle(&self.objects, self.profile.arena(), &name) {
             if !exists {
-                return Err(RmsFault::Guest(MIDP_RECORD_STORE_EXCEPTION));
+                return Err(RmsFault::Profile(MidpClass::RecordStoreException));
             }
             let Some(store) = self.profile_record_store_mut(id) else {
                 return Err(ExecutionError::InvalidHeapState.into());
@@ -436,7 +439,7 @@ impl IntMachine {
             store.opens = store
                 .opens
                 .checked_add(1)
-                .ok_or(RmsFault::Guest(MIDP_RECORD_STORE_EXCEPTION))?;
+                .ok_or(RmsFault::Profile(MidpClass::RecordStoreException))?;
             return Ok(id);
         }
         if self.objects.len() >= self.heap_limits.object_records {
@@ -459,7 +462,7 @@ impl IntMachine {
             });
         self.push_non_user_object(ObjectRecord {
             id,
-            class: MIDP_RECORD_STORE,
+            class: self.midp_id(MidpClass::RecordStore),
             construction_complete: true,
             throwable_trace: None,
             body: ObjectBody::ProfileHandle {
@@ -559,8 +562,8 @@ pub(super) fn read_record<'a>(
     let id = u32::try_from(int(id)?)
         .ok()
         .filter(|id| *id != 0)
-        .ok_or(RmsFault::Guest(MIDP_INVALID_RECORD_ID_EXCEPTION))?;
+        .ok_or(RmsFault::Profile(MidpClass::InvalidRecordIdException))?;
     records(services)?
         .get(name, id)
-        .ok_or(RmsFault::Guest(MIDP_INVALID_RECORD_ID_EXCEPTION))
+        .ok_or(RmsFault::Profile(MidpClass::InvalidRecordIdException))
 }

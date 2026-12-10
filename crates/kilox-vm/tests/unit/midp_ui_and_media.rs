@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use crate::execution::vm::MidpClass;
 
 #[test]
 fn sprite_reference_keeps_unrelated_display_bootstrap_dormant() {
@@ -26,12 +27,12 @@ fn sprite_reference_keeps_unrelated_display_bootstrap_dormant() {
         .by_name
         .contains_key(b"javax/microedition/lcdui/game/Sprite".as_slice()));
     for class in [
-        MIDP_DISPLAY,
-        MIDP_DISPLAYABLE,
-        MIDP_CANVAS,
-        MIDP_GAME_CANVAS,
+        MidpClass::Display,
+        MidpClass::Displayable,
+        MidpClass::Canvas,
+        MidpClass::GameCanvas,
     ] {
-        assert!(environment.class(class).is_none());
+        assert!(environment.midp_classes.get(class).is_none());
     }
 }
 

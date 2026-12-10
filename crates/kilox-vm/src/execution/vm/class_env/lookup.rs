@@ -2,12 +2,21 @@
 use super::super::*;
 
 impl super::ClassEnvironment {
+    pub(in crate::execution) fn register_profile_class(&mut self, mut info: ClassInfo) -> ClassId {
+        if let Some(id) = self.id_for_name(&info.name) {
+            return id;
+        }
+        // Profiles register a bounded set of built-ins before guest or classlib loading.
+        let id = ClassId::User(self.users.len() as u16);
+        info.id = id;
+        self.by_name.insert(info.name.clone(), id);
+        self.users.push(info);
+        id
+    }
+
     pub(in crate::execution) fn class(&self, id: ClassId) -> Option<&ClassInfo> {
         match id {
-            ClassId::User(index) => self
-                .users
-                .get(usize::from(index))
-                .filter(|info| !info.name.starts_with(b"\0")),
+            ClassId::User(index) => self.users.get(usize::from(index)),
             ClassId::TypedArray(index) => self
                 .typed_arrays
                 .get(usize::from(index))

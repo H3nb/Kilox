@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std::sync::Arc;
 
-use super::super::MIDP_FORM;
 use super::peephole::fuse_pair;
 use super::{
     boxed_integral, class_init, hot_helpers, http_connection, protected_field_receiver, ui,
@@ -296,7 +295,7 @@ fn lower_op(
         Op::ArrayCopy => HotOp::ArrayCopyFast,
         Op::GetStatic(field_id) => {
             let field = &program.fields[field_id];
-            if http_connection::static_string(field).is_some() {
+            if http_connection::static_string(field, &program.class_environment).is_some() {
                 return HotOp::Fallback;
             }
             let Ok(slot) = u16::try_from(field.slot) else {
@@ -348,11 +347,11 @@ fn lower_op(
             ) {
                 return HotOp::Fallback;
             }
-            // Form-backed instances keep their fields in the profile arena,
-            // which the hot loop cannot reach; use the slow interpreter.
+            // The hot loop only handles fields stored in the VM object record.
             if program
                 .class_environment
-                .is_class_assignable(symbolic_owner, MIDP_FORM)
+                .class(symbolic_owner)
+                .is_some_and(|class| class.profile_backed_fields)
             {
                 return HotOp::Fallback;
             }
@@ -376,10 +375,11 @@ fn lower_op(
             ) {
                 return HotOp::Fallback;
             }
-            // See `GetField`: arena-backed Form fields use the slow path.
+            // See `GetField`: profile-backed fields use the slow path.
             if program
                 .class_environment
-                .is_class_assignable(symbolic_owner, MIDP_FORM)
+                .class(symbolic_owner)
+                .is_some_and(|class| class.profile_backed_fields)
             {
                 return HotOp::Fallback;
             }
@@ -405,7 +405,8 @@ fn lower_op(
                 && program.class_environment.is_bundle_class(field.owner)
                 && !program
                     .class_environment
-                    .is_class_assignable(field.owner, MIDP_FORM)
+                    .class(field.owner)
+                    .is_some_and(|class| class.profile_backed_fields)
             {
                 return u32::try_from(field_id).map_or(HotOp::Fallback, HotOp::PutFieldRefFast);
             }
@@ -451,7 +452,7 @@ fn lower_op(
             if callee.is_static
                 && callee.native_hook.is_none()
                 && !uses_implicit_monitor(callee)
-                && ui::builtin_call(callee).is_none()
+                && ui::builtin_call(callee, &program.class_environment).is_none()
             {
                 u32::try_from(target).map_or(HotOp::Fallback, HotOp::CallStaticFast)
             } else {

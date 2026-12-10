@@ -261,10 +261,7 @@ fn rewrite_reference_new(
             PrepareErrorKind::UnsupportedMethod("abstract guest allocation unsupported"),
         ));
     }
-    if is_array_class(allocated_class)
-        || is_lcdui_object_class(allocated_class)
-        || allocated_class == ClassId::Math
-    {
+    if is_array_class(allocated_class) || allocated_class == ClassId::Math {
         return Err(error(pc, PrepareErrorKind::InvalidClassReference));
     }
     Ok(Op::AllocateObject(allocated_class))

@@ -308,7 +308,10 @@ pub(super) fn rewrite_class_constant_op(
             let Some(info) = environment.class(allocated) else {
                 return Err(error(pc, PrepareErrorKind::InvalidClassReference));
             };
-            if midlet && environment.is_class_assignable(allocated, MIDP_MIDLET) {
+            if midlet
+                && environment
+                    .is_class_assignable(allocated, environment.midp_id(MidpClass::Midlet))
+            {
                 return Err(error(
                     pc,
                     PrepareErrorKind::UnsupportedMethod("guest MIDlet creation unsupported"),
@@ -316,12 +319,15 @@ pub(super) fn rewrite_class_constant_op(
             }
             if info.is_interface
                 || info.is_abstract
-                || matches!(
-                    allocated,
-                    ClassId::Class | ClassId::Math | MIDP_PCM_PLAYER | MIDP_MEDIA_MANAGER
-                )
+                || [
+                    ClassId::Class,
+                    ClassId::Math,
+                    environment.midp_id(MidpClass::PcmPlayer),
+                    environment.midp_id(MidpClass::MediaManager),
+                ]
+                .contains(&allocated)
                 || is_array_class(allocated)
-                || is_lcdui_object_class(allocated)
+                || is_lcdui_object_class(allocated, environment)
             {
                 return Err(error(pc, PrepareErrorKind::InvalidClassReference));
             }

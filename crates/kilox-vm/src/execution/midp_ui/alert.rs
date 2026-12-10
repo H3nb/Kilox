@@ -12,10 +12,11 @@ use super::{
 };
 use crate::execution::midp_media as media;
 use crate::execution::natives;
+use crate::execution::vm::MidpClass;
 use crate::execution::vm::{
     gc, heap_object, profile_handle, ClassEnvironment, ClassId, ExecutionError, IntFrame,
     IntMachine, IntProgram, MidpObjectArena, NativeFault, ObjectBody, ObjectId, ObjectRecord,
-    SessionServiceHandler, Value, MIDP_DISPLAY, MIDP_IMAGE, TAG_IMAGE,
+    SessionServiceHandler, Value, TAG_IMAGE,
 };
 use crate::graphics::image::RasterImage;
 use crate::graphics::text::BitmapFont;
@@ -125,10 +126,11 @@ fn image<'a>(
     objects: &'a [ObjectRecord],
     arena: &'a MidpObjectArena,
     id: ObjectId,
+    image_class: ClassId,
 ) -> Option<&'a RasterImage> {
     let object = heap_object(objects, id)?;
     let (tag, slot) = profile_handle(&object.body)?;
-    (tag == TAG_IMAGE && object.construction_complete && object.class == MIDP_IMAGE)
+    (tag == TAG_IMAGE && object.construction_complete && object.class == image_class)
         .then(|| arena.image(slot))
         .flatten()
 }
@@ -137,8 +139,9 @@ fn image_field<'a>(
     objects: &'a [ObjectRecord],
     arena: &'a MidpObjectArena,
     id: Option<ObjectId>,
+    image_class: ClassId,
 ) -> Option<&'a RasterImage> {
-    image(objects, arena, id?)
+    image(objects, arena, id?, image_class)
 }
 
 fn text_line_count(text: Option<&[u16]>, width: u32, font: BitmapFont) -> usize {
@@ -163,6 +166,7 @@ fn layout(
     arena: &MidpObjectArena,
     fields: &AlertFields,
     screen: &Surface,
+    image_class: ClassId,
 ) -> Layout {
     let font = BitmapFont::system();
     let (screen_width, screen_height) = screen.dimensions();
@@ -172,8 +176,13 @@ fn layout(
     let padding = form_render::side_padding(screen_width);
     let text_width = screen_width.saturating_sub(padding.saturating_mul(2));
     let line_step = font.height().saturating_add(LINE_GAP).max(1);
-    let image_height = image_field(objects, arena, fields.image_snapshot.or(fields.image))
-        .map_or(0, |image| image.surface().dimensions().1);
+    let image_height = image_field(
+        objects,
+        arena,
+        fields.image_snapshot.or(fields.image),
+        image_class,
+    )
+    .map_or(0, |image| image.surface().dimensions().1);
     let image_slots = (image_height as usize).div_ceil(line_step as usize);
     let text_lines = text_line_count(form::string(objects, fields.text), text_width, font);
     let text_start_slot = image_slots.saturating_add(if image_slots != 0 && text_lines != 0 {
@@ -214,7 +223,8 @@ pub(super) fn effective_timeout(
     if fields.timeout == FOREVER || command_count > 1 {
         return FOREVER;
     }
-    let layout = layout(objects, arena, &fields, screen);
+    let image_class = program.class_environment.midp_id(MidpClass::Image);
+    let layout = layout(objects, arena, &fields, screen, image_class);
     if layout.total_slots > layout.visible_slots {
         FOREVER
     } else {
@@ -236,14 +246,20 @@ pub(super) fn paint(
     let rows = std::iter::empty::<form_render::ItemRow<'_>>();
     form_render::render(screen, title, rows, 0)?;
 
-    let layout = layout(objects, arena, &fields, screen);
+    let image_class = program.class_environment.midp_id(MidpClass::Image);
+    let layout = layout(objects, arena, &fields, screen, image_class);
     let scroll = requested_scroll.min(layout.max_scroll);
     let scroll_pixels = scroll.saturating_mul(layout.line_step);
     let font = BitmapFont::system();
     let (screen_width, _) = screen.dimensions();
     let padding = form_render::side_padding(screen_width);
     let text_width = screen_width.saturating_sub(padding.saturating_mul(2));
-    let image = image_field(objects, arena, fields.image_snapshot.or(fields.image));
+    let image = image_field(
+        objects,
+        arena,
+        fields.image_snapshot.or(fields.image),
+        image_class,
+    );
     let text = fields.text.and_then(|id| form::string(objects, Some(id)));
     let top = layout.content_top;
 
@@ -308,11 +324,12 @@ pub(in crate::execution) fn snapshot_image_allocation(
     frame: &IntFrame,
     objects: &[ObjectRecord],
     arena: &MidpObjectArena,
+    image_class: ClassId,
 ) -> gc::AllocationNeed {
     let Some(Value::Object(id)) = frame.locals.first().copied().flatten() else {
         return gc::AllocationNeed::Object;
     };
-    let Some(img) = image(objects, arena, id).filter(|img| img.is_mutable()) else {
+    let Some(img) = image(objects, arena, id, image_class).filter(|img| img.is_mutable()) else {
         return gc::AllocationNeed::Object;
     };
     gc::AllocationNeed::ImageBatch {
@@ -362,7 +379,14 @@ pub(in crate::execution) fn invoke_native(
             let source = match arg0 {
                 Some(Value::Null) | None => None,
                 Some(Value::Object(img_id)) => {
-                    if image(&machine.objects, machine.profile.arena(), img_id).is_none() {
+                    if image(
+                        &machine.objects,
+                        machine.profile.arena(),
+                        img_id,
+                        machine.midp_id(MidpClass::Image),
+                    )
+                    .is_none()
+                    {
                         return Err(ExecutionError::UnsupportedClassOperation.into());
                     }
                     Some(img_id)
@@ -403,7 +427,7 @@ pub(in crate::execution) fn invoke_native(
                     && machine
                         .program
                         .class_environment
-                        .is_assignable(obj.class, MIDP_DISPLAY)
+                        .is_assignable(obj.class, machine.midp_id(MidpClass::Display))
             });
             if !valid_display {
                 return Err(ExecutionError::UnsupportedClassOperation.into());

@@ -11,7 +11,7 @@ impl SchedulerMachine {
                 self.engine
                     .program
                     .class_environment
-                    .is_class_assignable(object.class, MIDP_MIDLET)
+                    .is_class_assignable(object.class, self.engine.midp_id(MidpClass::Midlet))
             })
             .count()
     }

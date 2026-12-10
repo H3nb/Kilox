@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use crate::execution::vm::MidpClass;
 
 #[test]
 fn platform_request_and_gcf_share_one_connection_not_found_exception() {
@@ -21,7 +22,12 @@ fn platform_request_and_gcf_share_one_connection_not_found_exception() {
         let exceptions: Vec<_> = environment
             .users
             .iter()
-            .filter(|class| class.id == MIDP_CONNECTION_NOT_FOUND_EXCEPTION)
+            .filter(|class| {
+                Some(class.id)
+                    == environment
+                        .midp_classes
+                        .get(MidpClass::ConnectionNotFoundException)
+            })
             .collect();
         assert_eq!(exceptions.len(), 1);
         assert_eq!(exceptions[0].superclass, Some(ClassId::IoException));

@@ -115,6 +115,7 @@ pub(in crate::execution) fn allocation_need(
             frame,
             objects,
             machine.profile.arena(),
+            machine.midp_id(crate::execution::vm::MidpClass::Image),
         )),
         NativeId::LcduiAlertPlaySound => Some(alert::play_sound_allocation()),
         NativeId::VfsListRoots | NativeId::VfsList => Some(super::vfs::list_allocation_need(

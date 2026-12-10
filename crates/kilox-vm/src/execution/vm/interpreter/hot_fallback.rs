@@ -378,7 +378,8 @@ impl IntMachine {
             }
             Op::GetStatic(field_id) => {
                 let field = &self.program.fields[field_id];
-                if http_connection::static_string(field).is_some() {
+                if http_connection::static_string(field, &self.program.class_environment).is_some()
+                {
                     frame.position -= 1;
                     return false;
                 }

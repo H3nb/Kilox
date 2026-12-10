@@ -9,7 +9,7 @@
 use crate::execution::midp_arena::MidpObjectArena;
 use crate::execution::midp_ui::ui::UiState;
 use crate::execution::natives::{m3g::M3gRuntime, Renderer3dSlot};
-use crate::execution::vm::{ObjectId, VmProfile};
+use crate::execution::vm::{ClassEnvironment, ClassId, ClassInfo, ObjectId, ValueType, VmProfile};
 
 #[derive(Debug, Default)]
 pub(in crate::execution) struct MidpProfileState {
@@ -90,5 +90,220 @@ impl VmProfile for MidpProfileState {
             Some(other) => self.ui == other.ui && self.arena == other.arena,
             None => *self.arena() == *other.arena() && !self.has_ui() && !other.has_ui(),
         }
+    }
+}
+
+/// MIDP declaration keys. Concrete class IDs are assigned by each environment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(in crate::execution) enum MidpClass {
+    MediaManager,
+    Player,
+    PcmPlayer,
+    PlayerListener,
+    MediaException,
+    Controllable,
+    MediaControl,
+    VolumeControl,
+    Midlet,
+    MidletStateChangeException,
+    Image,
+    Graphics,
+    Font,
+    Display,
+    Displayable,
+    Canvas,
+    GameCanvas,
+    Screen,
+    Form,
+    Item,
+    ItemStateListener,
+    Command,
+    CommandListener,
+    RecordStore,
+    RecordStoreException,
+    RecordStoreNotFoundException,
+    RecordStoreNotOpenException,
+    RecordStoreFullException,
+    InvalidRecordIdException,
+    Connection,
+    InputConnection,
+    OutputConnection,
+    StreamConnection,
+    ContentConnection,
+    HttpConnection,
+    HttpConnectionImpl,
+    Connector,
+    HttpInputStream,
+    ConnectionNotFoundException,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::execution) struct MidpClassIds {
+    ids: [Option<ClassId>; MidpClass::ConnectionNotFoundException as usize + 1],
+}
+
+impl Default for MidpClassIds {
+    fn default() -> Self {
+        Self {
+            ids: [None; MidpClass::ConnectionNotFoundException as usize + 1],
+        }
+    }
+}
+
+impl MidpClassIds {
+    pub(in crate::execution) fn get(&self, class: MidpClass) -> Option<ClassId> {
+        self.ids[class as usize]
+    }
+
+    pub(in crate::execution) fn id(&self, class: MidpClass) -> ClassId {
+        // An unavailable declaration must never alias an actual class.
+        self.get(class).unwrap_or(ClassId::User(u16::MAX))
+    }
+}
+
+impl ClassEnvironment {
+    pub(in crate::execution) fn midp_id(&self, class: MidpClass) -> ClassId {
+        self.midp_classes.id(class)
+    }
+
+    pub(in crate::execution) fn register_midp_class(
+        &mut self,
+        class: MidpClass,
+        info: ClassInfo,
+    ) -> ClassId {
+        let id = self.register_profile_class(info);
+        self.midp_classes.ids[class as usize] = Some(id);
+        id
+    }
+}
+
+impl crate::execution::vm::IntMachine {
+    pub(in crate::execution) fn midp_id(&self, class: MidpClass) -> ClassId {
+        self.program.class_environment.midp_id(class)
+    }
+}
+
+impl ClassEnvironment {
+    pub(in crate::execution) fn enable_lcdui_objects(&mut self) {
+        for (class, name, access_flags) in [
+            (
+                MidpClass::Image,
+                b"javax/microedition/lcdui/Image".as_slice(),
+                0x0001,
+            ),
+            (
+                MidpClass::Graphics,
+                b"javax/microedition/lcdui/Graphics",
+                0x0001,
+            ),
+            (MidpClass::Font, b"javax/microedition/lcdui/Font", 0x0011),
+        ] {
+            self.register_midp_class(
+                class,
+                ClassInfo {
+                    id: ClassId::Object,
+                    name: name.to_vec(),
+                    access_flags,
+                    superclass: Some(ClassId::Object),
+                    interfaces: Vec::new(),
+                    is_interface: false,
+                    is_abstract: false,
+                    profile_backed_fields: false,
+                    instance_field_count: 0,
+                    instance_layout: Vec::new(),
+                    declared_fields: Vec::new(),
+                    methods: Vec::new(),
+                },
+            );
+        }
+    }
+}
+
+/// Operand descriptors used by MIDP bindings before IDs are known.
+#[derive(Clone, Copy)]
+pub(in crate::execution) enum MidpOperand {
+    Int,
+    Long,
+    Reference(ClassId),
+    ProfileReference(MidpClass),
+}
+
+impl MidpOperand {
+    pub(in crate::execution) fn resolve(self, environment: &ClassEnvironment) -> ValueType {
+        match self {
+            Self::Int => ValueType::Int,
+            Self::Long => ValueType::Long,
+            Self::Reference(class) => ValueType::Reference(class),
+            Self::ProfileReference(class) => {
+                ValueType::Reference(environment.midp_classes.id(class))
+            }
+        }
+    }
+}
+
+pub(in crate::execution) fn reserved_reference_class_name(name: &[u8]) -> bool {
+    matches!(
+        name,
+        b"javax/microedition/io/Connection"
+            | b"javax/microedition/io/InputConnection"
+            | b"javax/microedition/io/OutputConnection"
+            | b"javax/microedition/io/StreamConnection"
+            | b"javax/microedition/io/ContentConnection"
+            | b"javax/microedition/io/HttpConnection"
+            | b"javax/microedition/io/Connector"
+            | b"javax/microedition/io/ConnectionNotFoundException"
+            | b"javax/microedition/lcdui/Image"
+            | b"javax/microedition/lcdui/Graphics"
+            | b"javax/microedition/lcdui/Font"
+            | b"javax/microedition/lcdui/game/GameCanvas"
+            | b"javax/microedition/lcdui/Command"
+            | b"javax/microedition/lcdui/CommandListener"
+            | b"javax/microedition/rms/RecordStore"
+            | b"javax/microedition/rms/RecordStoreException"
+            | b"javax/microedition/rms/RecordStoreNotFoundException"
+            | b"javax/microedition/rms/RecordStoreNotOpenException"
+            | b"javax/microedition/rms/RecordStoreFullException"
+            | b"javax/microedition/rms/InvalidRecordIDException"
+    )
+}
+
+impl MidpClassIds {
+    pub(in crate::execution) fn exception_name(&self, class: ClassId) -> Option<&'static str> {
+        [
+            (
+                MidpClass::ConnectionNotFoundException,
+                "javax.microedition.io.ConnectionNotFoundException",
+            ),
+            (
+                MidpClass::MediaException,
+                "javax.microedition.media.MediaException",
+            ),
+            (
+                MidpClass::MidletStateChangeException,
+                "javax.microedition.midlet.MIDletStateChangeException",
+            ),
+            (
+                MidpClass::RecordStoreException,
+                "javax.microedition.rms.RecordStoreException",
+            ),
+            (
+                MidpClass::RecordStoreNotFoundException,
+                "javax.microedition.rms.RecordStoreNotFoundException",
+            ),
+            (
+                MidpClass::RecordStoreNotOpenException,
+                "javax.microedition.rms.RecordStoreNotOpenException",
+            ),
+            (
+                MidpClass::RecordStoreFullException,
+                "javax.microedition.rms.RecordStoreFullException",
+            ),
+            (
+                MidpClass::InvalidRecordIdException,
+                "javax.microedition.rms.InvalidRecordIDException",
+            ),
+        ]
+        .into_iter()
+        .find_map(|(key, name)| (self.get(key) == Some(class)).then_some(name))
     }
 }

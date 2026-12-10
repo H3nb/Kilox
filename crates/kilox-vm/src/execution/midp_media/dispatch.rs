@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::execution::vm::MidpClass;
 use kilox_host::audio::{PcmClip, MAX_ENCODED_AUDIO_BYTES};
 
 use crate::execution::cldc::byte_io::integer;
@@ -14,9 +15,9 @@ use super::events::Kind;
 use super::mime::{text_matches, ParsedLocator};
 use super::tone;
 use super::{
-    get, MediaClip, Phase, CONTROL, INVALID, KILOX_METADATA_CONTROL, KILOX_MIDI_CONTROL,
+    get, MediaClip, Phase, INVALID, KILOX_METADATA_CONTROL, KILOX_MIDI_CONTROL,
     KILOX_PITCH_CONTROL, KILOX_RATE_CONTROL, KILOX_STOP_TIME_CONTROL, KILOX_TEMPO_CONTROL,
-    KILOX_TIME_BASE, KILOX_TONE_CONTROL, UNSUPPORTED, WRONG_STATE,
+    KILOX_TIME_BASE, KILOX_TONE_CONTROL, WRONG_STATE,
 };
 
 impl IntMachine {
@@ -197,7 +198,7 @@ impl IntMachine {
                 let class = self
                     .program
                     .class_environment
-                    .reference_array_of(CONTROL)
+                    .reference_array_of(self.midp_id(MidpClass::MediaControl))
                     .expect("Control[]");
                 let count = 1 + extra_count;
                 let id = self.allocate_array(class, count)?;
@@ -380,7 +381,7 @@ impl IntMachine {
             }
             Call::CheckEnd => {
                 if args[0] != Value::Int(-1) {
-                    return Err(UNSUPPORTED);
+                    return Err(self.unsupported_media());
                 }
                 None
             }
@@ -417,7 +418,7 @@ impl IntMachine {
                     let bytes = services
                         .read_resource(&path, MAX_ENCODED_AUDIO_BYTES)
                         .map_err(|error| match error {
-                            ExecutionError::ArrayLimitExceeded => UNSUPPORTED,
+                            ExecutionError::ArrayLimitExceeded => self.unsupported_media(),
                             ExecutionError::SessionServiceRejected => {
                                 StringFault::Guest(ClassId::IoException)
                             }
@@ -431,7 +432,7 @@ impl IntMachine {
                 return Err(if args[0] == Value::Null {
                     INVALID
                 } else {
-                    UNSUPPORTED
+                    self.unsupported_media()
                 });
             }
             Call::PlayTone => {

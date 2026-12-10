@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::classfile::{ClassFile, Constant};
+use crate::execution::vm::MidpClass;
 use crate::execution::vm::{
     error, rebuild_instance_layouts, ClassEnvironment, ClassId, ClassInfo, FieldConstantValue,
     FieldProgram, IntProgram, MethodDeclaration, PrepareError, PrepareErrorKind, ValueType,
@@ -8,12 +9,10 @@ use crate::execution::vm::{
 
 use super::StaticFieldDeclaration;
 use super::{
-    CONNECTION, CONNECTION_FIELDS, CONNECTION_NAME, CONNECTOR, CONNECTOR_FIELDS, CONNECTOR_NAME,
-    CONTENT_CONNECTION, CONTENT_CONNECTION_NAME, HTTP_CONNECTION, HTTP_CONNECTION_FIELDS,
-    HTTP_CONNECTION_NAME, IMPLEMENTATION, IMPLEMENTATION_NAME, INPUT_CONNECTION,
-    INPUT_CONNECTION_NAME, INPUT_FIELDS, INPUT_STREAM, INPUT_STREAM_NAME, NOT_FOUND_NAME,
-    OUTPUT_CONNECTION, OUTPUT_CONNECTION_NAME, SECURITY, SECURITY_NAME, STREAM_CONNECTION,
-    STREAM_CONNECTION_NAME,
+    CONNECTION_FIELDS, CONNECTION_NAME, CONNECTOR_FIELDS, CONNECTOR_NAME, CONTENT_CONNECTION_NAME,
+    HTTP_CONNECTION_FIELDS, HTTP_CONNECTION_NAME, IMPLEMENTATION_NAME, INPUT_CONNECTION_NAME,
+    INPUT_FIELDS, INPUT_STREAM_NAME, NOT_FOUND_NAME, OUTPUT_CONNECTION_NAME, SECURITY,
+    SECURITY_NAME, STREAM_CONNECTION_NAME,
 };
 
 pub(in crate::execution) fn referenced(classes: &[ClassFile<'_>]) -> bool {
@@ -37,21 +36,28 @@ pub(in crate::execution) fn referenced(classes: &[ClassFile<'_>]) -> bool {
 }
 
 pub(in crate::execution) fn uses(program: &IntProgram) -> bool {
-    program.class_environment.class(IMPLEMENTATION).is_some()
+    program
+        .class_environment
+        .class(
+            program
+                .class_environment
+                .midp_id(MidpClass::HttpConnectionImpl),
+        )
+        .is_some()
 }
 
 pub(in crate::execution) fn register_classes(environment: &mut ClassEnvironment) {
     let interfaces = [
         (
-            CONNECTION,
+            MidpClass::Connection,
             CONNECTION_NAME,
             Vec::new(),
             vec![method(b"close", b"()V", 0x0401)],
         ),
         (
-            INPUT_CONNECTION,
+            MidpClass::InputConnection,
             INPUT_CONNECTION_NAME,
-            vec![CONNECTION],
+            vec![MidpClass::Connection],
             vec![
                 method(b"openInputStream", b"()Ljava/io/InputStream;", 0x0401),
                 method(
@@ -62,9 +68,9 @@ pub(in crate::execution) fn register_classes(environment: &mut ClassEnvironment)
             ],
         ),
         (
-            OUTPUT_CONNECTION,
+            MidpClass::OutputConnection,
             OUTPUT_CONNECTION_NAME,
-            vec![CONNECTION],
+            vec![MidpClass::Connection],
             vec![
                 method(b"openOutputStream", b"()Ljava/io/OutputStream;", 0x0401),
                 method(
@@ -75,15 +81,15 @@ pub(in crate::execution) fn register_classes(environment: &mut ClassEnvironment)
             ],
         ),
         (
-            STREAM_CONNECTION,
+            MidpClass::StreamConnection,
             STREAM_CONNECTION_NAME,
-            vec![INPUT_CONNECTION, OUTPUT_CONNECTION],
+            vec![MidpClass::InputConnection, MidpClass::OutputConnection],
             Vec::new(),
         ),
         (
-            CONTENT_CONNECTION,
+            MidpClass::ContentConnection,
             CONTENT_CONNECTION_NAME,
-            vec![STREAM_CONNECTION],
+            vec![MidpClass::StreamConnection],
             vec![
                 method(b"getType", b"()Ljava/lang/String;", 0x0401),
                 method(b"getEncoding", b"()Ljava/lang/String;", 0x0401),
@@ -91,24 +97,27 @@ pub(in crate::execution) fn register_classes(environment: &mut ClassEnvironment)
             ],
         ),
         (
-            HTTP_CONNECTION,
+            MidpClass::HttpConnection,
             HTTP_CONNECTION_NAME,
-            vec![CONTENT_CONNECTION],
+            vec![MidpClass::ContentConnection],
             http_interface_methods(),
         ),
     ];
     for (id, name, interfaces, methods) in interfaces {
-        environment.by_name.insert(name.to_vec(), id);
-        crate::execution::vm::ensure_midp_slot(
-            environment,
+        environment.register_midp_class(
+            id,
             ClassInfo {
-                id,
+                id: ClassId::Object,
                 name: name.to_vec(),
                 access_flags: 0x0601,
                 superclass: None,
-                interfaces,
+                interfaces: interfaces
+                    .into_iter()
+                    .filter_map(|class| environment.midp_classes.get(class))
+                    .collect(),
                 is_interface: true,
                 is_abstract: true,
+                profile_backed_fields: false,
                 instance_field_count: 0,
                 instance_layout: Vec::new(),
                 declared_fields: Vec::new(),
@@ -119,16 +128,16 @@ pub(in crate::execution) fn register_classes(environment: &mut ClassEnvironment)
 
     for (id, name, superclass, interfaces, methods, is_interface, is_abstract) in [
         (
-            IMPLEMENTATION,
+            MidpClass::HttpConnectionImpl,
             IMPLEMENTATION_NAME,
             Some(ClassId::Object),
-            vec![HTTP_CONNECTION],
+            vec![MidpClass::HttpConnection],
             http_implementation_methods(),
             false,
             false,
         ),
         (
-            INPUT_STREAM,
+            MidpClass::HttpInputStream,
             INPUT_STREAM_NAME,
             Some(ClassId::InputStream),
             Vec::new(),
@@ -137,7 +146,7 @@ pub(in crate::execution) fn register_classes(environment: &mut ClassEnvironment)
             false,
         ),
         (
-            CONNECTOR,
+            MidpClass::Connector,
             CONNECTOR_NAME,
             Some(ClassId::Object),
             Vec::new(),
@@ -181,33 +190,44 @@ pub(in crate::execution) fn register_classes(environment: &mut ClassEnvironment)
             false,
             false,
         ),
-        (
-            SECURITY,
-            SECURITY_NAME,
-            Some(ClassId::RuntimeException),
-            Vec::new(),
-            Vec::new(),
-            false,
-            false,
-        ),
     ] {
-        environment.by_name.insert(name.to_vec(), id);
-        crate::execution::vm::ensure_midp_slot(
-            environment,
+        environment.register_midp_class(
+            id,
             ClassInfo {
-                id,
+                id: ClassId::Object,
                 name: name.to_vec(),
                 access_flags: if is_interface { 0x0601 } else { 0x0001 },
                 superclass,
-                interfaces,
+                interfaces: interfaces
+                    .into_iter()
+                    .filter_map(|class| environment.midp_classes.get(class))
+                    .collect(),
                 is_interface,
                 is_abstract,
+                profile_backed_fields: false,
                 instance_field_count: 0,
                 instance_layout: Vec::new(),
                 declared_fields: Vec::new(),
                 methods,
             },
         );
+    }
+    if environment.class(SECURITY).is_none() {
+        environment.by_name.insert(SECURITY_NAME.to_vec(), SECURITY);
+        environment.bootstrap.push(ClassInfo {
+            id: SECURITY,
+            name: SECURITY_NAME.to_vec(),
+            access_flags: 0x0001,
+            superclass: Some(ClassId::RuntimeException),
+            interfaces: Vec::new(),
+            is_interface: false,
+            is_abstract: false,
+            profile_backed_fields: false,
+            instance_field_count: 0,
+            instance_layout: Vec::new(),
+            declared_fields: Vec::new(),
+            methods: Vec::new(),
+        });
     }
     environment.enable_connection_not_found_exception();
 }
@@ -320,13 +340,25 @@ pub(in crate::execution) fn ensure_fields(
     fields: &mut Vec<FieldProgram>,
     pc: usize,
 ) -> Result<usize, PrepareError> {
-    ensure_class_fields(environment, fields, IMPLEMENTATION, CONNECTION_FIELDS, pc)?;
-    ensure_class_fields(environment, fields, INPUT_STREAM, INPUT_FIELDS, pc)?;
+    ensure_class_fields(
+        environment,
+        fields,
+        environment.midp_id(MidpClass::HttpConnectionImpl),
+        CONNECTION_FIELDS,
+        pc,
+    )?;
+    ensure_class_fields(
+        environment,
+        fields,
+        environment.midp_id(MidpClass::HttpInputStream),
+        INPUT_FIELDS,
+        pc,
+    )?;
     let mut static_slot = 0;
     ensure_static_fields(
         environment,
         fields,
-        CONNECTOR,
+        environment.midp_id(MidpClass::Connector),
         CONNECTOR_FIELDS,
         &mut static_slot,
         pc,
@@ -334,7 +366,7 @@ pub(in crate::execution) fn ensure_fields(
     ensure_static_fields(
         environment,
         fields,
-        HTTP_CONNECTION,
+        environment.midp_id(MidpClass::HttpConnection),
         HTTP_CONNECTION_FIELDS,
         &mut static_slot,
         pc,
@@ -394,8 +426,13 @@ fn ensure_static_fields(
     Ok(())
 }
 
-pub(in crate::execution) fn static_string(field: &FieldProgram) -> Option<&'static [u8]> {
-    if field.owner != HTTP_CONNECTION || field.descriptor != b"Ljava/lang/String;" {
+pub(in crate::execution) fn static_string(
+    field: &FieldProgram,
+    environment: &ClassEnvironment,
+) -> Option<&'static [u8]> {
+    if field.owner != environment.midp_id(MidpClass::HttpConnection)
+        || field.descriptor != b"Ljava/lang/String;"
+    {
         return None;
     }
     match field.name.as_slice() {

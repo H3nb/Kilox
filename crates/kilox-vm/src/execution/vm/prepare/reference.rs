@@ -49,6 +49,7 @@ impl IntProgram {
         if class.major_version != 48
             || class.minor_version != 0
             || class_id_for_name(guest_name, b"").is_some()
+            || crate::execution::midp_profile::reserved_reference_class_name(guest_name)
             || guest_name == DOUBLE_CLASS_NAME
             || guest_name == FLOAT_CLASS_NAME
             || guest_name == SYSTEM_CLASS_NAME

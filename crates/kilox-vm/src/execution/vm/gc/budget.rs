@@ -115,8 +115,10 @@ pub(in crate::execution) fn allocation_need(
         Op::ProfileCall(ProfileCall::HttpCall(call)) => {
             http_connection::allocation_need(machine, frame, call)
         }
-        Op::GetStatic(field) => http_connection::static_string(&program.fields[field])
-            .map(|text| AllocationNeed::String(text.len() * 2)),
+        Op::GetStatic(field) => {
+            http_connection::static_string(&program.fields[field], &program.class_environment)
+                .map(|text| AllocationNeed::String(text.len() * 2))
+        }
         Op::CallInstance(site_id) => {
             let flags = machine.call_site_flags.get(site_id).copied().unwrap_or(0);
             if flags != 0 {
@@ -133,7 +135,9 @@ pub(in crate::execution) fn allocation_need(
                         };
                         if let Some(call) = target
                             .and_then(|target| program.methods.get(target))
-                            .and_then(http_connection::native_call)
+                            .and_then(|method| {
+                                http_connection::native_call(method, &program.class_environment)
+                            })
                         {
                             return http_connection::allocation_need(machine, frame, call);
                         }
@@ -294,6 +298,7 @@ pub(in crate::execution) fn allocation_need(
                     args,
                     objects,
                     machine.profile.arena(),
+                    program.class_environment.midp_id(MidpClass::Image),
                 ));
             }
             if call == LcduiCall::Ui(super::super::ui::UiCall::GetKeyName) {

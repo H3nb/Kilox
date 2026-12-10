@@ -22,6 +22,7 @@ use super::midp_media as media;
 use super::midp_net_rms::{
     http_connection, rms, rms_binding, RmsCall, RmsMutation, RmsServiceError,
 };
+pub(in crate::execution) use super::midp_profile::MidpClass;
 use super::midp_ui::{
     command, font, form, form_binding, form_items, game_canvas_binding, image_stream,
     is_lcdui_object_class, lcdui, nokia_touch, ui, CommandCall, CommandConstructor, GameCanvasCall,
@@ -130,22 +131,10 @@ pub(super) use bundle::{
 };
 #[cfg(test)]
 pub(super) use bundle::{prepare_bundle_program, prepare_bundle_program_with_classlibs};
-pub(super) use bytecode::{ArrayKind, ClassId, Comparison, Op};
 #[allow(unused_imports)]
-pub(super) use bytecode::{
-    MIDP_CANVAS, MIDP_COMMAND, MIDP_COMMAND_LISTENER, MIDP_CONNECTION,
-    MIDP_CONNECTION_NOT_FOUND_EXCEPTION, MIDP_CONNECTOR, MIDP_CONTENT_CONNECTION,
-    MIDP_CONTROLLABLE, MIDP_DISPLAY, MIDP_DISPLAYABLE, MIDP_FONT, MIDP_FORM, MIDP_GAME_CANVAS,
-    MIDP_GRAPHICS, MIDP_HTTP_CONNECTION, MIDP_HTTP_CONNECTION_IMPL, MIDP_HTTP_INPUT_STREAM,
-    MIDP_IMAGE, MIDP_INPUT_CONNECTION, MIDP_INVALID_RECORD_ID_EXCEPTION, MIDP_ITEM,
-    MIDP_ITEM_STATE_LISTENER, MIDP_MEDIA_CONTROL, MIDP_MEDIA_EXCEPTION, MIDP_MEDIA_MANAGER,
-    MIDP_MIDLET, MIDP_MIDLET_STATE_CHANGE_EXCEPTION, MIDP_OUTPUT_CONNECTION, MIDP_PCM_PLAYER,
-    MIDP_PLAYER, MIDP_PLAYER_LISTENER, MIDP_RECORD_STORE, MIDP_RECORD_STORE_EXCEPTION,
-    MIDP_RECORD_STORE_FULL_EXCEPTION, MIDP_RECORD_STORE_NOT_FOUND_EXCEPTION,
-    MIDP_RECORD_STORE_NOT_OPEN_EXCEPTION, MIDP_SCREEN, MIDP_STREAM_CONNECTION, MIDP_VOLUME_CONTROL,
-};
+pub(super) use bytecode::{};
+pub(super) use bytecode::{ArrayKind, ClassId, Comparison, Op};
 pub(super) use callback_resolution::prepared_callback as vm_prepared_callback;
-pub(super) use class_env::{ensure_midp_slot, is_placeholder_name, midp_class, placeholder_class};
 pub(super) use class_env::{
     error, is_host_callback_access, parameter_local_slots, reject_protected_guest_call,
     resolve_symbolic_method, select_class_implementation, CallKind, CallSiteProgram,
@@ -216,23 +205,11 @@ pub(super) mod unit_test_prelude {
     pub(in crate::execution) use super::verify::{
         class_id_for_name, class_name, merge_successor_state,
     };
+    #[allow(unused_imports)]
+    pub(in crate::execution) use super::{};
     pub(in crate::execution) use super::{
         class_reflection, gc, heap, hot_ops, stack_map, MAX_ARRAY_PAYLOAD_BYTES, MAX_FIELDS,
         MAX_OBJECTS,
-    };
-    #[allow(unused_imports)]
-    pub(in crate::execution) use super::{
-        MIDP_CANVAS, MIDP_COMMAND, MIDP_COMMAND_LISTENER, MIDP_CONNECTION,
-        MIDP_CONNECTION_NOT_FOUND_EXCEPTION, MIDP_CONNECTOR, MIDP_CONTENT_CONNECTION,
-        MIDP_CONTROLLABLE, MIDP_DISPLAY, MIDP_DISPLAYABLE, MIDP_FONT, MIDP_FORM, MIDP_GAME_CANVAS,
-        MIDP_GRAPHICS, MIDP_HTTP_CONNECTION, MIDP_HTTP_CONNECTION_IMPL, MIDP_HTTP_INPUT_STREAM,
-        MIDP_IMAGE, MIDP_INPUT_CONNECTION, MIDP_INVALID_RECORD_ID_EXCEPTION, MIDP_ITEM,
-        MIDP_ITEM_STATE_LISTENER, MIDP_MEDIA_CONTROL, MIDP_MEDIA_EXCEPTION, MIDP_MEDIA_MANAGER,
-        MIDP_MIDLET, MIDP_MIDLET_STATE_CHANGE_EXCEPTION, MIDP_OUTPUT_CONNECTION, MIDP_PCM_PLAYER,
-        MIDP_PLAYER, MIDP_PLAYER_LISTENER, MIDP_RECORD_STORE, MIDP_RECORD_STORE_EXCEPTION,
-        MIDP_RECORD_STORE_FULL_EXCEPTION, MIDP_RECORD_STORE_NOT_FOUND_EXCEPTION,
-        MIDP_RECORD_STORE_NOT_OPEN_EXCEPTION, MIDP_SCREEN, MIDP_STREAM_CONNECTION,
-        MIDP_VOLUME_CONTROL,
     };
     pub(in crate::execution) use crate::archive::PackageArchive;
     pub(in crate::execution) use crate::classfile::{parse_class, ClassFile, Code, Constant};

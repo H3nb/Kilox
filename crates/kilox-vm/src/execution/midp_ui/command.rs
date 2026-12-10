@@ -3,12 +3,12 @@
 //! long labels and `getLongLabel` are from MIDP 2.0.
 
 use crate::classfile::{ClassFile, Constant};
+use crate::execution::vm::MidpClass;
 use crate::execution::vm::{
     bootstrap_super_constructor, error, heap_object, heap_object_mut, BundleMethodQueue,
     ClassEnvironment, ClassId, ClassInfo, ExecutionError, FieldProgram, Instruction, IntMachine,
     IntProgram, MethodDeclaration, MethodProgram, ObjectBody, ObjectId, ObjectRecord, Op,
-    PrepareError, PrepareErrorKind, ProfileCall, ReturnType, Value, ValueType, MIDP_COMMAND,
-    MIDP_COMMAND_LISTENER,
+    PrepareError, PrepareErrorKind, ProfileCall, ReturnType, Value, ValueType,
 };
 
 const SHORT_LABEL_SLOT: usize = 0;
@@ -114,13 +114,14 @@ impl CommandConstructor {
 
 pub(in crate::execution) fn register_classes(environment: &mut ClassEnvironment) {
     let mut command = ClassInfo {
-        id: MIDP_COMMAND,
+        id: ClassId::Object,
         name: COMMAND_NAME.to_vec(),
         access_flags: 0x0001,
         superclass: Some(ClassId::Object),
         interfaces: Vec::new(),
         is_interface: false,
         is_abstract: false,
+        profile_backed_fields: false,
         instance_field_count: 0,
         instance_layout: Vec::new(),
         declared_fields: Vec::new(),
@@ -142,24 +143,19 @@ pub(in crate::execution) fn register_classes(environment: &mut ClassEnvironment)
         program_method: None,
     })
     .collect();
-    environment
-        .by_name
-        .insert(COMMAND_NAME.to_vec(), MIDP_COMMAND);
-    crate::execution::vm::ensure_midp_slot(environment, command);
+    environment.register_midp_class(MidpClass::Command, command);
 
-    environment
-        .by_name
-        .insert(LISTENER_NAME.to_vec(), MIDP_COMMAND_LISTENER);
-    crate::execution::vm::ensure_midp_slot(
-        environment,
+    environment.register_midp_class(
+        MidpClass::CommandListener,
         ClassInfo {
-            id: MIDP_COMMAND_LISTENER,
+            id: ClassId::Object,
             name: LISTENER_NAME.to_vec(),
             access_flags: 0x0601,
             superclass: Some(ClassId::Object),
             interfaces: Vec::new(),
             is_interface: true,
             is_abstract: true,
+            profile_backed_fields: false,
             instance_field_count: 0,
             instance_layout: Vec::new(),
             declared_fields: Vec::new(),
@@ -238,7 +234,7 @@ pub(in crate::execution) fn ensure_fields(
     pc: usize,
 ) -> Result<(), PrepareError> {
     if !environment
-        .class(MIDP_COMMAND)
+        .class(environment.midp_id(MidpClass::Command))
         .expect("Command bootstrap class")
         .declared_fields
         .is_empty()
@@ -279,7 +275,7 @@ pub(in crate::execution) fn ensure_fields(
     for (slot, &(name, descriptor, value_type)) in specifications.iter().enumerate() {
         ids.push(fields.len());
         fields.push(FieldProgram {
-            owner: MIDP_COMMAND,
+            owner: environment.midp_id(MidpClass::Command),
             name: name.to_vec(),
             descriptor: descriptor.to_vec(),
             value_type,
@@ -290,7 +286,7 @@ pub(in crate::execution) fn ensure_fields(
         });
     }
     let class = environment
-        .class_mut(MIDP_COMMAND)
+        .class_mut(environment.midp_id(MidpClass::Command))
         .expect("Command bootstrap class");
     class.instance_field_count = specifications.len();
     class.instance_layout = ids.clone();
@@ -318,7 +314,7 @@ pub(in crate::execution) fn enqueue_builtin(
     }
     let call = CommandCall::resolve(COMMAND_NAME, &declaration.name, &declaration.descriptor)
         .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
-    let method = native_method(call, declaration.access_flags);
+    let method = native_method(call, declaration.access_flags, owner);
     queue
         .methods
         .try_reserve(1)
@@ -334,7 +330,7 @@ pub(in crate::execution) fn enqueue_builtin(
     Ok(id)
 }
 
-fn native_method(call: CommandCall, access_flags: u16) -> MethodProgram {
+fn native_method(call: CommandCall, access_flags: u16, owner: ClassId) -> MethodProgram {
     let (name, descriptor) = call.signature();
     let result = call.result();
     let return_op = match result {
@@ -370,7 +366,7 @@ fn native_method(call: CommandCall, access_flags: u16) -> MethodProgram {
                 unreachable!("Command getter result")
             }
         },
-        owner: MIDP_COMMAND,
+        owner,
         access_flags,
         is_static: false,
         constructor: false,
@@ -383,6 +379,7 @@ fn native_method(call: CommandCall, access_flags: u16) -> MethodProgram {
 }
 
 pub(in crate::execution) fn constructor_target(
+    owner: ClassId,
     descriptor: &[u8],
     methods: &mut Vec<Option<MethodProgram>>,
     pc: usize,
@@ -391,7 +388,7 @@ pub(in crate::execution) fn constructor_target(
         .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
     if let Some(id) = methods.iter().position(|method| {
         method.as_ref().is_some_and(|method| {
-            method.owner == MIDP_COMMAND && method.constructor && method.descriptor == descriptor
+            method.owner == owner && method.constructor && method.descriptor == descriptor
         })
     }) {
         return Ok(id);
@@ -400,13 +397,13 @@ pub(in crate::execution) fn constructor_target(
         .try_reserve(1)
         .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
     let id = methods.len();
-    methods.push(Some(constructor_method(constructor)));
+    methods.push(Some(constructor_method(constructor, owner)));
     Ok(id)
 }
 
-fn constructor_method(constructor: CommandConstructor) -> MethodProgram {
+fn constructor_method(constructor: CommandConstructor, owner: ClassId) -> MethodProgram {
     let (name, descriptor) = constructor.signature();
-    let mut method = bootstrap_super_constructor(MIDP_COMMAND, 1);
+    let mut method = bootstrap_super_constructor(owner, 1);
     method.parameters = constructor.parameters();
     method.max_locals = 1 + method.parameters.len();
     method.descriptor = descriptor.to_vec();
@@ -444,9 +441,10 @@ pub(super) fn command_data<'a>(
 ) -> Option<CommandData<'a>> {
     let object = heap_object(objects, id)?;
     if !object.construction_complete
-        || !program
-            .class_environment
-            .is_assignable(object.class, MIDP_COMMAND)
+        || !program.class_environment.is_assignable(
+            object.class,
+            program.class_environment.midp_id(MidpClass::Command),
+        )
     {
         return None;
     }
@@ -526,12 +524,13 @@ impl IntMachine {
         if !(1..=8).contains(&command_type) {
             return Err(CommandFault::Guest(ClassId::IllegalArgumentException));
         }
+        let command_class = self.midp_id(MidpClass::Command);
         let object =
             heap_object_mut(&mut self.objects, receiver).ok_or(ExecutionError::InvalidHeapState)?;
         if !self
             .program
             .class_environment
-            .is_assignable(object.class, MIDP_COMMAND)
+            .is_assignable(object.class, command_class)
             || object.construction_complete
         {
             return Err(ExecutionError::InvalidConstructorState.into());
@@ -567,7 +566,7 @@ impl IntMachine {
             || !self
                 .program
                 .class_environment
-                .is_assignable(object.class, MIDP_COMMAND)
+                .is_assignable(object.class, self.midp_id(MidpClass::Command))
         {
             return Err(ExecutionError::UnsupportedClassOperation.into());
         }

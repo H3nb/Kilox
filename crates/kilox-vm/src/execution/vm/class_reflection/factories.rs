@@ -64,7 +64,8 @@ pub(in crate::execution) fn prepare_factories(
         .filter(|info| {
             let class = info.id;
             !environment.reflection_factories.contains_key(&class)
-                && !environment.is_class_assignable(class, MIDP_MIDLET)
+                && !environment
+                    .is_class_assignable(class, queue.environment.midp_id(MidpClass::Midlet))
                 && (environment.is_bundle_class(class)
                     || matches!(
                         class,
@@ -196,6 +197,7 @@ pub(in crate::execution) fn register_classes(environment: &mut ClassEnvironment)
             interfaces: Vec::new(),
             is_interface: false,
             is_abstract: false,
+            profile_backed_fields: false,
             instance_field_count: 0,
             instance_layout: Vec::new(),
             declared_fields: Vec::new(),

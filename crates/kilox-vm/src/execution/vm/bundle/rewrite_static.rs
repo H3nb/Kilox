@@ -196,7 +196,7 @@ pub(super) fn rewrite_invoke_static<'bytes>(
         }
         return Err(error(instruction.pc, PrepareErrorKind::UnresolvedMethod));
     };
-    if declaring_owner == MIDP_RECORD_STORE {
+    if declaring_owner == environment.midp_id(MidpClass::RecordStore) {
         return Err(error(
             instruction.pc,
             PrepareErrorKind::UnsupportedMethod("RecordStore calls require the exact API owner"),
@@ -336,8 +336,9 @@ pub(super) fn rewrite_invoke_special<'bytes>(
         });
         return Ok(());
     }
-    if symbolic_owner == MIDP_COMMAND && name == b"<init>" {
+    if symbolic_owner == environment.midp_id(MidpClass::Command) && name == b"<init>" {
         instruction.op = Op::Call(command::constructor_target(
+            symbolic_owner,
             descriptor,
             methods,
             instruction.pc,
@@ -459,11 +460,15 @@ pub(super) fn rewrite_invoke_special<'bytes>(
             }
             return Err(unresolved());
         };
-        if resolved_owner == MIDP_MIDLET && is_midlet_app_property(name, descriptor) {
+        if resolved_owner == environment.midp_id(MidpClass::Midlet)
+            && is_midlet_app_property(name, descriptor)
+        {
             instruction.op = Op::ProfileCall(ProfileCall::MidletAppProperty(symbolic_owner));
             return Ok(());
         }
-        if resolved_owner == MIDP_MIDLET && is_midlet_platform_request(name, descriptor) {
+        if resolved_owner == environment.midp_id(MidpClass::Midlet)
+            && is_midlet_platform_request(name, descriptor)
+        {
             instruction.op = Op::ProfileCall(ProfileCall::MidletPlatformRequest(symbolic_owner));
             return Ok(());
         }
@@ -542,7 +547,7 @@ pub(super) fn rewrite_invoke_special<'bytes>(
         {
             reject_protected_guest_call(target_flags, instruction.pc)?;
         }
-        if target_owner == MIDP_MIDLET {
+        if target_owner == environment.midp_id(MidpClass::Midlet) {
             if let Some(notification) = MidletNotification::resolve(name, descriptor) {
                 instruction.op = Op::ProfileCall(ProfileCall::MidletNotify(notification, owner));
                 return Ok(());

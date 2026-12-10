@@ -17,7 +17,10 @@ impl IntMachine {
                 self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
                 return Some(Step::Failed(ExecutionError::UnsupportedClassOperation));
             }
-            if let Some(call) = ui::builtin_call(&self.program.methods[target]) {
+            if let Some(call) = ui::builtin_call(
+                &self.program.methods[target],
+                &self.program.class_environment,
+            ) {
                 let context_id = scheduler.as_ref().map(|context| context.thread_id);
                 let services = scheduler.and_then(|context| context.session_services.as_deref());
                 return Some(self.step_lcdui(
@@ -157,7 +160,7 @@ impl IntMachine {
                             && self
                                 .program
                                 .class_environment
-                                .is_class_assignable(object.class, MIDP_MIDLET)
+                                .is_class_assignable(object.class, self.midp_id(MidpClass::Midlet))
                     })
                 }
                 _ => false,
@@ -202,7 +205,7 @@ impl IntMachine {
                         && self
                             .program
                             .class_environment
-                            .is_class_assignable(object.class, MIDP_MIDLET)
+                            .is_class_assignable(object.class, self.midp_id(MidpClass::Midlet))
                 }),
                 _ => false,
             };
@@ -321,7 +324,7 @@ impl IntMachine {
                         && self
                             .program
                             .class_environment
-                            .is_class_assignable(object.class, MIDP_MIDLET)
+                            .is_class_assignable(object.class, self.midp_id(MidpClass::Midlet))
                 }),
                 _ => false,
             };
@@ -358,7 +361,7 @@ impl IntMachine {
                 Ok(Some(disposition)) => disposition,
                 Ok(None) => {
                     return Some(self.throw_implicit_exception(
-                        MIDP_CONNECTION_NOT_FOUND_EXCEPTION,
+                        self.midp_id(MidpClass::ConnectionNotFoundException),
                         instruction.pc,
                         owns_monitor,
                     ));
@@ -557,7 +560,10 @@ impl IntMachine {
                 }
                 (start, receiver, receiver_id, target)
             };
-            if let Some(call) = ui::builtin_call(&self.program.methods[target]) {
+            if let Some(call) = ui::builtin_call(
+                &self.program.methods[target],
+                &self.program.class_environment,
+            ) {
                 let context_id = scheduler.as_ref().map(|context| context.thread_id);
                 let services = scheduler.and_then(|context| context.session_services.as_deref());
                 return Some(self.step_lcdui(
@@ -572,7 +578,10 @@ impl IntMachine {
             if let Some(call) = byte_io::native_call(&self.program.methods[target]) {
                 return Some(self.step_byte_io(current, call, instruction.pc, owns_monitor));
             }
-            if let Some(call) = http_connection::native_call(&self.program.methods[target]) {
+            if let Some(call) = http_connection::native_call(
+                &self.program.methods[target],
+                &self.program.class_environment,
+            ) {
                 let services = scheduler
                     .as_mut()
                     .and_then(|context| context.reborrowed_session_services());

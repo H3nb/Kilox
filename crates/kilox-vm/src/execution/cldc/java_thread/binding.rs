@@ -131,6 +131,7 @@ pub(in crate::execution) fn register_classes(environment: &mut ClassEnvironment)
         interfaces: vec![ClassId::Runnable],
         is_interface: false,
         is_abstract: false,
+        profile_backed_fields: false,
         instance_field_count: 0,
         instance_layout: Vec::new(),
         declared_fields: Vec::new(),

@@ -2,14 +2,15 @@
 
 use crate::class_library::string::JavaString;
 use crate::execution::cldc::strings::StringFault;
+use crate::execution::vm::MidpClass;
 use crate::execution::vm::{
     gc, heap_object, heap_object_mut, ClassId, ExecutionError, IntFrame, IntMachine, ObjectBody,
     ObjectId, ObjectRecord, Step, Value,
 };
 
 use super::{
-    CONNECTION_FIELDS, IMPLEMENTATION, INPUT_FIELDS, INPUT_STREAM, MAX_RESPONSE_BYTES,
-    MAX_RESPONSE_MESSAGE_BYTES, MAX_URL_BYTES, STATE_SETUP,
+    CONNECTION_FIELDS, INPUT_FIELDS, MAX_RESPONSE_BYTES, MAX_RESPONSE_MESSAGE_BYTES, MAX_URL_BYTES,
+    STATE_SETUP,
 };
 
 use super::binding::Call;
@@ -245,7 +246,7 @@ pub(in crate::execution) fn allocation_need(
     };
     let object = heap_object(&machine.objects, id)?;
     let state = connection_state(machine, id).ok()?;
-    if object.class == IMPLEMENTATION {
+    if object.class == machine.midp_id(MidpClass::HttpConnectionImpl) {
         match call {
             Call::GetProtocol => Some(gc::AllocationNeed::String("http".len() * 2)),
             Call::GetHost | Call::GetFile | Call::GetRef | Call::GetQuery => {
@@ -278,7 +279,9 @@ pub(in crate::execution) fn allocation_need(
             }),
             _ => None,
         }
-    } else if object.class == INPUT_STREAM && matches!(call, Call::StreamReadRange) {
+    } else if object.class == machine.midp_id(MidpClass::HttpInputStream)
+        && matches!(call, Call::StreamReadRange)
+    {
         Some(gc::AllocationNeed::Object)
     } else {
         None

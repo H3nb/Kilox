@@ -134,10 +134,7 @@ fn class_id_wire(class: ClassId) -> (u8, u16) {
         ClassId::Reference => (82, 0),
         ClassId::WeakReference => (83, 0),
         ClassId::SecurityException => (93, 0),
-        ClassId::User(idx) => match crate::execution::midp_class_ids::midp_wire_tag(idx) {
-            Some(tag) => (tag as u8, 0),
-            None => (254, idx),
-        },
+        ClassId::User(idx) => (254, idx),
         ClassId::TypedArray(idx) => (255, idx),
     }
 }
@@ -215,9 +212,6 @@ pub(in crate::execution::snapshot) fn read_class_id(
         82 => ClassId::Reference,
         83 => ClassId::WeakReference,
         93 => ClassId::SecurityException,
-        10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 29 | 30 | 45 | 46 | 47 | 56 | 57 | 58 | 59 | 60
-        | 61 | 62 | 63 | 64 | 65 | 72 | 73 | 74 | 75 | 76 | 77 | 84 | 85 | 86 | 87 | 88 | 89
-        | 90 | 91 | 92 | 94 => ClassId::User(u16::from(kind)),
         254 => ClassId::User(dec.read_u16()?),
         255 => ClassId::TypedArray(dec.read_u16()?),
         _ => return Err(SnapshotError::CorruptData),
@@ -328,5 +322,43 @@ pub(in crate::execution::snapshot) fn read_value(
             Ok(Value::UninitializedObject(ObjectId(id)))
         }
         _ => Err(SnapshotError::CorruptData),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::execution::vm::ClassInfo;
+
+    #[test]
+    fn dense_user_class_indices_use_one_wire_format() -> Result<(), SnapshotError> {
+        let mut env = ClassEnvironment::bootstrap();
+        for index in 0..=10 {
+            let name = format!("Guest{index}");
+            let id = env.register_profile_class(ClassInfo::profile(
+                name.as_bytes(),
+                1,
+                Some(ClassId::Object),
+            ));
+            assert_eq!(id, ClassId::User(index));
+            assert_eq!(env.id_for_name(name.as_bytes()), Some(id));
+            assert_eq!(env.class(id).map(|info| info.id), Some(id));
+            assert_eq!(env.class_mut(id).map(|info| info.id), Some(id));
+        }
+        assert!(env.class(ClassId::User(11)).is_none());
+        assert!(env.class_mut(ClassId::User(11)).is_none());
+
+        let mut bytes = Vec::new();
+        write_class_id(&mut Encoder::new(&mut bytes), ClassId::User(10))?;
+        assert_eq!(bytes, [254, 10, 0]);
+        assert_eq!(
+            read_class_id(&mut Decoder::new(&bytes)?, &env)?,
+            ClassId::User(10)
+        );
+        assert!(matches!(
+            read_class_id(&mut Decoder::new(&[10])?, &env),
+            Err(SnapshotError::CorruptData)
+        ));
+        Ok(())
     }
 }

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::execution::midp_arena::TAG_RECORD_STORE;
 use crate::execution::natives;
+use crate::execution::vm::MidpClass;
 use crate::execution::vm::NativeFault;
 use crate::execution::vm::{
     gc, heap_object, profile_handle, ArrayKind, ClassId, ExecutionError, IntFrame, IntMachine,
     MidpObjectArena, ObjectBody, ObjectRecord, SchedulerMachine, SessionServiceHandler, Value,
-    MIDP_RECORD_STORE_NOT_OPEN_EXCEPTION,
 };
 use crate::records::SessionRecords;
 
@@ -40,9 +40,9 @@ pub(in crate::execution) fn invoke_native(
             };
             match version {
                 Some(version) => Ok(Some(Value::Long(i64::from(version)))),
-                None if require_open => {
-                    Err(NativeFault::Guest(MIDP_RECORD_STORE_NOT_OPEN_EXCEPTION))
-                }
+                None if require_open => Err(NativeFault::Guest(
+                    machine.midp_id(MidpClass::RecordStoreNotOpenException),
+                )),
                 None => Ok(Some(Value::Long(-1))),
             }
         }
@@ -54,11 +54,13 @@ pub(in crate::execution) fn invoke_native(
                 return Err(ExecutionError::SessionServiceUnavailable.into());
             };
             if store.opens == 0 {
-                return Err(NativeFault::Guest(MIDP_RECORD_STORE_NOT_OPEN_EXCEPTION));
+                return Err(NativeFault::Guest(
+                    machine.midp_id(MidpClass::RecordStoreNotOpenException),
+                ));
             }
-            let snapshots = records
-                .record_snapshots(&store.name, false)
-                .map_err(|_| NativeFault::Guest(MIDP_RECORD_STORE_NOT_OPEN_EXCEPTION))?;
+            let snapshots = records.record_snapshots(&store.name, false).map_err(|_| {
+                NativeFault::Guest(machine.midp_id(MidpClass::RecordStoreNotOpenException))
+            })?;
             let mut ids = Vec::new();
             ids.try_reserve_exact(snapshots.len())
                 .map_err(|_| ExecutionError::AllocationFailed)?;

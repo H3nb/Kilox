@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::execution::vm::MidpClass;
 use crate::execution::vm::{
     error, parameter_local_slots, parse_reference_descriptor_in, BundleMethodQueue,
     ClassEnvironment, ClassId, Instruction, MethodProgram, Op, PrepareError, PrepareErrorKind,
     ProfileCall, ReturnType, ValueType,
 };
 
-use super::{
-    CONNECTION, CONNECTOR_NAME, DATA_INPUT_STREAM, DATA_OUTPUT_STREAM, IMPLEMENTATION, INPUT_STREAM,
-};
+use super::{CONNECTOR_NAME, DATA_INPUT_STREAM, DATA_OUTPUT_STREAM};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::execution) enum Call {
@@ -89,12 +88,17 @@ impl Call {
         }
     }
 
-    fn native_call(method: &MethodProgram) -> Option<Self> {
-        Self::from_signature(method.owner, &method.name, &method.descriptor)
+    fn native_call(method: &MethodProgram, environment: &ClassEnvironment) -> Option<Self> {
+        Self::from_signature(method.owner, &method.name, &method.descriptor, environment)
     }
 
-    fn from_signature(owner: ClassId, name: &[u8], descriptor: &[u8]) -> Option<Self> {
-        if owner == IMPLEMENTATION {
+    fn from_signature(
+        owner: ClassId,
+        name: &[u8],
+        descriptor: &[u8],
+        environment: &ClassEnvironment,
+    ) -> Option<Self> {
+        if owner == environment.midp_id(MidpClass::HttpConnectionImpl) {
             return Some(match (name, descriptor) {
                 (b"close", b"()V") => Self::Close,
                 (b"openInputStream", b"()Ljava/io/InputStream;") => Self::OpenInputStream,
@@ -138,7 +142,7 @@ impl Call {
                 _ => return None,
             });
         }
-        if owner == INPUT_STREAM {
+        if owner == environment.midp_id(MidpClass::HttpInputStream) {
             return Some(match (name, descriptor) {
                 (b"read", b"()I") => Self::StreamRead,
                 (b"read", b"([BII)I") => Self::StreamReadRange,
@@ -167,7 +171,10 @@ impl Call {
         )
     }
 
-    pub(in crate::execution) fn receiver_class(self) -> Option<ClassId> {
+    pub(in crate::execution) fn receiver_class(
+        self,
+        environment: &ClassEnvironment,
+    ) -> Option<ClassId> {
         if self.is_static() {
             None
         } else if matches!(
@@ -181,9 +188,9 @@ impl Call {
                 | Self::StreamReset
                 | Self::StreamClose
         ) {
-            Some(INPUT_STREAM)
+            Some(environment.midp_id(MidpClass::HttpInputStream))
         } else {
-            Some(IMPLEMENTATION)
+            Some(environment.midp_id(MidpClass::HttpConnectionImpl))
         }
     }
 
@@ -214,7 +221,9 @@ impl Call {
     pub(in crate::execution) fn result(self, environment: &ClassEnvironment) -> Option<ValueType> {
         use ValueType::{Int, Long, Reference as Ref};
         Some(match self {
-            Self::OpenDefault | Self::OpenMode | Self::OpenModeTimeout => Ref(CONNECTION),
+            Self::OpenDefault | Self::OpenMode | Self::OpenModeTimeout => {
+                Ref(environment.midp_id(MidpClass::Connection))
+            }
             Self::OpenInputStream | Self::ConnectorOpenInputStream => Ref(ClassId::InputStream),
             Self::OpenDataInputStream | Self::ConnectorOpenDataInputStream => {
                 Ref(environment.id_for_name(DATA_INPUT_STREAM)?)
@@ -260,12 +269,19 @@ impl Call {
     }
 }
 
-pub(in crate::execution) fn is_class(class: ClassId) -> bool {
-    class == IMPLEMENTATION || class == INPUT_STREAM
+pub(in crate::execution) fn is_class(
+    class: ClassId,
+    classes: &crate::execution::midp_profile::MidpClassIds,
+) -> bool {
+    class == classes.id(MidpClass::HttpConnectionImpl)
+        || class == classes.id(MidpClass::HttpInputStream)
 }
 
-pub(in crate::execution) fn native_call(method: &MethodProgram) -> Option<Call> {
-    Call::native_call(method)
+pub(in crate::execution) fn native_call(
+    method: &MethodProgram,
+    environment: &ClassEnvironment,
+) -> Option<Call> {
+    Call::native_call(method, environment)
 }
 
 pub(in crate::execution) fn enqueue_builtin(
@@ -283,9 +299,14 @@ pub(in crate::execution) fn enqueue_builtin(
     if let Some(id) = declaration.program_method {
         return Ok(id);
     }
-    let call = Call::from_signature(owner, &declaration.name, &declaration.descriptor)
-        .filter(|call| !call.is_static())
-        .ok_or_else(|| error(pc, PrepareErrorKind::InvalidMethodReference))?;
+    let call = Call::from_signature(
+        owner,
+        &declaration.name,
+        &declaration.descriptor,
+        queue.environment,
+    )
+    .filter(|call| !call.is_static())
+    .ok_or_else(|| error(pc, PrepareErrorKind::InvalidMethodReference))?;
     let (parameters, return_type) =
         parse_reference_descriptor_in(&declaration.descriptor, queue.environment)
             .ok_or_else(|| error(pc, PrepareErrorKind::InvalidMethodReference))?;

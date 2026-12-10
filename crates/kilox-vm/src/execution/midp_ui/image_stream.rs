@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! MIDP Image.createImage(InputStream) as resumable guest reads and bounded decoding.
 
+use crate::execution::midp_profile::MidpOperand;
+use crate::execution::vm::ClassEnvironment;
+use crate::execution::vm::MidpClass;
 use std::io::{self, Read};
 
 use super::lcdui::{self, LcduiCall};
@@ -8,7 +11,7 @@ use crate::execution::cldc::byte_io;
 use crate::execution::vm::{
     error, gc, heap_object, ArrayKind, BundleMethodQueue, ClassId, Comparison, ExecutionError,
     Instruction, IntMachine, MethodProgram, NativeFault, ObjectBody, ObjectId, ObjectRecord, Op,
-    PrepareError, PrepareErrorKind, ProfileCall, ReturnType, Value, ValueType, MIDP_IMAGE,
+    PrepareError, PrepareErrorKind, ProfileCall, ReturnType, Value, ValueType,
 };
 use crate::graphics::image::{PngDecodeError, RasterImage, MAX_ENCODED_PNG_BYTES};
 
@@ -47,8 +50,8 @@ impl Call {
         Op::ProfileCall(ProfileCall::Lcdui(LcduiCall::StreamImage(self)))
     }
 
-    pub(super) fn parameters(self) -> &'static [ValueType] {
-        use ValueType::{Int, Reference};
+    pub(super) fn parameters(self) -> &'static [MidpOperand] {
+        use MidpOperand::{Int, Reference};
         match self {
             Self::Segment
             | Self::ByteAt
@@ -63,10 +66,10 @@ impl Call {
         }
     }
 
-    pub(super) fn result(self) -> Option<ValueType> {
+    pub(super) fn result(self, environment: &ClassEnvironment) -> Option<ValueType> {
         match self {
             Self::Segment => Some(ValueType::Reference(ClassId::ByteArray)),
-            Self::Decode => Some(ValueType::Reference(MIDP_IMAGE)),
+            Self::Decode => Some(ValueType::Reference(environment.midp_id(MidpClass::Image))),
             Self::CheckHeader => None,
             _ => Some(ValueType::Int),
         }
@@ -77,8 +80,8 @@ pub(in crate::execution) fn resolves(owner: &[u8], name: &[u8], descriptor: &[u8
     (owner, name, descriptor) == (b"javax/microedition/lcdui/Image", NAME, DESCRIPTOR)
 }
 
-pub(in crate::execution) fn generated(method: &MethodProgram) -> bool {
-    method.owner == MIDP_IMAGE
+pub(in crate::execution) fn generated(method: &MethodProgram, owner: ClassId) -> bool {
+    method.owner == owner
         && method.is_static
         && matches!(
             (method.name.as_slice(), method.descriptor.as_slice()),
@@ -90,10 +93,11 @@ pub(in crate::execution) fn enqueue(
     queue: &mut BundleMethodQueue<'_, '_>,
     pc: usize,
 ) -> Result<usize, PrepareError> {
+    let owner = queue.environment.midp_id(MidpClass::Image);
     if let Some(id) = queue.methods.iter().position(|method| {
         method
             .as_ref()
-            .is_some_and(|m| generated(m) && m.name == NAME)
+            .is_some_and(|m| generated(m, owner) && m.name == NAME)
     }) {
         return Ok(id);
     }
@@ -104,15 +108,15 @@ pub(in crate::execution) fn enqueue(
         .try_reserve(3)
         .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
     let read = queue.methods.len();
-    queue.methods.push(Some(read_until(bulk, single)));
+    queue.methods.push(Some(read_until(bulk, single, owner)));
     let factory = queue.methods.len();
     let jpeg = factory + 1;
-    queue.methods.push(Some(factory_method(read, jpeg)));
-    queue.methods.push(Some(read_jpeg(read)));
+    queue.methods.push(Some(factory_method(read, jpeg, owner)));
+    queue.methods.push(Some(read_jpeg(read, owner)));
     Ok(factory)
 }
 
-fn factory_method(read: usize, jpeg: usize) -> MethodProgram {
+fn factory_method(read: usize, jpeg: usize, owner: ClassId) -> MethodProgram {
     const INIT: usize = 4;
     const NEXT_CHUNK_PC: usize = 26;
     const DECODE: usize = 51;
@@ -182,16 +186,17 @@ fn factory_method(read: usize, jpeg: usize) -> MethodProgram {
         Op::ReturnReference,
     ];
     method(
+        owner,
         (NAME, DESCRIPTOR, 0x0009),
         4,
         5,
         vec![ValueType::Reference(ClassId::InputStream)],
-        ReturnType::Reference(MIDP_IMAGE),
+        ReturnType::Reference(owner),
         &ops,
     )
 }
 
-fn read_jpeg(read: usize) -> MethodProgram {
+fn read_jpeg(read: usize, owner: ClassId) -> MethodProgram {
     const PREFIX: usize = 0;
     const MARKER: usize = 15;
     const DECODE: usize = 57;
@@ -258,6 +263,7 @@ fn read_jpeg(read: usize) -> MethodProgram {
     .concat();
     use ValueType::{Int, Reference};
     method(
+        owner,
         (JPEG_NAME, JPEG_DESCRIPTOR, 0x000a),
         4,
         5,
@@ -266,12 +272,12 @@ fn read_jpeg(read: usize) -> MethodProgram {
             Reference(ClassId::ObjectArray),
             Int,
         ],
-        ReturnType::Reference(MIDP_IMAGE),
+        ReturnType::Reference(owner),
         &ops,
     )
 }
 
-fn read_until(bulk: usize, single: usize) -> MethodProgram {
+fn read_until(bulk: usize, single: usize, owner: ClassId) -> MethodProgram {
     const ADVANCE: usize = 24;
     const SINGLE: usize = 30;
     const DONE: usize = 39;
@@ -320,6 +326,7 @@ fn read_until(bulk: usize, single: usize) -> MethodProgram {
     ];
     use ValueType::{Int, Reference};
     method(
+        owner,
         (READ_NAME, READ_DESCRIPTOR, 0x000a),
         8,
         4,
@@ -335,6 +342,7 @@ fn read_until(bulk: usize, single: usize) -> MethodProgram {
 }
 
 fn method(
+    owner: ClassId,
     (name, descriptor, access_flags): (&[u8], &[u8], u16),
     max_locals: usize,
     max_stack: usize,
@@ -354,7 +362,7 @@ fn method(
         max_locals,
         parameters,
         return_type,
-        owner: MIDP_IMAGE,
+        owner,
         access_flags,
         is_static: true,
         constructor: false,
@@ -639,7 +647,7 @@ impl IntMachine {
             return Ok({
                 let slot = self.profile.arena_mut().insert_image(image);
                 self.commit_lcdui_object(
-                    MIDP_IMAGE,
+                    self.midp_id(MidpClass::Image),
                     ObjectBody::ProfileHandle {
                         tag: crate::execution::vm::TAG_IMAGE,
                         slot,
@@ -660,7 +668,7 @@ impl IntMachine {
         Ok({
             let slot = self.profile.arena_mut().insert_image(image);
             self.commit_lcdui_object(
-                MIDP_IMAGE,
+                self.midp_id(MidpClass::Image),
                 ObjectBody::ProfileHandle {
                     tag: crate::execution::vm::TAG_IMAGE,
                     slot,

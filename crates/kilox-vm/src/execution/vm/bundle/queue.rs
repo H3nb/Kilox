@@ -52,30 +52,21 @@ pub(in crate::execution) fn bundle_hierarchy_order(
     environment: &ClassEnvironment,
 ) -> Result<Vec<usize>, PrepareError> {
     let count = environment.users.len();
-    let live: Vec<bool> = environment
-        .users
-        .iter()
-        .map(|info| !crate::execution::vm::is_placeholder_name(&info.name))
-        .collect();
     let mut remaining_parents = vec![0; count];
     let mut dependents = vec![Vec::new(); count];
     for (index, info) in environment.users.iter().enumerate() {
-        if !live[index] {
-            continue;
-        }
         for class in info.superclass.iter().chain(&info.interfaces) {
             if let ClassId::User(parent) = *class {
                 let parent = usize::from(parent);
-                if parent < count && live[parent] {
+                if parent < count {
                     dependents[parent].push(index);
                     remaining_parents[index] += 1;
                 }
             }
         }
     }
-    let expected_live = live.iter().filter(|&&is_live| is_live).count();
-    let mut order = Vec::with_capacity(expected_live);
-    order.extend((0..count).filter(|&index| live[index] && remaining_parents[index] == 0));
+    let mut order = Vec::with_capacity(count);
+    order.extend((0..count).filter(|&index| remaining_parents[index] == 0));
     let mut next = 0;
     while let Some(&index) = order.get(next) {
         for &dependent in &dependents[index] {
@@ -86,7 +77,7 @@ pub(in crate::execution) fn bundle_hierarchy_order(
         }
         next += 1;
     }
-    if order.len() != expected_live {
+    if order.len() != count {
         return Err(error(0, PrepareErrorKind::InvalidClassReference));
     }
     Ok(order)
@@ -158,22 +149,22 @@ pub(in crate::execution) fn enqueue_bundle_method(
     if let Some(kind) = boxed_integral::Kind::of_class(owner).filter(|_| member_index == 0) {
         return boxed_integral::enqueue(kind, queue, pc);
     }
-    if owner == MIDP_GAME_CANVAS {
+    if owner == queue.environment.midp_id(MidpClass::GameCanvas) {
         return game_canvas_binding::enqueue_builtin(owner, member_index, queue, pc);
     }
-    if form_binding::is_class(owner) {
+    if form_binding::is_class(owner, queue.environment) {
         return form_binding::enqueue_builtin(owner, member_index, queue, pc);
     }
-    if ui::is_ui_class(owner) {
+    if ui::is_ui_class(owner, queue.environment) {
         return ui::enqueue_builtin(owner, member_index, queue, pc);
     }
-    if owner == MIDP_COMMAND {
+    if owner == queue.environment.midp_id(MidpClass::Command) {
         return command::enqueue_builtin(owner, member_index, queue, pc);
     }
     if owner == ClassId::Thread {
         return java_thread::enqueue_builtin(owner, member_index, queue, pc);
     }
-    if http_connection::is_class(owner) {
+    if http_connection::is_class(owner, &queue.environment.midp_classes) {
         return http_connection::enqueue_builtin(owner, member_index, queue, pc);
     }
     if byte_io::is_class(owner) {
@@ -191,7 +182,12 @@ pub(in crate::execution) fn enqueue_bundle_method(
     if reference::is_class(owner) {
         return reference::enqueue(owner, member_index, queue, pc);
     }
-    if matches!(owner, MIDP_MEDIA_MANAGER | MIDP_PCM_PLAYER) {
+    if [
+        queue.environment.midp_id(MidpClass::MediaManager),
+        queue.environment.midp_id(MidpClass::PcmPlayer),
+    ]
+    .contains(&owner)
+    {
         return media::enqueue(owner, member_index, queue, pc);
     }
     if checked_exception::is_class(owner) || owner == ClassId::Throwable {

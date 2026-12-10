@@ -2,6 +2,8 @@
 
 use crate::classfile::{ClassFile, Constant};
 use crate::execution::cldc::byte_io::{self};
+use crate::execution::midp_profile::MidpOperand;
+use crate::execution::vm::MidpClass;
 use crate::execution::vm::{
     enqueue_bundle_method, error, parse_reference_descriptor_in, BundleMethodQueue,
     ClassEnvironment, ClassId, ClassInfo, ExceptionHandlerProgram, Instruction, IntProgram,
@@ -10,10 +12,7 @@ use crate::execution::vm::{
 };
 
 use super::stream;
-use super::{
-    CONTROL, INPUT, KILOX_DATA_SOURCE_HELPER, LISTENER, LISTENER_PARAMETER, MANAGER, MEDIA_ERROR,
-    PCM, PLAYER, UPDATE, VOLUME,
-};
+use super::{INPUT, KILOX_DATA_SOURCE_HELPER, LISTENER_PARAMETER, UPDATE};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::execution) enum Call {
@@ -133,8 +132,8 @@ impl Call {
         }
     }
 
-    pub(in crate::execution) fn operands(self) -> &'static [ValueType] {
-        use ValueType::{Int, Long, Reference};
+    pub(in crate::execution) fn operands(self) -> &'static [MidpOperand] {
+        use MidpOperand::{Int, Long, Reference};
         match self {
             Self::CheckStream => &[Reference(INPUT), Reference(ClassId::String)],
             Self::GrowStreamBuffer => &[Reference(ClassId::ByteArray)],
@@ -151,12 +150,23 @@ impl Call {
                 &[Reference(ClassId::String)]
             }
             Self::CreateDataSource => &[Reference(ClassId::Object)],
-            Self::GetControl => &[Reference(PCM), Reference(ClassId::String)],
-            Self::Seek => &[Reference(PCM), Long],
-            Self::SetLevel | Self::SetMute | Self::SetLoops => &[Reference(PCM), Int],
-            Self::SetTimeBase => &[Reference(PCM), Reference(ClassId::Object)],
-            Self::AddListener | Self::RemoveListener => &[Reference(PCM), Reference(LISTENER)],
-            _ => &[Reference(PCM)],
+            Self::GetControl => &[
+                MidpOperand::ProfileReference(MidpClass::PcmPlayer),
+                Reference(ClassId::String),
+            ],
+            Self::Seek => &[MidpOperand::ProfileReference(MidpClass::PcmPlayer), Long],
+            Self::SetLevel | Self::SetMute | Self::SetLoops => {
+                &[MidpOperand::ProfileReference(MidpClass::PcmPlayer), Int]
+            }
+            Self::SetTimeBase => &[
+                MidpOperand::ProfileReference(MidpClass::PcmPlayer),
+                Reference(ClassId::Object),
+            ],
+            Self::AddListener | Self::RemoveListener => &[
+                MidpOperand::ProfileReference(MidpClass::PcmPlayer),
+                MidpOperand::ProfileReference(MidpClass::PlayerListener),
+            ],
+            _ => &[MidpOperand::ProfileReference(MidpClass::PcmPlayer)],
         }
     }
 
@@ -165,7 +175,10 @@ impl Call {
             let tb = env
                 .id_for_name(b"javax/microedition/media/TimeBase")
                 .unwrap_or(ClassId::Object);
-            return vec![ValueType::Reference(PCM), ValueType::Reference(tb)];
+            return vec![
+                ValueType::Reference(env.midp_id(MidpClass::PcmPlayer)),
+                ValueType::Reference(tb),
+            ];
         }
         if self == Self::CreateDataSource {
             let ds = env
@@ -173,24 +186,29 @@ impl Call {
                 .unwrap_or(ClassId::Object);
             return vec![ValueType::Reference(ds)];
         }
-        self.operands().to_vec()
+        self.operands()
+            .iter()
+            .map(|operand| operand.resolve(env))
+            .collect()
     }
 
     pub(in crate::execution) fn result(self, env: &ClassEnvironment) -> Option<ValueType> {
         use ValueType::{Int, Long, Reference};
         match self {
             Self::CreateStream | Self::CreateLocator | Self::CreateDataSource => {
-                Some(Reference(PLAYER))
+                Some(Reference(env.midp_id(MidpClass::Player)))
             }
             Self::GrowStreamBuffer => Some(Reference(ClassId::ByteArray)),
             Self::Close => Some(Reference(INPUT)),
             Self::ContentType => Some(Reference(ClassId::String)),
-            Self::GetControl => Some(Reference(CONTROL)),
+            Self::GetControl => Some(Reference(env.midp_id(MidpClass::MediaControl))),
             Self::GetTimeBase => Some(Reference(
                 env.id_for_name(b"javax/microedition/media/TimeBase")
                     .unwrap_or(ClassId::Object),
             )),
-            Self::GetControls => env.reference_array_of(CONTROL).map(Reference),
+            Self::GetControls => env
+                .reference_array_of(env.midp_id(MidpClass::MediaControl))
+                .map(Reference),
             Self::ContentTypes | Self::Protocols => {
                 env.reference_array_of(ClassId::String).map(Reference)
             }
@@ -244,7 +262,10 @@ fn alert_play_sound_referenced(classes: &[ClassFile<'_>]) -> bool {
 }
 
 pub(in crate::execution) fn uses(program: &IntProgram) -> bool {
-    program.class_environment.class(PCM).is_some()
+    program
+        .class_environment
+        .class(program.class_environment.midp_id(MidpClass::PcmPlayer))
+        .is_some()
 }
 
 pub(in crate::execution) fn listeners_referenced(classes: &[ClassFile<'_>]) -> bool {
@@ -267,39 +288,7 @@ pub(in crate::execution) fn listeners_referenced(classes: &[ClassFile<'_>]) -> b
 pub(in crate::execution) fn register(env: &mut ClassEnvironment, listeners: bool) {
     for (id, name, flags, superclass, interfaces, calls) in [
         (
-            MANAGER,
-            b"javax/microedition/media/Manager".as_slice(),
-            0x0011,
-            ClassId::Object,
-            &[][..],
-            FACTORIES,
-        ),
-        (
-            PLAYER,
-            b"javax/microedition/media/Player".as_slice(),
-            0x0601,
-            ClassId::Object,
-            &[ClassId::User(15)][..],
-            OPERATIONS,
-        ),
-        (
-            LISTENER,
-            b"javax/microedition/media/PlayerListener".as_slice(),
-            0x0601,
-            ClassId::Object,
-            &[][..],
-            &[][..],
-        ),
-        (
-            MEDIA_ERROR,
-            b"javax/microedition/media/MediaException".as_slice(),
-            1,
-            ClassId::Exception,
-            &[][..],
-            &[][..],
-        ),
-        (
-            ClassId::User(15),
+            MidpClass::Controllable,
             b"javax/microedition/media/Controllable".as_slice(),
             0x0601,
             ClassId::Object,
@@ -307,7 +296,39 @@ pub(in crate::execution) fn register(env: &mut ClassEnvironment, listeners: bool
             CONTROLS,
         ),
         (
-            CONTROL,
+            MidpClass::MediaManager,
+            b"javax/microedition/media/Manager".as_slice(),
+            0x0011,
+            ClassId::Object,
+            &[][..],
+            FACTORIES,
+        ),
+        (
+            MidpClass::Player,
+            b"javax/microedition/media/Player".as_slice(),
+            0x0601,
+            ClassId::Object,
+            &[MidpClass::Controllable][..],
+            OPERATIONS,
+        ),
+        (
+            MidpClass::PlayerListener,
+            b"javax/microedition/media/PlayerListener".as_slice(),
+            0x0601,
+            ClassId::Object,
+            &[][..],
+            &[][..],
+        ),
+        (
+            MidpClass::MediaException,
+            b"javax/microedition/media/MediaException".as_slice(),
+            1,
+            ClassId::Exception,
+            &[][..],
+            &[][..],
+        ),
+        (
+            MidpClass::MediaControl,
             b"javax/microedition/media/Control".as_slice(),
             0x0601,
             ClassId::Object,
@@ -315,38 +336,50 @@ pub(in crate::execution) fn register(env: &mut ClassEnvironment, listeners: bool
             &[][..],
         ),
         (
-            VOLUME,
+            MidpClass::VolumeControl,
             b"javax/microedition/media/control/VolumeControl".as_slice(),
             0x0601,
             ClassId::Object,
-            &[CONTROL][..],
+            &[MidpClass::MediaControl][..],
             VOLUME_OPS,
         ),
         (
-            PCM,
+            MidpClass::PcmPlayer,
             b"kilox/internal/PcmPlayer".as_slice(),
             0x0010,
             ClassId::Object,
-            &[PLAYER, VOLUME][..],
+            &[MidpClass::Player, MidpClass::VolumeControl][..],
             &[][..],
         ),
     ] {
         let is_interface = flags & 0x0200 != 0;
         let methods = calls
             .iter()
-            .map(|call| declaration(*call, if id == MANAGER { 9 } else { 0x0401 }))
+            .map(|call| {
+                declaration(
+                    *call,
+                    if id == MidpClass::MediaManager {
+                        9
+                    } else {
+                        0x0401
+                    },
+                )
+            })
             .collect();
-        env.by_name.insert(name.to_vec(), id);
-        crate::execution::vm::ensure_midp_slot(
-            env,
+        env.register_midp_class(
+            id,
             ClassInfo {
-                id,
+                id: ClassId::Object,
                 name: name.to_vec(),
                 access_flags: flags,
                 superclass: Some(superclass),
-                interfaces: interfaces.to_vec(),
+                interfaces: interfaces
+                    .iter()
+                    .filter_map(|&class| env.midp_classes.get(class))
+                    .collect(),
                 is_interface,
                 is_abstract: is_interface,
+                profile_backed_fields: false,
                 instance_field_count: 0,
                 instance_layout: Vec::new(),
                 declared_fields: Vec::new(),
@@ -354,14 +387,17 @@ pub(in crate::execution) fn register(env: &mut ClassEnvironment, listeners: bool
             },
         );
     }
-    env.class_mut(PCM).expect("PCM class").methods.extend(
+    let Some(pcm) = env.class_mut(env.midp_id(MidpClass::PcmPlayer)) else {
+        return;
+    };
+    pcm.methods.extend(
         OPERATIONS
             .iter()
             .chain(CONTROLS)
             .chain(VOLUME_OPS)
             .map(|&call| declaration(call, 1)),
     );
-    env.class_mut(LISTENER)
+    env.class_mut(env.midp_id(MidpClass::PlayerListener))
         .expect("PlayerListener")
         .methods
         .push(MethodDeclaration {
@@ -371,7 +407,10 @@ pub(in crate::execution) fn register(env: &mut ClassEnvironment, listeners: bool
             program_method: None,
         });
     if listeners {
-        for (class, flags) in [(PLAYER, 0x0401), (PCM, 1)] {
+        for (class, flags) in [
+            (env.midp_id(MidpClass::Player), 0x0401),
+            (env.midp_id(MidpClass::PcmPlayer), 1),
+        ] {
             env.class_mut(class).expect("Player").methods.extend(
                 [Call::AddListener, Call::RemoveListener]
                     .into_iter()
@@ -383,7 +422,11 @@ pub(in crate::execution) fn register(env: &mut ClassEnvironment, listeners: bool
 
 pub(in crate::execution) fn uses_listeners(environment: &ClassEnvironment) -> bool {
     environment
-        .declared_method(PLAYER, b"addPlayerListener", LISTENER_PARAMETER)
+        .declared_method(
+            environment.midp_id(MidpClass::Player),
+            b"addPlayerListener",
+            LISTENER_PARAMETER,
+        )
         .is_some()
 }
 
@@ -401,8 +444,15 @@ fn declaration(call: Call, access_flags: u16) -> MethodDeclaration {
     }
 }
 
-pub(in crate::execution) fn generated(method: &MethodProgram) -> bool {
-    matches!(method.owner, MANAGER | PCM)
+pub(in crate::execution) fn generated(
+    method: &MethodProgram,
+    environment: &ClassEnvironment,
+) -> bool {
+    [
+        environment.midp_id(MidpClass::MediaManager),
+        environment.midp_id(MidpClass::PcmPlayer),
+    ]
+    .contains(&method.owner)
 }
 
 pub(in crate::execution) fn enqueue(
@@ -434,7 +484,7 @@ pub(in crate::execution) fn enqueue(
     let (parameters, return_type) =
         parse_reference_descriptor_in(&descriptor, queue.environment)
             .ok_or_else(|| error(pc, PrepareErrorKind::InvalidMethodReference))?;
-    let is_static = owner == MANAGER;
+    let is_static = owner == queue.environment.midp_id(MidpClass::MediaManager);
     let mut handlers = Vec::new();
     let locals =
         usize::from(!is_static) + parameters.iter().map(|ty| ty.local_slots()).sum::<usize>();

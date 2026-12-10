@@ -4,10 +4,10 @@
 use super::strings::StringFault;
 use crate::class_library::string::JavaString;
 use crate::classfile::{ClassFile, Constant};
+use crate::execution::vm::MidpClass;
 use crate::execution::vm::{
     gc, heap_object, method_reference, trace, ClassEnvironment, ClassId, ExecutionError,
-    IntMachine, SessionServiceHandler, TraceCategory, Value, ValueType, MIDP_MIDLET,
-    SYSTEM_CLASS_NAME,
+    IntMachine, SessionServiceHandler, TraceCategory, Value, ValueType, SYSTEM_CLASS_NAME,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,15 +93,29 @@ fn property<'a>(
         Some(b"CLDC-1.1")
     } else if matches(b"microedition.platform") {
         Some(b"Kilox")
-    } else if matches(b"microedition.profiles") && environment.class(MIDP_MIDLET).is_some() {
+    } else if matches(b"microedition.profiles")
+        && environment
+            .class(environment.midp_id(MidpClass::Midlet))
+            .is_some()
+    {
         Some(b"MIDP-2.1")
     } else if (matches(b"microedition.m3g.version") || matches(b"microedition.media.version"))
-        && environment.class(MIDP_MIDLET).is_some()
+        && environment
+            .class(environment.midp_id(MidpClass::Midlet))
+            .is_some()
     {
         Some(b"1.1")
-    } else if environment.class(MIDP_MIDLET).is_some() && matches(b"supports.mixing") {
+    } else if environment
+        .class(environment.midp_id(MidpClass::Midlet))
+        .is_some()
+        && matches(b"supports.mixing")
+    {
         Some(b"true")
-    } else if environment.class(MIDP_MIDLET).is_some() && matches(b"supports.audio.capture") {
+    } else if environment
+        .class(environment.midp_id(MidpClass::Midlet))
+        .is_some()
+        && matches(b"supports.audio.capture")
+    {
         Some(
             if services.is_some_and(SessionServiceHandler::audio_capture_supported) {
                 b"true"
@@ -109,7 +123,11 @@ fn property<'a>(
                 b"false"
             },
         )
-    } else if environment.class(MIDP_MIDLET).is_some() && matches(b"supports.video.capture") {
+    } else if environment
+        .class(environment.midp_id(MidpClass::Midlet))
+        .is_some()
+        && matches(b"supports.video.capture")
+    {
         Some(
             if services.is_some_and(SessionServiceHandler::video_capture_supported) {
                 b"true"
@@ -117,7 +135,11 @@ fn property<'a>(
                 b"false"
             },
         )
-    } else if environment.class(MIDP_MIDLET).is_some() && matches(b"supports.recording") {
+    } else if environment
+        .class(environment.midp_id(MidpClass::Midlet))
+        .is_some()
+        && matches(b"supports.recording")
+    {
         Some(
             if services.is_some_and(SessionServiceHandler::media_recording_supported) {
                 b"true"

@@ -237,11 +237,11 @@ impl IntMachine {
     /// Inspect a built-in exception's actual class name without exposing a guest `Class` API.
     pub fn exception_class_name(&self, id: ObjectId) -> Option<&'static str> {
         let object = heap_object(&self.objects, id)?;
-        self.program
-            .class_environment
-            .is_throwable(object.class)
-            .then(|| class_name(object.class))
-            .flatten()
+        let environment = &self.program.class_environment;
+        if !environment.is_throwable(object.class) {
+            return None;
+        }
+        class_name(object.class).or_else(|| environment.midp_classes.exception_name(object.class))
     }
 
     /// Read one admitted static field by its exact class-file signature.

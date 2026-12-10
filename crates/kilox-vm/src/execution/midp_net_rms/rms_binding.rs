@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! MIDP 2.0 RecordStore symbols and typed call metadata.
 
+use crate::execution::vm::MidpClass;
 use crate::execution::vm::{
     enqueue_bundle_method, error, BundleMethodQueue, ClassEnvironment, ClassId, ClassInfo,
-    MethodDeclaration, PrepareError, PrepareErrorKind, ValueType, MIDP_INVALID_RECORD_ID_EXCEPTION,
-    MIDP_RECORD_STORE, MIDP_RECORD_STORE_EXCEPTION, MIDP_RECORD_STORE_FULL_EXCEPTION,
-    MIDP_RECORD_STORE_NOT_FOUND_EXCEPTION, MIDP_RECORD_STORE_NOT_OPEN_EXCEPTION,
+    MethodDeclaration, PrepareError, PrepareErrorKind, ValueType,
 };
 
 const RECORD_STORE_NAME: &[u8] = b"javax/microedition/rms/RecordStore";
@@ -217,7 +216,9 @@ impl RmsCall {
     pub(in crate::execution) fn result(self, environment: &ClassEnvironment) -> Option<ValueType> {
         match self {
             Self::OpenRecordStore | Self::OpenRecordStoreAuth | Self::OpenRecordStoreShared => {
-                Some(ValueType::Reference(MIDP_RECORD_STORE))
+                Some(ValueType::Reference(
+                    environment.midp_id(MidpClass::RecordStore),
+                ))
             }
             Self::AddRecord
             | Self::ReadRecordInto
@@ -248,46 +249,52 @@ impl RmsCall {
 }
 
 pub(in crate::execution) fn register_classes(environment: &mut ClassEnvironment) {
-    let classes = [
-        (MIDP_RECORD_STORE, RECORD_STORE_NAME, Some(ClassId::Object)),
-        (
-            MIDP_RECORD_STORE_EXCEPTION,
-            b"javax/microedition/rms/RecordStoreException".as_slice(),
+    let store = environment.register_midp_class(
+        MidpClass::RecordStore,
+        ClassInfo::profile(RECORD_STORE_NAME, 0x0001, Some(ClassId::Object)),
+    );
+    let store_exception = environment.register_midp_class(
+        MidpClass::RecordStoreException,
+        ClassInfo::profile(
+            b"javax/microedition/rms/RecordStoreException",
+            0x0001,
             Some(ClassId::Exception),
         ),
+    );
+    let classes = [
         (
-            MIDP_RECORD_STORE_NOT_FOUND_EXCEPTION,
+            MidpClass::RecordStoreNotFoundException,
             b"javax/microedition/rms/RecordStoreNotFoundException".as_slice(),
-            Some(MIDP_RECORD_STORE_EXCEPTION),
+            Some(store_exception),
         ),
         (
-            MIDP_RECORD_STORE_NOT_OPEN_EXCEPTION,
+            MidpClass::RecordStoreNotOpenException,
             b"javax/microedition/rms/RecordStoreNotOpenException".as_slice(),
-            Some(MIDP_RECORD_STORE_EXCEPTION),
+            Some(store_exception),
         ),
         (
-            MIDP_RECORD_STORE_FULL_EXCEPTION,
+            MidpClass::RecordStoreFullException,
             b"javax/microedition/rms/RecordStoreFullException".as_slice(),
-            Some(MIDP_RECORD_STORE_EXCEPTION),
+            Some(store_exception),
         ),
         (
-            MIDP_INVALID_RECORD_ID_EXCEPTION,
+            MidpClass::InvalidRecordIdException,
             b"javax/microedition/rms/InvalidRecordIDException".as_slice(),
-            Some(MIDP_RECORD_STORE_EXCEPTION),
+            Some(store_exception),
         ),
     ];
     for (id, name, superclass) in classes {
-        environment.by_name.insert(name.to_vec(), id);
-        crate::execution::vm::ensure_midp_slot(
-            environment,
+        environment.register_midp_class(
+            id,
             ClassInfo {
-                id,
+                id: ClassId::Object,
                 name: name.to_vec(),
                 access_flags: 0x0001,
                 superclass,
                 interfaces: Vec::new(),
                 is_interface: false,
                 is_abstract: false,
+                profile_backed_fields: false,
                 instance_field_count: 0,
                 instance_layout: Vec::new(),
                 declared_fields: Vec::new(),
@@ -295,7 +302,7 @@ pub(in crate::execution) fn register_classes(environment: &mut ClassEnvironment)
             },
         );
     }
-    if let Some(store) = environment.class_mut(MIDP_RECORD_STORE) {
+    if let Some(store) = environment.class_mut(store) {
         store.methods = [
             (RmsCall::OpenRecordStore, 0x0009),
             (RmsCall::OpenRecordStoreAuth, 0x0009),

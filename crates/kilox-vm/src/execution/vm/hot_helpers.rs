@@ -422,9 +422,9 @@ pub(super) fn call_virtual_target_fast(
         && callee.name == site.name
         && callee.descriptor == site.descriptor
         && callee.parameters.len() == site.parameters.len()
-        && ui::builtin_call(callee).is_none()
+        && ui::builtin_call(callee, &program.class_environment).is_none()
         && io_ok
-        && http_connection::native_call(callee).is_none()
+        && http_connection::native_call(callee, &program.class_environment).is_none()
 }
 
 /// Executes `PackageInputStream.{read()I, read([BII)I, available()I}` in-place

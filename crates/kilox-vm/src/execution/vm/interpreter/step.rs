@@ -253,7 +253,7 @@ impl IntMachine {
                 self.outcome = MachineOutcome::Failed(ExecutionError::InvalidConstructorState);
                 return Some(Step::Failed(ExecutionError::InvalidConstructorState));
             }
-            if method.owner == MIDP_CANVAS && method.constructor {
+            if method.owner == self.midp_id(MidpClass::Canvas) && method.constructor {
                 let id = active.invocation_receiver.expect("Canvas receiver");
                 let Some(ui) = self.profile.ui_mut() else {
                     self.outcome =

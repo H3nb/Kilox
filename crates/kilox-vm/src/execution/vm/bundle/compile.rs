@@ -54,7 +54,8 @@ pub(super) fn compile_queued_methods<'bytes>(
                 state.nokia_touch_prepared = true;
                 nokia_touch::prepare_dispatcher(&mut queue)?;
             } else if std::mem::take(&mut state.media_listeners) {
-                ui::prepare_listeners(&mut queue, MIDP_PLAYER_LISTENER, media::UPDATE)?;
+                let listener = queue.environment.midp_id(MidpClass::PlayerListener);
+                ui::prepare_listeners(&mut queue, listener, media::UPDATE)?;
             } else if std::mem::take(&mut state.media_cleanup) {
                 media::prepare_stream_cleanup(&mut queue)?;
             } else if state.prepare_reflective_initializers

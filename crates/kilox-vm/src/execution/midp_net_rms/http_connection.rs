@@ -13,16 +13,6 @@ mod stream;
 mod tests;
 mod url;
 
-const CONNECTION: ClassId = ClassId::User(84);
-const INPUT_CONNECTION: ClassId = ClassId::User(85);
-const OUTPUT_CONNECTION: ClassId = ClassId::User(86);
-const STREAM_CONNECTION: ClassId = ClassId::User(87);
-const CONTENT_CONNECTION: ClassId = ClassId::User(88);
-const HTTP_CONNECTION: ClassId = ClassId::User(89);
-const IMPLEMENTATION: ClassId = ClassId::User(90);
-const CONNECTOR: ClassId = ClassId::User(91);
-const INPUT_STREAM: ClassId = ClassId::User(92);
-const NOT_FOUND: ClassId = ClassId::User(94);
 const SECURITY: ClassId = ClassId::SecurityException;
 
 const CONNECTION_NAME: &[u8] = b"javax/microedition/io/Connection";

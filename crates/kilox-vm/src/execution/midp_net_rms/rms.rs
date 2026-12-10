@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::execution::vm::MidpClass;
 use crate::execution::vm::{
     profile_handle, ClassId, ExecutionError, MidpObjectArena, ObjectId, ObjectRecord,
-    SessionServiceHandler, MIDP_RECORD_STORE_EXCEPTION, MIDP_RECORD_STORE_FULL_EXCEPTION,
-    TAG_RECORD_STORE,
+    SessionServiceHandler, TAG_RECORD_STORE,
 };
 use crate::records::{RecordError, SessionRecords};
 
@@ -26,6 +26,7 @@ pub enum RmsServiceError {
 
 enum RmsFault {
     Guest(ClassId),
+    Profile(MidpClass),
     Host(ExecutionError),
 }
 
@@ -41,10 +42,12 @@ impl From<RmsServiceError> for RmsFault {
             RmsServiceError::Unavailable => {
                 return Self::Host(ExecutionError::SessionServiceUnavailable)
             }
-            RmsServiceError::Record(RecordError::LimitExceeded) => MIDP_RECORD_STORE_FULL_EXCEPTION,
-            RmsServiceError::Record(_) | RmsServiceError::Commit => MIDP_RECORD_STORE_EXCEPTION,
+            RmsServiceError::Record(RecordError::LimitExceeded) => {
+                MidpClass::RecordStoreFullException
+            }
+            RmsServiceError::Record(_) | RmsServiceError::Commit => MidpClass::RecordStoreException,
         };
-        Self::Guest(class)
+        Self::Profile(class)
     }
 }
 

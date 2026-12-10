@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::execution::midp_ui::lcdui::graphics_error;
 use crate::execution::midp_ui::screen_raster::SurfaceBlit;
+use crate::execution::vm::MidpClass;
 use crate::execution::vm::{
     object_index, ClassId, ExecutionError, GraphicsTarget, IntMachine, NativeFault, ObjectBody,
-    Value, MIDP_GRAPHICS, MIDP_IMAGE,
+    Value,
 };
 use crate::graphics::image::RasterImage;
 use crate::graphics::nokia::{IntPixelFormat, Manipulation, NokiaError, ShortPixelFormat};
@@ -27,7 +28,7 @@ pub(in crate::execution::natives) fn create_image(
     Ok(Some({
         let slot = machine.profile.arena_mut().insert_image(image);
         machine.commit_lcdui_object(
-            MIDP_IMAGE,
+            machine.midp_id(MidpClass::Image),
             ObjectBody::ProfileHandle {
                 tag: crate::execution::vm::TAG_IMAGE,
                 slot,
@@ -68,7 +69,7 @@ pub(in crate::execution::natives) fn draw_image(
 ) -> Result<Option<Value>, NativeFault> {
     let g_idx = local_graphics(machine, frame_index, 0)?;
     let img_val = local_value(machine, frame_index, 1)?;
-    let img_idx = machine.lcdui_index(img_val, MIDP_IMAGE)?;
+    let img_idx = machine.lcdui_index(img_val, machine.midp_id(MidpClass::Image))?;
     let x = local_int(machine, frame_index, 2)?;
     let y = local_int(machine, frame_index, 3)?;
     let anchor =
@@ -153,7 +154,8 @@ pub(in crate::execution::natives) fn draw_image(
             )?;
         }
         GraphicsTarget::Image(target_id) => {
-            let target_idx = machine.lcdui_index(Value::Object(target_id), MIDP_IMAGE)?;
+            let target_idx =
+                machine.lcdui_index(Value::Object(target_id), machine.midp_id(MidpClass::Image))?;
             if target_idx == img_idx {
                 machine.sync_hd_image_for_cpu_write(target_id)?;
                 let source_snapshot = {
@@ -498,7 +500,8 @@ pub(super) fn with_graphics(
             } else {
                 machine.sync_hd_image_for_cpu_write(image_id)?;
             }
-            let img_idx = machine.lcdui_index(Value::Object(image_id), MIDP_IMAGE)?;
+            let img_idx =
+                machine.lcdui_index(Value::Object(image_id), machine.midp_id(MidpClass::Image))?;
             let graphics_slot =
                 match crate::execution::vm::profile_handle(&machine.objects[g_idx].body) {
                     Some((crate::execution::vm::TAG_GRAPHICS, slot)) => slot,
@@ -580,7 +583,7 @@ pub(super) fn local_graphics(
     slot: usize,
 ) -> Result<usize, NativeFault> {
     let value = local_value(machine, frame_index, slot)?;
-    machine.lcdui_index(value, MIDP_GRAPHICS)
+    machine.lcdui_index(value, machine.midp_id(MidpClass::Graphics))
 }
 
 pub(super) fn local_array(

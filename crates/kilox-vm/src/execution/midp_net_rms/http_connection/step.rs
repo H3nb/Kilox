@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::execution::vm::MidpClass;
 use kilox_host::{HttpRequest, HttpTransportError};
 
 use crate::execution::cldc::strings::StringFault;
@@ -9,9 +10,9 @@ use crate::execution::vm::{
 };
 
 use super::{
-    DATA_INPUT_STREAM, IMPLEMENTATION, INPUT_STREAM, MAX_RESPONSE_BYTES,
-    MAX_RESPONSE_MESSAGE_BYTES, MAX_URL_BYTES, NOT_FOUND, REQUEST_TIMEOUT, SECURITY, STATE_CLOSED,
-    STATE_CONNECTED, STATE_CONNECTING, STATE_FAILED, STATE_SETUP,
+    DATA_INPUT_STREAM, MAX_RESPONSE_BYTES, MAX_RESPONSE_MESSAGE_BYTES, MAX_URL_BYTES,
+    REQUEST_TIMEOUT, SECURITY, STATE_CLOSED, STATE_CONNECTED, STATE_CONNECTING, STATE_FAILED,
+    STATE_SETUP,
 };
 
 use super::binding::Call;
@@ -51,11 +52,11 @@ pub(in crate::execution) fn step(
     };
     let class = heap_object(&machine.objects, receiver)
         .map(|object| object.class)
-        .unwrap_or(IMPLEMENTATION);
-    if class == INPUT_STREAM {
+        .unwrap_or(machine.midp_id(MidpClass::HttpConnectionImpl));
+    if class == machine.midp_id(MidpClass::HttpInputStream) {
         return step_input_stream(machine, call, current, start, receiver, pc, owns_monitor);
     }
-    if class != IMPLEMENTATION {
+    if class != machine.midp_id(MidpClass::HttpConnectionImpl) {
         return fail_machine(machine, ExecutionError::UnsupportedClassOperation);
     }
     step_connection(
@@ -134,7 +135,11 @@ pub(super) fn step_open(
                     format!("Connector.open(\"{preview}\") -> ConnectionNotFoundException"),
                 );
             }
-            return machine.throw_implicit_exception(NOT_FOUND, pc, owns_monitor);
+            return machine.throw_implicit_exception(
+                machine.midp_id(MidpClass::ConnectionNotFoundException),
+                pc,
+                owns_monitor,
+            );
         }
         Err(UrlError::Invalid) => {
             if machine.trace_enabled(TraceCategory::Network) {
@@ -188,7 +193,7 @@ pub(super) fn step_open(
             owns_monitor,
         );
     }
-    let id = match machine.allocate_object(IMPLEMENTATION) {
+    let id = match machine.allocate_object(machine.midp_id(MidpClass::HttpConnectionImpl)) {
         Ok(id) => id,
         Err(reason) => return fail_machine(machine, reason),
     };
@@ -582,10 +587,11 @@ pub(super) fn step_connection(
                 Some(bytes) => bytes.len(),
                 None => return fail_machine(machine, ExecutionError::InvalidHeapState),
             };
-            let stream_id = match machine.allocate_object(INPUT_STREAM) {
-                Ok(id) => id,
-                Err(reason) => return fail_machine(machine, reason),
-            };
+            let stream_id =
+                match machine.allocate_object(machine.midp_id(MidpClass::HttpInputStream)) {
+                    Ok(id) => id,
+                    Err(reason) => return fail_machine(machine, reason),
+                };
             {
                 let Some(stream) = heap_object_mut(&mut machine.objects, stream_id) else {
                     return fail_machine(machine, ExecutionError::InvalidHeapState);

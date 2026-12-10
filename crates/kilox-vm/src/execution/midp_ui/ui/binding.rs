@@ -7,13 +7,13 @@ use super::{
     REPEAT_CALLBACK,
 };
 use crate::classfile::{ClassFile, Constant};
+use crate::execution::midp_profile::MidpOperand;
+use crate::execution::vm::MidpClass;
 use crate::execution::vm::{
     bootstrap_super_constructor, enqueue_bundle_method, error, select_class_implementation,
     vm_program_references_class as program_references_class, BundleMethodQueue, ClassEnvironment,
     ClassId, ClassInfo, Instruction, IntProgram, MethodDeclaration, MethodProgram, Op,
-    PrepareError, PrepareErrorKind, ProfileCall, ReturnType, ValueType, MIDP_CANVAS, MIDP_COMMAND,
-    MIDP_COMMAND_LISTENER, MIDP_DISPLAY, MIDP_DISPLAYABLE, MIDP_GAME_CANVAS, MIDP_ITEM,
-    MIDP_MIDLET, MIDP_SCREEN,
+    PrepareError, PrepareErrorKind, ProfileCall, ReturnType, ValueType,
 };
 
 pub(in crate::execution) fn references_call_serially(classes: &[ClassFile<'_>]) -> bool {
@@ -61,7 +61,7 @@ pub(in crate::execution) fn prepare_pointer_callbacks(
             let (owner, index) =
                 select_class_implementation(queue.environment, canvas, name, descriptor)
                     .ok_or_else(|| error(0, PrepareErrorKind::UnresolvedMethod))?;
-            if owner != MIDP_CANVAS {
+            if owner != queue.environment.midp_id(MidpClass::Canvas) {
                 enqueue_bundle_method(owner, index, queue, 0)?;
             }
         }
@@ -86,9 +86,6 @@ pub(in crate::execution) fn prepare_listeners(
     }
     for class_index in 0..queue.environment.users.len() {
         let class = &queue.environment.users[class_index];
-        if crate::execution::vm::is_placeholder_name(&class.name) {
-            continue;
-        }
         if class.is_abstract
             || class.is_interface
             || !queue.environment.is_assignable(class.id, listener)
@@ -107,17 +104,26 @@ pub(in crate::execution) fn prepare_listeners(
     Ok(())
 }
 
-pub(in crate::execution) fn is_ui_class(class: ClassId) -> bool {
-    matches!(
-        class,
-        MIDP_DISPLAY | MIDP_DISPLAYABLE | MIDP_CANVAS | MIDP_GAME_CANVAS
-    ) || form_binding::is_class(class)
+pub(in crate::execution) fn is_ui_class(class: ClassId, environment: &ClassEnvironment) -> bool {
+    [
+        environment.midp_id(MidpClass::Display),
+        environment.midp_id(MidpClass::Displayable),
+        environment.midp_id(MidpClass::Canvas),
+        environment.midp_id(MidpClass::GameCanvas),
+    ]
+    .contains(&class)
+        || form_binding::is_class(class, environment)
 }
 
 pub(in crate::execution) fn uses_ui(program: &IntProgram) -> bool {
     form::uses(program)
-        || program_references_class(program, is_ui_class)
-        || program.methods.iter().any(|m| is_ui_class(m.owner))
+        || program_references_class(program, |class| {
+            is_ui_class(class, &program.class_environment)
+        })
+        || program
+            .methods
+            .iter()
+            .any(|m| is_ui_class(m.owner, &program.class_environment))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,7 +164,7 @@ pub(in crate::execution) enum UiCall {
 }
 
 impl UiCall {
-    pub(in crate::execution::midp_ui) fn owner(self) -> ClassId {
+    pub(in crate::execution::midp_ui) fn owner(self, environment: &ClassEnvironment) -> ClassId {
         match self {
             Self::GetDisplay
             | Self::GetCurrent
@@ -171,7 +177,7 @@ impl UiCall {
             | Self::IsColor
             | Self::NumColors
             | Self::NumAlphaLevels
-            | Self::GetColor => MIDP_DISPLAY,
+            | Self::GetColor => environment.midp_id(MidpClass::Display),
             Self::Width
             | Self::Height
             | Self::IsShown
@@ -181,7 +187,7 @@ impl UiCall {
             | Self::SetTicker
             | Self::AddCommand
             | Self::RemoveCommand
-            | Self::SetCommandListener => MIDP_DISPLAYABLE,
+            | Self::SetCommandListener => environment.midp_id(MidpClass::Displayable),
             Self::Repaint
             | Self::RepaintRegion
             | Self::ServiceRepaints
@@ -192,17 +198,20 @@ impl UiCall {
             | Self::IsDoubleBuffered
             | Self::GetGameAction
             | Self::GetKeyCode
-            | Self::GetKeyName => MIDP_CANVAS,
+            | Self::GetKeyName => environment.midp_id(MidpClass::Canvas),
         }
     }
 
-    pub(in crate::execution::midp_ui) fn parameters(self) -> &'static [ValueType] {
-        use ValueType::{Int, Reference};
+    pub(in crate::execution::midp_ui) fn parameters(self) -> &'static [MidpOperand] {
+        use MidpOperand::{Int, Reference};
         match self {
-            Self::GetDisplay => &[Reference(MIDP_MIDLET)],
-            Self::SetCurrent => &[Reference(MIDP_DISPLAYABLE)],
-            Self::SetAlert => &[Reference(MIDP_SCREEN), Reference(MIDP_DISPLAYABLE)],
-            Self::SetCurrentItem => &[Reference(MIDP_ITEM)],
+            Self::GetDisplay => &[MidpOperand::ProfileReference(MidpClass::Midlet)],
+            Self::SetCurrent => &[MidpOperand::ProfileReference(MidpClass::Displayable)],
+            Self::SetAlert => &[
+                MidpOperand::ProfileReference(MidpClass::Screen),
+                MidpOperand::ProfileReference(MidpClass::Displayable),
+            ],
+            Self::SetCurrentItem => &[MidpOperand::ProfileReference(MidpClass::Item)],
             Self::CallSerially => &[Reference(ClassId::Runnable)],
             Self::RepaintRegion => &[Int, Int, Int, Int],
             Self::Vibrate
@@ -214,8 +223,12 @@ impl UiCall {
             | Self::GetKeyName => &[Int],
             Self::SetTitle => &[Reference(ClassId::String)],
             Self::SetTicker => &[Reference(ClassId::Object)],
-            Self::AddCommand | Self::RemoveCommand => &[Reference(MIDP_COMMAND)],
-            Self::SetCommandListener => &[Reference(MIDP_COMMAND_LISTENER)],
+            Self::AddCommand | Self::RemoveCommand => {
+                &[MidpOperand::ProfileReference(MidpClass::Command)]
+            }
+            Self::SetCommandListener => {
+                &[MidpOperand::ProfileReference(MidpClass::CommandListener)]
+            }
             _ => &[],
         }
     }
@@ -233,17 +246,27 @@ impl UiCall {
             if let Some(alert_class) = environment.id_for_name(alert::ALERT_NAME) {
                 return vec![
                     ValueType::Reference(alert_class),
-                    ValueType::Reference(MIDP_DISPLAYABLE),
+                    ValueType::Reference(environment.midp_id(MidpClass::Displayable)),
                 ];
             }
         }
-        self.parameters().to_vec()
+        self.parameters()
+            .iter()
+            .map(|operand| operand.resolve(environment))
+            .collect()
     }
 
-    pub(in crate::execution::midp_ui) fn result(self) -> Option<ValueType> {
+    pub(in crate::execution::midp_ui) fn result(
+        self,
+        environment: &ClassEnvironment,
+    ) -> Option<ValueType> {
         match self {
-            Self::GetDisplay => Some(ValueType::Reference(MIDP_DISPLAY)),
-            Self::GetCurrent => Some(ValueType::Reference(MIDP_DISPLAYABLE)),
+            Self::GetDisplay => Some(ValueType::Reference(
+                environment.midp_id(MidpClass::Display),
+            )),
+            Self::GetCurrent => Some(ValueType::Reference(
+                environment.midp_id(MidpClass::Displayable),
+            )),
             Self::GetTitle | Self::GetKeyName => Some(ValueType::Reference(ClassId::String)),
             Self::GetTicker => Some(ValueType::Reference(ClassId::Object)),
             Self::Vibrate
@@ -274,7 +297,7 @@ impl UiCall {
                 return Some(ValueType::Reference(ticker));
             }
         }
-        self.result()
+        self.result(environment)
     }
 
     pub(super) fn signature(self) -> (&'static [u8], &'static [u8]) {
@@ -327,44 +350,30 @@ impl UiCall {
 
 impl ClassEnvironment {
     pub(in crate::execution) fn enable_ui(&mut self) {
-        for (id, name, superclass, abstract_class) in [
-            (
-                MIDP_DISPLAY,
-                b"javax/microedition/lcdui/Display".as_slice(),
-                ClassId::Object,
-                false,
-            ),
-            (
-                MIDP_DISPLAYABLE,
+        let displayable = self.register_midp_class(
+            MidpClass::Displayable,
+            ClassInfo::profile(
                 b"javax/microedition/lcdui/Displayable",
-                ClassId::Object,
-                true,
+                0x0401,
+                Some(ClassId::Object),
             ),
-            (
-                MIDP_CANVAS,
+        );
+        self.register_midp_class(
+            MidpClass::Display,
+            ClassInfo::profile(
+                b"javax/microedition/lcdui/Display",
+                0x0001,
+                Some(ClassId::Object),
+            ),
+        );
+        self.register_midp_class(
+            MidpClass::Canvas,
+            ClassInfo::profile(
                 b"javax/microedition/lcdui/Canvas",
-                MIDP_DISPLAYABLE,
-                true,
+                0x0401,
+                Some(displayable),
             ),
-        ] {
-            self.by_name.insert(name.to_vec(), id);
-            crate::execution::vm::ensure_midp_slot(
-                self,
-                ClassInfo {
-                    id,
-                    name: name.to_vec(),
-                    access_flags: if abstract_class { 0x0401 } else { 1 },
-                    superclass: Some(superclass),
-                    interfaces: Vec::new(),
-                    is_interface: false,
-                    is_abstract: abstract_class,
-                    instance_field_count: 0,
-                    instance_layout: Vec::new(),
-                    declared_fields: Vec::new(),
-                    methods: Vec::new(),
-                },
-            );
-        }
+        );
         game_canvas_binding::register_class(self);
     }
 }
@@ -408,14 +417,27 @@ const CALLS: &[UiCall] = &[
 // Account for both constructors, callback defaults, and non-command calls.
 
 pub(in crate::execution) fn register_methods(environment: &mut ClassEnvironment) {
-    if environment.class(MIDP_CANVAS).is_none() {
+    if environment
+        .class(environment.midp_id(MidpClass::Canvas))
+        .is_none()
+    {
         return;
     }
-    let has_commands = environment.class(MIDP_COMMAND).is_some();
+    let has_commands = environment
+        .class(environment.midp_id(MidpClass::Command))
+        .is_some();
     let has_alerts = environment.id_for_name(alert::ALERT_NAME).is_some();
-    let has_items = environment.class(MIDP_ITEM).is_some();
+    let has_items = environment
+        .class(environment.midp_id(MidpClass::Item))
+        .is_some();
     let has_ticker = displayable::ticker_class(environment).is_some();
-    let mut declare = |owner, name: &[u8], descriptor: &[u8], access_flags| {
+    let displayable = environment.midp_id(MidpClass::Displayable);
+    let canvas = environment.midp_id(MidpClass::Canvas);
+    let declare = |environment: &mut ClassEnvironment,
+                   owner,
+                   name: &[u8],
+                   descriptor: &[u8],
+                   access_flags| {
         environment
             .class_mut(owner)
             .expect("UI class")
@@ -427,8 +449,8 @@ pub(in crate::execution) fn register_methods(environment: &mut ClassEnvironment)
                 program_method: None,
             });
     };
-    declare(MIDP_DISPLAYABLE, b"<init>", b"()V", 0);
-    declare(MIDP_CANVAS, b"<init>", b"()V", 4);
+    declare(environment, displayable, b"<init>", b"()V", 0);
+    declare(environment, canvas, b"<init>", b"()V", 4);
     for &call in CALLS {
         if call == UiCall::SetAlert && !has_alerts {
             continue;
@@ -448,8 +470,10 @@ pub(in crate::execution) fn register_methods(environment: &mut ClassEnvironment)
             continue;
         }
         let (name, descriptor) = call.signature();
+        let owner = call.owner(environment);
         declare(
-            call.owner(),
+            environment,
+            owner,
             name,
             descriptor,
             if call == UiCall::GetDisplay {
@@ -466,7 +490,8 @@ pub(in crate::execution) fn register_methods(environment: &mut ClassEnvironment)
     }
     for &(name, descriptor) in CALLBACKS.iter().chain(POINTER_CALLBACKS) {
         declare(
-            MIDP_CANVAS,
+            environment,
+            canvas,
             name,
             descriptor,
             if name == b"paint" { 0x0404 } else { 4 },
@@ -494,16 +519,21 @@ pub(in crate::execution) fn enqueue_builtin(
         return Err(error(pc, PrepareErrorKind::UnresolvedMethod));
     }
     let method = if declaration.name == b"<init>" {
-        let parent = if owner == MIDP_CANVAS {
+        let parent = if owner == queue.environment.midp_id(MidpClass::Canvas) {
             let index = queue
                 .environment
-                .class(MIDP_DISPLAYABLE)
+                .class(queue.environment.midp_id(MidpClass::Displayable))
                 .expect("Displayable")
                 .methods
                 .iter()
                 .position(|m| m.name == b"<init>")
                 .expect("constructor");
-            enqueue_builtin(MIDP_DISPLAYABLE, index, queue, pc)?
+            enqueue_builtin(
+                queue.environment.midp_id(MidpClass::Displayable),
+                index,
+                queue,
+                pc,
+            )?
         } else {
             1
         };
@@ -511,7 +541,7 @@ pub(in crate::execution) fn enqueue_builtin(
         method.access_flags = declaration.access_flags;
         method
     } else if let Some(call) = CALLS.iter().copied().find(|c| {
-        c.owner() == owner
+        c.owner(queue.environment) == owner
             && c.signature()
                 == (
                     declaration.name.as_slice(),
@@ -519,7 +549,7 @@ pub(in crate::execution) fn enqueue_builtin(
                 )
     }) {
         native_method(call, declaration.access_flags, queue.environment)
-    } else if owner == MIDP_CANVAS
+    } else if owner == queue.environment.midp_id(MidpClass::Canvas)
         && is_canvas_callback((
             declaration.name.as_slice(),
             declaration.descriptor.as_slice(),
@@ -623,7 +653,7 @@ fn native_method(call: UiCall, access_flags: u16, environment: &ClassEnvironment
             Some(ValueType::Reference(class)) => ReturnType::Reference(class),
             _ => unreachable!("UI result"),
         },
-        owner: call.owner(),
+        owner: call.owner(environment),
         access_flags,
         is_static,
         constructor: false,
@@ -634,8 +664,11 @@ fn native_method(call: UiCall, access_flags: u16, environment: &ClassEnvironment
     }
 }
 
-pub(in crate::execution) fn builtin_call(method: &MethodProgram) -> Option<UiCall> {
-    if !is_ui_class(method.owner) {
+pub(in crate::execution) fn builtin_call(
+    method: &MethodProgram,
+    environment: &ClassEnvironment,
+) -> Option<UiCall> {
+    if !is_ui_class(method.owner, environment) {
         return None;
     }
     method.instructions.iter().find_map(|i| match i.op {

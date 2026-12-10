@@ -7,10 +7,11 @@ use super::image::{
     named_image_dimensions, named_image_resource, png_error, region, region_image_request,
     surface_error,
 };
+use crate::execution::vm::MidpClass;
 use crate::execution::vm::{
     heap_object_mut, object_index, profile_handle, ClassId, ExecutionError, GraphicsProfile,
     GraphicsTarget, IntMachine, NativeFault, ObjectBody, ObjectId, ObjectRecord,
-    SessionServiceHandler, Value, MIDP_GRAPHICS, MIDP_IMAGE, TAG_GRAPHICS, TAG_IMAGE,
+    SessionServiceHandler, Value, TAG_GRAPHICS, TAG_IMAGE,
 };
 use crate::graphics::{
     image::{ImageRegionCopyError, RasterImage},
@@ -74,7 +75,7 @@ impl IntMachine {
     pub(in crate::execution) fn commit_lcdui_image(&mut self, image: RasterImage) -> Value {
         let slot = self.profile.arena_mut().insert_image(image);
         self.commit_lcdui_object(
-            MIDP_IMAGE,
+            self.midp_id(MidpClass::Image),
             ObjectBody::ProfileHandle {
                 tag: TAG_IMAGE,
                 slot,
@@ -193,7 +194,7 @@ impl IntMachine {
             return Ok(Some(self.commit_lcdui_image(image)));
         }
         if call == LcduiCall::CreateImageCopy {
-            let source_index = self.lcdui_index(arguments[0], MIDP_IMAGE)?;
+            let source_index = self.lcdui_index(arguments[0], self.midp_id(MidpClass::Image))?;
             let source_id = self.objects[source_index].id;
             self.sync_hd_image_for_read(source_id)?;
             let Some(source) = self.profile_image(source_id) else {
@@ -212,7 +213,12 @@ impl IntMachine {
             return Ok(Some(self.commit_lcdui_image(image)));
         }
         if call == LcduiCall::CreateImageRegion {
-            let request = region_image_request(arguments, &self.objects, self.profile.arena())?;
+            let request = region_image_request(
+                arguments,
+                &self.objects,
+                self.profile.arena(),
+                self.midp_id(MidpClass::Image),
+            )?;
             let source_id = self.objects[request.source_index].id;
             self.sync_hd_image_for_read(source_id)?;
             self.check_image_budget(request.width as i32, request.height as i32)?;
@@ -274,8 +280,9 @@ impl IntMachine {
             };
             return Ok(Some(self.commit_lcdui_image(image)));
         }
-        let receiver = self.lcdui_index(arguments[0], call.owner())?;
-        if call.owner() == MIDP_GRAPHICS {
+        let receiver =
+            self.lcdui_index(arguments[0], call.owner(&self.program.class_environment))?;
+        if call.owner(&self.program.class_environment) == self.midp_id(MidpClass::Graphics) {
             self.validate_screen_graphics(receiver, context_id)?;
         }
         if call == LcduiCall::GetDisplayColor {
@@ -304,7 +311,7 @@ impl IntMachine {
                     font: None,
                 });
                 Ok(Some(self.commit_lcdui_object(
-                    MIDP_GRAPHICS,
+                    self.midp_id(MidpClass::Graphics),
                     ObjectBody::ProfileHandle {
                         tag: TAG_GRAPHICS,
                         slot,
@@ -431,7 +438,7 @@ impl IntMachine {
                 let source_class = if call == LcduiCall::DrawRgb {
                     ClassId::IntArray
                 } else {
-                    MIDP_IMAGE
+                    self.midp_id(MidpClass::Image)
                 };
                 let source = self.lcdui_index(arguments[1], source_class)?;
                 let receiver_id = self.objects[receiver].id;
@@ -439,9 +446,10 @@ impl IntMachine {
                     unreachable!("validated Graphics");
                 };
                 let target = match graphics_profile.target {
-                    GraphicsTarget::Image(id) => {
-                        Some((id, self.lcdui_index(Value::Object(id), MIDP_IMAGE)?))
-                    }
+                    GraphicsTarget::Image(id) => Some((
+                        id,
+                        self.lcdui_index(Value::Object(id), self.midp_id(MidpClass::Image))?,
+                    )),
                     GraphicsTarget::Screen { .. } => None,
                 };
                 if let Some((target_id, target)) = target {

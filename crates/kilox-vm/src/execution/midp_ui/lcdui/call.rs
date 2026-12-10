@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::execution::vm::{
-    ClassEnvironment, ClassId, ValueType, MIDP_FONT, MIDP_GRAPHICS, MIDP_IMAGE,
-};
+use crate::execution::midp_profile::MidpOperand;
+use crate::execution::vm::MidpClass;
+use crate::execution::vm::{ClassEnvironment, ClassId, ValueType};
 use crate::graphics::StrokeStyle;
 
 pub(in crate::execution) fn stroke_constant(
@@ -16,8 +16,16 @@ pub(in crate::execution) fn stroke_constant(
     }
 }
 
-pub(in crate::execution) fn is_lcdui_object_class(class: ClassId) -> bool {
-    matches!(class, MIDP_IMAGE | MIDP_GRAPHICS | MIDP_FONT)
+pub(in crate::execution) fn is_lcdui_object_class(
+    class: ClassId,
+    environment: &ClassEnvironment,
+) -> bool {
+    [
+        environment.midp_id(MidpClass::Image),
+        environment.midp_id(MidpClass::Graphics),
+        environment.midp_id(MidpClass::Font),
+    ]
+    .contains(&class)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -252,10 +260,10 @@ impl LcduiCall {
         )
     }
 
-    pub(in crate::execution) fn owner(self) -> ClassId {
+    pub(in crate::execution) fn owner(self, environment: &ClassEnvironment) -> ClassId {
         match self {
-            Self::Ui(call) => call.owner(),
-            Self::Text(call) => call.owner(),
+            Self::Ui(call) => call.owner(environment),
+            Self::Text(call) => call.owner(environment),
             Self::StreamImage(_)
             | Self::CreateImage
             | Self::CreateImageCopy
@@ -267,21 +275,28 @@ impl LcduiCall {
             | Self::GetRgb
             | Self::Width
             | Self::Height
-            | Self::IsMutable => MIDP_IMAGE,
-            _ => MIDP_GRAPHICS,
+            | Self::IsMutable => environment.midp_id(MidpClass::Image),
+            _ => environment.midp_id(MidpClass::Graphics),
         }
     }
 
-    pub(in crate::execution) fn parameters(self) -> &'static [ValueType] {
-        use ValueType::{Int, Reference};
+    pub(in crate::execution) fn parameters(self) -> &'static [MidpOperand] {
+        use MidpOperand::{Int, Reference};
         match self {
             Self::Ui(call) => call.parameters(),
             Self::Text(call) => call.parameters(),
             Self::StreamImage(call) => call.parameters(),
             Self::CreateImage | Self::Translate => &[Int, Int],
-            Self::CreateImageCopy => &[Reference(MIDP_IMAGE)],
+            Self::CreateImageCopy => &[MidpOperand::ProfileReference(MidpClass::Image)],
             Self::CreateNamedImage => &[Reference(ClassId::String)],
-            Self::CreateImageRegion => &[Reference(MIDP_IMAGE), Int, Int, Int, Int, Int],
+            Self::CreateImageRegion => &[
+                MidpOperand::ProfileReference(MidpClass::Image),
+                Int,
+                Int,
+                Int,
+                Int,
+                Int,
+            ],
             Self::CreateEncodedImage => &[Reference(ClassId::ByteArray), Int, Int],
             Self::CreateRgbImage => &[Reference(ClassId::IntArray), Int, Int, Int],
             Self::GetRgb => &[Reference(ClassId::IntArray), Int, Int, Int, Int, Int, Int],
@@ -293,9 +308,14 @@ impl LcduiCall {
             | Self::DrawArc
             | Self::FillRoundRect
             | Self::DrawRoundRect => &[Int, Int, Int, Int, Int, Int],
-            Self::DrawImage => &[Reference(MIDP_IMAGE), Int, Int, Int],
+            Self::DrawImage => &[
+                MidpOperand::ProfileReference(MidpClass::Image),
+                Int,
+                Int,
+                Int,
+            ],
             Self::DrawRegion => &[
-                Reference(MIDP_IMAGE),
+                MidpOperand::ProfileReference(MidpClass::Image),
                 Int,
                 Int,
                 Int,
@@ -331,7 +351,10 @@ impl LcduiCall {
         if let Self::Ui(call) = self {
             return call.parameters_in(environment);
         }
-        self.parameters().to_vec()
+        self.parameters()
+            .iter()
+            .map(|operand| operand.resolve(environment))
+            .collect()
     }
 
     pub(in crate::execution) fn result_in(
@@ -341,21 +364,25 @@ impl LcduiCall {
         if let Self::Ui(call) = self {
             return call.result_in(environment);
         }
-        self.result()
+        self.result(environment)
     }
 
-    pub(in crate::execution) fn result(self) -> Option<ValueType> {
+    pub(in crate::execution) fn result(self, environment: &ClassEnvironment) -> Option<ValueType> {
         match self {
-            Self::Ui(call) => call.result(),
-            Self::Text(call) => call.result(),
-            Self::StreamImage(call) => call.result(),
+            Self::Ui(call) => call.result(environment),
+            Self::Text(call) => call.result(environment),
+            Self::StreamImage(call) => call.result(environment),
             Self::CreateImage
             | Self::CreateImageCopy
             | Self::CreateNamedImage
             | Self::CreateImageRegion
             | Self::CreateEncodedImage
-            | Self::CreateRgbImage => Some(ValueType::Reference(MIDP_IMAGE)),
-            Self::GetGraphics => Some(ValueType::Reference(MIDP_GRAPHICS)),
+            | Self::CreateRgbImage => {
+                Some(ValueType::Reference(environment.midp_id(MidpClass::Image)))
+            }
+            Self::GetGraphics => Some(ValueType::Reference(
+                environment.midp_id(MidpClass::Graphics),
+            )),
             Self::Width
             | Self::Height
             | Self::IsMutable

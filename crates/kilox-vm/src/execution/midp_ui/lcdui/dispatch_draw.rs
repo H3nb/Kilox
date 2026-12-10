@@ -4,9 +4,10 @@
 use super::call::LcduiCall;
 use super::draw;
 use super::image::{graphics_error, int, region};
+use crate::execution::vm::MidpClass;
 use crate::execution::vm::{
     profile_handle, ClassId, ExecutionError, GraphicsTarget, IntMachine, NativeFault, Value,
-    MIDP_IMAGE, TAG_GRAPHICS, TAG_IMAGE,
+    TAG_GRAPHICS, TAG_IMAGE,
 };
 use crate::graphics::ImageAnchor;
 use crate::surface::Point;
@@ -22,7 +23,10 @@ impl IntMachine {
             unreachable!("validated Graphics");
         };
         let (target_id, target) = match graphics_profile.target {
-            GraphicsTarget::Image(id) => (id, self.lcdui_index(Value::Object(id), MIDP_IMAGE)?),
+            GraphicsTarget::Image(id) => (
+                id,
+                self.lcdui_index(Value::Object(id), self.midp_id(MidpClass::Image))?,
+            ),
             GraphicsTarget::Screen { .. } => {
                 return Err(NativeFault::Guest(ClassId::IllegalStateException))
             }
@@ -94,7 +98,7 @@ impl IntMachine {
         let GraphicsTarget::Image(target_id) = target else {
             unreachable!("image target")
         };
-        let target = self.lcdui_index(Value::Object(target_id), MIDP_IMAGE)?;
+        let target = self.lcdui_index(Value::Object(target_id), self.midp_id(MidpClass::Image))?;
         let state_copy = {
             let Some(graphics) = self.profile_graphics(receiver_id) else {
                 unreachable!("validated Graphics")

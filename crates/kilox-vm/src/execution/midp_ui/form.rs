@@ -5,11 +5,12 @@ use super::{
     choice, form_binding::Call, form_items, form_render, text_field_value as text_field, ui,
 };
 use crate::classfile::ClassFile;
+use crate::execution::vm::MidpClass;
 use crate::execution::vm::{
     heap_object, heap_object_mut, references, ClassEnvironment, ClassId, ExecutionError,
     IntMachine, IntProgram, MachineOutcome, MidpObjectArena, NativeFault, ObjectBody, ObjectId,
     ObjectRecord, SchedulerActivationError, SchedulerMachine, SessionServiceHandler, Step, Value,
-    MIDP_FORM, MIDP_ITEM, TAG_FORM,
+    TAG_FORM,
 };
 use crate::graphics::image::RasterImage;
 use crate::surface::Surface;
@@ -31,17 +32,20 @@ pub(in crate::execution) fn referenced_in_bundle(classes: &[ClassFile<'_>]) -> (
 }
 
 pub(in crate::execution) fn uses(program: &IntProgram) -> bool {
-    program.class_environment.class(MIDP_FORM).is_some()
+    program
+        .class_environment
+        .class(program.class_environment.midp_id(MidpClass::Form))
+        .is_some()
 }
 
 pub(in crate::execution) fn storage_class(
     environment: &ClassEnvironment,
     class: ClassId,
 ) -> Option<ClassId> {
-    environment.class(MIDP_FORM)?;
+    environment.class(environment.midp_id(MidpClass::Form))?;
     environment
-        .is_class_assignable(class, MIDP_FORM)
-        .then_some(MIDP_FORM)
+        .is_class_assignable(class, environment.midp_id(MidpClass::Form))
+        .then_some(environment.midp_id(MidpClass::Form))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -94,7 +98,7 @@ pub(super) fn get_mut<'a>(
 
 fn is_item_object(environment: &ClassEnvironment, objects: &[ObjectRecord], id: ObjectId) -> bool {
     heap_object(objects, id).is_some_and(|obj| {
-        environment.is_assignable(obj.class, MIDP_ITEM)
+        environment.is_assignable(obj.class, environment.midp_id(MidpClass::Item))
             && matches!(&obj.body, ObjectBody::Instance(fields) if fields.len() >= 3)
     })
 }

@@ -44,6 +44,7 @@ pub(super) fn register(environment: &mut ClassEnvironment, classes: &[ClassFile<
             interfaces: Vec::new(),
             is_interface: false,
             is_abstract,
+            profile_backed_fields: false,
             instance_field_count: 0,
             instance_layout: Vec::new(),
             declared_fields: Vec::new(),

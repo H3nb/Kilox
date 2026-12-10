@@ -14,24 +14,18 @@ mod playing;
 mod stream;
 mod tone;
 
+use crate::execution::vm::{IntMachine, MidpClass};
 use kilox_host::audio::MAX_DECODED_AUDIO_BYTES;
 
 use crate::execution::cldc::strings::StringFault;
 use crate::execution::vm::ClassId;
 
-const MANAGER: ClassId = ClassId::User(10);
 const INPUT: ClassId = ClassId::InputStream;
-const PLAYER: ClassId = ClassId::User(11);
-const PCM: ClassId = ClassId::User(12);
-const CONTROL: ClassId = ClassId::User(16);
-const LISTENER: ClassId = ClassId::User(13);
 pub(super) const UPDATE: (&[u8], &[u8]) = (
     b"playerUpdate",
     b"(Ljavax/microedition/media/Player;Ljava/lang/String;Ljava/lang/Object;)V",
 );
 const LISTENER_PARAMETER: &[u8] = b"(Ljavax/microedition/media/PlayerListener;)V";
-const VOLUME: ClassId = ClassId::User(17);
-const MEDIA_ERROR: ClassId = ClassId::User(14);
 const WAV: &str = "audio/x-wav";
 const MIDI: &str = "audio/midi";
 const AMR: &str = "audio/amr";
@@ -73,7 +67,6 @@ const KILOX_DATA_SOURCE_HELPER: &[u8] = b"javax/microedition/media/protocol/Kilo
 
 const INVALID: StringFault = StringFault::Guest(ClassId::IllegalArgumentException);
 const WRONG_STATE: StringFault = StringFault::Guest(ClassId::IllegalStateException);
-const UNSUPPORTED: StringFault = StringFault::Guest(MEDIA_ERROR);
 
 pub(super) use binding::{
     enqueue, generated, is_listener_callback, listeners_referenced, referenced, register, uses,
@@ -92,3 +85,9 @@ pub(super) use playing::{
     finish_due, get, has_playing, owns_context, player_deadlines, player_mut, player_references,
 };
 pub use playing::{PlayingAac, PlayingAudio, PlayingLiveMidi, PlayingMidi, PlayingMp3};
+
+impl IntMachine {
+    fn unsupported_media(&self) -> StringFault {
+        StringFault::Guest(self.midp_id(MidpClass::MediaException))
+    }
+}

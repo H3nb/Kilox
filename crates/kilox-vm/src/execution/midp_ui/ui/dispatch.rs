@@ -7,11 +7,10 @@ use super::displayable::{clipped_region, union};
 use super::state::{UiServiceBatch, UiServiceWaiter};
 use crate::class_library::string::JavaString;
 use crate::execution::cldc::strings;
+use crate::execution::vm::MidpClass;
 use crate::execution::vm::{
     heap_object, ClassId, DisplayProfile, ExecutionError, GraphicsTarget, IntMachine, NativeFault,
-    ObjectBody, ObjectId, ObjectRecord, SessionServiceHandler, TraceCategory, Value, MIDP_CANVAS,
-    MIDP_COMMAND, MIDP_COMMAND_LISTENER, MIDP_DISPLAY, MIDP_DISPLAYABLE, MIDP_ITEM, MIDP_MIDLET,
-    TAG_DISPLAY,
+    ObjectBody, ObjectId, ObjectRecord, SessionServiceHandler, TraceCategory, Value, TAG_DISPLAY,
 };
 use crate::surface::{Point, Rect};
 
@@ -45,9 +44,9 @@ impl IntMachine {
         let receiver = self.ui_object(
             arguments[0],
             if call == UiCall::GetDisplay {
-                MIDP_MIDLET
+                self.midp_id(MidpClass::Midlet)
             } else {
-                call.owner()
+                call.owner(&self.program.class_environment)
             },
         )?;
         let ui = self
@@ -78,7 +77,7 @@ impl IntMachine {
                     .insert_display(DisplayProfile { midlet: receiver });
                 self.push_non_user_object(ObjectRecord {
                     id,
-                    class: MIDP_DISPLAY,
+                    class: self.midp_id(MidpClass::Display),
                     construction_complete: true,
                     body: ObjectBody::ProfileHandle {
                         tag: TAG_DISPLAY,
@@ -101,7 +100,7 @@ impl IntMachine {
                 } else if arguments[1] == Value::Null {
                     None
                 } else {
-                    Some(self.ui_object(arguments[1], MIDP_DISPLAYABLE)?)
+                    Some(self.ui_object(arguments[1], self.midp_id(MidpClass::Displayable))?)
                 };
                 if next.is_some_and(|id| {
                     !ui.knows_displayable(
@@ -114,7 +113,7 @@ impl IntMachine {
                     return Err(ExecutionError::UnsupportedClassOperation.into());
                 }
                 let return_to = if call == UiCall::SetAlert {
-                    Some(self.ui_object(arguments[2], MIDP_DISPLAYABLE)?)
+                    Some(self.ui_object(arguments[2], self.midp_id(MidpClass::Displayable))?)
                 } else {
                     next.filter(|&id| {
                         alert::is_alert(&self.program.class_environment, &self.objects, id)
@@ -155,7 +154,7 @@ impl IntMachine {
                 Ok(None)
             }
             UiCall::SetCurrentItem => {
-                let item = self.ui_object(arguments[1], MIDP_ITEM)?;
+                let item = self.ui_object(arguments[1], self.midp_id(MidpClass::Item))?;
                 if let Some(owner) = form::item_owner(&self.objects, item) {
                     let ui = self.profile.ui_mut().expect("UI");
                     ui.pending = Some(Some(owner));
@@ -325,9 +324,9 @@ impl IntMachine {
                     Some(self.ui_object(
                         arguments[1],
                         if call == UiCall::SetCommandListener {
-                            MIDP_COMMAND_LISTENER
+                            self.midp_id(MidpClass::CommandListener)
                         } else {
-                            MIDP_COMMAND
+                            self.midp_id(MidpClass::Command)
                         },
                     )?)
                 };
@@ -506,7 +505,7 @@ impl IntMachine {
         arguments: &[Value],
         context: Option<u64>,
     ) -> Result<Option<ObjectId>, NativeFault> {
-        let receiver = self.ui_object(arguments[0], MIDP_CANVAS)?;
+        let receiver = self.ui_object(arguments[0], self.midp_id(MidpClass::Canvas))?;
         let ui = self
             .profile
             .ui()

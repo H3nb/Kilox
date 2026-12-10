@@ -10,7 +10,7 @@ fn bundle_hierarchy_orders_parents_and_rejects_cycles() {
     parent.name = b"Parent".to_vec();
     parent.superclass = Some(ClassId::Object);
     environment.users[0].superclass = Some(parent.id);
-    environment.users[1] = parent;
+    environment.users.push(parent);
 
     let order: Vec<usize> = bundle_hierarchy_order(&environment)
         .unwrap()

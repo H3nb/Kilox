@@ -36,6 +36,7 @@ pub(in crate::execution) fn register(environment: &mut ClassEnvironment) {
         interfaces: Vec::new(),
         is_interface: false,
         is_abstract: true,
+        profile_backed_fields: false,
         instance_field_count: 0,
         instance_layout: Vec::new(),
         declared_fields: Vec::new(),

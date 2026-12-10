@@ -12,11 +12,9 @@ use kilox_host::{Point, Rect, Surface};
 
 /// Current binary snapshot schema version. Mismatches are rejected cleanly.
 ///
-/// Version 3 moves profile (MIDP) object payloads out of the heap-record
-/// body codec into a separate arena block: records carry only
-/// `ObjectBody::ProfileHandle { tag, slot }`. Version 2 snapshots carry no
-/// arena block and are rejected with [`SnapshotError::UnsupportedVersion`].
-pub const SNAPSHOT_SCHEMA_VERSION: u32 = 3;
+/// Version 4 encodes all user and profile class IDs as indexed user classes.
+/// Earlier snapshots are rejected with [`SnapshotError::UnsupportedVersion`].
+pub const SNAPSHOT_SCHEMA_VERSION: u32 = 4;
 
 /// Magic header for standalone `kilox-vm` snapshots (`SchedulerMachine`).
 pub const VM_SNAPSHOT_MAGIC: [u8; 8] = *b"KLOXVM\0\0";

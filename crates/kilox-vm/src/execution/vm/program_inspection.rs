@@ -13,6 +13,7 @@ use super::*;
 /// vendor classes without duplicating hardcoded allowlists.
 pub fn supported_standard_classes(bundles: &[ClasslibBundle]) -> BTreeSet<String> {
     let mut env = ClassEnvironment::bootstrap();
+    env.enable_lcdui_objects();
     byte_io::register_classes(&mut env);
     byte_input::register_classes(&mut env, true);
     reader::register(&mut env);
@@ -76,7 +77,7 @@ pub fn supported_standard_classes(bundles: &[ClasslibBundle]) -> BTreeSet<String
 
 pub(in crate::execution) fn program_references_class(
     program: &IntProgram,
-    matches: fn(ClassId) -> bool,
+    matches: impl Fn(ClassId) -> bool,
 ) -> bool {
     let matches_type = |value_type| match value_type {
         ValueType::Reference(class) => matches(class),
@@ -97,7 +98,7 @@ pub(in crate::execution) fn program_references_class(
                 || method
                     .exception_handlers
                     .iter()
-                    .any(|handler| handler.catch_class.is_some_and(matches))
+                    .any(|handler| handler.catch_class.is_some_and(&matches))
                 || method
                     .instructions
                     .iter()
@@ -122,7 +123,9 @@ pub(in crate::execution) fn program_references_class(
                             false
                         }
                         Op::ProfileCall(ProfileCall::Media(call)) => {
-                            call.operands().iter().copied().any(matches_type)
+                            call.operands_in(&program.class_environment)
+                                .into_iter()
+                                .any(matches_type)
                                 || call
                                     .result(&program.class_environment)
                                     .is_some_and(matches_type)

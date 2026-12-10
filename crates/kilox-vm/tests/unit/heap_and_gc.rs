@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use crate::execution::vm::MidpClass;
 
 fn large_field_program(field_count: usize, with_midlet: bool) -> IntProgram {
     let mut environment = ClassEnvironment::one_user_class(b"LargeFieldGuest");
     if with_midlet {
         environment.enable_midlet();
-        environment.users[0].superclass = Some(MIDP_MIDLET);
+        environment.users[0].superclass = environment.midp_classes.get(MidpClass::Midlet);
     }
     let fields: Vec<_> = (0..field_count)
         .map(|slot| FieldProgram {
@@ -192,7 +193,7 @@ fn large_user_instance_field_pressure_collects_reclaimable_objects() {
 #[test]
 fn large_reflective_allocation_pressure_collects_reclaimable_fields() {
     let mut program = large_field_program(0, true);
-    let target_id = ClassId::User(200);
+    let target_id = ClassId::User(program.class_environment.users.len() as u16);
     let field_count = 8_191;
     let field_start = program.fields.len();
     let mut target = program.class_environment.users[0].clone();
@@ -212,14 +213,7 @@ fn large_reflective_allocation_pressure_collects_reclaimable_fields() {
         .class_environment
         .by_name
         .insert(target.name.clone(), target_id);
-    {
-        let users = &mut program.class_environment.users;
-        let slot = usize::from(200u16);
-        while users.len() <= slot {
-            users.push(crate::execution::vm::placeholder_class(users.len() as u16));
-        }
-        users[slot] = target;
-    }
+    program.class_environment.users.push(target);
     program
         .fields
         .extend((0..field_count).map(|slot| FieldProgram {

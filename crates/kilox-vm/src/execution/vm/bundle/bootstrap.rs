@@ -75,7 +75,8 @@ pub(super) fn prepare_bundle_program_inner(
                 PrepareErrorKind::UnsupportedMethod("entry class must be public"),
             ));
         }
-        if midlet && !environment.is_class_assignable(owner, MIDP_MIDLET) {
+        if midlet && !environment.is_class_assignable(owner, environment.midp_id(MidpClass::Midlet))
+        {
             return Err(error(
                 0,
                 PrepareErrorKind::UnsupportedMethod("launch requires a MIDlet subclass"),
@@ -196,11 +197,12 @@ pub(super) fn prepare_bundle_program_inner(
     )));
     if midlet {
         let method_id = methods.len();
-        let mut constructor = bootstrap_super_constructor(MIDP_MIDLET, 1);
+        let mut constructor =
+            bootstrap_super_constructor(environment.midp_id(MidpClass::Midlet), 1);
         constructor.access_flags = 0x0004;
         methods.push(Some(constructor));
         environment
-            .class_mut(MIDP_MIDLET)
+            .class_mut(environment.midp_id(MidpClass::Midlet))
             .expect("MIDlet bootstrap class")
             .methods
             .push(MethodDeclaration {
@@ -217,29 +219,29 @@ pub(super) fn prepare_bundle_program_inner(
         };
         methods.push(Some(natives::build_method_program(
             natives::NativeId::MidletCheckPermission,
-            MIDP_MIDLET,
+            environment.midp_id(MidpClass::Midlet),
             &permission,
             vec![ValueType::Reference(ClassId::String)],
             ReturnType::Int,
             false,
         )));
         environment
-            .class_mut(MIDP_MIDLET)
+            .class_mut(environment.midp_id(MidpClass::Midlet))
             .ok_or_else(|| error(0, PrepareErrorKind::InvalidClassReference))?
             .methods
             .push(permission);
     }
     if environment
-        .class(MIDP_MIDLET_STATE_CHANGE_EXCEPTION)
-        .is_some_and(|info| !info.name.starts_with(b"\0"))
+        .class(environment.midp_id(MidpClass::MidletStateChangeException))
+        .is_some()
     {
         let method_id = methods.len();
         methods.push(Some(bootstrap_super_constructor(
-            MIDP_MIDLET_STATE_CHANGE_EXCEPTION,
+            environment.midp_id(MidpClass::MidletStateChangeException),
             roots.len() + 2,
         )));
         environment
-            .class_mut(MIDP_MIDLET_STATE_CHANGE_EXCEPTION)
+            .class_mut(environment.midp_id(MidpClass::MidletStateChangeException))
             .expect("MIDletStateChangeException bootstrap class")
             .methods
             .push(MethodDeclaration {
@@ -251,7 +253,10 @@ pub(super) fn prepare_bundle_program_inner(
     }
 
     ui::register_methods(&mut environment);
-    if environment.class(MIDP_FORM).is_some() {
+    if environment
+        .class(environment.midp_id(MidpClass::Form))
+        .is_some()
+    {
         form_binding::register_methods(&mut environment);
     }
 
@@ -292,7 +297,11 @@ pub(super) fn prepare_bundle_program_inner(
         .users
         .iter()
         .filter(|c| {
-            !c.is_abstract && !c.is_interface && queue.environment.is_assignable(c.id, MIDP_CANVAS)
+            !c.is_abstract
+                && !c.is_interface
+                && queue
+                    .environment
+                    .is_assignable(c.id, queue.environment.midp_id(MidpClass::Canvas))
         })
         .map(|c| c.id)
         .collect::<Vec<_>>();
@@ -304,19 +313,19 @@ pub(super) fn prepare_bundle_program_inner(
             enqueue_bundle_method(owner, index, &mut queue, 0)?;
         }
     }
-    ui::prepare_listeners(&mut queue, MIDP_COMMAND_LISTENER, command::ACTION)?;
-    ui::prepare_listeners(
-        &mut queue,
-        MIDP_ITEM_STATE_LISTENER,
-        form_binding::ITEM_STATE_CHANGED,
-    )?;
+    let command_listener = queue.environment.midp_id(MidpClass::CommandListener);
+    let item_listener = queue.environment.midp_id(MidpClass::ItemStateListener);
+    ui::prepare_listeners(&mut queue, command_listener, command::ACTION)?;
+    ui::prepare_listeners(&mut queue, item_listener, form_binding::ITEM_STATE_CHANGED)?;
     form_items::prepare_custom_item_callbacks(&mut queue)?;
     if ui::references_call_serially(class_files) {
         ui::prepare_listeners(&mut queue, ClassId::Runnable, (b"run", b"()V"))?;
     }
     let pointer_canvases = allow_session_services.then_some(canvas_classes);
     let media_listeners = media::uses_listeners(&environment);
-    let media_cleanup = environment.class(MIDP_MEDIA_MANAGER).is_some();
+    let media_cleanup = environment
+        .class(environment.midp_id(MidpClass::MediaManager))
+        .is_some();
     let nokia_touch_prepared = false;
     let prepare_reflective_initializers = false;
     let reflective_initializers_prepared = false;

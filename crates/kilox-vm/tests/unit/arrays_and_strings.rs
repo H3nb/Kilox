@@ -5,6 +5,7 @@ use super::*;
 #[test]
 fn typed_array_identity_remains_stable() {
     let mut environment = ClassEnvironment::one_user_class(b"TestGuest");
+    environment.enable_lcdui_objects();
     environment.enable_typed_arrays();
     // Classlib supplies the StringBuffer array type when a bundle admits it.
     assert_eq!(environment.typed_arrays.len(), 25);

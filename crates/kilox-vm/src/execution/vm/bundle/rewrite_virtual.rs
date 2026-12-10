@@ -186,7 +186,7 @@ pub(super) fn rewrite_invoke_virtual<'bytes>(
         instruction.op = Op::ClassCall(call);
         return Ok(());
     }
-    if resolved.0 == MIDP_RECORD_STORE {
+    if resolved.0 == environment.midp_id(MidpClass::RecordStore) {
         return Err(error(
             instruction.pc,
             PrepareErrorKind::UnsupportedMethod("RecordStore calls require the exact API owner"),
@@ -214,10 +214,10 @@ pub(super) fn rewrite_invoke_virtual<'bytes>(
             PrepareErrorKind::InvalidMethodReference,
         ));
     }
-    let (parameters, return_type) = if matches!(
-        (resolved.0, name, descriptor),
-        (MIDP_DISPLAYABLE, b"isShown", b"()Z") | (ClassId::Thread, b"isAlive", b"()Z")
-    ) {
+    let (parameters, return_type) = if (name, descriptor) == (b"isShown", b"()Z")
+        && resolved.0 == environment.midp_id(MidpClass::Displayable)
+        || (resolved.0, name, descriptor) == (ClassId::Thread, b"isAlive", b"()Z")
+    {
         (Vec::new(), ReturnType::Int)
     } else {
         lazy_link::parse_reference_descriptor_in_mode(descriptor, environment, midlet)
@@ -239,7 +239,7 @@ pub(super) fn rewrite_invoke_virtual<'bytes>(
             ));
         }
     }
-    if !is_interface_instruction && resolved.0 == MIDP_MIDLET {
+    if !is_interface_instruction && resolved.0 == environment.midp_id(MidpClass::Midlet) {
         if is_midlet_app_property(name, descriptor) {
             instruction.op = Op::ProfileCall(ProfileCall::MidletAppProperty(symbolic_owner));
             return Ok(());
@@ -303,22 +303,22 @@ pub(super) fn rewrite_invoke_virtual<'bytes>(
     let receiver_classes = environment
         .users
         .iter()
-        .filter(|info| !crate::execution::vm::is_placeholder_name(&info.name))
         .chain(environment.bootstrap.iter().filter(|c| {
             object_method
-                || matches!(
-                    c.id,
-                    ClassId::PackageInputStream
-                        | ClassId::WeakReference
-                        | MIDP_PCM_PLAYER
-                        | MIDP_DISPLAY
-                        | MIDP_FORM
-                        | MIDP_HTTP_CONNECTION_IMPL
-                        | MIDP_HTTP_INPUT_STREAM
-                )
+                || [
+                    ClassId::PackageInputStream,
+                    ClassId::WeakReference,
+                    environment.midp_id(MidpClass::PcmPlayer),
+                    environment.midp_id(MidpClass::Display),
+                    environment.midp_id(MidpClass::Form),
+                    environment.midp_id(MidpClass::HttpConnectionImpl),
+                    environment.midp_id(MidpClass::HttpInputStream),
+                ]
+                .contains(&c.id)
                 || (c.id == ClassId::Thread && !c.declared_fields.is_empty())
                 || (c.id == ClassId::StandardOutputSink && !c.declared_fields.is_empty())
-                || (c.id == MIDP_COMMAND && !c.declared_fields.is_empty())
+                || (c.id == environment.midp_id(MidpClass::Command)
+                    && !c.declared_fields.is_empty())
                 || (checked_exception::is_dispatch_method(name, descriptor)
                     && environment.is_throwable(c.id))
         }))
@@ -403,12 +403,7 @@ pub(super) fn rewrite_invoke_virtual<'bytes>(
             || environment
                 .bootstrap
                 .iter()
-                .chain(
-                    environment
-                        .users
-                        .iter()
-                        .filter(|info| !crate::execution::vm::is_placeholder_name(&info.name)),
-                )
+                .chain(environment.users.iter())
                 .any(|info| {
                     !info.is_interface
                         && !info.is_abstract

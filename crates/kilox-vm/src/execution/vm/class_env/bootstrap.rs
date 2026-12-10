@@ -14,17 +14,17 @@ impl super::ClassEnvironment {
         index >= self.guest_offset && index < self.guest_offset + self.guest_class_count
     }
 
-    /// Guest and library bundle classes (the pre-L3.4 ClassId::User(_) set).
-    /// MIDP profile classes occupy stable tags below guest_offset.
+    /// Guest and classlib declarations follow the profile classes.
     pub(in crate::execution) fn is_bundle_class(&self, class: ClassId) -> bool {
         let ClassId::User(index) = class else {
             return false;
         };
-        usize::from(index) >= self.guest_offset
+        (self.guest_offset..self.users.len()).contains(&usize::from(index))
     }
 
     pub(in crate::execution) fn bundle_limits(&self) -> BundleLimits {
-        let mut limits = BundleLimits::for_midlet(self.class(MIDP_MIDLET).is_some());
+        let mut limits =
+            BundleLimits::for_midlet(self.class(self.midp_id(MidpClass::Midlet)).is_some());
         limits.fields = limits.fields.saturating_add(self.library_field_count);
         limits
     }
@@ -131,21 +131,6 @@ impl super::ClassEnvironment {
                 Some(ClassId::RuntimeException),
             ),
             (
-                MIDP_IMAGE,
-                b"javax/microedition/lcdui/Image".as_slice(),
-                Some(ClassId::Object),
-            ),
-            (
-                MIDP_GRAPHICS,
-                b"javax/microedition/lcdui/Graphics".as_slice(),
-                Some(ClassId::Object),
-            ),
-            (
-                MIDP_FONT,
-                b"javax/microedition/lcdui/Font".as_slice(),
-                Some(ClassId::Object),
-            ),
-            (
                 ClassId::IllegalArgumentException,
                 b"java/lang/IllegalArgumentException".as_slice(),
                 Some(ClassId::RuntimeException),
@@ -172,7 +157,6 @@ impl super::ClassEnvironment {
             ),
         ];
         let mut bootstrap = Vec::with_capacity(BOOTSTRAP_CLASS_COUNT);
-        let mut users: Vec<ClassInfo> = Vec::new();
         let mut by_name = BTreeMap::new();
         for (id, name, superclass) in names {
             let info = ClassInfo {
@@ -180,10 +164,7 @@ impl super::ClassEnvironment {
                 name: name.to_vec(),
                 access_flags: if id == ClassId::Runnable {
                     0x0601
-                } else if is_array_class(id)
-                    || matches!(id, ClassId::String | ClassId::Math)
-                    || id == MIDP_FONT
-                {
+                } else if is_array_class(id) || matches!(id, ClassId::String | ClassId::Math) {
                     0x0011
                 } else {
                     0x0001
@@ -192,6 +173,7 @@ impl super::ClassEnvironment {
                 interfaces: Vec::new(),
                 is_interface: id == ClassId::Runnable,
                 is_abstract: id == ClassId::Runnable,
+                profile_backed_fields: false,
                 instance_field_count: 0,
                 instance_layout: Vec::new(),
                 declared_fields: Vec::new(),
@@ -206,23 +188,15 @@ impl super::ClassEnvironment {
                     Vec::new()
                 },
             };
-            if let ClassId::User(tag) = id {
-                let index = tag as usize;
-                while users.len() <= index {
-                    let next = users.len() as u16;
-                    users.push(placeholder_class(next));
-                }
-                users[index] = info;
-            } else {
-                bootstrap.push(info);
-            }
+            bootstrap.push(info);
             by_name.insert(name.to_vec(), id);
         }
         let mut environment = Self {
             bootstrap,
-            users,
+            users: Vec::new(),
+            midp_classes: Default::default(),
             guest_class_count: 0,
-            guest_offset: 200,
+            guest_offset: 0,
             library_field_count: 0,
             typed_arrays: Vec::new(),
             arrays_by_component: BTreeMap::new(),
@@ -246,6 +220,7 @@ impl super::ClassEnvironment {
             interfaces: Vec::new(),
             is_interface: true,
             is_abstract: true,
+            profile_backed_fields: false,
             instance_field_count: 0,
             instance_layout: Vec::new(),
             declared_fields: Vec::new(),
@@ -277,16 +252,13 @@ impl super::ClassEnvironment {
             interfaces: Vec::new(),
             is_interface: false,
             is_abstract: false,
+            profile_backed_fields: false,
             instance_field_count: 0,
             instance_layout: Vec::new(),
             declared_fields: Vec::new(),
             methods: Vec::new(),
         };
-        if environment.users.is_empty() {
-            environment.users.push(info);
-        } else {
-            environment.users[0] = info;
-        }
+        environment.users.push(info);
         environment.by_name.insert(name.to_vec(), ClassId::User(0));
         environment.guest_class_count = 1;
         environment.guest_offset = 0;
@@ -295,17 +267,17 @@ impl super::ClassEnvironment {
 
     pub(in crate::execution) fn enable_midlet(&mut self) {
         let name = b"javax/microedition/midlet/MIDlet".to_vec();
-        self.by_name.insert(name.clone(), MIDP_MIDLET);
-        ensure_midp_slot(
-            self,
+        self.register_midp_class(
+            MidpClass::Midlet,
             ClassInfo {
-                id: MIDP_MIDLET,
+                id: ClassId::Object,
                 name,
                 access_flags: 0x0401,
                 superclass: Some(ClassId::Object),
                 interfaces: Vec::new(),
                 is_interface: false,
                 is_abstract: true,
+                profile_backed_fields: false,
                 instance_field_count: 0,
                 instance_layout: Vec::new(),
                 declared_fields: Vec::new(),
@@ -336,26 +308,18 @@ impl super::ClassEnvironment {
     }
 
     pub(in crate::execution) fn enable_connection_not_found_exception(&mut self) {
-        if self.class(MIDP_CONNECTION_NOT_FOUND_EXCEPTION).is_some()
-            && !self
-                .class(MIDP_CONNECTION_NOT_FOUND_EXCEPTION)
-                .is_some_and(|info| info.name.starts_with(b"\0"))
-        {
-            return;
-        }
         let name = http_connection::NOT_FOUND_NAME.to_vec();
-        self.by_name
-            .insert(name.clone(), MIDP_CONNECTION_NOT_FOUND_EXCEPTION);
-        ensure_midp_slot(
-            self,
+        self.register_midp_class(
+            MidpClass::ConnectionNotFoundException,
             ClassInfo {
-                id: MIDP_CONNECTION_NOT_FOUND_EXCEPTION,
+                id: ClassId::Object,
                 name,
                 access_flags: 0x0001,
                 superclass: Some(ClassId::IoException),
                 interfaces: Vec::new(),
                 is_interface: false,
                 is_abstract: false,
+                profile_backed_fields: false,
                 instance_field_count: 0,
                 instance_layout: Vec::new(),
                 declared_fields: Vec::new(),
@@ -365,20 +329,17 @@ impl super::ClassEnvironment {
     }
 
     pub(in crate::execution) fn enable_midlet_state_change_exception(&mut self) {
-        self.by_name.insert(
-            MIDLET_STATE_CHANGE_EXCEPTION.to_vec(),
-            MIDP_MIDLET_STATE_CHANGE_EXCEPTION,
-        );
-        ensure_midp_slot(
-            self,
+        self.register_midp_class(
+            MidpClass::MidletStateChangeException,
             ClassInfo {
-                id: MIDP_MIDLET_STATE_CHANGE_EXCEPTION,
+                id: ClassId::Object,
                 name: MIDLET_STATE_CHANGE_EXCEPTION.to_vec(),
                 access_flags: 0x0001,
                 superclass: Some(ClassId::Exception),
                 interfaces: Vec::new(),
                 is_interface: false,
                 is_abstract: false,
+                profile_backed_fields: false,
                 instance_field_count: 0,
                 instance_layout: Vec::new(),
                 declared_fields: Vec::new(),
@@ -410,17 +371,13 @@ impl super::ClassEnvironment {
         for component in
             self.bootstrap
                 .iter()
-                .chain(
-                    self.users
-                        .iter()
-                        .filter(|info| !is_placeholder_name(&info.name)),
-                )
+                .chain(self.users.iter())
                 .filter(|component| {
                     !checked_exception::is_class(component.id)
-                        && !http_connection::is_class(component.id)
+                        && !http_connection::is_class(component.id, &self.midp_classes)
                         && !byte_input::is_class(component.id)
                         && !class_reflection::is_class(component.id)
-                        && !font::is_class(component.id)
+                        && !font::is_class(component.id, &self.midp_classes)
                         && !matches!(component.id, ClassId::Error | ClassId::NoClassDefFoundError)
                         && !matches!(
                             component.id,
@@ -452,7 +409,7 @@ impl super::ClassEnvironment {
                 .chain(
                     self.bootstrap
                         .iter()
-                        .filter(|class| font::is_class(class.id)),
+                        .filter(|class| font::is_class(class.id, &self.midp_classes)),
                 )
                 .chain(self.bootstrap.iter().filter(|class| {
                     matches!(class.id, ClassId::Error | ClassId::NoClassDefFoundError)

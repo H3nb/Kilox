@@ -5,6 +5,7 @@ mod draw;
 mod image;
 mod lighting;
 
+use crate::execution::vm::MidpClass;
 use kilox_host::{
     BackgroundBlit, BackgroundRepeat, Clear3d, Point, Rect, RenderError3d, RenderTarget3d,
     RenderTargetId, Renderer3d, Viewport3d, MAX_TEX_UNITS,
@@ -14,7 +15,7 @@ use super::Renderer3dSlot;
 use crate::execution::vm::NativeFault;
 use crate::execution::vm::{
     object_index, ClassId, ExecutionError, GraphicsTarget, IntMachine, ObjectBody, TraceCategory,
-    Value, MIDP_GRAPHICS, MIDP_IMAGE,
+    Value,
 };
 
 pub(super) use self::draw::draw_batch;
@@ -80,7 +81,7 @@ pub(super) fn bind_target(
     let overwrite = (hints & M3G_OVERWRITE_HINT) != 0;
 
     let (clip, origin) = if g_val != Value::Null {
-        let g_idx = machine.lcdui_index(g_val, MIDP_GRAPHICS)?;
+        let g_idx = machine.lcdui_index(g_val, machine.midp_id(MidpClass::Graphics))?;
         let graphics_id = machine.objects[g_idx].id;
         let Some(graphics) = machine.profile_graphics(graphics_id) else {
             return Err(ExecutionError::InvalidHeapState.into());
@@ -131,7 +132,8 @@ pub(super) fn bind_target(
             }
             GraphicsTarget::Image(image_id) => {
                 machine.sync_hd_image_for_cpu_write(image_id)?;
-                let img_idx = machine.lcdui_index(Value::Object(image_id), MIDP_IMAGE)?;
+                let img_idx = machine
+                    .lcdui_index(Value::Object(image_id), machine.midp_id(MidpClass::Image))?;
                 let image_slot =
                     match crate::execution::vm::profile_handle(&machine.objects[img_idx].body) {
                         Some((crate::execution::vm::TAG_IMAGE, slot)) => slot,

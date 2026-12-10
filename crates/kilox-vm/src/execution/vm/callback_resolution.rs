@@ -4,9 +4,9 @@ use super::*;
 
 fn is_prepared_callback(method: &MethodProgram, environment: &ClassEnvironment) -> bool {
     (environment.is_bundle_class(method.owner)
-        || method.owner == MIDP_CANVAS
+        || method.owner == environment.midp_id(MidpClass::Canvas)
             && ui::is_canvas_callback((method.name.as_slice(), method.descriptor.as_slice()))
-        || game_canvas_binding::is_default_paint(method))
+        || game_canvas_binding::is_default_paint(method, environment))
         && !method.is_static
         && is_host_callback_access(method.access_flags)
         && !method.constructor

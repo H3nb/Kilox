@@ -2,8 +2,9 @@
 //! MMAPI terminal playback errors and asynchronous InputStream cleanup.
 
 use super::events::Kind;
-use super::{get, player_mut, Call, MediaClip, Phase, INPUT, MANAGER};
+use super::{get, player_mut, Call, MediaClip, Phase, INPUT};
 use crate::execution::cldc::byte_io;
+use crate::execution::vm::MidpClass;
 use crate::execution::vm::{
     heap_object, select_class_implementation, BundleMethodQueue, ExecutionError, HostObjectHandle,
     ObjectId, PrepareError, SchedulerActivationError, SchedulerMachine, Value, MAX_THREADS,
@@ -21,13 +22,17 @@ pub(in crate::execution) fn prepare_stream_cleanup(
     queue: &mut BundleMethodQueue<'_, '_>,
 ) -> Result<(), PrepareError> {
     let (name, descriptor) = Call::CreateStream.signature();
-    if queue.environment.class(MANAGER).is_some_and(|class| {
-        class.methods.iter().any(|method| {
-            method.name == name
-                && method.descriptor == descriptor
-                && method.program_method.is_some()
+    if queue
+        .environment
+        .class(queue.environment.midp_id(MidpClass::MediaManager))
+        .is_some_and(|class| {
+            class.methods.iter().any(|method| {
+                method.name == name
+                    && method.descriptor == descriptor
+                    && method.program_method.is_some()
+            })
         })
-    }) {
+    {
         // Prepare virtual close targets even when no guest code calls Player.close().
         byte_io::virtual_site(queue, INPUT, CLOSE.0, CLOSE.1, 0)?;
     }

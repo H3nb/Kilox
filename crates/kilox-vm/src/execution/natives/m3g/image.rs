@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::execution::vm::MidpClass;
 use kilox_host::{
     RenderError3d, RenderTarget3d, RenderTargetId, Renderer3d, Surface, TextureFormat3d,
 };
 
 use crate::execution::vm::NativeFault;
 use crate::execution::vm::{
-    object_index, ArrayKind, ClassId, ExecutionError, GraphicsTarget, IntMachine, ObjectBody,
-    Value, MIDP_GRAPHICS, MIDP_IMAGE,
+    object_index, ArrayKind, ClassId, ExecutionError, GraphicsTarget, IntMachine, ObjectBody, Value,
 };
 
 use super::super::Renderer3dSlot;
@@ -228,7 +228,7 @@ pub(super) fn resolve_target(
         return Ok(());
     }
 
-    let g_idx = machine.lcdui_index(graphics, MIDP_GRAPHICS)?;
+    let g_idx = machine.lcdui_index(graphics, machine.midp_id(MidpClass::Graphics))?;
     let place = {
         let graphics_id = machine.objects[g_idx].id;
         let Some(profile) = machine.profile_graphics(graphics_id) else {
@@ -256,7 +256,8 @@ pub(super) fn resolve_target(
             (actual, &mut ui.screen)
         }
         GraphicsTarget::Image(image_id) => {
-            let index = machine.lcdui_index(Value::Object(image_id), MIDP_IMAGE)?;
+            let index =
+                machine.lcdui_index(Value::Object(image_id), machine.midp_id(MidpClass::Image))?;
             let image_slot =
                 match crate::execution::vm::profile_handle(&machine.objects[index].body) {
                     Some((crate::execution::vm::TAG_IMAGE, slot)) => slot,

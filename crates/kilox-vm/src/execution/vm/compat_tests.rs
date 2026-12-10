@@ -115,12 +115,14 @@ fn parse_class_still_rejects_bad_magic_directly() {
 #[test]
 fn item_notify_state_changed_is_registered_on_item_class() {
     let mut env = ClassEnvironment::test_environment();
+    env.enable_ui();
     form_binding::register_classes(&mut env, true);
     form_binding::register_methods(&mut env);
-    let item = env.class(MIDP_ITEM).expect("Item registered");
+    let item = env.class(env.midp_id(MidpClass::Item));
+    assert!(item.is_some(), "Item registered");
     assert!(
-        item.methods
-            .iter()
+        item.into_iter()
+            .flat_map(|class| &class.methods)
             .any(|m| m.name == b"notifyStateChanged" && m.descriptor == b"()V"),
         "Item.notifyStateChanged()V must be declared"
     );

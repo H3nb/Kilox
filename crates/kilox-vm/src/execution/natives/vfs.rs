@@ -3,6 +3,7 @@
 
 mod ops;
 
+use crate::execution::vm::MidpClass;
 use kilox_host::vfs::MAX_VFS_URL_BYTES;
 use kilox_host::{VfsAccess, VfsError, VfsPath, VirtualFileSystem};
 
@@ -14,7 +15,6 @@ use crate::execution::vm::{
     enqueue_bundle_method, error, gc::AllocationNeed, ArrayKind, BundleMethodQueue, ClassId,
     ExecutionError, IntFrame, IntMachine, MachineOutcome, Op, PrepareError, PrepareErrorKind,
     ProfileCall, SessionServiceHandler, Step, Value, MAX_FRAMES,
-    MIDP_CONNECTION_NOT_FOUND_EXCEPTION,
 };
 
 use self::ops::{
@@ -292,12 +292,15 @@ pub(super) fn invoke(
     }
 }
 
-fn require_vfs(
-    services: Option<&dyn SessionServiceHandler>,
-) -> Result<&dyn VirtualFileSystem, NativeFault> {
+fn require_vfs<'a>(
+    machine: &IntMachine,
+    services: Option<&'a dyn SessionServiceHandler>,
+) -> Result<&'a dyn VirtualFileSystem, NativeFault> {
     services
         .and_then(SessionServiceHandler::vfs)
-        .ok_or(NativeFault::Guest(MIDP_CONNECTION_NOT_FOUND_EXCEPTION))
+        .ok_or(NativeFault::Guest(
+            machine.midp_id(MidpClass::ConnectionNotFoundException),
+        ))
 }
 
 fn now_millis(services: Option<&dyn SessionServiceHandler>) -> i64 {
