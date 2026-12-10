@@ -144,10 +144,13 @@ pub(super) fn step_input_stream(
             Value::Long(skipped as i64)
         }
         Call::StreamMark => {
-            let fields = heap_object_mut(&mut machine.objects, receiver)
+            let Some(field) = heap_object_mut(&mut machine.objects, receiver)
                 .and_then(ObjectRecord::instance_fields_mut)
-                .expect("validated HTTP input stream fields");
-            fields[2] = Value::Int(position as i32);
+                .and_then(|fields| fields.get_mut(2))
+            else {
+                return fail_machine(machine, ExecutionError::InvalidHeapState);
+            };
+            *field = Value::Int(position as i32);
             return finish_call(machine, current, start, None);
         }
         Call::StreamMarkSupported => Value::Int(1),
@@ -156,19 +159,25 @@ pub(super) fn step_input_stream(
             Value::Int(0)
         }
         Call::StreamClose => {
-            let fields = heap_object_mut(&mut machine.objects, receiver)
+            let Some(field) = heap_object_mut(&mut machine.objects, receiver)
                 .and_then(ObjectRecord::instance_fields_mut)
-                .expect("validated HTTP input stream fields");
-            fields[3] = Value::Int(1);
+                .and_then(|fields| fields.get_mut(3))
+            else {
+                return fail_machine(machine, ExecutionError::InvalidHeapState);
+            };
+            *field = Value::Int(1);
             return finish_call(machine, current, start, None);
         }
         _ => return fail_machine(machine, ExecutionError::UnsupportedClassOperation),
     };
     if new_position != position {
-        let fields = heap_object_mut(&mut machine.objects, receiver)
+        let Some(field) = heap_object_mut(&mut machine.objects, receiver)
             .and_then(ObjectRecord::instance_fields_mut)
-            .expect("validated HTTP input stream fields");
-        fields[1] = Value::Int(new_position as i32);
+            .and_then(|fields| fields.get_mut(1))
+        else {
+            return fail_machine(machine, ExecutionError::InvalidHeapState);
+        };
+        *field = Value::Int(new_position as i32);
     }
     finish_call(machine, current, start, Some(result))
 }

@@ -85,7 +85,10 @@ impl IntMachine {
                     },
                     throwable_trace: None,
                 });
-                self.profile.ui_mut().expect("UI").display = Some(id);
+                self.profile
+                    .ui_mut()
+                    .ok_or(ExecutionError::InvalidHeapState)?
+                    .display = Some(id);
                 Ok(Some(Value::Object(id)))
             }
             UiCall::GetCurrent => Ok(Some(ui.current.map_or(Value::Null, Value::Object))),
@@ -133,7 +136,10 @@ impl IntMachine {
                         return Err(ExecutionError::UnsupportedClassOperation.into());
                     }
                 }
-                let ui = self.profile.ui_mut().expect("UI");
+                let ui = self
+                    .profile
+                    .ui_mut()
+                    .ok_or(ExecutionError::InvalidHeapState)?;
                 ui.pending = Some(next);
                 ui.pending_alert_return = return_to;
                 ui.desired_foreground = next.is_some();
@@ -156,7 +162,10 @@ impl IntMachine {
             UiCall::SetCurrentItem => {
                 let item = self.ui_object(arguments[1], self.midp_id(MidpClass::Item))?;
                 if let Some(owner) = form::item_owner(&self.objects, item) {
-                    let ui = self.profile.ui_mut().expect("UI");
+                    let ui = self
+                        .profile
+                        .ui_mut()
+                        .ok_or(ExecutionError::InvalidHeapState)?;
                     ui.pending = Some(Some(owner));
                     ui.pending_alert_return = None;
                     ui.desired_foreground = true;
@@ -354,7 +363,7 @@ impl IntMachine {
                         let screen = self
                             .profile
                             .ui_mut()
-                            .expect("UI")
+                            .ok_or(ExecutionError::InvalidHeapState)?
                             .screen_state_mut(receiver);
                         let previous_modal = screen.commands.len() > 1;
                         register_command(
@@ -371,7 +380,7 @@ impl IntMachine {
                     let canvas = self
                         .profile
                         .ui_mut()
-                        .expect("UI")
+                        .ok_or(ExecutionError::InvalidHeapState)?
                         .canvas_mut(receiver)
                         .ok_or(ExecutionError::UnsupportedClassOperation)?;
                     let count = canvas.commands.len();
@@ -417,7 +426,10 @@ impl IntMachine {
                 let Value::Int(enabled) = arguments[1] else {
                     return Err(ExecutionError::UnsupportedClassOperation.into());
                 };
-                let ui = self.profile.ui_mut().expect("UI");
+                let ui = self
+                    .profile
+                    .ui_mut()
+                    .ok_or(ExecutionError::InvalidHeapState)?;
                 let display = ui.screen.dimensions();
                 let canvas = ui
                     .canvas_mut(receiver)
@@ -440,7 +452,10 @@ impl IntMachine {
                     return Ok(None);
                 }
                 let runnable = self.ui_object(arguments[1], ClassId::Runnable)?;
-                let ui = self.profile.ui_mut().expect("UI");
+                let ui = self
+                    .profile
+                    .ui_mut()
+                    .ok_or(ExecutionError::InvalidHeapState)?;
                 if ui.serial_runnables.len() >= 256 {
                     return Err(ExecutionError::AllocationFailed.into());
                 }
@@ -490,9 +505,9 @@ impl IntMachine {
                 let canvas = self
                     .profile
                     .ui_mut()
-                    .expect("UI")
+                    .ok_or(ExecutionError::InvalidHeapState)?
                     .canvas_mut(receiver)
-                    .expect("Canvas checked above");
+                    .ok_or(ExecutionError::InvalidHeapState)?;
                 if canvas.shown {
                     canvas.dirty = union(canvas.dirty, rect);
                 }
@@ -617,7 +632,7 @@ pub(super) fn register_command(
 ) -> Result<(), NativeFault> {
     match call {
         UiCall::AddCommand => {
-            let command = argument.expect("non-null command");
+            let command = argument.ok_or(ExecutionError::InvalidHeapState)?;
             if !commands.contains(&command) {
                 commands
                     .try_reserve(1)

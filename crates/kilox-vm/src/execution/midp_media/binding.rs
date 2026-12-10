@@ -353,7 +353,7 @@ pub(in crate::execution) fn register(env: &mut ClassEnvironment, listeners: bool
         ),
     ] {
         let is_interface = flags & 0x0200 != 0;
-        let methods = calls
+        let mut methods: Vec<_> = calls
             .iter()
             .map(|call| {
                 declaration(
@@ -366,6 +366,31 @@ pub(in crate::execution) fn register(env: &mut ClassEnvironment, listeners: bool
                 )
             })
             .collect();
+        if id == MidpClass::PcmPlayer {
+            methods.extend(
+                OPERATIONS
+                    .iter()
+                    .chain(CONTROLS)
+                    .chain(VOLUME_OPS)
+                    .map(|&call| declaration(call, 1)),
+            );
+        }
+        if id == MidpClass::PlayerListener {
+            methods.push(MethodDeclaration {
+                name: UPDATE.0.to_vec(),
+                descriptor: UPDATE.1.to_vec(),
+                access_flags: 0x0401,
+                program_method: None,
+            });
+        }
+        if listeners && matches!(id, MidpClass::Player | MidpClass::PcmPlayer) {
+            let flags = if is_interface { 0x0401 } else { 1 };
+            methods.extend(
+                [Call::AddListener, Call::RemoveListener]
+                    .into_iter()
+                    .map(|call| declaration(call, flags)),
+            );
+        }
         env.register_midp_class(
             id,
             ClassInfo {
@@ -386,37 +411,6 @@ pub(in crate::execution) fn register(env: &mut ClassEnvironment, listeners: bool
                 methods,
             },
         );
-    }
-    let Some(pcm) = env.class_mut(env.midp_id(MidpClass::PcmPlayer)) else {
-        return;
-    };
-    pcm.methods.extend(
-        OPERATIONS
-            .iter()
-            .chain(CONTROLS)
-            .chain(VOLUME_OPS)
-            .map(|&call| declaration(call, 1)),
-    );
-    env.class_mut(env.midp_id(MidpClass::PlayerListener))
-        .expect("PlayerListener")
-        .methods
-        .push(MethodDeclaration {
-            name: UPDATE.0.to_vec(),
-            descriptor: UPDATE.1.to_vec(),
-            access_flags: 0x0401,
-            program_method: None,
-        });
-    if listeners {
-        for (class, flags) in [
-            (env.midp_id(MidpClass::Player), 0x0401),
-            (env.midp_id(MidpClass::PcmPlayer), 1),
-        ] {
-            env.class_mut(class).expect("Player").methods.extend(
-                [Call::AddListener, Call::RemoveListener]
-                    .into_iter()
-                    .map(|call| declaration(call, flags)),
-            );
-        }
     }
 }
 
@@ -453,7 +447,7 @@ pub(in crate::execution) fn enqueue(
     let declaration = &queue
         .environment
         .class(owner)
-        .expect("media wrapper class")
+        .ok_or_else(|| error(pc, PrepareErrorKind::InvalidClassReference))?
         .methods[index];
     if let Some(method) = declaration.program_method {
         return Ok(method);
@@ -586,7 +580,7 @@ pub(in crate::execution) fn enqueue(
     queue
         .environment
         .class_mut(owner)
-        .expect("media wrapper class")
+        .ok_or_else(|| error(pc, PrepareErrorKind::InvalidClassReference))?
         .methods[index]
         .program_method = Some(method);
     Ok(method)

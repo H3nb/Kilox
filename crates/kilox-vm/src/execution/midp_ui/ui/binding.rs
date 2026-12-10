@@ -95,7 +95,11 @@ pub(in crate::execution) fn prepare_listeners(
         let (owner, index) =
             select_class_implementation(queue.environment, class.id, name, descriptor)
                 .ok_or_else(|| error(0, PrepareErrorKind::UnresolvedMethod))?;
-        let declaration = &queue.environment.class(owner).expect("known owner").methods[index];
+        let declaration = queue
+            .environment
+            .class(owner)
+            .and_then(|class| class.methods.get(index))
+            .ok_or_else(|| error(0, PrepareErrorKind::UnresolvedMethod))?;
         if declaration.access_flags & (ACC_ABSTRACT | ACC_PUBLIC) != ACC_PUBLIC {
             return Err(error(0, PrepareErrorKind::InvalidMethodReference));
         }
@@ -414,14 +418,12 @@ const CALLS: &[UiCall] = &[
     UiCall::SetCommandListener,
 ];
 
-// Account for both constructors, callback defaults, and non-command calls.
-
-pub(in crate::execution) fn register_methods(environment: &mut ClassEnvironment) {
-    if environment
-        .class(environment.midp_id(MidpClass::Canvas))
-        .is_none()
-    {
-        return;
+pub(in crate::execution) fn register_methods(
+    environment: &mut ClassEnvironment,
+) -> Result<(), PrepareError> {
+    let canvas = environment.midp_id(MidpClass::Canvas);
+    if environment.class(canvas).is_none() {
+        return Ok(());
     }
     let has_commands = environment
         .class(environment.midp_id(MidpClass::Command))
@@ -432,15 +434,15 @@ pub(in crate::execution) fn register_methods(environment: &mut ClassEnvironment)
         .is_some();
     let has_ticker = displayable::ticker_class(environment).is_some();
     let displayable = environment.midp_id(MidpClass::Displayable);
-    let canvas = environment.midp_id(MidpClass::Canvas);
     let declare = |environment: &mut ClassEnvironment,
                    owner,
                    name: &[u8],
                    descriptor: &[u8],
-                   access_flags| {
+                   access_flags|
+     -> Result<(), PrepareError> {
         environment
             .class_mut(owner)
-            .expect("UI class")
+            .ok_or_else(|| error(0, PrepareErrorKind::InvalidClassReference))?
             .methods
             .push(MethodDeclaration {
                 name: name.to_vec(),
@@ -448,9 +450,10 @@ pub(in crate::execution) fn register_methods(environment: &mut ClassEnvironment)
                 access_flags,
                 program_method: None,
             });
+        Ok(())
     };
-    declare(environment, displayable, b"<init>", b"()V", 0);
-    declare(environment, canvas, b"<init>", b"()V", 4);
+    declare(environment, displayable, b"<init>", b"()V", 0)?;
+    declare(environment, canvas, b"<init>", b"()V", 4)?;
     for &call in CALLS {
         if call == UiCall::SetAlert && !has_alerts {
             continue;
@@ -486,7 +489,7 @@ pub(in crate::execution) fn register_methods(environment: &mut ClassEnvironment)
             } else {
                 1
             },
-        );
+        )?;
     }
     for &(name, descriptor) in CALLBACKS.iter().chain(POINTER_CALLBACKS) {
         declare(
@@ -495,9 +498,10 @@ pub(in crate::execution) fn register_methods(environment: &mut ClassEnvironment)
             name,
             descriptor,
             if name == b"paint" { 0x0404 } else { 4 },
-        );
+        )?;
     }
     game_canvas_binding::register_methods(environment);
+    Ok(())
 }
 
 pub(in crate::execution) fn enqueue_builtin(
@@ -523,11 +527,13 @@ pub(in crate::execution) fn enqueue_builtin(
             let index = queue
                 .environment
                 .class(queue.environment.midp_id(MidpClass::Displayable))
-                .expect("Displayable")
-                .methods
-                .iter()
-                .position(|m| m.name == b"<init>")
-                .expect("constructor");
+                .and_then(|class| {
+                    class
+                        .methods
+                        .iter()
+                        .position(|method| method.name == b"<init>")
+                })
+                .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
             enqueue_builtin(
                 queue.environment.midp_id(MidpClass::Displayable),
                 index,
@@ -599,7 +605,7 @@ pub(in crate::execution) fn enqueue_builtin(
     queue
         .environment
         .class_mut(owner)
-        .expect("UI owner")
+        .ok_or_else(|| error(pc, PrepareErrorKind::InvalidClassReference))?
         .methods[index]
         .program_method = Some(id);
     Ok(id)

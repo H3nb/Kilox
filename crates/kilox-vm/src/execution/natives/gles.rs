@@ -128,9 +128,11 @@ fn raster_state(machine: &IntMachine, value: Value) -> Result<[i32; 19], Executi
     }
 }
 
-fn rectangle(state: &[i32], height: u32) -> Rect {
-    let [x, y, w, h] = state[..4].try_into().expect("rectangular state");
-    Rect {
+fn rectangle(state: &[i32], height: u32) -> Result<Rect, ExecutionError> {
+    let &[x, y, w, h] = state
+        .first_chunk()
+        .ok_or(ExecutionError::InvalidHeapState)?;
+    Ok(Rect {
         origin: Point {
             x,
             y: (i64::from(height) - i64::from(y) - i64::from(h))
@@ -138,7 +140,7 @@ fn rectangle(state: &[i32], height: u32) -> Rect {
         },
         width: w.max(0) as u32,
         height: h.max(0) as u32,
-    }
+    })
 }
 
 fn intersect(a: Rect, b: Rect) -> Rect {
@@ -178,7 +180,7 @@ fn pipeline(
         return Err(ExecutionError::InvalidHeapState);
     }
     let flags = state[8];
-    let rect = rectangle(&state[..4], height);
+    let rect = rectangle(state, height)?;
     let polygon_offset_enabled = flags & (1 << 18) != 0;
     let mut pipeline = PipelineState3d {
         viewport: Viewport3d {
@@ -189,7 +191,11 @@ fn pipeline(
             min_depth: f32::from_bits(matrices[32]),
             max_depth: f32::from_bits(matrices[33]),
         },
-        scissor: (flags & 8 != 0).then(|| rectangle(&state[4..8], height)),
+        scissor: if flags & 8 != 0 {
+            Some(rectangle(&state[4..], height)?)
+        } else {
+            None
+        },
         projection: floats(matrices, 0),
         model_view: floats(matrices, 16),
         depth_test: flags & 1 != 0,
@@ -282,4 +288,17 @@ fn pipeline(
         pipeline.light_count += 1;
     }
     Ok(pipeline)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn incomplete_rectangle_state_returns_heap_error() {
+        assert_eq!(
+            rectangle(&[0, 0, 4], 10),
+            Err(ExecutionError::InvalidHeapState)
+        );
+    }
 }

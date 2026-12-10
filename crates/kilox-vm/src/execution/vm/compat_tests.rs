@@ -117,7 +117,7 @@ fn item_notify_state_changed_is_registered_on_item_class() {
     let mut env = ClassEnvironment::test_environment();
     env.enable_ui();
     form_binding::register_classes(&mut env, true);
-    form_binding::register_methods(&mut env);
+    assert!(form_binding::register_methods(&mut env).is_ok());
     let item = env.class(env.midp_id(MidpClass::Item));
     assert!(item.is_some(), "Item registered");
     assert!(

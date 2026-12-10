@@ -201,7 +201,7 @@ pub(in crate::execution) fn enqueue_builtin(
     queue
         .environment
         .class_mut(owner)
-        .expect("GameCanvas owner")
+        .ok_or_else(|| error(pc, PrepareErrorKind::InvalidClassReference))?
         .methods[index]
         .program_method = Some(id);
     Ok(id)

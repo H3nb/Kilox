@@ -76,8 +76,10 @@ impl IntMachine {
         &mut self,
         image: RasterImage,
     ) -> Result<Value, ExecutionError> {
+        let id = self.available_object_id()?;
         let slot = self.profile.arena_mut()?.insert_image(image);
         Ok(self.commit_lcdui_object(
+            id,
             self.midp_id(MidpClass::Image),
             ObjectBody::ProfileHandle {
                 tag: TAG_IMAGE,
@@ -88,12 +90,10 @@ impl IntMachine {
 
     pub(in crate::execution) fn commit_lcdui_object(
         &mut self,
+        id: ObjectId,
         class: ClassId,
         body: ObjectBody,
     ) -> Value {
-        let id = self
-            .available_object_id()
-            .expect("reserved object identity");
         self.push_non_user_object(ObjectRecord {
             id,
             class,
@@ -139,7 +139,7 @@ impl IntMachine {
         self.reserve_lcdui_object()?;
         let snapshot = self
             .image(id)
-            .expect("live image")
+            .ok_or(ExecutionError::InvalidHeapState)?
             .immutable_copy()
             .map_err(surface_error)?;
         let Value::Object(id) = self.commit_lcdui_image(snapshot)? else {
@@ -308,12 +308,14 @@ impl IntMachine {
                     };
                     GraphicsState::new(image.surface())
                 };
+                let id = self.available_object_id()?;
                 let slot = self.profile.arena_mut()?.insert_graphics(GraphicsProfile {
                     target: GraphicsTarget::Image(receiver_id),
                     state,
                     font: None,
                 });
                 Ok(Some(self.commit_lcdui_object(
+                    id,
                     self.midp_id(MidpClass::Graphics),
                     ObjectBody::ProfileHandle {
                         tag: TAG_GRAPHICS,

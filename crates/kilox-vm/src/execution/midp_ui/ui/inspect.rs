@@ -458,7 +458,7 @@ impl SchedulerMachine {
             .engine
             .profile
             .ui()
-            .expect("foreground Form")
+            .ok_or(SchedulerActivationError::InvalidContext)?
             .active
             .is_some()
         {
@@ -477,7 +477,7 @@ impl SchedulerMachine {
             self.engine.profile.arena(),
             displayable,
         )
-        .expect("foreground Form")
+        .ok_or(SchedulerActivationError::InvalidContext)?
         .listener
         else {
             return Ok(());
@@ -490,7 +490,7 @@ impl SchedulerMachine {
         self.engine
             .profile
             .ui_mut()
-            .expect("foreground Form")
+            .ok_or(SchedulerActivationError::InvalidContext)?
             .active = Some(UiActivation {
             context,
             displayable,
@@ -546,8 +546,15 @@ impl SchedulerMachine {
             .allocate_string(value, false)
             .map_err(|_| Error::AllocationFailed)?;
         if let Err(error) = self.start_item_state_change(displayable, id) {
-            let discarded = self.engine.objects.pop().expect("new String");
-            debug_assert_eq!(discarded.id, value);
+            if self
+                .engine
+                .objects
+                .last()
+                .is_none_or(|object| object.id != value)
+            {
+                return Err(Error::ExecutionFailed);
+            }
+            let discarded = self.engine.objects.pop().ok_or(Error::ExecutionFailed)?;
             self.engine.string_bytes -= discarded.string_bytes();
             self.engine.next_object_id = value.0;
             return Err(error);
@@ -632,7 +639,11 @@ impl SchedulerMachine {
         {
             return Err(SchedulerActivationError::InvalidArgument);
         }
-        let ui = self.engine.profile.ui().expect("visible displayable");
+        let ui = self
+            .engine
+            .profile
+            .ui()
+            .ok_or(SchedulerActivationError::InvalidContext)?;
         if ui.active.is_some() {
             return Err(SchedulerActivationError::ContextStillActive);
         }
@@ -643,11 +654,16 @@ impl SchedulerMachine {
         } else {
             return Err(SchedulerActivationError::InvalidContext);
         };
-        let ui = self.engine.profile.ui_mut().expect("visible displayable");
+        let ui = self
+            .engine
+            .profile
+            .ui_mut()
+            .ok_or(SchedulerActivationError::InvalidContext)?;
         if let Some(alert) = &mut ui.alert {
             alert.timer = AlertTimer::Fired;
             if activation.is_none() {
-                ui.schedule_alert_return();
+                ui.schedule_alert_return()
+                    .map_err(|_| SchedulerActivationError::InvalidContext)?;
             }
         }
         ui.active = activation;

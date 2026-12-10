@@ -317,12 +317,12 @@ impl IntMachine {
             .program
             .class_environment
             .reference_array_of(ClassId::String)
-            .expect("String[]");
+            .ok_or(ExecutionError::InvalidHeapState)?;
         let id = self.allocate_array(class, results.len())?;
         for (slot, result) in results.iter().enumerate() {
             let text = self.media_string(result)?;
             let ObjectBody::ReferenceArray(values) = &mut heap_object_mut(&mut self.objects, id)
-                .expect("String[]")
+                .ok_or(ExecutionError::InvalidHeapState)?
                 .body
             else {
                 unreachable!("reference array");

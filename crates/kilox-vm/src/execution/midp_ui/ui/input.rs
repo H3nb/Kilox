@@ -353,7 +353,7 @@ impl SchedulerMachine {
                             .map_err(|_| ExecutionError::UnsupportedClassOperation)?,
                     );
                 } else {
-                    ui.schedule_alert_return();
+                    ui.schedule_alert_return()?;
                 }
             }
             _ => {}
@@ -483,13 +483,13 @@ impl SchedulerMachine {
         ui.canvas_mut(current)
             .ok_or(ExecutionError::InvalidHeapState)?
             .dirty = None;
-        let active = ui.active.as_mut().expect("paint activation");
+        let active = ui.active.as_mut().ok_or(ExecutionError::InvalidHeapState)?;
         debug_assert_eq!(active.context, lease);
         active.graphics = Some(graphics);
         if dimensions.1 < ui.screen.dimensions().1 {
             let label = ui
                 .canvas(current)
-                .expect("current Canvas")
+                .ok_or(ExecutionError::InvalidHeapState)?
                 .commands
                 .iter()
                 .filter_map(|&id| {
@@ -525,7 +525,7 @@ impl SchedulerMachine {
         kind: u8,
         argument: OwnedCallbackArgument,
     ) -> Result<(), ExecutionError> {
-        let (name, _) = callback_signature(kind).expect("Canvas callback kind");
+        let (name, _) = callback_signature(kind).ok_or(ExecutionError::InvalidHeapState)?;
         let context = self
             .spawn_callback_owned(canvas, name, argument)
             .map_err(|error| {

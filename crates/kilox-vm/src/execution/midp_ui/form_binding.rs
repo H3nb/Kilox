@@ -260,12 +260,14 @@ pub(in crate::execution) fn register_classes(
     }
 }
 
-pub(in crate::execution) fn register_methods(environment: &mut ClassEnvironment) {
+pub(in crate::execution) fn register_methods(
+    environment: &mut ClassEnvironment,
+) -> Result<(), PrepareError> {
     if environment
         .class(environment.midp_id(MidpClass::Form))
         .is_none()
     {
-        return;
+        return Ok(());
     }
     for (owner, name, descriptor, access_flags) in [
         (
@@ -281,7 +283,7 @@ pub(in crate::execution) fn register_methods(environment: &mut ClassEnvironment)
             0x0004,
         ),
     ] {
-        declare(environment, owner, name, descriptor, access_flags);
+        declare(environment, owner, name, descriptor, access_flags)?;
     }
     if environment
         .class(environment.midp_id(MidpClass::ItemStateListener))
@@ -293,7 +295,7 @@ pub(in crate::execution) fn register_methods(environment: &mut ClassEnvironment)
             ITEM_STATE_CHANGED.0,
             ITEM_STATE_CHANGED.1,
             0x0401,
-        );
+        )?;
     }
     for &call in CALLS {
         if environment.class(call.owner(environment)).is_none()
@@ -321,8 +323,9 @@ pub(in crate::execution) fn register_methods(environment: &mut ClassEnvironment)
             name,
             descriptor,
             0x0001,
-        );
+        )?;
     }
+    Ok(())
 }
 
 pub(in crate::execution) fn install_item_fields(
@@ -363,7 +366,7 @@ pub(in crate::execution) fn install_item_fields(
     for &(name, descriptor, value_type) in specs {
         let slot = environment
             .class(environment.midp_id(MidpClass::Item))
-            .expect("Item class")
+            .ok_or_else(|| error(0, PrepareErrorKind::InvalidClassReference))?
             .instance_field_count;
         let id = fields.len();
         fields.push(FieldProgram {
@@ -392,10 +395,10 @@ fn declare(
     name: &[u8],
     descriptor: &[u8],
     access_flags: u16,
-) {
+) -> Result<(), PrepareError> {
     environment
         .class_mut(owner)
-        .expect("Form binding class")
+        .ok_or_else(|| error(0, PrepareErrorKind::InvalidClassReference))?
         .methods
         .push(MethodDeclaration {
             name: name.to_vec(),
@@ -403,6 +406,7 @@ fn declare(
             access_flags,
             program_method: None,
         });
+    Ok(())
 }
 
 pub(in crate::execution) fn enqueue_builtin(
@@ -515,7 +519,7 @@ pub(in crate::execution) fn enqueue_builtin(
     queue
         .environment
         .class_mut(owner)
-        .expect("Form binding owner")
+        .ok_or_else(|| error(pc, PrepareErrorKind::InvalidClassReference))?
         .methods[index]
         .program_method = Some(id);
     Ok(id)

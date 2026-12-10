@@ -23,13 +23,6 @@ pub(in crate::execution) const ACTION: (&[u8], &[u8]) = (
     b"(Ljavax/microedition/lcdui/Command;Ljavax/microedition/lcdui/Displayable;)V",
 );
 
-fn command_integer(value: Value) -> i32 {
-    match value {
-        Value::Int(value) => value,
-        _ => unreachable!("verified Command integer parameter"),
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::execution) enum CommandCall {
     Type,
@@ -235,7 +228,7 @@ pub(in crate::execution) fn ensure_fields(
 ) -> Result<(), PrepareError> {
     if !environment
         .class(environment.midp_id(MidpClass::Command))
-        .expect("Command bootstrap class")
+        .ok_or_else(|| error(pc, PrepareErrorKind::InvalidClassReference))?
         .declared_fields
         .is_empty()
     {
@@ -287,7 +280,7 @@ pub(in crate::execution) fn ensure_fields(
     }
     let class = environment
         .class_mut(environment.midp_id(MidpClass::Command))
-        .expect("Command bootstrap class");
+        .ok_or_else(|| error(pc, PrepareErrorKind::InvalidClassReference))?;
     class.instance_field_count = specifications.len();
     class.instance_layout = ids.clone();
     class.declared_fields = ids;
@@ -329,7 +322,7 @@ pub(in crate::execution) fn enqueue_builtin(
     queue
         .environment
         .class_mut(owner)
-        .expect("Command owner")
+        .ok_or_else(|| error(pc, PrepareErrorKind::InvalidClassReference))?
         .methods[index]
         .program_method = Some(id);
     Ok(id)
@@ -523,19 +516,21 @@ impl IntMachine {
         let receiver = frame
             .invocation_receiver
             .ok_or(ExecutionError::InvalidConstructorState)?;
-        let (short_label, long_label, command_type, priority) = match constructor {
-            CommandConstructor::ShortLabel => (
-                frame.locals[1].expect("short label"),
-                Value::Null,
-                command_integer(frame.locals[2].expect("command type")),
-                command_integer(frame.locals[3].expect("priority")),
-            ),
-            CommandConstructor::LongLabel => (
-                frame.locals[1].expect("short label"),
-                frame.locals[2].expect("long label"),
-                command_integer(frame.locals[3].expect("command type")),
-                command_integer(frame.locals[4].expect("priority")),
-            ),
+        let (short_label, long_label, command_type, priority) = match (
+            constructor,
+            frame.locals.get(1..),
+        ) {
+            (
+                CommandConstructor::ShortLabel,
+                Some([Some(short), Some(Value::Int(kind)), Some(Value::Int(priority)), ..]),
+            ) => (*short, Value::Null, *kind, *priority),
+            (
+                CommandConstructor::LongLabel,
+                Some(
+                    [Some(short), Some(long), Some(Value::Int(kind)), Some(Value::Int(priority)), ..],
+                ),
+            ) => (*short, *long, *kind, *priority),
+            _ => return Err(ExecutionError::InvalidConstructorState.into()),
         };
         if short_label == Value::Null {
             return Err(CommandFault::Guest(ClassId::NullPointerException));

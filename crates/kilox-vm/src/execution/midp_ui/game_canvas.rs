@@ -129,7 +129,7 @@ impl IntMachine {
         self.profile
             .ui_mut()
             .and_then(|ui| ui.canvas_mut(id))
-            .expect("constructor Canvas remains registered")
+            .ok_or(ExecutionError::InvalidHeapState)?
             .game = Some(GameCanvasState {
             buffer,
             suppress,

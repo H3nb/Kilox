@@ -404,7 +404,9 @@ fn ensure_static_fields(
     fields
         .try_reserve(declarations.len())
         .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
-    let info = environment.class_mut(owner).expect("registered HTTP class");
+    let info = environment
+        .class_mut(owner)
+        .ok_or_else(|| error(pc, PrepareErrorKind::InvalidClassReference))?;
     info.declared_fields
         .try_reserve(declarations.len())
         .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
@@ -478,7 +480,9 @@ fn ensure_class_fields(
             slot,
         });
     }
-    let info = environment.class_mut(class).expect("registered HTTP class");
+    let info = environment
+        .class_mut(class)
+        .ok_or_else(|| error(pc, PrepareErrorKind::InvalidClassReference))?;
     info.instance_layout = (start..fields.len()).collect();
     info.declared_fields.clone_from(&info.instance_layout);
     info.instance_field_count = declarations.len();

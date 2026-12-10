@@ -5,7 +5,8 @@ use super::super::{alert, form, form_render, game_canvas};
 use super::displayable;
 use super::CUSTOM_ITEM_PAINT_EVENT;
 use crate::execution::vm::{
-    heap_object, ClassEnvironment, MidpObjectArena, ObjectBody, ObjectId, ObjectRecord, TAG_DISPLAY,
+    heap_object, ClassEnvironment, ExecutionError, MidpObjectArena, ObjectBody, ObjectId,
+    ObjectRecord, TAG_DISPLAY,
 };
 use crate::surface::{Point, Rect, Surface};
 
@@ -198,8 +199,8 @@ impl UiState {
         }
     }
 
-    pub(super) fn schedule_alert_return(&mut self) {
-        let presentation = self.alert.expect("current Alert");
+    pub(super) fn schedule_alert_return(&mut self) -> Result<(), ExecutionError> {
+        let presentation = self.alert.ok_or(ExecutionError::InvalidHeapState)?;
         self.pending_alert_return = None;
         if let Some(next) = presentation.return_to {
             self.pending = Some(Some(next));
@@ -209,6 +210,7 @@ impl UiState {
             self.foreground = false;
             self.screen.pixels_mut().fill(0xffff_ffff);
         }
+        Ok(())
     }
 
     pub(super) fn knows_displayable(
@@ -266,14 +268,13 @@ impl UiState {
         if let Some(index) = self.screens.iter().position(|screen| screen.id == id) {
             return &mut self.screens[index];
         }
-        self.screens.push(ScreenState {
+        self.screens.push_mut(ScreenState {
             id,
             commands: Vec::new(),
             listener: None,
             scroll: 0,
             dirty: true,
             painted_key: None,
-        });
-        self.screens.last_mut().expect("pushed screen state")
+        })
     }
 }

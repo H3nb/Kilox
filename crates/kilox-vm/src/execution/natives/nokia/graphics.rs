@@ -25,16 +25,7 @@ pub(in crate::execution::natives) fn create_image(
     machine.reserve_lcdui_object()?;
     let surface = Surface::new(width as u32, height as u32, argb).map_err(surface_fault)?;
     let image = RasterImage::from_surface(surface, true);
-    Ok(Some({
-        let slot = machine.profile.arena_mut()?.insert_image(image);
-        machine.commit_lcdui_object(
-            machine.midp_id(MidpClass::Image),
-            ObjectBody::ProfileHandle {
-                tag: crate::execution::vm::TAG_IMAGE,
-                slot,
-            },
-        )
-    }))
+    Ok(Some(machine.commit_lcdui_image(image)?))
 }
 
 pub(in crate::execution::natives) fn set_argb_color(

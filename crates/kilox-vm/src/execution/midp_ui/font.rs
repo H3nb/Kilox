@@ -397,8 +397,10 @@ impl IntMachine {
             return Ok(Value::Object(object.id));
         }
         self.reserve_lcdui_object()?;
+        let id = self.available_object_id()?;
         let slot = self.profile.arena_mut()?.insert_font(spec);
         Ok(self.commit_lcdui_object(
+            id,
             self.midp_id(MidpClass::Font),
             ObjectBody::ProfileHandle {
                 tag: TAG_FONT,

@@ -16,7 +16,7 @@ pub(super) fn clear(machine: &mut IntMachine, args: &[Value]) -> Result<bool, Ex
         return Err(ExecutionError::InvalidHeapState);
     };
     let area = if state[8] & 8 != 0 {
-        intersect(target.clip, rectangle(&state[4..8], target.size.1))
+        intersect(target.clip, rectangle(&state[4..], target.size.1)?)
     } else {
         target.clip
     };

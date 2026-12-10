@@ -252,12 +252,12 @@ pub(super) fn prepare_bundle_program_inner(
             });
     }
 
-    ui::register_methods(&mut environment);
+    ui::register_methods(&mut environment)?;
     if environment
         .class(environment.midp_id(MidpClass::Form))
         .is_some()
     {
-        form_binding::register_methods(&mut environment);
+        form_binding::register_methods(&mut environment)?;
     }
 
     for ((owner, member_index), method_id) in &method_ids {

@@ -313,7 +313,7 @@ impl IntMachine {
                 if call == Call::IsEndChunk {
                     Value::Int(i32::from(is_end))
                 } else {
-                    let len = u32::from_be_bytes(header[..4].try_into().expect("chunk length"));
+                    let len = u32::from_be_bytes(*header.first_chunk().ok_or(IO)?);
                     let end = start
                         .checked_add(CHUNK_HEADER_BYTES + CHUNK_CRC_BYTES)
                         .and_then(|offset| offset.checked_add(len as usize))
@@ -340,16 +340,7 @@ impl IntMachine {
             let image =
                 RasterImage::from_jpeg_reader(SegmentReader::new(&self.objects, slots, length))
                     .map_err(stream_error)?;
-            return Ok({
-                let slot = self.profile.arena_mut()?.insert_image(image);
-                self.commit_lcdui_object(
-                    self.midp_id(MidpClass::Image),
-                    ObjectBody::ProfileHandle {
-                        tag: crate::execution::vm::TAG_IMAGE,
-                        slot,
-                    },
-                )
-            });
+            return self.commit_lcdui_image(image).map_err(NativeFault::from);
         }
         let mut encoded = Vec::new();
         encoded
@@ -361,15 +352,6 @@ impl IntMachine {
             encoded.extend(bytes[..count].iter().map(|&byte| byte as u8));
         }
         let image = RasterImage::from_png(&encoded).map_err(stream_error)?;
-        Ok({
-            let slot = self.profile.arena_mut()?.insert_image(image);
-            self.commit_lcdui_object(
-                self.midp_id(MidpClass::Image),
-                ObjectBody::ProfileHandle {
-                    tag: crate::execution::vm::TAG_IMAGE,
-                    slot,
-                },
-            )
-        })
+        self.commit_lcdui_image(image).map_err(NativeFault::from)
     }
 }

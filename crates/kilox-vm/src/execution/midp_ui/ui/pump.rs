@@ -190,7 +190,7 @@ impl SchedulerMachine {
                     .canvases
                     .iter_mut()
                     .find(|c| c.id == shown)
-                    .expect("shown Canvas");
+                    .ok_or(ExecutionError::InvalidHeapState)?;
                 hidden.shown = false;
                 hidden.dirty = None;
                 if let Some(game) = &mut hidden.game {
@@ -496,7 +496,7 @@ impl SchedulerMachine {
                 OwnedCallbackArgument::IntPair(dimensions.0 as i32, dimensions.1 as i32),
             )?;
             ui.canvas_mut(current)
-                .expect("current Canvas")
+                .ok_or(ExecutionError::InvalidHeapState)?
                 .reported_height = Some(dimensions.1);
             return Ok(());
         }
@@ -535,9 +535,10 @@ impl SchedulerMachine {
                         }
                     };
                     let class = heap_object(&self.engine.objects, current)
-                        .expect("live Canvas")
+                        .ok_or(ExecutionError::InvalidHeapState)?
                         .class;
-                    let (name, descriptor) = callback_signature(kind).expect("pointer signature");
+                    let (name, descriptor) =
+                        callback_signature(kind).ok_or(ExecutionError::InvalidHeapState)?;
                     if prepared_callback(&self.engine.program, class, name, descriptor).is_some() {
                         self.start_ui_callback(
                             ui,
@@ -582,9 +583,10 @@ impl SchedulerMachine {
                         }
                     };
                     let class = heap_object(&self.engine.objects, current)
-                        .expect("live Canvas")
+                        .ok_or(ExecutionError::InvalidHeapState)?
                         .class;
-                    let (name, descriptor) = callback_signature(kind).expect("pointer signature");
+                    let (name, descriptor) =
+                        callback_signature(kind).ok_or(ExecutionError::InvalidHeapState)?;
                     if prepared_callback(&self.engine.program, class, name, descriptor).is_some() {
                         self.start_ui_callback(
                             ui,

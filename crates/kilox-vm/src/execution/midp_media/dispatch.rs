@@ -50,7 +50,7 @@ impl IntMachine {
                 let mime = state
                     .clip
                     .as_ref()
-                    .expect("realized player clip")
+                    .ok_or(ExecutionError::InvalidHeapState)?
                     .content_type();
                 return Ok(Some(Value::Object(self.media_string(mime)?)));
             }
@@ -199,12 +199,12 @@ impl IntMachine {
                     .program
                     .class_environment
                     .reference_array_of(self.midp_id(MidpClass::MediaControl))
-                    .expect("Control[]");
+                    .ok_or(ExecutionError::InvalidHeapState)?;
                 let count = 1 + extra_count;
                 let id = self.allocate_array(class, count)?;
                 let ObjectBody::ReferenceArray(values) =
                     &mut heap_object_mut(&mut self.objects, id)
-                        .expect("Control[]")
+                        .ok_or(ExecutionError::InvalidHeapState)?
                         .body
                 else {
                     unreachable!("reference array");
