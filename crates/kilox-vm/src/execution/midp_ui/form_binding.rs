@@ -224,7 +224,7 @@ pub(in crate::execution) fn register_classes(
         ClassInfo::profile(
             SCREEN_NAME,
             0x0401,
-            environment.midp_classes.get(MidpClass::Displayable),
+            environment.midp_classes().get(MidpClass::Displayable),
         ),
     );
     for (id, name, superclass, access_flags) in [

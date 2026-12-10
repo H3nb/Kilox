@@ -589,16 +589,11 @@ impl super::UiState {
 
     pub(in crate::execution) fn retain_live_objects(
         &mut self,
-        objects: &crate::execution::vm::heap::ObjectHeap,
+        is_live: &mut dyn FnMut(ObjectId) -> bool,
     ) {
-        self.canvases
-            .retain(|canvas| heap_object(objects, canvas.id).is_some());
-        self.screens
-            .retain(|screen| heap_object(objects, screen.id).is_some());
-        self.form_objects
-            .retain(|&id| heap_object(objects, id).is_some());
-        self.raster
-            .hd_images
-            .retain(|&id| heap_object(objects, id).is_some());
+        self.canvases.retain(|canvas| is_live(canvas.id));
+        self.screens.retain(|screen| is_live(screen.id));
+        self.form_objects.retain(|&id| is_live(id));
+        self.raster.hd_images.retain(|&id| is_live(id));
     }
 }

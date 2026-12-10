@@ -12,8 +12,7 @@ use crate::execution::midp_media::{player_references, Player};
 use crate::execution::midp_ui::font::FontSpec;
 use crate::execution::midp_ui::form::FormState;
 use crate::execution::vm::{
-    heap_object, heap_object_mut, ExecutionError, GraphicsTarget, IntMachine, ObjectBody, ObjectId,
-    Value,
+    heap_object, ExecutionError, GraphicsTarget, IntMachine, ObjectBody, ObjectId, Value,
 };
 use crate::graphics::image::RasterImage;
 use crate::graphics::GraphicsState;
@@ -413,14 +412,6 @@ impl MidpObjectArena {
     }
 }
 
-/// Extracts the `(tag, slot)` of a profile-backed record body, if any.
-pub(in crate::execution) fn profile_handle(body: &ObjectBody) -> Option<(u16, u32)> {
-    match body {
-        ObjectBody::ProfileHandle { tag, slot } => Some((*tag, *slot)),
-        _ => None,
-    }
-}
-
 fn handle_slot(
     objects: &crate::execution::vm::heap::ObjectHeap,
     id: ObjectId,
@@ -480,49 +471,5 @@ impl IntMachine {
     ) -> Option<&mut GraphicsProfile> {
         let slot = handle_slot(&self.objects, id, TAG_GRAPHICS)?;
         self.profile.arena_mut().ok()?.graphics_mut(slot)
-    }
-
-    /// Instance fields of either a plain instance or a Form-backed object
-    /// (whose fields live in the arena form payload).
-    pub(in crate::execution) fn profile_instance_fields(&self, id: ObjectId) -> Option<&[Value]> {
-        let record = heap_object(&self.objects, id)?;
-        match &record.body {
-            ObjectBody::Instance(fields) => Some(fields),
-            ObjectBody::ProfileHandle {
-                tag: TAG_FORM,
-                slot,
-            } => self
-                .profile
-                .arena()
-                .form(*slot)
-                .map(|form| form.fields.as_slice()),
-            _ => None,
-        }
-    }
-
-    pub(in crate::execution) fn profile_instance_fields_mut(
-        &mut self,
-        id: ObjectId,
-    ) -> Option<&mut [Value]> {
-        let form_slot = match heap_object(&self.objects, id)?.body {
-            ObjectBody::ProfileHandle {
-                tag: TAG_FORM,
-                slot,
-            } => Some(slot),
-            ObjectBody::Instance(_) => None,
-            _ => return None,
-        };
-        if let Some(slot) = form_slot {
-            return self
-                .profile
-                .arena_mut()
-                .ok()?
-                .form_mut(slot)
-                .map(|form| form.fields.as_mut_slice());
-        }
-        match &mut heap_object_mut(&mut self.objects, id)?.body {
-            ObjectBody::Instance(fields) => Some(fields.as_mut_slice()),
-            _ => None,
-        }
     }
 }

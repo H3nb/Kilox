@@ -7,7 +7,7 @@ fn large_field_program(field_count: usize, with_midlet: bool) -> IntProgram {
     let mut environment = ClassEnvironment::one_user_class(b"LargeFieldGuest");
     if with_midlet {
         environment.enable_midlet();
-        environment.users[0].superclass = environment.midp_classes.get(MidpClass::Midlet);
+        environment.users[0].superclass = environment.midp_classes().get(MidpClass::Midlet);
     }
     let fields: Vec<_> = (0..field_count)
         .map(|slot| FieldProgram {
@@ -113,7 +113,7 @@ fn large_user_instance_field_limit_rejects_without_heap_mutation() {
     assert_eq!(
         user_instance_field_slots(
             &machine.objects,
-            machine.profile.arena(),
+            machine.profile.as_ref(),
             &machine.program.class_environment
         ),
         Some(LARGE_MIDLET_HEAP_USER_INSTANCE_FIELD_SLOTS)
@@ -161,7 +161,7 @@ fn large_user_instance_field_pressure_collects_reclaimable_objects() {
     assert_eq!(
         user_instance_field_slots(
             &machine.engine.objects,
-            machine.engine.profile.arena(),
+            machine.engine.profile.as_ref(),
             &machine.engine.program.class_environment
         ),
         Some(LARGE_MIDLET_HEAP_USER_INSTANCE_FIELD_SLOTS)
@@ -174,7 +174,7 @@ fn large_user_instance_field_pressure_collects_reclaimable_objects() {
     assert_eq!(
         user_instance_field_slots(
             &machine.engine.objects,
-            machine.engine.profile.arena(),
+            machine.engine.profile.as_ref(),
             &machine.engine.program.class_environment
         ),
         Some(0)
@@ -183,7 +183,7 @@ fn large_user_instance_field_pressure_collects_reclaimable_objects() {
     assert_eq!(
         user_instance_field_slots(
             &machine.engine.objects,
-            machine.engine.profile.arena(),
+            machine.engine.profile.as_ref(),
             &machine.engine.program.class_environment
         ),
         Some(8_192)
@@ -259,7 +259,7 @@ fn large_reflective_allocation_pressure_collects_reclaimable_fields() {
     assert_eq!(
         user_instance_field_slots(
             &machine.engine.objects,
-            machine.engine.profile.arena(),
+            machine.engine.profile.as_ref(),
             &machine.engine.program.class_environment
         ),
         Some(0)

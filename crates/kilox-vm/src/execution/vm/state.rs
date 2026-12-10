@@ -7,9 +7,9 @@ mod scheduler;
 mod value;
 
 pub(in crate::execution) use object::{
-    distinct_objects_mut, heap_object, heap_object_mut, object_index, resolve_instance_target,
-    user_instance_field_slots, uses_implicit_monitor, GraphicsTarget, MonitorRecord, ObjectBody,
-    ObjectRecord,
+    distinct_objects_mut, heap_object, heap_object_mut, object_index, profile_handle,
+    resolve_instance_target, user_instance_field_slots, uses_implicit_monitor, GraphicsTarget,
+    MonitorRecord, ObjectBody, ObjectRecord,
 };
 pub use scheduler::{
     SchedulerActivationError, SchedulerFailure, SchedulerHostPrecondition, SchedulerMachine,
@@ -72,7 +72,7 @@ impl HostBindingState {
 /// fn requires_clone<T: Clone>() {}
 /// requires_clone::<IntMachine>();
 /// ```
-pub(in crate::execution) const CALL_SITE_MAY_HTTP: u8 = 1 << 0;
+pub(in crate::execution) const CALL_SITE_MAY_PROFILE: u8 = 1 << 0;
 pub(in crate::execution) const CALL_SITE_MAY_BYTE_IO: u8 = 1 << 1;
 
 #[derive(Debug)]

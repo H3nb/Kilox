@@ -2,9 +2,9 @@
 //! Focused regression tests for MIDlet preparation tolerance and native
 //! exception propagation under `SchedulerMachine`.
 
+use super::NativeId;
 use super::*;
 use crate::classfile::{Code, ParseErrorKind};
-use crate::execution::natives::NativeId;
 
 #[test]
 fn midlet_verifier_mode_allows_dead_bytecode_after_return_while_strict_rejects() {

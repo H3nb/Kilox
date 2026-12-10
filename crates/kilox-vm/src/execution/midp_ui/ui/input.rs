@@ -393,7 +393,9 @@ impl SchedulerMachine {
             .canvas(canvas)
             .is_some_and(|canvas| canvas.shown && canvas.dirty.is_some());
         if !pending {
-            self.wake_service_repaints(&waiters)?;
+            self.wake_service_repaints(
+                waiters.iter().map(|waiter| (waiter.context, waiter.canvas)),
+            )?;
             return Ok(true);
         }
         ui.service_batches

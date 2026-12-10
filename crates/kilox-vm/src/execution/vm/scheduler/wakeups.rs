@@ -49,24 +49,17 @@ impl SchedulerMachine {
     }
 
     pub(in crate::execution) fn select_next(&mut self) {
-        // The active LCDUI callback and startup before the first Canvas
-        // get the same scheduling opportunity as the highest guest priority,
-        // even when the MIDlet never calls Thread.setPriority.
-        let display_context = self.engine.profile.ui().and_then(|ui| {
-            ui.active
-                .map(|active| active.context)
-                .or_else(|| self.initial_canvas_startup(ui))
-        });
+        let priority_context = self.engine.profile.priority_context(self);
         let use_priority = self.ready.len() > 1
             && (java_thread::has_priorities(&self.engine.program)
-                || display_context.is_some_and(|id| self.ready.contains(&id)));
+                || priority_context.is_some_and(|id| self.ready.contains(&id)));
         self.selected = if use_priority {
             let index = self
                 .ready
                 .iter()
                 .enumerate()
                 .max_by_key(|&(index, thread)| {
-                    let base_priority = if Some(*thread) == display_context {
+                    let base_priority = if Some(*thread) == priority_context {
                         java_thread::MAX_PRIORITY
                     } else {
                         self.context(*thread)
@@ -290,29 +283,29 @@ impl SchedulerMachine {
 
     pub(in crate::execution) fn wake_service_repaints(
         &mut self,
-        waiters: &[ui::UiServiceWaiter],
+        waiters: impl ExactSizeIterator<Item = (u64, ObjectId)>,
     ) -> Result<(), ExecutionError> {
         self.ready
             .try_reserve(waiters.len())
             .map_err(|_| ExecutionError::AllocationFailed)?;
-        for waiter in waiters {
-            let context_index = self.context_index(waiter.context).ok_or_else(|| {
+        for (waiter_context, waiter_canvas) in waiters {
+            let context_index = self.context_index(waiter_context).ok_or_else(|| {
                 diagnostics::record_runtime_detail(format!(
                     "wake_service_repaints: missing context {}",
-                    waiter.context
+                    waiter_context
                 ));
                 ExecutionError::InvalidHeapState
             })?;
             let context = &mut self.contexts[context_index];
-            if context.blocked != Some(SchedulerBlock::ServiceRepaints(waiter.canvas)) {
+            if context.blocked != Some(SchedulerBlock::ServiceRepaints(waiter_canvas)) {
                 diagnostics::record_runtime_detail(format!(
                     "wake_service_repaints: unexpected blocked={:?} expected={:?}",
-                    context.blocked, waiter.canvas
+                    context.blocked, waiter_canvas
                 ));
                 return Err(ExecutionError::InvalidHeapState);
             }
             context.blocked = None;
-            self.ready.push_back(waiter.context);
+            self.ready.push_back(waiter_context);
         }
         if self.selected.is_none() && !self.ready.is_empty() {
             self.select_next();

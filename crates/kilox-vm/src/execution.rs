@@ -57,3 +57,7 @@ pub const LARGE_MIDLET_HEAP_OBJECT_RECORDS: usize = 32_768;
 pub const LARGE_MIDLET_HEAP_USER_INSTANCE_FIELD_SLOTS: usize = 262_144;
 pub const MAX_VIRTUAL_NANOS: u64 = i64::MAX as u64;
 pub const MIDLET_SCHEDULER_QUANTUM: u8 = 255;
+
+fn bundle_profile_factory() -> vm::ProfileFactory {
+    midp_profile::factory()
+}

@@ -9,12 +9,10 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, VecDeque};
 
 use super::objects::{write_class_id, write_heap, write_opt_object_id, write_value, RestoredHeap};
-use super::ui::write_ui_state;
-use crate::execution::midp_ui::ui;
 use crate::execution::vm::{
     class_init, next_host_object_scope, ExecutionError, HostBindingState, IntFrame, MachineOutcome,
-    MonitorRecord, ObjectId, SchedulerBlock, SchedulerContext, SchedulerFailure, SchedulerMachine,
-    Value,
+    MonitorRecord, ObjectId, ProfileSnapshotSection, SchedulerBlock, SchedulerContext,
+    SchedulerFailure, SchedulerMachine, StagedProfileSnapshot, Value,
 };
 use crate::snapshot::{
     Decoder, Encoder, SnapshotError, SNAPSHOT_SCHEMA_VERSION, VM_SNAPSHOT_MAGIC,
@@ -48,7 +46,7 @@ pub struct StagedSchedulerSnapshot {
     outcome: MachineOutcome,
     next_request_sequence: u64,
     host_binding: HostBindingState,
-    ui: Option<ui::UiState>,
+    profile_runtime: StagedProfileSnapshot,
     gc_collections: u64,
     gc_reclaimed_objects: u64,
     contexts: Vec<SchedulerContext>,
@@ -134,15 +132,6 @@ impl SchedulerMachine {
     /// Encodes the VM payload into an outer envelope (such as `kilox-midp`'s
     /// session snapshot). Synchronizes resident GPU surfaces before reading pixels.
     pub fn save_snapshot_payload(&mut self, enc: &mut Encoder<'_>) -> Result<(), SnapshotError> {
-        if self
-            .engine
-            .profile
-            .m3g_runtime_mut()
-            .as_ref()
-            .is_some_and(|runtime| runtime.has_bound_target())
-        {
-            return Err(SnapshotError::UnresolvedRenderPass);
-        }
         if self.engine.pending_host_call.is_some()
             || self
                 .contexts
@@ -152,20 +141,16 @@ impl SchedulerMachine {
             return Err(SnapshotError::UnsupportedPendingHostCall);
         }
 
-        // Materialize any GPU-resident working screen/depth and published frame.
-        self.sync_ui_surface()?;
-        if self
-            .engine
-            .profile
-            .ui()
-            .is_some_and(|ui| ui.raster.published_gpu && ui.is_painting())
-        {
-            let _ = self.read_presented_ui_surface()?;
+        if let Some(prepare) = self.engine.profile.prepare_snapshot() {
+            prepare(self)?;
         }
 
         let engine = &self.engine;
         enc.write_u64(engine.next_object_id)?;
-        write_heap(enc, &engine.objects, engine.profile.arena())?;
+        write_heap(enc, &engine.objects)?;
+        engine
+            .profile
+            .encode_snapshot(enc, ProfileSnapshotSection::Heap)?;
 
         write_frames(enc, &engine.frames)?;
         enc.write_usize(engine.literal_string_ids.len())?;
@@ -189,13 +174,9 @@ impl SchedulerMachine {
         enc.write_u64(engine.next_request_sequence)?;
         enc.write_bool(matches!(engine.host_binding, HostBindingState::Retired))?;
 
-        match engine.profile.ui() {
-            None => enc.write_bool(false)?,
-            Some(ui) => {
-                enc.write_bool(true)?;
-                write_ui_state(enc, ui)?;
-            }
-        }
+        engine
+            .profile
+            .encode_snapshot(enc, ProfileSnapshotSection::Runtime)?;
         enc.write_u64(engine.gc_collections)?;
         enc.write_u64(engine.gc_reclaimed_objects)?;
 
@@ -272,11 +253,11 @@ impl SchedulerMachine {
         engine.exited_method_monitors.clear();
         let object_count = staged.heap.heap.len();
         engine.objects = staged.heap.heap;
-        if let Some(profile) = engine.profile.midp_mut() {
-            profile.arena = staged.heap.arena;
-            profile.player_objects = staged.heap.player_objects;
-            profile.ui = staged.ui.map(|ui| ui.with_rebuilt_forms(&engine.objects));
-        }
+        engine.profile.commit_snapshot(
+            staged.heap.profile,
+            staged.profile_runtime,
+            &engine.objects,
+        );
         engine.string_bytes = staged.heap.string_bytes;
         engine.image_bytes = staged.heap.image_bytes;
         engine.fixed_array_bytes = staged.heap.fixed_array_bytes;
@@ -297,12 +278,6 @@ impl SchedulerMachine {
         engine.next_request_sequence = staged.next_request_sequence;
         engine.host_binding = staged.host_binding;
         engine.host_object_scope = next_host_object_scope();
-        if let Some(m3g) = engine.profile.m3g_runtime_mut() {
-            m3g.clear_bound_target();
-        }
-        if let Some(renderer) = engine.profile.renderer_3d_mut() {
-            renderer.invalidate_caches();
-        }
         engine.gc_collections = staged.gc_collections;
         engine.gc_reclaimed_objects = staged.gc_reclaimed_objects;
 

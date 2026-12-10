@@ -87,7 +87,7 @@ impl IntMachine {
             if guest_only && !is_guest_class {
                 continue;
             }
-            let (kind, summary) = describe_object_body(self.profile.arena(), record);
+            let (kind, summary) = describe_object_body(self.profile.as_ref(), record);
             out.push(HeapObjectSummary {
                 object_id: record.id.logical_id(),
                 class_name: class_name_string(self, record.class),
@@ -109,7 +109,7 @@ impl IntMachine {
         let idx = object_index(&self.objects, ObjectId(object_id))?;
         let record = self.objects.get(idx)?;
         let class_name = class_name_string(self, record.class);
-        let (kind, _) = describe_object_body(self.profile.arena(), record);
+        let (kind, _) = describe_object_body(self.profile.as_ref(), record);
 
         let mut fields = Vec::new();
         let mut array_elements = Vec::new();

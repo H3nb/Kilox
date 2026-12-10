@@ -24,7 +24,7 @@ use crate::execution::vm::{
 use crate::graphics::image::RasterImage;
 use crate::snapshot::{Decoder, Encoder, SnapshotError};
 
-pub(super) fn write_profile_arena(
+pub(in crate::execution) fn write_profile_arena(
     enc: &mut Encoder<'_>,
     arena: &MidpObjectArena,
 ) -> Result<(), SnapshotError> {
@@ -157,7 +157,7 @@ pub(super) fn write_profile_arena(
     Ok(())
 }
 
-pub(super) fn read_profile_arena(
+pub(in crate::execution) fn read_profile_arena(
     dec: &mut Decoder<'_>,
     max_slots: usize,
     form_fields: &BTreeMap<u32, usize>,

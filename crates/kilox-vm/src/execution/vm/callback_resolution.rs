@@ -3,17 +3,15 @@
 use super::*;
 
 fn is_prepared_callback(method: &MethodProgram, environment: &ClassEnvironment) -> bool {
-    (environment.is_bundle_class(method.owner)
-        || method.owner == environment.midp_id(MidpClass::Canvas)
-            && ui::is_canvas_callback((method.name.as_slice(), method.descriptor.as_slice()))
-        || game_canvas_binding::is_default_paint(method, environment))
+    let profile = environment.profile_factory.bootstrap();
+    (environment.is_bundle_class(method.owner) || profile.owns_callback(method, environment))
         && !method.is_static
         && is_host_callback_access(method.access_flags)
         && !method.constructor
         && method.native_hook.is_none()
         && (is_callback_descriptor(&method.descriptor)
-            || ui::is_listener_callback(method)
-            || media::is_listener_callback(method))
+            || profile.host_callback_descriptor(&method.descriptor)
+            || profile.callback_signature(method))
 }
 
 pub(in crate::execution) fn prepared_callback(

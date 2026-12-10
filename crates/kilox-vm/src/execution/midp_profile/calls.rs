@@ -140,6 +140,15 @@ impl MidpCall {
                 });
             }
         }
+        spec.affects_timed_events = matches!(self, Self::Media(_));
+        spec.affects_presentation = matches!(
+            self,
+            Self::Lcdui(LcduiCall::Ui(_))
+                | Self::Form(_)
+                | Self::CommandCall(_)
+                | Self::GameCanvas(_)
+                | Self::MidletNotify(..)
+        );
         Ok(spec)
     }
 }

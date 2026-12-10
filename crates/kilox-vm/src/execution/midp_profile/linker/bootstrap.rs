@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::super::*;
 use super::compile::{compile_queued_methods, BundleCompileState};
+use super::*;
 
 pub(super) fn prepare_bundle_program_inner(
     class_files: &[ClassFile<'_>],
@@ -30,7 +30,7 @@ pub(super) fn prepare_bundle_program_inner(
         BundleMode::Session | BundleMode::ConstructorSession | BundleMode::MidletSession
     );
     let mut string_literals = Vec::new();
-    let (mut environment, mut fields) = build_class_environment_with_guest_count(
+    let (mut environment, mut fields) = MidpLinker.build_environment(
         class_files,
         guest_class_count,
         allow_session_services,

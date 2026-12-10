@@ -17,20 +17,21 @@ impl IntMachine {
                 self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
                 return Some(Step::Failed(ExecutionError::UnsupportedClassOperation));
             }
-            if let Some(call) = ui::builtin_call(
-                &self.program.methods[target],
-                &self.program.class_environment,
-            ) {
-                let context_id = scheduler.as_ref().map(|context| context.thread_id);
-                let services = scheduler.and_then(|context| context.session_services.as_deref());
-                return Some(self.step_lcdui(
-                    current,
-                    LcduiCall::Ui(call),
-                    instruction.pc,
-                    owns_monitor,
-                    context_id,
-                    services,
-                ));
+            if let Some(id) = self
+                .program
+                .direct_profile_call(&self.program.methods[target])
+            {
+                if let Some(invoke) = self.profile.invoke_call() {
+                    return Some(invoke(
+                        id,
+                        self,
+                        current,
+                        instruction,
+                        reserved_frames,
+                        owns_monitor,
+                        scheduler,
+                    ));
+                }
             }
             if let Some(operation) = self.program.methods[target].native_hook {
                 return Some(self.begin_host_call(current, target, operation, instruction.pc));
@@ -319,40 +320,26 @@ impl IntMachine {
                 }
                 (start, receiver, receiver_id, target)
             };
-            if let Some(call) = ui::builtin_call(
-                &self.program.methods[target],
-                &self.program.class_environment,
-            ) {
-                let context_id = scheduler.as_ref().map(|context| context.thread_id);
-                let services = scheduler.and_then(|context| context.session_services.as_deref());
-                return Some(self.step_lcdui(
-                    current,
-                    LcduiCall::Ui(call),
-                    instruction.pc,
-                    owns_monitor,
-                    context_id,
-                    services,
-                ));
+            if let Some(id) = self
+                .program
+                .direct_profile_call(&self.program.methods[target])
+            {
+                if let Some(invoke) = self.profile.invoke_call() {
+                    return Some(invoke(
+                        id,
+                        self,
+                        current,
+                        instruction,
+                        reserved_frames,
+                        owns_monitor,
+                        scheduler,
+                    ));
+                }
             }
             if let Some(call) = byte_io::native_call(&self.program.methods[target]) {
                 return Some(self.step_byte_io(current, call, instruction.pc, owns_monitor));
             }
-            if let Some(call) = http_connection::native_call(
-                &self.program.methods[target],
-                &self.program.class_environment,
-            ) {
-                let services = scheduler
-                    .as_mut()
-                    .and_then(|context| context.reborrowed_session_services());
-                return Some(http_connection::step(
-                    self,
-                    call,
-                    current,
-                    instruction.pc,
-                    owns_monitor,
-                    services,
-                ));
-            }
+
             if self.frames.len().saturating_add(reserved_frames) >= MAX_FRAMES {
                 self.outcome = MachineOutcome::Failed(ExecutionError::CallDepthExceeded);
                 return Some(Step::Failed(ExecutionError::CallDepthExceeded));

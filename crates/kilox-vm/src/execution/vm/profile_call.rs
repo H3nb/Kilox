@@ -4,7 +4,10 @@
 use std::any::Any;
 use std::fmt::Debug;
 
-use super::{error, ClassEnvironment, ClassId, PrepareError, PrepareErrorKind, ValueType};
+use super::{
+    error, ClassEnvironment, ClassId, FieldProgram, IntProgram, MethodProgram, PrepareError,
+    PrepareErrorKind, ValueType,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::execution) struct ProfileCallId(pub(in crate::execution) u16);
@@ -16,6 +19,8 @@ pub(in crate::execution) struct ProfileCallSignature {
     pub(in crate::execution) owner: Option<ClassId>,
     pub(in crate::execution) receiver: Option<ClassId>,
     pub(in crate::execution) method: ProfileMethodConstraint,
+    pub(in crate::execution) affects_timed_events: bool,
+    pub(in crate::execution) affects_presentation: bool,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -123,5 +128,27 @@ impl ClassEnvironment {
             .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
         self.profile_calls.push(call);
         Ok(ProfileCallId(index))
+    }
+}
+
+impl IntProgram {
+    pub(in crate::execution) fn direct_profile_call(
+        &self,
+        method: &MethodProgram,
+    ) -> Option<ProfileCallId> {
+        self.class_environment
+            .profile_factory
+            .bootstrap()
+            .direct_call(method, &self.class_environment)
+    }
+
+    pub(in crate::execution) fn profile_static_text(
+        &self,
+        field: &FieldProgram,
+    ) -> Option<&'static [u8]> {
+        self.class_environment
+            .profile_factory
+            .bootstrap()
+            .static_text(field, &self.class_environment)
     }
 }

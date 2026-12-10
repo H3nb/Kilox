@@ -6,9 +6,8 @@
 //! targets, and exception PCs.
 
 use super::{
-    boxed_integral, class_init, hot_helpers, http_connection, protected_field_receiver, ui,
-    uses_implicit_monitor, ArrayKind, CallKind, ClassId, Comparison, IntProgram, MethodProgram, Op,
-    StringCall, ValueType,
+    boxed_integral, class_init, hot_helpers, protected_field_receiver, uses_implicit_monitor,
+    ArrayKind, CallKind, ClassId, Comparison, IntProgram, MethodProgram, Op, StringCall, ValueType,
 };
 
 pub(super) const NO_INIT_CLASS: u16 = u16::MAX;

@@ -348,10 +348,8 @@ impl IntMachine {
 
         if let Op::GetStatic(field_id) = instruction.op {
             let field = &self.program.fields[field_id];
-            if let Some(text) =
-                http_connection::static_string(field, &self.program.class_environment)
-            {
-                let value = match http_connection::allocate_http_constant(self, text) {
+            if let Some(text) = self.program.profile_static_text(field) {
+                let value = match self.allocate_ascii_string(text) {
                     Ok(value) => value,
                     Err(StringFault::Guest(class)) => {
                         return Some(self.throw_implicit_exception(

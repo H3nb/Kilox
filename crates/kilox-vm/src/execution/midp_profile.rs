@@ -10,12 +10,34 @@ pub(in crate::execution) mod calls;
 
 mod access;
 
-use crate::execution::midp_arena::MidpObjectArena;
+#[cfg(test)]
+pub(in crate::execution) fn test_profile(
+    arena: MidpObjectArena,
+    ui: Option<UiState>,
+) -> impl VmProfile {
+    MidpProfileState {
+        arena,
+        ui,
+        ..Default::default()
+    }
+}
+mod classes;
+pub(in crate::execution) use classes::MIDLET_STATE_CHANGE_EXCEPTION;
+pub(in crate::execution) use classes::{
+    reserved_reference_class_name, MidpClass, MidpClassIds, MidpOperand,
+};
+mod events;
+mod snapshot;
+
+use crate::execution::midp_arena::{MidpObjectArena, TAG_FORM, TAG_PLAYER, TAG_RECORD_STORE};
 use crate::execution::midp_ui::ui::UiState;
 use crate::execution::natives::{m3g::M3gRuntime, Renderer3dSlot};
 use crate::execution::vm::{
-    ClassEnvironment, ClassId, ClassInfo, IntProgram, ObjectBody, ObjectId, ProfileFactory, Value,
-    ValueType, VmProfile,
+    gc::AllocationNeed, heap::ObjectHeap, ExecutionError, IntFrame, IntMachine, MarkRoot,
+    ProfileCallDispatcher, ProfileCallId, SessionServiceHandler,
+};
+use crate::execution::vm::{
+    ClassEnvironment, ClassId, IntProgram, ObjectBody, ObjectId, Value, VmProfile,
 };
 
 #[derive(Debug, Default)]
@@ -69,6 +91,290 @@ impl VmProfile for MidpProfileState {
         body
     }
 
+    fn trace_global_roots(&self, mark: &mut MarkRoot<'_>) -> Result<(), ExecutionError> {
+        if let Some(ui) = self.ui.as_ref() {
+            for id in [
+                ui.display,
+                ui.current,
+                ui.pending.flatten(),
+                ui.pending_alert_return,
+                ui.alert.and_then(|alert| alert.return_to),
+            ]
+            .into_iter()
+            .flatten()
+            .chain(ui.serial_runnables.iter().copied())
+            {
+                mark(id)?;
+            }
+            if let Some(active) = ui.active {
+                mark(active.displayable)?;
+                if let Some(graphics) = active.graphics {
+                    mark(graphics)?;
+                }
+                if let Some(delivery) = active.delivery {
+                    mark(delivery.receiver)?;
+                    mark(delivery.argument)?;
+                }
+            }
+            for waiter in &ui.service_waiters {
+                mark(waiter.canvas)?;
+            }
+            for batch in &ui.service_batches {
+                for waiter in &batch.waiters {
+                    mark(waiter.canvas)?;
+                }
+                if let Some(parent) = batch.parent {
+                    mark(parent.displayable)?;
+                    if let Some(graphics) = parent.graphics {
+                        mark(graphics)?;
+                    }
+                    if let Some(delivery) = parent.delivery {
+                        mark(delivery.receiver)?;
+                        mark(delivery.argument)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn trace_object_roots(
+        &self,
+        id: ObjectId,
+        handle: Option<(u16, u32)>,
+        mark: &mut MarkRoot<'_>,
+    ) -> Result<(), ExecutionError> {
+        if let Some(canvas) = self.ui.as_ref().and_then(|ui| ui.canvas(id)) {
+            for id in canvas.commands.iter().copied().chain(canvas.listener) {
+                mark(id)?;
+            }
+            if let Some(game) = &canvas.game {
+                mark(game.buffer)?;
+            }
+        } else if let Some(screen) = self.ui.as_ref().and_then(|ui| ui.screen_state(id)) {
+            for id in screen.commands.iter().copied().chain(screen.listener) {
+                mark(id)?;
+            }
+        }
+        if let Some((tag, slot)) = handle {
+            self.arena.trace_roots(tag, slot, mark)?;
+        }
+        Ok(())
+    }
+
+    fn is_active_root_handle(&self, tag: u16, slot: u32) -> bool {
+        match tag {
+            TAG_RECORD_STORE => self
+                .arena
+                .record_store(slot)
+                .is_some_and(|store| store.opens != 0),
+            TAG_PLAYER => self
+                .arena
+                .player(slot)
+                .is_some_and(crate::execution::midp_media::active_player),
+            _ => false,
+        }
+    }
+
+    fn reclaim_handle(&mut self, tag: u16, slot: u32) {
+        self.arena.reclaim(tag, slot);
+    }
+
+    fn on_gc_complete(&mut self, is_live: &mut dyn FnMut(ObjectId) -> bool) {
+        if let Some(renderer) = self.renderer_3d.as_mut() {
+            renderer.retain_textures(&mut |id| is_live(ObjectId(id)));
+            if let Some(screen) = renderer.resident_screen() {
+                screen.retain_offscreen(&mut |id| is_live(ObjectId(id)));
+            }
+        }
+        self.player_objects.retain(|&id| is_live(id));
+        if let Some(ui) = self.ui.as_mut() {
+            ui.retain_live_objects(is_live);
+        }
+    }
+
+    fn handle_memory_bytes(&self, tag: u16, slot: u32) -> usize {
+        self.arena.memory_bytes(tag, slot)
+    }
+
+    fn handle_instance_fields(&self, tag: u16, slot: u32) -> Option<&[Value]> {
+        (tag == TAG_FORM).then_some(())?;
+        Some(&self.arena.form(slot)?.fields)
+    }
+
+    fn handle_instance_fields_mut(&mut self, tag: u16, slot: u32) -> Option<&mut [Value]> {
+        (tag == TAG_FORM).then_some(())?;
+        Some(&mut self.arena.form_mut(slot)?.fields)
+    }
+
+    fn describe_handle(
+        &self,
+        tag: u16,
+        slot: u32,
+    ) -> Option<(crate::execution::vm::HeapObjectKind, String)> {
+        use crate::execution::vm::{HeapObjectKind, TAG_DISPLAY, TAG_IMAGE};
+        match tag {
+            TAG_IMAGE => {
+                let (width, height) = self.arena.image(slot)?.surface().dimensions();
+                Some((
+                    HeapObjectKind::Image { width, height },
+                    format!("Image {width}x{height}"),
+                ))
+            }
+            TAG_RECORD_STORE => {
+                let store = self.arena.record_store(slot)?;
+                Some((
+                    HeapObjectKind::NativeHandle,
+                    format!("RecordStore(\"{}\", opens={})", store.name, store.opens),
+                ))
+            }
+            TAG_DISPLAY => {
+                let display = self.arena.display(slot)?;
+                Some((
+                    HeapObjectKind::NativeHandle,
+                    format!("Display(midlet=#{})", display.midlet.logical_id()),
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    fn audio_memory(&self, objects: &ObjectHeap) -> (usize, usize) {
+        use crate::execution::midp_media as media;
+        if self.uses_media {
+            (
+                media::AUDIO_HEAP_BUDGET,
+                media::audio_bytes(objects, &self.arena),
+            )
+        } else {
+            (0, 0)
+        }
+    }
+
+    fn audio_under_pressure(&self, objects: &ObjectHeap, requested: usize) -> bool {
+        crate::execution::midp_media::audio_under_pressure_for_players(
+            objects,
+            &self.arena,
+            &self.player_objects,
+            requested,
+        )
+    }
+
+    fn allocation_need(
+        &self,
+        id: ProfileCallId,
+        machine: &IntMachine,
+        frame: &IntFrame,
+        services: Option<&dyn SessionServiceHandler>,
+    ) -> Option<AllocationNeed> {
+        calls::allocation_need(id, machine, frame, services)
+    }
+
+    fn invoke_call(&self) -> Option<ProfileCallDispatcher> {
+        Some(calls::invoke_call)
+    }
+
+    fn prepare_snapshot(&self) -> Option<crate::execution::vm::ProfileSnapshotPrepare> {
+        Some(snapshot::prepare)
+    }
+
+    fn encode_snapshot(
+        &self,
+        enc: &mut crate::snapshot::Encoder<'_>,
+        section: crate::execution::vm::ProfileSnapshotSection,
+    ) -> Result<(), crate::snapshot::SnapshotError> {
+        snapshot::encode(self, enc, section)
+    }
+
+    fn stage_snapshot(
+        &self,
+        dec: &mut crate::snapshot::Decoder<'_>,
+        ctx: &crate::execution::vm::SnapshotStageContext<'_>,
+    ) -> Result<crate::execution::vm::StagedProfileSnapshot, crate::snapshot::SnapshotError> {
+        snapshot::stage(self, dec, ctx)
+    }
+
+    fn commit_snapshot(
+        &mut self,
+        heap: crate::execution::vm::StagedProfileSnapshot,
+        runtime: crate::execution::vm::StagedProfileSnapshot,
+        objects: &ObjectHeap,
+    ) {
+        snapshot::commit(self, heap, runtime, objects);
+    }
+
+    fn pump_events(&self) -> Option<crate::execution::vm::ProfileEventPump> {
+        Some(events::pump)
+    }
+
+    fn has_work(&self, machine: &crate::execution::vm::SchedulerMachine) -> bool {
+        machine.ui_work_ready()
+    }
+
+    fn priority_context(&self, machine: &crate::execution::vm::SchedulerMachine) -> Option<u64> {
+        let ui = self.ui.as_ref()?;
+        ui.active
+            .map(|active| active.context)
+            .or_else(|| machine.initial_canvas_startup(ui))
+    }
+
+    fn isolates_stack_overflow(&self, thread_id: u64) -> bool {
+        // AMS isolates stack overflow during its sizeChanged callback.
+        self.ui
+            .as_ref()
+            .and_then(|ui| ui.active)
+            .is_some_and(|active| active.context == thread_id && active.kind == 0)
+    }
+
+    fn has_active_timers(&self, objects: &ObjectHeap) -> bool {
+        crate::execution::midp_media::has_playing(objects, &self.arena, &self.player_objects)
+    }
+
+    fn event_deadline(&self, machine: &crate::execution::vm::SchedulerMachine) -> Option<u64> {
+        machine
+            .alert_deadline()
+            .into_iter()
+            .chain(crate::execution::midp_media::player_deadlines(
+                &machine.engine.objects,
+                &self.arena,
+                &self.player_objects,
+            ))
+            .min()
+    }
+
+    fn has_presentation(&self) -> bool {
+        self.ui.is_some()
+    }
+
+    fn is_presenting(&self) -> bool {
+        self.ui.as_ref().is_some_and(UiState::is_painting)
+    }
+
+    fn constructor_returned(
+        &mut self,
+        owner: ClassId,
+        receiver: Option<ObjectId>,
+        env: &ClassEnvironment,
+    ) -> Result<(), ExecutionError> {
+        if owner != env.midp_id(MidpClass::Canvas) {
+            return Ok(());
+        }
+        let id = receiver.ok_or(ExecutionError::InvalidConstructorState)?;
+        let ui = self
+            .ui
+            .as_mut()
+            .ok_or(ExecutionError::UnsupportedClassOperation)?;
+        if ui.canvases.iter().any(|canvas| canvas.id == id) {
+            return Err(ExecutionError::InvalidConstructorState);
+        }
+        ui.canvases
+            .try_reserve(1)
+            .map_err(|_| ExecutionError::AllocationFailed)?;
+        ui.canvases
+            .push(crate::execution::midp_ui::ui::CanvasState::new(id));
+        Ok(())
+    }
+
     fn fork_detached(&self) -> Box<dyn VmProfile> {
         Box::new(Self {
             ui: self.ui.clone(),
@@ -91,225 +397,15 @@ impl VmProfile for MidpProfileState {
     }
 }
 
-/// MIDP declaration keys. Concrete class IDs are assigned by each environment.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(in crate::execution) enum MidpClass {
-    MediaManager,
-    Player,
-    PcmPlayer,
-    PlayerListener,
-    MediaException,
-    Controllable,
-    MediaControl,
-    VolumeControl,
-    Midlet,
-    MidletStateChangeException,
-    Image,
-    Graphics,
-    Font,
-    Display,
-    Displayable,
-    Canvas,
-    GameCanvas,
-    Screen,
-    Form,
-    Item,
-    ItemStateListener,
-    Command,
-    CommandListener,
-    RecordStore,
-    RecordStoreException,
-    RecordStoreNotFoundException,
-    RecordStoreNotOpenException,
-    RecordStoreFullException,
-    InvalidRecordIdException,
-    Connection,
-    InputConnection,
-    OutputConnection,
-    StreamConnection,
-    ContentConnection,
-    HttpConnection,
-    HttpConnectionImpl,
-    Connector,
-    HttpInputStream,
-    ConnectionNotFoundException,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::execution) struct MidpClassIds {
-    ids: [Option<ClassId>; MidpClass::ConnectionNotFoundException as usize + 1],
-}
-
-impl Default for MidpClassIds {
-    fn default() -> Self {
-        Self {
-            ids: [None; MidpClass::ConnectionNotFoundException as usize + 1],
-        }
-    }
-}
-
-impl MidpClassIds {
-    pub(in crate::execution) fn get(&self, class: MidpClass) -> Option<ClassId> {
-        self.ids[class as usize]
-    }
-
-    pub(in crate::execution) fn id(&self, class: MidpClass) -> ClassId {
-        // An unavailable declaration must never alias an actual class.
-        self.get(class).unwrap_or(ClassId::User(u16::MAX))
-    }
-}
-
-impl ClassEnvironment {
-    pub(in crate::execution) fn midp_id(&self, class: MidpClass) -> ClassId {
-        self.midp_classes.id(class)
-    }
-
-    pub(in crate::execution) fn register_midp_class(
-        &mut self,
-        class: MidpClass,
-        info: ClassInfo,
-    ) -> ClassId {
-        self.profile_factory = ProfileFactory::new("midp", create_midp_profile);
-        let id = self.register_profile_class(info);
-        self.midp_classes.ids[class as usize] = Some(id);
-        id
-    }
-}
-
-impl crate::execution::vm::IntMachine {
-    pub(in crate::execution) fn midp_id(&self, class: MidpClass) -> ClassId {
-        self.program.class_environment.midp_id(class)
-    }
-}
-
-impl ClassEnvironment {
-    pub(in crate::execution) fn enable_lcdui_objects(&mut self) {
-        for (class, name, access_flags) in [
-            (
-                MidpClass::Image,
-                b"javax/microedition/lcdui/Image".as_slice(),
-                0x0001,
-            ),
-            (
-                MidpClass::Graphics,
-                b"javax/microedition/lcdui/Graphics",
-                0x0001,
-            ),
-            (MidpClass::Font, b"javax/microedition/lcdui/Font", 0x0011),
-        ] {
-            self.register_midp_class(
-                class,
-                ClassInfo {
-                    id: ClassId::Object,
-                    name: name.to_vec(),
-                    access_flags,
-                    superclass: Some(ClassId::Object),
-                    interfaces: Vec::new(),
-                    is_interface: false,
-                    is_abstract: false,
-                    profile_backed_fields: false,
-                    instance_field_count: 0,
-                    instance_layout: Vec::new(),
-                    declared_fields: Vec::new(),
-                    methods: Vec::new(),
-                },
-            );
-        }
-    }
-}
-
-/// Operand descriptors used by MIDP bindings before IDs are known.
-#[derive(Clone, Copy)]
-pub(in crate::execution) enum MidpOperand {
-    Int,
-    Long,
-    Reference(ClassId),
-    ProfileReference(MidpClass),
-}
-
-impl MidpOperand {
-    pub(in crate::execution) fn resolve(self, environment: &ClassEnvironment) -> ValueType {
-        match self {
-            Self::Int => ValueType::Int,
-            Self::Long => ValueType::Long,
-            Self::Reference(class) => ValueType::Reference(class),
-            Self::ProfileReference(class) => {
-                ValueType::Reference(environment.midp_classes.id(class))
-            }
-        }
-    }
-}
-
-pub(in crate::execution) fn reserved_reference_class_name(name: &[u8]) -> bool {
-    matches!(
-        name,
-        b"javax/microedition/io/Connection"
-            | b"javax/microedition/io/InputConnection"
-            | b"javax/microedition/io/OutputConnection"
-            | b"javax/microedition/io/StreamConnection"
-            | b"javax/microedition/io/ContentConnection"
-            | b"javax/microedition/io/HttpConnection"
-            | b"javax/microedition/io/Connector"
-            | b"javax/microedition/io/ConnectionNotFoundException"
-            | b"javax/microedition/lcdui/Image"
-            | b"javax/microedition/lcdui/Graphics"
-            | b"javax/microedition/lcdui/Font"
-            | b"javax/microedition/lcdui/game/GameCanvas"
-            | b"javax/microedition/lcdui/Command"
-            | b"javax/microedition/lcdui/CommandListener"
-            | b"javax/microedition/rms/RecordStore"
-            | b"javax/microedition/rms/RecordStoreException"
-            | b"javax/microedition/rms/RecordStoreNotFoundException"
-            | b"javax/microedition/rms/RecordStoreNotOpenException"
-            | b"javax/microedition/rms/RecordStoreFullException"
-            | b"javax/microedition/rms/InvalidRecordIDException"
-    )
-}
-
-impl MidpClassIds {
-    pub(in crate::execution) fn exception_name(&self, class: ClassId) -> Option<&'static str> {
-        [
-            (
-                MidpClass::ConnectionNotFoundException,
-                "javax.microedition.io.ConnectionNotFoundException",
-            ),
-            (
-                MidpClass::MediaException,
-                "javax.microedition.media.MediaException",
-            ),
-            (
-                MidpClass::MidletStateChangeException,
-                "javax.microedition.midlet.MIDletStateChangeException",
-            ),
-            (
-                MidpClass::RecordStoreException,
-                "javax.microedition.rms.RecordStoreException",
-            ),
-            (
-                MidpClass::RecordStoreNotFoundException,
-                "javax.microedition.rms.RecordStoreNotFoundException",
-            ),
-            (
-                MidpClass::RecordStoreNotOpenException,
-                "javax.microedition.rms.RecordStoreNotOpenException",
-            ),
-            (
-                MidpClass::RecordStoreFullException,
-                "javax.microedition.rms.RecordStoreFullException",
-            ),
-            (
-                MidpClass::InvalidRecordIdException,
-                "javax.microedition.rms.InvalidRecordIDException",
-            ),
-        ]
-        .into_iter()
-        .find_map(|(key, name)| (self.get(key) == Some(class)).then_some(name))
-    }
-}
-
 fn create_midp_profile(program: &IntProgram) -> Box<dyn VmProfile> {
     Box::new(MidpProfileState {
         uses_media: crate::execution::midp_media::uses(program),
         ..MidpProfileState::default()
+    })
+}
+
+pub(super) const fn factory() -> crate::execution::vm::ProfileFactory {
+    crate::execution::vm::ProfileFactory::new("midp", create_midp_profile, || {
+        &crate::execution::vm::profile_linker::MidpLinker
     })
 }

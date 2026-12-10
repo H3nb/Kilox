@@ -1,20 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-mod bootstrap;
-mod compile;
-mod env_builder;
+mod instance_layout;
 mod queue;
-mod rewrite_static;
-mod rewrite_virtual;
 
 use super::*;
-use bootstrap::prepare_bundle_program_inner;
+
+pub(in crate::execution) use instance_layout::{
+    inherit_bootstrap_fields, rebuild_instance_layouts,
+};
 
 #[cfg(test)]
-pub(in crate::execution) use env_builder::build_class_environment;
-pub(in crate::execution) use env_builder::{
-    build_class_environment_with_guest_count, inherit_bootstrap_fields, rebuild_instance_layouts,
-};
+pub(in crate::execution) fn build_class_environment(
+    classes: &[ClassFile<'_>],
+    allow_services: bool,
+    application: bool,
+    strings: &mut Vec<JavaString>,
+) -> Result<(ClassEnvironment, Vec<FieldProgram>), PrepareError> {
+    crate::execution::bundle_profile_factory()
+        .bootstrap()
+        .build_environment(classes, classes.len(), allow_services, application, strings)
+}
+
 pub(in crate::execution) use queue::{
     bundle_hierarchy_order, bundle_method_reference, bundle_method_shape, enqueue_bundle_method,
     supported_method_arguments, BundleMethodQueue, BundleMethodReference,
@@ -67,13 +73,17 @@ pub(in crate::execution) fn prepare_bundle_program_with_classlibs(
         class_files
     };
     if parsed_classlib.is_empty() {
-        return prepare_bundle_program_inner(guests, guests.len(), roots, callbacks, mode);
+        return crate::execution::bundle_profile_factory()
+            .bootstrap()
+            .prepare_bundle(guests, guests.len(), roots, callbacks, mode);
     }
     let mut all_classes: Vec<ClassFile<'_>> =
         Vec::with_capacity(guests.len() + parsed_classlib.len());
     all_classes.extend(guests.iter().cloned());
     all_classes.extend(parsed_classlib);
-    prepare_bundle_program_inner(&all_classes, guests.len(), roots, callbacks, mode)
+    crate::execution::bundle_profile_factory()
+        .bootstrap()
+        .prepare_bundle(&all_classes, guests.len(), roots, callbacks, mode)
 }
 
 #[cfg(test)]

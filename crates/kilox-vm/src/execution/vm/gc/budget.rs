@@ -113,19 +113,18 @@ pub(in crate::execution) fn allocation_need(
             .then_some(AllocationNeed::Object)
         }
 
-        Op::ProfileCall(id) => {
-            crate::execution::midp_profile::calls::allocation_need(id, machine, frame, services)
-        }
+        Op::ProfileCall(id) => machine
+            .profile
+            .allocation_need(id, machine, frame, services),
         Op::LinkageError => Some(AllocationNeed::Object),
-        Op::GetStatic(field) => {
-            http_connection::static_string(&program.fields[field], &program.class_environment)
-                .map(|text| AllocationNeed::String(text.len() * 2))
-        }
+        Op::GetStatic(field) => program
+            .profile_static_text(&program.fields[field])
+            .map(|text| AllocationNeed::String(text.len() * 2)),
         Op::CallInstance(site_id) => {
             let flags = machine.call_site_flags.get(site_id).copied().unwrap_or(0);
             if flags != 0 {
                 if let Some(site) = program.call_sites.get(site_id) {
-                    if flags & CALL_SITE_MAY_HTTP != 0 {
+                    if flags & CALL_SITE_MAY_PROFILE != 0 {
                         let Some(start) = frame.stack.len().checked_sub(site.parameters.len() + 1)
                         else {
                             return Some(AllocationNeed::Object);
@@ -137,11 +136,11 @@ pub(in crate::execution) fn allocation_need(
                         };
                         if let Some(call) = target
                             .and_then(|target| program.methods.get(target))
-                            .and_then(|method| {
-                                http_connection::native_call(method, &program.class_environment)
-                            })
+                            .and_then(|method| program.direct_profile_call(method))
                         {
-                            return http_connection::allocation_need(machine, frame, call);
+                            return machine
+                                .profile
+                                .allocation_need(call, machine, frame, services);
                         }
                     }
                     if flags & CALL_SITE_MAY_BYTE_IO != 0 {
@@ -306,12 +305,7 @@ pub(in crate::execution) fn under_pressure(engine: &IntMachine, need: Allocation
                     .and_then(|used| used.checked_add(requested))
                     .is_none_or(|total| total > limit)
             }),
-        AllocationNeed::Audio(bytes) => media::audio_under_pressure_for_players(
-            &engine.objects,
-            engine.profile.arena(),
-            engine.profile.player_objects(),
-            bytes,
-        ),
+        AllocationNeed::Audio(bytes) => engine.profile.audio_under_pressure(&engine.objects, bytes),
         AllocationNeed::String(requested) => string_under_pressure(engine, requested),
         AllocationNeed::ArrayStringBatch {
             array_bytes,

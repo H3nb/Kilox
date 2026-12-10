@@ -149,23 +149,16 @@ pub(in crate::execution) fn enqueue_bundle_method(
     if let Some(kind) = boxed_integral::Kind::of_class(owner).filter(|_| member_index == 0) {
         return boxed_integral::enqueue(kind, queue, pc);
     }
-    if owner == queue.environment.midp_id(MidpClass::GameCanvas) {
-        return game_canvas_binding::enqueue_builtin(owner, member_index, queue, pc);
-    }
-    if form_binding::is_class(owner, queue.environment) {
-        return form_binding::enqueue_builtin(owner, member_index, queue, pc);
-    }
-    if ui::is_ui_class(owner, queue.environment) {
-        return ui::enqueue_builtin(owner, member_index, queue, pc);
-    }
-    if owner == queue.environment.midp_id(MidpClass::Command) {
-        return command::enqueue_builtin(owner, member_index, queue, pc);
+    if let Some(result) = queue
+        .environment
+        .profile_factory
+        .bootstrap()
+        .enqueue_builtin(owner, member_index, queue, pc)
+    {
+        return result;
     }
     if owner == ClassId::Thread {
         return java_thread::enqueue_builtin(owner, member_index, queue, pc);
-    }
-    if http_connection::is_class(owner, &queue.environment.midp_classes) {
-        return http_connection::enqueue_builtin(owner, member_index, queue, pc);
     }
     if byte_io::is_class(owner) {
         return byte_io::enqueue_builtin(owner, member_index, queue, pc);
@@ -181,14 +174,6 @@ pub(in crate::execution) fn enqueue_bundle_method(
     }
     if reference::is_class(owner) {
         return reference::enqueue(owner, member_index, queue, pc);
-    }
-    if [
-        queue.environment.midp_id(MidpClass::MediaManager),
-        queue.environment.midp_id(MidpClass::PcmPlayer),
-    ]
-    .contains(&owner)
-    {
-        return media::enqueue(owner, member_index, queue, pc);
     }
     if checked_exception::is_class(owner) || owner == ClassId::Throwable {
         return checked_exception::enqueue(owner, member_index, queue, pc);

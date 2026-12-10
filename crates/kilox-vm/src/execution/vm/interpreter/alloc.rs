@@ -145,27 +145,22 @@ impl IntMachine {
             .collect();
         let has_pending_class_init = !class_initialization.is_empty();
         let literal_count = program.string_literals.len();
-        let uses_http = http_connection::uses(&program);
         let uses_byte_io = byte_io::uses(&program);
         let incomplete_cleanup_always =
-            uses_strings(&program) || uses_http || uses_byte_io || byte_input::uses(&program);
+            uses_strings(&program) || uses_byte_io || byte_input::uses(&program);
         let call_site_flags = program
             .call_sites
             .iter()
             .map(|site| {
                 let mut flags = 0u8;
-                if uses_http
-                    && site.targets.iter().any(|&(_, target)| {
-                        program
-                            .methods
-                            .get(target)
-                            .and_then(|method| {
-                                http_connection::native_call(method, &program.class_environment)
-                            })
-                            .is_some()
-                    })
-                {
-                    flags |= CALL_SITE_MAY_HTTP;
+                if site.targets.iter().any(|&(_, target)| {
+                    program
+                        .methods
+                        .get(target)
+                        .and_then(|method| program.direct_profile_call(method))
+                        .is_some()
+                }) {
+                    flags |= CALL_SITE_MAY_PROFILE;
                 }
                 if uses_byte_io
                     && site.targets.iter().any(|&(_, target)| {
@@ -482,7 +477,7 @@ impl IntMachine {
                     Some(total) => total,
                     None => user_instance_field_slots(
                         &self.objects,
-                        self.profile.arena(),
+                        self.profile.as_ref(),
                         &self.program.class_environment,
                     )
                     .ok_or(ExecutionError::InvalidHeapState)?,
@@ -537,7 +532,7 @@ impl IntMachine {
                     Some(total),
                     user_instance_field_slots(
                         &self.objects,
-                        self.profile.arena(),
+                        self.profile.as_ref(),
                         &self.program.class_environment
                     )
                 );
@@ -546,7 +541,7 @@ impl IntMachine {
         }
         user_instance_field_slots(
             &self.objects,
-            self.profile.arena(),
+            self.profile.as_ref(),
             &self.program.class_environment,
         )
     }
@@ -567,7 +562,7 @@ impl IntMachine {
         debug_assert!(!self.program.class_environment.is_bundle_class(record.class));
         self.string_bytes += record.string_bytes();
         self.image_bytes += match profile_handle(&record.body) {
-            Some((tag, slot)) => self.profile.arena().memory_bytes(tag, slot),
+            Some((tag, slot)) => self.profile.handle_memory_bytes(tag, slot),
             None => record.image_bytes(),
         };
         self.fixed_array_bytes += record.fixed_array_bytes();

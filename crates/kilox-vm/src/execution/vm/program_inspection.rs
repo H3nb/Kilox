@@ -13,22 +13,9 @@ use super::*;
 /// vendor classes without duplicating hardcoded allowlists.
 pub fn supported_standard_classes(bundles: &[ClasslibBundle]) -> BTreeSet<String> {
     let mut env = ClassEnvironment::bootstrap();
-    env.enable_lcdui_objects();
-    byte_io::register_classes(&mut env);
-    byte_input::register_classes(&mut env, true);
-    reader::register(&mut env);
-    writer::register(&mut env);
-    http_connection::register_classes(&mut env);
-    command::register_classes(&mut env);
-    rms_binding::register_classes(&mut env);
-    class_reflection::register_classes(&mut env);
-    media::register(&mut env, true);
-    env.enable_ui();
-    form_binding::register_classes(&mut env, true);
-    env.enable_midlet();
-    env.enable_midlet_state_change_exception();
-    env.enable_enumeration();
-    env.enable_connection_not_found_exception();
+    crate::execution::bundle_profile_factory()
+        .bootstrap()
+        .register_standard_classes(&mut env);
 
     let mut classes = BTreeSet::new();
     for name in env.by_name.keys() {
@@ -143,8 +130,7 @@ pub(in crate::execution) fn program_references_class(
 }
 
 pub(in crate::execution) fn uses_strings(program: &IntProgram) -> bool {
-    http_connection::uses(program)
-        || media::uses_listeners(&program.class_environment)
+    program.class_environment.profile_factory.bootstrap().may_allocate_string(program)
         || program_references_class(program, |class| class == ClassId::String)
         || program
             .methods

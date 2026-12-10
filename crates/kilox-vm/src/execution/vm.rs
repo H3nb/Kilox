@@ -11,21 +11,25 @@ use crate::class_library::string::JavaString;
 use crate::classfile::{
     is_supported_version, parse_class, ClassFile, Code, Constant, Member, ParseError,
 };
-use crate::graphics::{image::RasterImage, GraphicsState};
+#[cfg(test)]
+use crate::graphics::image::RasterImage;
 
 use super::cldc::{
     boxed_integral, byte_input, byte_io, double_text, java_thread, math, package_input, reader,
     standard_streams, strings, system, writer, IoCall, MathCall, StringCall, StringConstructor,
     StringFault, SystemCall, ThreadCall, ThreadConstructor,
 };
-use super::midp_media as media;
-use super::midp_net_rms::{http_connection, rms_binding, RmsCall, RmsMutation, RmsServiceError};
+#[cfg(test)]
+use super::midp_net_rms::http_connection;
+use super::midp_net_rms::{RmsMutation, RmsServiceError};
+#[cfg(test)]
+use super::midp_profile::test_profile;
 pub(in crate::execution) use super::midp_profile::MidpClass;
-use super::midp_ui::{
-    command, font, form, form_binding, form_items, game_canvas_binding, image_stream,
-    is_lcdui_object_class, lcdui, nokia_touch, ui, CommandCall, LcduiCall,
-};
+#[cfg(test)]
+use super::midp_ui::{command, form_binding, ui};
 use super::natives;
+#[cfg(test)]
+use super::natives::NativeId;
 #[cfg(test)]
 use super::{
     DEFAULT_HEAP_OBJECT_RECORDS, EXPANDED_MIDLET_HEAP_OBJECT_RECORDS,
@@ -64,6 +68,8 @@ pub(super) mod out_of_memory;
 mod prepare;
 mod profile;
 mod profile_call;
+#[path = "midp_profile/linker.rs"]
+pub(super) mod profile_linker;
 mod program_inspection;
 mod reference;
 mod scheduler;
@@ -119,8 +125,8 @@ pub use types::{
 
 // Internal VM contracts exposed to sibling execution subsystems (`cldc`, `midp_*`, `snapshot`, `natives`).
 pub(super) use super::midp_arena::{
-    profile_handle, DisplayProfile, GraphicsProfile, MidpObjectArena, RecordStoreProfile,
-    TAG_DISPLAY, TAG_FONT, TAG_FORM, TAG_GRAPHICS, TAG_IMAGE, TAG_PLAYER, TAG_RECORD_STORE,
+    DisplayProfile, GraphicsProfile, MidpObjectArena, RecordStoreProfile, TAG_DISPLAY, TAG_FONT,
+    TAG_FORM, TAG_GRAPHICS, TAG_IMAGE, TAG_PLAYER, TAG_RECORD_STORE,
 };
 pub(super) use super::midp_profile::calls::MidpCall;
 pub(super) use bundle::{
@@ -146,15 +152,19 @@ pub(super) use prepare::{
 };
 #[cfg(test)]
 pub(super) use profile::NoProfile;
-pub(super) use profile::{ProfileFactory, VmProfile};
+pub(super) use profile::{
+    MarkRoot, ProfileBootstrap, ProfileCallDispatcher, ProfileEventPump, ProfileFactory,
+    ProfileSnapshotPrepare, ProfileSnapshotSection, SnapshotStageContext, StagedProfileSnapshot,
+    VmProfile,
+};
 pub(super) use profile_call::{
     ProfileCallId, ProfileCallSignature, ProfileCallSpec, ProfileMethodConstraint,
 };
 pub(super) use program_inspection::program_references_class as vm_program_references_class;
 pub(super) use state::{
-    distinct_objects_mut, heap_object, heap_object_mut, object_index, GraphicsTarget,
-    HostBindingState, MachineOutcome, MonitorRecord, ObjectBody, ObjectRecord, SchedulerBlock,
-    SchedulerContext, SchedulerInstructionContext,
+    distinct_objects_mut, heap_object, heap_object_mut, object_index, profile_handle,
+    GraphicsTarget, HostBindingState, MachineOutcome, MonitorRecord, ObjectBody, ObjectRecord,
+    SchedulerBlock, SchedulerContext, SchedulerInstructionContext,
 };
 pub(super) use types::{next_host_object_scope, BundleMode};
 pub(super) use verify::{bootstrap_super_constructor, ensure_runtime_exception_constructor};
@@ -185,8 +195,6 @@ const MAX_EXCEPTION_HANDLERS: usize = 32;
 const MAX_MIDLET_HANDLER_CHECKS: usize = MAX_MIDLET_CODE * 256;
 const DOUBLE_CLASS_NAME: &[u8] = b"java/lang/Double";
 const FLOAT_CLASS_NAME: &[u8] = b"java/lang/Float";
-const MIDLET_STATE_CHANGE_EXCEPTION: &[u8] =
-    b"javax/microedition/midlet/MIDletStateChangeException";
 const SCHEDULER_QUANTUM: u8 = 32;
 const PRIORITY_AGING_STRIDE: u16 = 8;
 

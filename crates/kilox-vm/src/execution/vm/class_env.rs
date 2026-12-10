@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use crate::execution::midp_profile::MidpClassIds;
 
 mod bootstrap;
 mod lookup;
@@ -60,7 +59,8 @@ pub(in crate::execution) struct MethodDeclaration {
 pub(in crate::execution) struct ClassEnvironment {
     pub(in crate::execution) bootstrap: Vec<ClassInfo>,
     pub(in crate::execution) users: Vec<ClassInfo>,
-    pub(in crate::execution) midp_classes: MidpClassIds,
+    pub(in crate::execution) profile_classes: Vec<Option<ClassId>>,
+    pub(in crate::execution) application_base: Option<ClassId>,
     pub(in crate::execution) profile_calls: Vec<ProfileCallSpec>,
     pub(in crate::execution) profile_factory: ProfileFactory,
     pub(in crate::execution) guest_class_count: usize,

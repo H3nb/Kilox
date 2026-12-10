@@ -23,8 +23,7 @@ impl super::ClassEnvironment {
     }
 
     pub(in crate::execution) fn bundle_limits(&self) -> BundleLimits {
-        let mut limits =
-            BundleLimits::for_midlet(self.class(self.midp_id(MidpClass::Midlet)).is_some());
+        let mut limits = BundleLimits::for_midlet(self.application_base.is_some());
         limits.fields = limits.fields.saturating_add(self.library_field_count);
         limits
     }
@@ -194,7 +193,8 @@ impl super::ClassEnvironment {
         let mut environment = Self {
             bootstrap,
             users: Vec::new(),
-            midp_classes: Default::default(),
+            profile_classes: Vec::new(),
+            application_base: None,
             profile_calls: Vec::new(),
             profile_factory: ProfileFactory::default(),
             guest_class_count: 0,
@@ -267,95 +267,14 @@ impl super::ClassEnvironment {
         environment
     }
 
-    pub(in crate::execution) fn enable_midlet(&mut self) {
-        let name = b"javax/microedition/midlet/MIDlet".to_vec();
-        self.register_midp_class(
-            MidpClass::Midlet,
-            ClassInfo {
-                id: ClassId::Object,
-                name,
-                access_flags: 0x0401,
-                superclass: Some(ClassId::Object),
-                interfaces: Vec::new(),
-                is_interface: false,
-                is_abstract: true,
-                profile_backed_fields: false,
-                instance_field_count: 0,
-                instance_layout: Vec::new(),
-                declared_fields: Vec::new(),
-                methods: [
-                    (b"startApp".as_slice(), b"()V".as_slice(), 0x0404),
-                    (b"pauseApp", b"()V", 0x0404),
-                    (b"destroyApp", b"(Z)V", 0x0404),
-                    (
-                        b"getAppProperty",
-                        b"(Ljava/lang/String;)Ljava/lang/String;",
-                        0x0011,
-                    ),
-                    (b"platformRequest", b"(Ljava/lang/String;)Z", 0x0011),
-                    (b"notifyPaused", b"()V", 0x0011),
-                    (b"notifyDestroyed", b"()V", 0x0011),
-                    (b"resumeRequest", b"()V", 0x0011),
-                ]
-                .into_iter()
-                .map(|(name, descriptor, access_flags)| MethodDeclaration {
-                    name: name.to_vec(),
-                    descriptor: descriptor.to_vec(),
-                    access_flags,
-                    program_method: None,
-                })
-                .collect(),
-            },
-        );
-    }
-
-    pub(in crate::execution) fn enable_connection_not_found_exception(&mut self) {
-        let name = http_connection::NOT_FOUND_NAME.to_vec();
-        self.register_midp_class(
-            MidpClass::ConnectionNotFoundException,
-            ClassInfo {
-                id: ClassId::Object,
-                name,
-                access_flags: 0x0001,
-                superclass: Some(ClassId::IoException),
-                interfaces: Vec::new(),
-                is_interface: false,
-                is_abstract: false,
-                profile_backed_fields: false,
-                instance_field_count: 0,
-                instance_layout: Vec::new(),
-                declared_fields: Vec::new(),
-                methods: Vec::new(),
-            },
-        );
-    }
-
-    pub(in crate::execution) fn enable_midlet_state_change_exception(&mut self) {
-        self.register_midp_class(
-            MidpClass::MidletStateChangeException,
-            ClassInfo {
-                id: ClassId::Object,
-                name: MIDLET_STATE_CHANGE_EXCEPTION.to_vec(),
-                access_flags: 0x0001,
-                superclass: Some(ClassId::Exception),
-                interfaces: Vec::new(),
-                is_interface: false,
-                is_abstract: false,
-                profile_backed_fields: false,
-                instance_field_count: 0,
-                instance_layout: Vec::new(),
-                declared_fields: Vec::new(),
-                methods: Vec::new(),
-            },
-        );
-    }
-
     #[cfg(test)]
     pub(in crate::execution) fn test_environment() -> Self {
         Self::one_user_class(b"TestGuest")
     }
 
     pub(in crate::execution) fn enable_typed_arrays(&mut self) {
+        let profile_classes = &self.profile_classes;
+        let profile = self.profile_factory.bootstrap();
         let number_format_exception = self
             .bootstrap
             .iter()
@@ -376,10 +295,9 @@ impl super::ClassEnvironment {
                 .chain(self.users.iter())
                 .filter(|component| {
                     !checked_exception::is_class(component.id)
-                        && !http_connection::is_class(component.id, &self.midp_classes)
+                        && !profile.excludes_eager_array(profile_classes, component.id)
                         && !byte_input::is_class(component.id)
                         && !class_reflection::is_class(component.id)
-                        && !font::is_class(component.id, &self.midp_classes)
                         && !matches!(component.id, ClassId::Error | ClassId::NoClassDefFoundError)
                         && !matches!(
                             component.id,
@@ -411,7 +329,7 @@ impl super::ClassEnvironment {
                 .chain(
                     self.bootstrap
                         .iter()
-                        .filter(|class| font::is_class(class.id, &self.midp_classes)),
+                        .filter(|class| profile.late_eager_array(profile_classes, class.id)),
                 )
                 .chain(self.bootstrap.iter().filter(|class| {
                     matches!(class.id, ClassId::Error | ClassId::NoClassDefFoundError)

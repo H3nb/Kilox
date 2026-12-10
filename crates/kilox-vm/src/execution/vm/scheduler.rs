@@ -38,10 +38,7 @@ impl SchedulerMachine {
         diagnostics::clear_runtime_detail();
         if heap_limits.object_records == 0
             || (heap_limits != MidletHeapLimits::default()
-                && program
-                    .class_environment
-                    .class(program.class_environment.midp_id(MidpClass::Midlet))
-                    .is_none())
+                && program.class_environment.application_base.is_none())
         {
             return Err(error(
                 0,

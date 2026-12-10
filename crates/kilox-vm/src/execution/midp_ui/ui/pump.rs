@@ -141,7 +141,12 @@ impl SchedulerMachine {
                 .pop_if(|batch| batch.paint_context == active.context)
             {
                 ui.active = batch.parent;
-                self.wake_service_repaints(&batch.waiters)?;
+                self.wake_service_repaints(
+                    batch
+                        .waiters
+                        .iter()
+                        .map(|waiter| (waiter.context, waiter.canvas)),
+                )?;
                 return Ok(());
             }
             if active.kind == 2 || active.kind == CUSTOM_ITEM_PAINT_EVENT {

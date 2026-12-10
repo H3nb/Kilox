@@ -60,7 +60,10 @@ fn read_ui_activation(dec: &mut Decoder<'_>) -> Result<ui::UiActivation, Snapsho
     })
 }
 
-pub(super) fn write_ui_state(enc: &mut Encoder<'_>, ui: &ui::UiState) -> Result<(), SnapshotError> {
+pub(in crate::execution) fn write_ui_state(
+    enc: &mut Encoder<'_>,
+    ui: &ui::UiState,
+) -> Result<(), SnapshotError> {
     enc.write_surface(&ui.screen)?;
     match &ui.last_completed_screen {
         None => enc.write_bool(false)?,
@@ -185,7 +188,7 @@ pub(super) fn write_ui_state(enc: &mut Encoder<'_>, ui: &ui::UiState) -> Result<
     Ok(())
 }
 
-pub(super) fn read_ui_state(
+pub(in crate::execution) fn read_ui_state(
     dec: &mut Decoder<'_>,
     expected_dims: (u32, u32),
 ) -> Result<ui::UiState, SnapshotError> {

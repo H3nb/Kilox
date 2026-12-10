@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::super::*;
 use super::rewrite_static::{rewrite_invoke_special, rewrite_invoke_static};
 use super::rewrite_virtual::rewrite_invoke_virtual;
+use super::*;
 
 const ACC_STATIC: u16 = 0x0008;
 const ACC_FINAL: u16 = 0x0010;

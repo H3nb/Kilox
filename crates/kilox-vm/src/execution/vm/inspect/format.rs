@@ -63,7 +63,7 @@ pub(super) fn array_len(body: &ObjectBody) -> Option<usize> {
 }
 
 pub(super) fn describe_object_body(
-    arena: &MidpObjectArena,
+    profile: &dyn VmProfile,
     record: &ObjectRecord,
 ) -> (HeapObjectKind, String) {
     match &record.body {
@@ -122,42 +122,9 @@ pub(super) fn describe_object_body(
                 format!("\"{preview}\""),
             )
         }
-        ObjectBody::ProfileHandle {
-            tag: TAG_IMAGE,
-            slot,
-        } => match arena.image(*slot) {
-            Some(img) => {
-                let (w, h) = img.surface().dimensions();
-                (
-                    HeapObjectKind::Image {
-                        width: w,
-                        height: h,
-                    },
-                    format!("Image {w}x{h}"),
-                )
-            }
-            None => (HeapObjectKind::NativeHandle, "native".to_owned()),
-        },
-        ObjectBody::ProfileHandle {
-            tag: TAG_RECORD_STORE,
-            slot,
-        } => match arena.record_store(*slot) {
-            Some(store) => (
-                HeapObjectKind::NativeHandle,
-                format!("RecordStore(\"{}\", opens={})", store.name, store.opens),
-            ),
-            None => (HeapObjectKind::NativeHandle, "native".to_owned()),
-        },
-        ObjectBody::ProfileHandle {
-            tag: TAG_DISPLAY,
-            slot,
-        } => match arena.display(*slot) {
-            Some(display) => (
-                HeapObjectKind::NativeHandle,
-                format!("Display(midlet=#{})", display.midlet.logical_id()),
-            ),
-            None => (HeapObjectKind::NativeHandle, "native".to_owned()),
-        },
+        ObjectBody::ProfileHandle { tag, slot } => profile
+            .describe_handle(*tag, *slot)
+            .unwrap_or_else(|| (HeapObjectKind::NativeHandle, "native".to_owned())),
         _ => (HeapObjectKind::NativeHandle, "native".to_owned()),
     }
 }

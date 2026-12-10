@@ -32,7 +32,7 @@ fn sprite_reference_keeps_unrelated_display_bootstrap_dormant() {
         MidpClass::Canvas,
         MidpClass::GameCanvas,
     ] {
-        assert!(environment.midp_classes.get(class).is_none());
+        assert!(environment.midp_classes().get(class).is_none());
     }
 }
 

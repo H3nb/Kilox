@@ -375,7 +375,7 @@ pub(in crate::execution) fn register(env: &mut ClassEnvironment, listeners: bool
                 superclass: Some(superclass),
                 interfaces: interfaces
                     .iter()
-                    .filter_map(|&class| env.midp_classes.get(class))
+                    .filter_map(|&class| env.midp_classes().get(class))
                     .collect(),
                 is_interface,
                 is_abstract: is_interface,

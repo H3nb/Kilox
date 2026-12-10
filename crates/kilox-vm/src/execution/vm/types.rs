@@ -112,45 +112,6 @@ pub enum OwnedCallbackArgument {
     Item(ObjectId),
 }
 
-impl OwnedCallbackArgument {
-    pub(in crate::execution) fn into_frame_arguments(self) -> (&'static [u8], [Value; 3], usize) {
-        match self {
-            Self::None => (b"()V", [Value::Null; 3], 0),
-            Self::Int(value) => (b"(I)V", [Value::Int(value), Value::Null, Value::Null], 1),
-            Self::Boolean(value) => (
-                b"(Z)V",
-                [Value::Int(i32::from(value)), Value::Null, Value::Null],
-                1,
-            ),
-            Self::IntPair(first, second) => (
-                b"(II)V",
-                [Value::Int(first), Value::Int(second), Value::Null],
-                2,
-            ),
-            Self::Graphics(id) => (
-                b"(Ljavax/microedition/lcdui/Graphics;)V",
-                [Value::Object(id), Value::Null, Value::Null],
-                1,
-            ),
-            Self::GraphicsSize(id, width, height) => (
-                b"(Ljavax/microedition/lcdui/Graphics;II)V",
-                [Value::Object(id), Value::Int(width), Value::Int(height)],
-                3,
-            ),
-            Self::Item(id) => (
-                form_binding::ITEM_STATE_CHANGED.1,
-                [Value::Object(id), Value::Null, Value::Null],
-                1,
-            ),
-            Self::Command(command, canvas) => (
-                command::ACTION.1,
-                [Value::Object(command), Value::Object(canvas), Value::Null],
-                2,
-            ),
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionService {
     SetPixel,

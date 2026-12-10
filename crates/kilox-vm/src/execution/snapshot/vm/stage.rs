@@ -4,7 +4,6 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, VecDeque};
 
 use super::super::objects::{read_class_id, read_heap, read_opt_object_id, read_value};
-use super::super::ui::read_ui_state;
 use super::vm_wire::{
     read_class_init_status, read_frames, read_machine_outcome, read_scheduler_block,
     read_scheduler_failure, read_terminal_outcome,
@@ -12,7 +11,8 @@ use super::vm_wire::{
 use super::StagedSchedulerSnapshot;
 use crate::execution::vm::{
     class_init, heap_object, ClassId, ExecutionError, HostBindingState, MonitorRecord, ObjectBody,
-    SchedulerBlock, SchedulerContext, SchedulerMachine, MAX_THREADS,
+    ProfileSnapshotSection, SchedulerBlock, SchedulerContext, SchedulerMachine,
+    SnapshotStageContext, MAX_THREADS,
 };
 use crate::snapshot::{Decoder, SnapshotError};
 
@@ -34,7 +34,14 @@ impl SchedulerMachine {
         if next_object_id == 0 {
             return Err(SnapshotError::InvalidState);
         }
-        let heap = read_heap(dec, program, limits, next_object_id, read_resource)?;
+        let heap = read_heap(
+            dec,
+            program,
+            limits,
+            next_object_id,
+            self.engine.profile.as_ref(),
+            read_resource,
+        )?;
 
         let frames = read_frames(dec, program)?;
 
@@ -129,12 +136,15 @@ impl SchedulerMachine {
             HostBindingState::Unbound
         };
 
-        let has_ui = dec.read_bool()?;
-        let ui = match (has_ui, self.engine.profile.ui()) {
-            (false, None) => None,
-            (true, Some(existing)) => Some(read_ui_state(dec, existing.screen.dimensions())?),
-            _ => return Err(SnapshotError::ProgramMismatch),
-        };
+        let profile_runtime = self.engine.profile.stage_snapshot(
+            dec,
+            &SnapshotStageContext {
+                section: ProfileSnapshotSection::Runtime,
+                records: &heap.heap,
+                program,
+                limits,
+            },
+        )?;
         let gc_collections = dec.read_u64()?;
         let gc_reclaimed_objects = dec.read_u64()?;
 
@@ -274,11 +284,6 @@ impl SchedulerMachine {
             None
         };
         let executed_steps = dec.read_u64()?;
-        if self.engine.profile.midp().is_none()
-            && (ui.is_some() || heap.arena != Default::default())
-        {
-            return Err(SnapshotError::InvalidState);
-        }
 
         Ok(StagedSchedulerSnapshot {
             frames,
@@ -294,7 +299,7 @@ impl SchedulerMachine {
             outcome,
             next_request_sequence,
             host_binding,
-            ui,
+            profile_runtime,
             gc_collections,
             gc_reclaimed_objects,
             contexts,

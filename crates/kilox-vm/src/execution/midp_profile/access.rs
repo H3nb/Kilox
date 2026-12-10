@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Typed access for MIDP and its native bindings.
 
-use super::MidpProfileState;
+use super::{calls::MidpCall, MidpClass, MidpProfileState};
 use crate::execution::midp_arena::MidpObjectArena;
-use crate::execution::midp_ui::ui::UiState;
-use crate::execution::natives::{m3g::M3gRuntime, Renderer3dSlot};
-use crate::execution::vm::{ExecutionError, IntMachine, ObjectId, VmProfile};
+use crate::execution::midp_ui::{command, form_binding, ui::UiState};
+use crate::execution::natives::{self, m3g::M3gRuntime, Renderer3dSlot};
+use crate::execution::vm::{
+    ExecutionError, IntMachine, MidletNotification, ObjectId, OwnedCallbackArgument, Value,
+    VmProfile,
+};
 
 impl dyn VmProfile {
     pub(in crate::execution) fn midp(&self) -> Option<&MidpProfileState> {
@@ -71,6 +74,101 @@ impl IntMachine {
     pub fn set_renderer_3d(&mut self, renderer: Box<dyn kilox_host::Renderer3d + Send>) {
         if let Some(profile) = self.profile.midp_mut() {
             profile.renderer_3d = Some(Renderer3dSlot::new(renderer));
+        }
+    }
+}
+
+impl crate::execution::vm::SchedulerMachine {
+    /// Borrows the image on the shared heap without granting mutable host access.
+    pub fn image(
+        &self,
+        handle: crate::execution::vm::HostObjectHandle,
+    ) -> Option<&crate::graphics::image::RasterImage> {
+        self.engine.image(self.object_id(handle)?)
+    }
+
+    pub fn graphics_target(
+        &self,
+        handle: crate::execution::vm::HostObjectHandle,
+    ) -> Option<crate::execution::vm::HostObjectHandle> {
+        self.engine
+            .graphics_target(self.object_id(handle)?)
+            .map(|id| self.engine.host_handle(id))
+    }
+
+    pub fn graphics_state(
+        &self,
+        handle: crate::execution::vm::HostObjectHandle,
+    ) -> Option<&crate::graphics::GraphicsState> {
+        self.engine.graphics_state(self.object_id(handle)?)
+    }
+}
+
+impl crate::execution::vm::IntProgram {
+    pub fn uses_midlet_app_property(&self) -> bool {
+        self.methods
+            .iter()
+            .flat_map(|method| &method.instructions)
+            .any(|instruction| {
+                matches!(
+                    MidpCall::resolve(instruction.op, &self.class_environment),
+                    Some(MidpCall::MidletAppProperty(..))
+                )
+            })
+    }
+}
+
+impl crate::execution::vm::SchedulerMachine {
+    pub fn is_midlet_state_change_exception(&self, id: ObjectId) -> bool {
+        self.object_is_assignable(
+            id,
+            self.engine.midp_id(MidpClass::MidletStateChangeException),
+        )
+    }
+    pub fn supports_midlet_notification(&self, requested: MidletNotification) -> bool {
+        self.engine.program.methods.iter().flat_map(|method| &method.instructions)
+            .any(|instruction| matches!(MidpCall::resolve(instruction.op, &self.engine.program.class_environment), Some(MidpCall::MidletNotify(notification, _)) if notification == requested))
+    }
+    pub fn backlight_level(&self) -> Option<u8> {
+        natives::device_backlight_level(&self.engine.program, &self.engine.static_fields)
+    }
+}
+
+impl OwnedCallbackArgument {
+    pub(in crate::execution) fn into_frame_arguments(self) -> (&'static [u8], [Value; 3], usize) {
+        match self {
+            Self::None => (b"()V", [Value::Null; 3], 0),
+            Self::Int(value) => (b"(I)V", [Value::Int(value), Value::Null, Value::Null], 1),
+            Self::Boolean(value) => (
+                b"(Z)V",
+                [Value::Int(i32::from(value)), Value::Null, Value::Null],
+                1,
+            ),
+            Self::IntPair(first, second) => (
+                b"(II)V",
+                [Value::Int(first), Value::Int(second), Value::Null],
+                2,
+            ),
+            Self::Graphics(id) => (
+                b"(Ljavax/microedition/lcdui/Graphics;)V",
+                [Value::Object(id), Value::Null, Value::Null],
+                1,
+            ),
+            Self::GraphicsSize(id, width, height) => (
+                b"(Ljavax/microedition/lcdui/Graphics;II)V",
+                [Value::Object(id), Value::Int(width), Value::Int(height)],
+                3,
+            ),
+            Self::Item(id) => (
+                form_binding::ITEM_STATE_CHANGED.1,
+                [Value::Object(id), Value::Null, Value::Null],
+                1,
+            ),
+            Self::Command(command, canvas) => (
+                command::ACTION.1,
+                [Value::Object(command), Value::Object(canvas), Value::Null],
+                2,
+            ),
         }
     }
 }

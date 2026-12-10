@@ -3,6 +3,7 @@
 use super::*;
 
 use crate::archive::PackageArchive;
+use crate::graphics::GraphicsState;
 use crate::surface::Surface;
 
 const MONITOR_PROOF: &[u8] =
@@ -466,11 +467,12 @@ fn owned_graphics_and_display_edges_mark_their_heap_targets() {
         },
     ];
     let objects = super::heap::ObjectHeap::from_vec(objects);
-    let mut marker = Marker::new(&objects, &arena, &environment, None).unwrap();
+    let profile = test_profile(arena, None);
+    let mut marker = Marker::new(&objects, &profile, &environment, None).unwrap();
     marker.object(display).unwrap();
     marker.object(image_graphics).unwrap();
     marker.object(screen_graphics).unwrap();
-    let plan = marker.finish(None).unwrap();
+    let plan = marker.finish().unwrap();
     assert_eq!(plan.marked, [true, true, true, true, true, true, false]);
     assert_eq!(plan.reclaimed, 1);
 }
@@ -502,14 +504,14 @@ fn canvas_commands_and_listener_are_heap_edges() {
     ui.canvases.push(canvas);
 
     let objects = super::heap::ObjectHeap::from_vec(objects);
-    let arena = MidpObjectArena::new();
-    let mut marker = Marker::new(&objects, &arena, &environment, None).unwrap();
+    let profile = test_profile(MidpObjectArena::default(), Some(ui));
+    let mut marker = Marker::new(&objects, &profile, &environment, None).unwrap();
     marker.object(ObjectId(1)).unwrap();
-    assert_eq!(marker.finish(Some(&ui)).unwrap().reclaimed, 0);
+    assert_eq!(marker.finish().unwrap().reclaimed, 0);
     assert_eq!(
-        Marker::new(&objects, &arena, &environment, None)
+        Marker::new(&objects, &NoProfile, &environment, None)
             .unwrap()
-            .finish(Some(&ui))
+            .finish()
             .unwrap()
             .reclaimed,
         3

@@ -241,7 +241,12 @@ impl IntMachine {
         if !environment.is_throwable(object.class) {
             return None;
         }
-        class_name(object.class).or_else(|| environment.midp_classes.exception_name(object.class))
+        class_name(object.class).or_else(|| {
+            environment
+                .profile_factory
+                .bootstrap()
+                .named_exception(environment, object.class)
+        })
     }
 
     /// Read one admitted static field by its exact class-file signature.

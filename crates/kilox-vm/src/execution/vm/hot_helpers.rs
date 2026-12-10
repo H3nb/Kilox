@@ -6,9 +6,9 @@ use std::collections::VecDeque;
 
 use super::heap::ObjectHeap;
 use super::{
-    byte_input, byte_io, distinct_objects_mut, http_connection, is_array_class, ui, CallKind,
-    ClassEnvironment, ClassId, FieldProgram, MethodProgram, MonitorRecord, ObjectBody, ObjectId,
-    ObjectRecord, Value, ValueType,
+    byte_input, byte_io, distinct_objects_mut, is_array_class, CallKind, ClassEnvironment, ClassId,
+    FieldProgram, MethodProgram, MonitorRecord, ObjectBody, ObjectId, ObjectRecord, Value,
+    ValueType,
 };
 
 /// Mutable scheduler monitor state threaded into `IntMachine::run_hot_burst`.
@@ -422,9 +422,8 @@ pub(super) fn call_virtual_target_fast(
         && callee.name == site.name
         && callee.descriptor == site.descriptor
         && callee.parameters.len() == site.parameters.len()
-        && ui::builtin_call(callee, &program.class_environment).is_none()
+        && program.direct_profile_call(callee).is_none()
         && io_ok
-        && http_connection::native_call(callee, &program.class_environment).is_none()
 }
 
 /// Executes `PackageInputStream.{read()I, read([BII)I, available()I}` in-place

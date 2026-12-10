@@ -4,7 +4,7 @@ use super::MidpCall;
 use crate::class_library::string::JavaString;
 use crate::execution::cldc::strings::StringFault;
 use crate::execution::midp_net_rms::http_connection;
-use crate::execution::midp_ui::command;
+use crate::execution::midp_ui::{command, ui, CommandCall, LcduiCall};
 use crate::execution::vm::*;
 
 pub(in crate::execution) fn invoke_call(
@@ -381,5 +381,109 @@ impl IntMachine {
             return Some(Step::Advanced { next_pc: self.pc() });
         }
         None
+    }
+}
+
+impl IntMachine {
+    pub(in crate::execution) fn step_lcdui(
+        &mut self,
+        current: usize,
+        call: LcduiCall,
+        pc: usize,
+        owns_monitor: bool,
+        context_id: Option<u64>,
+        services: Option<&dyn SessionServiceHandler>,
+    ) -> Step {
+        let count = call.parameters().len() + usize::from(!call.is_static());
+        let start = self.frames[current].stack.len() - count;
+        let mut arguments = [Value::Null; 64];
+        arguments[..count].copy_from_slice(&self.frames[current].stack[start..]);
+        if call == LcduiCall::Ui(ui::UiCall::ServiceRepaints) {
+            match self.service_repaints_pending(&arguments[..count], context_id) {
+                Ok(Some(canvas)) => {
+                    let Some(context) = context_id.filter(|_| services.is_some()) else {
+                        let reason = if context_id.is_none() {
+                            ExecutionError::SchedulerContextRequired
+                        } else {
+                            ExecutionError::UnsupportedClassOperation
+                        };
+                        self.outcome = MachineOutcome::Failed(reason);
+                        return Step::Failed(reason);
+                    };
+                    if let Err(reason) = self.queue_service_repaints(context, canvas) {
+                        self.outcome = MachineOutcome::Failed(reason);
+                        return Step::Failed(reason);
+                    }
+                    let frame = &mut self.frames[current];
+                    frame.stack.truncate(start);
+                    frame.position += 1;
+                    return Step::Advanced { next_pc: self.pc() };
+                }
+                Ok(None) => {}
+                Err(NativeFault::Guest(exception)) => {
+                    return self.throw_implicit_exception(exception, pc, owns_monitor);
+                }
+                Err(NativeFault::Host(reason)) => {
+                    self.outcome = MachineOutcome::Failed(reason);
+                    return Step::Failed(reason);
+                }
+            }
+        }
+        let caller = self.program.methods[self.frames[current].method].owner;
+        let result = match self.call_lcdui_with_services(
+            call,
+            &arguments[..count],
+            context_id,
+            caller,
+            services,
+        ) {
+            Ok(result) => result,
+            Err(NativeFault::Guest(exception)) => {
+                return self.throw_implicit_exception(exception, pc, owns_monitor);
+            }
+            Err(NativeFault::Host(reason)) => {
+                self.outcome = MachineOutcome::Failed(reason);
+                return Step::Failed(reason);
+            }
+        };
+        let frame = &mut self.frames[current];
+        frame.stack.truncate(start);
+        if let Some(result) = result {
+            frame.stack.push(result);
+        }
+        frame.position += 1;
+        Step::Advanced { next_pc: self.pc() }
+    }
+
+    pub(in crate::execution) fn step_command(
+        &mut self,
+        current: usize,
+        call: CommandCall,
+        pc: usize,
+        owns_monitor: bool,
+    ) -> Step {
+        let count = 1;
+        let start = self.frames[current].stack.len() - count;
+        let arguments = [self.frames[current].stack[start]];
+        match self.call_command(call, &arguments) {
+            Ok(Some(value)) => {
+                let frame = &mut self.frames[current];
+                frame.stack.truncate(start);
+                frame.stack.push(value);
+                frame.position += 1;
+                Step::Advanced { next_pc: self.pc() }
+            }
+            Ok(None) => {
+                self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
+                Step::Failed(ExecutionError::UnsupportedClassOperation)
+            }
+            Err(command::CommandFault::Guest(class)) => {
+                self.throw_implicit_exception(class, pc, owns_monitor)
+            }
+            Err(command::CommandFault::Host(reason)) => {
+                self.outcome = MachineOutcome::Failed(reason);
+                Step::Failed(reason)
+            }
+        }
     }
 }

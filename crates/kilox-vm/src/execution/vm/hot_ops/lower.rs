@@ -3,9 +3,8 @@ use std::sync::Arc;
 
 use super::peephole::fuse_pair;
 use super::{
-    boxed_integral, class_init, hot_helpers, http_connection, protected_field_receiver, ui,
-    uses_implicit_monitor, ArrayKind, CallKind, ClassId, Comparison, IntProgram, MethodProgram, Op,
-    StringCall, ValueType,
+    boxed_integral, class_init, hot_helpers, protected_field_receiver, uses_implicit_monitor,
+    ArrayKind, CallKind, ClassId, Comparison, IntProgram, MethodProgram, Op, StringCall, ValueType,
 };
 use super::{FastReturnKind, HotMethod, HotOp, NO_INIT_CLASS};
 
@@ -295,7 +294,7 @@ fn lower_op(
         Op::ArrayCopy => HotOp::ArrayCopyFast,
         Op::GetStatic(field_id) => {
             let field = &program.fields[field_id];
-            if http_connection::static_string(field, &program.class_environment).is_some() {
+            if program.profile_static_text(field).is_some() {
                 return HotOp::Fallback;
             }
             let Ok(slot) = u16::try_from(field.slot) else {
@@ -452,7 +451,7 @@ fn lower_op(
             if callee.is_static
                 && callee.native_hook.is_none()
                 && !uses_implicit_monitor(callee)
-                && ui::builtin_call(callee, &program.class_environment).is_none()
+                && program.direct_profile_call(callee).is_none()
             {
                 u32::try_from(target).map_or(HotOp::Fallback, HotOp::CallStaticFast)
             } else {

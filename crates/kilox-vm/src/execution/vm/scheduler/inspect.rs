@@ -8,10 +8,14 @@ impl SchedulerMachine {
             .objects
             .iter()
             .filter(|object| {
-                self.engine
-                    .program
-                    .class_environment
-                    .is_class_assignable(object.class, self.engine.midp_id(MidpClass::Midlet))
+                self.engine.program.class_environment.is_class_assignable(
+                    object.class,
+                    self.engine
+                        .program
+                        .class_environment
+                        .application_base
+                        .unwrap_or(ClassId::User(u16::MAX)),
+                )
             })
             .count()
     }
@@ -75,10 +79,6 @@ impl SchedulerMachine {
     ) -> Option<Value> {
         self.engine
             .instance_field_for_class(self.object_id(handle)?, class_name, name, descriptor)
-    }
-
-    pub fn backlight_level(&self) -> Option<u8> {
-        natives::device_backlight_level(&self.engine.program, &self.engine.static_fields)
     }
 
     pub fn thread_frame_pc(&self, thread_id: u64, depth: usize) -> Option<usize> {
@@ -161,12 +161,7 @@ impl SchedulerMachine {
                 }) => Some(deadline),
                 _ => None,
             })
-            .chain(self.alert_deadline())
-            .chain(media::player_deadlines(
-                &self.engine.objects,
-                self.engine.profile.arena(),
-                self.engine.profile.player_objects(),
-            ))
+            .chain(self.engine.profile.event_deadline(self))
             .min()
     }
 
@@ -200,21 +195,6 @@ impl SchedulerMachine {
     /// Borrows an int array from the shared scheduler heap.
     pub fn int_array(&self, handle: HostObjectHandle) -> Option<&[i32]> {
         self.engine.int_array(self.object_id(handle)?)
-    }
-
-    /// Borrows the image on the shared heap without granting mutable host access.
-    pub fn image(&self, handle: HostObjectHandle) -> Option<&RasterImage> {
-        self.engine.image(self.object_id(handle)?)
-    }
-
-    pub fn graphics_target(&self, handle: HostObjectHandle) -> Option<HostObjectHandle> {
-        self.engine
-            .graphics_target(self.object_id(handle)?)
-            .map(|id| self.engine.host_handle(id))
-    }
-
-    pub fn graphics_state(&self, handle: HostObjectHandle) -> Option<&GraphicsState> {
-        self.engine.graphics_state(self.object_id(handle)?)
     }
 
     /// Borrows a signed byte array from the shared scheduler heap.

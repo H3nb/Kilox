@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! CLDC 1.1 String bindings. UTF-16 values and canonical identities are VM state.
 
-#[cfg(test)]
-use crate::class_library::string::JavaString;
-use crate::class_library::string::StringError;
+use crate::class_library::string::{JavaString, StringError};
 use crate::execution::vm::{
-    gc, heap_object, ClassId, ExecutionError, IntFrame, IntProgram, ObjectBody, ObjectRecord, Op,
-    Value,
+    gc, heap_object, ClassId, ExecutionError, IntFrame, IntMachine, IntProgram, ObjectBody,
+    ObjectRecord, Op, Value,
 };
 #[cfg(test)]
-use crate::execution::vm::{Instruction, IntMachine, PrepareErrorKind};
+use crate::execution::vm::{Instruction, PrepareErrorKind};
 
 // Independent host payload budget, charged in UTF-16 bytes, including intern roots.
 pub(in crate::execution) const MAX_STRING_BYTES: usize = 1024 * 1024;
@@ -116,3 +114,19 @@ pub(in crate::execution) fn allocation_need(
 
 #[cfg(test)]
 mod tests;
+
+impl IntMachine {
+    pub(in crate::execution) fn allocate_ascii_string(
+        &mut self,
+        text: &[u8],
+    ) -> Result<Value, StringFault> {
+        let mut units = Vec::new();
+        units
+            .try_reserve(text.len())
+            .map_err(|_| StringFault::Host(ExecutionError::AllocationFailed))?;
+        units.extend(text.iter().copied().map(u16::from));
+        let value = JavaString::from_owned_units(units)
+            .map_err(|_| StringFault::Host(ExecutionError::AllocationFailed))?;
+        self.allocate_string(value, true).map(Value::Object)
+    }
+}

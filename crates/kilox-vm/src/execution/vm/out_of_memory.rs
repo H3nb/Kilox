@@ -18,16 +18,7 @@ pub(in crate::execution) fn heap_memory(machine: &IntMachine) -> (i64, i64) {
     });
     let value_bytes = std::mem::size_of::<Value>();
     let record_bytes = std::mem::size_of::<ObjectRecord>();
-    let audio_capacity = if machine.profile.uses_media_flag() {
-        media::AUDIO_HEAP_BUDGET
-    } else {
-        0
-    };
-    let audio_used = if machine.profile.uses_media_flag() {
-        media::audio_bytes(&machine.objects, machine.profile.arena())
-    } else {
-        0
-    };
+    let (audio_capacity, audio_used) = machine.profile.audio_memory(&machine.objects);
     let quotas = [
         (
             limits.object_records.saturating_mul(record_bytes),
@@ -117,17 +108,9 @@ impl IntMachine {
         pc: usize,
         owns_monitor: bool,
     ) -> Step {
-        // Per CLDC 1.1 & MIDP 2.0 AMS event isolation, stack overflow inside a
-        // framework-initiated `Canvas.sizeChanged` callback (e.g. obfuscated
-        // `super.sizeChanged` self-recursion) unwinds as a guest `java.lang.Error`
-        // so the AMS absorbs the failed callback and the MIDlet continues running.
         if step == Step::Failed(ExecutionError::CallDepthExceeded)
             && !owns_monitor
-            && self
-                .profile
-                .ui()
-                .and_then(|ui| ui.active)
-                .is_some_and(|active| active.context == thread_id && active.kind == 0)
+            && self.profile.isolates_stack_overflow(thread_id)
             && self
                 .program
                 .class_environment

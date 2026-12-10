@@ -309,8 +309,12 @@ pub(super) fn rewrite_class_constant_op(
                 return Err(error(pc, PrepareErrorKind::InvalidClassReference));
             };
             if midlet
-                && environment
-                    .is_class_assignable(allocated, environment.midp_id(MidpClass::Midlet))
+                && environment.is_class_assignable(
+                    allocated,
+                    environment
+                        .application_base
+                        .unwrap_or(ClassId::User(u16::MAX)),
+                )
             {
                 return Err(error(
                     pc,
@@ -319,15 +323,12 @@ pub(super) fn rewrite_class_constant_op(
             }
             if info.is_interface
                 || info.is_abstract
-                || [
-                    ClassId::Class,
-                    ClassId::Math,
-                    environment.midp_id(MidpClass::PcmPlayer),
-                    environment.midp_id(MidpClass::MediaManager),
-                ]
-                .contains(&allocated)
+                || matches!(allocated, ClassId::Class | ClassId::Math)
                 || is_array_class(allocated)
-                || is_lcdui_object_class(allocated, environment)
+                || !environment
+                    .profile_factory
+                    .bootstrap()
+                    .permits_allocation(environment, allocated)
             {
                 return Err(error(pc, PrepareErrorKind::InvalidClassReference));
             }

@@ -289,15 +289,7 @@ pub(in crate::execution) fn select_instance_method(
 }
 
 pub(in crate::execution) fn is_callback_descriptor(descriptor: &[u8]) -> bool {
-    matches!(
-        descriptor,
-        b"()V"
-            | b"(I)V"
-            | b"(Z)V"
-            | b"(II)V"
-            | b"(Ljavax/microedition/lcdui/Graphics;)V"
-            | b"(Ljavax/microedition/lcdui/Graphics;II)V"
-    )
+    matches!(descriptor, b"()V" | b"(I)V" | b"(Z)V" | b"(II)V")
 }
 
 pub(in crate::execution) fn callback_member(
@@ -318,7 +310,11 @@ pub(in crate::execution) fn callback_member(
             PrepareErrorKind::UnsupportedMethod("callback receiver must be a concrete guest class"),
         ));
     }
-    if !is_callback_descriptor(callback.descriptor)
+    if !(is_callback_descriptor(callback.descriptor)
+        || environment
+            .profile_factory
+            .bootstrap()
+            .host_callback_descriptor(callback.descriptor))
         || method_name_kind(callback.name, 0)? != MethodNameKind::Ordinary
     {
         return Err(error(

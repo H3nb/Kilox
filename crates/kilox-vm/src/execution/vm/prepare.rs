@@ -10,18 +10,6 @@ use super::*;
 pub(in crate::execution) use descriptors::*;
 
 impl IntProgram {
-    pub fn uses_midlet_app_property(&self) -> bool {
-        self.methods
-            .iter()
-            .flat_map(|method| &method.instructions)
-            .any(|instruction| {
-                matches!(
-                    MidpCall::resolve(instruction.op, &self.class_environment),
-                    Some(MidpCall::MidletAppProperty(..))
-                )
-            })
-    }
-
     /// Prepare one static `()I` root from a closed set of exact class files.
     /// Class inputs are ordered by internal name before preparation.
     pub fn prepare_class_bundle_from_bytes(

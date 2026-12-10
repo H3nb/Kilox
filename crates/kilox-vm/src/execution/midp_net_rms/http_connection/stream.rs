@@ -190,20 +190,6 @@ pub(super) fn finish_call(
     }
 }
 
-pub(in crate::execution) fn allocate_http_constant(
-    machine: &mut IntMachine,
-    text: &[u8],
-) -> Result<Value, StringFault> {
-    let mut units = Vec::new();
-    units
-        .try_reserve(text.len())
-        .map_err(|_| StringFault::Host(ExecutionError::AllocationFailed))?;
-    units.extend(text.iter().copied().map(u16::from));
-    let value = JavaString::from_owned_units(units)
-        .map_err(|_| StringFault::Host(ExecutionError::AllocationFailed))?;
-    machine.allocate_string(value, true).map(Value::Object)
-}
-
 pub(super) fn allocate_http_string(
     machine: &mut IntMachine,
     text: &str,

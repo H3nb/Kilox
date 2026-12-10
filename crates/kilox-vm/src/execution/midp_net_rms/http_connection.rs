@@ -103,6 +103,6 @@ pub(in crate::execution) use schema::{
     ensure_fields, referenced, register_classes, static_string, uses,
 };
 pub(in crate::execution) use step::step;
-pub(in crate::execution) use stream::{allocate_http_constant, allocation_need};
+pub(in crate::execution) use stream::allocation_need;
 #[cfg(test)]
 use url::{parse_http_url, UrlError};

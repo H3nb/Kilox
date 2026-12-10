@@ -113,7 +113,7 @@ pub(in crate::execution) fn register_classes(environment: &mut ClassEnvironment)
                 superclass: None,
                 interfaces: interfaces
                     .into_iter()
-                    .filter_map(|class| environment.midp_classes.get(class))
+                    .filter_map(|class| environment.midp_classes().get(class))
                     .collect(),
                 is_interface: true,
                 is_abstract: true,
@@ -200,7 +200,7 @@ pub(in crate::execution) fn register_classes(environment: &mut ClassEnvironment)
                 superclass,
                 interfaces: interfaces
                     .into_iter()
-                    .filter_map(|class| environment.midp_classes.get(class))
+                    .filter_map(|class| environment.midp_classes().get(class))
                     .collect(),
                 is_interface,
                 is_abstract,

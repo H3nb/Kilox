@@ -25,7 +25,7 @@ fn platform_request_and_gcf_share_one_connection_not_found_exception() {
             .filter(|class| {
                 Some(class.id)
                     == environment
-                        .midp_classes
+                        .midp_classes()
                         .get(MidpClass::ConnectionNotFoundException)
             })
             .collect();

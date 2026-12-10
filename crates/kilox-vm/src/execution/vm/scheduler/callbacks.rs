@@ -89,13 +89,15 @@ impl SchedulerMachine {
         argument: OwnedCallbackArgument,
     ) -> Result<u64, SchedulerActivationError> {
         let (descriptor, arguments, count) = argument.into_frame_arguments();
-        if self.engine.profile.ui().is_some()
-            && ui::is_canvas_callback((name, descriptor))
-            && heap_object(&self.engine.objects, receiver).is_some_and(|o| {
-                self.engine
-                    .program
-                    .class_environment
-                    .is_assignable(o.class, self.engine.midp_id(MidpClass::Canvas))
+        if self.engine.profile.has_presentation()
+            && heap_object(&self.engine.objects, receiver).is_some_and(|object| {
+                let env = &self.engine.program.class_environment;
+                env.profile_factory.bootstrap().host_owns_callback(
+                    env,
+                    object.class,
+                    name,
+                    descriptor,
+                )
             })
         {
             return Err(SchedulerActivationError::InvalidContext);
@@ -121,13 +123,15 @@ impl SchedulerMachine {
             .ok_or(SchedulerActivationError::InvalidReceiver)?;
         let argument = argument.into_owned(self.engine.host_object_scope)?;
         let (descriptor, _, _) = argument.into_frame_arguments();
-        if self.engine.profile.ui().is_some()
-            && ui::is_canvas_callback((name, descriptor))
-            && heap_object(&self.engine.objects, receiver).is_some_and(|o| {
-                self.engine
-                    .program
-                    .class_environment
-                    .is_assignable(o.class, self.engine.midp_id(MidpClass::Canvas))
+        if self.engine.profile.has_presentation()
+            && heap_object(&self.engine.objects, receiver).is_some_and(|object| {
+                let env = &self.engine.program.class_environment;
+                env.profile_factory.bootstrap().host_owns_callback(
+                    env,
+                    object.class,
+                    name,
+                    descriptor,
+                )
             })
         {
             return Err(SchedulerActivationError::InvalidContext);
@@ -358,18 +362,6 @@ impl SchedulerMachine {
 
     pub fn is_runtime_exception(&self, id: ObjectId) -> bool {
         self.object_is_assignable(id, ClassId::RuntimeException)
-    }
-
-    pub fn supports_midlet_notification(&self, requested: MidletNotification) -> bool {
-        self.engine.program.methods.iter().flat_map(|method| &method.instructions)
-            .any(|instruction| matches!(MidpCall::resolve(instruction.op, &self.engine.program.class_environment), Some(MidpCall::MidletNotify(notification, _)) if notification == requested))
-    }
-
-    pub fn is_midlet_state_change_exception(&self, id: ObjectId) -> bool {
-        self.object_is_assignable(
-            id,
-            self.engine.midp_id(MidpClass::MidletStateChangeException),
-        )
     }
 
     pub(in crate::execution) fn object_is_assignable(&self, id: ObjectId, class: ClassId) -> bool {

@@ -16,7 +16,10 @@ use std::sync::Arc;
 use crate::archive::{ArchiveError, PackageArchive};
 use crate::classfile::{parse_class, ClassFile, Constant};
 
-use super::{diagnostics, error, method_reference, BundleMode, PrepareError, PrepareErrorKind};
+use super::{
+    diagnostics, error, method_reference, BundleMode, PrepareError, PrepareErrorKind,
+    ProfileBootstrap,
+};
 
 const CLDC_CLASSLIB_JAR: &[u8] = include_bytes!("../../../../../classlib/kilox-classlib-cldc.jar");
 
@@ -91,6 +94,7 @@ pub(super) fn collect_needed_classes(
     let mut worklist: VecDeque<Vec<u8>> = VecDeque::new();
     let mut seen: BTreeSet<Vec<u8>> = BTreeSet::new();
     let uses_for_name = guest_classes.iter().any(references_class_for_name);
+    let profile = crate::execution::bundle_profile_factory().bootstrap();
     let midlet = mode == BundleMode::MidletSession;
     if midlet {
         let name = super::out_of_memory::CLASS_NAME.to_vec();
@@ -117,19 +121,7 @@ pub(super) fn collect_needed_classes(
         if let Some(name) = class.class_name_bytes() {
             guest_names.insert(name.to_vec());
         }
-        enqueue_references(class, &mut seen, &mut worklist);
-    }
-
-    if super::http_connection::referenced(guest_classes) {
-        for name in [
-            super::http_connection::DATA_INPUT_STREAM,
-            super::http_connection::DATA_OUTPUT_STREAM,
-            super::natives::vfs::KILOX_CONNECTOR_NAME,
-        ] {
-            if seen.insert(name.to_vec()) {
-                worklist.push_back(name.to_vec());
-            }
-        }
+        enqueue_references(class, profile, &mut seen, &mut worklist);
     }
 
     if super::standard_streams::trace_may_need_stream(guest_classes) {
@@ -138,14 +130,16 @@ pub(super) fn collect_needed_classes(
             worklist.push_back(name.to_vec());
         }
     }
-    if midlet && seen.contains(b"javax/microedition/lcdui/Form".as_slice()) {
-        for name in [
-            super::form_items::STRING_ITEM_NAME,
-            super::form_items::IMAGE_ITEM_NAME,
-        ] {
-            if seen.insert(name.to_vec()) {
-                worklist.push_back(name.to_vec());
-            }
+    let mut supplemental = Vec::new();
+    profile.supplemental_classlib_classes(
+        guest_classes,
+        mode,
+        &|name| seen.contains(name),
+        &mut |name| supplemental.push(name),
+    );
+    for name in supplemental {
+        if seen.insert(name.to_vec()) {
+            worklist.push_back(name.to_vec());
         }
     }
     let mut loaded: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
@@ -175,7 +169,7 @@ pub(super) fn collect_needed_classes(
                 PrepareErrorKind::UnsupportedMethod("invalid classlib class"),
             )
         })?;
-        enqueue_references(&parsed, &mut seen, &mut worklist);
+        enqueue_references(&parsed, profile, &mut seen, &mut worklist);
         loaded.insert(name, owned);
     }
 
@@ -214,6 +208,7 @@ pub(super) fn references_string_buffer(class: &ClassFile<'_>) -> bool {
 
 fn enqueue_references(
     class: &ClassFile<'_>,
+    profile: &dyn ProfileBootstrap,
     seen: &mut BTreeSet<Vec<u8>>,
     worklist: &mut VecDeque<Vec<u8>>,
 ) {
@@ -222,41 +217,7 @@ fn enqueue_references(
         if !normalized.is_empty() && seen.insert(normalized.to_vec()) {
             worklist.push_back(normalized.to_vec());
         }
-        let companion: Option<&[u8]> = match normalized {
-            b"javax/microedition/media/control/ToneControl" => {
-                Some(b"javax/microedition/media/control/KiloxToneControl")
-            }
-            b"javax/microedition/media/control/RateControl" => {
-                Some(b"javax/microedition/media/control/KiloxRateControl")
-            }
-            b"javax/microedition/media/control/TempoControl" => {
-                Some(b"javax/microedition/media/control/KiloxTempoControl")
-            }
-            b"javax/microedition/media/control/PitchControl" => {
-                Some(b"javax/microedition/media/control/KiloxPitchControl")
-            }
-            b"javax/microedition/media/control/MIDIControl" => {
-                Some(b"javax/microedition/media/control/KiloxMidiControl")
-            }
-            b"javax/microedition/media/control/StopTimeControl" => {
-                Some(b"javax/microedition/media/control/KiloxStopTimeControl")
-            }
-            b"javax/microedition/media/control/MetaDataControl" => {
-                Some(b"javax/microedition/media/control/KiloxMetaDataControl")
-            }
-            b"javax/microedition/media/TimeBase" => Some(b"javax/microedition/media/KiloxTimeBase"),
-            b"javax/microedition/media/protocol/DataSource" => {
-                Some(b"javax/microedition/media/protocol/KiloxDataSourceHelper")
-            }
-            b"javax/microedition/rms/RecordStore" => {
-                Some(b"javax/microedition/rms/RecordStoreEvents")
-            }
-            b"javax/microedition/rms/RecordEnumeration" => {
-                Some(b"javax/microedition/rms/RecordEnumerationImpl")
-            }
-            _ => None,
-        };
-        if let Some(impl_name) = companion {
+        if let Some(impl_name) = profile.companion_class(normalized) {
             if seen.insert(impl_name.to_vec()) {
                 worklist.push_back(impl_name.to_vec());
             }
@@ -280,13 +241,13 @@ fn enqueue_references(
                 {
                     push(b"java/io/UnsupportedEncodingException");
                 }
-                if class.utf8_bytes(*name_index) == Some(b"append")
-                    && class.utf8_bytes(*descriptor_index)
-                        == Some(b"(Ljavax/microedition/lcdui/Image;)I")
-                {
-                    push(b"javax/microedition/lcdui/ImageItem");
-                }
                 if let Some(desc) = class.utf8_bytes(*descriptor_index) {
+                    if let Some(support_class) = class
+                        .utf8_bytes(*name_index)
+                        .and_then(|name| profile.method_support_class(name, desc))
+                    {
+                        push(support_class);
+                    }
                     scan_descriptor_classes(desc, &mut push);
                 }
             }

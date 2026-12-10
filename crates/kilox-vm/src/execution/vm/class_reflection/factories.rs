@@ -64,8 +64,13 @@ pub(in crate::execution) fn prepare_factories(
         .filter(|info| {
             let class = info.id;
             !environment.reflection_factories.contains_key(&class)
-                && !environment
-                    .is_class_assignable(class, queue.environment.midp_id(MidpClass::Midlet))
+                && !environment.is_class_assignable(
+                    class,
+                    queue
+                        .environment
+                        .application_base
+                        .unwrap_or(ClassId::User(u16::MAX)),
+                )
                 && (environment.is_bundle_class(class)
                     || matches!(
                         class,

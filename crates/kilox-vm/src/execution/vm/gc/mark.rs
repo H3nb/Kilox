@@ -10,7 +10,7 @@ pub(in crate::execution) struct CollectionPlan {
 
 pub(super) struct Marker<'a> {
     objects: &'a super::super::heap::ObjectHeap,
-    arena: &'a MidpObjectArena,
+    profile: &'a dyn VmProfile,
     environment: &'a ClassEnvironment,
     referent_slot: Option<usize>,
     marked: Vec<bool>,
@@ -20,7 +20,7 @@ pub(super) struct Marker<'a> {
 impl<'a> Marker<'a> {
     pub(super) fn new(
         objects: &'a super::super::heap::ObjectHeap,
-        arena: &'a MidpObjectArena,
+        profile: &'a dyn VmProfile,
         environment: &'a ClassEnvironment,
         referent_slot: Option<usize>,
     ) -> Result<Self, ExecutionError> {
@@ -35,7 +35,7 @@ impl<'a> Marker<'a> {
             .map_err(|_| ExecutionError::AllocationFailed)?;
         Ok(Self {
             objects,
-            arena,
+            profile,
             environment,
             referent_slot,
             marked,
@@ -74,25 +74,15 @@ impl<'a> Marker<'a> {
         Ok(())
     }
 
-    pub(super) fn finish(
-        mut self,
-        ui: Option<&ui::UiState>,
-    ) -> Result<CollectionPlan, ExecutionError> {
+    pub(super) fn finish(mut self) -> Result<CollectionPlan, ExecutionError> {
         let objects = self.objects;
-        let arena = self.arena;
+        let profile = self.profile;
         while let Some(index) = self.pending.pop() {
-            if let Some(canvas) = ui.and_then(|ui| ui.canvas(objects[index].id)) {
-                for id in canvas.commands.iter().copied().chain(canvas.listener) {
-                    self.object(id)?;
-                }
-                if let Some(game) = &canvas.game {
-                    self.object(game.buffer)?;
-                }
-            } else if let Some(screen) = ui.and_then(|ui| ui.screen_state(objects[index].id)) {
-                for id in screen.commands.iter().copied().chain(screen.listener) {
-                    self.object(id)?;
-                }
-            }
+            profile.trace_object_roots(
+                objects[index].id,
+                profile_handle(&objects[index].body),
+                &mut |id| self.object(id),
+            )?;
             if let Some(fields) = objects[index].instance_fields() {
                 for (slot, value) in fields.iter().enumerate() {
                     if Some(slot) == self.referent_slot
@@ -109,9 +99,7 @@ impl<'a> Marker<'a> {
                         self.object(id)?;
                     }
                 }
-                ObjectBody::ProfileHandle { tag, slot } => {
-                    arena.trace_roots(*tag, *slot, &mut |id| self.object(id))?;
-                }
+                ObjectBody::ProfileHandle { .. } => {}
                 ObjectBody::Instance(_)
                 | ObjectBody::PackageInput(_)
                 | ObjectBody::String { .. }
@@ -174,7 +162,7 @@ impl IntMachine {
     ) -> Result<CollectionPlan, ExecutionError> {
         let mut marker = Marker::new(
             &self.objects,
-            self.profile.arena(),
+            self.profile.as_ref(),
             &self.program.class_environment,
             reference::referent_slot(&self.program),
         )?;
@@ -183,10 +171,8 @@ impl IntMachine {
         }
         for object in &self.objects {
             if matches!(object.body, ObjectBody::String { interned: true, .. })
-                || matches!(object.body, ObjectBody::ProfileHandle { tag: TAG_RECORD_STORE, slot }
-                    if self.profile.arena().record_store(slot).is_some_and(|store| store.opens != 0))
-                || matches!(object.body, ObjectBody::ProfileHandle { tag: TAG_PLAYER, slot }
-                    if self.profile.arena().player(slot).is_some_and(media::active_player))
+                || profile_handle(&object.body)
+                    .is_some_and(|(tag, slot)| self.profile.is_active_root_handle(tag, slot))
             {
                 marker.object(object.id)?;
             }
@@ -233,50 +219,9 @@ impl IntMachine {
                 )?;
             }
         }
-        if let Some(ui) = self.profile.ui() {
-            for id in [
-                ui.display,
-                ui.current,
-                ui.pending.flatten(),
-                ui.pending_alert_return,
-                ui.alert.and_then(|alert| alert.return_to),
-            ]
-            .into_iter()
-            .flatten()
-            .chain(ui.serial_runnables.iter().copied())
-            {
-                marker.object(id)?;
-            }
-            if let Some(active) = ui.active {
-                marker.object(active.displayable)?;
-                if let Some(graphics) = active.graphics {
-                    marker.object(graphics)?;
-                }
-                if let Some(delivery) = active.delivery {
-                    marker.object(delivery.receiver)?;
-                    marker.object(delivery.argument)?;
-                }
-            }
-            for waiter in &ui.service_waiters {
-                marker.object(waiter.canvas)?;
-            }
-            for batch in &ui.service_batches {
-                for waiter in &batch.waiters {
-                    marker.object(waiter.canvas)?;
-                }
-                if let Some(parent) = batch.parent {
-                    marker.object(parent.displayable)?;
-                    if let Some(graphics) = parent.graphics {
-                        marker.object(graphics)?;
-                    }
-                    if let Some(delivery) = parent.delivery {
-                        marker.object(delivery.receiver)?;
-                        marker.object(delivery.argument)?;
-                    }
-                }
-            }
-        }
-        marker.finish(self.profile.ui())
+        self.profile
+            .trace_global_roots(&mut |id| marker.object(id))?;
+        marker.finish()
     }
 
     pub(in crate::execution) fn apply_collection(
@@ -320,55 +265,24 @@ impl IntMachine {
                 *referent = Value::Null;
             }
         }
-        // Collect profile handles of reclaimed objects before the sweep so
-        // arena payloads (and their accounted image bytes) are dropped
-        // deterministically in heap order, after the records themselves.
-        let mut dead_handles: Vec<(u16, u32)> = Vec::new();
-        let mut dead_image_bytes = 0usize;
-        for (object, marked) in self.objects.iter().zip(&plan.marked) {
-            if !marked {
-                if let ObjectBody::ProfileHandle { tag, slot } = object.body {
-                    dead_image_bytes += self.profile.arena().memory_bytes(tag, slot);
-                    dead_handles.push((tag, slot));
-                }
-            }
-        }
         let mut index = 0;
         self.objects.retain(|object| {
             let keep = plan.marked[index];
             index += 1;
             if !keep {
                 self.string_bytes -= object.string_bytes();
-                self.image_bytes -= object.image_bytes();
                 self.fixed_array_bytes -= object.fixed_array_bytes();
+                if let Some((tag, slot)) = profile_handle(&object.body) {
+                    self.image_bytes -= self.profile.handle_memory_bytes(tag, slot);
+                    self.profile.reclaim_handle(tag, slot);
+                } else {
+                    self.image_bytes -= object.image_bytes();
+                }
             }
             keep
         });
-        self.image_bytes -= dead_image_bytes;
-        for (tag, slot) in dead_handles {
-            if let Ok(arena) = self.profile.arena_mut() {
-                arena.reclaim(tag, slot);
-            }
-        }
-        if let Some(renderer) = self.profile.renderer_3d_mut() {
-            renderer.retain_textures(&mut |owner| {
-                heap_object(&self.objects, ObjectId(owner)).is_some()
-            });
-            if let Some(screen) = renderer.resident_screen() {
-                screen.retain_offscreen(&mut |owner| {
-                    heap_object(&self.objects, ObjectId(owner)).is_some()
-                });
-            }
-        }
-        if let Some(profile) = self.profile.midp_mut() {
-            profile
-                .player_objects
-                .retain(|&id| heap_object(&self.objects, id).is_some());
-        }
-        // Canvas, Form, and pure-Java Screen registry entries are weak; current/pending/active selections are roots.
-        if let Some(ui) = self.profile.ui_mut() {
-            ui.retain_live_objects(&self.objects);
-        }
+        self.profile
+            .on_gc_complete(&mut |id| heap_object(&self.objects, id).is_some());
         self.user_instance_field_slots_total = None;
         self.incomplete_clean = true;
         self.gc_collections = self.gc_collections.saturating_add(1);

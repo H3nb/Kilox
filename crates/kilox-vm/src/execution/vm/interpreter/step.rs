@@ -117,7 +117,12 @@ impl IntMachine {
             return Step::Advanced { next_pc: self.pc() };
         }
         if let Op::ProfileCall(id) = instruction.op {
-            return super::super::super::midp_profile::calls::invoke_call(
+            let Some(invoke) = self.profile.invoke_call() else {
+                let reason = ExecutionError::UnsupportedClassOperation;
+                self.outcome = MachineOutcome::Failed(reason);
+                return Step::Failed(reason);
+            };
+            return invoke(
                 id,
                 self,
                 current,
@@ -264,22 +269,15 @@ impl IntMachine {
                 self.outcome = MachineOutcome::Failed(ExecutionError::InvalidConstructorState);
                 return Some(Step::Failed(ExecutionError::InvalidConstructorState));
             }
-            if method.owner == self.midp_id(MidpClass::Canvas) && method.constructor {
-                let id = active.invocation_receiver.expect("Canvas receiver");
-                let Some(ui) = self.profile.ui_mut() else {
-                    self.outcome =
-                        MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
-                    return Some(Step::Failed(ExecutionError::UnsupportedClassOperation));
-                };
-                if ui.canvases.iter().any(|c| c.id == id) {
-                    self.outcome = MachineOutcome::Failed(ExecutionError::InvalidConstructorState);
-                    return Some(Step::Failed(ExecutionError::InvalidConstructorState));
+            if method.constructor {
+                if let Err(reason) = self.profile.constructor_returned(
+                    method.owner,
+                    active.invocation_receiver,
+                    &self.program.class_environment,
+                ) {
+                    self.outcome = MachineOutcome::Failed(reason);
+                    return Some(Step::Failed(reason));
                 }
-                if ui.canvases.try_reserve(1).is_err() {
-                    self.outcome = MachineOutcome::Failed(ExecutionError::AllocationFailed);
-                    return Some(Step::Failed(ExecutionError::AllocationFailed));
-                }
-                ui.canvases.push(ui::CanvasState::new(id));
             }
             let returning = self.frames.pop().expect("active frame");
             self.finish_class_initialization(&returning);

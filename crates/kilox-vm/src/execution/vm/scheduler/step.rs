@@ -27,7 +27,7 @@ impl SchedulerMachine {
         let pressure = need.is_some_and(|need| gc::under_pressure(&self.engine, need))
             || services.is_some()
                 && gc::under_pressure(&self.engine, gc::AllocationNeed::Object)
-                && self.ui_work_ready();
+                && self.engine.profile.has_work(self);
         if !pressure
             && (self.engine.incomplete_clean
                 || !gc::incomplete_cleanup(&mut self.engine, &self.contexts))
@@ -86,20 +86,17 @@ impl SchedulerMachine {
         if wake_timers {
             self.wake_due_timers(now);
         }
-        let media = if pump_media && self.engine.profile.uses_media_flag() {
-            self.pump_media(now)
-        } else {
-            Ok(())
-        };
-        if let Err(reason) = media.and_then(|()| self.pump_ui(handler)) {
-            let failure = SchedulerFailure {
-                thread_id: self.selected.unwrap_or(1),
-                method_id: self.engine.program.entry,
-                pc: 0,
-                reason,
-            };
-            self.failure = Some(failure);
-            return Some(SchedulerStep::ExecutionFailed(failure));
+        if let Some(pump) = self.engine.profile.pump_events() {
+            if let Err(reason) = pump(self, handler, now, pump_media) {
+                let failure = SchedulerFailure {
+                    thread_id: self.selected.unwrap_or(1),
+                    method_id: self.engine.program.entry,
+                    pc: 0,
+                    reason,
+                };
+                self.failure = Some(failure);
+                return Some(SchedulerStep::ExecutionFailed(failure));
+            }
         }
         None
     }
@@ -126,11 +123,8 @@ impl SchedulerMachine {
                 .contexts
                 .iter()
                 .all(|context| context.terminal.is_some())
-                && !media::has_playing(
-                    &self.engine.objects,
-                    self.engine.profile.arena(),
-                    self.engine.profile.player_objects(),
-                ) {
+                && !self.engine.profile.has_active_timers(&self.engine.objects)
+            {
                 SchedulerStep::Complete
             } else {
                 SchedulerStep::Quiescent
@@ -445,10 +439,7 @@ impl SchedulerMachine {
 
     /// Returns true while a `Canvas.paint(Graphics)` callback is actively executing.
     pub fn is_painting(&self) -> bool {
-        self.engine
-            .profile
-            .ui()
-            .is_some_and(ui::UiState::is_painting)
+        self.engine.profile.is_presenting()
     }
 
     /// Run at most the requested number of guest instructions.
@@ -523,18 +514,14 @@ impl SchedulerMachine {
     fn classify_budget_stop(&self) -> SchedulerRunStop {
         if let Some(failure) = self.failure {
             SchedulerRunStop::ExecutionFailed(failure)
-        } else if self.selected.is_none() && self.ui_work_ready() {
+        } else if self.selected.is_none() && self.engine.profile.has_work(self) {
             SchedulerRunStop::BudgetExhausted
         } else if self.selected.is_none() {
             if self
                 .contexts
                 .iter()
                 .all(|context| context.terminal.is_some())
-                && !media::has_playing(
-                    &self.engine.objects,
-                    self.engine.profile.arena(),
-                    self.engine.profile.player_objects(),
-                )
+                && !self.engine.profile.has_active_timers(&self.engine.objects)
             {
                 SchedulerRunStop::Complete
             } else {
@@ -554,7 +541,7 @@ impl SchedulerMachine {
         let mut steps = 0usize;
         let mut need_timer_wake = true;
         let mut need_media_pump = self.engine.profile.uses_media_flag();
-        let mut need_ui_pump = self.engine.profile.ui().is_some();
+        let mut need_ui_pump = self.engine.profile.has_presentation();
 
         while steps < limit {
             if !need_timer_wake
@@ -578,8 +565,20 @@ impl SchedulerMachine {
                 .map(|frame| {
                     self.engine.program.methods[frame.method].instructions[frame.position].op
                 });
-            let profile_call = next_op
-                .and_then(|op| MidpCall::resolve(op, &self.engine.program.class_environment));
+            let (affects_timed_events, affects_presentation) = match next_op {
+                Some(Op::ProfileCall(id)) => self
+                    .engine
+                    .program
+                    .class_environment
+                    .profile_call(id)
+                    .map_or((false, false), |call| {
+                        (
+                            call.signature.affects_timed_events,
+                            call.signature.affects_presentation,
+                        )
+                    }),
+                _ => (false, false),
+            };
             let step = self.step_with_session_flags(
                 Some(&mut *services),
                 need_timer_wake,
@@ -587,14 +586,14 @@ impl SchedulerMachine {
             );
             need_timer_wake = matches!(next_op, Some(Op::JavaThread(_) | Op::ObjectMonitor(_)));
             need_media_pump = self.engine.profile.uses_media_flag()
-                && (matches!(profile_call, Some(MidpCall::Media(_)))
+                && (affects_timed_events
                     || matches!(
                         step,
                         SchedulerStep::Returned { .. }
                             | SchedulerStep::ReturnedVoid { .. }
                             | SchedulerStep::Uncaught { .. }
                     ));
-            need_ui_pump = self.engine.profile.ui().is_some()
+            need_ui_pump = self.engine.profile.has_presentation()
                 && (matches!(
                     step,
                     SchedulerStep::Returned { .. }
@@ -606,16 +605,7 @@ impl SchedulerMachine {
                 ) || matches!(
                     next_op,
                     Some(Op::NativeCall(_) | Op::CallInstance(_) | Op::Call(_))
-                ) || matches!(
-                    profile_call,
-                    Some(
-                        MidpCall::Lcdui(LcduiCall::Ui(_))
-                            | MidpCall::Form(_)
-                            | MidpCall::CommandCall(_)
-                            | MidpCall::GameCanvas(_)
-                            | MidpCall::MidletNotify(_, _)
-                    )
-                ));
+                ) || affects_presentation);
 
             match step {
                 SchedulerStep::GarbageCollected { .. }
@@ -638,7 +628,9 @@ impl SchedulerMachine {
                 SchedulerStep::Paused => return SchedulerRunStop::Paused,
                 SchedulerStep::Quiescent => return SchedulerRunStop::Quiescent,
                 SchedulerStep::Complete => {
-                    return if self.engine.profile.ui().is_some() && services.ui_input().is_some() {
+                    return if self.engine.profile.has_presentation()
+                        && services.ui_input().is_some()
+                    {
                         SchedulerRunStop::BudgetExhausted
                     } else {
                         SchedulerRunStop::Complete
@@ -649,7 +641,7 @@ impl SchedulerMachine {
 
         let stop = self.classify_budget_stop();
         if stop == SchedulerRunStop::Complete
-            && self.engine.profile.ui().is_some()
+            && self.engine.profile.has_presentation()
             && services.ui_input().is_some()
         {
             SchedulerRunStop::BudgetExhausted

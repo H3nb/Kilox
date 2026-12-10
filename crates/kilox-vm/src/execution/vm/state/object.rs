@@ -35,8 +35,7 @@ pub(in crate::execution) enum ObjectBody {
         value: JavaString,
         interned: bool,
     },
-    /// Payload lives in `MidpObjectArena` (see `execution::midp_arena`);
-    /// `tag` selects the slab and `slot` indexes it deterministically.
+    /// The installed profile owns the payload identified by this tag and slot.
     ProfileHandle {
         tag: u16,
         slot: u32,
@@ -45,17 +44,16 @@ pub(in crate::execution) enum ObjectBody {
 
 pub(in crate::execution) fn user_instance_field_slots(
     objects: &[ObjectRecord],
-    arena: &MidpObjectArena,
+    profile: &dyn VmProfile,
     environment: &ClassEnvironment,
 ) -> Option<usize> {
     objects.iter().try_fold(0usize, |total, object| {
         if environment.is_bundle_class(object.class) {
             let len = match &object.body {
                 ObjectBody::Instance(fields) => fields.len(),
-                ObjectBody::ProfileHandle {
-                    tag: TAG_FORM,
-                    slot,
-                } => arena.form(*slot)?.fields.len(),
+                ObjectBody::ProfileHandle { tag, slot } => {
+                    profile.handle_instance_fields(*tag, *slot)?.len()
+                }
                 _ => return None,
             };
             total.checked_add(len)
@@ -192,4 +190,37 @@ pub(in crate::execution) fn resolve_instance_target(
 ) -> Option<usize> {
     site.target_for(receiver_class)
         .filter(|target| program.methods.get(*target).is_some())
+}
+
+impl IntMachine {
+    pub(in crate::execution) fn profile_instance_fields(&self, id: ObjectId) -> Option<&[Value]> {
+        match &heap_object(&self.objects, id)?.body {
+            ObjectBody::Instance(fields) => Some(fields),
+            ObjectBody::ProfileHandle { tag, slot } => {
+                self.profile.handle_instance_fields(*tag, *slot)
+            }
+            _ => None,
+        }
+    }
+
+    pub(in crate::execution) fn profile_instance_fields_mut(
+        &mut self,
+        id: ObjectId,
+    ) -> Option<&mut [Value]> {
+        match &mut heap_object_mut(&mut self.objects, id)?.body {
+            ObjectBody::Instance(fields) => Some(fields),
+            ObjectBody::ProfileHandle { tag, slot } => {
+                self.profile.handle_instance_fields_mut(*tag, *slot)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Extracts the `(tag, slot)` of a profile-backed record body, if any.
+pub(in crate::execution) fn profile_handle(body: &ObjectBody) -> Option<(u16, u32)> {
+    match body {
+        ObjectBody::ProfileHandle { tag, slot } => Some((*tag, *slot)),
+        _ => None,
+    }
 }

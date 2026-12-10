@@ -6,6 +6,58 @@ use std::fmt::{self, Debug};
 
 use super::{ClassEnvironment, ClassId, IntProgram, ObjectBody, ObjectId, Value};
 
+use super::gc::AllocationNeed;
+use super::heap::ObjectHeap;
+use super::{
+    ExecutionError, HeapObjectKind, Instruction, IntFrame, IntMachine, ProfileCallId,
+    SchedulerInstructionContext, SessionServiceHandler, Step,
+};
+
+pub(in crate::execution) type MarkRoot<'a> = dyn FnMut(ObjectId) -> Result<(), ExecutionError> + 'a;
+
+pub(in crate::execution) type ProfileCallDispatcher = fn(
+    ProfileCallId,
+    &mut IntMachine,
+    usize,
+    &Instruction,
+    usize,
+    bool,
+    Option<&mut SchedulerInstructionContext<'_, '_>>,
+) -> Step;
+
+use super::{MidletHeapLimits, ObjectRecord, SchedulerMachine};
+use crate::snapshot::{Decoder, Encoder, SnapshotError};
+
+#[derive(Clone, Copy)]
+pub(in crate::execution) enum ProfileSnapshotSection {
+    Heap,
+    Runtime,
+}
+
+pub(in crate::execution) struct SnapshotStageContext<'a> {
+    pub(in crate::execution) section: ProfileSnapshotSection,
+    pub(in crate::execution) records: &'a [ObjectRecord],
+    pub(in crate::execution) program: &'a IntProgram,
+    pub(in crate::execution) limits: MidletHeapLimits,
+}
+
+#[derive(Default)]
+pub(in crate::execution) struct StagedProfileSnapshot {
+    pub(in crate::execution) state: Option<Box<dyn Any + Send>>,
+    pub(in crate::execution) image_bytes: usize,
+    pub(in crate::execution) instance_field_slots: usize,
+}
+
+pub(in crate::execution) type ProfileSnapshotPrepare =
+    fn(&mut SchedulerMachine) -> Result<(), SnapshotError>;
+
+pub(in crate::execution) type ProfileEventPump = fn(
+    &mut SchedulerMachine,
+    &mut dyn SessionServiceHandler,
+    u64,
+    bool,
+) -> Result<(), ExecutionError>;
+
 /// The machine owns one profile for its entire lifetime.
 pub(in crate::execution) trait VmProfile: Send + Any + Debug {
     fn as_any(&self) -> &dyn Any;
@@ -31,8 +83,248 @@ pub(in crate::execution) trait VmProfile: Send + Any + Debug {
         ObjectBody::Instance(fields)
     }
 
+    fn trace_global_roots(&self, _mark: &mut MarkRoot<'_>) -> Result<(), ExecutionError> {
+        Ok(())
+    }
+
+    fn trace_object_roots(
+        &self,
+        _id: ObjectId,
+        _handle: Option<(u16, u32)>,
+        _mark: &mut MarkRoot<'_>,
+    ) -> Result<(), ExecutionError> {
+        Ok(())
+    }
+
+    fn is_active_root_handle(&self, _tag: u16, _slot: u32) -> bool {
+        false
+    }
+
+    fn reclaim_handle(&mut self, _tag: u16, _slot: u32) {}
+
+    fn on_gc_complete(&mut self, _is_live: &mut dyn FnMut(ObjectId) -> bool) {}
+
+    fn handle_memory_bytes(&self, _tag: u16, _slot: u32) -> usize {
+        0
+    }
+
+    fn handle_instance_fields(&self, _tag: u16, _slot: u32) -> Option<&[Value]> {
+        None
+    }
+
+    fn handle_instance_fields_mut(&mut self, _tag: u16, _slot: u32) -> Option<&mut [Value]> {
+        None
+    }
+
+    fn describe_handle(&self, _tag: u16, _slot: u32) -> Option<(HeapObjectKind, String)> {
+        None
+    }
+
+    fn audio_memory(&self, _objects: &ObjectHeap) -> (usize, usize) {
+        (0, 0)
+    }
+
+    fn audio_under_pressure(&self, _objects: &ObjectHeap, _requested: usize) -> bool {
+        false
+    }
+
+    fn allocation_need(
+        &self,
+        _id: ProfileCallId,
+        _machine: &IntMachine,
+        _frame: &IntFrame,
+        _services: Option<&dyn SessionServiceHandler>,
+    ) -> Option<AllocationNeed> {
+        None
+    }
+
+    /// The dispatcher takes the machine after this borrow ends so the selected profile stays installed.
+    fn invoke_call(&self) -> Option<ProfileCallDispatcher> {
+        None
+    }
+
+    fn prepare_snapshot(&self) -> Option<ProfileSnapshotPrepare> {
+        None
+    }
+
+    fn encode_snapshot(
+        &self,
+        enc: &mut Encoder<'_>,
+        section: ProfileSnapshotSection,
+    ) -> Result<(), SnapshotError> {
+        crate::execution::snapshot::write_empty_profile(enc, section)
+    }
+
+    fn stage_snapshot(
+        &self,
+        dec: &mut Decoder<'_>,
+        ctx: &SnapshotStageContext<'_>,
+    ) -> Result<StagedProfileSnapshot, SnapshotError> {
+        crate::execution::snapshot::read_empty_profile(dec, ctx)
+    }
+
+    fn commit_snapshot(
+        &mut self,
+        _heap: StagedProfileSnapshot,
+        _runtime: StagedProfileSnapshot,
+        _objects: &ObjectHeap,
+    ) {
+    }
+
+    fn pump_events(&self) -> Option<ProfileEventPump> {
+        None
+    }
+
+    fn has_work(&self, _machine: &SchedulerMachine) -> bool {
+        false
+    }
+
+    fn priority_context(&self, _machine: &SchedulerMachine) -> Option<u64> {
+        None
+    }
+
+    fn isolates_stack_overflow(&self, _thread_id: u64) -> bool {
+        false
+    }
+
+    fn has_active_timers(&self, _objects: &ObjectHeap) -> bool {
+        false
+    }
+
+    fn event_deadline(&self, _machine: &SchedulerMachine) -> Option<u64> {
+        None
+    }
+
+    fn has_presentation(&self) -> bool {
+        false
+    }
+
+    fn is_presenting(&self) -> bool {
+        false
+    }
+
+    fn constructor_returned(
+        &mut self,
+        _owner: ClassId,
+        _receiver: Option<ObjectId>,
+        _env: &ClassEnvironment,
+    ) -> Result<(), ExecutionError> {
+        Ok(())
+    }
+
     fn fork_detached(&self) -> Box<dyn VmProfile>;
     fn state_eq(&self, other: &dyn VmProfile) -> bool;
+}
+
+pub(in crate::execution) trait ProfileBootstrap {
+    fn build_environment(
+        &self,
+        classes: &[super::ClassFile<'_>],
+        guest_class_count: usize,
+        allow_services: bool,
+        application: bool,
+        strings: &mut Vec<super::JavaString>,
+    ) -> Result<(ClassEnvironment, Vec<super::FieldProgram>), super::PrepareError>;
+
+    fn prepare_bundle(
+        &self,
+        classes: &[super::ClassFile<'_>],
+        guest_class_count: usize,
+        roots: &[(&[u8], &[u8], &[u8])],
+        callbacks: &[super::CallbackEntry<'_>],
+        mode: super::BundleMode,
+    ) -> Result<IntProgram, super::PrepareError>;
+
+    fn enqueue_builtin(
+        &self,
+        _owner: ClassId,
+        _index: usize,
+        _queue: &mut super::BundleMethodQueue<'_, '_>,
+        _pc: usize,
+    ) -> Option<Result<usize, super::PrepareError>> {
+        None
+    }
+
+    fn permits_allocation(&self, _environment: &ClassEnvironment, _class: ClassId) -> bool {
+        true
+    }
+
+    fn supplemental_classlib_classes(
+        &self,
+        _classes: &[super::ClassFile<'_>],
+        _mode: super::BundleMode,
+        _referenced: &dyn Fn(&[u8]) -> bool,
+        _enqueue: &mut dyn FnMut(&'static [u8]),
+    ) {
+    }
+
+    fn companion_class(&self, _name: &[u8]) -> Option<&'static [u8]> {
+        None
+    }
+
+    fn method_support_class(&self, _name: &[u8], _descriptor: &[u8]) -> Option<&'static [u8]> {
+        None
+    }
+
+    fn host_callback_descriptor(&self, _descriptor: &[u8]) -> bool {
+        false
+    }
+
+    fn direct_call(
+        &self,
+        _method: &super::MethodProgram,
+        _env: &ClassEnvironment,
+    ) -> Option<ProfileCallId> {
+        None
+    }
+
+    fn static_text(
+        &self,
+        _field: &super::FieldProgram,
+        _env: &ClassEnvironment,
+    ) -> Option<&'static [u8]> {
+        None
+    }
+
+    fn owns_callback(&self, _method: &super::MethodProgram, _env: &ClassEnvironment) -> bool {
+        false
+    }
+
+    fn callback_signature(&self, _method: &super::MethodProgram) -> bool {
+        false
+    }
+
+    fn host_owns_callback(
+        &self,
+        _env: &ClassEnvironment,
+        _class: ClassId,
+        _name: &[u8],
+        _descriptor: &[u8],
+    ) -> bool {
+        false
+    }
+
+    fn named_exception(&self, _env: &ClassEnvironment, _class: ClassId) -> Option<&'static str> {
+        None
+    }
+
+    fn register_standard_classes(&self, _env: &mut ClassEnvironment) {}
+
+    fn may_allocate_string(&self, _program: &IntProgram) -> bool {
+        false
+    }
+
+    fn reserved_reference_class(&self, _name: &[u8]) -> bool {
+        false
+    }
+
+    fn excludes_eager_array(&self, _classes: &[Option<ClassId>], _class: ClassId) -> bool {
+        false
+    }
+
+    fn late_eager_array(&self, _classes: &[Option<ClassId>], _class: ClassId) -> bool {
+        false
+    }
 }
 
 /// Prepared programs carry a factory so construction never infers a profile from class indices.
@@ -40,14 +332,24 @@ pub(in crate::execution) trait VmProfile: Send + Any + Debug {
 pub(in crate::execution) struct ProfileFactory {
     name: &'static str,
     create: fn(&IntProgram) -> Box<dyn VmProfile>,
+    linker: fn() -> &'static dyn ProfileBootstrap,
 }
 
 impl ProfileFactory {
     pub(in crate::execution) const fn new(
         name: &'static str,
         create: fn(&IntProgram) -> Box<dyn VmProfile>,
+        linker: fn() -> &'static dyn ProfileBootstrap,
     ) -> Self {
-        Self { name, create }
+        Self {
+            name,
+            create,
+            linker,
+        }
+    }
+
+    pub(in crate::execution) fn bootstrap(self) -> &'static dyn ProfileBootstrap {
+        (self.linker)()
     }
 
     pub(in crate::execution) fn create(self, program: &IntProgram) -> Box<dyn VmProfile> {
@@ -57,7 +359,7 @@ impl ProfileFactory {
 
 impl Default for ProfileFactory {
     fn default() -> Self {
-        Self::new("cldc", |_| Box::new(NoProfile))
+        Self::new("cldc", |_| Box::new(NoProfile), || &NoProfile)
     }
 }
 
@@ -94,5 +396,35 @@ impl VmProfile for NoProfile {
 
     fn state_eq(&self, other: &dyn VmProfile) -> bool {
         other.type_id() == TypeId::of::<Self>()
+    }
+}
+
+impl ProfileBootstrap for NoProfile {
+    fn build_environment(
+        &self,
+        _classes: &[super::ClassFile<'_>],
+        _count: usize,
+        _services: bool,
+        _application: bool,
+        _strings: &mut Vec<super::JavaString>,
+    ) -> Result<(ClassEnvironment, Vec<super::FieldProgram>), super::PrepareError> {
+        Err(super::error(
+            0,
+            super::PrepareErrorKind::UnsupportedMethod("a bundle linker is required"),
+        ))
+    }
+
+    fn prepare_bundle(
+        &self,
+        _classes: &[super::ClassFile<'_>],
+        _count: usize,
+        _roots: &[(&[u8], &[u8], &[u8])],
+        _callbacks: &[super::CallbackEntry<'_>],
+        _mode: super::BundleMode,
+    ) -> Result<IntProgram, super::PrepareError> {
+        Err(super::error(
+            0,
+            super::PrepareErrorKind::UnsupportedMethod("a bundle linker is required"),
+        ))
     }
 }
