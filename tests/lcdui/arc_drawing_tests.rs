@@ -183,9 +183,14 @@ fn outline_projects_zero_extents_and_bounds_extreme_work_to_the_clip() {
 
 fn machine() -> IntMachine {
     let classes = [include_bytes!("../fixtures/compiled/FillArcProof.class").as_slice()];
-    let program =
-        IntProgram::prepare_class_bundle_from_bytes(&classes, b"FillArcProof", b"answer", b"()I")
-            .unwrap();
+    let program = IntProgram::prepare_class_bundle_from_bytes_with_classlibs(
+        &classes,
+        b"FillArcProof",
+        b"answer",
+        b"()I",
+        &super::midp_fixture_bundles(),
+    )
+    .unwrap();
     IntMachine::new(program)
 }
 

@@ -23,7 +23,6 @@ impl SchedulerMachine {
         Self::new_with_heap_limits(program, MidletHeapLimits::default())
     }
 
-    #[cfg(test)]
     pub fn new_with_object_record_limit(
         program: IntProgram,
         object_record_limit: usize,
@@ -202,7 +201,7 @@ impl SchedulerMachine {
         Ok(())
     }
 
-    pub(in crate::execution) fn host_request_context(
+    pub fn host_request_context(
         &self,
         token: HostToken,
     ) -> Result<(usize, PendingHostCall), HostEventError> {
@@ -260,7 +259,7 @@ impl SchedulerMachine {
     }
 
     #[cfg(test)]
-    pub(in crate::execution) fn rebuild_active_monitors(&mut self) {
+    pub fn rebuild_active_monitors(&mut self) {
         self.active_monitors.clear();
         for (index, slot) in self.monitors.iter().enumerate() {
             if slot.is_some() {
@@ -269,18 +268,14 @@ impl SchedulerMachine {
         }
     }
 
-    pub(in crate::execution) fn owns_monitor(&self, thread_id: u64) -> bool {
+    pub fn owns_monitor(&self, thread_id: u64) -> bool {
         self.active_monitors
             .iter()
             .filter_map(|&index| self.monitors[index].as_ref())
             .any(|monitor| monitor.owner_thread == Some(thread_id) && monitor.reentry_count > 0)
     }
 
-    pub(in crate::execution) fn owns_explicit_monitor(
-        &self,
-        thread_id: u64,
-        frames: &[IntFrame],
-    ) -> bool {
+    pub fn owns_explicit_monitor(&self, thread_id: u64, frames: &[IntFrame]) -> bool {
         self.active_monitors.iter().any(|&index| {
             let Some(monitor) = self.monitors[index].as_ref() else {
                 return false;

@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use kilox::execution::midp::*;
 use kilox::execution::{IntMachine, IntProgram, Step, Value};
 
 const JAR: &[u8] = include_bytes!("../fixtures/image-region-factory-45_3.jar");
 
 fn prepare(entry: &[u8]) -> IntMachine {
     IntMachine::new(
-        IntProgram::prepare_class_bundle_from_jar(JAR, b"ImageRegionFactoryProof", entry, b"()I")
-            .unwrap(),
+        IntProgram::prepare_class_bundle_from_jar_with_classlibs(
+            JAR,
+            b"ImageRegionFactoryProof",
+            entry,
+            b"()I",
+            &super::midp_fixture_bundles(),
+        )
+        .unwrap(),
     )
 }
 

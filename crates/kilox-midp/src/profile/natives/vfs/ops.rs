@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::profile::native_api::{self, alloc_string_array, ClassId, NativeFault};
 use kilox_host::vfs::{wildcard_match, MAX_VFS_DEPTH};
 use kilox_host::{VfsAttributePatch, VfsEntryKind, VfsError};
-use kilox_vm::execution::profile_native::{self, alloc_string_array, ClassId, NativeFault};
 use kilox_vm::execution::{ExecutionError, IntMachine, SessionServiceHandler, Value};
 
 use super::{
@@ -43,7 +43,7 @@ pub(super) fn open_check(
         _ => path.is_root() || path.trailing_slash(),
     };
     let canonical = path.escaped_url(is_dir);
-    Ok(Some(profile_native::alloc_modified_utf8(
+    Ok(Some(native_api::alloc_modified_utf8(
         machine,
         canonical.as_bytes(),
     )?))
@@ -250,7 +250,7 @@ pub(super) fn rename_entry(
         .map_err(map_vfs_error)?;
     vfs.rename(&path, &target).map_err(map_vfs_error)?;
     let canonical = target.escaped_url(is_dir);
-    Ok(Some(profile_native::alloc_modified_utf8(
+    Ok(Some(native_api::alloc_modified_utf8(
         machine,
         canonical.as_bytes(),
     )?))
@@ -339,7 +339,7 @@ pub(super) fn set_file_connection(
         _ => next.is_root() || next.trailing_slash(),
     };
     let canonical = next.escaped_url(is_dir);
-    Ok(Some(profile_native::alloc_modified_utf8(
+    Ok(Some(native_api::alloc_modified_utf8(
         machine,
         canonical.as_bytes(),
     )?))
@@ -364,7 +364,7 @@ pub(super) fn path_part(
         PART_URL => path.escaped_url(is_dir),
         _ => return Err(NativeFault::Guest(ClassId::IllegalArgumentException)),
     };
-    Ok(Some(profile_native::alloc_modified_utf8(
+    Ok(Some(native_api::alloc_modified_utf8(
         machine,
         text.as_bytes(),
     )?))
@@ -381,7 +381,7 @@ pub(super) fn read_at(
     if offset < 0 {
         return Err(NativeFault::Guest(ClassId::IllegalArgumentException));
     }
-    let arr_val = profile_native::local(machine, frame_index, 3).unwrap_or(Value::Null);
+    let arr_val = native_api::local(machine, frame_index, 3).unwrap_or(Value::Null);
     let Value::Object(arr_id) = arr_val else {
         return Err(NativeFault::Guest(ClassId::NullPointerException));
     };
@@ -402,7 +402,7 @@ pub(super) fn read_at(
         .read_at(&path, offset as u64, &mut temp)
         .map_err(map_vfs_error)?;
     let dst =
-        profile_native::byte_array_mut(machine, arr_id).ok_or(ExecutionError::InvalidHeapState)?;
+        native_api::byte_array_mut(machine, arr_id).ok_or(ExecutionError::InvalidHeapState)?;
     for (slot, &byte) in dst[start..start + n].iter_mut().zip(&temp[..n]) {
         *slot = byte as i8;
     }
@@ -420,7 +420,7 @@ pub(super) fn write_at(
     if offset < 0 {
         return Err(NativeFault::Guest(ClassId::IllegalArgumentException));
     }
-    let arr_val = profile_native::local(machine, frame_index, 3).unwrap_or(Value::Null);
+    let arr_val = native_api::local(machine, frame_index, 3).unwrap_or(Value::Null);
     let Value::Object(arr_id) = arr_val else {
         return Err(NativeFault::Guest(ClassId::NullPointerException));
     };

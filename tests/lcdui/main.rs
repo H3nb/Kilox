@@ -38,3 +38,10 @@ mod sprite_layer_tests;
 mod surface_tests;
 mod text_field_runtime_tests;
 mod triangle_drawing_tests;
+
+fn midp_fixture_bundles() -> [kilox::execution::ClasslibBundle; 2] {
+    [
+        kilox::execution::ClasslibBundle::Cldc,
+        kilox::midp_profile_bundle(),
+    ]
+}

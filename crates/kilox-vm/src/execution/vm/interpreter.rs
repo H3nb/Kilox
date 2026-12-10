@@ -11,8 +11,8 @@ mod step;
 
 use super::*;
 
-pub(in crate::execution) use host::push_host_result;
-pub(in crate::execution) use hot_fallback::{compare_floating, double_result, float_result};
+pub use host::push_host_result;
+pub use hot_fallback::{compare_floating, double_result, float_result};
 
 impl IntMachine {
     pub fn new(program: IntProgram) -> Self {
@@ -48,10 +48,7 @@ impl IntMachine {
         self.step_with_reserved_frames(0)
     }
 
-    pub(in crate::execution) fn step_with_reserved_frames(
-        &mut self,
-        reserved_frames: usize,
-    ) -> Step {
+    pub fn step_with_reserved_frames(&mut self, reserved_frames: usize) -> Step {
         let pressure = self
             .frames
             .last()

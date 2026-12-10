@@ -2,6 +2,8 @@
 use super::TimelineError;
 use crate::execution::MAX_RUN_STEPS;
 
+#[allow(unused_imports)]
+use crate::profile::extensions::*;
 const NORMAL_PERCENT: u16 = 100;
 const MAX_PERCENT: u16 = 1_600;
 

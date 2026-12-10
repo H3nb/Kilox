@@ -187,8 +187,8 @@ pub struct TraceEvent {
 }
 
 #[derive(Debug)]
-pub(in crate::execution) struct DiagnosticTrace {
-    pub(in crate::execution) mask: TraceMask,
+pub struct DiagnosticTrace {
+    pub mask: TraceMask,
     capacity: usize,
     next_sequence: u64,
     dropped: u64,
@@ -196,7 +196,7 @@ pub(in crate::execution) struct DiagnosticTrace {
 }
 
 impl DiagnosticTrace {
-    pub(in crate::execution) fn new(mask: TraceMask, capacity: usize) -> Self {
+    pub fn new(mask: TraceMask, capacity: usize) -> Self {
         let cap = capacity.max(1);
         Self {
             mask,
@@ -207,7 +207,7 @@ impl DiagnosticTrace {
         }
     }
 
-    pub(in crate::execution) fn reconfigure(&mut self, mask: TraceMask, capacity: usize) {
+    pub fn reconfigure(&mut self, mask: TraceMask, capacity: usize) {
         self.mask = mask;
         self.capacity = capacity.max(1);
         while self.events.len() > self.capacity {
@@ -216,7 +216,7 @@ impl DiagnosticTrace {
         }
     }
 
-    pub(in crate::execution) fn push(
+    pub fn push(
         &mut self,
         category: TraceCategory,
         method: Option<String>,
@@ -238,11 +238,11 @@ impl DiagnosticTrace {
         });
     }
 
-    pub(in crate::execution) fn drain(&mut self) -> Vec<TraceEvent> {
+    pub fn drain(&mut self) -> Vec<TraceEvent> {
         self.events.drain(..).collect()
     }
 
-    pub(in crate::execution) fn dropped(&self) -> u64 {
+    pub fn dropped(&self) -> u64 {
         self.dropped
     }
 }
@@ -283,18 +283,13 @@ impl IntMachine {
 
     /// Fast inline check used at VM instrumentation sites.
     #[inline]
-    pub(in crate::execution) fn trace_enabled(&self, category: TraceCategory) -> bool {
+    pub fn trace_enabled(&self, category: TraceCategory) -> bool {
         self.trace
             .as_ref()
             .is_some_and(|trace| trace.mask.matches(category))
     }
 
-    pub(in crate::execution) fn record_trace(
-        &mut self,
-        category: TraceCategory,
-        pc: Option<usize>,
-        summary: String,
-    ) {
+    pub fn record_trace(&mut self, category: TraceCategory, pc: Option<usize>, summary: String) {
         let method = self
             .frames
             .last()
@@ -307,7 +302,7 @@ impl IntMachine {
         }
     }
 
-    pub(in crate::execution) fn record_trace_at_frame(
+    pub fn record_trace_at_frame(
         &mut self,
         category: TraceCategory,
         frame_index: usize,
@@ -326,7 +321,7 @@ impl IntMachine {
         }
     }
 
-    pub(in crate::execution) fn trace_class_name(&self, class: ClassId) -> String {
+    pub fn trace_class_name(&self, class: ClassId) -> String {
         self.program
             .class_environment
             .class(class)
@@ -334,13 +329,13 @@ impl IntMachine {
             .unwrap_or_else(|| format!("<class:{class:?}>"))
     }
 
-    pub(in crate::execution) fn trace_object_class_name(&self, id: ObjectId) -> String {
+    pub fn trace_object_class_name(&self, id: ObjectId) -> String {
         heap_object(&self.objects, id)
             .map(|obj| self.trace_class_name(obj.class))
             .unwrap_or_else(|| format!("<obj#{}>", id.logical_id()))
     }
 
-    pub(in crate::execution) fn trace_value_string_preview(&self, value: Value) -> Option<String> {
+    pub fn trace_value_string_preview(&self, value: Value) -> Option<String> {
         let Value::Object(id) = value else {
             return None;
         };
@@ -353,14 +348,14 @@ impl IntMachine {
         )))
     }
 
-    pub(in crate::execution) fn format_method_name(&self, method_index: usize) -> Option<String> {
+    pub fn format_method_name(&self, method_index: usize) -> Option<String> {
         let method = self.program.methods.get(method_index)?;
         let owner = self.trace_class_name(method.owner);
         let name = String::from_utf8_lossy(&method.name);
         Some(format!("{owner}.{name}"))
     }
 
-    pub(in crate::execution) fn trace_throw(
+    pub fn trace_throw(
         &mut self,
         throwable_id: ObjectId,
         thrown_class: ClassId,
@@ -441,7 +436,7 @@ impl SchedulerMachine {
     }
 }
 
-pub(in crate::execution) fn truncate_preview(text: &str) -> String {
+pub fn truncate_preview(text: &str) -> String {
     let mut out = String::new();
     for (count, ch) in text.chars().enumerate() {
         if count >= MAX_TRACE_PREVIEW_CHARS {

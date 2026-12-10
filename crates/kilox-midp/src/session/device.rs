@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Guest-visible device identity supplied by the session host.
 
+#[allow(unused_imports)]
+use crate::profile::extensions::*;
 /// Selects the device identity reported by `System.getProperty`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]

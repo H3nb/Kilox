@@ -6,7 +6,7 @@ use super::{
     INT_CONSTRUCTOR, MESSAGE_CONSTRUCTOR, PRINT_STACK_TRACE, TO_STRING, VOID_DESCRIPTOR,
 };
 
-pub(in crate::execution) fn enqueue(
+pub fn enqueue(
     owner: ClassId,
     member_index: usize,
     queue: &mut BundleMethodQueue<'_, '_>,
@@ -110,7 +110,7 @@ pub(in crate::execution) fn enqueue(
     Ok(id)
 }
 
-pub(in crate::execution) fn ensure_bootstrap_throwable_constructor(
+pub fn ensure_bootstrap_throwable_constructor(
     queue: &mut BundleMethodQueue<'_, '_>,
     owner: ClassId,
     descriptor: &[u8],

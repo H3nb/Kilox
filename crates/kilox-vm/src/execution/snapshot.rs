@@ -2,18 +2,14 @@
 //! Binary snapshot serialization, validation, and atomic staged restore for
 //! VM state, heap objects, media players, and LCDUI state.
 
-mod media;
-mod objects;
-mod ui;
+#[doc(hidden)]
+pub mod objects;
 mod vm;
 
 pub use vm::{
     read_activation_error, read_object_id, read_scheduler_failure_unchecked,
     write_activation_error, write_object_id, write_scheduler_failure, StagedSchedulerSnapshot,
 };
-
-pub(super) use objects::{read_profile_arena, write_profile_arena};
-pub(super) use ui::{read_ui_state, write_ui_state};
 
 use crate::execution::vm::{
     profile_handle, ProfileSnapshotSection, SnapshotStageContext, StagedProfileSnapshot,

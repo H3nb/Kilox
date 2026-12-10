@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Native JSR 239 draw commands. Context, buffer, and depth lifetimes are Java-owned.
 
-mod target;
-mod texture;
+pub(crate) mod target;
+pub(crate) mod texture;
 
-mod draw;
+pub(crate) mod draw;
 
+use crate::profile::native_api::{self, ArrayKind, ArrayView, NativeFault, NativeId};
 use draw::{blend_factor, clear, draw, floats, reserved};
 use kilox_host::{
     BlendEquation, BlendFunc, CompareFunc, CullMode, FogMode, FogState, Light3d, LightKind,
     Material3d, PipelineState3d, Point, Rect, ShadingMode, Viewport3d, Winding,
 };
-use kilox_vm::execution::profile_native::{self, ArrayKind, ArrayView, NativeFault, NativeId};
 use kilox_vm::execution::{ExecutionError, IntMachine, Value};
 pub(super) fn invoke(
     id: NativeId,
@@ -19,27 +19,27 @@ pub(super) fn invoke(
     frame: usize,
 ) -> Result<Option<Value>, NativeFault> {
     let locals =
-        profile_native::frame_locals(machine, frame).ok_or(ExecutionError::InvalidHeapState)?;
+        native_api::frame_locals(machine, frame).ok_or(ExecutionError::InvalidHeapState)?;
     // These native entry points use static, single-slot arguments.
     let mut args = [Value::Null; 13];
     for (arg, local) in args.iter_mut().zip(locals) {
         *arg = local.ok_or(ExecutionError::InvalidHeapState)?;
     }
     let result = match id {
-        NativeId::GlesMaxPixels => profile_native::array_limit(machine, ArrayKind::Float)
-            .min(profile_native::image_pixel_limit(machine))
+        NativeId::GlesMaxPixels => native_api::array_limit(machine, ArrayKind::Float)
+            .min(native_api::image_pixel_limit(machine))
             .min(kilox_host::MAX_PIXELS) as i32,
         NativeId::GlesTargetInfo => match target::Info::resolve(machine, args[0]) {
             Some(info) => {
-                let data = profile_native::int_array_mut(machine, args[1])?;
+                let data = native_api::int_array_mut(machine, args[1])?;
                 let output = data.get_mut(..2).ok_or(ExecutionError::InvalidHeapState)?;
                 output[0] = info.size.0 as i32;
                 output[1] = info.size.1 as i32;
                 info.kind
             }
             None => {
-                if profile_native::tracing_graphics(machine) {
-                    profile_native::record_trace(
+                if native_api::tracing_graphics(machine) {
+                    native_api::record_trace(
                         machine,
                         Some(frame),
                         "GLES targetInfo returned unsupported target (0)".to_owned(),
@@ -56,8 +56,8 @@ pub(super) fn invoke(
         NativeId::GlesRead => i32::from(target::read(machine, &args)?),
         NativeId::GlesClear => {
             let ok = clear(machine, &args)?;
-            if !ok && profile_native::tracing_graphics(machine) {
-                profile_native::record_trace(
+            if !ok && native_api::tracing_graphics(machine) {
+                native_api::record_trace(
                     machine,
                     Some(frame),
                     "GLES clear returned false (invalid target or state)".to_owned(),
@@ -67,8 +67,8 @@ pub(super) fn invoke(
         }
         NativeId::GlesDraw => {
             let ok = draw(machine, &args)?;
-            if !ok && profile_native::tracing_graphics(machine) {
-                profile_native::record_trace(
+            if !ok && native_api::tracing_graphics(machine) {
+                native_api::record_trace(
                     machine,
                     Some(frame),
                     "GLES draw returned false (invalid target or batch)".to_owned(),
@@ -94,14 +94,14 @@ fn integer(value: Value) -> Result<i32, ExecutionError> {
 }
 
 fn float_array(machine: &IntMachine, value: Value) -> Result<&[u32], ExecutionError> {
-    match profile_native::array_view(machine, value)? {
+    match native_api::array_view(machine, value)? {
         ArrayView::Floats(values) => Ok(values),
         _ => Err(ExecutionError::InvalidHeapState),
     }
 }
 
 fn raster_state(machine: &IntMachine, value: Value) -> Result<[i32; 19], ExecutionError> {
-    match profile_native::array_view(machine, value)? {
+    match native_api::array_view(machine, value)? {
         ArrayView::Ints(data) => data
             .try_into()
             .map_err(|_| ExecutionError::InvalidHeapState),

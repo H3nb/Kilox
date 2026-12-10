@@ -149,7 +149,7 @@ impl SchedulerMachine {
         self.spawn_callback_from_args(receiver, name, descriptor, &arguments[..count])
     }
 
-    pub(in crate::execution) fn spawn_callback_from_args(
+    pub fn spawn_callback_from_args(
         &mut self,
         receiver: ObjectId,
         name: &[u8],
@@ -189,7 +189,7 @@ impl SchedulerMachine {
         Ok(())
     }
 
-    pub(in crate::execution) fn callback_method(
+    pub fn callback_method(
         &self,
         receiver: ObjectId,
         name: &[u8],
@@ -202,7 +202,7 @@ impl SchedulerMachine {
             .ok_or(SchedulerActivationError::UnpreparedCallback)
     }
 
-    pub(in crate::execution) fn activate_frame(
+    pub fn activate_frame(
         &mut self,
         launch_index: usize,
         root_method: usize,
@@ -230,7 +230,7 @@ impl SchedulerMachine {
         Ok(id)
     }
 
-    pub(in crate::execution) fn prepare_activation(
+    pub fn prepare_activation(
         &self,
         root_method: usize,
         receiver: Option<Value>,
@@ -289,7 +289,7 @@ impl SchedulerMachine {
         })
     }
 
-    pub(in crate::execution) fn enqueue_activation(&mut self, id: u64) {
+    pub fn enqueue_activation(&mut self, id: u64) {
         self.next_thread_id += 1;
         self.ready.push_back(id);
         if self.selected.is_none() {
@@ -364,7 +364,7 @@ impl SchedulerMachine {
         self.object_is_assignable(id, ClassId::RuntimeException)
     }
 
-    pub(in crate::execution) fn object_is_assignable(&self, id: ObjectId, class: ClassId) -> bool {
+    pub fn object_is_assignable(&self, id: ObjectId, class: ClassId) -> bool {
         heap_object(&self.engine.objects, id).is_some_and(|object| {
             self.engine
                 .program

@@ -10,19 +10,17 @@ mod rewrite_virtual;
 
 use super::*;
 
-pub(in crate::execution) use instance_layout::{
-    inherit_bootstrap_fields, rebuild_instance_layouts,
-};
+pub use instance_layout::{inherit_bootstrap_fields, rebuild_instance_layouts};
 
-#[cfg(test)]
-pub(in crate::execution) fn build_class_environment(
+pub fn build_class_environment(
+    profile: ProfileFactory,
     classes: &[ClassFile<'_>],
     allow_services: bool,
     application: bool,
     strings: &mut Vec<JavaString>,
 ) -> Result<(ClassEnvironment, Vec<FieldProgram>), PrepareError> {
     env_builder::build_class_environment_with_guest_count(
-        crate::execution::bundle_profile_factory(),
+        profile,
         classes,
         classes.len(),
         allow_services,
@@ -31,12 +29,12 @@ pub(in crate::execution) fn build_class_environment(
     )
 }
 
-pub(in crate::execution) use queue::{
+pub use queue::{
     bundle_hierarchy_order, bundle_method_reference, bundle_method_shape, enqueue_bundle_method,
     supported_method_arguments, BundleMethodQueue, BundleMethodReference,
 };
 
-pub(in crate::execution) fn prepare_bundle_program(
+pub fn prepare_bundle_program(
     class_files: &[ClassFile<'_>],
     roots: &[(&[u8], &[u8], &[u8])],
     callbacks: &[CallbackEntry<'_>],
@@ -51,7 +49,7 @@ pub(in crate::execution) fn prepare_bundle_program(
     )
 }
 
-pub(in crate::execution) fn prepare_bundle_program_with_classlibs(
+pub fn prepare_bundle_program_with_classlibs(
     class_files: &[ClassFile<'_>],
     roots: &[(&[u8], &[u8], &[u8])],
     callbacks: &[CallbackEntry<'_>],

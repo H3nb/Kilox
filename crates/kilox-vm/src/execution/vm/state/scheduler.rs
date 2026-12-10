@@ -3,21 +3,21 @@ use super::super::*;
 
 use super::PendingHostCall;
 
-pub(in crate::execution) struct SchedulerInstructionContext<'a, 'services> {
-    pub(in crate::execution) thread_id: u64,
-    pub(in crate::execution) current_thread: Option<ObjectId>,
-    pub(in crate::execution) contexts: &'a [SchedulerContext],
+pub struct SchedulerInstructionContext<'a, 'services> {
+    pub thread_id: u64,
+    pub current_thread: Option<ObjectId>,
+    pub contexts: &'a [SchedulerContext],
     /// True only for claims that remain explicit after subtracting active
     /// synchronized-method frames for this context.
-    pub(in crate::execution) owns_monitor: bool,
-    pub(in crate::execution) monitors: &'a mut [Option<MonitorRecord>],
-    pub(in crate::execution) active_monitors: &'a mut Vec<usize>,
-    pub(in crate::execution) next_timer_sequence: &'a mut u64,
-    pub(in crate::execution) session_services: Option<&'services mut dyn SessionServiceHandler>,
+    pub owns_monitor: bool,
+    pub monitors: &'a mut [Option<MonitorRecord>],
+    pub active_monitors: &'a mut Vec<usize>,
+    pub next_timer_sequence: &'a mut u64,
+    pub session_services: Option<&'services mut dyn SessionServiceHandler>,
 }
 
 impl<'context, 'services> SchedulerInstructionContext<'context, 'services> {
-    pub(in crate::execution) fn reborrowed_session_services<'borrow>(
+    pub fn reborrowed_session_services<'borrow>(
         &'borrow mut self,
     ) -> Option<&'borrow mut (dyn SessionServiceHandler + 'borrow)>
     where
@@ -159,19 +159,19 @@ pub enum SchedulerActivationError {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::execution) struct SchedulerContext {
-    pub(in crate::execution) id: u64,
-    pub(in crate::execution) root_method: usize,
-    pub(in crate::execution) guest_thread: Option<ObjectId>,
-    pub(in crate::execution) implicit_thread: Option<ObjectId>,
-    pub(in crate::execution) frames: Vec<IntFrame>,
-    pub(in crate::execution) blocked: Option<SchedulerBlock>,
-    pub(in crate::execution) terminal: Option<SchedulerTerminalOutcome>,
-    pub(in crate::execution) pending_sync_entry: bool,
+pub struct SchedulerContext {
+    pub id: u64,
+    pub root_method: usize,
+    pub guest_thread: Option<ObjectId>,
+    pub implicit_thread: Option<ObjectId>,
+    pub frames: Vec<IntFrame>,
+    pub blocked: Option<SchedulerBlock>,
+    pub terminal: Option<SchedulerTerminalOutcome>,
+    pub pending_sync_entry: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::execution) enum SchedulerBlock {
+pub enum SchedulerBlock {
     Monitor(ObjectId),
     ObjectWait {
         object: ObjectId,
@@ -200,20 +200,20 @@ pub(in crate::execution) enum SchedulerBlock {
 /// Deterministic equal-priority scheduler for a single shared program and heap.
 #[derive(Debug)]
 pub struct SchedulerMachine {
-    pub(in crate::execution) engine: IntMachine,
-    pub(in crate::execution) contexts: Vec<SchedulerContext>,
-    pub(in crate::execution) monitors: Vec<Option<MonitorRecord>>,
-    pub(in crate::execution) active_monitors: Vec<usize>,
-    pub(in crate::execution) has_class_init_waiters: bool,
-    pub(in crate::execution) ready: VecDeque<u64>,
-    pub(in crate::execution) selected: Option<u64>,
-    pub(in crate::execution) quantum: u8,
-    pub(in crate::execution) remaining_quantum: u8,
-    pub(in crate::execution) priority_skips: BTreeMap<u64, u16>,
-    pub(in crate::execution) next_thread_id: u64,
-    pub(in crate::execution) next_timer_sequence: u64,
-    pub(in crate::execution) failure: Option<SchedulerFailure>,
-    pub(in crate::execution) executed_steps: u64,
+    pub engine: IntMachine,
+    pub contexts: Vec<SchedulerContext>,
+    pub monitors: Vec<Option<MonitorRecord>>,
+    pub active_monitors: Vec<usize>,
+    pub has_class_init_waiters: bool,
+    pub ready: VecDeque<u64>,
+    pub selected: Option<u64>,
+    pub quantum: u8,
+    pub remaining_quantum: u8,
+    pub priority_skips: BTreeMap<u64, u16>,
+    pub next_thread_id: u64,
+    pub next_timer_sequence: u64,
+    pub failure: Option<SchedulerFailure>,
+    pub executed_steps: u64,
 }
 
 impl PartialEq for SchedulerMachine {

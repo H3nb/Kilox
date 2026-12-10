@@ -48,3 +48,10 @@ mod trace_diagnostics_tests;
 mod typed_reference_array_tests;
 mod weak_reference_tests;
 mod wide_local_tests;
+
+fn midp_fixture_bundles() -> [kilox::execution::ClasslibBundle; 2] {
+    [
+        kilox::execution::ClasslibBundle::Cldc,
+        kilox::midp_profile_bundle(),
+    ]
+}

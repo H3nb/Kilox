@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! NativeRegistry bindings for JSR-184 M3G 1.1 `Graphics3D`, executing on `kilox-host::Renderer3d`.
 
-mod draw;
-mod image;
-mod lighting;
+pub(crate) mod draw;
+pub(crate) mod image;
+pub(crate) mod lighting;
 
+use crate::profile::native_api::{self, m3g_pass, ClassId, NativeFault};
 use kilox_host::{
     BackgroundBlit, BackgroundRepeat, Clear3d, Point, Rect, RenderError3d, RenderTarget3d,
     RenderTargetId, Viewport3d,
 };
-use kilox_vm::execution::profile_native::{self, m3g_pass, ClassId, NativeFault};
 use kilox_vm::execution::{ExecutionError, IntMachine, Value};
 
 pub(super) use self::draw::draw_batch;
@@ -36,12 +36,12 @@ pub(super) fn bind_target(
         let prepared = m3g_pass::lcd_target(machine, g_val)?;
         let (clip, origin, dims) = (prepared.clip, prepared.origin, prepared.dimensions);
         if dims.0 > 1024 || dims.1 > 1024 {
-            if profile_native::tracing_graphics(machine) {
+            if native_api::tracing_graphics(machine) {
                 let msg = format!(
                     "M3G bindTarget rejected {}x{} (exceeds 1024x1024)",
                     dims.0, dims.1
                 );
-                profile_native::record_trace(machine, Some(frame_index), msg);
+                native_api::record_trace(machine, Some(frame_index), msg);
             }
             return Err(NativeFault::Guest(ClassId::IllegalArgumentException));
         }
@@ -83,8 +83,7 @@ pub(super) fn bind_target(
         (clip, origin)
     };
 
-    if let Ok([x, y, width, height, ..]) = profile_native::int_array_mut(machine, out_viewport_val)
-    {
+    if let Ok([x, y, width, height, ..]) = native_api::int_array_mut(machine, out_viewport_val) {
         *x = clip.origin.x.saturating_sub(origin.x);
         *y = clip.origin.y.saturating_sub(origin.y);
         *width = clip.width as i32;
@@ -105,7 +104,7 @@ pub(super) fn release_target(
         .and_then(|runtime| runtime.bound_target)
         .ok_or(RenderError3d::NoActiveTarget)?;
     let mut renderer =
-        profile_native::exchange_renderer(machine, None)?.ok_or(RenderError3d::NoActiveTarget)?;
+        native_api::exchange_renderer(machine, None)?.ok_or(RenderError3d::NoActiveTarget)?;
     let result = image::resolve_target(
         machine,
         &mut *renderer,
@@ -114,7 +113,7 @@ pub(super) fn release_target(
         img_fmt,
         img_pixels_val,
     );
-    profile_native::set_renderer(machine, renderer)?;
+    native_api::set_renderer(machine, renderer)?;
     if result.is_ok() {
         if let Some(runtime) = m3g_pass::runtime_mut(machine) {
             runtime.bound_target = None;

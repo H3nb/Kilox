@@ -2,8 +2,8 @@
 //! NativeRegistry bindings for Nokia UI 1.1 `DirectUtils` and `DirectGraphics`,
 //! backed directly by `kilox-graphics::nokia`.
 
-mod device;
-mod graphics;
+pub(crate) mod device;
+pub(crate) mod graphics;
 
 pub(super) use device::{
     clipboard_copy, device_flash_lights, device_get_user_inactivity_time,

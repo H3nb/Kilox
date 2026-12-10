@@ -12,21 +12,21 @@ use crate::execution::vm::{
 const CLASS: ClassId = ClassId::Reader;
 const NAME: &[u8] = b"java/io/Reader";
 const RANGE: &[u8] = b"([CII)I";
-pub(in crate::execution) const SKIP_LOCK_LOCAL: usize = 3;
+pub const SKIP_LOCK_LOCAL: usize = 3;
 const SKIP_READ_LENGTH_LOCAL: usize = 10;
 const SKIP_EXCEPTION_LOCAL: usize = 11;
 const PROTECTED: u16 = 0x0004;
 const PUBLIC: u16 = 0x0001;
 const ABSTRACT: u16 = 0x0400;
 
-pub(in crate::execution) fn generated_skip(method: &MethodProgram) -> bool {
+pub fn generated_skip(method: &MethodProgram) -> bool {
     method.owner == CLASS
         && !method.constructor
         && method.name == b"skip"
         && method.descriptor == b"(J)J"
 }
 
-pub(in crate::execution) fn register(environment: &mut ClassEnvironment) {
+pub fn register(environment: &mut ClassEnvironment) {
     environment.by_name.insert(NAME.to_vec(), CLASS);
     environment.bootstrap.push(ClassInfo {
         id: CLASS,
@@ -64,7 +64,7 @@ pub(in crate::execution) fn register(environment: &mut ClassEnvironment) {
     });
 }
 
-pub(in crate::execution) fn install_lock(
+pub fn install_lock(
     environment: &mut ClassEnvironment,
     fields: &mut Vec<FieldProgram>,
 ) -> Result<(), PrepareError> {
@@ -104,7 +104,7 @@ pub(in crate::execution) fn install_lock(
     Ok(())
 }
 
-pub(in crate::execution) fn enqueue(
+pub fn enqueue(
     index: usize,
     queue: &mut BundleMethodQueue<'_, '_>,
     pc: usize,

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use kilox::execution::midp::*;
 use kilox::execution::{IntMachine, IntProgram, Step, Value};
 
 const JAR: &[u8] = include_bytes!("../fixtures/sprite-layer-45_3.jar");

@@ -15,7 +15,7 @@ const PACKAGE: ClassId = ClassId::PackageInputStream;
 const ARRAY: ValueType = ValueType::Reference(ClassId::ByteArray);
 const RANGE: &[ValueType] = &[ARRAY, ValueType::Int, ValueType::Int];
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::execution) enum Call {
+pub enum Call {
     Read,
     ReadRange,
     Skip,
@@ -81,11 +81,11 @@ const COMMON: &[(&[u8], &[u8], Call, Call)] = &[
     (b"reset", b"()V", Call::BaseReset, Call::Reset),
 ];
 
-pub(in crate::execution) fn is_class(class: ClassId) -> bool {
+pub fn is_class(class: ClassId) -> bool {
     matches!(class, BASE | PACKAGE)
 }
 
-pub(in crate::execution) fn uses(program: &IntProgram) -> bool {
+pub fn uses(program: &IntProgram) -> bool {
     program.class_environment.class(PACKAGE).is_some()
         || program_references_class(program, is_class)
         || program.class_environment.users.iter().any(|class| {
@@ -95,10 +95,7 @@ pub(in crate::execution) fn uses(program: &IntProgram) -> bool {
         })
 }
 
-pub(in crate::execution) fn register_classes(
-    environment: &mut ClassEnvironment,
-    package_resources: bool,
-) {
+pub fn register_classes(environment: &mut ClassEnvironment, package_resources: bool) {
     for (id, name, parent) in [(BASE, b"java/io/InputStream".as_slice(), ClassId::Object)]
         .into_iter()
         .chain(package_resources.then_some((PACKAGE, super::package_input::NAME, BASE)))
@@ -168,11 +165,11 @@ fn resolve_call(owner: ClassId, name: &[u8], descriptor: &[u8]) -> Option<IoCall
     })
 }
 
-pub(in crate::execution) fn native_call(method: &MethodProgram) -> Option<IoCall> {
+pub fn native_call(method: &MethodProgram) -> Option<IoCall> {
     resolve_call(method.owner, &method.name, &method.descriptor)
 }
 
-pub(in crate::execution) fn enqueue_builtin(
+pub fn enqueue_builtin(
     owner: ClassId,
     index: usize,
     queue: &mut BundleMethodQueue<'_, '_>,

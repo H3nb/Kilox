@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use kilox::execution::midp::*;
 use kilox::execution::{IntMachine, IntProgram, ObjectId, SchedulerRunStop, Step, Value};
 use kilox::session::{CallbackEntry, HeadlessSession};
 use kilox::surface::Surface;
@@ -9,7 +10,16 @@ const SESSION_JAR: &[u8] = include_bytes!("../fixtures/reference-types-session-4
 const CLASS: &[u8] = b"ReferenceTypesProof";
 
 fn machine(entry: &[u8]) -> IntMachine {
-    IntMachine::new(IntProgram::prepare_class_bundle_from_jar(JAR, CLASS, entry, b"()I").unwrap())
+    IntMachine::new(
+        IntProgram::prepare_class_bundle_from_jar_with_classlibs(
+            JAR,
+            CLASS,
+            entry,
+            b"()I",
+            &super::midp_fixture_bundles(),
+        )
+        .unwrap(),
+    )
 }
 
 fn saved_object(vm: &IntMachine, field: &[u8]) -> ObjectId {

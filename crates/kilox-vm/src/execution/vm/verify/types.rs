@@ -2,7 +2,7 @@
 
 use super::super::*;
 
-pub(in crate::execution) fn merge_successor_state(
+pub fn merge_successor_state(
     instructions: &[Instruction],
     states: &mut [Option<FrameShape>],
     pending: &mut VecDeque<usize>,
@@ -62,7 +62,7 @@ pub(in crate::execution) fn merge_successor_state(
     Ok(())
 }
 
-pub(in crate::execution::vm) fn pop_type(
+pub fn pop_type(
     stack: &mut Vec<VerificationValue>,
     pc: usize,
 ) -> Result<VerificationValue, PrepareError> {
@@ -71,10 +71,7 @@ pub(in crate::execution::vm) fn pop_type(
         .ok_or_else(|| error(pc, PrepareErrorKind::StackUnderflow))
 }
 
-pub(in crate::execution::vm) fn invalidate_verifier_local_word(
-    locals: &mut [Option<VerificationValue>],
-    index: usize,
-) {
+pub fn invalidate_verifier_local_word(locals: &mut [Option<VerificationValue>], index: usize) {
     if index > 0 && locals[index - 1].is_some_and(VerificationValue::is_wide) {
         locals[index - 1] = None;
     }
@@ -84,7 +81,7 @@ pub(in crate::execution::vm) fn invalidate_verifier_local_word(
     locals[index] = None;
 }
 
-pub(in crate::execution::vm) fn store_verifier_local(
+pub fn store_verifier_local(
     locals: &mut [Option<VerificationValue>],
     index: usize,
     value: VerificationValue,
@@ -100,7 +97,7 @@ pub(in crate::execution::vm) fn store_verifier_local(
     }
 }
 
-pub(in crate::execution::vm) fn is_reference_value(value: VerificationValue) -> bool {
+pub fn is_reference_value(value: VerificationValue) -> bool {
     matches!(
         value,
         VerificationValue::Reference(_)
@@ -110,21 +107,21 @@ pub(in crate::execution::vm) fn is_reference_value(value: VerificationValue) -> 
     )
 }
 
-pub(in crate::execution::vm) fn is_initialized_reference(value: VerificationValue) -> bool {
+pub fn is_initialized_reference(value: VerificationValue) -> bool {
     matches!(
         value,
         VerificationValue::Reference(_) | VerificationValue::Null
     )
 }
 
-pub(in crate::execution::vm) fn is_uninitialized(value: VerificationValue) -> bool {
+pub fn is_uninitialized(value: VerificationValue) -> bool {
     matches!(
         value,
         VerificationValue::Uninitialized { .. } | VerificationValue::UninitializedThis(_)
     )
 }
 
-pub(in crate::execution::vm) fn assignable_to(
+pub fn assignable_to(
     value: VerificationValue,
     target: ValueType,
     environment: &ClassEnvironment,
@@ -145,9 +142,7 @@ pub(in crate::execution::vm) fn assignable_to(
     }
 }
 
-pub(in crate::execution::vm) fn verification_value_type(
-    value_type: ValueType,
-) -> VerificationValue {
+pub fn verification_value_type(value_type: ValueType) -> VerificationValue {
     match value_type {
         ValueType::Int => VerificationValue::Int,
         ValueType::Long => VerificationValue::Long,
@@ -157,7 +152,7 @@ pub(in crate::execution::vm) fn verification_value_type(
     }
 }
 
-pub(in crate::execution::vm) fn merge_reference(
+pub fn merge_reference(
     left: VerificationValue,
     right: VerificationValue,
     environment: &ClassEnvironment,
@@ -177,7 +172,7 @@ pub(in crate::execution::vm) fn merge_reference(
     }
 }
 
-pub(in crate::execution::vm) fn superclass(class: ClassId) -> Option<ClassId> {
+pub fn superclass(class: ClassId) -> Option<ClassId> {
     match class {
         ClassId::Object | ClassId::Runnable | ClassId::Enumeration => None,
         ClassId::Throwable
@@ -235,7 +230,7 @@ pub(in crate::execution::vm) fn superclass(class: ClassId) -> Option<ClassId> {
     }
 }
 
-pub(in crate::execution::vm) fn is_assignable(actual: ClassId, expected: ClassId) -> bool {
+pub fn is_assignable(actual: ClassId, expected: ClassId) -> bool {
     let mut current = Some(actual);
     while let Some(class) = current {
         if class == expected {
@@ -246,11 +241,11 @@ pub(in crate::execution::vm) fn is_assignable(actual: ClassId, expected: ClassId
     false
 }
 
-pub(in crate::execution::vm) fn is_throwable_class(class: ClassId) -> bool {
+pub fn is_throwable_class(class: ClassId) -> bool {
     is_assignable(class, ClassId::Throwable)
 }
 
-pub(in crate::execution) fn class_id_for_name(name: &[u8], guest_name: &[u8]) -> Option<ClassId> {
+pub fn class_id_for_name(name: &[u8], guest_name: &[u8]) -> Option<ClassId> {
     match name {
         b"java/lang/Object" => Some(ClassId::Object),
         math::CLASS_NAME => Some(ClassId::Math),
@@ -296,7 +291,7 @@ pub(in crate::execution) fn class_id_for_name(name: &[u8], guest_name: &[u8]) ->
     }
 }
 
-pub(in crate::execution) fn class_name(class: ClassId) -> Option<&'static str> {
+pub fn class_name(class: ClassId) -> Option<&'static str> {
     match class {
         ClassId::Object => Some("java.lang.Object"),
         ClassId::Runnable => Some("java.lang.Runnable"),

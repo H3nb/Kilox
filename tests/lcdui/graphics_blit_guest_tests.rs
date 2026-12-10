@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use kilox::execution::midp::*;
 use kilox::{
     archive::PackageArchive,
     classfile::parse_class,
@@ -52,8 +53,14 @@ fn final_pixels(screen: bool) -> [u32; 20] {
 
 fn prepare_from(jar: &[u8], entry: &[u8]) -> IntMachine {
     IntMachine::new(
-        IntProgram::prepare_class_bundle_from_jar(jar, b"GraphicsBlitProof", entry, b"()I")
-            .unwrap(),
+        IntProgram::prepare_class_bundle_from_jar_with_classlibs(
+            jar,
+            b"GraphicsBlitProof",
+            entry,
+            b"()I",
+            &super::midp_fixture_bundles(),
+        )
+        .unwrap(),
     )
 }
 fn prepare(entry: &[u8]) -> IntMachine {

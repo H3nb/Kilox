@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use kilox::execution::midp::*;
 use kilox::execution::{IntMachine, IntProgram, ObjectId, SchedulerRunStop, Step, Value};
 use kilox::session::{CallbackEntry, HeadlessSession, MidletRuntime, MidletState};
 use kilox::surface::Surface;

@@ -14,7 +14,7 @@ fn is_prepared_callback(method: &MethodProgram, environment: &ClassEnvironment) 
             || profile.callback_signature(method))
 }
 
-pub(in crate::execution) fn prepared_callback(
+pub fn prepared_callback(
     program: &IntProgram,
     receiver_class: ClassId,
     name: &[u8],
@@ -27,7 +27,7 @@ pub(in crate::execution) fn prepared_callback(
     is_prepared_callback(program.methods.get(method)?, environment).then_some(method)
 }
 
-pub(in crate::execution) fn argument_matches(
+pub fn argument_matches(
     value: Value,
     expected: ValueType,
     program: &IntProgram,

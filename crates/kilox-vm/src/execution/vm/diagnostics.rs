@@ -29,29 +29,29 @@ pub fn last_runtime_error_detail() -> Option<String> {
     LAST_RUNTIME_DETAIL.with(|cell| cell.borrow().clone())
 }
 
-pub(in crate::execution) fn clear_runtime_detail() {
+pub fn clear_runtime_detail() {
     LAST_RUNTIME_DETAIL.with(|cell| {
         *cell.borrow_mut() = None;
     });
 }
 
-pub(in crate::execution) fn record_runtime_detail(detail: impl Into<String>) {
+pub fn record_runtime_detail(detail: impl Into<String>) {
     LAST_RUNTIME_DETAIL.with(|cell| {
         *cell.borrow_mut() = Some(detail.into());
     });
 }
 
-pub(in crate::execution) fn clear_prepare_detail() {
+pub fn clear_prepare_detail() {
     LAST_PREPARE_DETAIL.with(|cell| {
         *cell.borrow_mut() = None;
     });
 }
 
-pub(in crate::execution) fn has_prepare_detail() -> bool {
+pub fn has_prepare_detail() -> bool {
     LAST_PREPARE_DETAIL.with(|cell| cell.borrow().is_some())
 }
 
-pub(in crate::execution) fn record_prepare_detail(detail: impl Into<String>) {
+pub fn record_prepare_detail(detail: impl Into<String>) {
     LAST_PREPARE_DETAIL.with(|cell| {
         let mut slot = cell.borrow_mut();
         if slot.is_none() {
@@ -60,18 +60,15 @@ pub(in crate::execution) fn record_prepare_detail(detail: impl Into<String>) {
     });
 }
 
-pub(in crate::execution) fn fmt_name(bytes: &[u8]) -> String {
+pub fn fmt_name(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-pub(in crate::execution) fn record_class_read_error(path: &str, err: ArchiveError) {
+pub fn record_class_read_error(path: &str, err: ArchiveError) {
     record_prepare_detail(format!("while reading class file '{path}': {err}"));
 }
 
-pub(in crate::execution) fn record_class_parse_error(
-    expected_name: Option<&[u8]>,
-    err: &ParseError,
-) {
+pub fn record_class_parse_error(expected_name: Option<&[u8]>, err: &ParseError) {
     if let Some(expected) = expected_name {
         record_prepare_detail(format!(
             "failed to parse class file '{}.class' at offset {}: {:?}",
@@ -82,17 +79,14 @@ pub(in crate::execution) fn record_class_parse_error(
     }
 }
 
-pub(in crate::execution) fn record_classlib_parse_error(entry_path: &str, err: &ParseError) {
+pub fn record_classlib_parse_error(entry_path: &str, err: &ParseError) {
     record_prepare_detail(format!(
         "failed to parse classlib file '{entry_path}' at offset {}: {:?}",
         err.offset, err.kind
     ));
 }
 
-pub(in crate::execution) fn record_class_name_error(
-    expected_name: Option<&[u8]>,
-    declared_name: Option<&[u8]>,
-) {
+pub fn record_class_name_error(expected_name: Option<&[u8]>, declared_name: Option<&[u8]>) {
     if let Some(expected) = expected_name {
         let detail = match declared_name {
             Some(declared) => format!(
@@ -111,7 +105,7 @@ pub(in crate::execution) fn record_class_name_error(
 
 /// Allocation-free RAII guard that captures the failing method and instruction
 /// constant-pool reference if `prepare_bundle_program` returns early with `Err`.
-pub(in crate::execution) struct MethodContextGuard<'a> {
+pub struct MethodContextGuard<'a> {
     class: &'a ClassFile<'a>,
     member_name: &'a [u8],
     member_desc: &'a [u8],
@@ -120,11 +114,7 @@ pub(in crate::execution) struct MethodContextGuard<'a> {
 }
 
 impl<'a> MethodContextGuard<'a> {
-    pub(in crate::execution) fn new(
-        class: &'a ClassFile<'a>,
-        member_name: &'a [u8],
-        member_desc: &'a [u8],
-    ) -> Self {
+    pub fn new(class: &'a ClassFile<'a>, member_name: &'a [u8], member_desc: &'a [u8]) -> Self {
         Self {
             class,
             member_name,
@@ -134,15 +124,15 @@ impl<'a> MethodContextGuard<'a> {
         }
     }
 
-    pub(in crate::execution) fn set_instruction(&mut self, pc: usize, op: Op) {
+    pub fn set_instruction(&mut self, pc: usize, op: Op) {
         self.active_instruction = Some((pc, op));
     }
 
-    pub(in crate::execution) fn clear_instruction(&mut self) {
+    pub fn clear_instruction(&mut self) {
         self.active_instruction = None;
     }
 
-    pub(in crate::execution) fn finish(mut self) {
+    pub fn finish(mut self) {
         self.completed = true;
     }
 }

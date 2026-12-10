@@ -1,0 +1,359 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+use std::collections::VecDeque;
+
+use kilox_host::audio::{
+    AacClip, LiveMidiEvent, MidiClip, Mp3Clip, PcmClip, MAX_DECODED_AUDIO_BYTES,
+    MAX_ENCODED_AUDIO_BYTES, MAX_LIVE_MIDI_BACKLOG, MAX_METADATA_ENTRIES, MAX_METADATA_KEY_BYTES,
+    MAX_METADATA_VALUE_BYTES,
+};
+
+use crate::execution::ObjectId;
+use crate::profile::midp_media as media;
+use crate::snapshot::{Decoder, Encoder, SnapshotError};
+use kilox_vm::execution::snapshot::objects::{
+    read_object_id_vec, read_opt_object_id, write_object_id_vec, write_opt_object_id,
+};
+
+const MAX_PLAYER_LISTENERS: usize = 8;
+const MAX_PLAYER_EVENTS: usize = 128;
+
+fn write_pcm_clip(enc: &mut Encoder<'_>, clip: &PcmClip) -> Result<(), SnapshotError> {
+    enc.write_u32(clip.rate)?;
+    enc.write_u16(clip.channels)?;
+    enc.write_usize(clip.samples.len())?;
+    enc.reserve(
+        clip.samples
+            .len()
+            .checked_mul(2)
+            .ok_or(SnapshotError::LimitExceeded)?,
+    )?;
+    for &sample in clip.samples.iter() {
+        enc.write_i16(sample)?;
+    }
+    Ok(())
+}
+
+fn read_pcm_clip(dec: &mut Decoder<'_>) -> Result<PcmClip, SnapshotError> {
+    let rate = dec.read_u32()?;
+    let channels = dec.read_u16()?;
+    if rate == 0 || !matches!(channels, 1 | 2) {
+        return Err(SnapshotError::InvalidState);
+    }
+    let max_samples = MAX_DECODED_AUDIO_BYTES / 2;
+    let len = dec.read_usize(max_samples)?;
+    let slice = dec.read_slice(len.checked_mul(2).ok_or(SnapshotError::LimitExceeded)?)?;
+    let mut samples = Vec::new();
+    samples
+        .try_reserve_exact(len)
+        .map_err(|_| SnapshotError::AllocationFailed)?;
+    for &b in slice.as_chunks::<2>().0 {
+        samples.push(i16::from_le_bytes(b));
+    }
+    Ok(PcmClip {
+        rate,
+        channels,
+        samples: samples.into_boxed_slice(),
+    })
+}
+
+pub(super) fn write_player(
+    enc: &mut Encoder<'_>,
+    player: &media::Player,
+) -> Result<(), SnapshotError> {
+    enc.write_u8(player.phase as u8)?;
+    write_opt_object_id(enc, player.source)?;
+    match &player.clip {
+        None => enc.write_u8(0)?,
+        Some(media::MediaClip::Wave(clip)) => {
+            enc.write_u8(1)?;
+            write_pcm_clip(enc, clip)?;
+        }
+        Some(media::MediaClip::Amr(clip)) => {
+            enc.write_u8(2)?;
+            write_pcm_clip(enc, clip)?;
+        }
+        Some(media::MediaClip::ToneSequence(clip)) => {
+            enc.write_u8(3)?;
+            write_pcm_clip(enc, clip)?;
+        }
+        Some(media::MediaClip::Midi(clip)) => {
+            enc.write_u8(4)?;
+            enc.write_len_bytes(&clip.bytes)?;
+            enc.write_u64(clip.fnv64)?;
+            enc.write_u64(clip.duration_nanos)?;
+        }
+        Some(media::MediaClip::Mp3(clip)) => {
+            enc.write_u8(5)?;
+            enc.write_len_bytes(&clip.bytes)?;
+            enc.write_u64(clip.fnv64)?;
+            enc.write_u32(clip.sample_rate_hz)?;
+            enc.write_u16(clip.channels)?;
+            enc.write_u64(clip.duration_nanos)?;
+        }
+        Some(media::MediaClip::Aac(clip)) => {
+            enc.write_u8(6)?;
+            enc.write_len_bytes(&clip.bytes)?;
+            enc.write_u64(clip.fnv64)?;
+            enc.write_u32(clip.sample_rate_hz)?;
+            enc.write_u16(clip.channels)?;
+            enc.write_u64(clip.duration_nanos)?;
+            enc.write_bool(clip.is_isobmff)?;
+        }
+        Some(media::MediaClip::MidiDevice) => enc.write_u8(7)?,
+    }
+    enc.write_u64(player.position)?;
+    enc.write_u64(player.anchor)?;
+    enc.write_i32(player.loops)?;
+    enc.write_i32(player.remaining)?;
+    enc.write_i32(player.volume)?;
+    enc.write_bool(player.muted)?;
+    enc.write_i32(player.rate_milli)?;
+    enc.write_i32(player.tempo_milli)?;
+    enc.write_i32(player.pitch_milli)?;
+    enc.write_bool(player.stop_time.is_some())?;
+    if let Some(stop_time) = player.stop_time {
+        enc.write_u64(stop_time)?;
+    }
+    enc.write_usize(player.metadata.len())?;
+    for (key, value) in player.metadata.iter() {
+        enc.write_len_bytes(key.as_bytes())?;
+        enc.write_len_bytes(value.as_bytes())?;
+    }
+
+    match &player.midi_state {
+        None => enc.write_bool(false)?,
+        Some(midi) => {
+            enc.write_bool(true)?;
+            let (vol, bank, prog, next_seq, events) = midi.snapshot_parts();
+            enc.write_bytes(vol)?;
+            for &b in bank {
+                enc.write_u16(b)?;
+            }
+            enc.write_bytes(prog)?;
+            enc.write_u64(next_seq)?;
+            enc.write_usize(events.len())?;
+            for ev in events {
+                enc.write_u64(ev.seq)?;
+                enc.write_u8(ev.channel)?;
+                enc.write_u8(ev.command)?;
+                enc.write_u8(ev.data1)?;
+                enc.write_u8(ev.data2)?;
+            }
+        }
+    }
+
+    write_object_id_vec(enc, &player.events.listeners)?;
+    enc.write_usize(player.events.pending.len())?;
+    for delivery in &player.events.pending {
+        enc.write_u8(delivery.kind as u8)?;
+        enc.write_u64(delivery.position)?;
+        enc.write_var_u64(delivery.listener.0)?;
+    }
+    enc.write_bool(player.events.active.is_some())?;
+    if let Some(active) = player.events.active {
+        enc.write_u64(active)?;
+    }
+    match player.events.source_cleanup {
+        None => enc.write_bool(false)?,
+        Some(cleanup) => {
+            enc.write_bool(true)?;
+            enc.write_var_u64(cleanup.source.0)?;
+            enc.write_bool(cleanup.context.is_some())?;
+            if let Some(ctx) = cleanup.context {
+                enc.write_u64(ctx)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn read_player(dec: &mut Decoder<'_>) -> Result<media::Player, SnapshotError> {
+    let phase = match dec.read_u8()? {
+        0 => media::PlayerPhase::Closed,
+        1 => media::PlayerPhase::Unrealized,
+        2 => media::PlayerPhase::Realized,
+        3 => media::PlayerPhase::Prefetched,
+        4 => media::PlayerPhase::Started,
+        _ => return Err(SnapshotError::CorruptData),
+    };
+    let source = read_opt_object_id(dec)?;
+    let clip = match dec.read_u8()? {
+        0 => None,
+        1 => Some(media::MediaClip::Wave(read_pcm_clip(dec)?)),
+        2 => Some(media::MediaClip::Amr(read_pcm_clip(dec)?)),
+        3 => Some(media::MediaClip::ToneSequence(read_pcm_clip(dec)?)),
+        4 => {
+            let bytes = dec.read_len_bytes(MAX_ENCODED_AUDIO_BYTES)?;
+            let fnv64 = dec.read_u64()?;
+            let duration_nanos = dec.read_u64()?;
+            Some(media::MediaClip::Midi(MidiClip {
+                bytes: bytes.into_boxed_slice(),
+                fnv64,
+                duration_nanos,
+            }))
+        }
+        5 => {
+            let bytes = dec.read_len_bytes(MAX_ENCODED_AUDIO_BYTES)?;
+            let fnv64 = dec.read_u64()?;
+            let sample_rate_hz = dec.read_u32()?;
+            let channels = dec.read_u16()?;
+            let duration_nanos = dec.read_u64()?;
+            Some(media::MediaClip::Mp3(Mp3Clip {
+                bytes: bytes.into_boxed_slice(),
+                fnv64,
+                sample_rate_hz,
+                channels,
+                duration_nanos,
+            }))
+        }
+        6 => {
+            let bytes = dec.read_len_bytes(MAX_ENCODED_AUDIO_BYTES)?;
+            let fnv64 = dec.read_u64()?;
+            let sample_rate_hz = dec.read_u32()?;
+            let channels = dec.read_u16()?;
+            let duration_nanos = dec.read_u64()?;
+            let is_isobmff = dec.read_bool()?;
+            Some(media::MediaClip::Aac(AacClip {
+                bytes: bytes.into_boxed_slice(),
+                fnv64,
+                sample_rate_hz,
+                channels,
+                duration_nanos,
+                is_isobmff,
+            }))
+        }
+        7 => Some(media::MediaClip::MidiDevice),
+        _ => return Err(SnapshotError::CorruptData),
+    };
+    let position = dec.read_u64()?;
+    let anchor = dec.read_u64()?;
+    let loops = dec.read_i32()?;
+    let remaining = dec.read_i32()?;
+    let volume = dec.read_i32()?;
+    let muted = dec.read_bool()?;
+    let rate_milli = dec.read_i32()?;
+    let tempo_milli = dec.read_i32()?;
+    let pitch_milli = dec.read_i32()?;
+    let stop_time = if dec.read_bool()? {
+        Some(dec.read_u64()?)
+    } else {
+        None
+    };
+    let metadata_len = dec.read_usize(MAX_METADATA_ENTRIES)?;
+    let mut metadata = Vec::new();
+    metadata
+        .try_reserve_exact(metadata_len)
+        .map_err(|_| SnapshotError::AllocationFailed)?;
+    for _ in 0..metadata_len {
+        let key_bytes = dec.read_len_bytes(MAX_METADATA_KEY_BYTES)?;
+        let val_bytes = dec.read_len_bytes(MAX_METADATA_VALUE_BYTES)?;
+        let key = String::from_utf8(key_bytes).map_err(|_| SnapshotError::CorruptData)?;
+        let val = String::from_utf8(val_bytes).map_err(|_| SnapshotError::CorruptData)?;
+        metadata.push((key.into_boxed_str(), val.into_boxed_str()));
+    }
+
+    let midi_state = if dec.read_bool()? {
+        let vol = dec.read_array::<16>()?;
+        let mut bank = [0u16; 16];
+        for slot in &mut bank {
+            *slot = dec.read_u16()?;
+        }
+        let prog = dec.read_array::<16>()?;
+        let next_seq = dec.read_u64()?;
+        let event_count = dec.read_usize(MAX_LIVE_MIDI_BACKLOG + 1)?;
+        let mut events = Vec::new();
+        events
+            .try_reserve_exact(event_count)
+            .map_err(|_| SnapshotError::AllocationFailed)?;
+        for _ in 0..event_count {
+            events.push(LiveMidiEvent {
+                seq: dec.read_u64()?,
+                channel: dec.read_u8()?,
+                command: dec.read_u8()?,
+                data1: dec.read_u8()?,
+                data2: dec.read_u8()?,
+            });
+        }
+        let state = media::MidiDeviceState::from_snapshot_parts(vol, bank, prog, next_seq, events)
+            .ok_or(SnapshotError::InvalidState)?;
+        Some(Box::new(state))
+    } else {
+        None
+    };
+
+    let listeners = read_object_id_vec(dec, MAX_PLAYER_LISTENERS)?;
+    let pending_len = dec.read_usize(MAX_PLAYER_EVENTS)?;
+    let mut pending = VecDeque::new();
+    pending
+        .try_reserve_exact(pending_len)
+        .map_err(|_| SnapshotError::AllocationFailed)?;
+    for _ in 0..pending_len {
+        let kind = match dec.read_u8()? {
+            0 => media::EventKind::Started,
+            1 => media::EventKind::Stopped,
+            2 => media::EventKind::End,
+            3 => media::EventKind::Closed,
+            4 => media::EventKind::Volume,
+            5 => media::EventKind::Error,
+            6 => media::EventKind::StoppedAtTime,
+            _ => return Err(SnapshotError::CorruptData),
+        };
+        let pos = dec.read_u64()?;
+        let listener = dec.read_var_u64()?;
+        if listener == 0 {
+            return Err(SnapshotError::InvalidState);
+        }
+        pending.push_back(media::EventDelivery {
+            kind,
+            position: pos,
+            listener: ObjectId(listener),
+        });
+    }
+    let active = if dec.read_bool()? {
+        Some(dec.read_u64()?)
+    } else {
+        None
+    };
+    let source_cleanup = if dec.read_bool()? {
+        let cleanup_source = dec.read_var_u64()?;
+        if cleanup_source == 0 {
+            return Err(SnapshotError::InvalidState);
+        }
+        let context = if dec.read_bool()? {
+            Some(dec.read_u64()?)
+        } else {
+            None
+        };
+        Some(media::SourceCleanup {
+            source: ObjectId(cleanup_source),
+            context,
+        })
+    } else {
+        None
+    };
+
+    Ok(media::Player {
+        phase,
+        source,
+        clip,
+        position,
+        anchor,
+        loops,
+        remaining,
+        volume,
+        muted,
+        rate_milli,
+        tempo_milli,
+        pitch_milli,
+        stop_time,
+        metadata: metadata.into_boxed_slice(),
+        midi_state,
+        events: media::PlayerEvents {
+            listeners,
+            pending,
+            active,
+            source_cleanup,
+        },
+    })
+}

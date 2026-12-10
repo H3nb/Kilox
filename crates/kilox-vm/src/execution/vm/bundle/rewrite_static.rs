@@ -11,7 +11,7 @@ const ACC_SUPER: u16 = 0x0020;
 const ACC_NATIVE: u16 = 0x0100;
 
 #[allow(unused_variables, clippy::too_many_arguments)]
-pub(in crate::execution) fn rewrite_invoke_static<'bytes>(
+pub fn rewrite_invoke_static<'bytes>(
     state: &mut BundleCompileState<'_, 'bytes>,
     class: &ClassFile<'bytes>,
     owner: ClassId,
@@ -222,7 +222,7 @@ pub(in crate::execution) fn rewrite_invoke_static<'bytes>(
 }
 
 #[allow(unused_variables, clippy::too_many_arguments)]
-pub(in crate::execution) fn rewrite_invoke_special<'bytes>(
+pub fn rewrite_invoke_special<'bytes>(
     state: &mut BundleCompileState<'_, 'bytes>,
     class: &ClassFile<'bytes>,
     owner: ClassId,

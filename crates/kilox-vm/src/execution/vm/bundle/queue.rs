@@ -2,14 +2,14 @@
 
 use super::super::*;
 
-pub(in crate::execution) struct BundleMethodReference<'bytes> {
-    pub(in crate::execution) owner: &'bytes [u8],
-    pub(in crate::execution) name: &'bytes [u8],
-    pub(in crate::execution) descriptor: &'bytes [u8],
-    pub(in crate::execution) interface: bool,
+pub struct BundleMethodReference<'bytes> {
+    pub owner: &'bytes [u8],
+    pub name: &'bytes [u8],
+    pub descriptor: &'bytes [u8],
+    pub interface: bool,
 }
 
-pub(in crate::execution) fn bundle_method_reference<'bytes>(
+pub fn bundle_method_reference<'bytes>(
     class: &ClassFile<'bytes>,
     cp_index: u16,
     pc: usize,
@@ -48,9 +48,7 @@ pub(in crate::execution) fn bundle_method_reference<'bytes>(
     })
 }
 
-pub(in crate::execution) fn bundle_hierarchy_order(
-    environment: &ClassEnvironment,
-) -> Result<Vec<usize>, PrepareError> {
+pub fn bundle_hierarchy_order(environment: &ClassEnvironment) -> Result<Vec<usize>, PrepareError> {
     let count = environment.users.len();
     let mut remaining_parents = vec![0; count];
     let mut dependents = vec![Vec::new(); count];
@@ -83,7 +81,7 @@ pub(in crate::execution) fn bundle_hierarchy_order(
     Ok(order)
 }
 
-pub(in crate::execution) fn bundle_method_shape(
+pub fn bundle_method_shape(
     class: &ClassFile<'_>,
     member: &Member<'_>,
     environment: &ClassEnvironment,
@@ -126,18 +124,18 @@ pub(in crate::execution) fn bundle_method_shape(
     Ok((parameters, return_type, catch_classes))
 }
 
-pub(in crate::execution) struct BundleMethodQueue<'a, 'bytes> {
-    pub(in crate::execution) class_files: &'a [ClassFile<'bytes>],
-    pub(in crate::execution) environment: &'a mut ClassEnvironment,
-    pub(in crate::execution) methods: &'a mut Vec<Option<MethodProgram>>,
-    pub(in crate::execution) queued: &'a mut VecDeque<(ClassId, usize)>,
-    pub(in crate::execution) method_ids: &'a mut BTreeMap<(ClassId, usize), usize>,
-    pub(in crate::execution) user_method_count: &'a mut usize,
-    pub(in crate::execution) fields: &'a mut Vec<FieldProgram>,
-    pub(in crate::execution) call_sites: &'a mut Vec<CallSiteProgram>,
+pub struct BundleMethodQueue<'a, 'bytes> {
+    pub class_files: &'a [ClassFile<'bytes>],
+    pub environment: &'a mut ClassEnvironment,
+    pub methods: &'a mut Vec<Option<MethodProgram>>,
+    pub queued: &'a mut VecDeque<(ClassId, usize)>,
+    pub method_ids: &'a mut BTreeMap<(ClassId, usize), usize>,
+    pub user_method_count: &'a mut usize,
+    pub fields: &'a mut Vec<FieldProgram>,
+    pub call_sites: &'a mut Vec<CallSiteProgram>,
 }
 
-pub(in crate::execution) fn enqueue_bundle_method(
+pub fn enqueue_bundle_method(
     owner: ClassId,
     member_index: usize,
     queue: &mut BundleMethodQueue<'_, '_>,
@@ -234,7 +232,7 @@ pub(in crate::execution) fn enqueue_bundle_method(
     Ok(method_id)
 }
 
-pub(in crate::execution) fn supported_method_arguments(
+pub fn supported_method_arguments(
     class: &ClassFile<'_>,
     member: &Member<'_>,
 ) -> Result<usize, PrepareError> {

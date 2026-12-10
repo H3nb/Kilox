@@ -52,7 +52,7 @@ impl SchedulerMachine {
         self.engine.method_owner_name(frame.method)
     }
 
-    pub(in crate::execution) fn object_id(&self, handle: HostObjectHandle) -> Option<ObjectId> {
+    pub fn object_id(&self, handle: HostObjectHandle) -> Option<ObjectId> {
         self.engine.resolve_host_handle(handle)
     }
 

@@ -4,17 +4,16 @@
 //! Grounded in JVMS Second Edition §§3.6, 3.6.5, 3.9, 3.10, 4.7.3, 4.9.2, 4.9.4,
 //! 5.5 and chapter 6.
 
-mod cldc;
-mod midp_arena;
-mod midp_media;
-mod midp_net_rms;
-mod midp_profile;
-mod midp_ui;
-mod natives;
+#[doc(hidden)]
+pub mod cldc;
+#[doc(hidden)]
+pub mod natives;
 #[doc(hidden)]
 pub mod profile_native;
-mod snapshot;
-mod vm;
+#[doc(hidden)]
+pub mod snapshot;
+#[doc(hidden)]
+pub mod vm;
 
 #[cfg(test)]
 #[path = "../tests/unit/interpreter_parity.rs"]
@@ -23,14 +22,6 @@ mod interpreter_parity;
 #[path = "../tests/unit/execution.rs"]
 mod tests;
 
-pub use midp_media::{
-    LiveMidiEvent, PlayingAac, PlayingAudio, PlayingLiveMidi, PlayingMidi, PlayingMp3,
-};
-pub use midp_net_rms::{RmsMutation, RmsServiceError};
-pub use midp_ui::{
-    ChoiceGroupKind, DisplayChoiceElement, DisplayChoiceGroup, DisplayCommand, DisplayList,
-    DisplayListKind, DisplayTextField,
-};
 pub use snapshot::{
     read_activation_error, read_object_id, read_scheduler_failure_unchecked,
     write_activation_error, write_object_id, write_scheduler_failure, StagedSchedulerSnapshot,
@@ -50,6 +41,7 @@ pub use vm::{
     StaticFieldEntry, Step, ThrowableTraceFrame, TraceCategory, TraceEvent, TraceMask, Value,
     WatchAddress, DEFAULT_TRACE_CAPACITY,
 };
+pub use vm::{RmsMutation, RmsServiceError};
 
 // Host policy: one run call cannot monopolize the caller indefinitely.
 pub const MAX_RUN_STEPS: usize = 65_536;
@@ -62,8 +54,3 @@ pub const MIDLET_SCHEDULER_QUANTUM: u8 = 255;
 
 #[doc(hidden)]
 pub use vm::ProfileFactory;
-
-#[doc(hidden)]
-pub fn bundle_profile_factory() -> ProfileFactory {
-    midp_profile::factory()
-}

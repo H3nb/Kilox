@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use kilox::execution::midp::*;
 use kilox::{
     execution::{HostObjectHandle, SchedulerActivationError, Value},
     session::{MidletError, MidletRuntime, MidletState},

@@ -13,13 +13,13 @@ use crate::execution::vm::{heap_object, ArrayKind, IntMachine, Op, Step};
 mod binding;
 mod dispatch;
 
-pub(in crate::execution) use binding::{
+pub use binding::{
     enqueue_builtin, ensure_fields, is_class, native_call, register_classes, uses, virtual_site,
 };
-pub(in crate::execution) use dispatch::allocation_need;
+pub use dispatch::allocation_need;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::execution) enum IoCall {
+pub enum IoCall {
     Input(byte_input::Call),
     PackageInput(byte_input::Call),
     WriteByte,
@@ -28,7 +28,7 @@ pub(in crate::execution) enum IoCall {
     CheckRange,
 }
 impl IoCall {
-    pub(in crate::execution) fn owner(self) -> ClassId {
+    pub fn owner(self) -> ClassId {
         if let Self::Input(call) = self {
             return call.owner();
         }
@@ -41,7 +41,7 @@ impl IoCall {
             ClassId::StandardOutputSink
         }
     }
-    pub(in crate::execution) fn parameters(self) -> &'static [ValueType] {
+    pub fn parameters(self) -> &'static [ValueType] {
         match self {
             Self::Input(call) | Self::PackageInput(call) => call.parameters(),
             Self::WriteByte => &[ValueType::Int],
@@ -53,7 +53,7 @@ impl IoCall {
             _ => &[],
         }
     }
-    pub(in crate::execution) fn result(self) -> Option<ValueType> {
+    pub fn result(self) -> Option<ValueType> {
         match self {
             Self::Input(call) | Self::PackageInput(call) => call.result(),
             _ => None,
@@ -61,7 +61,7 @@ impl IoCall {
     }
 }
 
-pub(super) enum IoFault {
+pub(crate) enum IoFault {
     Guest(ClassId),
     Host(ExecutionError),
 }
@@ -138,7 +138,7 @@ fn ensure_closed_field(
     rebuild_instance_layouts(environment, fields)
 }
 
-pub(in crate::execution) fn integer(value: Value) -> i32 {
+pub fn integer(value: Value) -> i32 {
     let Value::Int(value) = value else {
         unreachable!("validated integer argument")
     };

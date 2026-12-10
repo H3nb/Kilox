@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{byte_input, standard_streams};
-use crate::execution::vm::MidpClass;
 use crate::execution::vm::{
     bootstrap_super_constructor, enqueue_bundle_method, error, object_methods,
     parse_reference_descriptor_in, rebuild_instance_layouts, reject_protected_guest_call,
@@ -73,11 +72,11 @@ impl IoMethod {
     }
 }
 
-pub(in crate::execution) fn is_class(class: ClassId) -> bool {
+pub fn is_class(class: ClassId) -> bool {
     matches!(class, ClassId::OutputStream | ClassId::StandardOutputSink)
 }
 
-pub(in crate::execution) fn uses(program: &IntProgram) -> bool {
+pub fn uses(program: &IntProgram) -> bool {
     standard_streams::has_standard(&program.class_environment)
         || program_references_class(program, is_class)
         || program.fields.iter().any(|field| is_class(field.owner))
@@ -88,7 +87,7 @@ pub(in crate::execution) fn uses(program: &IntProgram) -> bool {
         })
 }
 
-pub(in crate::execution) fn register_classes(environment: &mut ClassEnvironment) {
+pub fn register_classes(environment: &mut ClassEnvironment) {
     for (id, name, superclass, abstract_class) in [
         (
             ClassId::OutputStream,
@@ -136,7 +135,7 @@ pub(in crate::execution) fn register_classes(environment: &mut ClassEnvironment)
     }
 }
 
-pub(in crate::execution) fn ensure_fields(
+pub fn ensure_fields(
     environment: &mut ClassEnvironment,
     fields: &mut Vec<FieldProgram>,
     pc: usize,
@@ -200,13 +199,13 @@ pub(super) fn method_kind(method: &MethodProgram) -> Option<IoMethod> {
             && !method.is_static
     })
 }
-pub(in crate::execution) fn native_call(method: &MethodProgram) -> Option<IoCall> {
+pub fn native_call(method: &MethodProgram) -> Option<IoCall> {
     method_kind(method)
         .and_then(IoMethod::call)
         .or_else(|| byte_input::native_call(method))
 }
 
-pub(in crate::execution) fn enqueue_builtin(
+pub fn enqueue_builtin(
     owner: ClassId,
     index: usize,
     queue: &mut BundleMethodQueue<'_, '_>,
@@ -259,7 +258,7 @@ pub(in crate::execution) fn enqueue_builtin(
     Ok(id)
 }
 
-pub(in crate::execution) fn virtual_site(
+pub fn virtual_site(
     queue: &mut BundleMethodQueue<'_, '_>,
     stream: ClassId,
     name: &[u8],
@@ -278,7 +277,11 @@ pub(in crate::execution) fn virtual_site(
                 || stream == ClassId::Throwable && queue.environment.is_throwable(class.id)
                 || class.id == ClassId::StandardOutputSink && !class.declared_fields.is_empty()
                 || class.id == ClassId::PackageInputStream
-                || class.id == queue.environment.midp_id(MidpClass::HttpInputStream)
+                || queue
+                    .environment
+                    .profile_factory
+                    .bootstrap()
+                    .includes_builtin_receiver(queue.environment, class)
         }))
         .chain(
             queue

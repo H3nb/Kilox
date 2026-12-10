@@ -9,25 +9,25 @@ const ACC_FINAL: u16 = 0x0010;
 const ACC_SYNCHRONIZED: u16 = 0x0020;
 const ACC_NATIVE: u16 = 0x0100;
 
-pub(in crate::execution) struct BundleCompileState<'a, 'bytes> {
-    pub(in crate::execution) class_files: &'a [ClassFile<'bytes>],
-    pub(in crate::execution) mode: BundleMode,
-    pub(in crate::execution) midlet: bool,
-    pub(in crate::execution) allow_session_services: bool,
-    pub(in crate::execution) entry_count: usize,
-    pub(in crate::execution) environment: &'a mut ClassEnvironment,
-    pub(in crate::execution) fields: &'a mut Vec<FieldProgram>,
-    pub(in crate::execution) methods: &'a mut Vec<Option<MethodProgram>>,
-    pub(in crate::execution) pending: &'a mut VecDeque<(ClassId, usize)>,
-    pub(in crate::execution) method_ids: &'a mut BTreeMap<(ClassId, usize), usize>,
-    pub(in crate::execution) user_method_count: &'a mut usize,
-    pub(in crate::execution) call_sites: &'a mut Vec<CallSiteProgram>,
-    pub(in crate::execution) stack_maps: &'a mut BTreeMap<usize, Vec<stack_map::Frame>>,
-    pub(in crate::execution) string_literals: &'a mut Vec<JavaString>,
-    pub(in crate::execution) reflection_callers: &'a mut std::collections::BTreeSet<ClassId>,
-    pub(in crate::execution) deferred: Option<&'a mut (dyn DeferredBundleMethods + 'static)>,
-    pub(in crate::execution) prepare_reflective_initializers: bool,
-    pub(in crate::execution) reflective_initializers_prepared: bool,
+pub struct BundleCompileState<'a, 'bytes> {
+    pub class_files: &'a [ClassFile<'bytes>],
+    pub mode: BundleMode,
+    pub midlet: bool,
+    pub allow_session_services: bool,
+    pub entry_count: usize,
+    pub environment: &'a mut ClassEnvironment,
+    pub fields: &'a mut Vec<FieldProgram>,
+    pub methods: &'a mut Vec<Option<MethodProgram>>,
+    pub pending: &'a mut VecDeque<(ClassId, usize)>,
+    pub method_ids: &'a mut BTreeMap<(ClassId, usize), usize>,
+    pub user_method_count: &'a mut usize,
+    pub call_sites: &'a mut Vec<CallSiteProgram>,
+    pub stack_maps: &'a mut BTreeMap<usize, Vec<stack_map::Frame>>,
+    pub string_literals: &'a mut Vec<JavaString>,
+    pub reflection_callers: &'a mut std::collections::BTreeSet<ClassId>,
+    pub deferred: Option<&'a mut (dyn DeferredBundleMethods + 'static)>,
+    pub prepare_reflective_initializers: bool,
+    pub reflective_initializers_prepared: bool,
 }
 
 pub(super) fn compile_queued_methods<'bytes>(

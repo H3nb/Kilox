@@ -9,9 +9,6 @@ mod exception_dispatch;
 mod exceptions_and_monitors;
 mod fields_access;
 mod fields_constructors;
-mod heap_and_gc;
-mod host_and_lifecycle;
-mod midp_ui_and_media;
 mod scheduler_and_threads;
 mod verifier_references;
 mod verifier_stack;
@@ -26,7 +23,6 @@ const GUEST_STATE_GRAPH: &[u8] =
     include_bytes!("../../../../tests/fixtures/compiled/GuestStateGraph.class");
 const CHECKPOINT_STATE: &[u8] =
     include_bytes!("../../../../tests/fixtures/compiled/CheckpointState.class");
-const HOST_REQUEST: &[u8] = include_bytes!("../../../../tests/fixtures/compiled/HostRequest.class");
 const NESTED_STATIC_CALLS: &[u8] =
     include_bytes!("../../../../tests/fixtures/compiled/NestedStaticCalls.class");
 const MONITOR_PROOF: &[u8] =
@@ -42,32 +38,6 @@ const RUNNABLE_PROOF: &[u8] =
     include_bytes!("../../../../tests/fixtures/compiled/RunnableProof.class");
 const RUNNABLE_ACTION: &[u8] =
     include_bytes!("../../../../tests/fixtures/compiled/RunnableAction.class");
-
-#[derive(Clone, Copy)]
-struct TestIdentityProvider {
-    owner: Result<HostIdentity, HostIdentityError>,
-    activation: Result<HostIdentity, HostIdentityError>,
-}
-
-impl HostIdentityProvider for TestIdentityProvider {
-    fn reserve_owner(&mut self) -> Result<HostIdentity, HostIdentityError> {
-        self.owner
-    }
-
-    fn reserve_activation(
-        &mut self,
-        _owner: HostIdentity,
-    ) -> Result<HostIdentity, HostIdentityError> {
-        self.activation
-    }
-}
-
-fn test_provider(owner: u8, activation: u8) -> TestIdentityProvider {
-    TestIdentityProvider {
-        owner: Ok(HostIdentity::new([owner; 16])),
-        activation: Ok(HostIdentity::new([activation; 16])),
-    }
-}
 
 fn bundle_fixture_classes<'a>() -> Vec<ClassFile<'a>> {
     [

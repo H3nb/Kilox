@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::classfile::{ClassFile, Constant};
 
-pub(in crate::execution) fn references(classes: &[ClassFile<'_>], names: &[&[u8]]) -> bool {
+pub fn references(classes: &[ClassFile<'_>], names: &[&[u8]]) -> bool {
     classes.iter().any(|class| {
         let uses_descriptor = |index| {
             class.utf8_bytes(index).is_some_and(|descriptor| {

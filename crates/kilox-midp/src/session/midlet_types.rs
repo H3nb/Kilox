@@ -4,6 +4,8 @@ use crate::archive::ArchiveLimits;
 use crate::descriptor::{DescriptorError, PackageMatchError};
 use crate::execution::{MidletNotification, ObjectId, SchedulerActivationError, SchedulerFailure};
 
+#[allow(unused_imports)]
+use crate::profile::extensions::*;
 /// Package and guest heap limits chosen by the host for a MIDlet.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct MidletLimits {

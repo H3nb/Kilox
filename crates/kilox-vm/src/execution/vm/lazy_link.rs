@@ -18,7 +18,7 @@ use std::collections::BTreeSet;
 
 use super::*;
 
-pub(super) fn is_valid_internal_class_name(name: &[u8]) -> bool {
+pub fn is_valid_internal_class_name(name: &[u8]) -> bool {
     !name.is_empty()
         && !name.contains(&b'.')
         && !name.contains(&b';')
@@ -31,7 +31,7 @@ pub(super) fn is_valid_internal_class_name(name: &[u8]) -> bool {
 /// Drops non-root guest classes whose superclass or implemented interfaces are
 /// not available in the VM + classlib + guest class set (iterated to a fixed
 /// point so subclasses of dropped adapters are also excluded).
-pub(super) fn filter_linkable_guest_classes<'a>(
+pub fn filter_linkable_guest_classes<'a>(
     guest_classes: &[ClassFile<'a>],
     classlib_classes: &[ClassFile<'a>],
     roots: &[(&[u8], &[u8], &[u8])],
@@ -86,7 +86,7 @@ pub(super) fn filter_linkable_guest_classes<'a>(
         .collect()
 }
 
-pub(super) fn parse_field_descriptor_in_mode(
+pub fn parse_field_descriptor_in_mode(
     descriptor: &[u8],
     environment: &ClassEnvironment,
     allow_unresolved: bool,
@@ -111,7 +111,7 @@ pub(super) fn parse_field_descriptor_in_mode(
     None
 }
 
-pub(super) fn parse_reference_descriptor_in_mode(
+pub fn parse_reference_descriptor_in_mode(
     signature: &[u8],
     environment: &ClassEnvironment,
     allow_unresolved: bool,
@@ -194,7 +194,7 @@ pub(super) type CatchClasses = Vec<Option<Option<ClassId>>>;
 /// Resolves exception-table catch classes. Returns `Some(None)` for catch-any
 /// (`catch_type == 0`), `Some(Some(id))` for a linked Throwable subclass, and
 /// `None` when `allow_unresolved` is true and the catch class is absent.
-pub(super) fn resolve_catch_classes(
+pub fn resolve_catch_classes(
     class: &ClassFile<'_>,
     member: &Member<'_>,
     descriptor: &[u8],
@@ -263,7 +263,7 @@ pub(super) fn resolve_catch_classes(
 /// `anewarray`, `multianewarray`). In `midlet` mode, references to absent
 /// classes defer resolution to runtime (`Op::InstanceOfMissing` returns `false`
 /// for `instanceof <missing>`; all other ops lower to `Op::LinkageError`).
-pub(super) fn rewrite_class_constant_op(
+pub fn rewrite_class_constant_op(
     op: Op,
     pc: usize,
     class: &ClassFile<'_>,
@@ -386,7 +386,7 @@ pub(super) fn rewrite_class_constant_op(
 }
 
 impl IntMachine {
-    pub(super) fn step_type_check(
+    pub fn step_type_check(
         &mut self,
         current: usize,
         op: Op,
@@ -447,7 +447,7 @@ impl IntMachine {
 /// entry point unconditionally reaches an unguarded `Op::LinkageError` along
 /// its straight-line entry prefix (no prior branches, virtual/native calls, or
 /// enclosing exception handlers).
-pub(super) fn check_midlet_entry_linkage(
+pub fn check_midlet_entry_linkage(
     methods: &[MethodProgram],
     root_ids: &[usize],
     environment: &ClassEnvironment,
@@ -479,7 +479,7 @@ pub(super) fn check_midlet_entry_linkage(
     Ok(())
 }
 
-pub(super) fn entry_unconditionally_fails_linkage(
+pub fn entry_unconditionally_fails_linkage(
     methods: &[MethodProgram],
     method_index: usize,
     visited_methods: &mut BTreeSet<usize>,
@@ -542,7 +542,7 @@ pub(super) fn entry_unconditionally_fails_linkage(
 }
 
 /// Decodes a JVMS `goto_w` (0xC8) 32-bit signed branch offset relative to `at`.
-pub(super) fn wide_branch_target(bytes: &[u8], at: usize) -> Result<usize, PrepareError> {
+pub fn wide_branch_target(bytes: &[u8], at: usize) -> Result<usize, PrepareError> {
     let b0 = operand(bytes, at, at + 1)?;
     let b1 = operand(bytes, at, at + 2)?;
     let b2 = operand(bytes, at, at + 3)?;
@@ -558,7 +558,7 @@ pub(super) fn wide_branch_target(bytes: &[u8], at: usize) -> Result<usize, Prepa
 /// Parses and orders bundle class files. In `MidletSession` mode, accepts
 /// mismatched `.class` archive paths (e.g. case-insensitive Windows repacking
 /// like `A.class` -> `a`) while preferring exact path matches on duplicates.
-pub(super) fn collect_parsed_classes<'a>(
+pub fn collect_parsed_classes<'a>(
     class_bytes: impl ExactSizeIterator<Item = (&'a [u8], Option<&'a [u8]>)>,
     midlet: bool,
 ) -> Result<Vec<ClassFile<'a>>, ReferenceProgramError> {
@@ -604,7 +604,7 @@ pub(super) fn collect_parsed_classes<'a>(
 /// Validates a method; in `MidletSession` mode, if a legacy preverifier
 /// `StackMap` is stale/corrupt (`StackMapTypeMismatch`), falls back to full
 /// JVMS dataflow verification without the stale hint.
-pub(super) fn validate_bundle_methods(
+pub fn validate_bundle_methods(
     methods: &[MethodProgram],
     fields: &[FieldProgram],
     environment: &ClassEnvironment,
@@ -657,7 +657,7 @@ pub(super) fn validate_bundle_methods(
     Ok(())
 }
 
-pub(super) fn record_stack_map_in_mode(
+pub fn record_stack_map_in_mode(
     stack_maps: &mut BTreeMap<usize, Vec<stack_map::Frame>>,
     method_id: usize,
     info: Option<&[u8]>,

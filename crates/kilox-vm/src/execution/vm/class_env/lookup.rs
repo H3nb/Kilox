@@ -2,7 +2,7 @@
 use super::super::*;
 
 impl super::ClassEnvironment {
-    pub(in crate::execution) fn register_profile_class(&mut self, mut info: ClassInfo) -> ClassId {
+    pub fn register_profile_class(&mut self, mut info: ClassInfo) -> ClassId {
         if let Some(id) = self.id_for_name(&info.name) {
             return id;
         }
@@ -14,7 +14,7 @@ impl super::ClassEnvironment {
         id
     }
 
-    pub(in crate::execution) fn class(&self, id: ClassId) -> Option<&ClassInfo> {
+    pub fn class(&self, id: ClassId) -> Option<&ClassInfo> {
         match id {
             ClassId::User(index) => self.users.get(usize::from(index)),
             ClassId::TypedArray(index) => self
@@ -25,7 +25,7 @@ impl super::ClassEnvironment {
         }
     }
 
-    pub(in crate::execution) fn class_mut(&mut self, id: ClassId) -> Option<&mut ClassInfo> {
+    pub fn class_mut(&mut self, id: ClassId) -> Option<&mut ClassInfo> {
         match id {
             ClassId::User(index) => self.users.get_mut(usize::from(index)),
             ClassId::TypedArray(index) => self
@@ -36,11 +36,11 @@ impl super::ClassEnvironment {
         }
     }
 
-    pub(in crate::execution) fn id_for_name(&self, name: &[u8]) -> Option<ClassId> {
+    pub fn id_for_name(&self, name: &[u8]) -> Option<ClassId> {
         self.by_name.get(name).copied()
     }
 
-    pub(in crate::execution) fn reference_component(&self, array: ClassId) -> Option<ClassId> {
+    pub fn reference_component(&self, array: ClassId) -> Option<ClassId> {
         match array {
             ClassId::ObjectArray => Some(ClassId::Object),
             ClassId::TypedArray(index) => {
@@ -50,7 +50,7 @@ impl super::ClassEnvironment {
         }
     }
 
-    pub(in crate::execution) fn reference_array_of(&self, component: ClassId) -> Option<ClassId> {
+    pub fn reference_array_of(&self, component: ClassId) -> Option<ClassId> {
         if component == ClassId::Object {
             Some(ClassId::ObjectArray)
         } else {
@@ -58,7 +58,7 @@ impl super::ClassEnvironment {
         }
     }
 
-    pub(in crate::execution) fn is_assignable(&self, actual: ClassId, expected: ClassId) -> bool {
+    pub fn is_assignable(&self, actual: ClassId, expected: ClassId) -> bool {
         if actual == expected
             || expected == ClassId::Object
                 && self.class(actual).is_some_and(|info| info.is_interface)
@@ -106,15 +106,11 @@ impl super::ClassEnvironment {
         false
     }
 
-    pub(in crate::execution) fn is_constructor_delegation(
-        &self,
-        owner: ClassId,
-        target: ClassId,
-    ) -> bool {
+    pub fn is_constructor_delegation(&self, owner: ClassId, target: ClassId) -> bool {
         owner == target || self.class(owner).and_then(|class| class.superclass) == Some(target)
     }
 
-    pub(in crate::execution) fn common_superclass(&self, left: ClassId, right: ClassId) -> ClassId {
+    pub fn common_superclass(&self, left: ClassId, right: ClassId) -> ClassId {
         if let (Some(left), Some(right)) = (
             self.reference_component(left),
             self.reference_component(right),
@@ -134,11 +130,7 @@ impl super::ClassEnvironment {
         ClassId::Object
     }
 
-    pub(in crate::execution) fn is_class_assignable(
-        &self,
-        actual: ClassId,
-        expected: ClassId,
-    ) -> bool {
+    pub fn is_class_assignable(&self, actual: ClassId, expected: ClassId) -> bool {
         let mut current = Some(actual);
         while let Some(class) = current {
             if class == expected {
@@ -149,15 +141,15 @@ impl super::ClassEnvironment {
         false
     }
 
-    pub(in crate::execution) fn is_throwable(&self, class: ClassId) -> bool {
+    pub fn is_throwable(&self, class: ClassId) -> bool {
         self.is_assignable(class, ClassId::Throwable)
     }
 
-    pub(in crate::execution) fn class_name(&self, id: ClassId) -> Option<&[u8]> {
+    pub fn class_name(&self, id: ClassId) -> Option<&[u8]> {
         self.class(id).map(|info| info.name.as_slice())
     }
 
-    pub(in crate::execution) fn declared_method(
+    pub fn declared_method(
         &self,
         owner: ClassId,
         name: &[u8],
@@ -169,7 +161,7 @@ impl super::ClassEnvironment {
             .find(|method| method.name == name && method.descriptor == descriptor)
     }
 
-    pub(in crate::execution) fn resolve_field(
+    pub fn resolve_field(
         &self,
         fields: &[FieldProgram],
         owner: ClassId,
@@ -211,7 +203,7 @@ impl super::ClassEnvironment {
     }
 }
 
-pub(in crate::execution) fn resolve_symbolic_method(
+pub fn resolve_symbolic_method(
     environment: &ClassEnvironment,
     owner: ClassId,
     name: &[u8],
@@ -254,7 +246,7 @@ pub(in crate::execution) fn resolve_symbolic_method(
     visit(environment, owner, name, descriptor, &mut Vec::new())
 }
 
-pub(in crate::execution) fn select_class_implementation(
+pub fn select_class_implementation(
     environment: &ClassEnvironment,
     receiver_class: ClassId,
     name: &[u8],
@@ -263,7 +255,7 @@ pub(in crate::execution) fn select_class_implementation(
     select_instance_method(environment, receiver_class, name, descriptor, None)
 }
 
-pub(in crate::execution) fn select_instance_method(
+pub fn select_instance_method(
     environment: &ClassEnvironment,
     receiver_class: ClassId,
     name: &[u8],
@@ -288,11 +280,11 @@ pub(in crate::execution) fn select_instance_method(
     None
 }
 
-pub(in crate::execution) fn is_callback_descriptor(descriptor: &[u8]) -> bool {
+pub fn is_callback_descriptor(descriptor: &[u8]) -> bool {
     matches!(descriptor, b"()V" | b"(I)V" | b"(Z)V" | b"(II)V")
 }
 
-pub(in crate::execution) fn callback_member(
+pub fn callback_member(
     environment: &ClassEnvironment,
     callback: &CallbackEntry<'_>,
 ) -> Result<(ClassId, usize), PrepareError> {
@@ -339,7 +331,7 @@ pub(in crate::execution) fn callback_member(
     Ok((owner, index))
 }
 
-pub(in crate::execution) fn is_host_callback_access(flags: u16) -> bool {
+pub fn is_host_callback_access(flags: u16) -> bool {
     const ACC_PUBLIC: u16 = 0x0001;
     const ACC_PROTECTED: u16 = 0x0004;
     const ACC_STATIC: u16 = 0x0008;
@@ -349,10 +341,7 @@ pub(in crate::execution) fn is_host_callback_access(flags: u16) -> bool {
         && flags & (ACC_STATIC | ACC_NATIVE | ACC_ABSTRACT) == 0
 }
 
-pub(in crate::execution) fn reject_protected_guest_call(
-    flags: u16,
-    pc: usize,
-) -> Result<(), PrepareError> {
+pub fn reject_protected_guest_call(flags: u16, pc: usize) -> Result<(), PrepareError> {
     if is_protected_method(flags) {
         return Err(error(
             pc,

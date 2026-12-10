@@ -6,7 +6,6 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used))]
 
 pub use kilox_classfile::{archive, classfile, descriptor};
-pub use kilox_graphics::graphics;
 pub use kilox_host::{presentation, surface};
 
 #[doc(hidden)]

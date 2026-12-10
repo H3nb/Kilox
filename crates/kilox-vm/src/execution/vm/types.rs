@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use crate::records::RecordError;
 
-pub(in crate::execution) static NEXT_HOST_OBJECT_SCOPE: AtomicU64 = AtomicU64::new(1);
+pub static NEXT_HOST_OBJECT_SCOPE: AtomicU64 = AtomicU64::new(1);
 
-pub(in crate::execution) fn next_host_object_scope() -> u64 {
+pub fn next_host_object_scope() -> u64 {
     NEXT_HOST_OBJECT_SCOPE
         .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
             current.checked_add(1)
@@ -12,20 +13,16 @@ pub(in crate::execution) fn next_host_object_scope() -> u64 {
         .expect("host object scope space exhausted")
 }
 
-pub(in crate::execution) fn is_system_arraycopy(
-    owner: &[u8],
-    name: &[u8],
-    descriptor: &[u8],
-) -> bool {
+pub fn is_system_arraycopy(owner: &[u8], name: &[u8], descriptor: &[u8]) -> bool {
     owner == SYSTEM_CLASS_NAME && name == b"arraycopy" && descriptor == SYSTEM_ARRAYCOPY_DESCRIPTOR
 }
 
-pub(in crate::execution) fn is_system_gc(owner: &[u8], name: &[u8], descriptor: &[u8]) -> bool {
+pub fn is_system_gc(owner: &[u8], name: &[u8], descriptor: &[u8]) -> bool {
     (owner, name, descriptor) == (b"java/lang/System".as_slice(), b"gc", b"()V")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::execution) enum BundleMode {
+pub enum BundleMode {
     Singleton,
     Scheduler,
     Session,
@@ -34,15 +31,15 @@ pub(in crate::execution) enum BundleMode {
 }
 
 #[derive(Clone, Copy)]
-pub(in crate::execution) struct BundleLimits {
-    pub(in crate::execution) classes: usize,
-    pub(in crate::execution) class_bytes: usize,
-    pub(in crate::execution) fields: usize,
-    pub(in crate::execution) methods: usize,
+pub struct BundleLimits {
+    pub classes: usize,
+    pub class_bytes: usize,
+    pub fields: usize,
+    pub methods: usize,
 }
 
 impl BundleLimits {
-    pub(in crate::execution) fn for_midlet(midlet: bool) -> Self {
+    pub fn for_midlet(midlet: bool) -> Self {
         if midlet {
             Self {
                 classes: 2_048,
@@ -83,10 +80,7 @@ pub enum CallbackArgument {
 }
 
 impl CallbackArgument {
-    pub(in crate::execution) fn into_owned(
-        self,
-        scope: u64,
-    ) -> Result<OwnedCallbackArgument, SchedulerActivationError> {
+    pub fn into_owned(self, scope: u64) -> Result<OwnedCallbackArgument, SchedulerActivationError> {
         Ok(match self {
             Self::None => OwnedCallbackArgument::None,
             Self::Int(value) => OwnedCallbackArgument::Int(value),
@@ -124,11 +118,7 @@ pub enum SessionService {
 }
 
 impl SessionService {
-    pub(in crate::execution) fn resolve(
-        class: &[u8],
-        name: &[u8],
-        descriptor: &[u8],
-    ) -> Option<Self> {
+    pub fn resolve(class: &[u8], name: &[u8], descriptor: &[u8]) -> Option<Self> {
         const SERVICES: &[u8] = b"org/j2mevm/probe/SessionServices";
         const STREAMS: &[u8] = b"org/j2mevm/probe/PackageStreams";
         const CLOCK: &[u8] = b"org/j2mevm/probe/SessionClock";
@@ -145,7 +135,7 @@ impl SessionService {
         }
     }
 
-    pub(in crate::execution) fn argument_count(self) -> usize {
+    pub fn argument_count(self) -> usize {
         match self {
             Self::SetPixel => 3,
             Self::PutRecordInt => 2,
@@ -273,7 +263,7 @@ pub enum MidletNotification {
 }
 
 impl MidletNotification {
-    pub(in crate::execution) fn resolve(name: &[u8], descriptor: &[u8]) -> Option<Self> {
+    pub fn resolve(name: &[u8], descriptor: &[u8]) -> Option<Self> {
         if descriptor != b"()V" {
             return None;
         }
@@ -286,15 +276,15 @@ impl MidletNotification {
     }
 }
 
-pub(in crate::execution) fn is_midlet_app_property(name: &[u8], descriptor: &[u8]) -> bool {
+pub fn is_midlet_app_property(name: &[u8], descriptor: &[u8]) -> bool {
     name == b"getAppProperty" && descriptor == b"(Ljava/lang/String;)Ljava/lang/String;"
 }
 
-pub(in crate::execution) fn is_midlet_platform_request(name: &[u8], descriptor: &[u8]) -> bool {
+pub fn is_midlet_platform_request(name: &[u8], descriptor: &[u8]) -> bool {
     name == b"platformRequest" && descriptor == b"(Ljava/lang/String;)Z"
 }
 
-pub(in crate::execution) fn references_midlet_platform_request(classes: &[ClassFile<'_>]) -> bool {
+pub fn references_midlet_platform_request(classes: &[ClassFile<'_>]) -> bool {
     classes.iter().any(|class| {
         class.constant_pool.iter().any(|constant| {
             let Constant::NameAndType {
@@ -377,7 +367,7 @@ pub enum PackageProgramError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct HostIdentity(pub(in crate::execution) [u8; 16]);
+pub struct HostIdentity(pub [u8; 16]);
 
 impl HostIdentity {
     pub const fn new(bytes: [u8; 16]) -> Self {
@@ -412,9 +402,9 @@ pub enum HostOperation {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HostToken {
-    pub(in crate::execution) owner: HostIdentity,
-    pub(in crate::execution) activation: HostIdentity,
-    pub(in crate::execution) sequence: u64,
+    pub owner: HostIdentity,
+    pub activation: HostIdentity,
+    pub sequence: u64,
 }
 
 impl HostToken {
@@ -472,4 +462,58 @@ pub enum HostEventError {
 pub enum HostTerminalOutcome {
     Failed(u16),
     Cancelled,
+}
+
+pub enum RmsMutation<'a> {
+    Create(&'a str),
+    DeleteStore(&'a str),
+    Add(&'a str, &'a [u8]),
+    Set(&'a str, u32, &'a [u8]),
+    DeleteRecord(&'a str, u32),
+}
+
+pub enum RmsServiceError {
+    Unavailable,
+    Record(RecordError),
+    Commit,
+}
+
+impl OwnedCallbackArgument {
+    #[doc(hidden)]
+    pub fn into_frame_arguments(self) -> (&'static [u8], [Value; 3], usize) {
+        match self {
+            Self::None => (b"()V", [Value::Null; 3], 0),
+            Self::Int(value) => (b"(I)V", [Value::Int(value), Value::Null, Value::Null], 1),
+            Self::Boolean(value) => (
+                b"(Z)V",
+                [Value::Int(i32::from(value)), Value::Null, Value::Null],
+                1,
+            ),
+            Self::IntPair(first, second) => (
+                b"(II)V",
+                [Value::Int(first), Value::Int(second), Value::Null],
+                2,
+            ),
+            Self::Graphics(id) => (
+                b"(Ljavax/microedition/lcdui/Graphics;)V",
+                [Value::Object(id), Value::Null, Value::Null],
+                1,
+            ),
+            Self::GraphicsSize(id, width, height) => (
+                b"(Ljavax/microedition/lcdui/Graphics;II)V",
+                [Value::Object(id), Value::Int(width), Value::Int(height)],
+                3,
+            ),
+            Self::Item(id) => (
+                b"(Ljavax/microedition/lcdui/Item;)V",
+                [Value::Object(id), Value::Null, Value::Null],
+                1,
+            ),
+            Self::Command(command, canvas) => (
+                b"(Ljavax/microedition/lcdui/Command;Ljavax/microedition/lcdui/Displayable;)V",
+                [Value::Object(command), Value::Object(canvas), Value::Null],
+                2,
+            ),
+        }
+    }
 }

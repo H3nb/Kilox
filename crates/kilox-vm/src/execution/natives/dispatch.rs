@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::execution::cldc::{double_text, legacy_charset, strings};
-use crate::execution::midp_media as media;
-use crate::execution::midp_net_rms::rms;
-use crate::execution::midp_ui::{alert, form_items};
 use crate::execution::vm::{
     out_of_memory, ClassId, ExecutionError, IntMachine, IntProgram, NativeFault,
     SessionServiceHandler, Value,
@@ -11,7 +8,7 @@ use crate::execution::vm::{
 
 use super::NativeId;
 
-pub(in crate::execution) fn invoke(
+pub fn invoke(
     id: NativeId,
     machine: &mut IntMachine,
     frame_index: usize,
@@ -19,7 +16,34 @@ pub(in crate::execution) fn invoke(
 ) -> Result<Option<Value>, NativeFault> {
     if matches!(
         id,
-        NativeId::NokiaCreateImage
+        NativeId::LcduiAlertPlaySound
+            | NativeId::LcduiEffectiveAlertTimeout
+            | NativeId::LcduiItemNotifyDirty
+            | NativeId::LcduiScreenNotifyDirty
+            | NativeId::LcduiSnapshotImage
+            | NativeId::MediaGetPitch
+            | NativeId::MediaGetRate
+            | NativeId::MediaGetStopTime
+            | NativeId::MediaGetTempo
+            | NativeId::MediaMetaDataKeys
+            | NativeId::MediaMetaDataValue
+            | NativeId::MediaMidiGetChannelVolume
+            | NativeId::MediaMidiGetProgram
+            | NativeId::MediaMidiLongEvent
+            | NativeId::MediaMidiSetChannelVolume
+            | NativeId::MediaMidiSetProgram
+            | NativeId::MediaMidiShortEvent
+            | NativeId::MediaSetPitch
+            | NativeId::MediaSetRate
+            | NativeId::MediaSetStopTime
+            | NativeId::MediaSetTempo
+            | NativeId::MediaToneSetSequence
+            | NativeId::NokiaSoundCreateData
+            | NativeId::NokiaSoundCreateFreq
+            | NativeId::RmsRecordIds
+            | NativeId::RmsStoreListeners
+            | NativeId::RmsStoreVersion
+            | NativeId::NokiaCreateImage
             | NativeId::NokiaSetArgbColor
             | NativeId::NokiaGetAlphaComponent
             | NativeId::NokiaDrawImage
@@ -162,43 +186,34 @@ pub(in crate::execution) fn invoke(
                 .ok_or(NativeFault::Guest(ClassId::NumberFormatException))?;
             Ok(Some(Value::Float(bits)))
         }
-        NativeId::MediaToneSetSequence => invoke_tone_set_sequence(machine, frame_index),
-        NativeId::MediaSetRate
-        | NativeId::MediaGetRate
-        | NativeId::MediaSetTempo
-        | NativeId::MediaGetTempo
-        | NativeId::MediaSetPitch
+        NativeId::LcduiAlertPlaySound
+        | NativeId::LcduiEffectiveAlertTimeout
+        | NativeId::LcduiItemNotifyDirty
+        | NativeId::LcduiScreenNotifyDirty
+        | NativeId::LcduiSnapshotImage
         | NativeId::MediaGetPitch
-        | NativeId::MediaMidiGetProgram
+        | NativeId::MediaGetRate
+        | NativeId::MediaGetStopTime
+        | NativeId::MediaGetTempo
+        | NativeId::MediaMetaDataKeys
+        | NativeId::MediaMetaDataValue
         | NativeId::MediaMidiGetChannelVolume
-        | NativeId::MediaMidiSetProgram
-        | NativeId::MediaMidiShortEvent
+        | NativeId::MediaMidiGetProgram
         | NativeId::MediaMidiLongEvent
         | NativeId::MediaMidiSetChannelVolume
+        | NativeId::MediaMidiSetProgram
+        | NativeId::MediaMidiShortEvent
+        | NativeId::MediaSetPitch
+        | NativeId::MediaSetRate
         | NativeId::MediaSetStopTime
-        | NativeId::MediaGetStopTime
-        | NativeId::MediaMetaDataKeys
-        | NativeId::MediaMetaDataValue => {
-            media::invoke_control_native(id, machine, frame_index, services)
-        }
-        NativeId::NokiaSoundCreateFreq => invoke_nokia_sound_freq(machine, frame_index),
-        NativeId::NokiaSoundCreateData => invoke_nokia_sound_data(machine, frame_index, services),
-        NativeId::RmsRecordIds | NativeId::RmsStoreVersion | NativeId::RmsStoreListeners => {
-            rms::invoke_native(id, machine, frame_index, services)
-        }
-        NativeId::LcduiItemNotifyDirty => {
-            let arg = machine
-                .frames
-                .get(frame_index)
-                .and_then(|frame| frame.locals.first().copied().flatten());
-            form_items::notify_item_dirty(machine, arg);
-            Ok(None)
-        }
-        NativeId::LcduiScreenNotifyDirty
-        | NativeId::LcduiSnapshotImage
-        | NativeId::LcduiEffectiveAlertTimeout
-        | NativeId::LcduiAlertPlaySound => alert::invoke_native(id, machine, frame_index, services),
-        NativeId::NokiaCreateImage
+        | NativeId::MediaSetTempo
+        | NativeId::MediaToneSetSequence
+        | NativeId::NokiaSoundCreateData
+        | NativeId::NokiaSoundCreateFreq
+        | NativeId::RmsRecordIds
+        | NativeId::RmsStoreListeners
+        | NativeId::RmsStoreVersion
+        | NativeId::NokiaCreateImage
         | NativeId::NokiaSetArgbColor
         | NativeId::NokiaGetAlphaComponent
         | NativeId::NokiaDrawImage
@@ -257,73 +272,7 @@ pub(in crate::execution) fn invoke(
     }
 }
 
-fn map_media_fault(fault: strings::StringFault) -> NativeFault {
-    match fault {
-        strings::StringFault::Guest(class) => NativeFault::Guest(class),
-        strings::StringFault::Host(reason) => NativeFault::Host(reason),
-    }
-}
-
-fn invoke_tone_set_sequence(
-    machine: &mut IntMachine,
-    frame_index: usize,
-) -> Result<Option<Value>, NativeFault> {
-    let locals = &machine.frames[frame_index].locals;
-    let Some(Value::Object(player_id)) = locals.first().copied().flatten() else {
-        return Err(NativeFault::Guest(ClassId::IllegalStateException));
-    };
-    let Some(Value::Object(seq_id)) = locals.get(1).copied().flatten() else {
-        return Err(NativeFault::Guest(ClassId::IllegalArgumentException));
-    };
-    let sequence = machine
-        .byte_array(seq_id)
-        .ok_or(ExecutionError::InvalidHeapState)?
-        .to_vec();
-    machine
-        .set_tone_sequence(player_id, &sequence)
-        .map_err(map_media_fault)?;
-    Ok(None)
-}
-
-fn invoke_nokia_sound_freq(
-    machine: &mut IntMachine,
-    frame_index: usize,
-) -> Result<Option<Value>, NativeFault> {
-    let locals = &machine.frames[frame_index].locals;
-    let Some(Value::Int(freq)) = locals.first().copied().flatten() else {
-        return Err(ExecutionError::InvalidHeapState.into());
-    };
-    let Some(Value::Long(duration)) = locals.get(1).copied().flatten() else {
-        return Err(ExecutionError::InvalidHeapState.into());
-    };
-    let player = machine
-        .create_nokia_freq_player(freq, duration)
-        .map_err(map_media_fault)?;
-    Ok(Some(player))
-}
-
-fn invoke_nokia_sound_data(
-    machine: &mut IntMachine,
-    frame_index: usize,
-    services: Option<&dyn SessionServiceHandler>,
-) -> Result<Option<Value>, NativeFault> {
-    let locals = &machine.frames[frame_index].locals;
-    let Some(Value::Object(data_id)) = locals.first().copied().flatten() else {
-        return Err(NativeFault::Guest(ClassId::NullPointerException));
-    };
-    let Some(Value::Int(format_type)) = locals.get(1).copied().flatten() else {
-        return Err(ExecutionError::InvalidHeapState.into());
-    };
-    let player = machine
-        .create_nokia_data_player(data_id, format_type, services)
-        .map_err(map_media_fault)?;
-    Ok(Some(player))
-}
-
-pub(in crate::execution) fn device_backlight_level(
-    program: &IntProgram,
-    statics: &[Value],
-) -> Option<u8> {
+pub fn device_backlight_level(program: &IntProgram, statics: &[Value]) -> Option<u8> {
     let bindings = program
         .class_environment
         .profile_factory
@@ -331,7 +280,7 @@ pub(in crate::execution) fn device_backlight_level(
     (bindings.backlight_level)(program, statics)
 }
 
-pub(in crate::execution) fn record_user_activity(machine: &mut IntMachine, now_nanos: u64) {
+pub fn record_user_activity(machine: &mut IntMachine, now_nanos: u64) {
     if let Some(bindings) = machine
         .program
         .class_environment

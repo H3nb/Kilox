@@ -2,6 +2,8 @@
 //! Opt-in VM diagnostic tracer controls forwarded through `HeadlessSession` and
 //! `MidletRuntime`.
 
+#[allow(unused_imports)]
+use crate::profile::extensions::*;
 use kilox_vm::execution::{TraceEvent, TraceMask};
 
 use super::{HeadlessSession, MidletRuntime};

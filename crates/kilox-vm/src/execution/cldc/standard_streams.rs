@@ -10,15 +10,15 @@ use crate::execution::vm::{
 };
 
 const SYSTEM: ClassId = ClassId::System;
-pub(in crate::execution) const STREAM_NAME: &[u8] = b"java/io/PrintStream";
+pub const STREAM_NAME: &[u8] = b"java/io/PrintStream";
 const SYSTEM_NAME: &[u8] = b"java/lang/System";
 const STREAM_DESCRIPTOR: &[u8] = b"Ljava/io/PrintStream;";
 const STANDARD_NAMES: [&[u8]; 2] = [b"out", b"err"];
-pub(in crate::execution) const MAX_STANDARD_SINK_BYTES: usize = 64 * 1024;
+pub const MAX_STANDARD_SINK_BYTES: usize = 64 * 1024;
 const TRACE_METHOD: &[u8] = b"printStackTrace";
 const TRACE_DESCRIPTOR: &[u8] = b"()V";
 
-pub(in crate::execution) fn has_standard(environment: &ClassEnvironment) -> bool {
+pub fn has_standard(environment: &ClassEnvironment) -> bool {
     environment.class(SYSTEM).is_some()
 }
 
@@ -152,7 +152,7 @@ fn stack_trace_referenced(
     }))
 }
 
-pub(in crate::execution) fn register(
+pub fn register(
     environment: &mut ClassEnvironment,
     classes: &[ClassFile<'_>],
 ) -> Result<(), PrepareError> {
@@ -194,7 +194,7 @@ pub(in crate::execution) fn register(
     Ok(())
 }
 
-pub(in crate::execution) fn trace_may_need_stream(classes: &[ClassFile<'_>]) -> bool {
+pub fn trace_may_need_stream(classes: &[ClassFile<'_>]) -> bool {
     classes.iter().any(|class| {
         class
             .constant_pool
@@ -204,7 +204,7 @@ pub(in crate::execution) fn trace_may_need_stream(classes: &[ClassFile<'_>]) -> 
     })
 }
 
-pub(in crate::execution) fn install_fields(
+pub fn install_fields(
     environment: &mut ClassEnvironment,
     fields: &mut Vec<FieldProgram>,
 ) -> Result<(), PrepareError> {
@@ -248,7 +248,7 @@ pub(in crate::execution) fn install_fields(
     Ok(())
 }
 
-pub(in crate::execution) fn install_standard(vm: &mut IntMachine) -> Result<(), ExecutionError> {
+pub fn install_standard(vm: &mut IntMachine) -> Result<(), ExecutionError> {
     let Some(class) = vm.program.class_environment.class(SYSTEM) else {
         return Ok(());
     };
@@ -303,7 +303,7 @@ pub(in crate::execution) fn install_standard(vm: &mut IntMachine) -> Result<(), 
     Ok(())
 }
 
-pub(in crate::execution) fn standard_error_field(
+pub fn standard_error_field(
     environment: &ClassEnvironment,
     fields: &[FieldProgram],
 ) -> Option<usize> {

@@ -9,15 +9,11 @@ use crate::archive::MAX_ENTRY_BYTES;
 use crate::class_library::string::JavaString;
 use crate::execution::cldc::{package_input, strings};
 use crate::execution::vm::{
-    ArrayKind, ClassId, ExecutionError, MidletHeapLimits, ObjectBody, ObjectId, TAG_DISPLAY,
-    TAG_FONT, TAG_FORM, TAG_GRAPHICS, TAG_IMAGE, TAG_PLAYER, TAG_RECORD_STORE,
+    ArrayKind, ClassId, ExecutionError, MidletHeapLimits, ObjectBody, ObjectId,
 };
 use crate::snapshot::{Decoder, Encoder, SnapshotError};
 
-pub(super) fn write_object_body(
-    enc: &mut Encoder<'_>,
-    body: &ObjectBody,
-) -> Result<(), SnapshotError> {
+pub fn write_object_body(enc: &mut Encoder<'_>, body: &ObjectBody) -> Result<(), SnapshotError> {
     match body {
         ObjectBody::Instance(fields) => {
             enc.write_u8(0)?;
@@ -159,7 +155,7 @@ pub(super) fn write_object_body(
     Ok(())
 }
 
-pub(super) fn read_object_body<'a, F>(
+pub fn read_object_body<'a, F>(
     dec: &mut Decoder<'_>,
     _class: ClassId,
     expected_fields: usize,
@@ -326,18 +322,6 @@ where
         }
         19 => {
             let tag = dec.read_u16()?;
-            if !matches!(
-                tag,
-                TAG_IMAGE
-                    | TAG_DISPLAY
-                    | TAG_FORM
-                    | TAG_PLAYER
-                    | TAG_RECORD_STORE
-                    | TAG_GRAPHICS
-                    | TAG_FONT
-            ) {
-                return Err(SnapshotError::CorruptData);
-            }
             let slot = dec.read_u32()?;
             Ok(ObjectBody::ProfileHandle { tag, slot })
         }

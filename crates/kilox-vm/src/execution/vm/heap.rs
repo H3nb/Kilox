@@ -21,12 +21,12 @@ fn hash_slot(id: u64, shift: u32) -> usize {
 
 /// Read-only object-index lookup abstraction allowing hot paths with
 /// `&ObjectHeap` to run in O(1) while cold raw-slice helpers keep compiling.
-pub(in crate::execution) trait ObjectLookup {
+pub trait ObjectLookup {
     fn find_index(&self, id: ObjectId) -> Option<usize>;
     fn as_records(&self) -> &[ObjectRecord];
 }
 
-pub(in crate::execution) trait ObjectLookupMut: ObjectLookup {
+pub trait ObjectLookupMut: ObjectLookup {
     fn as_records_mut(&mut self) -> &mut [ObjectRecord];
 }
 
@@ -77,7 +77,7 @@ impl ObjectLookupMut for Vec<ObjectRecord> {
 }
 
 #[derive(Debug, Clone)]
-pub(in crate::execution) struct ObjectHeap {
+pub struct ObjectHeap {
     records: Vec<ObjectRecord>,
     /// Power-of-2 open-addressed table storing `index + 1` (`0` = empty slot).
     /// Empty while `records` is densely aligned (`records[i].id.0 == i + 1`).
@@ -159,7 +159,7 @@ impl FromIterator<ObjectRecord> for ObjectHeap {
 }
 
 impl ObjectHeap {
-    pub(in crate::execution) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             records: Vec::new(),
             index: Vec::new(),
@@ -167,7 +167,7 @@ impl ObjectHeap {
         }
     }
 
-    pub(in crate::execution) fn from_vec(records: Vec<ObjectRecord>) -> Self {
+    pub fn from_vec(records: Vec<ObjectRecord>) -> Self {
         let dense = records
             .iter()
             .enumerate()
@@ -183,7 +183,7 @@ impl ObjectHeap {
         heap
     }
 
-    pub(in crate::execution) fn try_reserve(
+    pub fn try_reserve(
         &mut self,
         additional: usize,
     ) -> Result<(), std::collections::TryReserveError> {
@@ -191,7 +191,7 @@ impl ObjectHeap {
     }
 
     #[inline(always)]
-    pub(in crate::execution) fn index_of(&self, id: ObjectId) -> Option<usize> {
+    pub fn index_of(&self, id: ObjectId) -> Option<usize> {
         if id.0 == 0 {
             return None;
         }
@@ -213,7 +213,7 @@ impl ObjectHeap {
         }
     }
 
-    pub(in crate::execution) fn push(&mut self, record: ObjectRecord) {
+    pub fn push(&mut self, record: ObjectRecord) {
         let idx = self.records.len();
         let id = record.id.0;
         self.records.push(record);
@@ -230,7 +230,7 @@ impl ObjectHeap {
         }
     }
 
-    pub(in crate::execution) fn pop(&mut self) -> Option<ObjectRecord> {
+    pub fn pop(&mut self) -> Option<ObjectRecord> {
         let popped = self.records.pop()?;
         if !self.index.is_empty() {
             self.remove_index_entry(popped.id.0);
@@ -238,13 +238,13 @@ impl ObjectHeap {
         Some(popped)
     }
 
-    pub(in crate::execution) fn extend<I: IntoIterator<Item = ObjectRecord>>(&mut self, iter: I) {
+    pub fn extend<I: IntoIterator<Item = ObjectRecord>>(&mut self, iter: I) {
         for record in iter {
             self.push(record);
         }
     }
 
-    pub(in crate::execution) fn retain(&mut self, predicate: impl FnMut(&ObjectRecord) -> bool) {
+    pub fn retain(&mut self, predicate: impl FnMut(&ObjectRecord) -> bool) {
         let previous_len = self.records.len();
         self.records.retain(predicate);
         if self.records.len() == previous_len && self.index.is_empty() {

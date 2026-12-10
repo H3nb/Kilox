@@ -2,23 +2,23 @@
 use super::super::*;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::execution) struct ObjectRecord {
-    pub(in crate::execution) id: ObjectId,
-    pub(in crate::execution) class: ClassId,
+pub struct ObjectRecord {
+    pub id: ObjectId,
+    pub class: ClassId,
     // No constructor remains active, and initialized guest references are usable.
-    pub(in crate::execution) construction_complete: bool,
-    pub(in crate::execution) throwable_trace: Option<Box<[ThrowableTraceFrame]>>,
-    pub(in crate::execution) body: ObjectBody,
+    pub construction_complete: bool,
+    pub throwable_trace: Option<Box<[ThrowableTraceFrame]>>,
+    pub body: ObjectBody,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::execution) enum GraphicsTarget {
+pub enum GraphicsTarget {
     Image(ObjectId),
     Screen { canvas: ObjectId, lease: u64 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::execution) enum ObjectBody {
+pub enum ObjectBody {
     Instance(Vec<Value>),
     PackageInput(package_input::State),
     IntArray(Box<[i32]>),
@@ -42,7 +42,7 @@ pub(in crate::execution) enum ObjectBody {
     },
 }
 
-pub(in crate::execution) fn user_instance_field_slots(
+pub fn user_instance_field_slots(
     objects: &[ObjectRecord],
     profile: &dyn VmProfile,
     environment: &ClassEnvironment,
@@ -63,7 +63,7 @@ pub(in crate::execution) fn user_instance_field_slots(
     })
 }
 
-pub(in crate::execution) fn distinct_objects_mut(
+pub fn distinct_objects_mut(
     objects: &mut [ObjectRecord],
     first: usize,
     second: usize,
@@ -78,21 +78,21 @@ pub(in crate::execution) fn distinct_objects_mut(
     }
 }
 
-pub(in crate::execution) fn object_index(
+pub fn object_index(
     objects: &(impl super::heap::ObjectLookup + ?Sized),
     id: ObjectId,
 ) -> Option<usize> {
     objects.find_index(id)
 }
 
-pub(in crate::execution) fn heap_object(
+pub fn heap_object(
     objects: &(impl super::heap::ObjectLookup + ?Sized),
     id: ObjectId,
 ) -> Option<&ObjectRecord> {
     objects.as_records().get(objects.find_index(id)?)
 }
 
-pub(in crate::execution) fn heap_object_mut(
+pub fn heap_object_mut(
     objects: &mut (impl super::heap::ObjectLookupMut + ?Sized),
     id: ObjectId,
 ) -> Option<&mut ObjectRecord> {
@@ -101,27 +101,27 @@ pub(in crate::execution) fn heap_object_mut(
 }
 
 impl ObjectRecord {
-    pub(in crate::execution) fn string_bytes(&self) -> usize {
+    pub fn string_bytes(&self) -> usize {
         match &self.body {
             ObjectBody::String { value, .. } => value.as_units().len() * 2,
             _ => 0,
         }
     }
 
-    pub(in crate::execution) fn image_bytes(&self) -> usize {
+    pub fn image_bytes(&self) -> usize {
         // Image payloads now live in the profile arena; callers that need
         // accounted image bytes look them up by profile handle there.
         0
     }
 
-    pub(in crate::execution) fn instance_fields(&self) -> Option<&[Value]> {
+    pub fn instance_fields(&self) -> Option<&[Value]> {
         match &self.body {
             ObjectBody::Instance(fields) => Some(fields),
             _ => None,
         }
     }
 
-    pub(in crate::execution) fn instance_fields_mut(&mut self) -> Option<&mut [Value]> {
+    pub fn instance_fields_mut(&mut self) -> Option<&mut [Value]> {
         match &mut self.body {
             ObjectBody::Instance(fields) => Some(fields),
             _ => None,
@@ -129,11 +129,11 @@ impl ObjectRecord {
     }
 
     #[cfg(test)]
-    pub(in crate::execution) fn array_bytes(&self) -> Option<usize> {
+    pub fn array_bytes(&self) -> Option<usize> {
         Some(self.fixed_array_bytes())
     }
 
-    pub(in crate::execution) fn fixed_array_bytes(&self) -> usize {
+    pub fn fixed_array_bytes(&self) -> usize {
         match &self.body {
             ObjectBody::Instance(_)
             | ObjectBody::PackageInput(_)
@@ -151,7 +151,7 @@ impl ObjectRecord {
         }
     }
 
-    pub(in crate::execution) fn array_len(&self) -> Option<usize> {
+    pub fn array_len(&self) -> Option<usize> {
         match &self.body {
             ObjectBody::Instance(_)
             | ObjectBody::PackageInput(_)
@@ -171,19 +171,19 @@ impl ObjectRecord {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::execution) struct MonitorRecord {
-    pub(in crate::execution) owner_thread: Option<u64>,
-    pub(in crate::execution) reentry_count: u32,
-    pub(in crate::execution) entry_queue: VecDeque<u64>,
+pub struct MonitorRecord {
+    pub owner_thread: Option<u64>,
+    pub reentry_count: u32,
+    pub entry_queue: VecDeque<u64>,
 }
 
-pub(in crate::execution) const ACC_SYNCHRONIZED: u16 = 0x0020;
+pub const ACC_SYNCHRONIZED: u16 = 0x0020;
 
-pub(in crate::execution) fn uses_implicit_monitor(method: &MethodProgram) -> bool {
+pub fn uses_implicit_monitor(method: &MethodProgram) -> bool {
     matches!(method.owner, ClassId::User(_)) && method.access_flags & ACC_SYNCHRONIZED != 0
 }
 
-pub(in crate::execution) fn resolve_instance_target(
+pub fn resolve_instance_target(
     program: &IntProgram,
     site: &CallSiteProgram,
     receiver_class: ClassId,
@@ -193,7 +193,7 @@ pub(in crate::execution) fn resolve_instance_target(
 }
 
 impl IntMachine {
-    pub(in crate::execution) fn profile_instance_fields(&self, id: ObjectId) -> Option<&[Value]> {
+    pub fn profile_instance_fields(&self, id: ObjectId) -> Option<&[Value]> {
         match &heap_object(&self.objects, id)?.body {
             ObjectBody::Instance(fields) => Some(fields),
             ObjectBody::ProfileHandle { tag, slot } => {
@@ -203,10 +203,7 @@ impl IntMachine {
         }
     }
 
-    pub(in crate::execution) fn profile_instance_fields_mut(
-        &mut self,
-        id: ObjectId,
-    ) -> Option<&mut [Value]> {
+    pub fn profile_instance_fields_mut(&mut self, id: ObjectId) -> Option<&mut [Value]> {
         match &mut heap_object_mut(&mut self.objects, id)?.body {
             ObjectBody::Instance(fields) => Some(fields),
             ObjectBody::ProfileHandle { tag, slot } => {
@@ -218,7 +215,7 @@ impl IntMachine {
 }
 
 /// Extracts the `(tag, slot)` of a profile-backed record body, if any.
-pub(in crate::execution) fn profile_handle(body: &ObjectBody) -> Option<(u16, u32)> {
+pub fn profile_handle(body: &ObjectBody) -> Option<(u16, u32)> {
     match body {
         ObjectBody::ProfileHandle { tag, slot } => Some((*tag, *slot)),
         _ => None,

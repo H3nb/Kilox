@@ -2,6 +2,7 @@
 //! End-to-end clean-room regression tests for MIDP 2.0 `TextBox`, `Gauge`,
 //! `DateField`, and `CustomItem` wired into `Display`/`Form` rendering and input.
 
+use kilox::execution::midp::*;
 use kilox::{
     execution::{
         last_prepare_error_detail, last_runtime_error_detail, HostObjectHandle,

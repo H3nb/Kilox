@@ -12,7 +12,7 @@ use super::{
 };
 
 /// Mutable scheduler monitor state threaded into `IntMachine::run_hot_burst`.
-pub(in crate::execution) struct HotMonitorContext<'a> {
+pub struct HotMonitorContext<'a> {
     pub(super) thread_id: u64,
     pub(super) monitors: &'a mut [Option<MonitorRecord>],
     pub(super) active_monitors: &'a mut Vec<usize>,

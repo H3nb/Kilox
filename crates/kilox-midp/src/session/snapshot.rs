@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Session- and MIDlet-level binary snapshots over `kilox-vm`'s wire codec.
 
+#[allow(unused_imports)]
+use crate::profile::extensions::*;
 use kilox_host::{PlatformRequest, PlatformRequestDisposition, Surface};
 use kilox_vm::execution::{
     read_activation_error, read_object_id, read_scheduler_failure_unchecked,

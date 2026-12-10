@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::profile::native_api::{self, m3g_pass, ArrayKind, ArrayView, ClassId, NativeFault};
 use kilox_host::{
     RenderError3d, RenderTarget3d, RenderTargetId, Renderer3d, Surface, TextureFormat3d,
-};
-use kilox_vm::execution::profile_native::{
-    self, m3g_pass, ArrayKind, ArrayView, ClassId, NativeFault,
 };
 use kilox_vm::execution::{ExecutionError, IntMachine, Value};
 
@@ -34,7 +32,7 @@ pub(in crate::profile::natives) fn zlib_inflate(
         .checked_add(len)
         .filter(|&end| end <= src_len)
         .ok_or(NativeFault::Guest(ClassId::IoException))?;
-    profile_native::check_array_allocation(machine, ArrayKind::Byte, expected)?;
+    native_api::check_array_allocation(machine, ArrayKind::Byte, expected)?;
     let compressed: Vec<u8> = byte_array_slice(machine, src_val)?[offset..end]
         .iter()
         .map(|&byte| byte as u8)
@@ -46,7 +44,7 @@ pub(in crate::profile::natives) fn zlib_inflate(
         return Err(NativeFault::Guest(ClassId::IoException));
     }
 
-    let arr_id = profile_native::install_byte_array(
+    let arr_id = native_api::install_byte_array(
         machine,
         inflated.into_iter().map(|byte| byte as i8).collect(),
     )?;
@@ -118,7 +116,7 @@ pub(super) fn local_value(
     frame_index: usize,
     slot: usize,
 ) -> Result<Value, NativeFault> {
-    profile_native::local(machine, frame_index, slot)
+    native_api::local(machine, frame_index, slot)
         .ok_or_else(|| ExecutionError::InvalidHeapState.into())
 }
 
@@ -134,28 +132,28 @@ pub(super) fn local_int(
 }
 
 pub(super) fn int_array_slice(machine: &IntMachine, value: Value) -> Result<&[i32], NativeFault> {
-    match profile_native::array_view(machine, value)? {
+    match native_api::array_view(machine, value)? {
         ArrayView::Ints(arr) => Ok(arr),
         _ => Err(ExecutionError::InvalidHeapState.into()),
     }
 }
 
 pub(super) fn float_array_slice(machine: &IntMachine, value: Value) -> Result<&[u32], NativeFault> {
-    match profile_native::array_view(machine, value)? {
+    match native_api::array_view(machine, value)? {
         ArrayView::Floats(arr) => Ok(arr),
         _ => Err(ExecutionError::InvalidHeapState.into()),
     }
 }
 
 pub(super) fn byte_array_slice(machine: &IntMachine, value: Value) -> Result<&[i8], NativeFault> {
-    match profile_native::array_view(machine, value)? {
+    match native_api::array_view(machine, value)? {
         ArrayView::Bytes(arr) => Ok(arr),
         _ => Err(ExecutionError::InvalidHeapState.into()),
     }
 }
 
 pub(super) fn short_array_slice(machine: &IntMachine, value: Value) -> Result<&[i16], NativeFault> {
-    match profile_native::array_view(machine, value)? {
+    match native_api::array_view(machine, value)? {
         ArrayView::Shorts(arr) => Ok(arr),
         _ => Err(ExecutionError::InvalidHeapState.into()),
     }
@@ -182,7 +180,7 @@ pub(super) fn resolve_target(
             return Err(RenderError3d::TargetMismatch.into());
         }
         let bytes =
-            profile_native::byte_array_mut(machine, id).ok_or(ExecutionError::InvalidHeapState)?;
+            native_api::byte_array_mut(machine, id).ok_or(ExecutionError::InvalidHeapState)?;
         let bpp = m3g_color_components(format)?;
         if bytes.len() != width as usize * height as usize * bpp {
             return Err(RenderError3d::InvalidTexture.into());

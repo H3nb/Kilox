@@ -2,10 +2,7 @@
 
 use super::super::*;
 
-pub(in crate::execution::vm) fn exception_constructor_id(
-    class: ClassId,
-    root_count: usize,
-) -> Option<usize> {
+pub fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> {
     match class {
         ClassId::Object => Some(1),
         ClassId::Throwable => Some(2),
@@ -67,10 +64,7 @@ pub(in crate::execution::vm) fn exception_constructor_id(
     }
 }
 
-pub(in crate::execution::vm) fn register_bootstrap_constructors(
-    environment: &mut ClassEnvironment,
-    root_count: usize,
-) {
+pub fn register_bootstrap_constructors(environment: &mut ClassEnvironment, root_count: usize) {
     for class in [
         ClassId::Object,
         ClassId::Throwable,
@@ -95,10 +89,7 @@ pub(in crate::execution::vm) fn register_bootstrap_constructors(
     }
 }
 
-pub(in crate::execution) fn bootstrap_super_constructor(
-    owner: ClassId,
-    super_constructor: usize,
-) -> MethodProgram {
+pub fn bootstrap_super_constructor(owner: ClassId, super_constructor: usize) -> MethodProgram {
     MethodProgram {
         instructions: vec![
             Instruction {
@@ -131,7 +122,7 @@ pub(in crate::execution) fn bootstrap_super_constructor(
     }
 }
 
-pub(in crate::execution) fn ensure_runtime_exception_constructor(
+pub fn ensure_runtime_exception_constructor(
     queue: &mut BundleMethodQueue<'_, '_>,
     owner: ClassId,
     pc: usize,
@@ -192,7 +183,7 @@ pub(in crate::execution) fn ensure_runtime_exception_constructor(
     Ok(id)
 }
 
-pub(in crate::execution::vm) fn number_format_exception_constructor_target(
+pub fn number_format_exception_constructor_target(
     environment: &mut ClassEnvironment,
     methods: &mut Vec<Option<MethodProgram>>,
     pc: usize,

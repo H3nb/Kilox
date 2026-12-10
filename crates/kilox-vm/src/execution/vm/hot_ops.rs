@@ -13,7 +13,7 @@ use super::{
 pub(super) const NO_INIT_CLASS: u16 = u16::MAX;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::execution) enum HotOp {
+pub enum HotOp {
     /// Exit the hot burst loop so the standard interpreter handles this instruction.
     Fallback,
     Nop,
@@ -245,24 +245,24 @@ pub(in crate::execution) enum HotOp {
 const _: () = assert!(std::mem::size_of::<HotOp>() <= 8);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::execution) enum FastReturnKind {
+pub enum FastReturnKind {
     None,
     Plain,
     SyncInstance,
 }
 
 #[derive(Debug)]
-pub(in crate::execution) struct HotMethod {
-    pub(in crate::execution) ops: Box<[HotOp]>,
+pub struct HotMethod {
+    pub ops: Box<[HotOp]>,
     pub(super) wide_consts: Box<[u64]>,
-    pub(in crate::execution) return_kind: FastReturnKind,
+    pub return_kind: FastReturnKind,
     pub(super) owner_class: u16,
 }
 
 mod lower;
 mod peephole;
 
-pub(in crate::execution) use lower::compile_program;
+pub use lower::compile_program;
 #[cfg(test)]
 use peephole::fuse_pair;
 

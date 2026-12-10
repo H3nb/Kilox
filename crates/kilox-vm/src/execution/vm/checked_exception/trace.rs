@@ -93,7 +93,7 @@ pub(super) fn trace_frame_text(
     JavaString::from_owned_units(units).map_err(|_| ExecutionError::InvalidHeapState)
 }
 
-pub(in crate::execution) fn trace_frame_allocation_need(
+pub fn trace_frame_allocation_need(
     machine: &IntMachine,
     frame: &IntFrame,
 ) -> Option<gc::AllocationNeed> {
@@ -115,7 +115,7 @@ pub(in crate::execution) fn trace_frame_allocation_need(
     Some(gc::AllocationNeed::String(length * 2))
 }
 
-pub(in crate::execution) fn step_trace(machine: &mut IntMachine, current: usize, op: Op) -> Step {
+pub fn step_trace(machine: &mut IntMachine, current: usize, op: Op) -> Step {
     match op {
         Op::ThrowableTraceLength => {
             let Some(Value::Object(id)) = machine.frames[current].stack.last().copied() else {

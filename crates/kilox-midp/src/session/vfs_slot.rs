@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Session-scoped JSR-75 `VirtualFileSystem` holder and cached system properties.
 
+#[allow(unused_imports)]
+use crate::profile::extensions::*;
 use std::collections::BTreeMap;
 
 use kilox_host::VirtualFileSystem;

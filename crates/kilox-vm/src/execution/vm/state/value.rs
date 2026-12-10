@@ -2,7 +2,7 @@
 use super::super::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct ObjectId(pub(in crate::execution) u64);
+pub struct ObjectId(pub u64);
 
 impl ObjectId {
     /// Stable machine-local logical ID for explicit trace and fixture output.
@@ -26,8 +26,8 @@ impl ObjectId {
 /// ```
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct HostObjectHandle {
-    pub(in crate::execution) object_id: ObjectId,
-    pub(in crate::execution) scope: u64,
+    pub object_id: ObjectId,
+    pub scope: u64,
 }
 
 impl std::fmt::Debug for HostObjectHandle {
@@ -45,7 +45,7 @@ impl HostObjectHandle {
         self.object_id.logical_id()
     }
 
-    pub(in crate::execution) fn new(object_id: ObjectId, scope: u64) -> Self {
+    pub fn new(object_id: ObjectId, scope: u64) -> Self {
         Self { object_id, scope }
     }
 }
@@ -68,7 +68,7 @@ pub enum Value {
 }
 
 impl Value {
-    pub(in crate::execution) fn is_wide(self) -> bool {
+    pub fn is_wide(self) -> bool {
         matches!(self, Self::Long(_) | Self::Double(_))
     }
 }
@@ -78,17 +78,17 @@ const _: () = assert!(std::mem::size_of::<Option<Value>>() == std::mem::size_of:
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IntFrame {
-    pub(in crate::execution) method: usize,
-    pub(in crate::execution) position: usize,
-    pub(in crate::execution) call_site_pc: Option<usize>,
-    pub(in crate::execution) invocation_receiver: Option<ObjectId>,
-    pub(in crate::execution) constructor_super_initialized: bool,
-    pub(in crate::execution) stack: Vec<Value>,
-    pub(in crate::execution) locals: Vec<Option<Value>>,
+    pub method: usize,
+    pub position: usize,
+    pub call_site_pc: Option<usize>,
+    pub invocation_receiver: Option<ObjectId>,
+    pub constructor_super_initialized: bool,
+    pub stack: Vec<Value>,
+    pub locals: Vec<Option<Value>>,
 }
 
 impl IntFrame {
-    pub(in crate::execution) fn new_with_scratch(
+    pub fn new_with_scratch(
         method: usize,
         program: &MethodProgram,
         receiver: Option<Value>,
@@ -130,7 +130,7 @@ impl IntFrame {
         }
     }
 
-    pub(in crate::execution) fn new(
+    pub fn new(
         method: usize,
         program: &MethodProgram,
         receiver: Option<Value>,
@@ -158,10 +158,7 @@ impl IntFrame {
     }
 }
 
-pub(in crate::execution) fn invalidate_runtime_local_word(
-    locals: &mut [Option<Value>],
-    index: usize,
-) {
+pub fn invalidate_runtime_local_word(locals: &mut [Option<Value>], index: usize) {
     if index > 0 && locals[index - 1].is_some_and(Value::is_wide) {
         locals[index - 1] = None;
     }
@@ -171,12 +168,7 @@ pub(in crate::execution) fn invalidate_runtime_local_word(
     locals[index] = None;
 }
 
-pub(in crate::execution) fn store_runtime_local(
-    locals: &mut [Option<Value>],
-    index: usize,
-    value: Value,
-    width: usize,
-) {
+pub fn store_runtime_local(locals: &mut [Option<Value>], index: usize, value: Value, width: usize) {
     invalidate_runtime_local_word(locals, index);
     if width == 2 {
         invalidate_runtime_local_word(locals, index + 1);
@@ -187,7 +179,7 @@ pub(in crate::execution) fn store_runtime_local(
     }
 }
 
-pub(in crate::execution) fn default_value(value_type: ValueType) -> Value {
+pub fn default_value(value_type: ValueType) -> Value {
     match value_type {
         ValueType::Int => Value::Int(0),
         ValueType::Long => Value::Long(0),
@@ -197,7 +189,7 @@ pub(in crate::execution) fn default_value(value_type: ValueType) -> Value {
     }
 }
 
-pub(in crate::execution) fn runtime_value_assignable(
+pub fn runtime_value_assignable(
     value: Value,
     target: ValueType,
     environment: &ClassEnvironment,
@@ -248,7 +240,7 @@ impl From<kilox_host::RenderError3d> for ExecutionError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::execution) enum MachineOutcome {
+pub enum MachineOutcome {
     Running,
     AwaitingHost,
     Returned(i32),
@@ -261,8 +253,8 @@ pub(in crate::execution) enum MachineOutcome {
 /// table owned by the same prepared program; `pc` is a guest bytecode PC.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ThrowableTraceFrame {
-    pub(in crate::execution) method_id: usize,
-    pub(in crate::execution) pc: usize,
+    pub method_id: usize,
+    pub pc: usize,
 }
 
 impl ThrowableTraceFrame {
@@ -275,7 +267,7 @@ impl ThrowableTraceFrame {
     }
 }
 
-pub(in crate::execution) fn reference_identity(value: Value) -> Option<ObjectId> {
+pub fn reference_identity(value: Value) -> Option<ObjectId> {
     match value {
         Value::Null => None,
         Value::Object(id) => Some(id),
@@ -289,7 +281,7 @@ pub(in crate::execution) fn reference_identity(value: Value) -> Option<ObjectId>
     }
 }
 
-pub(in crate::execution) fn promote_reference(stack: &mut [Value], id: ObjectId) {
+pub fn promote_reference(stack: &mut [Value], id: ObjectId) {
     for value in stack {
         if *value == Value::UninitializedObject(id) {
             *value = Value::Object(id);
@@ -297,7 +289,7 @@ pub(in crate::execution) fn promote_reference(stack: &mut [Value], id: ObjectId)
     }
 }
 
-pub(in crate::execution) fn promote_frame_reference(frame: &mut IntFrame, id: ObjectId) {
+pub fn promote_frame_reference(frame: &mut IntFrame, id: ObjectId) {
     promote_reference(&mut frame.stack, id);
     for local in frame.locals.iter_mut().flatten() {
         if *local == Value::UninitializedObject(id) {

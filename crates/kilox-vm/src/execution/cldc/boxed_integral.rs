@@ -17,7 +17,7 @@ const ACC_STATIC: u16 = 0x0008;
 const ACC_FINAL: u16 = 0x0010;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::execution) enum Kind {
+pub enum Kind {
     Byte,
     Int,
     Long,
@@ -81,7 +81,7 @@ impl Kind {
         })
     }
 
-    pub(in crate::execution) fn of_class(class: ClassId) -> Option<Self> {
+    pub fn of_class(class: ClassId) -> Option<Self> {
         match class {
             ClassId::BoxedByte => Some(Self::Byte),
             ClassId::BoxedInteger => Some(Self::Int),
@@ -90,7 +90,7 @@ impl Kind {
         }
     }
 
-    pub(in crate::execution) fn register_if_used(
+    pub fn register_if_used(
         self,
         environment: &mut ClassEnvironment,
         classes: &[ClassFile<'_>],
@@ -124,7 +124,7 @@ impl Kind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::execution) enum Call {
+pub enum Call {
     Instance(Kind, InstanceCall),
     SignedText(Kind, bool),
     Parse(Kind, bool),
@@ -133,7 +133,7 @@ pub(in crate::execution) enum Call {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::execution) enum InstanceCall {
+pub enum InstanceCall {
     ByteValue,
     ShortValue,
     IntValue,
@@ -146,19 +146,14 @@ pub(in crate::execution) enum InstanceCall {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::execution) enum UnsignedRadix {
+pub enum UnsignedRadix {
     Binary,
     Octal,
     Hex,
 }
 
 impl Call {
-    pub(in crate::execution) fn resolve(
-        owner: &[u8],
-        name: &[u8],
-        descriptor: &[u8],
-        is_static: bool,
-    ) -> Option<Self> {
+    pub fn resolve(owner: &[u8], name: &[u8], descriptor: &[u8], is_static: bool) -> Option<Self> {
         let kind = match owner {
             b"java/lang/Byte" => Kind::Byte,
             b"java/lang/Integer" => Kind::Int,
@@ -211,7 +206,7 @@ impl Call {
         })
     }
 
-    pub(in crate::execution) fn arguments(self) -> &'static [ValueType] {
+    pub fn arguments(self) -> &'static [ValueType] {
         use ValueType::{Int, Long, Reference};
         match self {
             Self::Instance(Kind::Byte, InstanceCall::Equals) => {
@@ -235,7 +230,7 @@ impl Call {
         }
     }
 
-    pub(in crate::execution) fn result(self) -> ValueType {
+    pub fn result(self) -> ValueType {
         use InstanceCall::*;
         match self {
             Self::Instance(_, ByteValue | ShortValue | IntValue | Equals | HashCode) => {
@@ -252,7 +247,7 @@ impl Call {
         }
     }
 
-    pub(in crate::execution) fn can_throw(self, class: ClassId) -> bool {
+    pub fn can_throw(self, class: ClassId) -> bool {
         match self {
             Self::Parse(..) | Self::ValueOf(_) => class == ClassId::NumberFormatException,
             Self::Instance(..) => class == ClassId::NullPointerException,
@@ -261,7 +256,7 @@ impl Call {
     }
 }
 
-pub(in crate::execution) fn install_fields(
+pub fn install_fields(
     environment: &mut ClassEnvironment,
     fields: &mut Vec<FieldProgram>,
     mut static_slot: usize,
@@ -320,7 +315,7 @@ pub(in crate::execution) fn install_fields(
     Ok(())
 }
 
-pub(in crate::execution) fn enqueue(
+pub fn enqueue(
     kind: Kind,
     queue: &mut BundleMethodQueue<'_, '_>,
     pc: usize,
@@ -405,10 +400,7 @@ fn boxed_value(objects: &[ObjectRecord], kind: Kind, value: Value) -> Option<i64
 }
 
 impl IntMachine {
-    pub(in crate::execution) fn allocate_boxed_long(
-        &mut self,
-        value: i64,
-    ) -> Result<ObjectId, ExecutionError> {
+    pub fn allocate_boxed_long(&mut self, value: i64) -> Result<ObjectId, ExecutionError> {
         self.allocate_integral_wrapper(Kind::Long, Value::Long(value))
     }
 
@@ -427,7 +419,7 @@ impl IntMachine {
         Ok(id)
     }
 
-    pub(in crate::execution) fn call_boxed_integral(
+    pub fn call_boxed_integral(
         &mut self,
         call: Call,
         args: &[Value],

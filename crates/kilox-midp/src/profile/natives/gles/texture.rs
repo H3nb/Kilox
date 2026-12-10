@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::{float_array, floats, integer, reserved};
+use crate::profile::native_api::{self, ArrayView};
 use kilox_host::{
     FilterMode, PipelineState3d, Renderer3d, TexEnvMode, TextureCoords3d, TextureFormat3d,
     TextureId, TextureKey, TextureUnitState, WrapMode, MAX_TEX_UNITS,
 };
-use kilox_vm::execution::profile_native::{self, ArrayView};
 use kilox_vm::execution::{ExecutionError, IntMachine, ObjectId, Value};
 
 const MAX_LEVELS: usize = 11;
@@ -25,14 +25,14 @@ impl Coordinates {
 }
 
 fn references(machine: &IntMachine, value: Value) -> Result<&[ObjectId], ExecutionError> {
-    match profile_native::array_view(machine, value)? {
+    match native_api::array_view(machine, value)? {
         ArrayView::References(values) => Ok(values),
         _ => Err(ExecutionError::InvalidHeapState),
     }
 }
 
 fn pixels(machine: &IntMachine, id: ObjectId) -> Result<&[i8], ExecutionError> {
-    match profile_native::array_view(machine, Value::Object(id))? {
+    match native_api::array_view(machine, Value::Object(id))? {
         ArrayView::Bytes(values) => Ok(values),
         _ => Err(ExecutionError::InvalidHeapState),
     }
@@ -63,7 +63,7 @@ pub(super) fn prepare(
             return Err(ExecutionError::InvalidHeapState);
         };
         let ArrayView::Ints(description) =
-            profile_native::array_view(machine, Value::Object(description))?
+            native_api::array_view(machine, Value::Object(description))?
         else {
             return Err(ExecutionError::InvalidHeapState);
         };
@@ -179,7 +179,7 @@ pub(super) fn downsample(machine: &mut IntMachine, args: &[Value]) -> Result<(),
     if !(1..=4).contains(&components) || width == 0 || height == 0 || src_len.is_none() {
         return Err(ExecutionError::InvalidHeapState);
     }
-    let (source, dest) = profile_native::byte_array_pair(machine, args[0], args[1])?;
+    let (source, dest) = native_api::byte_array_pair(machine, args[0], args[1])?;
     if Some(source.len()) != src_len || dest.len() != out_width * out_height * components {
         return Err(ExecutionError::InvalidHeapState);
     }

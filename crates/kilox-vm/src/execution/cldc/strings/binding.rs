@@ -9,7 +9,7 @@ use crate::execution::vm::{
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::execution) enum StringCall {
+pub enum StringCall {
     Length,
     CharAt,
     Equals,
@@ -47,11 +47,7 @@ pub(in crate::execution) enum StringCall {
 }
 
 impl StringCall {
-    pub(in crate::execution) fn resolve(
-        owner: &[u8],
-        name: &[u8],
-        descriptor: &[u8],
-    ) -> Option<Self> {
+    pub fn resolve(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<Self> {
         if owner != b"java/lang/String" {
             return None;
         }
@@ -89,11 +85,7 @@ impl StringCall {
         })
     }
 
-    pub(in crate::execution) fn resolve_static(
-        owner: &[u8],
-        name: &[u8],
-        descriptor: &[u8],
-    ) -> Option<Self> {
+    pub fn resolve_static(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<Self> {
         if owner != b"java/lang/String" || name != b"valueOf" {
             return None;
         }
@@ -108,7 +100,7 @@ impl StringCall {
         })
     }
 
-    pub(in crate::execution) fn is_static(self) -> bool {
+    pub fn is_static(self) -> bool {
         matches!(
             self,
             Self::BooleanValue
@@ -120,11 +112,11 @@ impl StringCall {
         )
     }
 
-    pub(in crate::execution) fn argument_count(self) -> usize {
+    pub fn argument_count(self) -> usize {
         self.parameters().len() + usize::from(!self.is_static())
     }
 
-    pub(in crate::execution) fn parameters(self) -> &'static [ValueType] {
+    pub fn parameters(self) -> &'static [ValueType] {
         use ValueType::{Int, Reference};
         match self {
             Self::CharAt
@@ -155,7 +147,7 @@ impl StringCall {
             _ => &[],
         }
     }
-    pub(in crate::execution) fn result(self) -> Option<ValueType> {
+    pub fn result(self) -> Option<ValueType> {
         Some(match self {
             Self::GetChars => return None,
             Self::Substring
@@ -180,7 +172,7 @@ impl StringCall {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::execution) enum StringConstructor {
+pub enum StringConstructor {
     Empty,
     Copy,
     Chars,
@@ -193,7 +185,7 @@ pub(in crate::execution) enum StringConstructor {
 }
 
 impl StringConstructor {
-    pub(in crate::execution) fn resolve(descriptor: &[u8]) -> Option<Self> {
+    pub fn resolve(descriptor: &[u8]) -> Option<Self> {
         match descriptor {
             b"()V" => Some(Self::Empty),
             b"(Ljava/lang/String;)V" => Some(Self::Copy),
@@ -207,7 +199,7 @@ impl StringConstructor {
             _ => None,
         }
     }
-    pub(in crate::execution) fn parameters(self) -> Vec<ValueType> {
+    pub fn parameters(self) -> Vec<ValueType> {
         match self {
             Self::Empty => vec![],
             Self::Copy => vec![ValueType::Reference(ClassId::String)],
@@ -254,7 +246,7 @@ impl StringConstructor {
     }
 }
 
-pub(in crate::execution) fn literal(
+pub fn literal(
     class: &ClassFile<'_>,
     cp: u16,
     values: &mut Vec<JavaString>,
@@ -293,22 +285,18 @@ pub(super) fn register_literal(
     Ok(Op::StringLiteral(values.len() - 1))
 }
 
-pub(in crate::execution) fn resolves_object_value(
-    owner: &[u8],
-    name: &[u8],
-    descriptor: &[u8],
-) -> bool {
+pub fn resolves_object_value(owner: &[u8], name: &[u8], descriptor: &[u8]) -> bool {
     (owner, name, descriptor) == (b"java/lang/String", b"valueOf", OBJECT_VALUE_DESCRIPTOR)
 }
 
-pub(in crate::execution) fn is_object_value_method(method: &MethodProgram) -> bool {
+pub fn is_object_value_method(method: &MethodProgram) -> bool {
     method.owner == ClassId::String
         && method.is_static
         && method.name == b"valueOf"
         && method.descriptor == OBJECT_VALUE_DESCRIPTOR
 }
 
-pub(in crate::execution) fn enqueue_object_value(
+pub fn enqueue_object_value(
     queue: &mut BundleMethodQueue<'_, '_>,
     literals: &mut Vec<JavaString>,
     pc: usize,
@@ -367,7 +355,7 @@ pub(in crate::execution) fn enqueue_object_value(
     Ok(id)
 }
 
-pub(in crate::execution) fn constructor_target(
+pub fn constructor_target(
     descriptor: &[u8],
     methods: &mut Vec<Option<MethodProgram>>,
     pc: usize,
@@ -393,7 +381,7 @@ pub(in crate::execution) fn constructor_target(
     Ok(id)
 }
 
-pub(in crate::execution) fn enqueue_buffer_constructor(
+pub fn enqueue_buffer_constructor(
     queue: &mut BundleMethodQueue<'_, '_>,
     pc: usize,
 ) -> Result<usize, PrepareError> {

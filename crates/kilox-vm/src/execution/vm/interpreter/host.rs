@@ -183,7 +183,7 @@ impl IntMachine {
         Ok(())
     }
 
-    pub(in crate::execution) fn validate_host_token(
+    pub fn validate_host_token(
         &self,
         token: HostToken,
         pending: PendingHostCall,
@@ -324,20 +324,16 @@ impl IntMachine {
     }
 
     /// Read the VM-owned CLDC Thread lifecycle value for a completed Thread.
-    pub(in crate::execution) fn thread_state(&self, id: ObjectId) -> Option<i32> {
+    pub fn thread_state(&self, id: ObjectId) -> Option<i32> {
         java_thread::state(&self.program, &self.objects, id)
     }
 
     /// Set the VM-owned CLDC Thread lifecycle value on a completed Thread.
-    pub(in crate::execution) fn set_thread_state(
-        &mut self,
-        id: ObjectId,
-        state: i32,
-    ) -> Result<(), ExecutionError> {
+    pub fn set_thread_state(&mut self, id: ObjectId, state: i32) -> Result<(), ExecutionError> {
         java_thread::set_state(&self.program, &mut self.objects, id, state)
     }
 
-    pub(in crate::execution) fn begin_host_call(
+    pub fn begin_host_call(
         &mut self,
         frame_index: usize,
         method_id: usize,
@@ -351,7 +347,7 @@ impl IntMachine {
         self.register_host_call(frame_index, operation, call_site_pc)
     }
 
-    pub(in crate::execution) fn register_host_call(
+    pub fn register_host_call(
         &mut self,
         frame_index: usize,
         operation: HostOperation,
@@ -401,7 +397,7 @@ impl IntMachine {
     }
 }
 
-pub(in crate::execution) fn push_host_result(
+pub fn push_host_result(
     frame: Option<&mut IntFrame>,
     program: &IntProgram,
     pending: PendingHostCall,

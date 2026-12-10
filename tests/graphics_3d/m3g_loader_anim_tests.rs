@@ -2,6 +2,7 @@
 //! End-to-end guest Java test for Phase C3 (zlib .m3g binary Loader) & Phase C4
 //! (KeyframeSequence/AnimationTrack/AnimationController, SkinnedMesh, MorphingMesh, Sprite3D, Group.pick).
 
+use kilox::execution::midp::*;
 use kilox::{
     execution::{SchedulerRunStop, Value},
     session::{MidletHeapLimits, MidletHeapProfile, MidletLimits, MidletRuntime},

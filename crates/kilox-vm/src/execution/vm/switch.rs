@@ -4,7 +4,7 @@
 use super::{error, operand, PrepareError, PrepareErrorKind};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::execution) struct SwitchProgram {
+pub struct SwitchProgram {
     default: usize,
     cases: Vec<(i32, usize)>,
 }

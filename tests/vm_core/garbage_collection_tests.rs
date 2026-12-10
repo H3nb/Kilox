@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use kilox::execution::midp::*;
 use kilox::{
     classfile::parse_class,
     execution::{
@@ -16,7 +17,16 @@ const CLASS: &[u8] = b"GcSessionProof";
 const GUEST_GC: &[u8] = include_bytes!("../fixtures/compiled/GuestGcProof.class");
 
 fn machine(class: &[u8], entry: &[u8]) -> IntMachine {
-    IntMachine::new(IntProgram::prepare_class_bundle_from_jar(JAR, class, entry, b"()I").unwrap())
+    IntMachine::new(
+        IntProgram::prepare_class_bundle_from_jar_with_classlibs(
+            JAR,
+            class,
+            entry,
+            b"()I",
+            &super::midp_fixture_bundles(),
+        )
+        .unwrap(),
+    )
 }
 
 #[test]
@@ -247,11 +257,12 @@ fn collected_cycles_expire_handles_while_live_aliases_and_paused_timer_survive()
 
 #[test]
 fn guest_gc_collects_below_pressure_in_both_single_machine_preparers() {
-    let program = IntProgram::prepare_class_bundle_from_bytes(
+    let program = IntProgram::prepare_class_bundle_from_bytes_with_classlibs(
         &[GUEST_GC],
         b"GuestGcProof",
         b"direct",
         b"()I",
+        &super::midp_fixture_bundles(),
     )
     .unwrap();
     let class = parse_class(GUEST_GC).unwrap();

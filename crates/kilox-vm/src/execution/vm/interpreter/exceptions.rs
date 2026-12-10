@@ -4,15 +4,11 @@ use super::super::*;
 use super::hot_fallback::is_incomplete_value;
 
 impl IntMachine {
-    pub(in crate::execution) fn finish_exited_frame(&mut self, returning: IntFrame) {
+    pub fn finish_exited_frame(&mut self, returning: IntFrame) {
         self.finish_exited_frame_inner(returning, true);
     }
 
-    pub(in crate::execution) fn finish_exited_frame_inner(
-        &mut self,
-        returning: IntFrame,
-        record_monitor: bool,
-    ) {
+    pub fn finish_exited_frame_inner(&mut self, returning: IntFrame, record_monitor: bool) {
         let method = &self.program.methods[returning.method];
         if record_monitor && self.has_synchronized_methods {
             if let Some(monitor) = monitors::frame_monitor(&self.program, &self.objects, &returning)
@@ -50,18 +46,11 @@ impl IntMachine {
         }
     }
 
-    pub(in crate::execution) fn creation_trace(
-        &self,
-        current_pc: usize,
-    ) -> Vec<ThrowableTraceFrame> {
+    pub fn creation_trace(&self, current_pc: usize) -> Vec<ThrowableTraceFrame> {
         self.creation_trace_from(self.frames.len(), current_pc)
     }
 
-    pub(in crate::execution) fn creation_trace_from(
-        &self,
-        depth: usize,
-        current_pc: usize,
-    ) -> Vec<ThrowableTraceFrame> {
+    pub fn creation_trace_from(&self, depth: usize, current_pc: usize) -> Vec<ThrowableTraceFrame> {
         let frames = &self.frames[..depth];
         frames
             .iter()
@@ -77,7 +66,7 @@ impl IntMachine {
             .collect()
     }
 
-    pub(in crate::execution) fn throw_implicit_exception(
+    pub fn throw_implicit_exception(
         &mut self,
         class: ClassId,
         fault_pc: usize,
@@ -107,7 +96,7 @@ impl IntMachine {
         self.dispatch_throw(id, fault_pc, owns_monitor)
     }
 
-    pub(in crate::execution) fn exception_route(
+    pub fn exception_route(
         &self,
         mut thrown_class: ClassId,
         mut throwing_pc: usize,
@@ -167,7 +156,7 @@ impl IntMachine {
         }
     }
 
-    pub(in crate::execution) fn complete_unwound_guest_objects(&mut self, keep: usize) {
+    pub fn complete_unwound_guest_objects(&mut self, keep: usize) {
         let (retained, unwound) = self.frames.split_at(keep);
         for frame in unwound {
             if !frame.constructor_super_initialized
@@ -192,7 +181,7 @@ impl IntMachine {
         }
     }
 
-    pub(in crate::execution) fn dispatch_throw(
+    pub fn dispatch_throw(
         &mut self,
         mut id: ObjectId,
         throwing_pc: usize,
@@ -257,7 +246,7 @@ impl IntMachine {
         }
     }
 
-    pub(in crate::execution) fn reader_skip_lock_is_initialized_constructor_receiver(
+    pub fn reader_skip_lock_is_initialized_constructor_receiver(
         &self,
         frame_index: usize,
         object_id: ObjectId,
@@ -282,17 +271,13 @@ impl IntMachine {
             })
     }
 
-    pub(in crate::execution) fn monitor_operand_is_ready(
-        &self,
-        object: &ObjectRecord,
-        frame_index: usize,
-    ) -> bool {
+    pub fn monitor_operand_is_ready(&self, object: &ObjectRecord, frame_index: usize) -> bool {
         object.construction_complete
             || matches!(object.class, ClassId::User(_))
             || self.reader_skip_lock_is_initialized_constructor_receiver(frame_index, object.id)
     }
 
-    pub(in crate::execution) fn acquire_monitor(
+    pub fn acquire_monitor(
         &mut self,
         frame_index: usize,
         object_id: ObjectId,
@@ -349,7 +334,7 @@ impl IntMachine {
         Ok(true)
     }
 
-    pub(in crate::execution) fn step_monitor_instruction(
+    pub fn step_monitor_instruction(
         &mut self,
         frame_index: usize,
         instruction: Instruction,

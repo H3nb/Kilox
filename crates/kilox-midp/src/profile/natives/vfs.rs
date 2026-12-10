@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Runtime native hooks for JSR-75 FileConnection.
 
-mod ops;
+pub(crate) mod ops;
 
 use self::ops::{
     create_file, delete_entry, directory_size, list_dir, list_roots, mkdir, open_check, path_part,
     read_at, rename_entry, set_attr, set_file_connection, stat_long, sync_file, truncate_file,
     validate_stream, write_at,
 };
+use crate::profile::native_api::{self, AllocationNeed, ClassId, NativeFault, NativeId};
 use kilox_host::vfs::MAX_VFS_URL_BYTES;
 use kilox_host::{VfsAccess, VfsError, VfsPath, VirtualFileSystem};
-use kilox_vm::execution::profile_native::{self, AllocationNeed, ClassId, NativeFault, NativeId};
 use kilox_vm::execution::{
     ExecutionError, IntFrame, IntMachine, ObjectId, SessionServiceHandler, Value,
 };
@@ -97,24 +97,24 @@ fn local_string(
     frame_index: usize,
     slot: usize,
 ) -> Result<String, NativeFault> {
-    let val = profile_native::local(machine, frame_index, slot).unwrap_or(Value::Null);
+    let val = native_api::local(machine, frame_index, slot).unwrap_or(Value::Null);
     if val == Value::Null {
         return Err(NativeFault::Guest(ClassId::NullPointerException));
     }
-    Ok(String::from_utf16_lossy(profile_native::string_units(
+    Ok(String::from_utf16_lossy(native_api::string_units(
         machine, val,
     )?))
 }
 
 fn local_int(machine: &IntMachine, frame_index: usize, slot: usize) -> Result<i32, NativeFault> {
-    match profile_native::local(machine, frame_index, slot) {
+    match native_api::local(machine, frame_index, slot) {
         Some(Value::Int(v)) => Ok(v),
         _ => Err(ExecutionError::InvalidHeapState.into()),
     }
 }
 
 fn local_long(machine: &IntMachine, frame_index: usize, slot: usize) -> Result<i64, NativeFault> {
-    match profile_native::local(machine, frame_index, slot) {
+    match native_api::local(machine, frame_index, slot) {
         Some(Value::Long(v)) => Ok(v),
         _ => Err(ExecutionError::InvalidHeapState.into()),
     }
@@ -150,7 +150,7 @@ fn check_mode_permission(access: VfsAccess, mode: i32) -> Result<(), NativeFault
 }
 
 fn connection_not_found(machine: &IntMachine) -> ClassId {
-    profile_native::named_class(
+    native_api::named_class(
         machine,
         b"javax/microedition/io/ConnectionNotFoundException",
     )
@@ -251,7 +251,7 @@ pub(super) fn string_allocation_need() -> AllocationNeed {
 }
 
 fn local_string_read(machine: &IntMachine, frame: &IntFrame, slot: usize) -> Option<String> {
-    let val = profile_native::frame_local(frame, slot)?;
-    let text = profile_native::string_units(machine, val).ok()?;
+    let val = native_api::frame_local(frame, slot)?;
+    let text = native_api::string_units(machine, val).ok()?;
     Some(String::from_utf16_lossy(text))
 }

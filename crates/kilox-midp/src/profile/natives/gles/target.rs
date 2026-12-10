@@ -3,7 +3,7 @@ use super::integer;
 use kilox_host::Surface;
 use kilox_vm::execution::{ExecutionError, IntMachine, Value};
 
-pub(super) use kilox_vm::execution::profile_native::RenderTarget as Info;
+pub(super) use crate::profile::native_api::RenderTarget as Info;
 
 fn positive(value: Value) -> Result<usize, ExecutionError> {
     usize::try_from(integer(value)?).map_err(|_| ExecutionError::InvalidHeapState)

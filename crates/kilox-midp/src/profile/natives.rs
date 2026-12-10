@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-mod gles;
-mod m3g;
-mod mascot;
-mod nokia;
-mod registry;
-mod vfs;
+pub(crate) mod gles;
+pub(crate) mod m3g;
+pub(crate) mod mascot;
+pub(crate) mod nokia;
+pub(crate) mod platform;
+pub(crate) mod registry;
+pub(crate) mod vfs;
 
-use kilox_vm::execution::profile_native::{NativeBindings, NativeFault, NativeId};
+pub(crate) use super::native_api::Renderer3dSlot;
+pub(crate) use kilox_vm::execution::natives::{device_backlight_level, record_user_activity};
+
+use kilox_vm::execution::profile_native::NativeBindings;
+pub(crate) use kilox_vm::execution::profile_native::NativeId;
 
 pub(super) const BINDINGS: NativeBindings = NativeBindings {
     resolve: registry::resolve,
@@ -77,9 +82,7 @@ pub(super) const BINDINGS: NativeBindings = NativeBindings {
             | NativeId::VfsReadAt
             | NativeId::VfsWriteAt
             | NativeId::VfsSync => vfs::invoke(id, machine, frame, services),
-            _ => Err(NativeFault::Host(
-                kilox_vm::execution::ExecutionError::UnsupportedClassOperation,
-            )),
+            _ => platform::invoke(id, machine, frame, feedback),
         }
     },
     budget: |id, machine, frame, services| match id {
@@ -90,7 +93,8 @@ pub(super) const BINDINGS: NativeBindings = NativeBindings {
         | NativeId::VfsRename
         | NativeId::VfsSetFileConnection
         | NativeId::VfsPathPart => Some(vfs::string_allocation_need()),
-        _ => mascot::allocation_need(id, machine, frame),
+        _ => mascot::allocation_need(id, machine, frame)
+            .or_else(|| platform::allocation_need(id, machine, frame, services)),
     },
     renderer: || Box::new(kilox_3d::SoftwareRenderer3d::new()),
     backlight_level: nokia::device_backlight_level,

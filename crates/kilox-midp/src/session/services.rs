@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+#[allow(unused_imports)]
+use crate::profile::extensions::*;
 use std::borrow::Cow;
 
 use kilox_host::{

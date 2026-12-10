@@ -3,7 +3,7 @@
 
 use super::{ClassEnvironment, ClassId};
 
-pub(in crate::execution) fn class_tag(class: ClassId) -> u16 {
+pub fn class_tag(class: ClassId) -> u16 {
     match class {
         ClassId::User(index @ 0..=63) => 0x0100 + index,
         ClassId::TypedArray(index @ 0..=255) => 0x0200 + index,

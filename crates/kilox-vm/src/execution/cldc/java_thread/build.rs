@@ -14,7 +14,7 @@ use super::{
 use super::binding::{ensure_fields, ThreadCall, ThreadConstructor};
 use super::{name_slot, priority_slot};
 
-pub(in crate::execution) fn enqueue_builtin(
+pub fn enqueue_builtin(
     owner: ClassId,
     index: usize,
     queue: &mut BundleMethodQueue<'_, '_>,
@@ -347,7 +347,7 @@ fn runnable_site(queue: &mut BundleMethodQueue<'_, '_>, pc: usize) -> Result<usi
     Ok(site_id)
 }
 
-pub(in crate::execution) fn prepare_run_methods(
+pub fn prepare_run_methods(
     queue: &mut BundleMethodQueue<'_, '_>,
     pc: usize,
 ) -> Result<(), PrepareError> {

@@ -13,7 +13,7 @@ use crate::execution::vm::{
 pub(super) const NAME: &[u8] = b"org/kilox/internal/PackageInputStream";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::execution) struct State {
+pub struct State {
     path: String,
     length: usize,
     position: usize,
@@ -24,12 +24,12 @@ pub(in crate::execution) struct State {
 }
 
 impl State {
-    pub(in crate::execution) fn metadata(&self) -> (&str, usize, usize, usize) {
+    pub fn metadata(&self) -> (&str, usize, usize, usize) {
         (&self.path, self.length, self.position, self.mark)
     }
 
     #[inline]
-    pub(in crate::execution) fn read_byte_fast(&mut self) -> Option<i32> {
+    pub fn read_byte_fast(&mut self) -> Option<i32> {
         let bytes = self.bytes.as_ref()?;
         if self.position >= self.length {
             return Some(-1);
@@ -40,18 +40,13 @@ impl State {
     }
 
     #[inline]
-    pub(in crate::execution) fn available_fast(&self) -> Option<i32> {
+    pub fn available_fast(&self) -> Option<i32> {
         self.bytes.as_ref()?;
         Some((self.length - self.position) as i32)
     }
 
     #[inline]
-    pub(in crate::execution) fn read_range_fast(
-        &mut self,
-        dst: &mut [i8],
-        off: i32,
-        len: i32,
-    ) -> Option<i32> {
+    pub fn read_range_fast(&mut self, dst: &mut [i8], off: i32, len: i32) -> Option<i32> {
         if off < 0 || len < 0 {
             return None;
         }
@@ -74,7 +69,7 @@ impl State {
         Some(count as i32)
     }
 
-    pub(in crate::execution) fn from_restored(
+    pub fn from_restored(
         path: String,
         length: usize,
         position: usize,
@@ -117,7 +112,7 @@ fn cached_bytes(objects: &[ObjectRecord], path: &str) -> Option<Arc<Vec<u8>>> {
 }
 
 impl IntMachine {
-    pub(in crate::execution) fn open_package_input(
+    pub fn open_package_input(
         &mut self,
         path: String,
         services: &dyn SessionServiceHandler,

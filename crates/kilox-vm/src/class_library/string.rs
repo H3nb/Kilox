@@ -36,7 +36,7 @@ pub enum StringChange {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CaseConversion {
+pub enum CaseConversion {
     Lowercase,
     Uppercase,
 }
@@ -51,7 +51,7 @@ impl CaseConversion {
 }
 
 impl JavaString {
-    pub(crate) fn from_owned_units(units: Vec<u16>) -> Result<Self, StringError> {
+    pub fn from_owned_units(units: Vec<u16>) -> Result<Self, StringError> {
         if units.len() > MAX_STRING_UNITS {
             return Err(StringError::LimitExceeded);
         }

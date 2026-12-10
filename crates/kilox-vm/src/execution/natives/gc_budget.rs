@@ -6,9 +6,6 @@
 //! budget before execution.
 
 use super::NativeId;
-use crate::execution::midp_media as media;
-use crate::execution::midp_net_rms::rms;
-use crate::execution::midp_ui::alert;
 use crate::execution::vm::gc::AllocationNeed;
 use crate::execution::vm::{IntFrame, IntMachine, SessionServiceHandler, Value};
 
@@ -18,7 +15,6 @@ pub(in crate::execution) fn allocation_need(
     frame: &IntFrame,
     services: Option<&dyn SessionServiceHandler>,
 ) -> Option<AllocationNeed> {
-    let objects = &machine.objects;
     match id {
         NativeId::M3gZlibInflate => {
             let expected = match frame.locals.get(3).copied().flatten() {
@@ -40,7 +36,12 @@ pub(in crate::execution) fn allocation_need(
             }
             _ => Some(AllocationNeed::Object),
         },
-        NativeId::MascotLoadFigure
+        NativeId::LcduiAlertPlaySound
+        | NativeId::LcduiSnapshotImage
+        | NativeId::MediaMetaDataKeys
+        | NativeId::RmsRecordIds
+        | NativeId::RmsStoreListeners
+        | NativeId::MascotLoadFigure
         | NativeId::MascotLoadActionTable
         | NativeId::VfsListRoots
         | NativeId::VfsList
@@ -54,11 +55,6 @@ pub(in crate::execution) fn allocation_need(
             .native_bindings()
             .and_then(|bindings| (bindings.budget)(id, machine, frame, services)),
         NativeId::MediaToneSetSequence => Some(AllocationNeed::Audio(16_000 * 8 * 2)),
-        NativeId::MediaMetaDataKeys => Some(media::metadata_keys_allocation(
-            frame,
-            objects,
-            machine.profile.arena(),
-        )),
         NativeId::MediaMetaDataValue => Some(AllocationNeed::String(
             kilox_host::audio::MAX_METADATA_VALUE_BYTES * 2,
         )),
@@ -79,24 +75,6 @@ pub(in crate::execution) fn allocation_need(
             };
             Some(AllocationNeed::Audio(bytes))
         }
-        NativeId::RmsRecordIds => Some(rms::record_ids_allocation(
-            frame,
-            objects,
-            machine.profile.arena(),
-            services.and_then(SessionServiceHandler::rms_records),
-        )),
-        NativeId::RmsStoreListeners => Some(rms::store_listeners_allocation(
-            frame,
-            objects,
-            machine.profile.arena(),
-        )),
-        NativeId::LcduiSnapshotImage => Some(alert::snapshot_image_allocation(
-            frame,
-            objects,
-            machine.profile.arena(),
-            machine.midp_id(crate::execution::vm::MidpClass::Image),
-        )),
-        NativeId::LcduiAlertPlaySound => Some(alert::play_sound_allocation()),
 
         // Pure query / state / host hooks that never allocate guest heap objects or exceptions.
         NativeId::RuntimeFreeMemory

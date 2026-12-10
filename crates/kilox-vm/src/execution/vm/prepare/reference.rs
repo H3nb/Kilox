@@ -37,7 +37,7 @@ impl IntProgram {
         Self::prepare_reference_program_multi(class, entries, true)
     }
 
-    pub(in crate::execution) fn prepare_reference_program_multi(
+    pub fn prepare_reference_program_multi(
         class: &ClassFile<'_>,
         entries: &[(&[u8], &[u8])],
         scheduler: bool,
@@ -49,7 +49,7 @@ impl IntProgram {
         if class.major_version != 48
             || class.minor_version != 0
             || class_id_for_name(guest_name, b"").is_some()
-            || crate::execution::bundle_profile_factory()
+            || ProfileFactory::default()
                 .bootstrap()
                 .reserved_reference_class(guest_name)
             || guest_name == DOUBLE_CLASS_NAME

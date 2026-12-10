@@ -16,7 +16,7 @@ const ENC_US_ASCII: i32 = 2;
 const ENC_UTF16BE: i32 = 3;
 const ENC_UTF16LE: i32 = 4;
 
-pub(in crate::execution) fn reader_encoding_code(units: &[u16]) -> i32 {
+pub fn reader_encoding_code(units: &[u16]) -> i32 {
     if let Some(code) = code(units) {
         return code;
     }
@@ -66,7 +66,7 @@ pub(in crate::execution) fn reader_encoding_code(units: &[u16]) -> i32 {
     }
 }
 
-pub(in crate::execution) fn code(name: &[u16]) -> Option<i32> {
+pub fn code(name: &[u16]) -> Option<i32> {
     let matches = |label: &[u8]| {
         let mut units = name
             .iter()
@@ -101,7 +101,7 @@ pub(in crate::execution) fn code(name: &[u16]) -> Option<i32> {
     }
 }
 
-pub(in crate::execution) fn encoding(code: i32) -> Option<&'static Encoding> {
+pub fn encoding(code: i32) -> Option<&'static Encoding> {
     [WINDOWS_1252, WINDOWS_1251, SHIFT_JIS, GBK]
         .get(usize::try_from(code.checked_sub(FIRST)?).ok()?)
         .copied()
@@ -125,7 +125,7 @@ pub(super) fn encode(units: &[u16], encoding: &'static Encoding) -> Vec<u8> {
     }
 }
 
-pub(in crate::execution) fn encode_char(unit: u16, encoding: &'static Encoding) -> i32 {
+pub fn encode_char(unit: u16, encoding: &'static Encoding) -> i32 {
     let mut out = [0; 8];
     let (result, _, written) = encoding
         .new_encoder()
@@ -143,7 +143,7 @@ fn pack(state: i32, unit: i32) -> i64 {
     (i64::from(state) << 32) | i64::from(unit as u32)
 }
 
-pub(in crate::execution) fn reader_step(code: i32, state: i32, next: i32) -> Option<i64> {
+pub fn reader_step(code: i32, state: i32, next: i32) -> Option<i64> {
     Some(match code {
         ENC_ISO8859_1 => pack(EMPTY, next),
         ENC_UTF8 => stream_step(UTF_8, state, next),

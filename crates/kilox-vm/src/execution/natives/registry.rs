@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::execution::vm::MidpClass;
 use crate::execution::vm::{
     parameter_local_slots, ClassEnvironment, ClassId, Instruction, MethodDeclaration,
     MethodProgram, Op, ReturnType, ValueType,
@@ -318,12 +317,12 @@ impl NativeId {
                 .reference_array_of(ClassId::String)
                 .map(ValueType::Reference),
             Self::MediaMetaDataValue => Some(ValueType::Reference(ClassId::String)),
-            Self::NokiaCreateImage => {
-                Some(ValueType::Reference(environment.midp_id(MidpClass::Image)))
-            }
-            Self::NokiaSoundCreateFreq | Self::NokiaSoundCreateData => {
-                Some(ValueType::Reference(environment.midp_id(MidpClass::Player)))
-            }
+            Self::NokiaCreateImage => environment
+                .id_for_name(b"javax/microedition/lcdui/Image")
+                .map(ValueType::Reference),
+            Self::NokiaSoundCreateFreq | Self::NokiaSoundCreateData => environment
+                .id_for_name(b"javax/microedition/media/Player")
+                .map(ValueType::Reference),
             Self::M3gZlibInflate => Some(ValueType::Reference(ClassId::ByteArray)),
             Self::MascotLoadFigure | Self::MascotLoadActionTable | Self::RmsRecordIds => {
                 Some(ValueType::Reference(ClassId::IntArray))
@@ -363,9 +362,9 @@ impl NativeId {
             | Self::MediaMidiLongEvent
             | Self::LcduiEffectiveAlertTimeout
             | Self::LcduiAlertPlaySound => Some(ValueType::Int),
-            Self::LcduiSnapshotImage => {
-                Some(ValueType::Reference(environment.midp_id(MidpClass::Image)))
-            }
+            Self::LcduiSnapshotImage => environment
+                .id_for_name(b"javax/microedition/lcdui/Image")
+                .map(ValueType::Reference),
             Self::LcduiItemNotifyDirty
             | Self::LcduiScreenNotifyDirty
             | Self::VfsCreateFile
@@ -389,7 +388,7 @@ impl NativeId {
     }
 }
 
-pub(in crate::execution) fn build_method_program(
+pub fn build_method_program(
     id: NativeId,
     owner: ClassId,
     declaration: &MethodDeclaration,

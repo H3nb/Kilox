@@ -32,10 +32,7 @@ impl IntProgram {
 
     // Retain the original single-method admission path, including rejection of
     // invokestatic, so its callers and tests do not silently gain new semantics.
-    pub(in crate::execution) fn verify(
-        code: &Code<'_>,
-        arguments: usize,
-    ) -> Result<Self, PrepareError> {
+    pub fn verify(code: &Code<'_>, arguments: usize) -> Result<Self, PrepareError> {
         let method = MethodProgram::decode(code, arguments, false)?;
         method.validate_with_environment(
             std::slice::from_ref(&method),

@@ -11,9 +11,7 @@ mod types;
 
 use super::*;
 
-pub(in crate::execution) use exceptions::{
-    bootstrap_super_constructor, ensure_runtime_exception_constructor,
-};
+pub use exceptions::{bootstrap_super_constructor, ensure_runtime_exception_constructor};
 pub(super) use exceptions::{
     exception_constructor_id, number_format_exception_constructor_target,
     register_bootstrap_constructors,
@@ -23,10 +21,10 @@ pub(super) use types::{
     assignable_to, is_initialized_reference, is_reference_value, is_throwable_class,
     is_uninitialized, pop_type, store_verifier_local, superclass, verification_value_type,
 };
-pub(in crate::execution) use types::{class_id_for_name, class_name, merge_successor_state};
+pub use types::{class_id_for_name, class_name, merge_successor_state};
 
 impl MethodProgram {
-    pub(in crate::execution) fn decode(
+    pub fn decode(
         code: &Code<'_>,
         arguments: usize,
         allow_calls: bool,
@@ -42,7 +40,7 @@ impl MethodProgram {
         )
     }
 
-    pub(in crate::execution) fn decode_typed(
+    pub fn decode_typed(
         code: &Code<'_>,
         parameters: Vec<ValueType>,
         return_type: ReturnType,
@@ -67,8 +65,7 @@ impl MethodProgram {
         )
     }
 
-    #[cfg(test)]
-    pub(in crate::execution) fn validate(
+    pub fn validate(
         &self,
         methods: &[MethodProgram],
         fields: &[FieldProgram],
@@ -82,7 +79,7 @@ impl MethodProgram {
         )
     }
 
-    pub(in crate::execution) fn validate_with_environment(
+    pub fn validate_with_environment(
         &self,
         methods: &[MethodProgram],
         fields: &[FieldProgram],
@@ -100,7 +97,7 @@ impl MethodProgram {
         )
     }
 
-    pub(in crate::execution) fn validate_with_environment_mode(
+    pub fn validate_with_environment_mode(
         &self,
         methods: &[MethodProgram],
         fields: &[FieldProgram],
@@ -116,7 +113,7 @@ impl MethodProgram {
     /// Validate the method with the same data-flow analysis used at prepare
     /// time, returning only the requested instruction-entry facts.
     #[cfg(test)]
-    pub(in crate::execution) fn validate_at_positions(
+    pub fn validate_at_positions(
         &self,
         methods: &[MethodProgram],
         fields: &[FieldProgram],
@@ -132,7 +129,7 @@ impl MethodProgram {
     }
 
     #[cfg_attr(not(test), allow(dead_code))]
-    pub(in crate::execution) fn validate_at_positions_with_environment(
+    pub fn validate_at_positions_with_environment(
         &self,
         methods: &[MethodProgram],
         fields: &[FieldProgram],

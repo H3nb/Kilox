@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::SessionError;
+#[allow(unused_imports)]
+use crate::profile::extensions::*;
 
 pub(super) const DEFAULT_LOCALE: &str = "en-US";
 

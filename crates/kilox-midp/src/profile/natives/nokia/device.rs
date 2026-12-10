@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::graphics::{local_int, local_value};
-use kilox_vm::execution::profile_native::{self, ClassId, NativeFault};
+use crate::profile::native_api::{self, ClassId, NativeFault};
 use kilox_vm::execution::{ExecutionError, IntMachine, IntProgram, SessionServiceHandler, Value};
 
 const DEVICE_CONTROL_CLASS: &[u8] = b"com/nokia/mid/ui/DeviceControl";
@@ -12,7 +12,7 @@ pub(in crate::profile::natives) fn device_backlight_level(
     statics: &[Value],
 ) -> Option<u8> {
     let slot =
-        profile_native::static_field_slot(program, DEVICE_CONTROL_CLASS, DEVICE_BACKLIGHT_FIELD)?;
+        native_api::static_field_slot(program, DEVICE_CONTROL_CLASS, DEVICE_BACKLIGHT_FIELD)?;
     match statics.get(slot)? {
         Value::Int(encoded) if (1..=101).contains(encoded) => Some((*encoded - 1) as u8),
         _ => None,
@@ -20,7 +20,7 @@ pub(in crate::profile::natives) fn device_backlight_level(
 }
 
 pub(in crate::profile::natives) fn record_user_activity(machine: &mut IntMachine, now_nanos: u64) {
-    profile_native::set_native_static(
+    native_api::set_native_static(
         machine,
         DEVICE_CONTROL_CLASS,
         DEVICE_ACTIVITY_FIELD,
@@ -38,7 +38,7 @@ pub(in crate::profile::natives) fn device_set_lights(
     if light != 0 || !(0..=100).contains(&level) {
         return Err(NativeFault::Guest(ClassId::IllegalArgumentException));
     }
-    profile_native::set_native_static(
+    native_api::set_native_static(
         machine,
         DEVICE_CONTROL_CLASS,
         DEVICE_BACKLIGHT_FIELD,
@@ -55,7 +55,7 @@ pub(in crate::profile::natives) fn device_flash_lights(
     frame_index: usize,
     services: Option<&dyn SessionServiceHandler>,
 ) -> Result<Option<Value>, NativeFault> {
-    let Some(Value::Long(duration)) = profile_native::local(machine, frame_index, 0) else {
+    let Some(Value::Long(duration)) = native_api::local(machine, frame_index, 0) else {
         return Err(ExecutionError::InvalidHeapState.into());
     };
     if duration < 0 {
@@ -72,8 +72,8 @@ pub(in crate::profile::natives) fn device_start_vibra(
     frame_index: usize,
     services: Option<&dyn SessionServiceHandler>,
 ) -> Result<Option<Value>, NativeFault> {
-    let locals = profile_native::frame_locals(machine, frame_index)
-        .ok_or(ExecutionError::InvalidHeapState)?;
+    let locals =
+        native_api::frame_locals(machine, frame_index).ok_or(ExecutionError::InvalidHeapState)?;
     let Some(Value::Int(freq)) = locals.first().copied().flatten() else {
         return Err(ExecutionError::InvalidHeapState.into());
     };
@@ -106,7 +106,7 @@ pub(in crate::profile::natives) fn device_get_user_inactivity_time(
 ) -> Result<Option<Value>, NativeFault> {
     let now_nanos = services.map_or(0, SessionServiceHandler::now_nanos);
     let last_nanos =
-        profile_native::native_static(machine, DEVICE_CONTROL_CLASS, DEVICE_ACTIVITY_FIELD)
+        native_api::native_static(machine, DEVICE_CONTROL_CLASS, DEVICE_ACTIVITY_FIELD)
             .and_then(|value| match value {
                 Value::Long(v) if v >= 0 => Some(v as u64),
                 _ => None,
@@ -135,7 +135,7 @@ pub(in crate::profile::natives) fn clipboard_copy(
     if value == Value::Null {
         return Ok(None);
     }
-    let text = profile_native::string_units(machine, value)?;
+    let text = native_api::string_units(machine, value)?;
     if let Some(clipboard) = services.and_then(SessionServiceHandler::host_clipboard) {
         let utf8 = String::from_utf16_lossy(text);
         clipboard.copy_text(&utf8);

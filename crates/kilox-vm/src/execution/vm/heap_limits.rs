@@ -69,8 +69,7 @@ impl Default for MidletHeapLimits {
     }
 }
 
-#[cfg(test)]
-pub(in crate::execution) fn test_heap_limits(object_records: usize) -> MidletHeapLimits {
+pub fn test_heap_limits(object_records: usize) -> MidletHeapLimits {
     let profile = match object_records {
         EXPANDED_MIDLET_HEAP_OBJECT_RECORDS => MidletHeapProfile::Expanded,
         LARGE_MIDLET_HEAP_OBJECT_RECORDS => MidletHeapProfile::Large,

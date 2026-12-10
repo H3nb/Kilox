@@ -139,10 +139,7 @@ fn class_id_wire(class: ClassId) -> (u8, u16) {
     }
 }
 
-pub(in crate::execution::snapshot) fn write_class_id(
-    enc: &mut Encoder<'_>,
-    class: ClassId,
-) -> Result<(), SnapshotError> {
+pub fn write_class_id(enc: &mut Encoder<'_>, class: ClassId) -> Result<(), SnapshotError> {
     let (kind, idx) = class_id_wire(class);
     enc.write_u8(kind)?;
     if kind == 254 || kind == 255 {
@@ -151,7 +148,7 @@ pub(in crate::execution::snapshot) fn write_class_id(
     Ok(())
 }
 
-pub(in crate::execution::snapshot) fn read_class_id(
+pub fn read_class_id(
     dec: &mut Decoder<'_>,
     env: &ClassEnvironment,
 ) -> Result<ClassId, SnapshotError> {
@@ -222,24 +219,19 @@ pub(in crate::execution::snapshot) fn read_class_id(
     Ok(class)
 }
 
-pub(in crate::execution::snapshot) fn write_opt_object_id(
+pub fn write_opt_object_id(
     enc: &mut Encoder<'_>,
     id: Option<ObjectId>,
 ) -> Result<(), SnapshotError> {
     enc.write_var_u64(id.map_or(0, |id| id.0))
 }
 
-pub(in crate::execution::snapshot) fn read_opt_object_id(
-    dec: &mut Decoder<'_>,
-) -> Result<Option<ObjectId>, SnapshotError> {
+pub fn read_opt_object_id(dec: &mut Decoder<'_>) -> Result<Option<ObjectId>, SnapshotError> {
     let raw = dec.read_var_u64()?;
     Ok((raw != 0).then_some(ObjectId(raw)))
 }
 
-pub(in crate::execution::snapshot) fn write_object_id_vec(
-    enc: &mut Encoder<'_>,
-    ids: &[ObjectId],
-) -> Result<(), SnapshotError> {
+pub fn write_object_id_vec(enc: &mut Encoder<'_>, ids: &[ObjectId]) -> Result<(), SnapshotError> {
     enc.write_usize(ids.len())?;
     for &id in ids {
         enc.write_var_u64(id.0)?;
@@ -247,7 +239,7 @@ pub(in crate::execution::snapshot) fn write_object_id_vec(
     Ok(())
 }
 
-pub(in crate::execution::snapshot) fn read_object_id_vec(
+pub fn read_object_id_vec(
     dec: &mut Decoder<'_>,
     max: usize,
 ) -> Result<Vec<ObjectId>, SnapshotError> {
@@ -265,10 +257,7 @@ pub(in crate::execution::snapshot) fn read_object_id_vec(
     Ok(out)
 }
 
-pub(in crate::execution::snapshot) fn write_value(
-    enc: &mut Encoder<'_>,
-    value: Value,
-) -> Result<(), SnapshotError> {
+pub fn write_value(enc: &mut Encoder<'_>, value: Value) -> Result<(), SnapshotError> {
     match value {
         Value::Null => enc.write_u8(0),
         Value::Int(v) => {
@@ -298,9 +287,7 @@ pub(in crate::execution::snapshot) fn write_value(
     }
 }
 
-pub(in crate::execution::snapshot) fn read_value(
-    dec: &mut Decoder<'_>,
-) -> Result<Value, SnapshotError> {
+pub fn read_value(dec: &mut Decoder<'_>) -> Result<Value, SnapshotError> {
     match dec.read_u8()? {
         0 => Ok(Value::Null),
         1 => Ok(Value::Int(dec.read_i32()?)),

@@ -10,10 +10,10 @@ pub use kilox_classfile::{archive, classfile, descriptor};
 pub use kilox_graphics::graphics;
 pub use kilox_host as host;
 pub use kilox_host::{presentation, surface};
-pub use kilox_midp::midp_classlib_bundles;
+#[doc(hidden)]
+pub use kilox_midp::execution;
 pub use kilox_midp::session;
+pub use kilox_midp::{midp_classlib_bundles, midp_profile_bundle};
 #[doc(hidden)]
 pub use kilox_vm::class_library;
-#[doc(hidden)]
-pub use kilox_vm::execution;
 pub use kilox_vm::snapshot;

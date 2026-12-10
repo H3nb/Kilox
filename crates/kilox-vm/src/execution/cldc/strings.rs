@@ -10,9 +10,9 @@ use crate::execution::vm::{
 use crate::execution::vm::{Instruction, PrepareErrorKind};
 
 // Independent host payload budget, charged in UTF-16 bytes, including intern roots.
-pub(in crate::execution) const MAX_STRING_BYTES: usize = 1024 * 1024;
-pub(in crate::execution) const BUFFER_CLASS: &[u8] = b"java/lang/StringBuffer";
-pub(in crate::execution) const BUFFER_CONSTRUCTOR: &[u8] = b"(Ljava/lang/StringBuffer;)V";
+pub const MAX_STRING_BYTES: usize = 1024 * 1024;
+pub const BUFFER_CLASS: &[u8] = b"java/lang/StringBuffer";
+pub const BUFFER_CONSTRUCTOR: &[u8] = b"(Ljava/lang/StringBuffer;)V";
 // Each supported constructor descriptor can add one deduplicated wrapper.
 const OBJECT_VALUE_DESCRIPTOR: &[u8] = b"(Ljava/lang/Object;)Ljava/lang/String;";
 
@@ -21,12 +21,12 @@ mod charset;
 mod dispatch;
 
 #[allow(unused_imports)]
-pub(in crate::execution) use binding::{
+pub use binding::{
     constructor_target, enqueue_buffer_constructor, enqueue_object_value, is_object_value_method,
     literal, resolves_object_value, StringCall, StringConstructor,
 };
 #[derive(Debug)]
-pub(in crate::execution) enum StringFault {
+pub enum StringFault {
     Guest(ClassId),
     Host(ExecutionError),
 }
@@ -53,7 +53,7 @@ fn integer(value: Value) -> i32 {
     value
 }
 
-pub(in crate::execution) fn allocation_need(
+pub fn allocation_need(
     program: &IntProgram,
     frame: &IntFrame,
     objects: &[ObjectRecord],
@@ -116,10 +116,7 @@ pub(in crate::execution) fn allocation_need(
 mod tests;
 
 impl IntMachine {
-    pub(in crate::execution) fn allocate_ascii_string(
-        &mut self,
-        text: &[u8],
-    ) -> Result<Value, StringFault> {
+    pub fn allocate_ascii_string(&mut self, text: &[u8]) -> Result<Value, StringFault> {
         let mut units = Vec::new();
         units
             .try_reserve(text.len())

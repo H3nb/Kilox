@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use kilox::execution::midp::*;
 use kilox::execution::{
     ExecutionError, IntMachine, IntProgram, ObjectId, SchedulerRunStop, SchedulerStep, Step, Value,
 };
@@ -12,7 +13,16 @@ const ALPHA: &[u8] = include_bytes!("../fixtures/png/rgba16-alpha-categories.png
 const PIXELS: [u32; 5] = [0x00ff0000, 0x01ff0000, 0x80ff0000, 0xfeff0000, 0xffff0000];
 
 fn machine(entry: &[u8]) -> IntMachine {
-    IntMachine::new(IntProgram::prepare_class_bundle_from_jar(JAR, CLASS, entry, b"()I").unwrap())
+    IntMachine::new(
+        IntProgram::prepare_class_bundle_from_jar_with_classlibs(
+            JAR,
+            CLASS,
+            entry,
+            b"()I",
+            &super::midp_fixture_bundles(),
+        )
+        .unwrap(),
+    )
 }
 
 fn object(vm: &IntMachine, name: &[u8], descriptor: &[u8]) -> ObjectId {

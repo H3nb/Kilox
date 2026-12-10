@@ -7,21 +7,21 @@ const INITIALIZER: &[u8] = b"<clinit>";
 const DRIVER: &[u8] = b"<kilox-class-init>";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::execution) enum Status {
+pub enum Status {
     Uninitialized,
     Initializing(u64),
     Initialized,
     Erroneous,
 }
 
-pub(in crate::execution) type States = BTreeMap<ClassId, Status>;
+pub type States = BTreeMap<ClassId, Status>;
 
-pub(in crate::execution) struct ExceptionRoute {
-    pub(in crate::execution) handler: Option<(usize, usize)>,
-    pub(in crate::execution) wrapper: Option<(usize, usize)>,
+pub struct ExceptionRoute {
+    pub handler: Option<(usize, usize)>,
+    pub wrapper: Option<(usize, usize)>,
 }
 
-pub(in crate::execution) fn initial_states(program: &IntProgram) -> States {
+pub fn initial_states(program: &IntProgram) -> States {
     program
         .class_environment
         .initializers
@@ -31,11 +31,11 @@ pub(in crate::execution) fn initial_states(program: &IntProgram) -> States {
         .collect()
 }
 
-pub(in crate::execution) fn driver(method: &MethodProgram) -> bool {
+pub fn driver(method: &MethodProgram) -> bool {
     method.name == DRIVER
 }
 
-pub(in crate::execution) fn initializer_fault_site(method: &MethodProgram, pc: usize) -> bool {
+pub fn initializer_fault_site(method: &MethodProgram, pc: usize) -> bool {
     driver(method)
         && method
             .instructions
@@ -43,10 +43,7 @@ pub(in crate::execution) fn initializer_fault_site(method: &MethodProgram, pc: u
             .is_some_and(|instruction| matches!(instruction.op, Op::Call(_)))
 }
 
-pub(in crate::execution) fn enqueue(
-    class: ClassId,
-    queue: &mut BundleMethodQueue<'_, '_>,
-) -> Result<(), PrepareError> {
+pub fn enqueue(class: ClassId, queue: &mut BundleMethodQueue<'_, '_>) -> Result<(), PrepareError> {
     if !queue.environment.is_bundle_class(class)
         || queue.environment.initializers.contains_key(&class)
     {
@@ -159,7 +156,7 @@ pub(in crate::execution) fn enqueue(
     Ok(())
 }
 
-pub(in crate::execution) fn operation_class(program: &IntProgram, op: Op) -> Option<ClassId> {
+pub fn operation_class(program: &IntProgram, op: Op) -> Option<ClassId> {
     match op {
         Op::InitializeClass(owner) | Op::AllocateObject(owner) => Some(owner),
         Op::GetStatic(field) | Op::PutStatic(field) => Some(program.fields.get(field)?.owner),
@@ -171,7 +168,7 @@ pub(in crate::execution) fn operation_class(program: &IntProgram, op: Op) -> Opt
     }
 }
 
-pub(in crate::execution) fn entry_class(program: &IntProgram, frame: &IntFrame) -> Option<ClassId> {
+pub fn entry_class(program: &IntProgram, frame: &IntFrame) -> Option<ClassId> {
     let method = program.methods.get(frame.method)?;
     if frame.call_site_pc.is_none()
         && frame.position == 0
@@ -186,22 +183,14 @@ pub(in crate::execution) fn entry_class(program: &IntProgram, frame: &IntFrame) 
     None
 }
 
-pub(in crate::execution) fn will_throw_error(
-    machine: &IntMachine,
-    frame: &IntFrame,
-    op: Op,
-) -> bool {
+pub fn will_throw_error(machine: &IntMachine, frame: &IntFrame, op: Op) -> bool {
     entry_class(&machine.program, frame)
         .into_iter()
         .chain(operation_class(&machine.program, op))
         .any(|class| machine.class_initialization.get(&class) == Some(&Status::Erroneous))
 }
 
-pub(in crate::execution) fn fail_frames(
-    program: &IntProgram,
-    states: &mut States,
-    frames: &[IntFrame],
-) {
+pub fn fail_frames(program: &IntProgram, states: &mut States, frames: &[IntFrame]) {
     for frame in frames {
         let method = &program.methods[frame.method];
         if driver(method) {
@@ -211,7 +200,7 @@ pub(in crate::execution) fn fail_frames(
 }
 
 impl IntMachine {
-    pub(in crate::execution) fn request_class_initialization(
+    pub fn request_class_initialization(
         &mut self,
         class: ClassId,
         thread: u64,
@@ -257,7 +246,7 @@ impl IntMachine {
         }
     }
 
-    pub(in crate::execution) fn finish_class_initialization(&mut self, frame: &IntFrame) {
+    pub fn finish_class_initialization(&mut self, frame: &IntFrame) {
         let method = &self.program.methods[frame.method];
         if driver(method) {
             *self
@@ -270,7 +259,7 @@ impl IntMachine {
 }
 
 impl SchedulerMachine {
-    pub(in crate::execution) fn wake_class_initialization_waiters(&mut self) {
+    pub fn wake_class_initialization_waiters(&mut self) {
         if !self.has_class_init_waiters {
             return;
         }

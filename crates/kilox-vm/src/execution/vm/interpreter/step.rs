@@ -3,7 +3,7 @@
 use super::super::*;
 
 impl IntMachine {
-    pub(in crate::execution) fn step_with_scheduler_context_inner(
+    pub fn step_with_scheduler_context_inner(
         &mut self,
         reserved_frames: usize,
         mut scheduler: Option<&mut SchedulerInstructionContext<'_, '_>>,

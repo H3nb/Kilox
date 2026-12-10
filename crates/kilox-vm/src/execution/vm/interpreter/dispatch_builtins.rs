@@ -3,7 +3,7 @@
 use super::super::*;
 
 impl IntMachine {
-    pub(in crate::execution) fn call_double_text(
+    pub fn call_double_text(
         &mut self,
         call: DoubleTextCall,
         argument: Value,
@@ -27,10 +27,7 @@ impl IntMachine {
         }
     }
 
-    pub(in crate::execution) fn call_float_text(
-        &mut self,
-        argument: Value,
-    ) -> Result<Value, StringFault> {
+    pub fn call_float_text(&mut self, argument: Value) -> Result<Value, StringFault> {
         let Value::Float(bits) = argument else {
             return Err(ExecutionError::InvalidHeapState.into());
         };
@@ -39,7 +36,7 @@ impl IntMachine {
         self.allocate_string(value, false).map(Value::Object)
     }
 
-    pub(in crate::execution) fn call_scalar_bits(
+    pub fn call_scalar_bits(
         &self,
         call: ScalarBitsCall,
         argument: Value,

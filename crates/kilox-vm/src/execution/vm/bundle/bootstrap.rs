@@ -3,7 +3,7 @@
 use super::compile::{compile_queued_methods, BundleCompileState};
 use super::*;
 
-pub(in crate::execution) fn prepare_bundle_program_inner(
+pub fn prepare_bundle_program_inner(
     profile: ProfileFactory,
     class_files: &[ClassFile<'_>],
     guest_class_count: usize,

@@ -118,7 +118,7 @@ fn description(
     Ok(vec![Op::LoadReference(0), op, Op::ReturnReference])
 }
 
-pub(in crate::execution) fn missing_description_override(
+pub fn missing_description_override(
     _environment: &ClassEnvironment,
     _receiver: ClassId,
     _name: &[u8],
@@ -127,11 +127,11 @@ pub(in crate::execution) fn missing_description_override(
     false
 }
 
-pub(in crate::execution) fn supports(name: &[u8], descriptor: &[u8]) -> bool {
+pub fn supports(name: &[u8], descriptor: &[u8]) -> bool {
     Method::resolve(name, descriptor).is_some()
 }
 
-pub(in crate::execution) fn register(environment: &mut ClassEnvironment) {
+pub fn register(environment: &mut ClassEnvironment) {
     for owner in CLASSES {
         if let Some(class) = environment.class_mut(owner) {
             for method in [Method::Equals, Method::HashCode, Method::ToString] {
@@ -164,7 +164,7 @@ pub(in crate::execution) fn register(environment: &mut ClassEnvironment) {
     }
 }
 
-pub(in crate::execution) fn enqueue(
+pub fn enqueue(
     owner: ClassId,
     index: usize,
     queue: &mut BundleMethodQueue<'_, '_>,

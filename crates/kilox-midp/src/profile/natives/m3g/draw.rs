@@ -7,7 +7,7 @@ use kilox_host::{
     MAX_LIGHTS, MAX_TEX_UNITS,
 };
 
-use kilox_vm::execution::profile_native::{self, m3g_pass, NativeFault};
+use crate::profile::native_api::{self, m3g_pass, NativeFault};
 use kilox_vm::execution::{ExecutionError, IntMachine, Value};
 
 use super::image::{
@@ -22,9 +22,9 @@ pub(in crate::profile::natives) fn draw_batch(
     frame_index: usize,
 ) -> Result<Option<Value>, NativeFault> {
     let mut rt = m3g_pass::exchange_runtime(machine, None)?.unwrap_or_default();
-    let mut renderer = profile_native::take_renderer(machine)?;
+    let mut renderer = native_api::take_renderer(machine)?;
     let result = draw_batch_with_runtime(machine, frame_index, &mut rt, &mut *renderer);
-    profile_native::set_renderer(machine, renderer)?;
+    native_api::set_renderer(machine, renderer)?;
     m3g_pass::exchange_runtime(machine, Some(rt))?;
     result
 }

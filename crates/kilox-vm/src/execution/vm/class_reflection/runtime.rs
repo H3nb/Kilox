@@ -32,7 +32,7 @@ impl IntMachine {
         Ok(Value::Object(self.get_or_create_class_mirror(class)?))
     }
 
-    pub(in crate::execution) fn get_or_create_class_mirror(
+    pub fn get_or_create_class_mirror(
         &mut self,
         class: ClassId,
     ) -> Result<ObjectId, ExecutionError> {
@@ -121,7 +121,7 @@ impl IntMachine {
         Ok(Value::Int(i32::from(flag)))
     }
 
-    pub(in crate::execution) fn step_reflective_new(
+    pub fn step_reflective_new(
         &mut self,
         current: usize,
         pc: usize,
@@ -162,7 +162,7 @@ impl IntMachine {
         Step::Advanced { next_pc: self.pc() }
     }
 
-    pub(in crate::execution) fn step_class(
+    pub fn step_class(
         &mut self,
         current: usize,
         call: ClassCall,
@@ -178,7 +178,7 @@ impl IntMachine {
         self.complete_class_call(current, start, pc, owns_monitor, result)
     }
 
-    pub(in crate::execution) fn step_for_name(
+    pub fn step_for_name(
         &mut self,
         current: usize,
         pc: usize,

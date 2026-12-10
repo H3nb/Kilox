@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use kilox::execution::midp::*;
 use kilox::{
     execution::{IntMachine, IntProgram, SchedulerRunStop, Value},
     session::{MidletRuntime, MidletState},
@@ -154,11 +155,12 @@ fn png_chunk_split_and_faults_resume_after_timer_wait() {
 #[test]
 fn null_stream_fault_needs_no_concrete_input_stream() {
     let classes = [include_bytes!("../fixtures/compiled/BareImageStream.class").as_slice()];
-    let program = IntProgram::prepare_class_bundle_from_bytes(
+    let program = IntProgram::prepare_class_bundle_from_bytes_with_classlibs(
         &classes,
         b"imageprobe/BareImageStream",
         b"rejectNull",
         b"()I",
+        &super::midp_fixture_bundles(),
     )
     .unwrap();
     assert_eq!(IntMachine::new(program).run(300), Some(42));

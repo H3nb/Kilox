@@ -4,25 +4,20 @@
 use super::strings::StringFault;
 use crate::class_library::string::JavaString;
 use crate::classfile::{ClassFile, Constant};
-use crate::execution::vm::MidpClass;
 use crate::execution::vm::{
     gc, heap_object, method_reference, trace, ClassEnvironment, ClassId, ExecutionError,
     IntMachine, SessionServiceHandler, TraceCategory, Value, ValueType, SYSTEM_CLASS_NAME,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::execution) enum SystemCall {
+pub enum SystemCall {
     GetProperty,
     IdentityHashCode,
     Exit,
 }
 
 impl SystemCall {
-    pub(in crate::execution) fn resolve(
-        owner: &[u8],
-        name: &[u8],
-        descriptor: &[u8],
-    ) -> Option<Self> {
+    pub fn resolve(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<Self> {
         if owner != SYSTEM_CLASS_NAME {
             return None;
         }
@@ -34,7 +29,7 @@ impl SystemCall {
         }
     }
 
-    pub(in crate::execution) fn argument(self) -> ValueType {
+    pub fn argument(self) -> ValueType {
         match self {
             Self::GetProperty => ValueType::Reference(ClassId::String),
             Self::IdentityHashCode => ValueType::Reference(ClassId::Object),
@@ -42,7 +37,7 @@ impl SystemCall {
         }
     }
 
-    pub(in crate::execution) fn result(self) -> Option<ValueType> {
+    pub fn result(self) -> Option<ValueType> {
         match self {
             Self::GetProperty => Some(ValueType::Reference(ClassId::String)),
             Self::IdentityHashCode => Some(ValueType::Int),
@@ -51,7 +46,7 @@ impl SystemCall {
     }
 
     #[cfg(test)]
-    pub(in crate::execution) fn can_throw(self, class: ClassId) -> bool {
+    pub fn can_throw(self, class: ClassId) -> bool {
         match self {
             Self::GetProperty => matches!(
                 class,
@@ -63,7 +58,7 @@ impl SystemCall {
     }
 }
 
-pub(in crate::execution) fn exit_referenced(classes: &[ClassFile<'_>]) -> bool {
+pub fn exit_referenced(classes: &[ClassFile<'_>]) -> bool {
     classes.iter().any(|class| {
         class
             .constant_pool
@@ -93,29 +88,15 @@ fn property<'a>(
         Some(b"CLDC-1.1")
     } else if matches(b"microedition.platform") {
         Some(b"Kilox")
-    } else if matches(b"microedition.profiles")
-        && environment
-            .class(environment.midp_id(MidpClass::Midlet))
-            .is_some()
-    {
+    } else if matches(b"microedition.profiles") && environment.application_base.is_some() {
         Some(b"MIDP-2.1")
     } else if (matches(b"microedition.m3g.version") || matches(b"microedition.media.version"))
-        && environment
-            .class(environment.midp_id(MidpClass::Midlet))
-            .is_some()
+        && environment.application_base.is_some()
     {
         Some(b"1.1")
-    } else if environment
-        .class(environment.midp_id(MidpClass::Midlet))
-        .is_some()
-        && matches(b"supports.mixing")
-    {
+    } else if environment.application_base.is_some() && matches(b"supports.mixing") {
         Some(b"true")
-    } else if environment
-        .class(environment.midp_id(MidpClass::Midlet))
-        .is_some()
-        && matches(b"supports.audio.capture")
-    {
+    } else if environment.application_base.is_some() && matches(b"supports.audio.capture") {
         Some(
             if services.is_some_and(SessionServiceHandler::audio_capture_supported) {
                 b"true"
@@ -123,11 +104,7 @@ fn property<'a>(
                 b"false"
             },
         )
-    } else if environment
-        .class(environment.midp_id(MidpClass::Midlet))
-        .is_some()
-        && matches(b"supports.video.capture")
-    {
+    } else if environment.application_base.is_some() && matches(b"supports.video.capture") {
         Some(
             if services.is_some_and(SessionServiceHandler::video_capture_supported) {
                 b"true"
@@ -135,11 +112,7 @@ fn property<'a>(
                 b"false"
             },
         )
-    } else if environment
-        .class(environment.midp_id(MidpClass::Midlet))
-        .is_some()
-        && matches(b"supports.recording")
-    {
+    } else if environment.application_base.is_some() && matches(b"supports.recording") {
         Some(
             if services.is_some_and(SessionServiceHandler::media_recording_supported) {
                 b"true"
@@ -152,7 +125,7 @@ fn property<'a>(
     }
 }
 
-pub(in crate::execution) fn property_allocation_need(
+pub fn property_allocation_need(
     machine: &IntMachine,
     key: Value,
     services: Option<&dyn SessionServiceHandler>,
@@ -167,7 +140,7 @@ pub(in crate::execution) fn property_allocation_need(
 }
 
 impl IntMachine {
-    pub(in crate::execution) fn call_system(
+    pub fn call_system(
         &mut self,
         call: SystemCall,
         argument: Value,

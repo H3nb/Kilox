@@ -8,7 +8,7 @@ use super::{
 };
 use super::{FastReturnKind, HotMethod, HotOp, NO_INIT_CLASS};
 
-pub(in crate::execution) fn compile_program(program: &IntProgram) -> Arc<[HotMethod]> {
+pub fn compile_program(program: &IntProgram) -> Arc<[HotMethod]> {
     let methods: Vec<HotMethod> = program
         .methods
         .iter()

@@ -3,14 +3,14 @@
 
 use super::*;
 mod mirror_tags;
-pub(in crate::execution) use mirror_tags::class_tag;
+pub use mirror_tags::class_tag;
 
 const CLASS_NAME: &[u8] = b"java/lang/Class";
 const FACTORY: &[u8] = b"<kilox-reflective-new>";
 const EMPTY_CONSTRUCTOR: &[u8] = b"()V";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::execution) enum ClassCall {
+pub enum ClassCall {
     GetClass(ClassId),
     Literal(ClassId),
     ForName,
@@ -70,16 +70,12 @@ impl ClassCall {
         }
     }
 
-    pub(in crate::execution) fn resolve_static(
-        owner: &[u8],
-        name: &[u8],
-        descriptor: &[u8],
-    ) -> Option<Self> {
+    pub fn resolve_static(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<Self> {
         (owner == CLASS_NAME && Self::ForName.signature() == (name, descriptor))
             .then_some(Self::ForName)
     }
 
-    pub(in crate::execution) fn resolve_virtual(
+    pub fn resolve_virtual(
         owner: ClassId,
         receiver: ClassId,
         name: &[u8],
@@ -99,7 +95,7 @@ impl ClassCall {
     }
 
     /// Stack operands in call order, including the receiver of instance calls.
-    pub(in crate::execution) fn parameters(self) -> &'static [ValueType] {
+    pub fn parameters(self) -> &'static [ValueType] {
         use ClassId::{Class, Object, String};
         use ValueType::Reference;
         match self {
@@ -117,7 +113,7 @@ impl ClassCall {
         }
     }
 
-    pub(in crate::execution) fn result(self) -> ValueType {
+    pub fn result(self) -> ValueType {
         match self {
             Self::GetClass(_) | Self::Literal(_) | Self::ForName => {
                 ValueType::Reference(ClassId::Class)
@@ -133,7 +129,7 @@ impl ClassCall {
 mod factories;
 mod runtime;
 
-pub(in crate::execution) use factories::{
+pub use factories::{
     allocation_need, ensure_field, find_class_mirror, is_class, prepare_factories,
     register_classes, represented_class, resource_path, resource_referenced,
 };

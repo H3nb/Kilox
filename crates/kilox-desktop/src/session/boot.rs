@@ -9,6 +9,7 @@ use std::{
 };
 
 use kilox::archive::{ArchiveLimits, PackageArchive};
+use kilox::execution::midp::*;
 use kilox::execution::SchedulerRunStop;
 #[cfg(any(feature = "wgpu", test))]
 use kilox::session::MidletError;

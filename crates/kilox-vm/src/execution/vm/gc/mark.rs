@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::super::*;
 
-pub(in crate::execution) struct CollectionPlan {
-    pub(super) marked: Vec<bool>,
-    pub(super) weak_references_to_clear: Vec<(usize, usize)>,
+pub struct CollectionPlan {
+    pub marked: Vec<bool>,
+    pub weak_references_to_clear: Vec<(usize, usize)>,
     pub reclaimed: usize,
     pub reclaims_incomplete: bool,
 }
 
-pub(super) struct Marker<'a> {
+pub struct Marker<'a> {
     objects: &'a super::super::heap::ObjectHeap,
     profile: &'a dyn VmProfile,
     environment: &'a ClassEnvironment,
@@ -18,7 +18,7 @@ pub(super) struct Marker<'a> {
 }
 
 impl<'a> Marker<'a> {
-    pub(super) fn new(
+    pub fn new(
         objects: &'a super::super::heap::ObjectHeap,
         profile: &'a dyn VmProfile,
         environment: &'a ClassEnvironment,
@@ -43,7 +43,7 @@ impl<'a> Marker<'a> {
         })
     }
 
-    pub(super) fn object(&mut self, id: ObjectId) -> Result<(), ExecutionError> {
+    pub fn object(&mut self, id: ObjectId) -> Result<(), ExecutionError> {
         let index = object_index(self.objects, id).ok_or(ExecutionError::InvalidHeapState)?;
         if !self.marked[index] {
             self.marked[index] = true;
@@ -52,7 +52,7 @@ impl<'a> Marker<'a> {
         Ok(())
     }
 
-    pub(super) fn value(&mut self, value: Value) -> Result<(), ExecutionError> {
+    pub fn value(&mut self, value: Value) -> Result<(), ExecutionError> {
         match value {
             Value::Object(id) | Value::UninitializedObject(id) => self.object(id),
             Value::Int(_) | Value::Long(_) | Value::Float(_) | Value::Double(_) | Value::Null => {
@@ -61,7 +61,7 @@ impl<'a> Marker<'a> {
         }
     }
 
-    pub(super) fn frames(&mut self, frames: &[IntFrame]) -> Result<(), ExecutionError> {
+    pub fn frames(&mut self, frames: &[IntFrame]) -> Result<(), ExecutionError> {
         for frame in frames {
             if let Some(id) = frame.invocation_receiver {
                 self.object(id)?;
@@ -74,7 +74,7 @@ impl<'a> Marker<'a> {
         Ok(())
     }
 
-    pub(super) fn finish(mut self) -> Result<CollectionPlan, ExecutionError> {
+    pub fn finish(mut self) -> Result<CollectionPlan, ExecutionError> {
         let objects = self.objects;
         let profile = self.profile;
         while let Some(index) = self.pending.pop() {
@@ -155,7 +155,7 @@ impl<'a> Marker<'a> {
 }
 
 impl IntMachine {
-    pub(in crate::execution) fn plan_collection(
+    pub fn plan_collection(
         &self,
         contexts: &[SchedulerContext],
         monitors: &[Option<MonitorRecord>],
@@ -224,7 +224,7 @@ impl IntMachine {
         marker.finish()
     }
 
-    pub(in crate::execution) fn apply_collection(
+    pub fn apply_collection(
         &mut self,
         plan: CollectionPlan,
         monitors: &mut [Option<MonitorRecord>],

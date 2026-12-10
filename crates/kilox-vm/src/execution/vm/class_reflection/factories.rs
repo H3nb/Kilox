@@ -51,7 +51,7 @@ pub(super) fn check_factory_access(
     Ok(())
 }
 
-pub(in crate::execution) fn prepare_factories(
+pub fn prepare_factories(
     queue: &mut BundleMethodQueue<'_, '_>,
     caller: ClassId,
     pc: usize,
@@ -164,11 +164,11 @@ pub(super) fn factory_target(
         .ok_or(ExecutionError::UnsupportedClassOperation.into())
 }
 
-pub(in crate::execution) fn is_class(id: ClassId) -> bool {
+pub fn is_class(id: ClassId) -> bool {
     matches!(id, ClassId::Class | ClassId::ClassNotFoundException)
 }
 
-pub(in crate::execution) fn register_classes(environment: &mut ClassEnvironment) {
+pub fn register_classes(environment: &mut ClassEnvironment) {
     environment
         .class_mut(ClassId::Object)
         .expect("bootstrap Object")
@@ -211,7 +211,7 @@ pub(in crate::execution) fn register_classes(environment: &mut ClassEnvironment)
     }
 }
 
-pub(in crate::execution) fn resource_referenced(classes: &[ClassFile<'_>]) -> bool {
+pub fn resource_referenced(classes: &[ClassFile<'_>]) -> bool {
     let (name, descriptor) = ClassCall::GetResourceAsStream.signature();
     classes.iter().any(|class| {
         class
@@ -226,7 +226,7 @@ pub(in crate::execution) fn resource_referenced(classes: &[ClassFile<'_>]) -> bo
     })
 }
 
-pub(in crate::execution) fn ensure_field(
+pub fn ensure_field(
     environment: &mut ClassEnvironment,
     fields: &mut Vec<FieldProgram>,
     pc: usize,
@@ -264,10 +264,7 @@ pub(in crate::execution) fn ensure_field(
     Ok(())
 }
 
-pub(in crate::execution) fn represented_class(
-    environment: &ClassEnvironment,
-    object: &ObjectRecord,
-) -> Option<ClassId> {
+pub fn represented_class(environment: &ClassEnvironment, object: &ObjectRecord) -> Option<ClassId> {
     if object.class != ClassId::Class || !object.construction_complete {
         return None;
     }
@@ -278,7 +275,7 @@ pub(in crate::execution) fn represented_class(
     environment.class(id).map(|_| id)
 }
 
-pub(in crate::execution) fn find_class_mirror(
+pub fn find_class_mirror(
     environment: &ClassEnvironment,
     objects: &[ObjectRecord],
     class: ClassId,
@@ -324,7 +321,7 @@ pub(super) fn resolve_name(
         .ok_or(StringFault::Guest(ClassId::ClassNotFoundException))
 }
 
-pub(in crate::execution) fn resource_path(
+pub fn resource_path(
     environment: &ClassEnvironment,
     mut represented: ClassId,
     name: &JavaString,
@@ -373,11 +370,7 @@ pub(in crate::execution) fn resource_path(
     (len <= crate::archive::MAX_NAME_BYTES).then(|| segments.join("/"))
 }
 
-pub(in crate::execution) fn allocation_need(
-    machine: &IntMachine,
-    frame: &IntFrame,
-    call: ClassCall,
-) -> AllocationNeed {
+pub fn allocation_need(machine: &IntMachine, frame: &IntFrame, call: ClassCall) -> AllocationNeed {
     let environment = &machine.program.class_environment;
     match call {
         ClassCall::GetName | ClassCall::ToString => {

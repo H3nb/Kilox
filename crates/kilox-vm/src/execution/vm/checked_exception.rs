@@ -8,8 +8,8 @@ mod trace;
 #[cfg(test)]
 use trace::trace_frame_length;
 
-pub(in crate::execution) use synth::{enqueue, ensure_bootstrap_throwable_constructor};
-pub(in crate::execution) use trace::{step_trace, trace_frame_allocation_need};
+pub use synth::{enqueue, ensure_bootstrap_throwable_constructor};
+pub use trace::{step_trace, trace_frame_allocation_need};
 const GET_MESSAGE: &[u8] = b"getMessage";
 const TO_STRING: &[u8] = b"toString";
 const DESCRIPTION_DESCRIPTOR: &[u8] = b"()Ljava/lang/String;";
@@ -19,7 +19,7 @@ const MESSAGE_CONSTRUCTOR: &[u8] = b"(Ljava/lang/String;)V";
 const INT_CONSTRUCTOR: &[u8] = b"(I)V";
 const NO_SUCH_ELEMENT: &[u8] = b"java/util/NoSuchElementException";
 
-pub(in crate::execution) fn is_class(class: ClassId) -> bool {
+pub fn is_class(class: ClassId) -> bool {
     matches!(
         class,
         ClassId::IoException
@@ -32,26 +32,23 @@ pub(in crate::execution) fn is_class(class: ClassId) -> bool {
     ) || is_reflection_class(class)
 }
 
-pub(in crate::execution) fn is_reflection_class(class: ClassId) -> bool {
+pub fn is_reflection_class(class: ClassId) -> bool {
     matches!(
         class,
         ClassId::InstantiationException | ClassId::IllegalAccessException
     )
 }
 
-pub(in crate::execution) fn is_getter(name: &[u8], descriptor: &[u8]) -> bool {
+pub fn is_getter(name: &[u8], descriptor: &[u8]) -> bool {
     name == GET_MESSAGE && descriptor == DESCRIPTION_DESCRIPTOR
 }
 
-pub(in crate::execution) fn is_dispatch_method(name: &[u8], descriptor: &[u8]) -> bool {
+pub fn is_dispatch_method(name: &[u8], descriptor: &[u8]) -> bool {
     (descriptor == DESCRIPTION_DESCRIPTOR && matches!(name, GET_MESSAGE | TO_STRING))
         || (name == PRINT_STACK_TRACE && descriptor == VOID_DESCRIPTOR)
 }
 
-pub(in crate::execution) fn register(
-    environment: &mut ClassEnvironment,
-    classes: &[ClassFile<'_>],
-) {
+pub fn register(environment: &mut ClassEnvironment, classes: &[ClassFile<'_>]) {
     let no_such_element = references(classes, &[NO_SUCH_ELEMENT]).then_some((
         ClassId::NoSuchElementException,
         NO_SUCH_ELEMENT,

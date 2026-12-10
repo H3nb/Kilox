@@ -2,6 +2,8 @@
 use std::collections::VecDeque;
 
 use crate::execution::MAX_VIRTUAL_NANOS;
+#[allow(unused_imports)]
+use crate::profile::extensions::*;
 pub use kilox_host::{InputEvent, KeyInput, MultiPointerInput, PointerInput, TimedInput};
 const MAX_PENDING: usize = 128;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

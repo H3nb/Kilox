@@ -3,11 +3,11 @@
 
 use super::*;
 
-pub(in crate::execution) const CLASS_NAME: &[u8] = b"java/lang/OutOfMemoryError";
+pub const CLASS_NAME: &[u8] = b"java/lang/OutOfMemoryError";
 
 /// Shared estimate for CLDC Runtime memory queries. Each quota contributes
 /// its own capacity and usage, including the live size of unbounded fields.
-pub(in crate::execution) fn heap_memory(machine: &IntMachine) -> (i64, i64) {
+pub fn heap_memory(machine: &IntMachine) -> (i64, i64) {
     let limits = machine.heap_limits;
     let field_slots = machine.objects.iter().fold(0usize, |slots, object| {
         slots.saturating_add(
@@ -55,7 +55,7 @@ pub(in crate::execution) fn heap_memory(machine: &IntMachine) -> (i64, i64) {
 }
 
 impl IntMachine {
-    pub(in crate::execution) fn reserve_out_of_memory(&mut self) -> Result<(), ExecutionError> {
+    pub fn reserve_out_of_memory(&mut self) -> Result<(), ExecutionError> {
         let environment = &self.program.class_environment;
         let Some(class) = environment
             .id_for_name(CLASS_NAME)
@@ -89,10 +89,7 @@ impl IntMachine {
         Ok(())
     }
 
-    pub(in crate::execution) fn step_with_allocation_exception(
-        &mut self,
-        reserved_frames: usize,
-    ) -> Step {
+    pub fn step_with_allocation_exception(&mut self, reserved_frames: usize) -> Step {
         if self.out_of_memory.is_none() {
             return self.step_with_scheduler_context_inner(reserved_frames, None);
         }
@@ -101,7 +98,7 @@ impl IntMachine {
         self.allocation_exception(step, pc, false)
     }
 
-    pub(in crate::execution) fn step_exception(
+    pub fn step_exception(
         &mut self,
         mut step: Step,
         thread_id: u64,
@@ -123,12 +120,7 @@ impl IntMachine {
         self.allocation_exception(step, pc, owns_monitor)
     }
 
-    pub(in crate::execution) fn allocation_exception(
-        &mut self,
-        step: Step,
-        pc: usize,
-        owns_monitor: bool,
-    ) -> Step {
+    pub fn allocation_exception(&mut self, step: Step, pc: usize, owns_monitor: bool) -> Step {
         if let Step::Failed(
             ExecutionError::ObjectLimitExceeded
             | ExecutionError::UserInstanceFieldLimitExceeded

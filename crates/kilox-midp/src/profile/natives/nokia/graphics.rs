@@ -2,12 +2,12 @@
 use crate::graphics::image::RasterImage;
 use crate::graphics::nokia::{IntPixelFormat, Manipulation, NokiaError, ShortPixelFormat};
 use crate::graphics::{ImageAnchor, Region, RgbLayout};
-use crate::surface::{Point, Surface, SurfaceError};
-use kilox_vm::execution::profile_native::{
+use crate::profile::native_api::{
     self,
     lcd::{self, graphics_error, with_graphics},
     ArrayView, ClassId, NativeFault,
 };
+use crate::surface::{Point, Surface, SurfaceError};
 use kilox_vm::execution::{ExecutionError, IntMachine, ObjectId, Value};
 
 pub(in crate::profile::natives) fn create_image(
@@ -132,7 +132,7 @@ pub(in crate::profile::natives) fn fill_polygon(
         let offset =
             usize::try_from(local_int(machine, frame, offset)?).map_err(|_| out_of_bounds())?;
         let end = offset.checked_add(count).ok_or_else(out_of_bounds)?;
-        let ArrayView::Ints(coordinates) = profile_native::array_view(machine, Value::Object(id))?
+        let ArrayView::Ints(coordinates) = native_api::array_view(machine, Value::Object(id))?
         else {
             return Err(ExecutionError::InvalidHeapState.into());
         };
@@ -179,7 +179,7 @@ pub(in crate::profile::natives) fn draw_int_pixels(
     let format =
         IntPixelFormat::try_from(local_int(machine, frame_index, 10)?).map_err(nokia_fault)?;
 
-    let pixels: Vec<u32> = match profile_native::array_view(machine, Value::Object(arr_idx))? {
+    let pixels: Vec<u32> = match native_api::array_view(machine, Value::Object(arr_idx))? {
         ArrayView::Ints(words) => words.iter().map(|&w| w as u32).collect(),
         _ => return Err(ExecutionError::InvalidHeapState.into()),
     };
@@ -214,7 +214,7 @@ pub(in crate::profile::natives) fn draw_short_pixels(
     let format =
         ShortPixelFormat::try_from(local_int(machine, frame_index, 10)?).map_err(nokia_fault)?;
 
-    let pixels: Vec<u16> = match profile_native::array_view(machine, Value::Object(arr_idx))? {
+    let pixels: Vec<u16> = match native_api::array_view(machine, Value::Object(arr_idx))? {
         ArrayView::Shorts(words) => words.iter().map(|&w| w as u16).collect(),
         _ => return Err(ExecutionError::InvalidHeapState.into()),
     };
@@ -246,7 +246,7 @@ pub(in crate::profile::natives) fn get_int_pixels(
     let format =
         IntPixelFormat::try_from(local_int(machine, frame_index, 8)?).map_err(nokia_fault)?;
 
-    let mut buffer: Vec<u32> = match profile_native::array_view(machine, Value::Object(arr_idx))? {
+    let mut buffer: Vec<u32> = match native_api::array_view(machine, Value::Object(arr_idx))? {
         ArrayView::Ints(words) => words.iter().map(|&w| w as u32).collect(),
         _ => return Err(ExecutionError::InvalidHeapState.into()),
     };
@@ -257,7 +257,7 @@ pub(in crate::profile::natives) fn get_int_pixels(
             .map_err(nokia_fault)
     })?;
 
-    if let Ok(words) = profile_native::int_array_mut(machine, Value::Object(arr_idx)) {
+    if let Ok(words) = native_api::int_array_mut(machine, Value::Object(arr_idx)) {
         for (dst, &src) in words.iter_mut().zip(&buffer) {
             *dst = src as i32;
         }
@@ -284,7 +284,7 @@ pub(in crate::profile::natives) fn get_short_pixels(
     let format =
         ShortPixelFormat::try_from(local_int(machine, frame_index, 8)?).map_err(nokia_fault)?;
 
-    let mut buffer: Vec<u16> = match profile_native::array_view(machine, Value::Object(arr_idx))? {
+    let mut buffer: Vec<u16> = match native_api::array_view(machine, Value::Object(arr_idx))? {
         ArrayView::Shorts(words) => words.iter().map(|&w| w as u16).collect(),
         _ => return Err(ExecutionError::InvalidHeapState.into()),
     };
@@ -295,7 +295,7 @@ pub(in crate::profile::natives) fn get_short_pixels(
             .map_err(nokia_fault)
     })?;
 
-    if let Ok(words) = profile_native::short_array_mut(machine, arr_idx) {
+    if let Ok(words) = native_api::short_array_mut(machine, arr_idx) {
         for (dst, &src) in words.iter_mut().zip(&buffer) {
             *dst = src as i16;
         }
@@ -308,7 +308,7 @@ pub(super) fn local_value(
     frame_index: usize,
     slot: usize,
 ) -> Result<Value, NativeFault> {
-    profile_native::local(machine, frame_index, slot)
+    native_api::local(machine, frame_index, slot)
         .ok_or_else(|| ExecutionError::InvalidHeapState.into())
 }
 

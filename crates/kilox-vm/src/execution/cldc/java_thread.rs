@@ -11,9 +11,9 @@ mod binding;
 use build::{thread_state_field, thread_target_field};
 mod build;
 
-pub(in crate::execution) const NEW: i32 = 0;
-pub(in crate::execution) const ALIVE: i32 = 1;
-pub(in crate::execution) const TERMINATED: i32 = 2;
+pub const NEW: i32 = 0;
+pub const ALIVE: i32 = 1;
+pub const TERMINATED: i32 = 2;
 
 const THREAD_NAME: &[u8] = b"java/lang/Thread";
 const TARGET_NAME: &[u8] = b"target";
@@ -24,8 +24,8 @@ const PRIORITY_NAME: &[u8] = b"priority";
 const NAME_NAME: &[u8] = b"name";
 const NAME_DESCRIPTOR: &[u8] = b"Ljava/lang/String;";
 const MIN_PRIORITY: i32 = 1;
-pub(in crate::execution) const NORM_PRIORITY: i32 = 5;
-pub(in crate::execution) const MAX_PRIORITY: i32 = 10;
+pub const NORM_PRIORITY: i32 = 5;
+pub const MAX_PRIORITY: i32 = 10;
 
 fn named_field_slot(
     environment: &ClassEnvironment,
@@ -50,7 +50,7 @@ fn name_slot(environment: &ClassEnvironment, fields: &[FieldProgram]) -> Option<
     named_field_slot(environment, fields, NAME_NAME)
 }
 
-pub(in crate::execution) fn thread_name(
+pub fn thread_name(
     program: &IntProgram,
     objects: &[ObjectRecord],
     id: ObjectId,
@@ -68,7 +68,7 @@ pub(in crate::execution) fn thread_name(
     }
 }
 
-pub(in crate::execution) fn set_thread_name(
+pub fn set_thread_name(
     program: &IntProgram,
     objects: &mut [ObjectRecord],
     id: ObjectId,
@@ -84,19 +84,15 @@ pub(in crate::execution) fn set_thread_name(
     Ok(())
 }
 
-pub(in crate::execution) fn has_priorities(program: &IntProgram) -> bool {
+pub fn has_priorities(program: &IntProgram) -> bool {
     priority_slot(&program.class_environment, &program.fields).is_some()
 }
 
-pub(in crate::execution) fn valid_priority(value: i32) -> bool {
+pub fn valid_priority(value: i32) -> bool {
     (MIN_PRIORITY..=MAX_PRIORITY).contains(&value)
 }
 
-pub(in crate::execution) fn priority(
-    program: &IntProgram,
-    objects: &[ObjectRecord],
-    id: ObjectId,
-) -> Option<i32> {
+pub fn priority(program: &IntProgram, objects: &[ObjectRecord], id: ObjectId) -> Option<i32> {
     let object = heap_object(objects, id)?;
     let slot = priority_slot(&program.class_environment, &program.fields)?;
     let Value::Int(value) = *object.instance_fields()?.get(slot)? else {
@@ -105,7 +101,7 @@ pub(in crate::execution) fn priority(
     valid_priority(value).then_some(value)
 }
 
-pub(in crate::execution) fn set_priority(
+pub fn set_priority(
     program: &IntProgram,
     objects: &mut [ObjectRecord],
     id: ObjectId,
@@ -121,9 +117,7 @@ pub(in crate::execution) fn set_priority(
     Ok(())
 }
 
-pub(in crate::execution) fn thread_class_referenced_in_bundle(
-    class_files: &[ClassFile<'_>],
-) -> bool {
+pub fn thread_class_referenced_in_bundle(class_files: &[ClassFile<'_>]) -> bool {
     class_files.iter().any(|class| {
         class.constant_pool.iter().any(|constant| match constant {
             Constant::Class { name_index } => class.utf8_bytes(*name_index) == Some(THREAD_NAME),
@@ -153,10 +147,7 @@ fn descriptor_references_name(descriptor: &[u8], name: &[u8]) -> bool {
     })
 }
 
-pub(in crate::execution) fn run_method(
-    program: &IntProgram,
-    actual_class: ClassId,
-) -> Option<usize> {
+pub fn run_method(program: &IntProgram, actual_class: ClassId) -> Option<usize> {
     if !program
         .class_environment
         .is_class_assignable(actual_class, ClassId::Thread)
@@ -173,11 +164,7 @@ pub(in crate::execution) fn run_method(
         .program_method
 }
 
-pub(in crate::execution) fn state(
-    program: &IntProgram,
-    objects: &[ObjectRecord],
-    id: ObjectId,
-) -> Option<i32> {
+pub fn state(program: &IntProgram, objects: &[ObjectRecord], id: ObjectId) -> Option<i32> {
     let object = heap_object(objects, id)?;
     if (!object.construction_complete && !matches!(object.class, ClassId::User(_)))
         || !program
@@ -193,7 +180,7 @@ pub(in crate::execution) fn state(
     matches!(state, NEW | ALIVE | TERMINATED).then_some(state)
 }
 
-pub(in crate::execution) fn set_state(
+pub fn set_state(
     program: &IntProgram,
     objects: &mut [ObjectRecord],
     id: ObjectId,
@@ -221,7 +208,7 @@ pub(in crate::execution) fn set_state(
     Ok(())
 }
 
-pub(in crate::execution) fn is_alive(
+pub fn is_alive(
     program: &IntProgram,
     objects: &[ObjectRecord],
     receiver: Value,
@@ -234,7 +221,7 @@ pub(in crate::execution) fn is_alive(
         .ok_or(ExecutionError::InvalidHeapState)
 }
 
-pub(in crate::execution) fn initialize(
+pub fn initialize(
     program: &IntProgram,
     objects: &mut [ObjectRecord],
     receiver: ObjectId,
@@ -298,7 +285,7 @@ pub(in crate::execution) fn initialize(
     Ok(())
 }
 
-pub(in crate::execution) use binding::{
+pub use binding::{
     ensure_fields, register_classes, resolve_priority_constant, ThreadCall, ThreadConstructor,
 };
-pub(in crate::execution) use build::{enqueue_builtin, prepare_run_methods};
+pub use build::{enqueue_builtin, prepare_run_methods};

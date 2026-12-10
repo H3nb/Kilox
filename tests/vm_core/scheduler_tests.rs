@@ -373,12 +373,13 @@ fn aggregate_frame_limit_failure_is_atomic_and_freezes_peers() {
 
 #[test]
 fn object_limit_failure_is_atomic_and_freezes_peers() {
-    let program = IntProgram::prepare_scheduler_bundle_from_jar(
+    let program = IntProgram::prepare_scheduler_bundle_from_jar_with_classlibs(
         include_bytes!("../fixtures/gc-proof-45_3.jar"),
         &[
             (b"GcProof", b"retainAll", b"()I"),
             (b"GcProof", b"makeGarbage", b"()I"),
         ],
+        &super::midp_fixture_bundles(),
     )
     .expect("prepare live-chain and allocation peer roots");
     let mut vm = SchedulerMachine::new(program).unwrap();

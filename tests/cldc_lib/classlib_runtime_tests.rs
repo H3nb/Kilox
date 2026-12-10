@@ -2,6 +2,7 @@
 //! End-to-end tests proving clean-room Java `classlib/` classes load on demand
 //! and execute through Kilox's bytecode interpreter and generic NativeRegistry.
 
+use kilox::execution::midp::*;
 use std::sync::Arc;
 
 use kilox::{
@@ -768,6 +769,7 @@ fn owned_and_invalid_profile_classlib_bundles_are_handled_safely() {
         &[
             ClasslibBundle::Cldc,
             ClasslibBundle::OwnedArchive(midp_owned),
+            kilox::midp_profile_bundle(),
         ],
     )
     .unwrap();

@@ -2,7 +2,7 @@
 
 use super::super::*;
 
-pub(in crate::execution) fn check_reference_method(
+pub fn check_reference_method(
     class: &ClassFile<'_>,
     member: &Member<'_>,
     guest_name: &[u8],
@@ -89,7 +89,7 @@ pub(in crate::execution) fn check_reference_method(
     }
     Ok((signature.0, signature.1, catch_classes))
 }
-pub(in crate::execution) fn check_native_hook(
+pub fn check_native_hook(
     member: &Member<'_>,
     name: &[u8],
     descriptor: &[u8],
@@ -154,7 +154,7 @@ pub(in crate::execution) fn check_native_hook(
     Ok(operation)
 }
 
-pub(in crate::execution) fn parse_reference_descriptor(
+pub fn parse_reference_descriptor(
     signature: &[u8],
     guest_name: &[u8],
 ) -> Option<(Vec<ValueType>, ReturnType)> {
@@ -197,7 +197,7 @@ pub(in crate::execution) fn parse_reference_descriptor(
     (return_at == signature.len()).then_some((parameters, return_type))
 }
 
-pub(in crate::execution) fn parse_reference_descriptor_in(
+pub fn parse_reference_descriptor_in(
     signature: &[u8],
     environment: &ClassEnvironment,
 ) -> Option<(Vec<ValueType>, ReturnType)> {
@@ -240,7 +240,7 @@ pub(in crate::execution) fn parse_reference_descriptor_in(
     (return_at == signature.len()).then_some((parameters, return_type))
 }
 
-pub(in crate::execution) fn parse_reference_descriptor_type_in(
+pub fn parse_reference_descriptor_type_in(
     signature: &[u8],
     at: &mut usize,
     end: usize,
@@ -289,7 +289,7 @@ pub(in crate::execution) fn parse_reference_descriptor_type_in(
     }
 }
 
-pub(in crate::execution) fn parse_field_descriptor(
+pub fn parse_field_descriptor(
     descriptor: &[u8],
     environment: &ClassEnvironment,
 ) -> Option<ValueType> {
@@ -313,7 +313,7 @@ pub(in crate::execution) fn parse_field_descriptor(
     }
 }
 
-pub(in crate::execution) fn parse_reference_descriptor_type(
+pub fn parse_reference_descriptor_type(
     signature: &[u8],
     at: &mut usize,
     end: usize,
@@ -374,10 +374,7 @@ pub(in crate::execution) fn parse_reference_descriptor_type(
     }
 }
 
-pub(in crate::execution) fn parse_guest_field_descriptor(
-    descriptor: &[u8],
-    guest_name: &[u8],
-) -> Option<ValueType> {
+pub fn parse_guest_field_descriptor(descriptor: &[u8], guest_name: &[u8]) -> Option<ValueType> {
     match descriptor {
         b"I" | b"Z" | b"B" | b"C" | b"S" => Some(ValueType::Int),
         b"J" => Some(ValueType::Long),
@@ -403,7 +400,7 @@ pub(in crate::execution) fn parse_guest_field_descriptor(
     }
 }
 
-pub(in crate::execution) fn referenced_class_name<'bytes>(
+pub fn referenced_class_name<'bytes>(
     class: &ClassFile<'bytes>,
     cp_index: u16,
     pc: usize,
@@ -416,10 +413,10 @@ pub(in crate::execution) fn referenced_class_name<'bytes>(
         .ok_or_else(|| error(pc, PrepareErrorKind::InvalidClassReference))
 }
 
-pub(in crate::execution) type MethodReference<'a> = (&'a [u8], &'a [u8], &'a [u8]);
-pub(in crate::execution) type FieldReference<'a> = (&'a [u8], &'a [u8], &'a [u8]);
+pub type MethodReference<'a> = (&'a [u8], &'a [u8], &'a [u8]);
+pub type FieldReference<'a> = (&'a [u8], &'a [u8], &'a [u8]);
 
-pub(in crate::execution) fn method_reference<'bytes>(
+pub fn method_reference<'bytes>(
     class: &ClassFile<'bytes>,
     cp_index: u16,
     pc: usize,
@@ -448,7 +445,7 @@ pub(in crate::execution) fn method_reference<'bytes>(
     Ok((owner, name, descriptor))
 }
 
-pub(in crate::execution) fn field_reference<'bytes>(
+pub fn field_reference<'bytes>(
     class: &ClassFile<'bytes>,
     cp_index: u16,
     pc: usize,
@@ -478,7 +475,7 @@ pub(in crate::execution) fn field_reference<'bytes>(
     Ok((owner, name, descriptor))
 }
 
-pub(in crate::execution) fn check_guest_constructor(
+pub fn check_guest_constructor(
     class: &ClassFile<'_>,
     member: &Member<'_>,
 ) -> Result<(), PrepareError> {
@@ -516,7 +513,7 @@ pub(in crate::execution) fn check_guest_constructor(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::execution) enum MethodNameKind {
+pub enum MethodNameKind {
     Ordinary,
     Constructor,
     ClassInitializer,
@@ -524,9 +521,7 @@ pub(in crate::execution) enum MethodNameKind {
 
 // This is a deliberately narrow executable-admission boundary, not a
 // substitute for the class-file verifier or CLDC preverification.
-pub(in crate::execution) fn check_class_admission(
-    class: &ClassFile<'_>,
-) -> Result<(), PrepareError> {
+pub fn check_class_admission(class: &ClassFile<'_>) -> Result<(), PrepareError> {
     const ACC_FINAL: u16 = 0x0010;
     const ACC_INTERFACE: u16 = 0x0200;
     const ACC_ABSTRACT: u16 = 0x0400;
@@ -542,7 +537,7 @@ pub(in crate::execution) fn check_class_admission(
     Ok(())
 }
 
-pub(in crate::execution) fn field_constant_value(
+pub fn field_constant_value(
     class: &ClassFile<'_>,
     member: &Member<'_>,
     descriptor: &[u8],

@@ -3,7 +3,6 @@
 //! `ObjectBody` (CLDC variants + `ProfileHandle`), the profile arena block,
 //! `UiState`, and `IntProgram::layout_digest`.
 
-mod arena;
 mod body;
 mod class_id;
 
@@ -19,22 +18,18 @@ use crate::execution::vm::{
 };
 use crate::snapshot::{Decoder, Encoder, SnapshotError};
 
-pub(in crate::execution) use self::arena::{read_profile_arena, write_profile_arena};
 use self::body::{read_object_body, write_object_body};
-pub(super) use self::class_id::{
+pub use self::class_id::{
     read_class_id, read_object_id_vec, read_opt_object_id, read_value, write_class_id,
     write_object_id_vec, write_opt_object_id, write_value,
 };
 
-const MAX_STORE_NAME_BYTES: usize = 256;
+pub const MAX_STORE_NAME_BYTES: usize = 256;
 const MAX_RESOURCE_PATH_BYTES: usize = 4_096;
 const MAX_THROWABLE_TRACE_FRAMES: usize = MAX_FRAMES + 16;
-pub(super) const MAX_UI_COLLECTION: usize = 4_096;
+pub const MAX_UI_COLLECTION: usize = 4_096;
 
-pub(super) fn write_heap(
-    enc: &mut Encoder<'_>,
-    objects: &heap::ObjectHeap,
-) -> Result<(), SnapshotError> {
+pub fn write_heap(enc: &mut Encoder<'_>, objects: &heap::ObjectHeap) -> Result<(), SnapshotError> {
     enc.write_usize(objects.len())?;
     for record in objects.iter() {
         enc.write_var_u64(record.id.0)?;
@@ -55,16 +50,16 @@ pub(super) fn write_heap(
     Ok(())
 }
 
-pub(super) struct RestoredHeap {
-    pub(super) heap: heap::ObjectHeap,
-    pub(super) profile: StagedProfileSnapshot,
-    pub(super) string_bytes: usize,
-    pub(super) image_bytes: usize,
-    pub(super) fixed_array_bytes: usize,
-    pub(super) user_instance_field_slots: usize,
+pub struct RestoredHeap {
+    pub heap: heap::ObjectHeap,
+    pub profile: StagedProfileSnapshot,
+    pub string_bytes: usize,
+    pub image_bytes: usize,
+    pub fixed_array_bytes: usize,
+    pub user_instance_field_slots: usize,
 }
 
-pub(super) fn read_heap<'a, F>(
+pub fn read_heap<'a, F>(
     dec: &mut Decoder<'_>,
     program: &IntProgram,
     limits: MidletHeapLimits,

@@ -32,6 +32,8 @@ pub enum ClasslibBundle {
     /// Static embedded profile JAR bytes (e.g. `midp`, `shared-3d`, future `doja`/`wipi`).
     StaticArchive(&'static [u8]),
     #[doc(hidden)]
+    Profile(super::ProfileFactory),
+    #[doc(hidden)]
     ProfileArchive {
         bytes: &'static [u8],
         profile: super::ProfileFactory,
@@ -43,7 +45,7 @@ pub enum ClasslibBundle {
 impl ClasslibBundle {
     fn as_bytes(&self) -> &[u8] {
         match self {
-            Self::Cldc => CLDC_CLASSLIB_JAR,
+            Self::Cldc | Self::Profile(_) => CLDC_CLASSLIB_JAR,
             Self::StaticArchive(bytes) | Self::ProfileArchive { bytes, .. } => bytes,
             Self::OwnedArchive(bytes) => bytes,
         }
@@ -54,10 +56,12 @@ pub(super) fn profile_factory(bundles: &[ClasslibBundle]) -> super::ProfileFacto
     bundles
         .iter()
         .find_map(|bundle| match bundle {
-            ClasslibBundle::ProfileArchive { profile, .. } => Some(*profile),
+            ClasslibBundle::Profile(profile) | ClasslibBundle::ProfileArchive { profile, .. } => {
+                Some(*profile)
+            }
             _ => None,
         })
-        .unwrap_or_else(crate::execution::bundle_profile_factory)
+        .unwrap_or_default()
 }
 
 pub(super) struct ClasslibCatalog<'a> {
@@ -88,6 +92,9 @@ pub(super) fn open(bundles: &[ClasslibBundle]) -> Result<ClasslibCatalog<'_>, Pr
         )
     })?;
     for bundle in bundles {
+        if matches!(bundle, ClasslibBundle::Profile(_)) {
+            continue;
+        }
         let archive = PackageArchive::open(bundle.as_bytes()).map_err(|_| {
             error(
                 0,

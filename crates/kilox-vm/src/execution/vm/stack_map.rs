@@ -27,8 +27,8 @@ pub(super) fn check_exception_table_budget(
     Ok(())
 }
 
-pub(in crate::execution) struct Frame {
-    pub(in crate::execution) position: usize,
+pub struct Frame {
+    pub position: usize,
     locals: Vec<Option<VerificationValue>>,
     stack: Vec<VerificationValue>,
 }
@@ -51,7 +51,7 @@ pub(super) fn attribute<'a>(
     Ok(map)
 }
 
-pub(in crate::execution) fn decode(
+pub fn decode(
     info: &[u8],
     method: &MethodProgram,
     class: &ClassFile<'_>,

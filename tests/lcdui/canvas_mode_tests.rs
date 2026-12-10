@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use kilox::execution::midp::*;
 use kilox::{
     execution::{SchedulerRunStop, Value},
     session::{MidletHeapProfile, MidletRuntime, MidletState},

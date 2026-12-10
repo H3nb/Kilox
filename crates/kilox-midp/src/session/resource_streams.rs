@@ -2,6 +2,8 @@
 use std::borrow::Cow;
 
 use crate::archive::{ArchiveError, PackageArchive};
+#[allow(unused_imports)]
+use crate::profile::extensions::*;
 
 const MAX_STREAMS: usize = 16;
 const MAX_BYTES: usize = 4 * 1024 * 1024;

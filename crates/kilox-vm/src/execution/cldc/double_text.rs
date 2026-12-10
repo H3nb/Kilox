@@ -22,11 +22,11 @@ use crate::execution::ExecutionError;
 /// `Ok(None)` means the input does not have the specified decimal literal
 /// form. Allocation failure while adapting UTF-16 to Rust's decimal parser is
 /// returned separately.
-pub(in crate::execution) fn parse(units: &[u16]) -> Result<Option<u64>, ExecutionError> {
+pub fn parse(units: &[u16]) -> Result<Option<u64>, ExecutionError> {
     Ok(parse_decimal::<f64>(units, false)?.map(f64::to_bits))
 }
 
-pub(in crate::execution) fn parse_float(units: &[u16]) -> Result<Option<u32>, ExecutionError> {
+pub fn parse_float(units: &[u16]) -> Result<Option<u32>, ExecutionError> {
     // MIDlets also pass signed whole-number tokens to Float.parseFloat.
     Ok(parse_decimal::<f32>(units, true)?.map(f32::to_bits))
 }
@@ -127,7 +127,7 @@ fn decimal_literal_end(units: &[u16], allow_integer: bool) -> Option<usize> {
 }
 
 /// Render raw IEEE-754 bits using CLDC 1.1 notation and ASCII UTF-16 units.
-pub(in crate::execution) fn format(value: u64) -> Result<Vec<u16>, ExecutionError> {
+pub fn format(value: u64) -> Result<Vec<u16>, ExecutionError> {
     let value = f64::from_bits(value);
     let negative = value.is_sign_negative();
     if value.is_nan() {
@@ -147,7 +147,7 @@ pub(in crate::execution) fn format(value: u64) -> Result<Vec<u16>, ExecutionErro
 }
 
 /// Render a binary32 value without widening its shortest decimal to binary64.
-pub(in crate::execution) fn format_float(bits: u32) -> Result<Vec<u16>, ExecutionError> {
+pub fn format_float(bits: u32) -> Result<Vec<u16>, ExecutionError> {
     let value = f32::from_bits(bits);
     if !value.is_finite() {
         return format(f64::from(value).to_bits());

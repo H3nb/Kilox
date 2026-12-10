@@ -11,7 +11,25 @@
 pub use kilox_classfile::{archive, classfile, descriptor};
 pub use kilox_graphics::graphics;
 pub use kilox_host::{presentation, surface};
-pub use kilox_vm::execution;
+pub mod execution {
+    /// Profile-specific methods for VM machines and prepared programs.
+    pub mod midp {
+        pub use crate::profile::extensions::{
+            AudioPlaybackExt, AudioPlaybackFailureExt, CanvasInputExt, DisplayInspectionExt,
+            FormItemEditExt, MachineImagesExt, MidletLifecycleExt, MidletProgramExt,
+            PresentationExt, RecordStoreExt, RendererExt, SchedulerImagesExt,
+        };
+    }
+
+    pub use crate::profile::midp_media::{
+        LiveMidiEvent, PlayingAac, PlayingAudio, PlayingLiveMidi, PlayingMidi, PlayingMp3,
+    };
+    pub use crate::profile::midp_ui::{
+        ChoiceGroupKind, DisplayChoiceElement, DisplayChoiceGroup, DisplayCommand, DisplayList,
+        DisplayListKind, DisplayTextField,
+    };
+    pub use kilox_vm::execution::*;
+}
 pub use kilox_vm::snapshot;
 
 mod profile;
@@ -31,6 +49,11 @@ pub fn midp_classlib_bundles() -> [execution::ClasslibBundle; 3] {
         },
         execution::ClasslibBundle::StaticArchive(SHARED_3D_CLASSLIB_JAR),
     ]
+}
+
+/// Selects the MIDP Rust profile when preparing with caller-selected classlib archives.
+pub fn midp_profile_bundle() -> execution::ClasslibBundle {
+    execution::ClasslibBundle::Profile(profile::factory())
 }
 
 pub(crate) use kilox_vm::snapshot::crc32_ieee;

@@ -7,9 +7,9 @@ use crate::execution::vm::{
     double_result, error, float_result, Op, PrepareError, PrepareErrorKind, Value, ValueType,
 };
 
-pub(in crate::execution) const CLASS_NAME: &[u8] = b"java/lang/Math";
+pub const CLASS_NAME: &[u8] = b"java/lang/Math";
 
-pub(in crate::execution) fn read_constant(
+pub fn read_constant(
     op: Op,
     name: &[u8],
     descriptor: &[u8],
@@ -27,7 +27,7 @@ pub(in crate::execution) fn read_constant(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::execution) enum MathCall {
+pub enum MathCall {
     Abs(ValueType),
     Min(ValueType),
     Max(ValueType),
@@ -42,11 +42,7 @@ pub(in crate::execution) enum MathCall {
 }
 
 impl MathCall {
-    pub(in crate::execution) fn resolve(
-        owner: &[u8],
-        name: &[u8],
-        descriptor: &[u8],
-    ) -> Option<Self> {
+    pub fn resolve(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<Self> {
         if owner != CLASS_NAME {
             return None;
         }
@@ -76,14 +72,14 @@ impl MathCall {
         })
     }
 
-    pub(in crate::execution) fn value_type(self) -> ValueType {
+    pub fn value_type(self) -> ValueType {
         match self {
             Self::Abs(kind) | Self::Min(kind) | Self::Max(kind) => kind,
             _ => ValueType::Double,
         }
     }
 
-    pub(in crate::execution) fn arity(self) -> usize {
+    pub fn arity(self) -> usize {
         if matches!(self, Self::Min(_) | Self::Max(_)) {
             2
         } else {
@@ -91,7 +87,7 @@ impl MathCall {
         }
     }
 
-    pub(in crate::execution) fn evaluate(self, arguments: &[Value]) -> Value {
+    pub fn evaluate(self, arguments: &[Value]) -> Value {
         match (self, arguments) {
             (Self::Abs(_), [Value::Int(value)]) => Value::Int(value.wrapping_abs()),
             (Self::Abs(_), [Value::Long(value)]) => Value::Long(value.wrapping_abs()),

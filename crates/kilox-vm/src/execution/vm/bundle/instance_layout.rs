@@ -2,7 +2,7 @@
 
 use super::super::*;
 
-pub(in crate::execution) fn rebuild_instance_layouts(
+pub fn rebuild_instance_layouts(
     environment: &mut ClassEnvironment,
     fields: &mut [FieldProgram],
 ) -> Result<(), PrepareError> {
@@ -27,7 +27,7 @@ pub(in crate::execution) fn rebuild_instance_layouts(
     Ok(())
 }
 
-pub(in crate::execution) fn inherit_bootstrap_fields(
+pub fn inherit_bootstrap_fields(
     environment: &mut ClassEnvironment,
     base: ClassId,
     subclasses: &[ClassId],

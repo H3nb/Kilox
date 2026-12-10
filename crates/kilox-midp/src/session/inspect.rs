@@ -2,6 +2,8 @@
 //! Host-safe heap inspection, primitive scanning, and typed primitive editing
 //! forwarded through `HeadlessSession` and `MidletRuntime`.
 
+#[allow(unused_imports)]
+use crate::profile::extensions::*;
 use kilox_vm::execution::{
     HeapObjectDetail, HeapObjectSummary, InspectError, InspectedValue, PrimitiveScanHit,
     PrimitiveScanQuery, PrimitiveValue, StaticFieldEntry, WatchAddress,

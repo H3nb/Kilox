@@ -3,6 +3,8 @@ use std::io;
 #[cfg(feature = "fs")]
 use std::path::Path;
 
+#[allow(unused_imports)]
+use crate::profile::extensions::*;
 #[cfg(feature = "fs")]
 use kilox_host::storage::FileRecordStorage;
 use kilox_host::{RecordStorage, RecordStorageError};

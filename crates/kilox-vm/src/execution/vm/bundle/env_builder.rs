@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(in crate::execution) fn build_class_environment_with_guest_count(
+pub fn build_class_environment_with_guest_count(
     profile: ProfileFactory,
     class_files: &[ClassFile<'_>],
     guest_class_count: usize,
@@ -38,6 +38,7 @@ pub(in crate::execution) fn build_class_environment_with_guest_count(
     }
 
     let mut environment = ClassEnvironment::bootstrap();
+    environment.profile_factory = profile;
     environment.guest_class_count = guest_class_count;
     environment.library_field_count = class_files[guest_class_count..]
         .iter()
@@ -50,9 +51,6 @@ pub(in crate::execution) fn build_class_environment_with_guest_count(
         allow_session_services,
         midlet,
     )?;
-    if let Some(bindings) = profile.native_bindings() {
-        environment.profile_factory = environment.profile_factory.with_native_bindings(bindings);
-    }
     environment.guest_offset = environment.users.len();
     environment
         .users

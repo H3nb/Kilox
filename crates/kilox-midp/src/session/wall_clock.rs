@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::TimelineError;
+#[allow(unused_imports)]
+use crate::profile::extensions::*;
 
 const NANOS_PER_MILLI: u64 = 1_000_000;
 #[derive(Clone, Copy)]

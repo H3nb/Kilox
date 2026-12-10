@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+#[allow(unused_imports)]
+use crate::profile::extensions::*;
 use kilox_host::{
     HttpTransport, KeyInput, MultiPointerInput, PlatformRequest, PlatformRequestDisposition,
     PlatformRequestError, PlatformRequestPolicy, PointerInput, TimedInput,

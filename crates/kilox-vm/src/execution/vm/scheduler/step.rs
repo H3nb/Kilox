@@ -286,12 +286,14 @@ impl SchedulerMachine {
             Step::Advanced { .. }
                 if self
                     .engine
-                    .pending_service_repaints_context(thread_id)
+                    .profile
+                    .pending_repaint_context(thread_id)
                     .is_some() =>
             {
                 let canvas = self
                     .engine
-                    .pending_service_repaints_context(thread_id)
+                    .profile
+                    .pending_repaint_context(thread_id)
                     .expect("checked service repaint wait");
                 self.engine.outcome = MachineOutcome::Running;
                 self.contexts[context_index].blocked =
@@ -650,7 +652,7 @@ impl SchedulerMachine {
         }
     }
 
-    pub(in crate::execution) fn run_with(
+    pub fn run_with(
         &mut self,
         budget: usize,
         mut step: impl FnMut(&mut Self) -> SchedulerStep,

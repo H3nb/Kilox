@@ -10,7 +10,7 @@ const ACC_STATIC: u16 = 0x0008;
 const ACC_ABSTRACT: u16 = 0x0400;
 
 #[allow(unused_variables, clippy::too_many_arguments)]
-pub(in crate::execution) fn rewrite_invoke_virtual<'bytes>(
+pub fn rewrite_invoke_virtual<'bytes>(
     state: &mut BundleCompileState<'_, 'bytes>,
     class: &ClassFile<'bytes>,
     owner: ClassId,

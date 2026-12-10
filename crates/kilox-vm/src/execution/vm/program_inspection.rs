@@ -62,10 +62,7 @@ pub fn supported_standard_classes(bundles: &[ClasslibBundle]) -> BTreeSet<String
     classes
 }
 
-pub(in crate::execution) fn program_references_class(
-    program: &IntProgram,
-    matches: impl Fn(ClassId) -> bool,
-) -> bool {
+pub fn program_references_class(program: &IntProgram, matches: impl Fn(ClassId) -> bool) -> bool {
     let matches_type = |value_type| match value_type {
         ValueType::Reference(class) => matches(class),
         _ => false,
@@ -129,7 +126,7 @@ pub(in crate::execution) fn program_references_class(
         })
 }
 
-pub(in crate::execution) fn uses_strings(program: &IntProgram) -> bool {
+pub fn uses_strings(program: &IntProgram) -> bool {
     program.class_environment.profile_factory.bootstrap().may_allocate_string(program)
         || program_references_class(program, |class| class == ClassId::String)
         || program

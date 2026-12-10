@@ -3,7 +3,7 @@
 use super::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::execution) enum Comparison {
+pub enum Comparison {
     Equal,
     NotEqual,
     Less,
@@ -13,17 +13,13 @@ pub(in crate::execution) enum Comparison {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::execution) enum DoubleTextCall {
+pub enum DoubleTextCall {
     ParseDouble,
     ToString,
 }
 
 impl DoubleTextCall {
-    pub(in crate::execution) fn resolve(
-        owner: &[u8],
-        name: &[u8],
-        descriptor: &[u8],
-    ) -> Option<Self> {
+    pub fn resolve(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<Self> {
         match (owner, name, descriptor) {
             (DOUBLE_CLASS_NAME, b"parseDouble", b"(Ljava/lang/String;)D") => {
                 Some(Self::ParseDouble)
@@ -34,14 +30,14 @@ impl DoubleTextCall {
         }
     }
 
-    pub(in crate::execution) fn parameters(self) -> &'static [ValueType] {
+    pub fn parameters(self) -> &'static [ValueType] {
         match self {
             Self::ParseDouble => &[ValueType::Reference(ClassId::String)],
             Self::ToString => &[ValueType::Double],
         }
     }
 
-    pub(in crate::execution) fn result(self) -> ValueType {
+    pub fn result(self) -> ValueType {
         match self {
             Self::ParseDouble => ValueType::Double,
             Self::ToString => ValueType::Reference(ClassId::String),
@@ -50,16 +46,12 @@ impl DoubleTextCall {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::execution) enum FloatTextCall {
+pub enum FloatTextCall {
     ToString,
 }
 
 impl FloatTextCall {
-    pub(in crate::execution) fn resolve(
-        owner: &[u8],
-        name: &[u8],
-        descriptor: &[u8],
-    ) -> Option<Self> {
+    pub fn resolve(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<Self> {
         match (owner, name, descriptor) {
             (FLOAT_CLASS_NAME, b"toString", b"(F)Ljava/lang/String;")
             | (b"java/lang/String", b"valueOf", b"(F)Ljava/lang/String;") => Some(Self::ToString),
@@ -67,13 +59,13 @@ impl FloatTextCall {
         }
     }
 
-    pub(in crate::execution) fn parameters(self) -> &'static [ValueType] {
+    pub fn parameters(self) -> &'static [ValueType] {
         match self {
             Self::ToString => &[ValueType::Float],
         }
     }
 
-    pub(in crate::execution) fn result(self) -> ValueType {
+    pub fn result(self) -> ValueType {
         match self {
             Self::ToString => ValueType::Reference(ClassId::String),
         }
@@ -81,7 +73,7 @@ impl FloatTextCall {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::execution) enum ScalarBitsCall {
+pub enum ScalarBitsCall {
     FloatToIntBits,
     IntBitsToFloat,
     DoubleToLongBits,
@@ -89,11 +81,7 @@ pub(in crate::execution) enum ScalarBitsCall {
 }
 
 impl ScalarBitsCall {
-    pub(in crate::execution) fn resolve(
-        owner: &[u8],
-        name: &[u8],
-        descriptor: &[u8],
-    ) -> Option<Self> {
+    pub fn resolve(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<Self> {
         match (owner, name, descriptor) {
             (FLOAT_CLASS_NAME, b"floatToIntBits", b"(F)I") => Some(Self::FloatToIntBits),
             (FLOAT_CLASS_NAME, b"intBitsToFloat", b"(I)F") => Some(Self::IntBitsToFloat),
@@ -103,7 +91,7 @@ impl ScalarBitsCall {
         }
     }
 
-    pub(in crate::execution) fn parameter(self) -> ValueType {
+    pub fn parameter(self) -> ValueType {
         match self {
             Self::FloatToIntBits => ValueType::Float,
             Self::IntBitsToFloat => ValueType::Int,
@@ -112,7 +100,7 @@ impl ScalarBitsCall {
         }
     }
 
-    pub(in crate::execution) fn result(self) -> ValueType {
+    pub fn result(self) -> ValueType {
         match self {
             Self::FloatToIntBits => ValueType::Int,
             Self::IntBitsToFloat => ValueType::Float,
@@ -123,7 +111,7 @@ impl ScalarBitsCall {
 }
 
 impl Comparison {
-    pub(in crate::execution) fn test(self, lhs: i32, rhs: i32) -> bool {
+    pub fn test(self, lhs: i32, rhs: i32) -> bool {
         match self {
             Self::Equal => lhs == rhs,
             Self::NotEqual => lhs != rhs,
@@ -136,7 +124,7 @@ impl Comparison {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::execution) enum ObjectMonitorCall {
+pub enum ObjectMonitorCall {
     Wait,
     WaitTimeout,
     WaitTimeoutNanos,
@@ -145,7 +133,7 @@ pub(in crate::execution) enum ObjectMonitorCall {
 }
 
 impl ObjectMonitorCall {
-    pub(in crate::execution) fn resolve(name: &[u8], descriptor: &[u8]) -> Option<Self> {
+    pub fn resolve(name: &[u8], descriptor: &[u8]) -> Option<Self> {
         match (name, descriptor) {
             (b"wait", b"()V") => Some(Self::Wait),
             (b"wait", b"(J)V") => Some(Self::WaitTimeout),
@@ -156,7 +144,7 @@ impl ObjectMonitorCall {
         }
     }
 
-    pub(in crate::execution) fn signature(self) -> (&'static [u8], &'static [u8]) {
+    pub fn signature(self) -> (&'static [u8], &'static [u8]) {
         match self {
             Self::Wait => (b"wait", b"()V"),
             Self::WaitTimeout => (b"wait", b"(J)V"),
@@ -166,7 +154,7 @@ impl ObjectMonitorCall {
         }
     }
 
-    pub(in crate::execution) fn parameters(self) -> &'static [ValueType] {
+    pub fn parameters(self) -> &'static [ValueType] {
         match self {
             Self::Wait | Self::Notify | Self::NotifyAll => &[],
             Self::WaitTimeout => &[ValueType::Long],
@@ -176,7 +164,7 @@ impl ObjectMonitorCall {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::execution) enum Op {
+pub enum Op {
     Nop,
     Push(i32),
     PushLong(i64),
@@ -400,7 +388,7 @@ pub enum ArrayKind {
 }
 
 impl ArrayKind {
-    pub(in crate::execution) fn of_class(class: ClassId) -> Option<Self> {
+    pub fn of_class(class: ClassId) -> Option<Self> {
         Some(match class {
             ClassId::IntArray => Self::Int,
             ClassId::ByteArray => Self::Byte,
@@ -415,7 +403,7 @@ impl ArrayKind {
         })
     }
 
-    pub(in crate::execution) fn class(self) -> ClassId {
+    pub fn class(self) -> ClassId {
         match self {
             Self::Int => ClassId::IntArray,
             Self::Byte => ClassId::ByteArray,
@@ -428,7 +416,7 @@ impl ArrayKind {
             Self::Reference => ClassId::ObjectArray,
         }
     }
-    pub(in crate::execution) fn stack_type(self) -> ValueType {
+    pub fn stack_type(self) -> ValueType {
         match self {
             Self::Long => ValueType::Long,
             Self::Float => ValueType::Float,
@@ -438,7 +426,7 @@ impl ArrayKind {
         }
     }
 
-    pub(in crate::execution) fn element_bytes(self) -> usize {
+    pub fn element_bytes(self) -> usize {
         match self {
             Self::Int | Self::Float => 4,
             Self::Byte | Self::Boolean => 1,
@@ -447,12 +435,12 @@ impl ArrayKind {
         }
     }
 
-    pub(in crate::execution) fn element_limit(self, limits: MidletHeapLimits) -> usize {
+    pub fn element_limit(self, limits: MidletHeapLimits) -> usize {
         (limits.array_bytes / self.element_bytes()).min(i32::MAX as usize)
     }
 }
 
-pub(in crate::execution) fn is_array_class(class: ClassId) -> bool {
+pub fn is_array_class(class: ClassId) -> bool {
     matches!(
         class,
         ClassId::IntArray
@@ -470,11 +458,7 @@ pub(in crate::execution) fn is_array_class(class: ClassId) -> bool {
 
 // The closed bundle has one application definition context, distinct from
 // VM library definitions (JVMS Second Edition Â§Â§5.3, 5.4.4).
-pub(in crate::execution) fn same_runtime_package(
-    environment: &ClassEnvironment,
-    left: ClassId,
-    right: ClassId,
-) -> bool {
+pub fn same_runtime_package(environment: &ClassEnvironment, left: ClassId, right: ClassId) -> bool {
     if environment.is_bootstrap_class(left) != environment.is_bootstrap_class(right) {
         return false;
     }
@@ -491,7 +475,7 @@ pub(in crate::execution) fn same_runtime_package(
         .is_some_and(|(left, right)| left == right)
 }
 
-pub(in crate::execution) fn class_is_accessible_from(
+pub fn class_is_accessible_from(
     environment: &ClassEnvironment,
     mut target: ClassId,
     caller: ClassId,
@@ -504,7 +488,7 @@ pub(in crate::execution) fn class_is_accessible_from(
     })
 }
 
-pub(in crate::execution) fn member_is_accessible_from(
+pub fn member_is_accessible_from(
     environment: &ClassEnvironment,
     owner: ClassId,
     access_flags: u16,
@@ -522,7 +506,7 @@ pub(in crate::execution) fn member_is_accessible_from(
     }
 }
 
-pub(in crate::execution) fn protected_field_receiver(
+pub fn protected_field_receiver(
     environment: &ClassEnvironment,
     field: &FieldProgram,
     caller: ClassId,
@@ -534,15 +518,15 @@ pub(in crate::execution) fn protected_field_receiver(
             && environment.is_class_assignable(receiver, caller)
 }
 
-pub(in crate::execution) fn is_protected_method(flags: u16) -> bool {
+pub fn is_protected_method(flags: u16) -> bool {
     flags & 0x0007 == 0x0004
 }
 
-pub(in crate::execution) fn is_package_private_method(flags: u16) -> bool {
+pub fn is_package_private_method(flags: u16) -> bool {
     flags & 0x0007 == 0
 }
 
-pub(in crate::execution) fn check_guest_method_access(
+pub fn check_guest_method_access(
     environment: &ClassEnvironment,
     declaring_owner: ClassId,
     declaration: &MethodDeclaration,
@@ -556,7 +540,7 @@ pub(in crate::execution) fn check_guest_method_access(
     Ok(is_protected_method(flags))
 }
 
-pub(in crate::execution) fn protected_receiver_owner(
+pub fn protected_receiver_owner(
     environment: &ClassEnvironment,
     declaring_owner: ClassId,
     symbolic_owner: ClassId,

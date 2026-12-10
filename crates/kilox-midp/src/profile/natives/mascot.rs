@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::profile::native_api::{
+    self, AllocationNeed, ArrayKind, ArrayView, NativeFault, NativeId, RenderTarget, Renderer3dSlot,
+};
 use kilox_3d::mascot::{self, Bitmap, Mbac, ModelPosture, Mtra, PrimitiveArrays, PrimitiveTexture};
 use kilox_host::{
     Point, Rect, Renderer3d, TexGenMode, TextureFormat3d, TextureId, TextureKey, TextureUnitState,
     TextureUpload, WrapMode,
-};
-use kilox_vm::execution::profile_native::{
-    self, AllocationNeed, ArrayKind, ArrayView, NativeFault, NativeId, RenderTarget, Renderer3dSlot,
 };
 use kilox_vm::execution::{ExecutionError, IntFrame, IntMachine, Value};
 
@@ -15,7 +15,7 @@ pub(super) fn invoke(
     machine: &mut IntMachine,
     frame: usize,
 ) -> Result<Option<Value>, NativeFault> {
-    let arg = |i| profile_native::local(machine, frame, i).ok_or(ExecutionError::InvalidHeapState);
+    let arg = |i| native_api::local(machine, frame, i).ok_or(ExecutionError::InvalidHeapState);
     let value = match id {
         NativeId::MascotTargetPixels => {
             RenderTarget::resolve(machine, arg(0)?).map_or(0, |target| {
@@ -23,7 +23,7 @@ pub(super) fn invoke(
                 else {
                     return 0;
                 };
-                if pixels > profile_native::array_limit(machine, ArrayKind::Float) {
+                if pixels > native_api::array_limit(machine, ArrayKind::Float) {
                     0
                 } else {
                     i32::try_from(pixels).unwrap_or(0)
@@ -31,13 +31,13 @@ pub(super) fn invoke(
             })
         }
         NativeId::MascotValidBitmap => {
-            let ArrayView::Bytes(bytes) = profile_native::array_view(machine, arg(0)?)? else {
+            let ArrayView::Bytes(bytes) = native_api::array_view(machine, arg(0)?)? else {
                 return Err(ExecutionError::InvalidHeapState.into());
             };
             let valid = Bitmap::parse(bytes).is_some();
-            if !valid && profile_native::tracing_graphics(machine) {
+            if !valid && native_api::tracing_graphics(machine) {
                 let len = bytes.len();
-                profile_native::record_trace(
+                native_api::record_trace(
                     machine,
                     Some(frame),
                     format!("Mascot Capsule Texture bitmap parse failed ({len}B)"),
@@ -61,9 +61,9 @@ pub(super) fn invoke(
                 arg(8)?,
                 arg(9)?,
             ];
-            let mut renderer = profile_native::take_renderer(machine)?;
+            let mut renderer = native_api::take_renderer(machine)?;
             let result = draw(machine, args, &mut renderer, model);
-            profile_native::set_renderer(machine, renderer)?;
+            native_api::set_renderer(machine, renderer)?;
             i32::from(result?)
         }
         _ => return Err(ExecutionError::InvalidHeapState.into()),
@@ -72,13 +72,13 @@ pub(super) fn invoke(
 }
 
 fn load_figure(machine: &mut IntMachine, data: Value) -> Result<Option<Value>, NativeFault> {
-    let ArrayView::Bytes(bytes) = profile_native::array_view(machine, data)? else {
+    let ArrayView::Bytes(bytes) = native_api::array_view(machine, data)? else {
         return Err(ExecutionError::InvalidHeapState.into());
     };
     let Some(model) = Mbac::parse(bytes) else {
-        if profile_native::tracing_graphics(machine) {
+        if native_api::tracing_graphics(machine) {
             let len = bytes.len();
-            profile_native::record_trace(
+            native_api::record_trace(
                 machine,
                 None,
                 format!("Mascot Capsule Figure MBAC parse failed ({len}B)"),
@@ -86,24 +86,24 @@ fn load_figure(machine: &mut IntMachine, data: Value) -> Result<Option<Value>, N
         }
         return Ok(Some(Value::Null));
     };
-    if model.decoded_words() > profile_native::array_limit(machine, ArrayKind::Int) {
+    if model.decoded_words() > native_api::array_limit(machine, ArrayKind::Int) {
         return Err(ExecutionError::ArrayLimitExceeded.into());
     }
     let Some(decoded) = model.decode() else {
         return Ok(Some(Value::Null));
     };
-    let array = profile_native::install_int_array(machine, decoded)?;
+    let array = native_api::install_int_array(machine, decoded)?;
     Ok(Some(Value::Object(array)))
 }
 
 fn load_action_table(machine: &mut IntMachine, data: Value) -> Result<Option<Value>, NativeFault> {
-    let ArrayView::Bytes(bytes) = profile_native::array_view(machine, data)? else {
+    let ArrayView::Bytes(bytes) = native_api::array_view(machine, data)? else {
         return Err(ExecutionError::InvalidHeapState.into());
     };
     let Some(table) = Mtra::parse(bytes) else {
-        if profile_native::tracing_graphics(machine) {
+        if native_api::tracing_graphics(machine) {
             let len = bytes.len();
-            profile_native::record_trace(
+            native_api::record_trace(
                 machine,
                 None,
                 format!("Mascot Capsule ActionTable MTRA parse failed ({len}B)"),
@@ -111,13 +111,13 @@ fn load_action_table(machine: &mut IntMachine, data: Value) -> Result<Option<Val
         }
         return Ok(Some(Value::Null));
     };
-    if table.decoded_words() > profile_native::array_limit(machine, ArrayKind::Int) {
+    if table.decoded_words() > native_api::array_limit(machine, ArrayKind::Int) {
         return Err(ExecutionError::ArrayLimitExceeded.into());
     }
     let Some(decoded) = table.decode() else {
         return Ok(Some(Value::Null));
     };
-    let array = profile_native::install_int_array(machine, decoded)?;
+    let array = native_api::install_int_array(machine, decoded)?;
     Ok(Some(Value::Object(array)))
 }
 
@@ -125,7 +125,7 @@ fn ints(machine: &IntMachine, value: Value) -> Result<&[i32], ExecutionError> {
     if value == Value::Null {
         return Ok(&[]);
     }
-    match profile_native::array_view(machine, value)? {
+    match native_api::array_view(machine, value)? {
         ArrayView::Ints(data) => Ok(data),
         _ => Err(ExecutionError::InvalidHeapState),
     }
@@ -146,7 +146,7 @@ fn draw(
     let Value::Object(graphics_id) = graphics else {
         return Ok(false);
     };
-    let translation = profile_native::graphics_translation(machine, graphics_id)
+    let translation = native_api::graphics_translation(machine, graphics_id)
         .ok_or(ExecutionError::InvalidHeapState)?;
     let state: &[i32; 39] = ints(machine, state)?
         .try_into()
@@ -248,7 +248,7 @@ fn draw(
                     if !renderer.has_texture(key) {
                         if parsed_bitmap.is_none() {
                             let ArrayView::Bytes(bytes) =
-                                profile_native::array_view(machine, info.value)?
+                                native_api::array_view(machine, info.value)?
                             else {
                                 return Err(ExecutionError::InvalidHeapState);
                             };
@@ -319,7 +319,7 @@ fn prepare_single_texture_info(
     let Value::Object(object) = bitmap else {
         return Ok(None);
     };
-    let ArrayView::Bytes(bytes) = profile_native::array_view(machine, bitmap)? else {
+    let ArrayView::Bytes(bytes) = native_api::array_view(machine, bitmap)? else {
         return Err(ExecutionError::InvalidHeapState);
     };
     let parsed = Bitmap::parse(bytes).ok_or(ExecutionError::InvalidHeapState)?;
@@ -337,7 +337,7 @@ fn prepare_texture_infos(
     let Value::Object(_) = textures else {
         return Ok(Vec::new());
     };
-    match profile_native::array_view(machine, textures)? {
+    match native_api::array_view(machine, textures)? {
         ArrayView::Bytes(_) => Ok(prepare_single_texture_info(machine, textures)?
             .into_iter()
             .collect()),
@@ -385,7 +385,7 @@ fn upload(
     let Value::Object(object) = bitmap else {
         return Ok(None);
     };
-    let ArrayView::Bytes(bytes) = profile_native::array_view(machine, bitmap)? else {
+    let ArrayView::Bytes(bytes) = native_api::array_view(machine, bitmap)? else {
         return Err(ExecutionError::InvalidHeapState);
     };
     let bitmap = Bitmap::parse(bytes).ok_or(ExecutionError::InvalidHeapState)?;
@@ -415,7 +415,7 @@ pub(super) fn allocation_need(
     machine: &IntMachine,
     frame: &IntFrame,
 ) -> Option<AllocationNeed> {
-    let data = match profile_native::frame_local(frame, 0) {
+    let data = match native_api::frame_local(frame, 0) {
         Some(Value::Object(id)) => machine.byte_array(id),
         _ => None,
     };
@@ -480,9 +480,9 @@ mod tests {
         .expect("program prepares");
         let mut machine = IntMachine::new(program);
 
-        let bmp_id = profile_native::install_byte_array(&mut machine, minimal_2x2_bmp())
-            .expect("bmp installs");
-        let mut renderer = profile_native::take_renderer(&mut machine).expect("software renderer");
+        let bmp_id =
+            native_api::install_byte_array(&mut machine, minimal_2x2_bmp()).expect("bmp installs");
+        let mut renderer = native_api::take_renderer(&mut machine).expect("software renderer");
 
         let opaque = upload(&machine, &mut *renderer, Value::Object(bmp_id), false)
             .expect("opaque upload succeeds")
@@ -494,8 +494,8 @@ mod tests {
         assert_ne!(opaque.unit.texture.id, keyed.unit.texture.id);
         assert!(renderer.has_texture(opaque.unit.texture));
         assert!(renderer.has_texture(keyed.unit.texture));
-        let m3g_owner = profile_native::install_byte_array(&mut machine, vec![0]).unwrap();
-        let gles_owner = profile_native::install_byte_array(&mut machine, vec![0]).unwrap();
+        let m3g_owner = native_api::install_byte_array(&mut machine, vec![0]).unwrap();
+        let gles_owner = native_api::install_byte_array(&mut machine, vec![0]).unwrap();
         let m3g = TextureKey {
             id: TextureId::M3g {
                 pixels: m3g_owner.logical_id(),
@@ -522,25 +522,25 @@ mod tests {
                 .unwrap();
         }
 
-        profile_native::set_renderer(&mut machine, renderer)
+        native_api::set_renderer(&mut machine, renderer)
             .expect("Mascot machine has a MIDP profile");
 
         // While rooted, GC retains both opaque and colorkey variants.
-        profile_native::collect_with_roots(
+        native_api::collect_with_roots(
             &mut machine,
             &[Value::Object(bmp_id), Value::Object(m3g_owner)],
         )
         .expect("plan succeeds");
-        let kept_renderer = profile_native::take_renderer(&mut machine).expect("renderer kept");
+        let kept_renderer = native_api::take_renderer(&mut machine).expect("renderer kept");
         assert!(kept_renderer.has_texture(opaque.unit.texture));
         assert!(kept_renderer.has_texture(keyed.unit.texture));
         assert!(kept_renderer.has_texture(m3g));
         assert!(!kept_renderer.has_texture(gles));
 
-        profile_native::set_renderer(&mut machine, kept_renderer).expect("renderer reinstalls");
+        native_api::set_renderer(&mut machine, kept_renderer).expect("renderer reinstalls");
         // Once unrooted, GC sweeps both the byte[] object and both cached variants.
-        profile_native::collect_with_roots(&mut machine, &[]).expect("sweep plan succeeds");
-        let swept_renderer = profile_native::take_renderer(&mut machine).expect("renderer swept");
+        native_api::collect_with_roots(&mut machine, &[]).expect("sweep plan succeeds");
+        let swept_renderer = native_api::take_renderer(&mut machine).expect("renderer swept");
         assert!(!swept_renderer.has_texture(opaque.unit.texture));
         assert!(!swept_renderer.has_texture(keyed.unit.texture));
         assert!(!swept_renderer.has_texture(m3g));

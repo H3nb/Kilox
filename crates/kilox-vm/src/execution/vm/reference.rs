@@ -14,7 +14,7 @@ pub(super) fn is_weak_reference(environment: &ClassEnvironment, class: ClassId) 
     environment.is_class_assignable(class, ClassId::WeakReference)
 }
 
-pub(super) fn register(environment: &mut ClassEnvironment, classes: &[ClassFile<'_>]) {
+pub fn register(environment: &mut ClassEnvironment, classes: &[ClassFile<'_>]) {
     if !references(classes, &[NAME, WEAK_NAME]) {
         return;
     }

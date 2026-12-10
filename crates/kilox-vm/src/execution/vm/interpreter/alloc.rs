@@ -58,30 +58,27 @@ impl IntMachine {
         }
     }
 
-    pub(in crate::execution) fn available_object_id(&self) -> Result<ObjectId, ExecutionError> {
+    pub fn available_object_id(&self) -> Result<ObjectId, ExecutionError> {
         self.next_object_id
             .checked_add(1)
             .ok_or(ExecutionError::ObjectIdExhausted)?;
         Ok(ObjectId(self.next_object_id))
     }
 
-    pub(in crate::execution) fn consume_object_id(&mut self, id: ObjectId) {
+    pub fn consume_object_id(&mut self, id: ObjectId) {
         debug_assert_eq!(self.next_object_id, id.0);
         self.next_object_id = id.0.checked_add(1).expect("reserved object identity");
     }
 
-    pub(in crate::execution) fn host_handle(&self, id: ObjectId) -> HostObjectHandle {
+    pub fn host_handle(&self, id: ObjectId) -> HostObjectHandle {
         HostObjectHandle::new(id, self.host_object_scope)
     }
 
-    pub(in crate::execution) fn resolve_host_handle(
-        &self,
-        handle: HostObjectHandle,
-    ) -> Option<ObjectId> {
+    pub fn resolve_host_handle(&self, handle: HostObjectHandle) -> Option<ObjectId> {
         (handle.scope == self.host_object_scope).then_some(handle.object_id)
     }
 
-    pub(in crate::execution) fn create(program: IntProgram, arguments: &[Value]) -> Self {
+    pub fn create(program: IntProgram, arguments: &[Value]) -> Self {
         let frame = IntFrame::new(
             program.entry,
             &program.methods[program.entry],
@@ -99,13 +96,12 @@ impl IntMachine {
         machine
     }
 
-    pub(in crate::execution) fn without_frames(program: IntProgram) -> Self {
+    pub fn without_frames(program: IntProgram) -> Self {
         let profile = program.class_environment.profile_factory.create(&program);
         Self::without_frames_with_heap_limits(program, MidletHeapLimits::default(), profile)
     }
 
-    #[cfg(test)]
-    pub(in crate::execution) fn without_frames_with_object_record_limit(
+    pub fn without_frames_with_object_record_limit(
         program: IntProgram,
         object_record_limit: usize,
     ) -> Self {
@@ -117,7 +113,7 @@ impl IntMachine {
         )
     }
 
-    pub(in crate::execution) fn without_frames_with_heap_limits(
+    pub fn without_frames_with_heap_limits(
         program: IntProgram,
         heap_limits: MidletHeapLimits,
         profile: Box<dyn VmProfile>,
@@ -215,7 +211,7 @@ impl IntMachine {
         }
     }
 
-    pub(in crate::execution) fn copy_array(
+    pub fn copy_array(
         &mut self,
         source: Value,
         source_offset: i32,
@@ -352,7 +348,7 @@ impl IntMachine {
         Ok(())
     }
 
-    pub(in crate::execution) fn array_allocation_budget(
+    pub fn array_allocation_budget(
         &mut self,
         kind: ArrayKind,
         length: usize,
@@ -373,10 +369,7 @@ impl IntMachine {
         Ok(())
     }
 
-    pub(in crate::execution) fn install_byte_array(
-        &mut self,
-        values: Vec<i8>,
-    ) -> Result<ObjectId, ExecutionError> {
+    pub fn install_byte_array(&mut self, values: Vec<i8>) -> Result<ObjectId, ExecutionError> {
         self.install_array_body(
             ArrayKind::Byte,
             values.len(),
@@ -384,10 +377,7 @@ impl IntMachine {
         )
     }
 
-    pub(in crate::execution) fn install_int_array(
-        &mut self,
-        values: Vec<i32>,
-    ) -> Result<ObjectId, ExecutionError> {
+    pub fn install_int_array(&mut self, values: Vec<i32>) -> Result<ObjectId, ExecutionError> {
         self.install_array_body(
             ArrayKind::Int,
             values.len(),
@@ -413,7 +403,7 @@ impl IntMachine {
         Ok(id)
     }
 
-    pub(in crate::execution) fn allocate_array(
+    pub fn allocate_array(
         &mut self,
         class: ClassId,
         length: usize,
@@ -455,10 +445,7 @@ impl IntMachine {
         }
     }
 
-    pub(in crate::execution) fn allocate_object(
-        &mut self,
-        class: ClassId,
-    ) -> Result<ObjectId, ExecutionError> {
+    pub fn allocate_object(&mut self, class: ClassId) -> Result<ObjectId, ExecutionError> {
         if self.objects.len() >= self.heap_limits.object_records {
             return Err(ExecutionError::ObjectLimitExceeded);
         }
@@ -525,7 +512,7 @@ impl IntMachine {
         Ok(id)
     }
 
-    pub(in crate::execution) fn tracked_user_instance_field_slots(&self) -> Option<usize> {
+    pub fn tracked_user_instance_field_slots(&self) -> Option<usize> {
         if let Some((len, total)) = self.user_instance_field_slots_total {
             if len == self.objects.len() {
                 debug_assert_eq!(
@@ -546,7 +533,7 @@ impl IntMachine {
         )
     }
 
-    pub(in crate::execution) fn record_non_user_heap_push(&mut self) {
+    pub fn record_non_user_heap_push(&mut self) {
         if let Some((len, _)) = &mut self.user_instance_field_slots_total {
             if *len + 1 == self.objects.len() {
                 *len += 1;
@@ -556,7 +543,7 @@ impl IntMachine {
         }
     }
 
-    pub(in crate::execution) fn push_non_user_object(&mut self, record: ObjectRecord) {
+    pub fn push_non_user_object(&mut self, record: ObjectRecord) {
         let id = record.id;
         let complete = record.construction_complete;
         debug_assert!(!self.program.class_environment.is_bundle_class(record.class));
@@ -574,7 +561,7 @@ impl IntMachine {
         }
     }
 
-    pub(in crate::execution) fn advance_incomplete_scan_after_complete(&mut self, id: ObjectId) {
+    pub fn advance_incomplete_scan_after_complete(&mut self, id: ObjectId) {
         if self.incomplete_scan_from != id.0 {
             return;
         }
@@ -590,7 +577,7 @@ impl IntMachine {
         }
     }
 
-    pub(in crate::execution) fn refresh_class_init_flags(&mut self) {
+    pub fn refresh_class_init_flags(&mut self) {
         self.user_class_initialized
             .resize(self.program.class_environment.users.len(), true);
         self.user_class_initialized.fill(true);

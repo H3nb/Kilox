@@ -3,17 +3,17 @@
 use super::super::*;
 
 impl SchedulerMachine {
-    pub(in crate::execution) fn context(&self, thread_id: u64) -> Option<&SchedulerContext> {
+    pub fn context(&self, thread_id: u64) -> Option<&SchedulerContext> {
         self.contexts.iter().find(|context| context.id == thread_id)
     }
 
-    pub(in crate::execution) fn context_index(&self, thread_id: u64) -> Option<usize> {
+    pub fn context_index(&self, thread_id: u64) -> Option<usize> {
         self.contexts
             .iter()
             .position(|context| context.id == thread_id)
     }
 
-    pub(in crate::execution) fn consume_quantum(&mut self, thread_id: u64) {
+    pub fn consume_quantum(&mut self, thread_id: u64) {
         debug_assert_eq!(self.selected, Some(thread_id));
         self.remaining_quantum -= 1;
         if self.remaining_quantum == 0 {
@@ -22,7 +22,7 @@ impl SchedulerMachine {
         }
     }
 
-    pub(in crate::execution) fn finish_selected(&mut self, thread_id: u64) {
+    pub fn finish_selected(&mut self, thread_id: u64) {
         debug_assert_eq!(self.selected, Some(thread_id));
         self.selected = None;
         self.remaining_quantum = 0;
@@ -33,7 +33,7 @@ impl SchedulerMachine {
     /// lifecycle callback (such as `sizeChanged`, `showNotify`, or `hideNotify`)
     /// completes its visibility transition before background threads observe
     /// intermediate `isShown()` state.
-    pub(in crate::execution) fn promote_ready_context(&mut self, id: u64) {
+    pub fn promote_ready_context(&mut self, id: u64) {
         if self.selected == Some(id) {
             return;
         }
@@ -48,7 +48,7 @@ impl SchedulerMachine {
         self.remaining_quantum = self.quantum;
     }
 
-    pub(in crate::execution) fn select_next(&mut self) {
+    pub fn select_next(&mut self) {
         let priority_context = self.engine.profile.priority_context(self);
         let use_priority = self.ready.len() > 1
             && (java_thread::has_priorities(&self.engine.program)
@@ -158,7 +158,7 @@ impl SchedulerMachine {
         }
     }
 
-    pub(in crate::execution) fn wake_released_monitors(&mut self) {
+    pub fn wake_released_monitors(&mut self) {
         // `active_monitors` is kept sorted, so wake order matches a full
         // ascending scan of the monitor table.
         let mut position = 0;
@@ -221,7 +221,7 @@ impl SchedulerMachine {
         }
     }
 
-    pub(in crate::execution) fn wake_due_timers(&mut self, now: u64) {
+    pub fn wake_due_timers(&mut self, now: u64) {
         if self
             .contexts
             .iter()
@@ -281,7 +281,7 @@ impl SchedulerMachine {
         }
     }
 
-    pub(in crate::execution) fn wake_service_repaints(
+    pub fn wake_service_repaints(
         &mut self,
         waiters: impl ExactSizeIterator<Item = (u64, ObjectId)>,
     ) -> Result<(), ExecutionError> {

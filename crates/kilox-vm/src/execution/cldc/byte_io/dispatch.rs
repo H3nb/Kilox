@@ -9,10 +9,7 @@ use crate::execution::vm::{
 };
 
 impl IntMachine {
-    pub(in crate::execution::cldc) fn stream_fields(
-        &self,
-        id: ObjectId,
-    ) -> Result<(Value, i32), IoFault> {
+    pub(crate) fn stream_fields(&self, id: ObjectId) -> Result<(Value, i32), IoFault> {
         let (buf, count) = stream_slots(&self.program)?;
         let object = heap_object(&self.objects, id).ok_or(ExecutionError::InvalidHeapState)?;
         if !self
@@ -31,7 +28,7 @@ impl IntMachine {
         Ok((fields[buf], count))
     }
 
-    pub(in crate::execution::cldc) fn commit_stream(
+    pub fn commit_stream(
         &mut self,
         receiver: ObjectId,
         buffer: Option<ObjectId>,
@@ -56,7 +53,7 @@ impl IntMachine {
         }
     }
 
-    pub(in crate::execution::cldc) fn byte_array_range(
+    pub(crate) fn byte_array_range(
         &self,
         array: Value,
         offset: i32,
@@ -247,7 +244,7 @@ impl IntMachine {
         self.commit_stream(receiver, None, tail as i32)
     }
 
-    pub(in crate::execution) fn step_byte_io(
+    pub fn step_byte_io(
         &mut self,
         current: usize,
         call: IoCall,
@@ -277,7 +274,7 @@ impl IntMachine {
     }
 }
 
-pub(in crate::execution) fn allocation_need(
+pub fn allocation_need(
     program: &IntProgram,
     frame: &IntFrame,
     objects: &[ObjectRecord],

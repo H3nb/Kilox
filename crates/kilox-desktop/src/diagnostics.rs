@@ -2,6 +2,7 @@
 //! Live console ring buffer, incremental guest stdout/stderr draining, and
 //! structured VM/RMS telemetry snapshots for CLI and GUI frontends.
 
+use kilox::execution::midp::*;
 use std::collections::VecDeque;
 use std::fmt;
 

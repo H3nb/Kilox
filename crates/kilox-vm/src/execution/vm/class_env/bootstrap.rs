@@ -2,11 +2,11 @@
 use super::super::*;
 
 impl super::ClassEnvironment {
-    pub(in crate::execution) fn is_bootstrap_class(&self, class: ClassId) -> bool {
+    pub fn is_bootstrap_class(&self, class: ClassId) -> bool {
         !self.is_guest_class(class)
     }
 
-    pub(in crate::execution) fn is_guest_class(&self, class: ClassId) -> bool {
+    pub fn is_guest_class(&self, class: ClassId) -> bool {
         let ClassId::User(index) = class else {
             return false;
         };
@@ -15,20 +15,20 @@ impl super::ClassEnvironment {
     }
 
     /// Guest and classlib declarations follow the profile classes.
-    pub(in crate::execution) fn is_bundle_class(&self, class: ClassId) -> bool {
+    pub fn is_bundle_class(&self, class: ClassId) -> bool {
         let ClassId::User(index) = class else {
             return false;
         };
         (self.guest_offset..self.users.len()).contains(&usize::from(index))
     }
 
-    pub(in crate::execution) fn bundle_limits(&self) -> BundleLimits {
+    pub fn bundle_limits(&self) -> BundleLimits {
         let mut limits = BundleLimits::for_midlet(self.application_base.is_some());
         limits.fields = limits.fields.saturating_add(self.library_field_count);
         limits
     }
 
-    pub(in crate::execution) fn bootstrap() -> Self {
+    pub fn bootstrap() -> Self {
         let names = [
             (ClassId::Object, b"java/lang/Object".as_slice(), None),
             (ClassId::Math, math::CLASS_NAME, Some(ClassId::Object)),
@@ -211,7 +211,7 @@ impl super::ClassEnvironment {
         environment
     }
 
-    pub(in crate::execution) fn enable_enumeration(&mut self) {
+    pub fn enable_enumeration(&mut self) {
         let name = b"java/util/Enumeration".to_vec();
         self.by_name.insert(name.clone(), ClassId::Enumeration);
         self.bootstrap.push(ClassInfo {
@@ -244,7 +244,7 @@ impl super::ClassEnvironment {
         });
     }
 
-    pub(in crate::execution) fn one_user_class(name: &[u8]) -> Self {
+    pub fn one_user_class(name: &[u8]) -> Self {
         let mut environment = Self::bootstrap();
         let info = ClassInfo {
             id: ClassId::User(0),
@@ -267,12 +267,11 @@ impl super::ClassEnvironment {
         environment
     }
 
-    #[cfg(test)]
-    pub(in crate::execution) fn test_environment() -> Self {
+    pub fn test_environment() -> Self {
         Self::one_user_class(b"TestGuest")
     }
 
-    pub(in crate::execution) fn enable_typed_arrays(&mut self) {
+    pub fn enable_typed_arrays(&mut self) {
         let profile_classes = &self.profile_classes;
         let profile = self.profile_factory.bootstrap();
         let number_format_exception = self

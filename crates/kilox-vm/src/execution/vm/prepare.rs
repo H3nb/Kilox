@@ -7,7 +7,7 @@ mod reference_rewrite;
 
 use super::*;
 
-pub(in crate::execution) use descriptors::*;
+pub use descriptors::*;
 
 impl IntProgram {
     /// Prepare one static `()I` root from a closed set of exact class files.
@@ -211,7 +211,7 @@ impl IntProgram {
         )
     }
 
-    pub(in crate::execution) fn prepare_jar_bundle_inner(
+    pub fn prepare_jar_bundle_inner(
         archive: &PackageArchive<'_>,
         roots: &[(&[u8], &[u8], &[u8])],
         callbacks: &[CallbackEntry<'_>],
@@ -261,7 +261,7 @@ impl IntProgram {
         .map_err(PackageProgramError::Program)
     }
 
-    pub(in crate::execution) fn prepare_class_bundle_inner<'a>(
+    pub fn prepare_class_bundle_inner<'a>(
         class_bytes: impl ExactSizeIterator<Item = (&'a [u8], Option<&'a [u8]>)> + Clone,
         roots: &[(&[u8], &[u8], &[u8])],
         callbacks: &[CallbackEntry<'_>],
@@ -313,7 +313,7 @@ impl IntProgram {
             .map_err(ReferenceProgramError::Prepare)
     }
 
-    pub(in crate::execution) fn launch_constructor(&self) -> Option<&MethodProgram> {
+    pub fn launch_constructor(&self) -> Option<&MethodProgram> {
         let [entry] = self.entries.as_slice() else {
             return None;
         };

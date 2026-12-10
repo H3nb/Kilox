@@ -10,6 +10,8 @@ use super::{
     PlatformRequestPolicy, RecordSlotError, RecordStorage, SessionError, SpeedError, TimelineError,
 };
 use crate::execution::{ExecutionError, HostObjectHandle};
+#[allow(unused_imports)]
+use crate::profile::extensions::*;
 use crate::surface::Surface;
 
 impl MidletRuntime {

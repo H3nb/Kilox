@@ -3,7 +3,7 @@
 use super::super::*;
 
 impl MethodProgram {
-    pub(in crate::execution) fn decode_typed_with_admission(
+    pub fn decode_typed_with_admission(
         code: &Code<'_>,
         parameters: Vec<ValueType>,
         return_type: ReturnType,

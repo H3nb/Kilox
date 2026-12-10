@@ -395,9 +395,15 @@ fn package_private_superclass_must_be_accessible_to_subclass() {
     );
     let mut string_literals = Vec::new();
     assert_eq!(
-        build_class_environment(&[base, child], false, false, &mut string_literals)
-            .unwrap_err()
-            .kind,
+        build_class_environment(
+            ProfileFactory::default(),
+            &[base, child],
+            false,
+            false,
+            &mut string_literals
+        )
+        .unwrap_err()
+        .kind,
         PrepareErrorKind::InvalidClassReference
     );
 }
@@ -421,6 +427,7 @@ fn package_private_interface_must_be_accessible_to_implementing_class() {
     let mut string_literals = Vec::new();
     assert_eq!(
         build_class_environment(
+            ProfileFactory::default(),
             &[interface, base, implementor],
             false,
             false,

@@ -9,6 +9,8 @@ use crate::execution::{
     ObjectId, SchedulerActivationError, SchedulerMachine, SchedulerRunStop, SchedulerStep,
     SchedulerTerminalOutcome,
 };
+#[allow(unused_imports)]
+use crate::profile::extensions::*;
 use crate::surface::Surface;
 
 pub(super) use super::midlet_types::Lifecycle;

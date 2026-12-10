@@ -13,9 +13,9 @@ use super::{
     SchedulerInstructionContext, SessionServiceHandler, Step,
 };
 
-pub(in crate::execution) type MarkRoot<'a> = dyn FnMut(ObjectId) -> Result<(), ExecutionError> + 'a;
+pub type MarkRoot<'a> = dyn FnMut(ObjectId) -> Result<(), ExecutionError> + 'a;
 
-pub(in crate::execution) type ProfileCallDispatcher = fn(
+pub type ProfileCallDispatcher = fn(
     ProfileCallId,
     &mut IntMachine,
     usize,
@@ -29,29 +29,28 @@ use super::{MidletHeapLimits, ObjectRecord, SchedulerMachine};
 use crate::snapshot::{Decoder, Encoder, SnapshotError};
 
 #[derive(Clone, Copy)]
-pub(in crate::execution) enum ProfileSnapshotSection {
+pub enum ProfileSnapshotSection {
     Heap,
     Runtime,
 }
 
-pub(in crate::execution) struct SnapshotStageContext<'a> {
-    pub(in crate::execution) section: ProfileSnapshotSection,
-    pub(in crate::execution) records: &'a [ObjectRecord],
-    pub(in crate::execution) program: &'a IntProgram,
-    pub(in crate::execution) limits: MidletHeapLimits,
+pub struct SnapshotStageContext<'a> {
+    pub section: ProfileSnapshotSection,
+    pub records: &'a [ObjectRecord],
+    pub program: &'a IntProgram,
+    pub limits: MidletHeapLimits,
 }
 
 #[derive(Default)]
-pub(in crate::execution) struct StagedProfileSnapshot {
-    pub(in crate::execution) state: Option<Box<dyn Any + Send>>,
-    pub(in crate::execution) image_bytes: usize,
-    pub(in crate::execution) instance_field_slots: usize,
+pub struct StagedProfileSnapshot {
+    pub state: Option<Box<dyn Any + Send>>,
+    pub image_bytes: usize,
+    pub instance_field_slots: usize,
 }
 
-pub(in crate::execution) type ProfileSnapshotPrepare =
-    fn(&mut SchedulerMachine) -> Result<(), SnapshotError>;
+pub type ProfileSnapshotPrepare = fn(&mut SchedulerMachine) -> Result<(), SnapshotError>;
 
-pub(in crate::execution) type ProfileEventPump = fn(
+pub type ProfileEventPump = fn(
     &mut SchedulerMachine,
     &mut dyn SessionServiceHandler,
     u64,
@@ -59,9 +58,16 @@ pub(in crate::execution) type ProfileEventPump = fn(
 ) -> Result<(), ExecutionError>;
 
 /// The machine owns one profile for its entire lifetime.
-pub(in crate::execution) trait VmProfile: Send + Any + Debug {
+pub trait VmProfile: Send + Any + Debug {
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
+
+    fn set_renderer_3d(
+        &mut self,
+        _renderer: Box<dyn kilox_host::Renderer3d + Send>,
+        _software: Option<crate::execution::profile_native::RendererFactory>,
+    ) {
+    }
 
     fn uses_media_flag(&self) -> bool {
         false
@@ -175,6 +181,10 @@ pub(in crate::execution) trait VmProfile: Send + Any + Debug {
         None
     }
 
+    fn pending_repaint_context(&self, _thread: u64) -> Option<ObjectId> {
+        None
+    }
+
     fn has_work(&self, _machine: &SchedulerMachine) -> bool {
         false
     }
@@ -217,20 +227,20 @@ pub(in crate::execution) trait VmProfile: Send + Any + Debug {
 }
 
 #[derive(Clone, Copy)]
-pub(in crate::execution) enum ApplicationCallStage {
+pub enum ApplicationCallStage {
     Virtual,
     SpecialResolve,
     SpecialTarget,
 }
 
-pub(in crate::execution) trait DeferredBundleMethods {
+pub trait DeferredBundleMethods {
     fn enqueue_next(
         &mut self,
         queue: &mut super::BundleMethodQueue<'_, '_>,
     ) -> Result<bool, super::PrepareError>;
 }
 
-pub(in crate::execution) trait ProfileBootstrap {
+pub trait ProfileBootstrap {
     fn register_bundle_classes(
         &self,
         environment: &mut ClassEnvironment,
@@ -488,7 +498,7 @@ pub struct ProfileFactory {
 }
 
 impl ProfileFactory {
-    pub(in crate::execution) const fn new(
+    pub const fn new(
         name: &'static str,
         create: fn(&IntProgram) -> Box<dyn VmProfile>,
         linker: fn() -> &'static dyn ProfileBootstrap,
@@ -510,17 +520,15 @@ impl ProfileFactory {
         self
     }
 
-    pub(in crate::execution) fn native_bindings(
-        self,
-    ) -> Option<crate::execution::profile_native::NativeBindings> {
+    pub fn native_bindings(self) -> Option<crate::execution::profile_native::NativeBindings> {
         self.native_bindings
     }
 
-    pub(in crate::execution) fn bootstrap(self) -> &'static dyn ProfileBootstrap {
+    pub fn bootstrap(self) -> &'static dyn ProfileBootstrap {
         (self.linker)()
     }
 
-    pub(in crate::execution) fn create(self, program: &IntProgram) -> Box<dyn VmProfile> {
+    pub fn create(self, program: &IntProgram) -> Box<dyn VmProfile> {
         (self.create)(program)
     }
 }
@@ -547,7 +555,7 @@ impl Eq for ProfileFactory {}
 
 /// Zero-state profile for pure CLDC programs.
 #[derive(Debug, Default)]
-pub(in crate::execution) struct NoProfile;
+pub struct NoProfile;
 
 impl VmProfile for NoProfile {
     fn as_any(&self) -> &dyn Any {

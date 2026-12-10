@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::super::*;
 
-pub(in crate::execution) type ReferenceMethodShape =
-    (Vec<ValueType>, ReturnType, Vec<Option<ClassId>>);
+pub type ReferenceMethodShape = (Vec<ValueType>, ReturnType, Vec<Option<ClassId>>);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::execution) enum ValueType {
+pub enum ValueType {
     Int,
     Long,
     Float,
@@ -14,7 +13,7 @@ pub(in crate::execution) enum ValueType {
 }
 
 impl ValueType {
-    pub(in crate::execution) fn local_slots(self) -> usize {
+    pub fn local_slots(self) -> usize {
         if matches!(self, Self::Long | Self::Double) {
             2
         } else {
@@ -24,7 +23,7 @@ impl ValueType {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::execution) enum VerificationValue {
+pub enum VerificationValue {
     Int,
     Long,
     Float,
@@ -37,13 +36,13 @@ pub(in crate::execution) enum VerificationValue {
 }
 
 impl VerificationValue {
-    pub(in crate::execution) fn is_wide(self) -> bool {
+    pub fn is_wide(self) -> bool {
         matches!(self, Self::Long | Self::Double)
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::execution) enum ReturnType {
+pub enum ReturnType {
     Int,
     Long,
     Float,
@@ -53,58 +52,58 @@ pub(in crate::execution) enum ReturnType {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::execution) struct Instruction {
-    pub(in crate::execution) pc: usize,
-    pub(in crate::execution) op: Op,
+pub struct Instruction {
+    pub pc: usize,
+    pub op: Op,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::execution) struct ExceptionHandlerProgram {
-    pub(in crate::execution) start_pc: usize,
-    pub(in crate::execution) end_pc: usize,
-    pub(in crate::execution) handler_index: usize,
-    pub(in crate::execution) catch_class: Option<ClassId>,
+pub struct ExceptionHandlerProgram {
+    pub start_pc: usize,
+    pub end_pc: usize,
+    pub handler_index: usize,
+    pub catch_class: Option<ClassId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::execution) struct MethodProgram {
-    pub(in crate::execution) instructions: Vec<Instruction>,
-    pub(in crate::execution) code_len: usize,
-    pub(in crate::execution) max_stack: usize,
-    pub(in crate::execution) max_locals: usize,
-    pub(in crate::execution) parameters: Vec<ValueType>,
-    pub(in crate::execution) return_type: ReturnType,
-    pub(in crate::execution) owner: ClassId,
-    pub(in crate::execution) access_flags: u16,
-    pub(in crate::execution) is_static: bool,
-    pub(in crate::execution) constructor: bool,
-    pub(in crate::execution) name: Vec<u8>,
-    pub(in crate::execution) descriptor: Vec<u8>,
-    pub(in crate::execution) exception_handlers: Vec<ExceptionHandlerProgram>,
-    pub(in crate::execution) native_hook: Option<HostOperation>,
-    pub(in crate::execution) switches: Vec<SwitchProgram>,
+pub struct MethodProgram {
+    pub instructions: Vec<Instruction>,
+    pub code_len: usize,
+    pub max_stack: usize,
+    pub max_locals: usize,
+    pub parameters: Vec<ValueType>,
+    pub return_type: ReturnType,
+    pub owner: ClassId,
+    pub access_flags: u16,
+    pub is_static: bool,
+    pub constructor: bool,
+    pub name: Vec<u8>,
+    pub descriptor: Vec<u8>,
+    pub exception_handlers: Vec<ExceptionHandlerProgram>,
+    pub native_hook: Option<HostOperation>,
+    pub switches: Vec<SwitchProgram>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::execution) enum CallKind {
+pub enum CallKind {
     Virtual,
     Interface,
     Special,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::execution) struct CallSiteProgram {
-    pub(in crate::execution) owner: ClassId,
-    pub(in crate::execution) kind: CallKind,
-    pub(in crate::execution) name: Vec<u8>,
-    pub(in crate::execution) descriptor: Vec<u8>,
-    pub(in crate::execution) parameters: Vec<ValueType>,
-    pub(in crate::execution) return_type: ReturnType,
-    pub(in crate::execution) targets: Vec<(ClassId, usize)>,
+pub struct CallSiteProgram {
+    pub owner: ClassId,
+    pub kind: CallKind,
+    pub name: Vec<u8>,
+    pub descriptor: Vec<u8>,
+    pub parameters: Vec<ValueType>,
+    pub return_type: ReturnType,
+    pub targets: Vec<(ClassId, usize)>,
 }
 
 impl CallSiteProgram {
-    pub(in crate::execution) fn target_for(&self, receiver: ClassId) -> Option<usize> {
+    pub fn target_for(&self, receiver: ClassId) -> Option<usize> {
         match self.kind {
             CallKind::Special => self.targets.first().map(|(_, target)| *target),
             CallKind::Virtual | CallKind::Interface => self
@@ -117,32 +116,32 @@ impl CallSiteProgram {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::execution) struct FieldProgram {
-    pub(in crate::execution) owner: ClassId,
-    pub(in crate::execution) name: Vec<u8>,
-    pub(in crate::execution) descriptor: Vec<u8>,
-    pub(in crate::execution) value_type: ValueType,
-    pub(in crate::execution) constant_value: Option<FieldConstantValue>,
-    pub(in crate::execution) access_flags: u16,
-    pub(in crate::execution) is_static: bool,
-    pub(in crate::execution) slot: usize,
+pub struct FieldProgram {
+    pub owner: ClassId,
+    pub name: Vec<u8>,
+    pub descriptor: Vec<u8>,
+    pub value_type: ValueType,
+    pub constant_value: Option<FieldConstantValue>,
+    pub access_flags: u16,
+    pub is_static: bool,
+    pub slot: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::execution) enum FieldConstantValue {
+pub enum FieldConstantValue {
     Primitive(Value),
     StringLiteral(usize),
 }
 
 impl FieldProgram {
-    pub(in crate::execution) fn initial_value(&self) -> Value {
+    pub fn initial_value(&self) -> Value {
         match self.constant_value {
             Some(FieldConstantValue::Primitive(value)) => self.normalize_store_value(value),
             Some(FieldConstantValue::StringLiteral(_)) | None => default_value(self.value_type),
         }
     }
 
-    pub(in crate::execution) fn normalize_store_value(&self, value: Value) -> Value {
+    pub fn normalize_store_value(&self, value: Value) -> Value {
         match (self.descriptor.as_slice(), value) {
             (b"Z", Value::Int(raw)) => Value::Int(raw & 1),
             (b"B", Value::Int(raw)) => Value::Int(i32::from(raw as i8)),
@@ -155,38 +154,35 @@ impl FieldProgram {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IntProgram {
-    pub(in crate::execution) methods: Vec<MethodProgram>,
-    pub(in crate::execution) entry: usize,
-    pub(in crate::execution) entries: Vec<usize>,
-    pub(in crate::execution) fields: Vec<FieldProgram>,
-    pub(in crate::execution) call_sites: Vec<CallSiteProgram>,
-    pub(in crate::execution) class_environment: ClassEnvironment,
-    pub(in crate::execution) string_literals: Vec<JavaString>,
+    pub methods: Vec<MethodProgram>,
+    pub entry: usize,
+    pub entries: Vec<usize>,
+    pub fields: Vec<FieldProgram>,
+    pub call_sites: Vec<CallSiteProgram>,
+    pub class_environment: ClassEnvironment,
+    pub string_literals: Vec<JavaString>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
-pub(in crate::execution) struct FrameShape {
-    pub(in crate::execution) stack: Vec<VerificationValue>,
-    pub(in crate::execution) locals: Vec<Option<VerificationValue>>,
-    pub(in crate::execution) constructor_super_initialized: bool,
+pub struct FrameShape {
+    pub stack: Vec<VerificationValue>,
+    pub locals: Vec<Option<VerificationValue>>,
+    pub constructor_super_initialized: bool,
 }
 
 #[derive(Clone, Copy)]
-pub(in crate::execution) struct OpcodeAdmission {
-    pub(in crate::execution) calls: bool,
-    pub(in crate::execution) references: bool,
-    pub(in crate::execution) monitors: bool,
-    pub(in crate::execution) large_methods: bool,
+pub struct OpcodeAdmission {
+    pub calls: bool,
+    pub references: bool,
+    pub monitors: bool,
+    pub large_methods: bool,
 }
 
-pub(in crate::execution) fn error(pc: usize, kind: PrepareErrorKind) -> PrepareError {
+pub fn error(pc: usize, kind: PrepareErrorKind) -> PrepareError {
     PrepareError { pc, kind }
 }
 
-pub(in crate::execution) fn parameter_local_slots(
-    parameters: &[ValueType],
-    has_receiver: bool,
-) -> usize {
+pub fn parameter_local_slots(parameters: &[ValueType], has_receiver: bool) -> usize {
     parameters
         .iter()
         .map(|parameter| parameter.local_slots())
@@ -194,21 +190,21 @@ pub(in crate::execution) fn parameter_local_slots(
         + usize::from(has_receiver)
 }
 
-pub(in crate::execution) fn verification_stack_words(stack: &[VerificationValue]) -> usize {
+pub fn verification_stack_words(stack: &[VerificationValue]) -> usize {
     stack
         .iter()
         .map(|value| usize::from(value.is_wide()) + 1)
         .sum()
 }
 
-pub(in crate::execution) fn runtime_stack_words(stack: &[Value]) -> usize {
+pub fn runtime_stack_words(stack: &[Value]) -> usize {
     stack
         .iter()
         .map(|value| usize::from(value.is_wide()) + 1)
         .sum()
 }
 
-pub(in crate::execution) fn stack_group_start<T>(
+pub fn stack_group_start<T>(
     stack: &[T],
     mut words: u8,
     is_wide: impl Fn(&T) -> bool,
@@ -226,7 +222,7 @@ pub(in crate::execution) fn stack_group_start<T>(
     Ok(start)
 }
 
-pub(in crate::execution) fn apply_stack_operation<T: Copy>(
+pub fn apply_stack_operation<T: Copy>(
     op: Op,
     stack: &mut Vec<T>,
     is_wide: impl Fn(&T) -> bool,
@@ -256,18 +252,14 @@ pub(in crate::execution) fn apply_stack_operation<T: Copy>(
     Ok(())
 }
 
-pub(in crate::execution) fn operand(
-    bytes: &[u8],
-    at: usize,
-    offset: usize,
-) -> Result<u8, PrepareError> {
+pub fn operand(bytes: &[u8], at: usize, offset: usize) -> Result<u8, PrepareError> {
     bytes
         .get(offset)
         .copied()
         .ok_or_else(|| error(at, PrepareErrorKind::TruncatedOperand))
 }
 
-pub(in crate::execution) fn branch_target(bytes: &[u8], at: usize) -> Result<usize, PrepareError> {
+pub fn branch_target(bytes: &[u8], at: usize) -> Result<usize, PrepareError> {
     let hi = operand(bytes, at, at + 1)?;
     let lo = operand(bytes, at, at + 2)?;
     let offset = i16::from_be_bytes([hi, lo]) as i32;

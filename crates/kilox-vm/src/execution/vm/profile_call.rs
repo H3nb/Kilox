@@ -10,21 +10,21 @@ use super::{
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::execution) struct ProfileCallId(pub(in crate::execution) u16);
+pub struct ProfileCallId(pub u16);
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub(in crate::execution) struct ProfileCallSignature {
-    pub(in crate::execution) parameters: Vec<ValueType>,
-    pub(in crate::execution) result: Option<ValueType>,
-    pub(in crate::execution) owner: Option<ClassId>,
-    pub(in crate::execution) receiver: Option<ClassId>,
-    pub(in crate::execution) method: ProfileMethodConstraint,
-    pub(in crate::execution) affects_timed_events: bool,
-    pub(in crate::execution) affects_presentation: bool,
+pub struct ProfileCallSignature {
+    pub parameters: Vec<ValueType>,
+    pub result: Option<ValueType>,
+    pub owner: Option<ClassId>,
+    pub receiver: Option<ClassId>,
+    pub method: ProfileMethodConstraint,
+    pub affects_timed_events: bool,
+    pub affects_presentation: bool,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(in crate::execution) enum ProfileMethodConstraint {
+pub enum ProfileMethodConstraint {
     #[default]
     Any,
     InitializedConstructor,
@@ -58,13 +58,13 @@ impl<T: Any + Send + Debug + Copy + Eq> ProfileOperation for T {
 }
 
 #[derive(Debug)]
-pub(in crate::execution) struct ProfileCallSpec {
-    pub(in crate::execution) signature: ProfileCallSignature,
+pub struct ProfileCallSpec {
+    pub signature: ProfileCallSignature,
     operation: Box<dyn ProfileOperation>,
 }
 
 impl ProfileCallSpec {
-    pub(in crate::execution) fn new<T: Any + Send + Debug + Copy + Eq>(
+    pub fn new<T: Any + Send + Debug + Copy + Eq>(
         signature: ProfileCallSignature,
         operation: T,
     ) -> Self {
@@ -74,7 +74,7 @@ impl ProfileCallSpec {
         }
     }
 
-    pub(in crate::execution) fn operation<T: Any + Copy>(&self) -> Option<T> {
+    pub fn operation<T: Any + Copy>(&self) -> Option<T> {
         self.operation.as_any().downcast_ref().copied()
     }
 }
@@ -97,14 +97,11 @@ impl PartialEq for ProfileCallSpec {
 impl Eq for ProfileCallSpec {}
 
 impl ClassEnvironment {
-    pub(in crate::execution) fn profile_call(&self, id: ProfileCallId) -> Option<&ProfileCallSpec> {
+    pub fn profile_call(&self, id: ProfileCallId) -> Option<&ProfileCallSpec> {
         self.profile_calls.get(usize::from(id.0))
     }
 
-    pub(in crate::execution) fn find_profile_call<T: Any + Copy + Eq>(
-        &self,
-        op: T,
-    ) -> Option<ProfileCallId> {
+    pub fn find_profile_call<T: Any + Copy + Eq>(&self, op: T) -> Option<ProfileCallId> {
         self.profile_calls
             .iter()
             .position(|call| call.operation::<T>() == Some(op))
@@ -112,7 +109,7 @@ impl ClassEnvironment {
             .map(ProfileCallId)
     }
 
-    pub(in crate::execution) fn register_profile_call(
+    pub fn register_profile_call(
         &mut self,
         call: ProfileCallSpec,
         pc: usize,
@@ -132,20 +129,14 @@ impl ClassEnvironment {
 }
 
 impl IntProgram {
-    pub(in crate::execution) fn direct_profile_call(
-        &self,
-        method: &MethodProgram,
-    ) -> Option<ProfileCallId> {
+    pub fn direct_profile_call(&self, method: &MethodProgram) -> Option<ProfileCallId> {
         self.class_environment
             .profile_factory
             .bootstrap()
             .direct_call(method, &self.class_environment)
     }
 
-    pub(in crate::execution) fn profile_static_text(
-        &self,
-        field: &FieldProgram,
-    ) -> Option<&'static [u8]> {
+    pub fn profile_static_text(&self, field: &FieldProgram) -> Option<&'static [u8]> {
         self.class_environment
             .profile_factory
             .bootstrap()

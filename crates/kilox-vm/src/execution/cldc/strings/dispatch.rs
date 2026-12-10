@@ -11,10 +11,7 @@ use crate::execution::vm::{
 };
 
 impl IntMachine {
-    pub(in crate::execution) fn string_value(
-        &self,
-        value: Value,
-    ) -> Result<&JavaString, StringFault> {
+    pub fn string_value(&self, value: Value) -> Result<&JavaString, StringFault> {
         if value == Value::Null {
             return Err(StringFault::Guest(ClassId::NullPointerException));
         }
@@ -31,7 +28,7 @@ impl IntMachine {
             _ => Err(ExecutionError::InvalidHeapState.into()),
         }
     }
-    pub(in crate::execution) fn string_budget(&self, bytes: usize) -> Result<(), StringFault> {
+    pub fn string_budget(&self, bytes: usize) -> Result<(), StringFault> {
         if self
             .string_bytes
             .checked_add(bytes)
@@ -41,7 +38,7 @@ impl IntMachine {
         }
         Ok(())
     }
-    pub(in crate::execution) fn canonical_string(&self, units: &[u16]) -> Option<ObjectId> {
+    pub fn canonical_string(&self, units: &[u16]) -> Option<ObjectId> {
         self.objects.iter().find_map(|o| match &o.body {
             ObjectBody::String {
                 value,
@@ -50,7 +47,7 @@ impl IntMachine {
             _ => None,
         })
     }
-    pub(in crate::execution) fn allocate_string(
+    pub fn allocate_string(
         &mut self,
         value: JavaString,
         interned: bool,
@@ -73,7 +70,7 @@ impl IntMachine {
         });
         Ok(id)
     }
-    pub(in crate::execution) fn initialize_string(
+    pub fn initialize_string(
         &mut self,
         current: usize,
         constructor: StringConstructor,
@@ -232,7 +229,7 @@ impl IntMachine {
         self.string_budget(count as usize * 2)?;
         Ok(JavaString::from_units_range(units, offset, count)?)
     }
-    pub(in crate::execution) fn call_string(
+    pub fn call_string(
         &mut self,
         call: StringCall,
         args: &[Value],

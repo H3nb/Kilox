@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use kilox::execution::midp::*;
 use kilox::{
     execution::{IntMachine, IntProgram, SchedulerRunStop, Step, Value},
     session::{KeyInput, MidletRuntime, TimedInput},
@@ -35,8 +36,14 @@ fn final_pixels() -> [u32; 42] {
 
 fn prepare(entry: &[u8]) -> IntMachine {
     IntMachine::new(
-        IntProgram::prepare_class_bundle_from_jar(JAR, b"GraphicsDrawingProof", entry, b"()I")
-            .unwrap(),
+        IntProgram::prepare_class_bundle_from_jar_with_classlibs(
+            JAR,
+            b"GraphicsDrawingProof",
+            entry,
+            b"()I",
+            &super::midp_fixture_bundles(),
+        )
+        .unwrap(),
     )
 }
 

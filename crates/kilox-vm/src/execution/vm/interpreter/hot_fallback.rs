@@ -4,7 +4,7 @@ use super::super::*;
 
 impl IntMachine {
     #[inline]
-    pub(in crate::execution) fn try_step_hot_op(&mut self, current: usize, op: Op) -> bool {
+    pub fn try_step_hot_op(&mut self, current: usize, op: Op) -> bool {
         let instruction = Instruction { pc: 0, op };
         let check_incomplete =
             self.incomplete_clean && self.incomplete_scan_from < self.next_object_id;
@@ -422,11 +422,7 @@ impl IntMachine {
     }
 }
 
-pub(in crate::execution) fn compare_floating<T: PartialOrd>(
-    left: T,
-    right: T,
-    nan_result: i32,
-) -> Value {
+pub fn compare_floating<T: PartialOrd>(left: T, right: T, nan_result: i32) -> Value {
     use std::cmp::Ordering;
     Value::Int(match left.partial_cmp(&right) {
         Some(Ordering::Less) => -1,
@@ -436,7 +432,7 @@ pub(in crate::execution) fn compare_floating<T: PartialOrd>(
     })
 }
 
-pub(in crate::execution) fn double_result(value: f64) -> Value {
+pub fn double_result(value: f64) -> Value {
     let bits = if value.is_nan() {
         0x7ff8_0000_0000_0000
     } else {
@@ -445,7 +441,7 @@ pub(in crate::execution) fn double_result(value: f64) -> Value {
     Value::Double(bits)
 }
 
-pub(in crate::execution) fn float_result(value: f32) -> Value {
+pub fn float_result(value: f32) -> Value {
     // Keep arithmetic-produced NaNs deterministic across host processors.
     let bits = if value.is_nan() {
         0x7fc0_0000

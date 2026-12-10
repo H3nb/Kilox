@@ -3,6 +3,7 @@
 mod audio;
 mod boot;
 
+use kilox::execution::midp::*;
 use kilox::execution::{HostObjectHandle, SchedulerActivationError};
 use kilox::session::{MidletError, MidletRuntime, RecordStorage};
 use kilox::snapshot::SnapshotError;

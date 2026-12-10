@@ -3,14 +3,11 @@
 
 use super::*;
 
-pub(in crate::execution) fn validate_field_name(
-    name: &[u8],
-    pc: usize,
-) -> Result<(), PrepareError> {
+pub fn validate_field_name(name: &[u8], pc: usize) -> Result<(), PrepareError> {
     validate_field_name_in(name, pc, false)
 }
 
-pub(in crate::execution) fn validate_field_name_in(
+pub fn validate_field_name_in(
     name: &[u8],
     pc: usize,
     allow_unicode: bool,
@@ -35,14 +32,11 @@ pub(in crate::execution) fn validate_field_name_in(
 // MIDlet bundle mode (`allow_unicode = true`) additionally permits valid UTF-8
 // Unicode identifiers per JVMS §4.2.2 (excluding structural delimiters and
 // ASCII control bytes), which commercial localized J2ME titles use.
-pub(in crate::execution) fn method_name_kind(
-    name: &[u8],
-    pc: usize,
-) -> Result<MethodNameKind, PrepareError> {
+pub fn method_name_kind(name: &[u8], pc: usize) -> Result<MethodNameKind, PrepareError> {
     method_name_kind_in(name, pc, false)
 }
 
-pub(in crate::execution) fn method_name_kind_in(
+pub fn method_name_kind_in(
     name: &[u8],
     pc: usize,
     allow_unicode: bool,
@@ -102,14 +96,11 @@ pub(in crate::execution) fn method_name_kind_in(
     Ok(MethodNameKind::Ordinary)
 }
 
-pub(in crate::execution) fn is_identifier_ignorable_ascii(byte: u8) -> bool {
+pub fn is_identifier_ignorable_ascii(byte: u8) -> bool {
     matches!(byte, 0x01..=0x08 | 0x0e..=0x1b | 0x7f)
 }
 
-pub(in crate::execution) fn require_ordinary_method_name(
-    name: &[u8],
-    pc: usize,
-) -> Result<(), PrepareError> {
+pub fn require_ordinary_method_name(name: &[u8], pc: usize) -> Result<(), PrepareError> {
     match method_name_kind(name, pc)? {
         MethodNameKind::Ordinary => Ok(()),
         MethodNameKind::Constructor | MethodNameKind::ClassInitializer => Err(error(
@@ -119,14 +110,11 @@ pub(in crate::execution) fn require_ordinary_method_name(
     }
 }
 
-pub(in crate::execution) fn method_reference_name_kind(
-    name: &[u8],
-    pc: usize,
-) -> Result<MethodNameKind, PrepareError> {
+pub fn method_reference_name_kind(name: &[u8], pc: usize) -> Result<MethodNameKind, PrepareError> {
     method_reference_name_kind_in(name, pc, false)
 }
 
-pub(in crate::execution) fn method_reference_name_kind_in(
+pub fn method_reference_name_kind_in(
     name: &[u8],
     pc: usize,
     allow_unicode: bool,

@@ -10,7 +10,7 @@ use super::{
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::execution) enum ThreadCall {
+pub enum ThreadCall {
     Start,
     CurrentThread,
     IsAlive,
@@ -27,7 +27,7 @@ pub(in crate::execution) enum ThreadCall {
 }
 
 impl ThreadCall {
-    pub(in crate::execution) fn resolve(name: &[u8], descriptor: &[u8]) -> Option<Self> {
+    pub fn resolve(name: &[u8], descriptor: &[u8]) -> Option<Self> {
         match (name, descriptor) {
             (b"start", b"()V") => Some(Self::Start),
             (b"currentThread", b"()Ljava/lang/Thread;") => Some(Self::CurrentThread),
@@ -46,7 +46,7 @@ impl ThreadCall {
         }
     }
 
-    pub(in crate::execution) fn signature(self) -> (&'static [u8], &'static [u8]) {
+    pub fn signature(self) -> (&'static [u8], &'static [u8]) {
         match self {
             Self::Start => (b"start", b"()V"),
             Self::CurrentThread => (b"currentThread", b"()Ljava/lang/Thread;"),
@@ -64,7 +64,7 @@ impl ThreadCall {
         }
     }
 
-    pub(in crate::execution) fn parameters(self) -> &'static [ValueType] {
+    pub fn parameters(self) -> &'static [ValueType] {
         match self {
             Self::Sleep | Self::JoinTimeout => &[ValueType::Long],
             Self::SetPriority => &[ValueType::Int],
@@ -73,7 +73,7 @@ impl ThreadCall {
         }
     }
 
-    pub(in crate::execution) fn result(self) -> Option<ValueType> {
+    pub fn result(self) -> Option<ValueType> {
         match self {
             Self::CurrentThread => Some(ValueType::Reference(ClassId::Thread)),
             Self::GetName => Some(ValueType::Reference(ClassId::String)),
@@ -82,7 +82,7 @@ impl ThreadCall {
         }
     }
 
-    pub(in crate::execution) fn is_static(self) -> bool {
+    pub fn is_static(self) -> bool {
         matches!(
             self,
             Self::CurrentThread | Self::Yield | Self::Sleep | Self::ActiveCount
@@ -91,7 +91,7 @@ impl ThreadCall {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::execution) enum ThreadConstructor {
+pub enum ThreadConstructor {
     Default,
     Runnable,
     Named,
@@ -99,7 +99,7 @@ pub(in crate::execution) enum ThreadConstructor {
 }
 
 impl ThreadConstructor {
-    pub(in crate::execution) fn signature(self) -> (&'static [u8], &'static [u8]) {
+    pub fn signature(self) -> (&'static [u8], &'static [u8]) {
         match self {
             Self::Default => (b"<init>", b"()V"),
             Self::Runnable => (b"<init>", b"(Ljava/lang/Runnable;)V"),
@@ -108,7 +108,7 @@ impl ThreadConstructor {
         }
     }
 
-    pub(in crate::execution) fn resolve(name: &[u8], descriptor: &[u8]) -> Option<Self> {
+    pub fn resolve(name: &[u8], descriptor: &[u8]) -> Option<Self> {
         match (name, descriptor) {
             (b"<init>", b"()V") => Some(Self::Default),
             (b"<init>", b"(Ljava/lang/Runnable;)V") => Some(Self::Runnable),
@@ -119,7 +119,7 @@ impl ThreadConstructor {
     }
 }
 
-pub(in crate::execution) fn register_classes(environment: &mut ClassEnvironment) {
+pub fn register_classes(environment: &mut ClassEnvironment) {
     environment
         .by_name
         .insert(THREAD_NAME.to_vec(), ClassId::Thread);
@@ -170,7 +170,7 @@ pub(in crate::execution) fn register_classes(environment: &mut ClassEnvironment)
     });
 }
 
-pub(in crate::execution) fn ensure_fields(
+pub fn ensure_fields(
     environment: &mut ClassEnvironment,
     fields: &mut Vec<FieldProgram>,
     pc: usize,
@@ -240,7 +240,7 @@ pub(super) fn append_instance_fields(
     rebuild_instance_layouts(environment, fields)
 }
 
-pub(in crate::execution) fn resolve_priority_constant(
+pub fn resolve_priority_constant(
     environment: &mut ClassEnvironment,
     fields: &mut Vec<FieldProgram>,
     owner: ClassId,

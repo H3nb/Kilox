@@ -456,7 +456,7 @@ fn platform_fields_share_the_existing_total_field_budget() {
 
 #[test]
 fn standard_sink_wraps_beyond_cap_without_array_limit_error() {
-    let classes = [
+    let mut classes = [
         include_bytes!("../../../../../../tests/fixtures/compiled/PrintStreamMidlet.class")
             .as_slice(),
         include_bytes!("../../../../../../tests/fixtures/compiled/PrintProbeSink.class").as_slice(),
@@ -466,11 +466,16 @@ fn standard_sink_wraps_beyond_cap_without_array_limit_error() {
     .into_iter()
     .map(|bytes| parse_class(bytes).unwrap())
     .collect::<Vec<_>>();
+    // The sink only needs a CLDC constructor session. Reuse the PrintStream fixture with Object as its base.
+    let probe = &mut classes[0];
+    let superclass = usize::from(probe.super_class);
+    let name_index = add_constant(probe, Constant::Utf8(b"java/lang/Object"));
+    probe.constant_pool[superclass] = Constant::Class { name_index };
     let program = prepare_bundle_program(
         &classes,
         &[(b"printprobe/PrintStreamMidlet", b"<init>", b"()V")],
         &[],
-        BundleMode::MidletSession,
+        BundleMode::ConstructorSession,
     )
     .unwrap();
     let mut machine = SchedulerMachine::new(program).unwrap();

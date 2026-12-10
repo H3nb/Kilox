@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! End-to-end guest Java test for Phase C2 JSR-184 M3G 1.1 retained scene graph (`World`, `Group`, `Mesh`).
 
+use kilox::execution::midp::*;
 use kilox::{
     execution::{SchedulerRunStop, Value},
     session::{MidletHeapLimits, MidletHeapProfile, MidletLimits, MidletRuntime},

@@ -25,10 +25,7 @@ pub enum AllocationNeed {
     },
 }
 
-pub(in crate::execution) fn incomplete_cleanup(
-    engine: &mut IntMachine,
-    contexts: &[SchedulerContext],
-) -> bool {
+pub fn incomplete_cleanup(engine: &mut IntMachine, contexts: &[SchedulerContext]) -> bool {
     // A failed construction can leave an unreachable allocation. The complete
     // root plan distinguishes it from objects still being constructed in any
     // context. Preserve pressure-only collection for older bootstrap paths.
@@ -83,7 +80,7 @@ pub(super) fn frame_roots_object(frames: &[IntFrame], id: ObjectId) -> bool {
     })
 }
 
-pub(in crate::execution) fn allocation_need(
+pub fn allocation_need(
     machine: &IntMachine,
     frame: &IntFrame,
     services: Option<&dyn SessionServiceHandler>,
@@ -274,17 +271,17 @@ pub(super) fn string_under_pressure(engine: &IntMachine, requested: usize) -> bo
     engine.string_budget(requested).is_err()
 }
 
-pub(in crate::execution) fn array_under_pressure(engine: &IntMachine, requested: usize) -> bool {
+pub fn array_under_pressure(engine: &IntMachine, requested: usize) -> bool {
     array_bytes(engine)
         .and_then(|used| used.checked_add(requested))
         .is_none_or(|total| total > engine.heap_limits.array_bytes)
 }
 
-pub(in crate::execution) fn array_bytes(engine: &IntMachine) -> Option<usize> {
+pub fn array_bytes(engine: &IntMachine) -> Option<usize> {
     Some(engine.fixed_array_bytes)
 }
 
-pub(in crate::execution) fn under_pressure(engine: &IntMachine, need: AllocationNeed) -> bool {
+pub fn under_pressure(engine: &IntMachine, need: AllocationNeed) -> bool {
     let object_count = match need {
         AllocationNeed::ImageBatch { objects, .. } | AllocationNeed::ArrayBatch { objects, .. } => {
             objects

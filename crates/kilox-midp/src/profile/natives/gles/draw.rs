@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{float_array, integer, intersect, pipeline, raster_state, rectangle};
 use super::{target, texture};
+use crate::profile::native_api::{self, ArrayView};
 use kilox_host::{BlendFactor, DrawBatch3d, PrimitiveKind, Renderer3d};
-use kilox_vm::execution::profile_native::{self, ArrayView};
 use kilox_vm::execution::{ExecutionError, IntMachine, Value};
 
 pub(super) fn clear(machine: &mut IntMachine, args: &[Value]) -> Result<bool, ExecutionError> {
@@ -30,9 +30,9 @@ pub(super) fn clear(machine: &mut IntMachine, args: &[Value]) -> Result<bool, Ex
     let write_depth = mask & 0x0100 != 0 && state[8] & 2 != 0;
     let on_screen = target.is_screen();
     if on_screen && write_color {
-        profile_native::flush_screen_layer(machine)?;
+        native_api::flush_screen_layer(machine)?;
     }
-    let mut renderer = profile_native::exchange_renderer(machine, None)?;
+    let mut renderer = native_api::exchange_renderer(machine, None)?;
     let resident = if on_screen {
         renderer
             .as_deref_mut()
@@ -72,17 +72,17 @@ pub(super) fn clear(machine: &mut IntMachine, args: &[Value]) -> Result<bool, Ex
         }
         Ok(())
     });
-    profile_native::exchange_renderer(machine, renderer)?;
+    native_api::exchange_renderer(machine, renderer)?;
     if gpu_color {
-        profile_native::mark_screen_rendered(machine)?;
+        native_api::mark_screen_rendered(machine)?;
     }
     result
 }
 
 pub(super) fn draw(machine: &mut IntMachine, args: &[Value]) -> Result<bool, ExecutionError> {
-    let mut renderer = profile_native::take_renderer(machine)?;
+    let mut renderer = native_api::take_renderer(machine)?;
     let result = draw_with_renderer(machine, args, &mut *renderer);
-    profile_native::set_renderer(machine, renderer)?;
+    native_api::set_renderer(machine, renderer)?;
     result
 }
 
@@ -132,7 +132,7 @@ fn draw_with_renderer(
         )
         .ok_or(ExecutionError::InvalidHeapState)?;
     let colors = if args[9] != Value::Null {
-        let ArrayView::Bytes(bytes) = profile_native::array_view(machine, args[9])? else {
+        let ArrayView::Bytes(bytes) = native_api::array_view(machine, args[9])? else {
             return Err(ExecutionError::InvalidHeapState);
         };
         let mut colors = reserved(count)?;
@@ -152,7 +152,7 @@ fn draw_with_renderer(
     let indices = if args[10] != Value::Null {
         let n =
             usize::try_from(integer(args[11])?).map_err(|_| ExecutionError::InvalidHeapState)?;
-        let ArrayView::Shorts(words) = profile_native::array_view(machine, args[10])? else {
+        let ArrayView::Shorts(words) = native_api::array_view(machine, args[10])? else {
             return Err(ExecutionError::InvalidHeapState);
         };
         let mut indices = reserved(n)?;

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use kilox::execution::midp::*;
 use kilox::execution::{
     ExecutionError, IntMachine, IntProgram, ObjectId, SchedulerRunStop, Step, Value,
 };
@@ -11,7 +12,14 @@ const MIDLET_JAR: &[u8] = include_bytes!("../fixtures/lcdui-midlet-45_3.jar");
 
 fn prepare(entry: &[u8]) -> IntMachine {
     IntMachine::new(
-        IntProgram::prepare_class_bundle_from_jar(JAR, b"LcduiImageProof", entry, b"()I").unwrap(),
+        IntProgram::prepare_class_bundle_from_jar_with_classlibs(
+            JAR,
+            b"LcduiImageProof",
+            entry,
+            b"()I",
+            &super::midp_fixture_bundles(),
+        )
+        .unwrap(),
     )
 }
 fn saved(vm: &IntMachine, name: &[u8], descriptor: &[u8]) -> ObjectId {

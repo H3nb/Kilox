@@ -19,11 +19,11 @@ const PROTECTED: u16 = 0x0004;
 const ABSTRACT: u16 = 0x0400;
 const LOCK_FIELD: &[u8] = b"lock";
 
-pub(in crate::execution) fn referenced(classes: &[ClassFile<'_>]) -> bool {
+pub fn referenced(classes: &[ClassFile<'_>]) -> bool {
     crate::execution::vm::references(classes, &[NAME])
 }
 
-pub(in crate::execution) fn register(environment: &mut ClassEnvironment) {
+pub fn register(environment: &mut ClassEnvironment) {
     environment.by_name.insert(NAME.to_vec(), CLASS);
     environment.bootstrap.push(ClassInfo {
         id: CLASS,
@@ -63,7 +63,7 @@ pub(in crate::execution) fn register(environment: &mut ClassEnvironment) {
     });
 }
 
-pub(in crate::execution) fn install_lock(
+pub fn install_lock(
     environment: &mut ClassEnvironment,
     fields: &mut Vec<FieldProgram>,
 ) -> Result<(), PrepareError> {
@@ -97,7 +97,7 @@ pub(in crate::execution) fn install_lock(
     Ok(())
 }
 
-pub(in crate::execution) fn enqueue(
+pub fn enqueue(
     index: usize,
     queue: &mut BundleMethodQueue<'_, '_>,
     pc: usize,
