@@ -2,7 +2,7 @@
 
 use crate::execution::vm::{
     parameter_local_slots, ClassEnvironment, ClassId, Instruction, MethodDeclaration,
-    MethodProgram, Op, ReturnType, ValueType,
+    MethodProgram, Op, ReturnType, ValueType, MIDP_IMAGE, MIDP_PLAYER,
 };
 
 use super::vfs;
@@ -435,9 +435,9 @@ impl NativeId {
                 .reference_array_of(ClassId::String)
                 .map(ValueType::Reference),
             Self::MediaMetaDataValue => Some(ValueType::Reference(ClassId::String)),
-            Self::NokiaCreateImage => Some(ValueType::Reference(ClassId::Image)),
+            Self::NokiaCreateImage => Some(ValueType::Reference(MIDP_IMAGE)),
             Self::NokiaSoundCreateFreq | Self::NokiaSoundCreateData => {
-                Some(ValueType::Reference(ClassId::Player))
+                Some(ValueType::Reference(MIDP_PLAYER))
             }
             Self::M3gZlibInflate => Some(ValueType::Reference(ClassId::ByteArray)),
             Self::MascotLoadFigure | Self::MascotLoadActionTable | Self::RmsRecordIds => {
@@ -478,7 +478,7 @@ impl NativeId {
             | Self::MediaMidiLongEvent
             | Self::LcduiEffectiveAlertTimeout
             | Self::LcduiAlertPlaySound => Some(ValueType::Int),
-            Self::LcduiSnapshotImage => Some(ValueType::Reference(ClassId::Image)),
+            Self::LcduiSnapshotImage => Some(ValueType::Reference(MIDP_IMAGE)),
             Self::LcduiItemNotifyDirty
             | Self::LcduiScreenNotifyDirty
             | Self::VfsCreateFile

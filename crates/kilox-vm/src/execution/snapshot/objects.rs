@@ -15,7 +15,7 @@ use kilox_host::audio::MAX_DECODED_AUDIO_BYTES;
 
 use crate::execution::cldc::strings;
 use crate::execution::vm::{
-    heap, profile_handle, ClassId, ExecutionError, IntProgram, MidletHeapLimits, MidpObjectArena,
+    heap, profile_handle, ExecutionError, IntProgram, MidletHeapLimits, MidpObjectArena,
     ObjectBody, ObjectId, ObjectRecord, ThrowableTraceFrame, MAX_FRAMES, TAG_DISPLAY, TAG_FONT,
     TAG_FORM, TAG_GRAPHICS, TAG_IMAGE, TAG_PLAYER, TAG_RECORD_STORE,
 };
@@ -211,7 +211,7 @@ where
     // Derived heap accounting is computed from the restored arena payloads
     // in heap order, matching the live machine's incremental accounting.
     for record in &records {
-        if matches!(record.class, ClassId::User(_)) {
+        if program.class_environment.is_bundle_class(record.class) {
             let slots = match &record.body {
                 ObjectBody::Instance(fields) => fields.len(),
                 ObjectBody::ProfileHandle {

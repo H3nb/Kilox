@@ -17,7 +17,12 @@ pub(super) fn check_factory_access(
     class: ClassId,
     caller: ClassId,
 ) -> Result<(), StringFault> {
-    let info = environment.class(class).expect("valid Class mirror");
+    let Some(info) = environment.class(class) else {
+        diagnostics::record_runtime_detail(format!(
+            "check_factory_access missing class {class:?} caller {caller:?}"
+        ));
+        return Err(ExecutionError::InvalidHeapState.into());
+    };
     if info.is_abstract
         || info.is_interface
         || is_array_class(class)
@@ -31,7 +36,7 @@ pub(super) fn check_factory_access(
     let flags = match empty_constructor(info) {
         Some((_, declaration)) => declaration.access_flags,
         None if matches!(class, ClassId::String | ClassId::NumberFormatException) => 0x0001,
-        None if matches!(class, ClassId::User(_)) => {
+        None if environment.is_bundle_class(class) => {
             return Err(StringFault::Guest(ClassId::InstantiationException));
         }
         None => return Err(ExecutionError::UnsupportedClassOperation.into()),
@@ -59,20 +64,20 @@ pub(in crate::execution) fn prepare_factories(
         .filter(|info| {
             let class = info.id;
             !environment.reflection_factories.contains_key(&class)
-                && !environment.is_class_assignable(class, ClassId::Midlet)
-                && (matches!(
-                    class,
-                    ClassId::User(_)
-                        | ClassId::Object
-                        | ClassId::Throwable
-                        | ClassId::Exception
-                        | ClassId::RuntimeException
-                        | ClassId::NullPointerException
-                        | ClassId::IllegalMonitorStateException
-                        | ClassId::MidletStateChangeException
-                        | ClassId::String
-                        | ClassId::NumberFormatException
-                ) || checked_exception::is_class(class))
+                && !environment.is_class_assignable(class, MIDP_MIDLET)
+                && (environment.is_bundle_class(class)
+                    || matches!(
+                        class,
+                        ClassId::Object
+                            | ClassId::Throwable
+                            | ClassId::Exception
+                            | ClassId::RuntimeException
+                            | ClassId::NullPointerException
+                            | ClassId::IllegalMonitorStateException
+                            | ClassId::String
+                            | ClassId::NumberFormatException
+                    )
+                    || checked_exception::is_class(class))
                 && check_factory_access(environment, class, caller).is_ok()
         })
         .map(|info| info.id)
@@ -395,7 +400,7 @@ pub(in crate::execution) fn allocation_need(
             if factory_target(environment, class, caller).is_err() {
                 return AllocationNeed::Object;
             }
-            if matches!(class, ClassId::User(_)) {
+            if environment.is_bundle_class(class) {
                 let fields = environment
                     .class(class)
                     .map_or(0, |info| info.instance_layout.len());

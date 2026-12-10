@@ -54,7 +54,7 @@ pub(super) fn compile_queued_methods<'bytes>(
                 state.nokia_touch_prepared = true;
                 nokia_touch::prepare_dispatcher(&mut queue)?;
             } else if std::mem::take(&mut state.media_listeners) {
-                ui::prepare_listeners(&mut queue, ClassId::PlayerListener, media::UPDATE)?;
+                ui::prepare_listeners(&mut queue, MIDP_PLAYER_LISTENER, media::UPDATE)?;
             } else if std::mem::take(&mut state.media_cleanup) {
                 media::prepare_stream_cleanup(&mut queue)?;
             } else if state.prepare_reflective_initializers
@@ -85,7 +85,9 @@ fn compile_one_method<'bytes>(
         .get(&(owner, member_index))
         .ok_or_else(|| error(0, PrepareErrorKind::UnresolvedMethod))?;
     let class_index = match owner {
-        ClassId::User(index) => usize::from(index),
+        ClassId::User(index) => usize::from(index)
+            .checked_sub(state.environment.guest_offset)
+            .ok_or_else(|| error(0, PrepareErrorKind::UnresolvedMethod))?,
         _ => unreachable!(),
     };
     let class = &state.class_files[class_index];

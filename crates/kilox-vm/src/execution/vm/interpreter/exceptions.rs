@@ -183,7 +183,7 @@ impl IntMachine {
                 continue;
             }
             let object = heap_object_mut(&mut self.objects, id).expect("live constructor receiver");
-            if matches!(object.class, ClassId::User(_)) {
+            if self.program.class_environment.is_bundle_class(object.class) {
                 // A superclass can publish its initialized view of this even
                 // when a more derived constructor never returns. Preserve
                 // that view without promoting any uninitialized caller aliases.

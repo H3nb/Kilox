@@ -6,8 +6,8 @@ use super::state::{AlertTimer, UiActivation, UiServiceBatch, UiState};
 use super::SERIAL_RUNNABLE_EVENT;
 use crate::execution::midp_media as media;
 use crate::execution::vm::{
-    diagnostics, ClassId, ExecutionError, GraphicsTarget, HostObjectHandle, ObjectBody, ObjectId,
-    ObjectRecord, OwnedCallbackArgument, SchedulerActivationError, SchedulerMachine,
+    diagnostics, ExecutionError, GraphicsTarget, HostObjectHandle, ObjectBody, ObjectId,
+    ObjectRecord, OwnedCallbackArgument, SchedulerActivationError, SchedulerMachine, MIDP_GRAPHICS,
 };
 use crate::execution::MAX_VIRTUAL_NANOS;
 use crate::graphics::GraphicsState;
@@ -448,7 +448,7 @@ impl SchedulerMachine {
                 });
         self.engine.objects.push(ObjectRecord {
             id: graphics,
-            class: ClassId::Graphics,
+            class: MIDP_GRAPHICS,
             construction_complete: true,
             throwable_trace: None,
             body: ObjectBody::ProfileHandle {

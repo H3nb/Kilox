@@ -99,19 +99,22 @@ pub(in crate::execution) fn register_classes(environment: &mut ClassEnvironment)
     ];
     for (id, name, interfaces, methods) in interfaces {
         environment.by_name.insert(name.to_vec(), id);
-        environment.bootstrap.push(ClassInfo {
-            id,
-            name: name.to_vec(),
-            access_flags: 0x0601,
-            superclass: None,
-            interfaces,
-            is_interface: true,
-            is_abstract: true,
-            instance_field_count: 0,
-            instance_layout: Vec::new(),
-            declared_fields: Vec::new(),
-            methods,
-        });
+        crate::execution::vm::ensure_midp_slot(
+            environment,
+            ClassInfo {
+                id,
+                name: name.to_vec(),
+                access_flags: 0x0601,
+                superclass: None,
+                interfaces,
+                is_interface: true,
+                is_abstract: true,
+                instance_field_count: 0,
+                instance_layout: Vec::new(),
+                declared_fields: Vec::new(),
+                methods,
+            },
+        );
     }
 
     for (id, name, superclass, interfaces, methods, is_interface, is_abstract) in [
@@ -189,19 +192,22 @@ pub(in crate::execution) fn register_classes(environment: &mut ClassEnvironment)
         ),
     ] {
         environment.by_name.insert(name.to_vec(), id);
-        environment.bootstrap.push(ClassInfo {
-            id,
-            name: name.to_vec(),
-            access_flags: if is_interface { 0x0601 } else { 0x0001 },
-            superclass,
-            interfaces,
-            is_interface,
-            is_abstract,
-            instance_field_count: 0,
-            instance_layout: Vec::new(),
-            declared_fields: Vec::new(),
-            methods,
-        });
+        crate::execution::vm::ensure_midp_slot(
+            environment,
+            ClassInfo {
+                id,
+                name: name.to_vec(),
+                access_flags: if is_interface { 0x0601 } else { 0x0001 },
+                superclass,
+                interfaces,
+                is_interface,
+                is_abstract,
+                instance_field_count: 0,
+                instance_layout: Vec::new(),
+                declared_fields: Vec::new(),
+                methods,
+            },
+        );
     }
     environment.enable_connection_not_found_exception();
 }

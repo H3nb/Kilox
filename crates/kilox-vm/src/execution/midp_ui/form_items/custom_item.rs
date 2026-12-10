@@ -3,10 +3,10 @@ use super::super::{form, form_binding, form_render, ui};
 use crate::execution::natives;
 use crate::execution::vm::{
     enqueue_bundle_method, gc, heap_object, is_host_callback_access, select_class_implementation,
-    vm_prepared_callback as prepared_callback, BundleMethodQueue, ClassId, ExecutionError,
-    GraphicsTarget, HostObjectHandle, IntMachine, ObjectBody, ObjectId, ObjectRecord,
-    OwnedCallbackArgument, PrepareError, SchedulerActivationError, SchedulerMachine,
-    SessionServiceHandler, Value,
+    vm_prepared_callback as prepared_callback, BundleMethodQueue, ExecutionError, GraphicsTarget,
+    HostObjectHandle, IntMachine, ObjectBody, ObjectId, ObjectRecord, OwnedCallbackArgument,
+    PrepareError, SchedulerActivationError, SchedulerMachine, SessionServiceHandler, Value,
+    MIDP_GRAPHICS,
 };
 use crate::graphics::GraphicsState;
 use crate::surface::{Point, Rect};
@@ -43,6 +43,9 @@ pub(in crate::execution) fn prepare_custom_item_callbacks(
     let mut subclasses = Vec::new();
     for class_index in 0..queue.environment.users.len() {
         let info = &queue.environment.users[class_index];
+        if crate::execution::vm::is_placeholder_name(&info.name) {
+            continue;
+        }
         if info.is_interface || info.is_abstract {
             continue;
         }
@@ -575,7 +578,7 @@ impl SchedulerMachine {
                 });
         self.engine.objects.push(ObjectRecord {
             id: graphics,
-            class: ClassId::Graphics,
+            class: MIDP_GRAPHICS,
             construction_complete: true,
             throwable_trace: None,
             body: ObjectBody::ProfileHandle {

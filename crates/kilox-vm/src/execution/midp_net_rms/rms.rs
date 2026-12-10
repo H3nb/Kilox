@@ -2,7 +2,8 @@
 
 use crate::execution::vm::{
     profile_handle, ClassId, ExecutionError, MidpObjectArena, ObjectId, ObjectRecord,
-    SessionServiceHandler, TAG_RECORD_STORE,
+    SessionServiceHandler, MIDP_RECORD_STORE_EXCEPTION, MIDP_RECORD_STORE_FULL_EXCEPTION,
+    TAG_RECORD_STORE,
 };
 use crate::records::{RecordError, SessionRecords};
 
@@ -40,10 +41,8 @@ impl From<RmsServiceError> for RmsFault {
             RmsServiceError::Unavailable => {
                 return Self::Host(ExecutionError::SessionServiceUnavailable)
             }
-            RmsServiceError::Record(RecordError::LimitExceeded) => {
-                ClassId::RecordStoreFullException
-            }
-            RmsServiceError::Record(_) | RmsServiceError::Commit => ClassId::RecordStoreException,
+            RmsServiceError::Record(RecordError::LimitExceeded) => MIDP_RECORD_STORE_FULL_EXCEPTION,
+            RmsServiceError::Record(_) | RmsServiceError::Commit => MIDP_RECORD_STORE_EXCEPTION,
         };
         Self::Guest(class)
     }

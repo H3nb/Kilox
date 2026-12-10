@@ -6,7 +6,8 @@ use kilox_host::{
 
 use crate::execution::vm::NativeFault;
 use crate::execution::vm::{
-    object_index, ArrayKind, ClassId, ExecutionError, GraphicsTarget, IntMachine, ObjectBody, Value,
+    object_index, ArrayKind, ClassId, ExecutionError, GraphicsTarget, IntMachine, ObjectBody,
+    Value, MIDP_GRAPHICS, MIDP_IMAGE,
 };
 
 use super::super::Renderer3dSlot;
@@ -226,7 +227,7 @@ pub(super) fn resolve_target(
         return Ok(());
     }
 
-    let g_idx = machine.lcdui_index(graphics, ClassId::Graphics)?;
+    let g_idx = machine.lcdui_index(graphics, MIDP_GRAPHICS)?;
     let place = {
         let graphics_id = machine.objects[g_idx].id;
         let Some(profile) = machine.profile_graphics(graphics_id) else {
@@ -251,7 +252,7 @@ pub(super) fn resolve_target(
             (actual, &mut ui.screen)
         }
         GraphicsTarget::Image(image_id) => {
-            let index = machine.lcdui_index(Value::Object(image_id), ClassId::Image)?;
+            let index = machine.lcdui_index(Value::Object(image_id), MIDP_IMAGE)?;
             let image_slot =
                 match crate::execution::vm::profile_handle(&machine.objects[index].body) {
                     Some((crate::execution::vm::TAG_IMAGE, slot)) => slot,

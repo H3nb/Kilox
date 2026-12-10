@@ -47,14 +47,16 @@ pub(in crate::execution) fn enqueue(
     class: ClassId,
     queue: &mut BundleMethodQueue<'_, '_>,
 ) -> Result<(), PrepareError> {
-    if !matches!(class, ClassId::User(_)) || queue.environment.initializers.contains_key(&class) {
+    if !queue.environment.is_bundle_class(class)
+        || queue.environment.initializers.contains_key(&class)
+    {
         return Ok(());
     }
     // Build from the first known ancestor down. An otherwise empty subclass
     // still owns its initialization while its superclass runs.
     let mut chain = Vec::new();
     let mut current = class;
-    while matches!(current, ClassId::User(_))
+    while queue.environment.is_bundle_class(current)
         && !queue.environment.initializers.contains_key(&current)
     {
         let info = queue.environment.class(current).expect("linked user class");

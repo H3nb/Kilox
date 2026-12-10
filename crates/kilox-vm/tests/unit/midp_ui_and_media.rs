@@ -26,10 +26,10 @@ fn sprite_reference_keeps_unrelated_display_bootstrap_dormant() {
         .by_name
         .contains_key(b"javax/microedition/lcdui/game/Sprite".as_slice()));
     for class in [
-        ClassId::Display,
-        ClassId::Displayable,
-        ClassId::Canvas,
-        ClassId::GameCanvas,
+        MIDP_DISPLAY,
+        MIDP_DISPLAYABLE,
+        MIDP_CANVAS,
+        MIDP_GAME_CANVAS,
     ] {
         assert!(environment.class(class).is_none());
     }

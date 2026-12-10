@@ -14,7 +14,7 @@ use super::Renderer3dSlot;
 use crate::execution::vm::NativeFault;
 use crate::execution::vm::{
     object_index, ClassId, ExecutionError, GraphicsTarget, IntMachine, ObjectBody, TraceCategory,
-    Value,
+    Value, MIDP_GRAPHICS, MIDP_IMAGE,
 };
 
 pub(super) use self::draw::draw_batch;
@@ -80,7 +80,7 @@ pub(super) fn bind_target(
     let overwrite = (hints & M3G_OVERWRITE_HINT) != 0;
 
     let (clip, origin) = if g_val != Value::Null {
-        let g_idx = machine.lcdui_index(g_val, ClassId::Graphics)?;
+        let g_idx = machine.lcdui_index(g_val, MIDP_GRAPHICS)?;
         let graphics_id = machine.objects[g_idx].id;
         let Some(graphics) = machine.profile_graphics(graphics_id) else {
             return Err(ExecutionError::InvalidHeapState.into());
@@ -127,7 +127,7 @@ pub(super) fn bind_target(
             }
             GraphicsTarget::Image(image_id) => {
                 machine.sync_hd_image_for_cpu_write(image_id)?;
-                let img_idx = machine.lcdui_index(Value::Object(image_id), ClassId::Image)?;
+                let img_idx = machine.lcdui_index(Value::Object(image_id), MIDP_IMAGE)?;
                 let image_slot =
                     match crate::execution::vm::profile_handle(&machine.objects[img_idx].body) {
                         Some((crate::execution::vm::TAG_IMAGE, slot)) => slot,

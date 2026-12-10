@@ -19,9 +19,9 @@ fn platform_request_and_gcf_share_one_connection_not_found_exception() {
         let (environment, _) =
             build_class_environment(&classes, true, true, &mut Vec::new()).unwrap();
         let exceptions: Vec<_> = environment
-            .bootstrap
+            .users
             .iter()
-            .filter(|class| class.id == ClassId::ConnectionNotFoundException)
+            .filter(|class| class.id == MIDP_CONNECTION_NOT_FOUND_EXCEPTION)
             .collect();
         assert_eq!(exceptions.len(), 1);
         assert_eq!(exceptions[0].superclass, Some(ClassId::IoException));

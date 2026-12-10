@@ -6,7 +6,7 @@ fn large_field_program(field_count: usize, with_midlet: bool) -> IntProgram {
     let mut environment = ClassEnvironment::one_user_class(b"LargeFieldGuest");
     if with_midlet {
         environment.enable_midlet();
-        environment.users[0].superclass = Some(ClassId::Midlet);
+        environment.users[0].superclass = Some(MIDP_MIDLET);
     }
     let fields: Vec<_> = (0..field_count)
         .map(|slot| FieldProgram {
@@ -110,7 +110,11 @@ fn large_user_instance_field_limit_rejects_without_heap_mutation() {
         machine.allocate_object(ClassId::User(0)).unwrap();
     }
     assert_eq!(
-        user_instance_field_slots(&machine.objects, &machine.midp_arena),
+        user_instance_field_slots(
+            &machine.objects,
+            &machine.midp_arena,
+            &machine.program.class_environment
+        ),
         Some(LARGE_MIDLET_HEAP_USER_INSTANCE_FIELD_SLOTS)
     );
     let object_count = machine.objects.len();
@@ -154,7 +158,11 @@ fn large_user_instance_field_pressure_collects_reclaimable_objects() {
         machine.engine.allocate_object(ClassId::User(0)).unwrap();
     }
     assert_eq!(
-        user_instance_field_slots(&machine.engine.objects, &machine.engine.midp_arena),
+        user_instance_field_slots(
+            &machine.engine.objects,
+            &machine.engine.midp_arena,
+            &machine.engine.program.class_environment
+        ),
         Some(LARGE_MIDLET_HEAP_USER_INSTANCE_FIELD_SLOTS)
     );
     assert_eq!(
@@ -163,12 +171,20 @@ fn large_user_instance_field_pressure_collects_reclaimable_objects() {
     );
     assert_eq!(machine.object_count(), baseline_objects);
     assert_eq!(
-        user_instance_field_slots(&machine.engine.objects, &machine.engine.midp_arena),
+        user_instance_field_slots(
+            &machine.engine.objects,
+            &machine.engine.midp_arena,
+            &machine.engine.program.class_environment
+        ),
         Some(0)
     );
     assert!(matches!(machine.step(), SchedulerStep::Advanced { .. }));
     assert_eq!(
-        user_instance_field_slots(&machine.engine.objects, &machine.engine.midp_arena),
+        user_instance_field_slots(
+            &machine.engine.objects,
+            &machine.engine.midp_arena,
+            &machine.engine.program.class_environment
+        ),
         Some(8_192)
     );
 }
@@ -176,7 +192,7 @@ fn large_user_instance_field_pressure_collects_reclaimable_objects() {
 #[test]
 fn large_reflective_allocation_pressure_collects_reclaimable_fields() {
     let mut program = large_field_program(0, true);
-    let target_id = ClassId::User(1);
+    let target_id = ClassId::User(200);
     let field_count = 8_191;
     let field_start = program.fields.len();
     let mut target = program.class_environment.users[0].clone();
@@ -196,7 +212,14 @@ fn large_reflective_allocation_pressure_collects_reclaimable_fields() {
         .class_environment
         .by_name
         .insert(target.name.clone(), target_id);
-    program.class_environment.users.push(target);
+    {
+        let users = &mut program.class_environment.users;
+        let slot = usize::from(200u16);
+        while users.len() <= slot {
+            users.push(crate::execution::vm::placeholder_class(users.len() as u16));
+        }
+        users[slot] = target;
+    }
     program
         .fields
         .extend((0..field_count).map(|slot| FieldProgram {
@@ -240,7 +263,11 @@ fn large_reflective_allocation_pressure_collects_reclaimable_fields() {
         SchedulerStep::GarbageCollected { objects: 32 }
     );
     assert_eq!(
-        user_instance_field_slots(&machine.engine.objects, &machine.engine.midp_arena),
+        user_instance_field_slots(
+            &machine.engine.objects,
+            &machine.engine.midp_arena,
+            &machine.engine.program.class_environment
+        ),
         Some(0)
     );
 

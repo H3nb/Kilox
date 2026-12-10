@@ -8,7 +8,7 @@ use crate::execution::cldc::byte_io;
 use crate::execution::vm::{
     error, gc, heap_object, ArrayKind, BundleMethodQueue, ClassId, Comparison, ExecutionError,
     Instruction, IntMachine, MethodProgram, NativeFault, ObjectBody, ObjectId, ObjectRecord, Op,
-    PrepareError, PrepareErrorKind, ProfileCall, ReturnType, Value, ValueType,
+    PrepareError, PrepareErrorKind, ProfileCall, ReturnType, Value, ValueType, MIDP_IMAGE,
 };
 use crate::graphics::image::{PngDecodeError, RasterImage, MAX_ENCODED_PNG_BYTES};
 
@@ -66,7 +66,7 @@ impl Call {
     pub(super) fn result(self) -> Option<ValueType> {
         match self {
             Self::Segment => Some(ValueType::Reference(ClassId::ByteArray)),
-            Self::Decode => Some(ValueType::Reference(ClassId::Image)),
+            Self::Decode => Some(ValueType::Reference(MIDP_IMAGE)),
             Self::CheckHeader => None,
             _ => Some(ValueType::Int),
         }
@@ -78,7 +78,7 @@ pub(in crate::execution) fn resolves(owner: &[u8], name: &[u8], descriptor: &[u8
 }
 
 pub(in crate::execution) fn generated(method: &MethodProgram) -> bool {
-    method.owner == ClassId::Image
+    method.owner == MIDP_IMAGE
         && method.is_static
         && matches!(
             (method.name.as_slice(), method.descriptor.as_slice()),
@@ -186,7 +186,7 @@ fn factory_method(read: usize, jpeg: usize) -> MethodProgram {
         4,
         5,
         vec![ValueType::Reference(ClassId::InputStream)],
-        ReturnType::Reference(ClassId::Image),
+        ReturnType::Reference(MIDP_IMAGE),
         &ops,
     )
 }
@@ -266,7 +266,7 @@ fn read_jpeg(read: usize) -> MethodProgram {
             Reference(ClassId::ObjectArray),
             Int,
         ],
-        ReturnType::Reference(ClassId::Image),
+        ReturnType::Reference(MIDP_IMAGE),
         &ops,
     )
 }
@@ -354,7 +354,7 @@ fn method(
         max_locals,
         parameters,
         return_type,
-        owner: ClassId::Image,
+        owner: MIDP_IMAGE,
         access_flags,
         is_static: true,
         constructor: false,
@@ -639,7 +639,7 @@ impl IntMachine {
             return Ok({
                 let slot = self.midp_arena.insert_image(image);
                 self.commit_lcdui_object(
-                    ClassId::Image,
+                    MIDP_IMAGE,
                     ObjectBody::ProfileHandle {
                         tag: crate::execution::vm::TAG_IMAGE,
                         slot,
@@ -660,7 +660,7 @@ impl IntMachine {
         Ok({
             let slot = self.midp_arena.insert_image(image);
             self.commit_lcdui_object(
-                ClassId::Image,
+                MIDP_IMAGE,
                 ObjectBody::ProfileHandle {
                     tag: crate::execution::vm::TAG_IMAGE,
                     slot,

@@ -360,14 +360,14 @@ fn owned_graphics_and_display_edges_mark_their_heap_targets() {
     let objects = vec![
         ObjectRecord {
             id: midlet,
-            class: ClassId::Midlet,
+            class: MIDP_MIDLET,
             construction_complete: true,
             throwable_trace: None,
             body: ObjectBody::Instance(Vec::new()),
         },
         ObjectRecord {
             id: display,
-            class: ClassId::Display,
+            class: MIDP_DISPLAY,
             construction_complete: true,
             throwable_trace: None,
             body: ObjectBody::ProfileHandle {
@@ -377,7 +377,7 @@ fn owned_graphics_and_display_edges_mark_their_heap_targets() {
         },
         ObjectRecord {
             id: image_id,
-            class: ClassId::Image,
+            class: MIDP_IMAGE,
             construction_complete: true,
             throwable_trace: None,
             body: ObjectBody::ProfileHandle {
@@ -387,7 +387,7 @@ fn owned_graphics_and_display_edges_mark_their_heap_targets() {
         },
         ObjectRecord {
             id: image_graphics,
-            class: ClassId::Graphics,
+            class: MIDP_GRAPHICS,
             construction_complete: true,
             throwable_trace: None,
             body: ObjectBody::ProfileHandle {
@@ -397,14 +397,14 @@ fn owned_graphics_and_display_edges_mark_their_heap_targets() {
         },
         ObjectRecord {
             id: canvas,
-            class: ClassId::Canvas,
+            class: MIDP_CANVAS,
             construction_complete: true,
             throwable_trace: None,
             body: ObjectBody::Instance(Vec::new()),
         },
         ObjectRecord {
             id: screen_graphics,
-            class: ClassId::Graphics,
+            class: MIDP_GRAPHICS,
             construction_complete: true,
             throwable_trace: None,
             body: ObjectBody::ProfileHandle {
@@ -433,7 +433,7 @@ fn owned_graphics_and_display_edges_mark_their_heap_targets() {
 
 #[test]
 fn canvas_commands_and_listener_are_heap_edges() {
-    let objects = [ClassId::Canvas, ClassId::Command, ClassId::User(0)]
+    let objects = [MIDP_CANVAS, MIDP_COMMAND, ClassId::User(0)]
         .into_iter()
         .enumerate()
         .map(|(index, class)| ObjectRecord {

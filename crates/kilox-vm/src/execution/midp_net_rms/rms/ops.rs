@@ -5,7 +5,9 @@ use crate::execution::cldc::strings::StringFault;
 use crate::execution::vm::{
     heap_object, heap_object_mut, ClassId, ExecutionError, IntFrame, IntMachine, MachineOutcome,
     ObjectBody, ObjectId, ObjectRecord, RecordStoreProfile, SchedulerInstructionContext,
-    SessionServiceHandler, Step, TraceCategory, Value, MAX_FRAMES, TAG_RECORD_STORE,
+    SessionServiceHandler, Step, TraceCategory, Value, MAX_FRAMES,
+    MIDP_INVALID_RECORD_ID_EXCEPTION, MIDP_RECORD_STORE, MIDP_RECORD_STORE_EXCEPTION,
+    MIDP_RECORD_STORE_NOT_FOUND_EXCEPTION, MIDP_RECORD_STORE_NOT_OPEN_EXCEPTION, TAG_RECORD_STORE,
 };
 use crate::records::RecordError;
 
@@ -155,10 +157,10 @@ impl IntMachine {
             RmsCall::DeleteRecordStore => {
                 let name = self.rms_name(args[0])?;
                 if open_handle(&self.objects, &self.midp_arena, &name).is_some() {
-                    return Err(RmsFault::Guest(ClassId::RecordStoreException));
+                    return Err(RmsFault::Guest(MIDP_RECORD_STORE_EXCEPTION));
                 }
                 if !records(services)?.store_names().any(|store| store == name) {
-                    return Err(RmsFault::Guest(ClassId::RecordStoreNotFoundException));
+                    return Err(RmsFault::Guest(MIDP_RECORD_STORE_NOT_FOUND_EXCEPTION));
                 }
                 services.rms_mutate(RmsMutation::DeleteStore(&name))?;
                 return Ok(None);
@@ -249,13 +251,13 @@ impl IntMachine {
             return Err(ExecutionError::InvalidHeapState.into());
         };
         if store.opens == 0 {
-            return Err(RmsFault::Guest(ClassId::RecordStoreNotOpenException));
+            return Err(RmsFault::Guest(MIDP_RECORD_STORE_NOT_OPEN_EXCEPTION));
         }
         if !records(services)?
             .store_names()
             .any(|existing| existing == store.name)
         {
-            return Err(RmsFault::Guest(ClassId::RecordStoreNotOpenException));
+            return Err(RmsFault::Guest(MIDP_RECORD_STORE_NOT_OPEN_EXCEPTION));
         }
         if call == RmsCall::CloseRecordStore {
             let Some(store) = self.profile_record_store_mut(receiver) else {
@@ -331,7 +333,7 @@ impl IntMachine {
                     .rms_mutate(RmsMutation::DeleteRecord(name, int(args[1])? as u32))
                     .map_err(|error| match error {
                         RmsServiceError::Record(RecordError::LimitExceeded) => {
-                            RmsFault::Guest(ClassId::RecordStoreException)
+                            RmsFault::Guest(MIDP_RECORD_STORE_EXCEPTION)
                         }
                         error => error.into(),
                     })?;
@@ -422,11 +424,11 @@ impl IntMachine {
     ) -> Result<ObjectId, RmsFault> {
         let exists = records(services)?.store_names().any(|store| store == name);
         if !exists && !create {
-            return Err(RmsFault::Guest(ClassId::RecordStoreNotFoundException));
+            return Err(RmsFault::Guest(MIDP_RECORD_STORE_NOT_FOUND_EXCEPTION));
         }
         if let Some(id) = open_handle(&self.objects, &self.midp_arena, &name) {
             if !exists {
-                return Err(RmsFault::Guest(ClassId::RecordStoreException));
+                return Err(RmsFault::Guest(MIDP_RECORD_STORE_EXCEPTION));
             }
             let Some(store) = self.profile_record_store_mut(id) else {
                 return Err(ExecutionError::InvalidHeapState.into());
@@ -434,7 +436,7 @@ impl IntMachine {
             store.opens = store
                 .opens
                 .checked_add(1)
-                .ok_or(RmsFault::Guest(ClassId::RecordStoreException))?;
+                .ok_or(RmsFault::Guest(MIDP_RECORD_STORE_EXCEPTION))?;
             return Ok(id);
         }
         if self.objects.len() >= self.heap_limits.object_records {
@@ -454,7 +456,7 @@ impl IntMachine {
         });
         self.push_non_user_object(ObjectRecord {
             id,
-            class: ClassId::RecordStore,
+            class: MIDP_RECORD_STORE,
             construction_complete: true,
             throwable_trace: None,
             body: ObjectBody::ProfileHandle {
@@ -554,8 +556,8 @@ pub(super) fn read_record<'a>(
     let id = u32::try_from(int(id)?)
         .ok()
         .filter(|id| *id != 0)
-        .ok_or(RmsFault::Guest(ClassId::InvalidRecordIdException))?;
+        .ok_or(RmsFault::Guest(MIDP_INVALID_RECORD_ID_EXCEPTION))?;
     records(services)?
         .get(name, id)
-        .ok_or(RmsFault::Guest(ClassId::InvalidRecordIdException))
+        .ok_or(RmsFault::Guest(MIDP_INVALID_RECORD_ID_EXCEPTION))
 }

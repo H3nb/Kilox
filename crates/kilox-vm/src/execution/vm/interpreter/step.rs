@@ -38,8 +38,10 @@ impl IntMachine {
                 let method = &self.program.methods[method_id];
                 // Classlib bytecode has structured monitor regions. An isolated
                 // interpreter has no peer that can compete for these locks.
+                let environment = &self.program.class_environment;
                 let classlib = matches!(method.owner, ClassId::User(index)
-                    if usize::from(index) >= self.program.class_environment.guest_class_count);
+                    if usize::from(index)
+                        >= environment.guest_offset + environment.guest_class_count);
                 if classlib || reader::generated_skip(method) {
                     let Some(value) = self.frames[current].stack.last().copied() else {
                         self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
@@ -251,7 +253,7 @@ impl IntMachine {
                 self.outcome = MachineOutcome::Failed(ExecutionError::InvalidConstructorState);
                 return Some(Step::Failed(ExecutionError::InvalidConstructorState));
             }
-            if method.owner == ClassId::Canvas && method.constructor {
+            if method.owner == MIDP_CANVAS && method.constructor {
                 let id = active.invocation_receiver.expect("Canvas receiver");
                 let Some(ui) = self.ui.as_mut() else {
                     self.outcome =

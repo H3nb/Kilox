@@ -9,7 +9,9 @@ use crate::class_library::string::JavaString;
 use crate::execution::cldc::strings;
 use crate::execution::vm::{
     heap_object, ClassId, DisplayProfile, ExecutionError, GraphicsTarget, IntMachine, NativeFault,
-    ObjectBody, ObjectId, ObjectRecord, SessionServiceHandler, TraceCategory, Value, TAG_DISPLAY,
+    ObjectBody, ObjectId, ObjectRecord, SessionServiceHandler, TraceCategory, Value, MIDP_CANVAS,
+    MIDP_COMMAND, MIDP_COMMAND_LISTENER, MIDP_DISPLAY, MIDP_DISPLAYABLE, MIDP_ITEM, MIDP_MIDLET,
+    TAG_DISPLAY,
 };
 use crate::surface::{Point, Rect};
 
@@ -43,7 +45,7 @@ impl IntMachine {
         let receiver = self.ui_object(
             arguments[0],
             if call == UiCall::GetDisplay {
-                ClassId::Midlet
+                MIDP_MIDLET
             } else {
                 call.owner()
             },
@@ -75,7 +77,7 @@ impl IntMachine {
                     .insert_display(DisplayProfile { midlet: receiver });
                 self.push_non_user_object(ObjectRecord {
                     id,
-                    class: ClassId::Display,
+                    class: MIDP_DISPLAY,
                     construction_complete: true,
                     body: ObjectBody::ProfileHandle {
                         tag: TAG_DISPLAY,
@@ -98,7 +100,7 @@ impl IntMachine {
                 } else if arguments[1] == Value::Null {
                     None
                 } else {
-                    Some(self.ui_object(arguments[1], ClassId::Displayable)?)
+                    Some(self.ui_object(arguments[1], MIDP_DISPLAYABLE)?)
                 };
                 if next.is_some_and(|id| {
                     !ui.knows_displayable(
@@ -111,7 +113,7 @@ impl IntMachine {
                     return Err(ExecutionError::UnsupportedClassOperation.into());
                 }
                 let return_to = if call == UiCall::SetAlert {
-                    Some(self.ui_object(arguments[2], ClassId::Displayable)?)
+                    Some(self.ui_object(arguments[2], MIDP_DISPLAYABLE)?)
                 } else {
                     next.filter(|&id| {
                         alert::is_alert(&self.program.class_environment, &self.objects, id)
@@ -152,7 +154,7 @@ impl IntMachine {
                 Ok(None)
             }
             UiCall::SetCurrentItem => {
-                let item = self.ui_object(arguments[1], ClassId::Item)?;
+                let item = self.ui_object(arguments[1], MIDP_ITEM)?;
                 if let Some(owner) = form::item_owner(&self.objects, item) {
                     let ui = self.ui.as_mut().expect("UI");
                     ui.pending = Some(Some(owner));
@@ -322,9 +324,9 @@ impl IntMachine {
                     Some(self.ui_object(
                         arguments[1],
                         if call == UiCall::SetCommandListener {
-                            ClassId::CommandListener
+                            MIDP_COMMAND_LISTENER
                         } else {
-                            ClassId::Command
+                            MIDP_COMMAND
                         },
                     )?)
                 };
@@ -498,7 +500,7 @@ impl IntMachine {
         arguments: &[Value],
         context: Option<u64>,
     ) -> Result<Option<ObjectId>, NativeFault> {
-        let receiver = self.ui_object(arguments[0], ClassId::Canvas)?;
+        let receiver = self.ui_object(arguments[0], MIDP_CANVAS)?;
         let ui = self
             .ui
             .as_ref()

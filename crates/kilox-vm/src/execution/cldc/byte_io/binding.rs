@@ -7,7 +7,7 @@ use crate::execution::vm::{
     vm_program_references_class as program_references_class, ArrayKind, BundleMethodQueue,
     CallKind, CallSiteProgram, ClassEnvironment, ClassId, ClassInfo, Comparison, FieldProgram,
     Instruction, IntProgram, MethodDeclaration, MethodProgram, Op, PrepareError, PrepareErrorKind,
-    ReturnType, ValueType,
+    ReturnType, ValueType, MIDP_HTTP_INPUT_STREAM,
 };
 
 use super::{ensure_closed_field, IoCall};
@@ -80,11 +80,16 @@ pub(in crate::execution) fn uses(program: &IntProgram) -> bool {
     standard_streams::has_standard(&program.class_environment)
         || program_references_class(program, is_class)
         || program.fields.iter().any(|field| is_class(field.owner))
-        || program.class_environment.users.iter().any(|class| {
-            program
-                .class_environment
-                .is_class_assignable(class.id, ClassId::OutputStream)
-        })
+        || program
+            .class_environment
+            .users
+            .iter()
+            .filter(|class| !crate::execution::vm::is_placeholder_name(&class.name))
+            .any(|class| {
+                program
+                    .class_environment
+                    .is_class_assignable(class.id, ClassId::OutputStream)
+            })
 }
 
 pub(in crate::execution) fn register_classes(environment: &mut ClassEnvironment) {
@@ -271,12 +276,13 @@ pub(in crate::execution) fn virtual_site(
         .environment
         .users
         .iter()
+        .filter(|class| !crate::execution::vm::is_placeholder_name(&class.name))
         .chain(queue.environment.bootstrap.iter().filter(|class| {
             object_method
                 || stream == ClassId::Throwable && queue.environment.is_throwable(class.id)
                 || class.id == ClassId::StandardOutputSink && !class.declared_fields.is_empty()
                 || class.id == ClassId::PackageInputStream
-                || class.id == ClassId::HttpInputStream
+                || class.id == MIDP_HTTP_INPUT_STREAM
         }))
         .chain(
             queue

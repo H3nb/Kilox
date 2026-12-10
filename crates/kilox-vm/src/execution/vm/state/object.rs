@@ -46,9 +46,10 @@ pub(in crate::execution) enum ObjectBody {
 pub(in crate::execution) fn user_instance_field_slots(
     objects: &[ObjectRecord],
     arena: &MidpObjectArena,
+    environment: &ClassEnvironment,
 ) -> Option<usize> {
     objects.iter().try_fold(0usize, |total, object| {
-        if matches!(object.class, ClassId::User(_)) {
+        if environment.is_bundle_class(object.class) {
             let len = match &object.body {
                 ObjectBody::Instance(fields) => fields.len(),
                 ObjectBody::ProfileHandle {

@@ -50,9 +50,12 @@ pub(in crate::execution) fn incomplete_cleanup(
     engine.incomplete_scan_from = first.id.0;
     let incomplete = std::iter::once(first).chain(incomplete);
     let eager = engine.incomplete_cleanup_always
-        || incomplete
-            .clone()
-            .any(|object| matches!(object.class, ClassId::User(_)));
+        || incomplete.clone().any(|object| {
+            engine
+                .program
+                .class_environment
+                .is_bundle_class(object.class)
+        });
     // An incomplete record still referenced directly by a frame cannot be
     // orphaned. Avoid traversing the entire heap to rediscover that root.
     let needs_cleanup = eager
@@ -313,7 +316,7 @@ pub(in crate::execution) fn allocation_need(
             Some(AllocationNeed::Object)
         }
         Op::AllocateObject(class) => {
-            if matches!(class, ClassId::User(_)) {
+            if program.class_environment.is_bundle_class(class) {
                 Some(AllocationNeed::ObjectFields(
                     program
                         .class_environment

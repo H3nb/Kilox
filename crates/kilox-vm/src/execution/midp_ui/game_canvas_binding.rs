@@ -5,6 +5,7 @@ use super::ui;
 use crate::execution::vm::{
     error, BundleMethodQueue, ClassEnvironment, ClassId, ClassInfo, Instruction, MethodDeclaration,
     MethodProgram, Op, PrepareError, PrepareErrorKind, ProfileCall, ReturnType, ValueType,
+    MIDP_CANVAS, MIDP_GAME_CANVAS, MIDP_GRAPHICS,
 };
 
 pub(super) const CLASS_NAME: &[u8] = b"javax/microedition/lcdui/game/GameCanvas";
@@ -42,14 +43,14 @@ impl GameCanvasCall {
         use ValueType::{Int, Reference};
         match self {
             Self::FlushRegion => &[Int, Int, Int, Int],
-            Self::Paint => &[Reference(ClassId::Graphics)],
+            Self::Paint => &[Reference(MIDP_GRAPHICS)],
             _ => &[],
         }
     }
 
     pub(in crate::execution) fn result(self) -> Option<ValueType> {
         match self {
-            Self::GetGraphics => Some(ValueType::Reference(ClassId::Graphics)),
+            Self::GetGraphics => Some(ValueType::Reference(MIDP_GRAPHICS)),
             Self::GetKeyStates => Some(ValueType::Int),
             _ => None,
         }
@@ -78,12 +79,12 @@ pub(in crate::execution) fn permits_protected_get_graphics(
 ) -> bool {
     flags & 0x0004 != 0
         && is_protected_get_graphics(name, descriptor)
-        && environment.is_class_assignable(caller, ClassId::GameCanvas)
-        && environment.is_class_assignable(resolved_owner, ClassId::GameCanvas)
+        && environment.is_class_assignable(caller, MIDP_GAME_CANVAS)
+        && environment.is_class_assignable(resolved_owner, MIDP_GAME_CANVAS)
 }
 
 pub(super) fn register_methods(environment: &mut ClassEnvironment) {
-    let Some(class) = environment.class_mut(ClassId::GameCanvas) else {
+    let Some(class) = environment.class_mut(MIDP_GAME_CANVAS) else {
         return;
     };
     class.methods.push(MethodDeclaration {
@@ -104,7 +105,7 @@ pub(super) fn register_methods(environment: &mut ClassEnvironment) {
 }
 
 fn method_call(method: &MethodProgram) -> Option<GameCanvasCall> {
-    if method.owner != ClassId::GameCanvas
+    if method.owner != MIDP_GAME_CANVAS
         || method.constructor
         || method.is_static
         || method.native_hook.is_some()
@@ -144,7 +145,7 @@ pub(in crate::execution) fn enqueue_builtin(
     {
         let canvas_constructor = queue
             .environment
-            .class(ClassId::Canvas)
+            .class(MIDP_CANVAS)
             .and_then(|class| {
                 class
                     .methods
@@ -152,8 +153,7 @@ pub(in crate::execution) fn enqueue_builtin(
                     .position(|method| method.name == b"<init>" && method.descriptor == b"()V")
             })
             .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
-        let canvas_constructor =
-            ui::enqueue_builtin(ClassId::Canvas, canvas_constructor, queue, pc)?;
+        let canvas_constructor = ui::enqueue_builtin(MIDP_CANVAS, canvas_constructor, queue, pc)?;
         constructor_method(canvas_constructor, declaration.access_flags)
     } else {
         let call = CALLS
@@ -211,7 +211,7 @@ fn constructor_method(canvas_constructor: usize, access_flags: u16) -> MethodPro
         max_locals: 2,
         parameters: vec![ValueType::Int],
         return_type: ReturnType::Void,
-        owner: ClassId::GameCanvas,
+        owner: MIDP_GAME_CANVAS,
         access_flags,
         is_static: false,
         constructor: true,
@@ -275,7 +275,7 @@ fn call_method(call: GameCanvasCall, access_flags: u16) -> MethodProgram {
                 unreachable!("GameCanvas result")
             }
         },
-        owner: ClassId::GameCanvas,
+        owner: MIDP_GAME_CANVAS,
         access_flags,
         is_static: false,
         constructor: false,
@@ -290,18 +290,21 @@ fn call_method(call: GameCanvasCall, access_flags: u16) -> MethodProgram {
 pub(super) fn register_class(environment: &mut ClassEnvironment) {
     environment
         .by_name
-        .insert(CLASS_NAME.to_vec(), ClassId::GameCanvas);
-    environment.bootstrap.push(ClassInfo {
-        id: ClassId::GameCanvas,
-        name: CLASS_NAME.to_vec(),
-        access_flags: 0x0401,
-        superclass: Some(ClassId::Canvas),
-        interfaces: Vec::new(),
-        is_interface: false,
-        is_abstract: true,
-        instance_field_count: 0,
-        instance_layout: Vec::new(),
-        declared_fields: Vec::new(),
-        methods: Vec::new(),
-    });
+        .insert(CLASS_NAME.to_vec(), crate::execution::vm::MIDP_GAME_CANVAS);
+    crate::execution::vm::ensure_midp_slot(
+        environment,
+        ClassInfo {
+            id: crate::execution::vm::MIDP_GAME_CANVAS,
+            name: CLASS_NAME.to_vec(),
+            access_flags: 0x0401,
+            superclass: Some(crate::execution::vm::MIDP_CANVAS),
+            interfaces: Vec::new(),
+            is_interface: false,
+            is_abstract: true,
+            instance_field_count: 0,
+            instance_layout: Vec::new(),
+            declared_fields: Vec::new(),
+            methods: Vec::new(),
+        },
+    );
 }

@@ -120,7 +120,7 @@ pub(in crate::execution) fn ensure_bootstrap_throwable_constructor(
         owner,
         ClassId::ArrayIndexOutOfBoundsException | ClassId::StringIndexOutOfBoundsException
     ) && descriptor == INT_CONSTRUCTOR;
-    if matches!(owner, ClassId::User(_))
+    if queue.environment.is_bundle_class(owner)
         || !queue.environment.is_throwable(owner)
         || (descriptor != VOID_DESCRIPTOR && descriptor != MESSAGE_CONSTRUCTOR && !int_constructor)
     {

@@ -95,7 +95,7 @@ impl SchedulerMachine {
                 self.engine
                     .program
                     .class_environment
-                    .is_assignable(o.class, ClassId::Canvas)
+                    .is_assignable(o.class, MIDP_CANVAS)
             })
         {
             return Err(SchedulerActivationError::InvalidContext);
@@ -127,7 +127,7 @@ impl SchedulerMachine {
                 self.engine
                     .program
                     .class_environment
-                    .is_assignable(o.class, ClassId::Canvas)
+                    .is_assignable(o.class, MIDP_CANVAS)
             })
         {
             return Err(SchedulerActivationError::InvalidContext);
@@ -366,7 +366,7 @@ impl SchedulerMachine {
     }
 
     pub fn is_midlet_state_change_exception(&self, id: ObjectId) -> bool {
-        self.object_is_assignable(id, ClassId::MidletStateChangeException)
+        self.object_is_assignable(id, MIDP_MIDLET_STATE_CHANGE_EXCEPTION)
     }
 
     pub(in crate::execution) fn object_is_assignable(&self, id: ObjectId, class: ClassId) -> bool {

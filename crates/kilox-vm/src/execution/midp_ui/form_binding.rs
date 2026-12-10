@@ -6,7 +6,8 @@ use crate::execution::vm::{
     bootstrap_super_constructor, error, parse_reference_descriptor_in, rebuild_instance_layouts,
     BundleMethodQueue, ClassEnvironment, ClassId, ClassInfo, FieldProgram, Instruction,
     MethodDeclaration, MethodProgram, Op, PrepareError, PrepareErrorKind, ProfileCall, ReturnType,
-    ValueType,
+    ValueType, MIDP_COMMAND, MIDP_DISPLAYABLE, MIDP_FORM, MIDP_ITEM, MIDP_ITEM_STATE_LISTENER,
+    MIDP_SCREEN,
 };
 
 const SCREEN_NAME: &[u8] = b"javax/microedition/lcdui/Screen";
@@ -91,7 +92,7 @@ impl Call {
             | Self::SetItemStateListener
             | Self::Get
             | Self::Delete
-            | Self::DeleteAll => ClassId::Form,
+            | Self::DeleteAll => MIDP_FORM,
             Self::GetLabel
             | Self::SetLabel
             | Self::ItemGetLayout
@@ -105,7 +106,7 @@ impl Call {
             | Self::ItemRemoveCommand
             | Self::ItemSetDefaultCommand
             | Self::SetItemCommandListener
-            | Self::ItemNotifyStateChanged => ClassId::Item,
+            | Self::ItemNotifyStateChanged => MIDP_ITEM,
         }
     }
 
@@ -171,7 +172,7 @@ impl Call {
             | Self::ItemGetPreferredHeight
             | Self::ItemGetMinimumWidth
             | Self::ItemGetMinimumHeight => Some(ValueType::Int),
-            Self::Get => Some(ValueType::Reference(ClassId::Item)),
+            Self::Get => Some(ValueType::Reference(MIDP_ITEM)),
             Self::GetLabel => Some(ValueType::Reference(ClassId::String)),
             Self::FormInit
             | Self::FormInitItems
@@ -203,7 +204,7 @@ impl Call {
 pub(in crate::execution) fn is_class(class: ClassId) -> bool {
     matches!(
         class,
-        ClassId::Screen | ClassId::Form | ClassId::Item | ClassId::ItemStateListener
+        MIDP_SCREEN | MIDP_FORM | MIDP_ITEM | MIDP_ITEM_STATE_LISTENER
     )
 }
 
@@ -212,55 +213,53 @@ pub(in crate::execution) fn register_classes(
     item_state_listener: bool,
 ) {
     for (id, name, superclass, access_flags) in [
-        (ClassId::Screen, SCREEN_NAME, ClassId::Displayable, 0x0401),
-        (ClassId::Form, FORM_NAME, ClassId::Screen, 0x0001),
-        (ClassId::Item, ITEM_NAME, ClassId::Object, 0x0401),
+        (MIDP_SCREEN, SCREEN_NAME, MIDP_DISPLAYABLE, 0x0401),
+        (MIDP_FORM, FORM_NAME, MIDP_SCREEN, 0x0001),
+        (MIDP_ITEM, ITEM_NAME, ClassId::Object, 0x0401),
         (
-            ClassId::ItemStateListener,
+            MIDP_ITEM_STATE_LISTENER,
             ITEM_STATE_LISTENER_NAME,
             ClassId::Object,
             0x0601,
         ),
     ] {
-        if !item_state_listener && id == ClassId::ItemStateListener {
+        if !item_state_listener && id == MIDP_ITEM_STATE_LISTENER {
             continue;
         }
         environment.by_name.insert(name.to_vec(), id);
-        environment.bootstrap.push(ClassInfo {
-            id,
-            name: name.to_vec(),
-            access_flags,
-            superclass: Some(superclass),
-            interfaces: Vec::new(),
-            is_interface: access_flags & 0x0200 != 0,
-            is_abstract: access_flags & 0x0400 != 0,
-            instance_field_count: 0,
-            instance_layout: Vec::new(),
-            declared_fields: Vec::new(),
-            methods: Vec::new(),
-        });
+        crate::execution::vm::ensure_midp_slot(
+            environment,
+            ClassInfo {
+                id,
+                name: name.to_vec(),
+                access_flags,
+                superclass: Some(superclass),
+                interfaces: Vec::new(),
+                is_interface: access_flags & 0x0200 != 0,
+                is_abstract: access_flags & 0x0400 != 0,
+                instance_field_count: 0,
+                instance_layout: Vec::new(),
+                declared_fields: Vec::new(),
+                methods: Vec::new(),
+            },
+        );
     }
 }
 
 pub(in crate::execution) fn register_methods(environment: &mut ClassEnvironment) {
-    if environment.class(ClassId::Form).is_none() {
+    if environment.class(MIDP_FORM).is_none() {
         return;
     }
     for (owner, name, descriptor, access_flags) in [
-        (
-            ClassId::Screen,
-            b"<init>".as_slice(),
-            b"()V".as_slice(),
-            0x0004,
-        ),
-        (ClassId::Item, b"<init>", b"()V", 0x0004),
+        (MIDP_SCREEN, b"<init>".as_slice(), b"()V".as_slice(), 0x0004),
+        (MIDP_ITEM, b"<init>", b"()V", 0x0004),
     ] {
         declare(environment, owner, name, descriptor, access_flags);
     }
-    if environment.class(ClassId::ItemStateListener).is_some() {
+    if environment.class(MIDP_ITEM_STATE_LISTENER).is_some() {
         declare(
             environment,
-            ClassId::ItemStateListener,
+            MIDP_ITEM_STATE_LISTENER,
             ITEM_STATE_CHANGED.0,
             ITEM_STATE_CHANGED.1,
             0x0401,
@@ -269,11 +268,11 @@ pub(in crate::execution) fn register_methods(environment: &mut ClassEnvironment)
     for &call in CALLS {
         if environment.class(call.owner()).is_none()
             || call == Call::SetItemStateListener
-                && environment.class(ClassId::ItemStateListener).is_none()
+                && environment.class(MIDP_ITEM_STATE_LISTENER).is_none()
             || matches!(
                 call,
                 Call::ItemAddCommand | Call::ItemRemoveCommand | Call::ItemSetDefaultCommand
-            ) && environment.class(ClassId::Command).is_none()
+            ) && environment.class(MIDP_COMMAND).is_none()
             || call == Call::SetItemCommandListener
                 && environment
                     .id_for_name(b"javax/microedition/lcdui/ItemCommandListener")
@@ -290,11 +289,11 @@ pub(in crate::execution) fn install_item_fields(
     environment: &mut ClassEnvironment,
     fields: &mut Vec<FieldProgram>,
 ) -> Result<(), PrepareError> {
-    if environment.class(ClassId::Item).is_none()
+    if environment.class(MIDP_ITEM).is_none()
         || !environment
             .users
             .iter()
-            .any(|class| environment.is_class_assignable(class.id, ClassId::Item))
+            .any(|class| environment.is_class_assignable(class.id, MIDP_ITEM))
     {
         return Ok(());
     }
@@ -302,7 +301,7 @@ pub(in crate::execution) fn install_item_fields(
         (
             b"vm$owner",
             b"Ljavax/microedition/lcdui/Form;",
-            ValueType::Reference(ClassId::Form),
+            ValueType::Reference(MIDP_FORM),
         ),
         (
             b"vm$label",
@@ -322,12 +321,12 @@ pub(in crate::execution) fn install_item_fields(
         .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
     for &(name, descriptor, value_type) in specs {
         let slot = environment
-            .class(ClassId::Item)
+            .class(MIDP_ITEM)
             .expect("Item class")
             .instance_field_count;
         let id = fields.len();
         fields.push(FieldProgram {
-            owner: ClassId::Item,
+            owner: MIDP_ITEM,
             name: name.to_vec(),
             descriptor: descriptor.to_vec(),
             value_type,
@@ -337,7 +336,7 @@ pub(in crate::execution) fn install_item_fields(
             slot,
         });
         let item = environment
-            .class_mut(ClassId::Item)
+            .class_mut(MIDP_ITEM)
             .ok_or_else(|| error(0, PrepareErrorKind::InvalidClassReference))?;
         item.declared_fields.push(id);
         item.instance_layout.push(id);
@@ -386,19 +385,19 @@ pub(in crate::execution) fn enqueue_builtin(
 
     let method = if declaration.name == b"<init>" && declaration.descriptor == b"()V" {
         let parent = match owner {
-            ClassId::Screen => {
+            MIDP_SCREEN => {
                 let index = queue
                     .environment
-                    .class(ClassId::Displayable)
+                    .class(MIDP_DISPLAYABLE)
                     .and_then(|class| {
                         class.methods.iter().position(|method| {
                             method.name == b"<init>" && method.descriptor == b"()V"
                         })
                     })
                     .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
-                ui::enqueue_builtin(ClassId::Displayable, index, queue, pc)?
+                ui::enqueue_builtin(MIDP_DISPLAYABLE, index, queue, pc)?
             }
-            ClassId::Item => 1,
+            MIDP_ITEM => 1,
             _ => return Err(error(pc, PrepareErrorKind::UnresolvedMethod)),
         };
         let mut method = bootstrap_super_constructor(owner, parent);
@@ -419,7 +418,7 @@ pub(in crate::execution) fn enqueue_builtin(
             .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
         if call.is_constructor() {
             let parent_owner = match call {
-                Call::FormInit | Call::FormInitItems => ClassId::Screen,
+                Call::FormInit | Call::FormInitItems => MIDP_SCREEN,
                 _ => return Err(error(pc, PrepareErrorKind::UnresolvedMethod)),
             };
             let parent = queue

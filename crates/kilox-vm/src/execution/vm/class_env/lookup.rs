@@ -4,7 +4,10 @@ use super::super::*;
 impl super::ClassEnvironment {
     pub(in crate::execution) fn class(&self, id: ClassId) -> Option<&ClassInfo> {
         match id {
-            ClassId::User(index) => self.users.get(usize::from(index)),
+            ClassId::User(index) => self
+                .users
+                .get(usize::from(index))
+                .filter(|info| !info.name.starts_with(b"\0")),
             ClassId::TypedArray(index) => self
                 .typed_arrays
                 .get(usize::from(index))
@@ -296,7 +299,7 @@ pub(in crate::execution) fn callback_member(
         .id_for_name(callback.receiver_class)
         .and_then(|id| environment.class(id))
         .ok_or_else(|| error(0, PrepareErrorKind::InvalidClassReference))?;
-    if !matches!(receiver.id, ClassId::User(_))
+    if !environment.is_bundle_class(receiver.id)
         || receiver.access_flags & 0x0001 == 0
         || receiver.is_interface
         || receiver.is_abstract

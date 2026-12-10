@@ -6,8 +6,8 @@ use crate::classfile::{ClassFile, Constant};
 use crate::execution::vm::{
     error, field_reference, heap_object, profile_handle, ClassEnvironment, ClassId, ExecutionError,
     FieldConstantValue, FieldProgram, GraphicsTarget, IntMachine, MidpObjectArena, NativeFault,
-    ObjectBody, ObjectRecord, PrepareError, PrepareErrorKind, Value, ValueType, TAG_FONT,
-    TAG_IMAGE,
+    ObjectBody, ObjectRecord, PrepareError, PrepareErrorKind, Value, ValueType, MIDP_FONT,
+    MIDP_GRAPHICS, MIDP_IMAGE, TAG_FONT, TAG_IMAGE,
 };
 use crate::graphics::text::{BitmapFont, TextError};
 use crate::graphics::Graphics;
@@ -60,12 +60,12 @@ pub(in crate::execution) fn register_constants(
         .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
     let first = fields.iter().filter(|field| field.is_static).count();
     let class = environment
-        .class_mut(ClassId::Font)
-        .expect("bootstrap Font");
+        .class_mut(MIDP_FONT)
+        .ok_or_else(|| error(0, PrepareErrorKind::InvalidClassReference))?;
     for (slot, &(name, value)) in (first..).zip(CONSTANTS) {
         class.declared_fields.push(fields.len());
         fields.push(FieldProgram {
-            owner: ClassId::Font,
+            owner: MIDP_FONT,
             name: name.to_vec(),
             descriptor: b"I".to_vec(),
             value_type: ValueType::Int,
@@ -162,49 +162,47 @@ impl TextCall {
         static_call: bool,
     ) -> Option<Self> {
         let owner = match owner {
-            FONT => ClassId::Font,
-            GRAPHICS => ClassId::Graphics,
+            FONT => MIDP_FONT,
+            GRAPHICS => MIDP_GRAPHICS,
             _ => return None,
         };
         match (name, signature, owner, static_call) {
-            (b"getDefaultFont", b"()Ljavax/microedition/lcdui/Font;", ClassId::Font, true) => {
+            (b"getDefaultFont", b"()Ljavax/microedition/lcdui/Font;", MIDP_FONT, true) => {
                 Some(Self::Default)
             }
-            (b"getFont", b"(I)Ljavax/microedition/lcdui/Font;", ClassId::Font, true) => {
+            (b"getFont", b"(I)Ljavax/microedition/lcdui/Font;", MIDP_FONT, true) => {
                 Some(Self::ForRole)
             }
-            (b"getFont", b"(III)Ljavax/microedition/lcdui/Font;", ClassId::Font, true) => {
+            (b"getFont", b"(III)Ljavax/microedition/lcdui/Font;", MIDP_FONT, true) => {
                 Some(Self::ForAttributes)
             }
-            (b"getFace", b"()I", ClassId::Font, false) => Some(Self::Face),
-            (b"getStyle", b"()I", ClassId::Font, false) => Some(Self::Style),
-            (b"getSize", b"()I", ClassId::Font, false) => Some(Self::Size),
-            (b"isPlain", b"()Z", ClassId::Font, false) => Some(Self::IsPlain),
-            (b"isBold", b"()Z", ClassId::Font, false) => Some(Self::IsBold),
-            (b"isItalic", b"()Z", ClassId::Font, false) => Some(Self::IsItalic),
-            (b"isUnderlined", b"()Z", ClassId::Font, false) => Some(Self::IsUnderlined),
-            (b"getHeight", b"()I", ClassId::Font, false) => Some(Self::Height),
-            (b"getBaselinePosition", b"()I", ClassId::Font, false) => Some(Self::Baseline),
-            (b"charWidth", b"(C)I", ClassId::Font, false) => Some(Self::CharWidth),
-            (b"charsWidth", b"([CII)I", ClassId::Font, false) => Some(Self::CharsWidth),
-            (b"stringWidth", b"(Ljava/lang/String;)I", ClassId::Font, false) => {
-                Some(Self::StringWidth)
-            }
-            (b"substringWidth", b"(Ljava/lang/String;II)I", ClassId::Font, false) => {
+            (b"getFace", b"()I", MIDP_FONT, false) => Some(Self::Face),
+            (b"getStyle", b"()I", MIDP_FONT, false) => Some(Self::Style),
+            (b"getSize", b"()I", MIDP_FONT, false) => Some(Self::Size),
+            (b"isPlain", b"()Z", MIDP_FONT, false) => Some(Self::IsPlain),
+            (b"isBold", b"()Z", MIDP_FONT, false) => Some(Self::IsBold),
+            (b"isItalic", b"()Z", MIDP_FONT, false) => Some(Self::IsItalic),
+            (b"isUnderlined", b"()Z", MIDP_FONT, false) => Some(Self::IsUnderlined),
+            (b"getHeight", b"()I", MIDP_FONT, false) => Some(Self::Height),
+            (b"getBaselinePosition", b"()I", MIDP_FONT, false) => Some(Self::Baseline),
+            (b"charWidth", b"(C)I", MIDP_FONT, false) => Some(Self::CharWidth),
+            (b"charsWidth", b"([CII)I", MIDP_FONT, false) => Some(Self::CharsWidth),
+            (b"stringWidth", b"(Ljava/lang/String;)I", MIDP_FONT, false) => Some(Self::StringWidth),
+            (b"substringWidth", b"(Ljava/lang/String;II)I", MIDP_FONT, false) => {
                 Some(Self::SubstringWidth)
             }
-            (b"getFont", b"()Ljavax/microedition/lcdui/Font;", ClassId::Graphics, false) => {
+            (b"getFont", b"()Ljavax/microedition/lcdui/Font;", MIDP_GRAPHICS, false) => {
                 Some(Self::GetFont)
             }
-            (b"setFont", b"(Ljavax/microedition/lcdui/Font;)V", ClassId::Graphics, false) => {
+            (b"setFont", b"(Ljavax/microedition/lcdui/Font;)V", MIDP_GRAPHICS, false) => {
                 Some(Self::SetFont)
             }
-            (b"drawChar", b"(CIII)V", ClassId::Graphics, false) => Some(Self::DrawChar),
-            (b"drawChars", b"([CIIIII)V", ClassId::Graphics, false) => Some(Self::DrawChars),
-            (b"drawString", b"(Ljava/lang/String;III)V", ClassId::Graphics, false) => {
+            (b"drawChar", b"(CIII)V", MIDP_GRAPHICS, false) => Some(Self::DrawChar),
+            (b"drawChars", b"([CIIIII)V", MIDP_GRAPHICS, false) => Some(Self::DrawChars),
+            (b"drawString", b"(Ljava/lang/String;III)V", MIDP_GRAPHICS, false) => {
                 Some(Self::DrawString)
             }
-            (b"drawSubstring", b"(Ljava/lang/String;IIIII)V", ClassId::Graphics, false) => {
+            (b"drawSubstring", b"(Ljava/lang/String;IIIII)V", MIDP_GRAPHICS, false) => {
                 Some(Self::DrawSubstring)
             }
             _ => None,
@@ -222,8 +220,8 @@ impl TextCall {
             | Self::DrawChar
             | Self::DrawChars
             | Self::DrawString
-            | Self::DrawSubstring => ClassId::Graphics,
-            _ => ClassId::Font,
+            | Self::DrawSubstring => MIDP_GRAPHICS,
+            _ => MIDP_FONT,
         }
     }
 
@@ -237,7 +235,7 @@ impl TextCall {
             Self::CharsWidth => &[CHARS, Int, Int],
             Self::StringWidth => &[STRING],
             Self::SubstringWidth => &[STRING, Int, Int],
-            Self::SetFont => &[Reference(ClassId::Font)],
+            Self::SetFont => &[Reference(MIDP_FONT)],
             Self::DrawChar => &[Int, Int, Int, Int],
             Self::DrawChars => &[CHARS, Int, Int, Int, Int, Int],
             Self::DrawString => &[STRING, Int, Int, Int],
@@ -249,7 +247,7 @@ impl TextCall {
     pub(super) fn result(self) -> Option<ValueType> {
         match self {
             Self::Default | Self::ForRole | Self::ForAttributes | Self::GetFont => {
-                Some(ValueType::Reference(ClassId::Font))
+                Some(ValueType::Reference(MIDP_FONT))
             }
             Self::SetFont
             | Self::DrawChar
@@ -262,10 +260,7 @@ impl TextCall {
 }
 
 pub(in crate::execution) fn is_class(class: ClassId) -> bool {
-    matches!(
-        class,
-        ClassId::Font | ClassId::StringIndexOutOfBoundsException
-    )
+    matches!(class, MIDP_FONT | ClassId::StringIndexOutOfBoundsException)
 }
 
 fn text_units(object: &ObjectRecord) -> &[u16] {
@@ -281,9 +276,7 @@ fn read_font(arena: &MidpObjectArena, object: &ObjectRecord) -> Option<FontSpec>
         ObjectBody::ProfileHandle {
             tag: TAG_FONT,
             slot,
-        } if object.class == ClassId::Font && object.construction_complete => {
-            arena.font(slot).copied()
-        }
+        } if object.class == MIDP_FONT && object.construction_complete => arena.font(slot).copied(),
         _ => None,
     }
 }
@@ -340,7 +333,7 @@ impl IntMachine {
         }
         let receiver = self.lcdui_index(arguments[0], call.owner())?;
         let args = &arguments[1..];
-        if call.owner() == ClassId::Graphics {
+        if call.owner() == MIDP_GRAPHICS {
             self.validate_screen_graphics(receiver, context)?;
             return self.graphics_text(call, receiver, args);
         }
@@ -391,7 +384,7 @@ impl IntMachine {
         self.reserve_lcdui_object()?;
         let slot = self.midp_arena.insert_font(spec);
         Ok(self.commit_lcdui_object(
-            ClassId::Font,
+            MIDP_FONT,
             ObjectBody::ProfileHandle {
                 tag: TAG_FONT,
                 slot,
@@ -423,7 +416,7 @@ impl IntMachine {
                 let font_id = if args[0] == Value::Null {
                     None
                 } else {
-                    Some(self.objects[self.lcdui_index(args[0], ClassId::Font)?].id)
+                    Some(self.objects[self.lcdui_index(args[0], MIDP_FONT)?].id)
                 };
                 let Some(graphics) = self.profile_graphics_mut(receiver_id) else {
                     unreachable!("validated Graphics");
@@ -463,7 +456,7 @@ impl IntMachine {
         };
         let image = match target {
             GraphicsTarget::Image(id) => {
-                Some((id, self.lcdui_index(Value::Object(id), ClassId::Image)?))
+                Some((id, self.lcdui_index(Value::Object(id), MIDP_IMAGE)?))
             }
             GraphicsTarget::Screen { .. } => None,
         };

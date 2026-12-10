@@ -10,7 +10,7 @@ use super::image::{
 use crate::execution::vm::{
     heap_object_mut, object_index, profile_handle, ClassId, ExecutionError, GraphicsProfile,
     GraphicsTarget, IntMachine, NativeFault, ObjectBody, ObjectId, ObjectRecord,
-    SessionServiceHandler, Value, TAG_GRAPHICS, TAG_IMAGE,
+    SessionServiceHandler, Value, MIDP_GRAPHICS, MIDP_IMAGE, TAG_GRAPHICS, TAG_IMAGE,
 };
 use crate::graphics::{
     image::{ImageRegionCopyError, RasterImage},
@@ -74,7 +74,7 @@ impl IntMachine {
     pub(in crate::execution) fn commit_lcdui_image(&mut self, image: RasterImage) -> Value {
         let slot = self.midp_arena.insert_image(image);
         self.commit_lcdui_object(
-            ClassId::Image,
+            MIDP_IMAGE,
             ObjectBody::ProfileHandle {
                 tag: TAG_IMAGE,
                 slot,
@@ -193,7 +193,7 @@ impl IntMachine {
             return Ok(Some(self.commit_lcdui_image(image)));
         }
         if call == LcduiCall::CreateImageCopy {
-            let source_index = self.lcdui_index(arguments[0], ClassId::Image)?;
+            let source_index = self.lcdui_index(arguments[0], MIDP_IMAGE)?;
             let source_id = self.objects[source_index].id;
             self.sync_hd_image_for_read(source_id)?;
             let Some(source) = self.profile_image(source_id) else {
@@ -275,7 +275,7 @@ impl IntMachine {
             return Ok(Some(self.commit_lcdui_image(image)));
         }
         let receiver = self.lcdui_index(arguments[0], call.owner())?;
-        if call.owner() == ClassId::Graphics {
+        if call.owner() == MIDP_GRAPHICS {
             self.validate_screen_graphics(receiver, context_id)?;
         }
         if call == LcduiCall::GetDisplayColor {
@@ -304,7 +304,7 @@ impl IntMachine {
                     font: None,
                 });
                 Ok(Some(self.commit_lcdui_object(
-                    ClassId::Graphics,
+                    MIDP_GRAPHICS,
                     ObjectBody::ProfileHandle {
                         tag: TAG_GRAPHICS,
                         slot,
@@ -431,7 +431,7 @@ impl IntMachine {
                 let source_class = if call == LcduiCall::DrawRgb {
                     ClassId::IntArray
                 } else {
-                    ClassId::Image
+                    MIDP_IMAGE
                 };
                 let source = self.lcdui_index(arguments[1], source_class)?;
                 let receiver_id = self.objects[receiver].id;
@@ -440,7 +440,7 @@ impl IntMachine {
                 };
                 let target = match graphics_profile.target {
                     GraphicsTarget::Image(id) => {
-                        Some((id, self.lcdui_index(Value::Object(id), ClassId::Image)?))
+                        Some((id, self.lcdui_index(Value::Object(id), MIDP_IMAGE)?))
                     }
                     GraphicsTarget::Screen { .. } => None,
                 };

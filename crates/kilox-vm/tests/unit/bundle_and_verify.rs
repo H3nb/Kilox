@@ -8,12 +8,29 @@ fn bundle_hierarchy_orders_parents_and_rejects_cycles() {
     let mut parent = environment.users[0].clone();
     parent.id = ClassId::User(1);
     parent.name = b"Parent".to_vec();
+    parent.superclass = Some(ClassId::Object);
     environment.users[0].superclass = Some(parent.id);
-    environment.users.push(parent);
+    environment.users[1] = parent;
 
-    assert_eq!(bundle_hierarchy_order(&environment).unwrap(), [1, 0]);
+    let order: Vec<usize> = bundle_hierarchy_order(&environment)
+        .unwrap()
+        .into_iter()
+        .filter(|&index| {
+            environment.users[index].id == ClassId::User(1)
+                || environment.users[index].id == ClassId::User(0)
+        })
+        .collect();
+    assert!(
+        order.iter().position(|&index| index == 1) < order.iter().position(|&index| index == 0),
+        "parent must precede child in hierarchy order: {order:?}"
+    );
 
-    environment.users[1].superclass = Some(ClassId::User(0));
+    let parent_index = environment
+        .users
+        .iter()
+        .position(|info| info.id == ClassId::User(1))
+        .expect("parent slot");
+    environment.users[parent_index].superclass = Some(ClassId::User(0));
     assert_eq!(
         bundle_hierarchy_order(&environment).unwrap_err().kind,
         PrepareErrorKind::InvalidClassReference

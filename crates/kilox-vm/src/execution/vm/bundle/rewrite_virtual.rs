@@ -139,6 +139,15 @@ pub(super) fn rewrite_invoke_virtual<'bytes>(
     }
     let Some(resolved) = resolve_symbolic_method(environment, symbolic_owner, name, descriptor)
     else {
+        if std::env::var_os("KILOX_DEBUG_ENV").is_some() {
+            eprintln!(
+                "DEBUG unresolved symbolic pc={} symbolic={:?} name={:?} desc={:?}",
+                instruction.pc,
+                symbolic_owner,
+                String::from_utf8_lossy(name),
+                String::from_utf8_lossy(descriptor)
+            );
+        }
         if midlet {
             instruction.op = Op::LinkageError;
             return Ok(());
@@ -177,7 +186,7 @@ pub(super) fn rewrite_invoke_virtual<'bytes>(
         instruction.op = Op::ClassCall(call);
         return Ok(());
     }
-    if resolved.0 == ClassId::RecordStore {
+    if resolved.0 == MIDP_RECORD_STORE {
         return Err(error(
             instruction.pc,
             PrepareErrorKind::UnsupportedMethod("RecordStore calls require the exact API owner"),
@@ -207,7 +216,7 @@ pub(super) fn rewrite_invoke_virtual<'bytes>(
     }
     let (parameters, return_type) = if matches!(
         (resolved.0, name, descriptor),
-        (ClassId::Displayable, b"isShown", b"()Z") | (ClassId::Thread, b"isAlive", b"()Z")
+        (MIDP_DISPLAYABLE, b"isShown", b"()Z") | (ClassId::Thread, b"isAlive", b"()Z")
     ) {
         (Vec::new(), ReturnType::Int)
     } else {
@@ -230,7 +239,7 @@ pub(super) fn rewrite_invoke_virtual<'bytes>(
             ));
         }
     }
-    if !is_interface_instruction && resolved.0 == ClassId::Midlet {
+    if !is_interface_instruction && resolved.0 == MIDP_MIDLET {
         if is_midlet_app_property(name, descriptor) {
             instruction.op = Op::ProfileCall(ProfileCall::MidletAppProperty(symbolic_owner));
             return Ok(());
@@ -294,21 +303,22 @@ pub(super) fn rewrite_invoke_virtual<'bytes>(
     let receiver_classes = environment
         .users
         .iter()
+        .filter(|info| !crate::execution::vm::is_placeholder_name(&info.name))
         .chain(environment.bootstrap.iter().filter(|c| {
             object_method
                 || matches!(
                     c.id,
                     ClassId::PackageInputStream
                         | ClassId::WeakReference
-                        | ClassId::PcmPlayer
-                        | ClassId::Display
-                        | ClassId::Form
-                        | ClassId::HttpConnectionImpl
-                        | ClassId::HttpInputStream
+                        | MIDP_PCM_PLAYER
+                        | MIDP_DISPLAY
+                        | MIDP_FORM
+                        | MIDP_HTTP_CONNECTION_IMPL
+                        | MIDP_HTTP_INPUT_STREAM
                 )
                 || (c.id == ClassId::Thread && !c.declared_fields.is_empty())
                 || (c.id == ClassId::StandardOutputSink && !c.declared_fields.is_empty())
-                || (c.id == ClassId::Command && !c.declared_fields.is_empty())
+                || (c.id == MIDP_COMMAND && !c.declared_fields.is_empty())
                 || (checked_exception::is_dispatch_method(name, descriptor)
                     && environment.is_throwable(c.id))
         }))
@@ -393,7 +403,12 @@ pub(super) fn rewrite_invoke_virtual<'bytes>(
             || environment
                 .bootstrap
                 .iter()
-                .chain(&environment.users)
+                .chain(
+                    environment
+                        .users
+                        .iter()
+                        .filter(|info| !crate::execution::vm::is_placeholder_name(&info.name)),
+                )
                 .any(|info| {
                     !info.is_interface
                         && !info.is_abstract
@@ -401,6 +416,18 @@ pub(super) fn rewrite_invoke_virtual<'bytes>(
                         && environment.is_assignable(info.id, receiver_owner)
                 }))
     {
+        if std::env::var_os("KILOX_DEBUG_ENV").is_some() {
+            eprintln!(
+                "DEBUG unresolved virtual pc={} owner={:?} symbolic={:?} receiver={:?} resolved={:?} name={:?} desc={:?}",
+                instruction.pc,
+                owner,
+                symbolic_owner,
+                receiver_owner,
+                resolved,
+                String::from_utf8_lossy(name),
+                String::from_utf8_lossy(descriptor)
+            );
+        }
         return Err(error(instruction.pc, PrepareErrorKind::UnresolvedMethod));
     }
     let site_id = call_sites.len();

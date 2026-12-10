@@ -88,11 +88,16 @@ pub(in crate::execution) fn is_class(class: ClassId) -> bool {
 pub(in crate::execution) fn uses(program: &IntProgram) -> bool {
     program.class_environment.class(PACKAGE).is_some()
         || program_references_class(program, is_class)
-        || program.class_environment.users.iter().any(|class| {
-            program
-                .class_environment
-                .is_class_assignable(class.id, BASE)
-        })
+        || program
+            .class_environment
+            .users
+            .iter()
+            .filter(|class| !crate::execution::vm::is_placeholder_name(&class.name))
+            .any(|class| {
+                program
+                    .class_environment
+                    .is_class_assignable(class.id, BASE)
+            })
 }
 
 pub(in crate::execution) fn register_classes(

@@ -7,7 +7,8 @@ use crate::execution::vm::{
     bootstrap_super_constructor, error, heap_object, heap_object_mut, BundleMethodQueue,
     ClassEnvironment, ClassId, ClassInfo, ExecutionError, FieldProgram, Instruction, IntMachine,
     IntProgram, MethodDeclaration, MethodProgram, ObjectBody, ObjectId, ObjectRecord, Op,
-    PrepareError, PrepareErrorKind, ProfileCall, ReturnType, Value, ValueType,
+    PrepareError, PrepareErrorKind, ProfileCall, ReturnType, Value, ValueType, MIDP_COMMAND,
+    MIDP_COMMAND_LISTENER,
 };
 
 const SHORT_LABEL_SLOT: usize = 0;
@@ -113,7 +114,7 @@ impl CommandConstructor {
 
 pub(in crate::execution) fn register_classes(environment: &mut ClassEnvironment) {
     let mut command = ClassInfo {
-        id: ClassId::Command,
+        id: MIDP_COMMAND,
         name: COMMAND_NAME.to_vec(),
         access_flags: 0x0001,
         superclass: Some(ClassId::Object),
@@ -143,30 +144,33 @@ pub(in crate::execution) fn register_classes(environment: &mut ClassEnvironment)
     .collect();
     environment
         .by_name
-        .insert(COMMAND_NAME.to_vec(), ClassId::Command);
-    environment.bootstrap.push(command);
+        .insert(COMMAND_NAME.to_vec(), MIDP_COMMAND);
+    crate::execution::vm::ensure_midp_slot(environment, command);
 
     environment
         .by_name
-        .insert(LISTENER_NAME.to_vec(), ClassId::CommandListener);
-    environment.bootstrap.push(ClassInfo {
-        id: ClassId::CommandListener,
-        name: LISTENER_NAME.to_vec(),
-        access_flags: 0x0601,
-        superclass: Some(ClassId::Object),
-        interfaces: Vec::new(),
-        is_interface: true,
-        is_abstract: true,
-        instance_field_count: 0,
-        instance_layout: Vec::new(),
-        declared_fields: Vec::new(),
-        methods: vec![MethodDeclaration {
-            name: ACTION.0.to_vec(),
-            descriptor: ACTION.1.to_vec(),
-            access_flags: 0x0401,
-            program_method: None,
-        }],
-    });
+        .insert(LISTENER_NAME.to_vec(), MIDP_COMMAND_LISTENER);
+    crate::execution::vm::ensure_midp_slot(
+        environment,
+        ClassInfo {
+            id: MIDP_COMMAND_LISTENER,
+            name: LISTENER_NAME.to_vec(),
+            access_flags: 0x0601,
+            superclass: Some(ClassId::Object),
+            interfaces: Vec::new(),
+            is_interface: true,
+            is_abstract: true,
+            instance_field_count: 0,
+            instance_layout: Vec::new(),
+            declared_fields: Vec::new(),
+            methods: vec![MethodDeclaration {
+                name: ACTION.0.to_vec(),
+                descriptor: ACTION.1.to_vec(),
+                access_flags: 0x0401,
+                program_method: None,
+            }],
+        },
+    );
 }
 
 pub(in crate::execution) fn referenced_in_bundle(class_files: &[ClassFile<'_>]) -> bool {
@@ -234,7 +238,7 @@ pub(in crate::execution) fn ensure_fields(
     pc: usize,
 ) -> Result<(), PrepareError> {
     if !environment
-        .class(ClassId::Command)
+        .class(MIDP_COMMAND)
         .expect("Command bootstrap class")
         .declared_fields
         .is_empty()
@@ -275,7 +279,7 @@ pub(in crate::execution) fn ensure_fields(
     for (slot, &(name, descriptor, value_type)) in specifications.iter().enumerate() {
         ids.push(fields.len());
         fields.push(FieldProgram {
-            owner: ClassId::Command,
+            owner: MIDP_COMMAND,
             name: name.to_vec(),
             descriptor: descriptor.to_vec(),
             value_type,
@@ -286,7 +290,7 @@ pub(in crate::execution) fn ensure_fields(
         });
     }
     let class = environment
-        .class_mut(ClassId::Command)
+        .class_mut(MIDP_COMMAND)
         .expect("Command bootstrap class");
     class.instance_field_count = specifications.len();
     class.instance_layout = ids.clone();
@@ -366,7 +370,7 @@ fn native_method(call: CommandCall, access_flags: u16) -> MethodProgram {
                 unreachable!("Command getter result")
             }
         },
-        owner: ClassId::Command,
+        owner: MIDP_COMMAND,
         access_flags,
         is_static: false,
         constructor: false,
@@ -387,9 +391,7 @@ pub(in crate::execution) fn constructor_target(
         .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
     if let Some(id) = methods.iter().position(|method| {
         method.as_ref().is_some_and(|method| {
-            method.owner == ClassId::Command
-                && method.constructor
-                && method.descriptor == descriptor
+            method.owner == MIDP_COMMAND && method.constructor && method.descriptor == descriptor
         })
     }) {
         return Ok(id);
@@ -404,7 +406,7 @@ pub(in crate::execution) fn constructor_target(
 
 fn constructor_method(constructor: CommandConstructor) -> MethodProgram {
     let (name, descriptor) = constructor.signature();
-    let mut method = bootstrap_super_constructor(ClassId::Command, 1);
+    let mut method = bootstrap_super_constructor(MIDP_COMMAND, 1);
     method.parameters = constructor.parameters();
     method.max_locals = 1 + method.parameters.len();
     method.descriptor = descriptor.to_vec();
@@ -444,7 +446,7 @@ pub(super) fn command_data<'a>(
     if !object.construction_complete
         || !program
             .class_environment
-            .is_assignable(object.class, ClassId::Command)
+            .is_assignable(object.class, MIDP_COMMAND)
     {
         return None;
     }
@@ -529,7 +531,7 @@ impl IntMachine {
         if !self
             .program
             .class_environment
-            .is_assignable(object.class, ClassId::Command)
+            .is_assignable(object.class, MIDP_COMMAND)
             || object.construction_complete
         {
             return Err(ExecutionError::InvalidConstructorState.into());
@@ -565,7 +567,7 @@ impl IntMachine {
             || !self
                 .program
                 .class_environment
-                .is_assignable(object.class, ClassId::Command)
+                .is_assignable(object.class, MIDP_COMMAND)
         {
             return Err(ExecutionError::UnsupportedClassOperation.into());
         }

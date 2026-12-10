@@ -14,6 +14,7 @@ use crate::execution::vm::{
     enqueue_bundle_method, error, gc::AllocationNeed, ArrayKind, BundleMethodQueue, ClassId,
     ExecutionError, IntFrame, IntMachine, MachineOutcome, Op, PrepareError, PrepareErrorKind,
     ProfileCall, SessionServiceHandler, Step, Value, MAX_FRAMES,
+    MIDP_CONNECTION_NOT_FOUND_EXCEPTION,
 };
 
 use self::ops::{
@@ -296,7 +297,7 @@ fn require_vfs(
 ) -> Result<&dyn VirtualFileSystem, NativeFault> {
     services
         .and_then(SessionServiceHandler::vfs)
-        .ok_or(NativeFault::Guest(ClassId::ConnectionNotFoundException))
+        .ok_or(NativeFault::Guest(MIDP_CONNECTION_NOT_FOUND_EXCEPTION))
 }
 
 fn now_millis(services: Option<&dyn SessionServiceHandler>) -> i64 {

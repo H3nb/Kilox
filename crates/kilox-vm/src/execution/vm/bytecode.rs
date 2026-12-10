@@ -323,6 +323,47 @@ pub(in crate::execution) enum Op {
     LinkageError,
 }
 
+/// Stable MIDP profile class ids (`ClassId::User`), pinned to legacy wire tags.
+pub(in crate::execution) const MIDP_MEDIA_MANAGER: ClassId = ClassId::User(10);
+pub(in crate::execution) const MIDP_PLAYER: ClassId = ClassId::User(11);
+pub(in crate::execution) const MIDP_PCM_PLAYER: ClassId = ClassId::User(12);
+pub(in crate::execution) const MIDP_PLAYER_LISTENER: ClassId = ClassId::User(13);
+pub(in crate::execution) const MIDP_MEDIA_EXCEPTION: ClassId = ClassId::User(14);
+pub(in crate::execution) const MIDP_CONTROLLABLE: ClassId = ClassId::User(15);
+pub(in crate::execution) const MIDP_MEDIA_CONTROL: ClassId = ClassId::User(16);
+pub(in crate::execution) const MIDP_VOLUME_CONTROL: ClassId = ClassId::User(17);
+pub(in crate::execution) const MIDP_MIDLET: ClassId = ClassId::User(29);
+pub(in crate::execution) const MIDP_MIDLET_STATE_CHANGE_EXCEPTION: ClassId = ClassId::User(30);
+pub(in crate::execution) const MIDP_IMAGE: ClassId = ClassId::User(45);
+pub(in crate::execution) const MIDP_GRAPHICS: ClassId = ClassId::User(46);
+pub(in crate::execution) const MIDP_FONT: ClassId = ClassId::User(47);
+pub(in crate::execution) const MIDP_DISPLAY: ClassId = ClassId::User(56);
+pub(in crate::execution) const MIDP_DISPLAYABLE: ClassId = ClassId::User(57);
+pub(in crate::execution) const MIDP_CANVAS: ClassId = ClassId::User(58);
+pub(in crate::execution) const MIDP_GAME_CANVAS: ClassId = ClassId::User(59);
+pub(in crate::execution) const MIDP_SCREEN: ClassId = ClassId::User(60);
+pub(in crate::execution) const MIDP_FORM: ClassId = ClassId::User(61);
+pub(in crate::execution) const MIDP_ITEM: ClassId = ClassId::User(62);
+pub(in crate::execution) const MIDP_ITEM_STATE_LISTENER: ClassId = ClassId::User(63);
+pub(in crate::execution) const MIDP_COMMAND: ClassId = ClassId::User(64);
+pub(in crate::execution) const MIDP_COMMAND_LISTENER: ClassId = ClassId::User(65);
+pub(in crate::execution) const MIDP_RECORD_STORE: ClassId = ClassId::User(72);
+pub(in crate::execution) const MIDP_RECORD_STORE_EXCEPTION: ClassId = ClassId::User(73);
+pub(in crate::execution) const MIDP_RECORD_STORE_NOT_FOUND_EXCEPTION: ClassId = ClassId::User(74);
+pub(in crate::execution) const MIDP_RECORD_STORE_NOT_OPEN_EXCEPTION: ClassId = ClassId::User(75);
+pub(in crate::execution) const MIDP_RECORD_STORE_FULL_EXCEPTION: ClassId = ClassId::User(76);
+pub(in crate::execution) const MIDP_INVALID_RECORD_ID_EXCEPTION: ClassId = ClassId::User(77);
+pub(in crate::execution) const MIDP_CONNECTION: ClassId = ClassId::User(84);
+pub(in crate::execution) const MIDP_INPUT_CONNECTION: ClassId = ClassId::User(85);
+pub(in crate::execution) const MIDP_OUTPUT_CONNECTION: ClassId = ClassId::User(86);
+pub(in crate::execution) const MIDP_STREAM_CONNECTION: ClassId = ClassId::User(87);
+pub(in crate::execution) const MIDP_CONTENT_CONNECTION: ClassId = ClassId::User(88);
+pub(in crate::execution) const MIDP_HTTP_CONNECTION: ClassId = ClassId::User(89);
+pub(in crate::execution) const MIDP_HTTP_CONNECTION_IMPL: ClassId = ClassId::User(90);
+pub(in crate::execution) const MIDP_CONNECTOR: ClassId = ClassId::User(91);
+pub(in crate::execution) const MIDP_HTTP_INPUT_STREAM: ClassId = ClassId::User(92);
+pub(in crate::execution) const MIDP_CONNECTION_NOT_FOUND_EXCEPTION: ClassId = ClassId::User(94);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(in crate::execution) enum ClassId {
     BoxedByte,
@@ -334,14 +375,6 @@ pub(in crate::execution) enum ClassId {
     Math,
     InstantiationException,
     IllegalAccessException,
-    MediaManager,
-    Player,
-    PcmPlayer,
-    PlayerListener,
-    MediaException,
-    Controllable,
-    MediaControl,
-    VolumeControl,
     Thread,
     String,
     Throwable,
@@ -353,8 +386,6 @@ pub(in crate::execution) enum ClassId {
     IllegalMonitorStateException,
     IllegalThreadStateException,
     InterruptedException,
-    Midlet,
-    MidletStateChangeException,
     IntArray,
     ByteArray,
     BooleanArray,
@@ -369,9 +400,6 @@ pub(in crate::execution) enum ClassId {
     StringIndexOutOfBoundsException,
     NegativeArraySizeException,
     ArrayStoreException,
-    Image,
-    Graphics,
-    Font,
     IllegalArgumentException,
     IllegalStateException,
     ArithmeticException,
@@ -380,28 +408,12 @@ pub(in crate::execution) enum ClassId {
     IoException,
     EofException,
     UtfDataFormatException,
-    Display,
-    Displayable,
-    Canvas,
-    GameCanvas,
-    Screen,
-    Form,
-    Item,
-    ItemStateListener,
-    Command,
-    CommandListener,
     OutputStream,
     StandardOutputSink,
     InputStream,
     PackageInputStream,
     Reader,
     Writer,
-    RecordStore,
-    RecordStoreException,
-    RecordStoreNotFoundException,
-    RecordStoreNotOpenException,
-    RecordStoreFullException,
-    InvalidRecordIdException,
     User(u16),
     TypedArray(u16),
     BoxedInteger,
@@ -410,17 +422,7 @@ pub(in crate::execution) enum ClassId {
     NoSuchElementException,
     Reference,
     WeakReference,
-    Connection,
-    InputConnection,
-    OutputConnection,
-    StreamConnection,
-    ContentConnection,
-    HttpConnection,
-    HttpConnectionImpl,
-    Connector,
-    HttpInputStream,
     SecurityException,
-    ConnectionNotFoundException,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

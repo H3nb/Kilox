@@ -54,6 +54,7 @@ pub(in crate::execution) fn build_class_environment_with_guest_count(
 
     let mut environment = ClassEnvironment::bootstrap();
     environment.guest_class_count = guest_class_count;
+    environment.guest_offset = 200;
     environment.library_field_count = class_files[guest_class_count..]
         .iter()
         .map(|class| class.fields.len())
@@ -183,7 +184,7 @@ pub(in crate::execution) fn build_class_environment_with_guest_count(
         {
             return Err(error(0, PrepareErrorKind::InvalidClassReference));
         }
-        let id = ClassId::User(u16::try_from(index).map_err(|_| {
+        let id = ClassId::User(u16::try_from(index + 200).map_err(|_| {
             error(
                 0,
                 PrepareErrorKind::UnsupportedMethod("class bundle count limit"),
@@ -194,7 +195,7 @@ pub(in crate::execution) fn build_class_environment_with_guest_count(
             return Err(error(0, PrepareErrorKind::InvalidClassAccessFlags));
         }
         environment.by_name.insert(name.to_vec(), id);
-        environment.users.push(ClassInfo {
+        let info = ClassInfo {
             id,
             name: name.to_vec(),
             access_flags: class.access_flags,
@@ -206,11 +207,17 @@ pub(in crate::execution) fn build_class_environment_with_guest_count(
             instance_layout: Vec::new(),
             declared_fields: Vec::new(),
             methods: Vec::new(),
-        });
+        };
+        let slot = environment.guest_offset + index;
+        while environment.users.len() <= slot {
+            let next = environment.users.len() as u16;
+            environment.users.push(placeholder_class(next));
+        }
+        environment.users[slot] = info;
     }
 
     for (index, class) in class_files.iter().enumerate() {
-        let id = ClassId::User(index as u16);
+        let id = ClassId::User((index + 200) as u16);
         let this_name = class.class_name_bytes().unwrap_or(b"<unknown>");
         let is_interface = environment.class(id).expect("inserted class").is_interface;
         let superclass = if class.super_class == 0 {
@@ -235,8 +242,8 @@ pub(in crate::execution) fn build_class_environment_with_guest_count(
             }
             if index < guest_class_count
                 && (is_lcdui_object_class(parent)
-                    || matches!(parent, ClassId::Display | ClassId::Displayable)
-                    || matches!(parent, ClassId::Screen | ClassId::Item))
+                    || matches!(parent, MIDP_DISPLAY | MIDP_DISPLAYABLE)
+                    || matches!(parent, MIDP_SCREEN | MIDP_ITEM))
             {
                 diagnostics::record_prepare_detail(format!(
                     "class '{}' cannot subclass platform class '{}'",
@@ -306,7 +313,7 @@ pub(in crate::execution) fn build_class_environment_with_guest_count(
         0
     };
     for (class_index, class) in class_files.iter().enumerate() {
-        let owner = ClassId::User(class_index as u16);
+        let owner = ClassId::User((class_index + 200) as u16);
         let owner_name = class.class_name_bytes().unwrap_or(b"<unknown>");
         let class_fields_start = fields.len();
         // ByteArrayOutputStream's layout has always shared the bundle field quota.
@@ -403,7 +410,7 @@ pub(in crate::execution) fn build_class_environment_with_guest_count(
 
     let mut declared_method_count = 0usize;
     for (class_index, class) in class_files.iter().enumerate() {
-        let owner = ClassId::User(class_index as u16);
+        let owner = ClassId::User((class_index + 200) as u16);
         let owner_is_interface = environment.class(owner).expect("known owner").is_interface;
         if class_index < guest_class_count {
             if class.methods.len() > limits.methods.saturating_sub(declared_method_count) {
@@ -642,6 +649,9 @@ pub(in crate::execution) fn rebuild_instance_layouts(
     fields: &mut [FieldProgram],
 ) -> Result<(), PrepareError> {
     for index in bundle_hierarchy_order(environment)? {
+        if crate::execution::vm::is_placeholder_name(&environment.users[index].name) {
+            continue;
+        }
         let info = &environment.users[index];
         let mut layout = info
             .superclass

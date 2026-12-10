@@ -2,9 +2,9 @@
 
 use super::*;
 
-fn is_prepared_callback(method: &MethodProgram) -> bool {
-    (matches!(method.owner, ClassId::User(_))
-        || method.owner == ClassId::Canvas
+fn is_prepared_callback(method: &MethodProgram, environment: &ClassEnvironment) -> bool {
+    (environment.is_bundle_class(method.owner)
+        || method.owner == MIDP_CANVAS
             && ui::is_canvas_callback((method.name.as_slice(), method.descriptor.as_slice()))
         || game_canvas_binding::is_default_paint(method))
         && !method.is_static
@@ -26,7 +26,7 @@ pub(in crate::execution) fn prepared_callback(
     let (declaring, index) =
         select_class_implementation(environment, receiver_class, name, descriptor)?;
     let method = environment.class(declaring)?.methods[index].program_method?;
-    is_prepared_callback(program.methods.get(method)?).then_some(method)
+    is_prepared_callback(program.methods.get(method)?, environment).then_some(method)
 }
 
 pub(in crate::execution) fn argument_matches(

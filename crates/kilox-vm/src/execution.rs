@@ -6,6 +6,7 @@
 
 mod cldc;
 mod midp_arena;
+mod midp_class_ids;
 mod midp_media;
 mod midp_net_rms;
 mod midp_ui;

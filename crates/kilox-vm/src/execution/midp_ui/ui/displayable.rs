@@ -7,7 +7,8 @@ use crate::execution::vm::{
     error, heap_object, heap_object_mut, inherit_bootstrap_fields, method_reference,
     profile_handle, rebuild_instance_layouts, ClassEnvironment, ClassId, ExecutionError,
     FieldProgram, IntProgram, MidpObjectArena, ObjectBody, ObjectId, ObjectRecord, PrepareError,
-    PrepareErrorKind, Value, ValueType, TAG_FORM,
+    PrepareErrorKind, Value, ValueType, MIDP_CANVAS, MIDP_DISPLAYABLE, MIDP_FORM, MIDP_GAME_CANVAS,
+    MIDP_SCREEN, TAG_FORM,
 };
 use crate::surface::{Point, Rect, Surface};
 
@@ -47,10 +48,10 @@ pub(super) fn is_screen_object(
     objects: &[ObjectRecord],
     id: ObjectId,
 ) -> bool {
-    environment.class(ClassId::Screen).is_some()
+    environment.class(MIDP_SCREEN).is_some()
         && heap_object(objects, id).is_some_and(|object| {
             matches!(object.body, ObjectBody::Instance(_))
-                && environment.is_class_assignable(object.class, ClassId::Screen)
+                && environment.is_class_assignable(object.class, MIDP_SCREEN)
         })
 }
 
@@ -75,11 +76,11 @@ fn needs_displayable_title_field(
     environment: &ClassEnvironment,
     class_files: &[ClassFile<'_>],
 ) -> bool {
-    if environment.class(ClassId::Screen).is_some()
+    if environment.class(MIDP_SCREEN).is_some()
         && environment
             .users
             .iter()
-            .any(|class| environment.is_class_assignable(class.id, ClassId::Screen))
+            .any(|class| environment.is_class_assignable(class.id, MIDP_SCREEN))
     {
         return true;
     }
@@ -104,7 +105,7 @@ pub(in crate::execution) fn install_displayable_fields(
     fields: &mut Vec<FieldProgram>,
     class_files: &[ClassFile<'_>],
 ) -> Result<(), PrepareError> {
-    if environment.class(ClassId::Displayable).is_none() {
+    if environment.class(MIDP_DISPLAYABLE).is_none() {
         return Ok(());
     }
     let mut specs: Vec<(&[u8], &[u8], ValueType)> = Vec::new();
@@ -137,12 +138,12 @@ pub(in crate::execution) fn install_displayable_fields(
     let start = fields.len();
     for (name, descriptor, value_type) in specs {
         let slot = environment
-            .class(ClassId::Displayable)
+            .class(MIDP_DISPLAYABLE)
             .ok_or_else(|| error(0, PrepareErrorKind::InvalidClassReference))?
             .instance_field_count;
         let id = fields.len();
         fields.push(FieldProgram {
-            owner: ClassId::Displayable,
+            owner: MIDP_DISPLAYABLE,
             name: name.to_vec(),
             descriptor: descriptor.to_vec(),
             value_type,
@@ -152,7 +153,7 @@ pub(in crate::execution) fn install_displayable_fields(
             slot,
         });
         let displayable = environment
-            .class_mut(ClassId::Displayable)
+            .class_mut(MIDP_DISPLAYABLE)
             .ok_or_else(|| error(0, PrepareErrorKind::InvalidClassReference))?;
         displayable.declared_fields.push(id);
         displayable.instance_layout.push(id);
@@ -161,13 +162,8 @@ pub(in crate::execution) fn install_displayable_fields(
     if fields.len() > start {
         inherit_bootstrap_fields(
             environment,
-            ClassId::Displayable,
-            &[
-                ClassId::Canvas,
-                ClassId::GameCanvas,
-                ClassId::Screen,
-                ClassId::Form,
-            ],
+            MIDP_DISPLAYABLE,
+            &[MIDP_CANVAS, MIDP_GAME_CANVAS, MIDP_SCREEN, MIDP_FORM],
         );
         rebuild_instance_layouts(environment, fields)?;
     }
@@ -183,7 +179,7 @@ pub(in crate::execution::midp_ui) fn get_title(
     if let Some(form) = form::get(objects, arena, receiver) {
         return form.title;
     }
-    let slot = field_slot(program, ClassId::Displayable, DISPLAYABLE_TITLE_FIELD)?;
+    let slot = field_slot(program, MIDP_DISPLAYABLE, DISPLAYABLE_TITLE_FIELD)?;
     match heap_object(objects, receiver)?
         .instance_fields()?
         .get(slot)?
@@ -205,7 +201,7 @@ pub(super) fn set_title(
         form.dirty = true;
         return;
     }
-    let Some(slot) = field_slot(program, ClassId::Displayable, DISPLAYABLE_TITLE_FIELD) else {
+    let Some(slot) = field_slot(program, MIDP_DISPLAYABLE, DISPLAYABLE_TITLE_FIELD) else {
         return;
     };
     if let Some(fields) =
@@ -223,7 +219,7 @@ pub(super) fn get_ticker(
     arena: &MidpObjectArena,
     receiver: ObjectId,
 ) -> Value {
-    let Some(slot) = field_slot(program, ClassId::Displayable, DISPLAYABLE_TICKER_FIELD) else {
+    let Some(slot) = field_slot(program, MIDP_DISPLAYABLE, DISPLAYABLE_TICKER_FIELD) else {
         return Value::Null;
     };
     let fields = match heap_object(objects, receiver).map(|object| &object.body) {
@@ -247,7 +243,7 @@ pub(super) fn set_ticker(
     receiver: ObjectId,
     ticker: Value,
 ) {
-    let Some(slot) = field_slot(program, ClassId::Displayable, DISPLAYABLE_TICKER_FIELD) else {
+    let Some(slot) = field_slot(program, MIDP_DISPLAYABLE, DISPLAYABLE_TICKER_FIELD) else {
         return;
     };
     let form_slot = match heap_object(objects, receiver).map(|object| &object.body) {
@@ -533,7 +529,7 @@ pub(in crate::execution) fn init_object_body(
             value: crate::class_library::string::JavaString::empty(),
             interned: false,
         },
-        ClassId::Form => {
+        MIDP_FORM => {
             let slot = arena.insert_form(form::FormState {
                 fields,
                 ..Default::default()

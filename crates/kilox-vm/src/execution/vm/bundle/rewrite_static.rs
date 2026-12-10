@@ -196,7 +196,7 @@ pub(super) fn rewrite_invoke_static<'bytes>(
         }
         return Err(error(instruction.pc, PrepareErrorKind::UnresolvedMethod));
     };
-    if declaring_owner == ClassId::RecordStore {
+    if declaring_owner == MIDP_RECORD_STORE {
         return Err(error(
             instruction.pc,
             PrepareErrorKind::UnsupportedMethod("RecordStore calls require the exact API owner"),
@@ -336,7 +336,7 @@ pub(super) fn rewrite_invoke_special<'bytes>(
         });
         return Ok(());
     }
-    if symbolic_owner == ClassId::Command && name == b"<init>" {
+    if symbolic_owner == MIDP_COMMAND && name == b"<init>" {
         instruction.op = Op::Call(command::constructor_target(
             descriptor,
             methods,
@@ -411,7 +411,7 @@ pub(super) fn rewrite_invoke_special<'bytes>(
                 call_sites,
             };
             ensure_runtime_exception_constructor(&mut queue, symbolic_owner, instruction.pc)?
-        } else if !matches!(symbolic_owner, ClassId::User(_))
+        } else if !environment.is_bundle_class(symbolic_owner)
             && environment.is_throwable(symbolic_owner)
             && (descriptor == b"()V"
                 || descriptor == b"(Ljava/lang/String;)V"
@@ -459,11 +459,11 @@ pub(super) fn rewrite_invoke_special<'bytes>(
             }
             return Err(unresolved());
         };
-        if resolved_owner == ClassId::Midlet && is_midlet_app_property(name, descriptor) {
+        if resolved_owner == MIDP_MIDLET && is_midlet_app_property(name, descriptor) {
             instruction.op = Op::ProfileCall(ProfileCall::MidletAppProperty(symbolic_owner));
             return Ok(());
         }
-        if resolved_owner == ClassId::Midlet && is_midlet_platform_request(name, descriptor) {
+        if resolved_owner == MIDP_MIDLET && is_midlet_platform_request(name, descriptor) {
             instruction.op = Op::ProfileCall(ProfileCall::MidletPlatformRequest(symbolic_owner));
             return Ok(());
         }
@@ -542,7 +542,7 @@ pub(super) fn rewrite_invoke_special<'bytes>(
         {
             reject_protected_guest_call(target_flags, instruction.pc)?;
         }
-        if target_owner == ClassId::Midlet {
+        if target_owner == MIDP_MIDLET {
             if let Some(notification) = MidletNotification::resolve(name, descriptor) {
                 instruction.op = Op::ProfileCall(ProfileCall::MidletNotify(notification, owner));
                 return Ok(());

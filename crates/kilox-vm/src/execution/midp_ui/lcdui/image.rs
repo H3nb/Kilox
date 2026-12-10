@@ -3,7 +3,7 @@ use crate::execution::cldc::strings;
 use crate::execution::vm::NativeFault;
 use crate::execution::vm::{
     class_reflection, gc, heap_object, object_index, ClassId, ExecutionError, IntMachine,
-    MidpObjectArena, ObjectBody, ObjectRecord, SessionServiceHandler, Value,
+    MidpObjectArena, ObjectBody, ObjectRecord, SessionServiceHandler, Value, MIDP_IMAGE,
 };
 use crate::graphics::{
     image::{PngDecodeError, RasterImage, MAX_ENCODED_PNG_BYTES},
@@ -150,7 +150,7 @@ pub(super) fn region_image_request(
     let source_index =
         object_index(objects, source_id).ok_or(ExecutionError::UnsupportedClassOperation)?;
     let source_object = &objects[source_index];
-    if source_object.class != ClassId::Image || !source_object.construction_complete {
+    if source_object.class != MIDP_IMAGE || !source_object.construction_complete {
         return Err(ExecutionError::UnsupportedClassOperation.into());
     }
     let (_tag, image_slot) = crate::execution::vm::profile_handle(&source_object.body)

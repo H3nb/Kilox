@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::execution::vm::{ClassEnvironment, ClassId, ValueType};
+use crate::execution::vm::{
+    ClassEnvironment, ClassId, ValueType, MIDP_FONT, MIDP_GRAPHICS, MIDP_IMAGE,
+};
 use crate::graphics::StrokeStyle;
 
 pub(in crate::execution) fn stroke_constant(
@@ -15,7 +17,7 @@ pub(in crate::execution) fn stroke_constant(
 }
 
 pub(in crate::execution) fn is_lcdui_object_class(class: ClassId) -> bool {
-    matches!(class, ClassId::Image | ClassId::Graphics | ClassId::Font)
+    matches!(class, MIDP_IMAGE | MIDP_GRAPHICS | MIDP_FONT)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -265,8 +267,8 @@ impl LcduiCall {
             | Self::GetRgb
             | Self::Width
             | Self::Height
-            | Self::IsMutable => ClassId::Image,
-            _ => ClassId::Graphics,
+            | Self::IsMutable => MIDP_IMAGE,
+            _ => MIDP_GRAPHICS,
         }
     }
 
@@ -277,9 +279,9 @@ impl LcduiCall {
             Self::Text(call) => call.parameters(),
             Self::StreamImage(call) => call.parameters(),
             Self::CreateImage | Self::Translate => &[Int, Int],
-            Self::CreateImageCopy => &[Reference(ClassId::Image)],
+            Self::CreateImageCopy => &[Reference(MIDP_IMAGE)],
             Self::CreateNamedImage => &[Reference(ClassId::String)],
-            Self::CreateImageRegion => &[Reference(ClassId::Image), Int, Int, Int, Int, Int],
+            Self::CreateImageRegion => &[Reference(MIDP_IMAGE), Int, Int, Int, Int, Int],
             Self::CreateEncodedImage => &[Reference(ClassId::ByteArray), Int, Int],
             Self::CreateRgbImage => &[Reference(ClassId::IntArray), Int, Int, Int],
             Self::GetRgb => &[Reference(ClassId::IntArray), Int, Int, Int, Int, Int, Int],
@@ -291,9 +293,9 @@ impl LcduiCall {
             | Self::DrawArc
             | Self::FillRoundRect
             | Self::DrawRoundRect => &[Int, Int, Int, Int, Int, Int],
-            Self::DrawImage => &[Reference(ClassId::Image), Int, Int, Int],
+            Self::DrawImage => &[Reference(MIDP_IMAGE), Int, Int, Int],
             Self::DrawRegion => &[
-                Reference(ClassId::Image),
+                Reference(MIDP_IMAGE),
                 Int,
                 Int,
                 Int,
@@ -352,8 +354,8 @@ impl LcduiCall {
             | Self::CreateNamedImage
             | Self::CreateImageRegion
             | Self::CreateEncodedImage
-            | Self::CreateRgbImage => Some(ValueType::Reference(ClassId::Image)),
-            Self::GetGraphics => Some(ValueType::Reference(ClassId::Graphics)),
+            | Self::CreateRgbImage => Some(ValueType::Reference(MIDP_IMAGE)),
+            Self::GetGraphics => Some(ValueType::Reference(MIDP_GRAPHICS)),
             Self::Width
             | Self::Height
             | Self::IsMutable

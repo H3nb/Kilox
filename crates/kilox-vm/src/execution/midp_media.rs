@@ -19,19 +19,19 @@ use kilox_host::audio::MAX_DECODED_AUDIO_BYTES;
 use crate::execution::cldc::strings::StringFault;
 use crate::execution::vm::ClassId;
 
-const MANAGER: ClassId = ClassId::MediaManager;
+const MANAGER: ClassId = ClassId::User(10);
 const INPUT: ClassId = ClassId::InputStream;
-const PLAYER: ClassId = ClassId::Player;
-const PCM: ClassId = ClassId::PcmPlayer;
-const CONTROL: ClassId = ClassId::MediaControl;
-const LISTENER: ClassId = ClassId::PlayerListener;
+const PLAYER: ClassId = ClassId::User(11);
+const PCM: ClassId = ClassId::User(12);
+const CONTROL: ClassId = ClassId::User(16);
+const LISTENER: ClassId = ClassId::User(13);
 pub(super) const UPDATE: (&[u8], &[u8]) = (
     b"playerUpdate",
     b"(Ljavax/microedition/media/Player;Ljava/lang/String;Ljava/lang/Object;)V",
 );
 const LISTENER_PARAMETER: &[u8] = b"(Ljavax/microedition/media/PlayerListener;)V";
-const VOLUME: ClassId = ClassId::VolumeControl;
-const MEDIA_ERROR: ClassId = ClassId::MediaException;
+const VOLUME: ClassId = ClassId::User(17);
+const MEDIA_ERROR: ClassId = ClassId::User(14);
 const WAV: &str = "audio/x-wav";
 const MIDI: &str = "audio/midi";
 const AMR: &str = "audio/amr";

@@ -13,12 +13,10 @@ pub(in crate::execution::vm) fn exception_constructor_id(
         ClassId::RuntimeException => root_count.checked_add(3),
         ClassId::NullPointerException => root_count.checked_add(4),
         ClassId::IllegalMonitorStateException => root_count.checked_add(5),
-        ClassId::Midlet
-        | ClassId::Runnable
+        ClassId::Runnable
         | ClassId::Enumeration
         | ClassId::Reference
         | ClassId::WeakReference
-        | ClassId::MidletStateChangeException
         | ClassId::IllegalThreadStateException
         | ClassId::InterruptedException
         | ClassId::Thread
@@ -42,9 +40,6 @@ pub(in crate::execution::vm) fn exception_constructor_id(
         | ClassId::StringIndexOutOfBoundsException
         | ClassId::NegativeArraySizeException
         | ClassId::ArrayStoreException
-        | ClassId::Image
-        | ClassId::Graphics
-        | ClassId::Font
         | ClassId::IllegalArgumentException
         | ClassId::NumberFormatException
         | ClassId::NoSuchElementException
@@ -56,16 +51,6 @@ pub(in crate::execution::vm) fn exception_constructor_id(
         | ClassId::ClassCastException
         | ClassId::Error
         | ClassId::NoClassDefFoundError
-        | ClassId::Display
-        | ClassId::Displayable
-        | ClassId::Canvas
-        | ClassId::GameCanvas
-        | ClassId::Screen
-        | ClassId::Form
-        | ClassId::Item
-        | ClassId::ItemStateListener
-        | ClassId::Command
-        | ClassId::CommandListener
         | ClassId::OutputStream
         | ClassId::StandardOutputSink
         | ClassId::InputStream
@@ -77,32 +62,8 @@ pub(in crate::execution::vm) fn exception_constructor_id(
         | ClassId::ClassNotFoundException
         | ClassId::InstantiationException
         | ClassId::IllegalAccessException
-        | ClassId::Math
-        | ClassId::MediaManager
-        | ClassId::Player
-        | ClassId::PcmPlayer
-        | ClassId::PlayerListener
-        | ClassId::MediaException
-        | ClassId::Controllable
-        | ClassId::MediaControl
-        | ClassId::VolumeControl
-        | ClassId::RecordStore
-        | ClassId::RecordStoreException
-        | ClassId::RecordStoreNotFoundException
-        | ClassId::RecordStoreNotOpenException
-        | ClassId::RecordStoreFullException
-        | ClassId::InvalidRecordIdException => None,
-        ClassId::HttpConnectionImpl
-        | ClassId::Connector
-        | ClassId::HttpInputStream
-        | ClassId::SecurityException
-        | ClassId::ConnectionNotFoundException
-        | ClassId::Connection
-        | ClassId::InputConnection
-        | ClassId::OutputConnection
-        | ClassId::StreamConnection
-        | ClassId::ContentConnection
-        | ClassId::HttpConnection => None,
+        | ClassId::Math => None,
+        _ => None,
     }
 }
 

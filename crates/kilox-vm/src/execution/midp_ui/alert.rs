@@ -15,7 +15,7 @@ use crate::execution::natives;
 use crate::execution::vm::{
     gc, heap_object, profile_handle, ClassEnvironment, ClassId, ExecutionError, IntFrame,
     IntMachine, IntProgram, MidpObjectArena, NativeFault, ObjectBody, ObjectId, ObjectRecord,
-    SessionServiceHandler, Value, TAG_IMAGE,
+    SessionServiceHandler, Value, MIDP_DISPLAY, MIDP_IMAGE, TAG_IMAGE,
 };
 use crate::graphics::image::RasterImage;
 use crate::graphics::text::BitmapFont;
@@ -128,7 +128,7 @@ fn image<'a>(
 ) -> Option<&'a RasterImage> {
     let object = heap_object(objects, id)?;
     let (tag, slot) = profile_handle(&object.body)?;
-    (tag == TAG_IMAGE && object.construction_complete && object.class == ClassId::Image)
+    (tag == TAG_IMAGE && object.construction_complete && object.class == MIDP_IMAGE)
         .then(|| arena.image(slot))
         .flatten()
 }
@@ -403,7 +403,7 @@ pub(in crate::execution) fn invoke_native(
                     && machine
                         .program
                         .class_environment
-                        .is_assignable(obj.class, ClassId::Display)
+                        .is_assignable(obj.class, MIDP_DISPLAY)
             });
             if !valid_display {
                 return Err(ExecutionError::UnsupportedClassOperation.into());

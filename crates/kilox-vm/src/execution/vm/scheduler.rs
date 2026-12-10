@@ -38,7 +38,7 @@ impl SchedulerMachine {
         diagnostics::clear_runtime_detail();
         if heap_limits.object_records == 0
             || (heap_limits != MidletHeapLimits::default()
-                && program.class_environment.class(ClassId::Midlet).is_none())
+                && program.class_environment.class(MIDP_MIDLET).is_none())
         {
             return Err(error(
                 0,
@@ -54,7 +54,7 @@ impl SchedulerMachine {
                     };
                     !method.parameters.is_empty()
                         || method.return_type != ReturnType::Int
-                        || !matches!(method.owner, ClassId::User(_))
+                        || !program.class_environment.is_bundle_class(method.owner)
                         || method.access_flags & 0x0009 != 0x0009
                         || method.constructor
                         || method.native_hook.is_some()

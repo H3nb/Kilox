@@ -474,7 +474,7 @@ impl IntMachine {
             .class_environment
             .class(class)
             .ok_or(ExecutionError::UnsupportedClassOperation)?;
-        let is_user_class = matches!(class, ClassId::User(_));
+        let is_user_class = self.program.class_environment.is_bundle_class(class);
         let mut next_user_slots = self
             .user_instance_field_slots_total
             .and_then(|(len, total)| (len == self.objects.len()).then_some(total));
@@ -482,8 +482,12 @@ impl IntMachine {
             if is_user_class {
                 let used = match next_user_slots {
                     Some(total) => total,
-                    None => user_instance_field_slots(&self.objects, &self.midp_arena)
-                        .ok_or(ExecutionError::InvalidHeapState)?,
+                    None => user_instance_field_slots(
+                        &self.objects,
+                        &self.midp_arena,
+                        &self.program.class_environment,
+                    )
+                    .ok_or(ExecutionError::InvalidHeapState)?,
                 };
                 let updated = used
                     .checked_add(info.instance_layout.len())
@@ -539,12 +543,20 @@ impl IntMachine {
             if len == self.objects.len() {
                 debug_assert_eq!(
                     Some(total),
-                    user_instance_field_slots(&self.objects, &self.midp_arena)
+                    user_instance_field_slots(
+                        &self.objects,
+                        &self.midp_arena,
+                        &self.program.class_environment
+                    )
                 );
                 return Some(total);
             }
         }
-        user_instance_field_slots(&self.objects, &self.midp_arena)
+        user_instance_field_slots(
+            &self.objects,
+            &self.midp_arena,
+            &self.program.class_environment,
+        )
     }
 
     pub(in crate::execution) fn record_non_user_heap_push(&mut self) {
@@ -560,7 +572,7 @@ impl IntMachine {
     pub(in crate::execution) fn push_non_user_object(&mut self, record: ObjectRecord) {
         let id = record.id;
         let complete = record.construction_complete;
-        debug_assert!(!matches!(record.class, ClassId::User(_)));
+        debug_assert!(!self.program.class_environment.is_bundle_class(record.class));
         self.string_bytes += record.string_bytes();
         self.image_bytes += match profile_handle(&record.body) {
             Some((tag, slot)) => self.midp_arena.memory_bytes(tag, slot),

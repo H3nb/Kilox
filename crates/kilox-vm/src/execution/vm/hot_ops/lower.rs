@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std::sync::Arc;
 
+use super::super::MIDP_FORM;
 use super::peephole::fuse_pair;
 use super::{
     boxed_integral, class_init, hot_helpers, http_connection, protected_field_receiver, ui,
@@ -351,8 +352,11 @@ fn lower_op(
             // which the hot loop cannot reach; use the slow interpreter.
             if program
                 .class_environment
-                .is_class_assignable(symbolic_owner, ClassId::Form)
+                .is_class_assignable(symbolic_owner, MIDP_FORM)
             {
+                return HotOp::Fallback;
+            }
+            if !program.class_environment.is_bundle_class(symbolic_owner) {
                 return HotOp::Fallback;
             }
             let (Ok(slot), ClassId::User(owner_class)) =
@@ -375,7 +379,7 @@ fn lower_op(
             // See `GetField`: arena-backed Form fields use the slow path.
             if program
                 .class_environment
-                .is_class_assignable(symbolic_owner, ClassId::Form)
+                .is_class_assignable(symbolic_owner, MIDP_FORM)
             {
                 return HotOp::Fallback;
             }
@@ -384,6 +388,9 @@ fn lower_op(
                 ValueType::Int | ValueType::Long | ValueType::Float | ValueType::Double
             ) {
                 if !is_identity_store_type(&field.descriptor) {
+                    return HotOp::Fallback;
+                }
+                if !program.class_environment.is_bundle_class(symbolic_owner) {
                     return HotOp::Fallback;
                 }
                 let (Ok(slot), ClassId::User(owner_class)) =
@@ -395,7 +402,10 @@ fn lower_op(
             }
             if matches!(field.value_type, ValueType::Reference(_))
                 && symbolic_owner == field.owner
-                && matches!(field.owner, ClassId::User(_))
+                && program.class_environment.is_bundle_class(field.owner)
+                && !program
+                    .class_environment
+                    .is_class_assignable(field.owner, MIDP_FORM)
             {
                 return u32::try_from(field_id).map_or(HotOp::Fallback, HotOp::PutFieldRefFast);
             }

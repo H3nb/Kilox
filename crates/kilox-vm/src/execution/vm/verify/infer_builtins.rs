@@ -38,7 +38,7 @@ impl MethodProgram {
             }
             Op::ProfileCall(ProfileCall::CommandInit(_)) => {
                 if !self.constructor
-                    || self.owner != ClassId::Command
+                    || self.owner != MIDP_COMMAND
                     || !out.constructor_super_initialized
                 {
                     return Err(error(instruction.pc, PrepareErrorKind::InvalidConstructor));
@@ -47,7 +47,7 @@ impl MethodProgram {
             }
             Op::ProfileCall(ProfileCall::GameCanvasInit) => {
                 if !self.constructor
-                    || self.owner != ClassId::GameCanvas
+                    || self.owner != MIDP_GAME_CANVAS
                     || self.name != b"<init>"
                     || self.descriptor != b"(Z)V"
                     || !out.constructor_super_initialized
@@ -61,7 +61,7 @@ impl MethodProgram {
             Op::ProfileCall(ProfileCall::GameCanvas(call)) => {
                 let (name, descriptor) = call.signature();
                 let result = call.result();
-                if self.owner != ClassId::GameCanvas
+                if self.owner != MIDP_GAME_CANVAS
                     || self.constructor
                     || self.name != name
                     || self.descriptor != descriptor
@@ -92,7 +92,7 @@ impl MethodProgram {
                 }
                 if !assignable_to(
                     pop_type(&mut out.stack, instruction.pc)?,
-                    ValueType::Reference(ClassId::GameCanvas),
+                    ValueType::Reference(MIDP_GAME_CANVAS),
                     environment,
                 ) {
                     return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
@@ -340,7 +340,7 @@ impl MethodProgram {
             Op::ProfileCall(ProfileCall::CommandCall(call)) => {
                 if !assignable_to(
                     pop_type(&mut out.stack, instruction.pc)?,
-                    ValueType::Reference(ClassId::Command),
+                    ValueType::Reference(MIDP_COMMAND),
                     environment,
                 ) {
                     return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
@@ -399,7 +399,7 @@ impl MethodProgram {
                 if !call.is_static()
                     && !assignable_to(
                         pop_type(&mut out.stack, instruction.pc)?,
-                        ValueType::Reference(ClassId::RecordStore),
+                        ValueType::Reference(MIDP_RECORD_STORE),
                         environment,
                     )
                 {

@@ -157,7 +157,7 @@ impl IntMachine {
                             && self
                                 .program
                                 .class_environment
-                                .is_class_assignable(object.class, ClassId::Midlet)
+                                .is_class_assignable(object.class, MIDP_MIDLET)
                     })
                 }
                 _ => false,
@@ -202,7 +202,7 @@ impl IntMachine {
                         && self
                             .program
                             .class_environment
-                            .is_class_assignable(object.class, ClassId::Midlet)
+                            .is_class_assignable(object.class, MIDP_MIDLET)
                 }),
                 _ => false,
             };
@@ -321,7 +321,7 @@ impl IntMachine {
                         && self
                             .program
                             .class_environment
-                            .is_class_assignable(object.class, ClassId::Midlet)
+                            .is_class_assignable(object.class, MIDP_MIDLET)
                 }),
                 _ => false,
             };
@@ -358,7 +358,7 @@ impl IntMachine {
                 Ok(Some(disposition)) => disposition,
                 Ok(None) => {
                     return Some(self.throw_implicit_exception(
-                        ClassId::ConnectionNotFoundException,
+                        MIDP_CONNECTION_NOT_FOUND_EXCEPTION,
                         instruction.pc,
                         owns_monitor,
                     ));

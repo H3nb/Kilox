@@ -179,22 +179,21 @@ pub(in crate::execution::vm) fn merge_reference(
 
 pub(in crate::execution::vm) fn superclass(class: ClassId) -> Option<ClassId> {
     match class {
-        ClassId::Object
+        ClassId::User(11)
+        | ClassId::User(13)
+        | ClassId::User(15)
+        | ClassId::User(16)
+        | ClassId::User(17)
+        | ClassId::User(84)
+        | ClassId::User(85)
+        | ClassId::User(86)
+        | ClassId::User(87)
+        | ClassId::User(88)
+        | ClassId::User(89)
+        | ClassId::Object
         | ClassId::Runnable
-        | ClassId::Enumeration
-        | ClassId::Connection
-        | ClassId::InputConnection
-        | ClassId::OutputConnection
-        | ClassId::StreamConnection
-        | ClassId::ContentConnection
-        | ClassId::HttpConnection
-        | ClassId::Player
-        | ClassId::PlayerListener
-        | ClassId::Controllable
-        | ClassId::MediaControl
-        | ClassId::VolumeControl => None,
+        | ClassId::Enumeration => None,
         ClassId::Throwable
-        | ClassId::Midlet
         | ClassId::IntArray
         | ClassId::ByteArray
         | ClassId::BooleanArray
@@ -206,41 +205,19 @@ pub(in crate::execution::vm) fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::ObjectArray
         | ClassId::TypedArray(_)
         | ClassId::String
-        | ClassId::HttpConnectionImpl
-        | ClassId::Connector
         | ClassId::BoxedByte
         | ClassId::BoxedLong
         | ClassId::BoxedInteger
         | ClassId::Class
         | ClassId::Math
         | ClassId::System
-        | ClassId::MediaManager
-        | ClassId::PcmPlayer
-        | ClassId::Image
-        | ClassId::Graphics
-        | ClassId::Font
-        | ClassId::Thread
-        | ClassId::Display
-        | ClassId::Displayable
-        | ClassId::User(_) => Some(ClassId::Object),
-        ClassId::Canvas => Some(ClassId::Displayable),
-        ClassId::GameCanvas => Some(ClassId::Canvas),
-        ClassId::Screen => Some(ClassId::Displayable),
-        ClassId::Form => Some(ClassId::Screen),
-        ClassId::Item | ClassId::ItemStateListener => Some(ClassId::Object),
-        ClassId::Command | ClassId::CommandListener | ClassId::RecordStore => Some(ClassId::Object),
+        | ClassId::Thread => Some(ClassId::Object),
         ClassId::OutputStream => Some(ClassId::Object),
         ClassId::StandardOutputSink => Some(ClassId::OutputStream),
         ClassId::InputStream | ClassId::Reader | ClassId::Writer => Some(ClassId::Object),
-        ClassId::HttpInputStream => Some(ClassId::InputStream),
         ClassId::Reference => Some(ClassId::Object),
         ClassId::WeakReference => Some(ClassId::Reference),
         ClassId::PackageInputStream => Some(ClassId::InputStream),
-        ClassId::RecordStoreException => Some(ClassId::Exception),
-        ClassId::RecordStoreNotFoundException
-        | ClassId::RecordStoreNotOpenException
-        | ClassId::RecordStoreFullException
-        | ClassId::InvalidRecordIdException => Some(ClassId::RecordStoreException),
         ClassId::ArrayIndexOutOfBoundsException | ClassId::StringIndexOutOfBoundsException => {
             Some(ClassId::IndexOutOfBoundsException)
         }
@@ -249,14 +226,13 @@ pub(in crate::execution::vm) fn superclass(class: ClassId) -> Option<ClassId> {
         ClassId::Exception => Some(ClassId::Throwable),
         ClassId::Error => Some(ClassId::Throwable),
         ClassId::NoClassDefFoundError => Some(ClassId::Error),
-        ClassId::IoException | ClassId::MediaException => Some(ClassId::Exception),
-        ClassId::ConnectionNotFoundException => Some(ClassId::IoException),
         ClassId::EofException | ClassId::UtfDataFormatException => Some(ClassId::IoException),
         ClassId::InterruptedException
         | ClassId::ClassNotFoundException
         | ClassId::InstantiationException
         | ClassId::IllegalAccessException => Some(ClassId::Exception),
-        ClassId::RuntimeException | ClassId::MidletStateChangeException => Some(ClassId::Exception),
+        ClassId::IoException => Some(ClassId::Exception),
+        ClassId::RuntimeException => Some(ClassId::Exception),
         ClassId::SecurityException => Some(ClassId::RuntimeException),
         ClassId::NullPointerException
         | ClassId::IllegalMonitorStateException
@@ -268,6 +244,35 @@ pub(in crate::execution::vm) fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::ArithmeticException
         | ClassId::NoSuchElementException
         | ClassId::ClassCastException => Some(ClassId::RuntimeException),
+        ClassId::User(10) => Some(ClassId::Object),
+        ClassId::User(12) => Some(ClassId::Object),
+        ClassId::User(14) => Some(ClassId::Exception),
+        ClassId::User(29) => Some(ClassId::Object),
+        ClassId::User(30) => Some(ClassId::Exception),
+        ClassId::User(45) => Some(ClassId::Object),
+        ClassId::User(46) => Some(ClassId::Object),
+        ClassId::User(47) => Some(ClassId::Object),
+        ClassId::User(56) => Some(ClassId::Object),
+        ClassId::User(57) => Some(ClassId::Object),
+        ClassId::User(58) => Some(midp_class(57)), // Canvas -> Displayable
+        ClassId::User(59) => Some(midp_class(58)), // GameCanvas -> Canvas
+        ClassId::User(60) => Some(midp_class(57)), // Screen -> Displayable
+        ClassId::User(61) => Some(midp_class(60)), // Form -> Screen
+        ClassId::User(62) => Some(ClassId::Object),
+        ClassId::User(63) => Some(ClassId::Object),
+        ClassId::User(64) => Some(ClassId::Object),
+        ClassId::User(65) => Some(ClassId::Object),
+        ClassId::User(72) => Some(ClassId::Object),
+        ClassId::User(73) => Some(ClassId::Exception),
+        ClassId::User(74) => Some(midp_class(73)),
+        ClassId::User(75) => Some(midp_class(73)),
+        ClassId::User(76) => Some(midp_class(73)),
+        ClassId::User(77) => Some(midp_class(73)),
+        ClassId::User(90) => Some(ClassId::Object),
+        ClassId::User(91) => Some(ClassId::Object),
+        ClassId::User(92) => Some(ClassId::InputStream),
+        ClassId::User(94) => Some(ClassId::IoException),
+        ClassId::User(_) => Some(ClassId::Object),
     }
 }
 
@@ -293,16 +298,14 @@ pub(in crate::execution) fn class_id_for_name(name: &[u8], guest_name: &[u8]) ->
         b"java/lang/Runnable" => Some(ClassId::Runnable),
         b"java/lang/String" => Some(ClassId::String),
         b"java/io/Writer" => Some(ClassId::Writer),
-        b"javax/microedition/io/Connection" => Some(ClassId::Connection),
-        b"javax/microedition/io/InputConnection" => Some(ClassId::InputConnection),
-        b"javax/microedition/io/OutputConnection" => Some(ClassId::OutputConnection),
-        b"javax/microedition/io/StreamConnection" => Some(ClassId::StreamConnection),
-        b"javax/microedition/io/ContentConnection" => Some(ClassId::ContentConnection),
-        b"javax/microedition/io/HttpConnection" => Some(ClassId::HttpConnection),
-        b"javax/microedition/io/Connector" => Some(ClassId::Connector),
-        b"javax/microedition/io/ConnectionNotFoundException" => {
-            Some(ClassId::ConnectionNotFoundException)
-        }
+        b"javax/microedition/io/Connection" => Some(ClassId::User(84)),
+        b"javax/microedition/io/InputConnection" => Some(ClassId::User(85)),
+        b"javax/microedition/io/OutputConnection" => Some(ClassId::User(86)),
+        b"javax/microedition/io/StreamConnection" => Some(ClassId::User(87)),
+        b"javax/microedition/io/ContentConnection" => Some(ClassId::User(88)),
+        b"javax/microedition/io/HttpConnection" => Some(ClassId::User(89)),
+        b"javax/microedition/io/Connector" => Some(ClassId::User(91)),
+        b"javax/microedition/io/ConnectionNotFoundException" => Some(ClassId::User(94)),
         b"java/lang/SecurityException" => Some(ClassId::SecurityException),
         b"java/lang/Throwable" => Some(ClassId::Throwable),
         b"java/lang/Exception" => Some(ClassId::Exception),
@@ -329,29 +332,21 @@ pub(in crate::execution) fn class_id_for_name(name: &[u8], guest_name: &[u8]) ->
         }
         b"java/lang/NegativeArraySizeException" => Some(ClassId::NegativeArraySizeException),
         b"java/lang/ArrayStoreException" => Some(ClassId::ArrayStoreException),
-        b"javax/microedition/lcdui/Image" => Some(ClassId::Image),
-        b"javax/microedition/lcdui/Graphics" => Some(ClassId::Graphics),
-        b"javax/microedition/lcdui/Font" => Some(ClassId::Font),
+        b"javax/microedition/lcdui/Image" => Some(ClassId::User(45)),
+        b"javax/microedition/lcdui/Graphics" => Some(ClassId::User(46)),
+        b"javax/microedition/lcdui/Font" => Some(ClassId::User(47)),
         b"java/lang/StringIndexOutOfBoundsException" => {
             Some(ClassId::StringIndexOutOfBoundsException)
         }
-        b"javax/microedition/lcdui/game/GameCanvas" => Some(ClassId::GameCanvas),
-        b"javax/microedition/lcdui/Command" => Some(ClassId::Command),
-        b"javax/microedition/lcdui/CommandListener" => Some(ClassId::CommandListener),
-        b"javax/microedition/rms/RecordStore" => Some(ClassId::RecordStore),
-        b"javax/microedition/rms/RecordStoreException" => Some(ClassId::RecordStoreException),
-        b"javax/microedition/rms/RecordStoreNotFoundException" => {
-            Some(ClassId::RecordStoreNotFoundException)
-        }
-        b"javax/microedition/rms/RecordStoreNotOpenException" => {
-            Some(ClassId::RecordStoreNotOpenException)
-        }
-        b"javax/microedition/rms/RecordStoreFullException" => {
-            Some(ClassId::RecordStoreFullException)
-        }
-        b"javax/microedition/rms/InvalidRecordIDException" => {
-            Some(ClassId::InvalidRecordIdException)
-        }
+        b"javax/microedition/lcdui/game/GameCanvas" => Some(ClassId::User(59)),
+        b"javax/microedition/lcdui/Command" => Some(ClassId::User(64)),
+        b"javax/microedition/lcdui/CommandListener" => Some(ClassId::User(65)),
+        b"javax/microedition/rms/RecordStore" => Some(ClassId::User(72)),
+        b"javax/microedition/rms/RecordStoreException" => Some(ClassId::User(73)),
+        b"javax/microedition/rms/RecordStoreNotFoundException" => Some(ClassId::User(74)),
+        b"javax/microedition/rms/RecordStoreNotOpenException" => Some(ClassId::User(75)),
+        b"javax/microedition/rms/RecordStoreFullException" => Some(ClassId::User(76)),
+        b"javax/microedition/rms/InvalidRecordIDException" => Some(ClassId::User(77)),
         b"java/lang/IllegalArgumentException" => Some(ClassId::IllegalArgumentException),
         b"java/lang/IllegalStateException" => Some(ClassId::IllegalStateException),
         b"java/lang/ArithmeticException" => Some(ClassId::ArithmeticException),
@@ -370,32 +365,30 @@ pub(in crate::execution) fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::NoSuchElementException => Some("java.util.NoSuchElementException"),
         ClassId::Reference => Some("java.lang.ref.Reference"),
         ClassId::WeakReference => Some("java.lang.ref.WeakReference"),
-        ClassId::Connection => Some("javax.microedition.io.Connection"),
-        ClassId::InputConnection => Some("javax.microedition.io.InputConnection"),
-        ClassId::OutputConnection => Some("javax.microedition.io.OutputConnection"),
-        ClassId::StreamConnection => Some("javax.microedition.io.StreamConnection"),
-        ClassId::ContentConnection => Some("javax.microedition.io.ContentConnection"),
-        ClassId::HttpConnection => Some("javax.microedition.io.HttpConnection"),
-        ClassId::HttpConnectionImpl => Some("kilox.internal.HttpConnectionImpl"),
-        ClassId::Connector => Some("javax.microedition.io.Connector"),
-        ClassId::HttpInputStream => Some("kilox.internal.HttpInputStream"),
+        ClassId::User(84) => Some("javax.microedition.io.Connection"),
+        ClassId::User(85) => Some("javax.microedition.io.InputConnection"),
+        ClassId::User(86) => Some("javax.microedition.io.OutputConnection"),
+        ClassId::User(87) => Some("javax.microedition.io.StreamConnection"),
+        ClassId::User(88) => Some("javax.microedition.io.ContentConnection"),
+        ClassId::User(89) => Some("javax.microedition.io.HttpConnection"),
+        ClassId::User(90) => Some("kilox.internal.HttpConnectionImpl"),
+        ClassId::User(91) => Some("javax.microedition.io.Connector"),
+        ClassId::User(92) => Some("kilox.internal.HttpInputStream"),
         ClassId::SecurityException => Some("java.lang.SecurityException"),
-        ClassId::ConnectionNotFoundException => {
-            Some("javax.microedition.io.ConnectionNotFoundException")
-        }
+        ClassId::User(94) => Some("javax.microedition.io.ConnectionNotFoundException"),
         ClassId::Class => Some("java.lang.Class"),
         ClassId::ClassNotFoundException => Some("java.lang.ClassNotFoundException"),
         ClassId::Math => Some("java.lang.Math"),
         ClassId::InstantiationException => Some("java.lang.InstantiationException"),
         ClassId::IllegalAccessException => Some("java.lang.IllegalAccessException"),
-        ClassId::MediaManager => Some("javax.microedition.media.Manager"),
-        ClassId::Player => Some("javax.microedition.media.Player"),
-        ClassId::PcmPlayer => Some("kilox.internal.PcmPlayer"),
-        ClassId::PlayerListener => Some("javax.microedition.media.PlayerListener"),
-        ClassId::MediaException => Some("javax.microedition.media.MediaException"),
-        ClassId::Controllable => Some("javax.microedition.media.Controllable"),
-        ClassId::MediaControl => Some("javax.microedition.media.Control"),
-        ClassId::VolumeControl => Some("javax.microedition.media.control.VolumeControl"),
+        ClassId::User(10) => Some("javax.microedition.media.Manager"),
+        ClassId::User(11) => Some("javax.microedition.media.Player"),
+        ClassId::User(12) => Some("kilox.internal.PcmPlayer"),
+        ClassId::User(13) => Some("javax.microedition.media.PlayerListener"),
+        ClassId::User(14) => Some("javax.microedition.media.MediaException"),
+        ClassId::User(15) => Some("javax.microedition.media.Controllable"),
+        ClassId::User(16) => Some("javax.microedition.media.Control"),
+        ClassId::User(17) => Some("javax.microedition.media.control.VolumeControl"),
         ClassId::String => Some("java.lang.String"),
         ClassId::BoxedByte => Some("java.lang.Byte"),
         ClassId::BoxedLong => Some("java.lang.Long"),
@@ -410,10 +403,8 @@ pub(in crate::execution) fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::IllegalThreadStateException => Some("java.lang.IllegalThreadStateException"),
         ClassId::InterruptedException => Some("java.lang.InterruptedException"),
         ClassId::Thread => Some("java.lang.Thread"),
-        ClassId::Midlet => Some("javax.microedition.midlet.MIDlet"),
-        ClassId::MidletStateChangeException => {
-            Some("javax.microedition.midlet.MIDletStateChangeException")
-        }
+        ClassId::User(29) => Some("javax.microedition.midlet.MIDlet"),
+        ClassId::User(30) => Some("javax.microedition.midlet.MIDletStateChangeException"),
         ClassId::IntArray => Some("[I"),
         ClassId::ByteArray => Some("[B"),
         ClassId::BooleanArray => Some("[Z"),
@@ -430,9 +421,9 @@ pub(in crate::execution) fn class_name(class: ClassId) -> Option<&'static str> {
         }
         ClassId::NegativeArraySizeException => Some("java.lang.NegativeArraySizeException"),
         ClassId::ArrayStoreException => Some("java.lang.ArrayStoreException"),
-        ClassId::Image => Some("javax.microedition.lcdui.Image"),
-        ClassId::Graphics => Some("javax.microedition.lcdui.Graphics"),
-        ClassId::Font => Some("javax.microedition.lcdui.Font"),
+        ClassId::User(45) => Some("javax.microedition.lcdui.Image"),
+        ClassId::User(46) => Some("javax.microedition.lcdui.Graphics"),
+        ClassId::User(47) => Some("javax.microedition.lcdui.Font"),
         ClassId::IllegalArgumentException => Some("java.lang.IllegalArgumentException"),
         ClassId::IllegalStateException => Some("java.lang.IllegalStateException"),
         ClassId::ArithmeticException => Some("java.lang.ArithmeticException"),
@@ -441,16 +432,16 @@ pub(in crate::execution) fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::IoException => Some("java.io.IOException"),
         ClassId::EofException => Some("java.io.EOFException"),
         ClassId::UtfDataFormatException => Some("java.io.UTFDataFormatException"),
-        ClassId::Display => Some("javax.microedition.lcdui.Display"),
-        ClassId::Displayable => Some("javax.microedition.lcdui.Displayable"),
-        ClassId::Canvas => Some("javax.microedition.lcdui.Canvas"),
-        ClassId::GameCanvas => Some("javax.microedition.lcdui.game.GameCanvas"),
-        ClassId::Screen => Some("javax.microedition.lcdui.Screen"),
-        ClassId::Form => Some("javax.microedition.lcdui.Form"),
-        ClassId::Item => Some("javax.microedition.lcdui.Item"),
-        ClassId::ItemStateListener => Some("javax.microedition.lcdui.ItemStateListener"),
-        ClassId::Command => Some("javax.microedition.lcdui.Command"),
-        ClassId::CommandListener => Some("javax.microedition.lcdui.CommandListener"),
+        ClassId::User(56) => Some("javax.microedition.lcdui.Display"),
+        ClassId::User(57) => Some("javax.microedition.lcdui.Displayable"),
+        ClassId::User(58) => Some("javax.microedition.lcdui.Canvas"),
+        ClassId::User(59) => Some("javax.microedition.lcdui.game.GameCanvas"),
+        ClassId::User(60) => Some("javax.microedition.lcdui.Screen"),
+        ClassId::User(61) => Some("javax.microedition.lcdui.Form"),
+        ClassId::User(62) => Some("javax.microedition.lcdui.Item"),
+        ClassId::User(63) => Some("javax.microedition.lcdui.ItemStateListener"),
+        ClassId::User(64) => Some("javax.microedition.lcdui.Command"),
+        ClassId::User(65) => Some("javax.microedition.lcdui.CommandListener"),
         ClassId::OutputStream => Some("java.io.OutputStream"),
         ClassId::StandardOutputSink => Some("org.kilox.internal.StandardOutputSink"),
         ClassId::InputStream => Some("java.io.InputStream"),
@@ -458,20 +449,12 @@ pub(in crate::execution) fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::Writer => Some("java.io.Writer"),
         ClassId::PackageInputStream => Some("org.kilox.internal.PackageInputStream"),
         ClassId::System => Some("java.lang.System"),
-        ClassId::RecordStore => Some("javax.microedition.rms.RecordStore"),
-        ClassId::RecordStoreException => Some("javax.microedition.rms.RecordStoreException"),
-        ClassId::RecordStoreNotFoundException => {
-            Some("javax.microedition.rms.RecordStoreNotFoundException")
-        }
-        ClassId::RecordStoreNotOpenException => {
-            Some("javax.microedition.rms.RecordStoreNotOpenException")
-        }
-        ClassId::RecordStoreFullException => {
-            Some("javax.microedition.rms.RecordStoreFullException")
-        }
-        ClassId::InvalidRecordIdException => {
-            Some("javax.microedition.rms.InvalidRecordIDException")
-        }
+        ClassId::User(72) => Some("javax.microedition.rms.RecordStore"),
+        ClassId::User(73) => Some("javax.microedition.rms.RecordStoreException"),
+        ClassId::User(74) => Some("javax.microedition.rms.RecordStoreNotFoundException"),
+        ClassId::User(75) => Some("javax.microedition.rms.RecordStoreNotOpenException"),
+        ClassId::User(76) => Some("javax.microedition.rms.RecordStoreFullException"),
+        ClassId::User(77) => Some("javax.microedition.rms.InvalidRecordIDException"),
         ClassId::User(_) | ClassId::TypedArray(_) => None,
     }
 }

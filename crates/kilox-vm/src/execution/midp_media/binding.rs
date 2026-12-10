@@ -279,7 +279,7 @@ pub(in crate::execution) fn register(env: &mut ClassEnvironment, listeners: bool
             b"javax/microedition/media/Player".as_slice(),
             0x0601,
             ClassId::Object,
-            &[ClassId::Controllable][..],
+            &[ClassId::User(15)][..],
             OPERATIONS,
         ),
         (
@@ -299,7 +299,7 @@ pub(in crate::execution) fn register(env: &mut ClassEnvironment, listeners: bool
             &[][..],
         ),
         (
-            ClassId::Controllable,
+            ClassId::User(15),
             b"javax/microedition/media/Controllable".as_slice(),
             0x0601,
             ClassId::Object,
@@ -337,19 +337,22 @@ pub(in crate::execution) fn register(env: &mut ClassEnvironment, listeners: bool
             .map(|call| declaration(*call, if id == MANAGER { 9 } else { 0x0401 }))
             .collect();
         env.by_name.insert(name.to_vec(), id);
-        env.bootstrap.push(ClassInfo {
-            id,
-            name: name.to_vec(),
-            access_flags: flags,
-            superclass: Some(superclass),
-            interfaces: interfaces.to_vec(),
-            is_interface,
-            is_abstract: is_interface,
-            instance_field_count: 0,
-            instance_layout: Vec::new(),
-            declared_fields: Vec::new(),
-            methods,
-        });
+        crate::execution::vm::ensure_midp_slot(
+            env,
+            ClassInfo {
+                id,
+                name: name.to_vec(),
+                access_flags: flags,
+                superclass: Some(superclass),
+                interfaces: interfaces.to_vec(),
+                is_interface,
+                is_abstract: is_interface,
+                instance_field_count: 0,
+                instance_layout: Vec::new(),
+                declared_fields: Vec::new(),
+                methods,
+            },
+        );
     }
     env.class_mut(PCM).expect("PCM class").methods.extend(
         OPERATIONS

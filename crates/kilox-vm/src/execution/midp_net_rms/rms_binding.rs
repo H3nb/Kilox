@@ -3,7 +3,9 @@
 
 use crate::execution::vm::{
     enqueue_bundle_method, error, BundleMethodQueue, ClassEnvironment, ClassId, ClassInfo,
-    MethodDeclaration, PrepareError, PrepareErrorKind, ValueType,
+    MethodDeclaration, PrepareError, PrepareErrorKind, ValueType, MIDP_INVALID_RECORD_ID_EXCEPTION,
+    MIDP_RECORD_STORE, MIDP_RECORD_STORE_EXCEPTION, MIDP_RECORD_STORE_FULL_EXCEPTION,
+    MIDP_RECORD_STORE_NOT_FOUND_EXCEPTION, MIDP_RECORD_STORE_NOT_OPEN_EXCEPTION,
 };
 
 const RECORD_STORE_NAME: &[u8] = b"javax/microedition/rms/RecordStore";
@@ -215,7 +217,7 @@ impl RmsCall {
     pub(in crate::execution) fn result(self, environment: &ClassEnvironment) -> Option<ValueType> {
         match self {
             Self::OpenRecordStore | Self::OpenRecordStoreAuth | Self::OpenRecordStoreShared => {
-                Some(ValueType::Reference(ClassId::RecordStore))
+                Some(ValueType::Reference(MIDP_RECORD_STORE))
             }
             Self::AddRecord
             | Self::ReadRecordInto
@@ -247,54 +249,53 @@ impl RmsCall {
 
 pub(in crate::execution) fn register_classes(environment: &mut ClassEnvironment) {
     let classes = [
+        (MIDP_RECORD_STORE, RECORD_STORE_NAME, Some(ClassId::Object)),
         (
-            ClassId::RecordStore,
-            RECORD_STORE_NAME,
-            Some(ClassId::Object),
-        ),
-        (
-            ClassId::RecordStoreException,
+            MIDP_RECORD_STORE_EXCEPTION,
             b"javax/microedition/rms/RecordStoreException".as_slice(),
             Some(ClassId::Exception),
         ),
         (
-            ClassId::RecordStoreNotFoundException,
+            MIDP_RECORD_STORE_NOT_FOUND_EXCEPTION,
             b"javax/microedition/rms/RecordStoreNotFoundException".as_slice(),
-            Some(ClassId::RecordStoreException),
+            Some(MIDP_RECORD_STORE_EXCEPTION),
         ),
         (
-            ClassId::RecordStoreNotOpenException,
+            MIDP_RECORD_STORE_NOT_OPEN_EXCEPTION,
             b"javax/microedition/rms/RecordStoreNotOpenException".as_slice(),
-            Some(ClassId::RecordStoreException),
+            Some(MIDP_RECORD_STORE_EXCEPTION),
         ),
         (
-            ClassId::RecordStoreFullException,
+            MIDP_RECORD_STORE_FULL_EXCEPTION,
             b"javax/microedition/rms/RecordStoreFullException".as_slice(),
-            Some(ClassId::RecordStoreException),
+            Some(MIDP_RECORD_STORE_EXCEPTION),
         ),
         (
-            ClassId::InvalidRecordIdException,
+            MIDP_INVALID_RECORD_ID_EXCEPTION,
             b"javax/microedition/rms/InvalidRecordIDException".as_slice(),
-            Some(ClassId::RecordStoreException),
+            Some(MIDP_RECORD_STORE_EXCEPTION),
         ),
     ];
     for (id, name, superclass) in classes {
         environment.by_name.insert(name.to_vec(), id);
-        environment.bootstrap.push(ClassInfo {
-            id,
-            name: name.to_vec(),
-            access_flags: 0x0001,
-            superclass,
-            interfaces: Vec::new(),
-            is_interface: false,
-            is_abstract: false,
-            instance_field_count: 0,
-            instance_layout: Vec::new(),
-            declared_fields: Vec::new(),
-            methods: Vec::new(),
-        });
+        crate::execution::vm::ensure_midp_slot(
+            environment,
+            ClassInfo {
+                id,
+                name: name.to_vec(),
+                access_flags: 0x0001,
+                superclass,
+                interfaces: Vec::new(),
+                is_interface: false,
+                is_abstract: false,
+                instance_field_count: 0,
+                instance_layout: Vec::new(),
+                declared_fields: Vec::new(),
+                methods: Vec::new(),
+            },
+        );
     }
-    if let Some(store) = environment.class_mut(ClassId::RecordStore) {
+    if let Some(store) = environment.class_mut(MIDP_RECORD_STORE) {
         store.methods = [
             (RmsCall::OpenRecordStore, 0x0009),
             (RmsCall::OpenRecordStoreAuth, 0x0009),
