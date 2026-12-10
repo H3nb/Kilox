@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{array_index, integer};
-use crate::execution::vm::{distinct_objects_mut, ExecutionError, IntMachine, ObjectBody, Value};
+use crate::execution::vm::{heap_object_mut, ExecutionError, IntMachine, ObjectBody, Value};
 use kilox_host::Surface;
 
 use crate::execution::natives::render_target::Place;
@@ -75,8 +75,16 @@ pub(super) fn read(machine: &mut IntMachine, args: &[Value]) -> Result<bool, Exe
             }
             let image_id = machine.objects[index].id;
             machine.sync_hd_image_for_read(image_id)?;
-            let (image, out) = distinct_objects_mut(&mut machine.objects, index, output_index);
-            let ObjectBody::Image(image) = &image.body else {
+            let image_slot =
+                match crate::execution::vm::profile_handle(&machine.objects[index].body) {
+                    Some((crate::execution::vm::TAG_IMAGE, slot)) => slot,
+                    _ => return Err(ExecutionError::InvalidHeapState),
+                };
+            let Some(image) = machine.midp_arena.image(image_slot) else {
+                return Err(ExecutionError::InvalidHeapState);
+            };
+            let output_id = machine.objects[output_index].id;
+            let Some(out) = heap_object_mut(&mut machine.objects, output_id) else {
                 return Err(ExecutionError::InvalidHeapState);
             };
             convert(image.surface(), &mut out.body)
@@ -100,11 +108,10 @@ pub(super) fn copy(machine: &mut IntMachine, args: &[Value]) -> Result<bool, Exe
     {
         return Ok(false);
     }
-    let copy = |input: &Surface, output: &mut ObjectBody| -> Result<bool, ExecutionError> {
-        let ObjectBody::Image(image) = output else {
-            return Err(ExecutionError::InvalidHeapState);
-        };
-        let Some(surface) = image.render_surface() else {
+    let copy = |input: &Surface,
+                output: &mut crate::graphics::image::RasterImage|
+     -> Result<bool, ExecutionError> {
+        let Some(surface) = output.render_surface() else {
             return Ok(false);
         };
         let (width, height) = surface.dimensions();
@@ -126,7 +133,15 @@ pub(super) fn copy(machine: &mut IntMachine, args: &[Value]) -> Result<bool, Exe
                 .as_ref()
                 .ok_or(ExecutionError::InvalidHeapState)?
                 .screen;
-            copy(surface, &mut machine.objects[index].body)
+            let dst_slot = match crate::execution::vm::profile_handle(&machine.objects[index].body)
+            {
+                Some((crate::execution::vm::TAG_IMAGE, slot)) => slot,
+                _ => return Err(ExecutionError::InvalidHeapState),
+            };
+            let Some(dst) = machine.midp_arena.image_mut(dst_slot) else {
+                return Err(ExecutionError::InvalidHeapState);
+            };
+            copy(surface, dst)
         }
         Place::Image(src) if src == index => Ok(true),
         Place::Image(src) => {
@@ -134,11 +149,20 @@ pub(super) fn copy(machine: &mut IntMachine, args: &[Value]) -> Result<bool, Exe
             let dst_id = machine.objects[index].id;
             machine.sync_hd_image_for_read(src_id)?;
             machine.sync_hd_image_for_cpu_write(dst_id)?;
-            let (input, output) = distinct_objects_mut(&mut machine.objects, src, index);
-            let ObjectBody::Image(input) = &input.body else {
+            let src_slot = match crate::execution::vm::profile_handle(&machine.objects[src].body) {
+                Some((crate::execution::vm::TAG_IMAGE, slot)) => slot,
+                _ => return Err(ExecutionError::InvalidHeapState),
+            };
+            let dst_slot = match crate::execution::vm::profile_handle(&machine.objects[index].body)
+            {
+                Some((crate::execution::vm::TAG_IMAGE, slot)) => slot,
+                _ => return Err(ExecutionError::InvalidHeapState),
+            };
+            let Some((output, input)) = machine.midp_arena.image_mut_and_ref(dst_slot, src_slot)
+            else {
                 return Err(ExecutionError::InvalidHeapState);
             };
-            copy(input.surface(), &mut output.body)
+            copy(input.surface(), output)
         }
     }
 }

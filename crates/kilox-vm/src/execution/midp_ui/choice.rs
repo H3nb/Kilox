@@ -4,8 +4,8 @@
 
 use super::form;
 use crate::execution::vm::{
-    heap_object, heap_object_mut, ClassEnvironment, ClassId, IntMachine, IntProgram, ObjectBody,
-    ObjectId, ObjectRecord, Value,
+    heap_object, heap_object_mut, profile_handle, ClassEnvironment, ClassId, IntMachine,
+    IntProgram, MidpObjectArena, ObjectBody, ObjectId, ObjectRecord, Value, TAG_IMAGE,
 };
 use crate::graphics::image::RasterImage;
 
@@ -84,11 +84,12 @@ impl<'a> ChoiceView<'a> {
     pub(super) fn element_image(
         &self,
         objects: &'a [ObjectRecord],
+        arena: &'a MidpObjectArena,
         index: usize,
     ) -> Option<&'a RasterImage> {
         let snap = self.snapshots.get(index).copied().filter(|id| id.0 != 0);
         let src = self.images.get(index).copied().filter(|id| id.0 != 0);
-        image(objects, snap.or(src)?)
+        image(objects, arena, snap.or(src)?)
     }
 }
 
@@ -148,15 +149,14 @@ fn boolean_array(objects: &[ObjectRecord], id: ObjectId) -> Option<&[bool]> {
     }
 }
 
-fn image(objects: &[ObjectRecord], id: ObjectId) -> Option<&RasterImage> {
-    match heap_object(objects, id)? {
-        ObjectRecord {
-            body: ObjectBody::Image(image),
-            construction_complete: true,
-            ..
-        } => Some(image),
-        _ => None,
-    }
+fn image<'a>(
+    objects: &'a [ObjectRecord],
+    arena: &'a MidpObjectArena,
+    id: ObjectId,
+) -> Option<&'a RasterImage> {
+    let object = heap_object(objects, id)?;
+    let (tag, slot) = profile_handle(&object.body)?;
+    (tag == TAG_IMAGE && object.construction_complete).then(|| arena.image(slot))?
 }
 
 pub(super) fn is_choice_group(
@@ -313,7 +313,7 @@ impl IntMachine {
             return;
         }
         if let Some(owner) = form::item_owner(&self.objects, id) {
-            if let Some(form) = form::get_mut(&mut self.objects, owner) {
+            if let Some(form) = form::get_mut(&self.objects, &mut self.midp_arena, owner) {
                 form.dirty = true;
             }
         }

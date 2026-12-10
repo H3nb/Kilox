@@ -75,7 +75,11 @@ pub(in crate::execution) fn allocation_need(
             Some(bytes.map_or(AllocationNeed::Object, AllocationNeed::Array))
         }
         NativeId::MediaToneSetSequence => Some(AllocationNeed::Audio(16_000 * 8 * 2)),
-        NativeId::MediaMetaDataKeys => Some(media::metadata_keys_allocation(frame, objects)),
+        NativeId::MediaMetaDataKeys => Some(media::metadata_keys_allocation(
+            frame,
+            objects,
+            &machine.midp_arena,
+        )),
         NativeId::MediaMetaDataValue => Some(AllocationNeed::String(
             kilox_host::audio::MAX_METADATA_VALUE_BYTES * 2,
         )),
@@ -107,7 +111,11 @@ pub(in crate::execution) fn allocation_need(
             objects,
             &machine.midp_arena,
         )),
-        NativeId::LcduiSnapshotImage => Some(alert::snapshot_image_allocation(frame, objects)),
+        NativeId::LcduiSnapshotImage => Some(alert::snapshot_image_allocation(
+            frame,
+            objects,
+            &machine.midp_arena,
+        )),
         NativeId::LcduiAlertPlaySound => Some(alert::play_sound_allocation()),
         NativeId::VfsListRoots | NativeId::VfsList => Some(super::vfs::list_allocation_need(
             id, machine, frame, services,

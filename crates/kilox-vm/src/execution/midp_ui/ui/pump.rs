@@ -201,6 +201,7 @@ impl SchedulerMachine {
                 scroll = alert::paint(
                     &self.engine.program,
                     &self.engine.objects,
+                    &self.engine.midp_arena,
                     current,
                     &mut ui.screen,
                     scroll,
@@ -217,6 +218,7 @@ impl SchedulerMachine {
                         scroll = alert::paint(
                             &self.engine.program,
                             &self.engine.objects,
+                            &self.engine.midp_arena,
                             current,
                             &mut ui.screen,
                             requested,
@@ -249,6 +251,7 @@ impl SchedulerMachine {
                 scroll = list::paint(
                     &self.engine.program,
                     &self.engine.objects,
+                    &self.engine.midp_arena,
                     current,
                     &mut ui.screen,
                     scroll,
@@ -265,6 +268,7 @@ impl SchedulerMachine {
                             changed = list::move_focus(
                                 &self.engine.program,
                                 &mut self.engine.objects,
+                                &self.engine.midp_arena,
                                 current,
                                 false,
                             );
@@ -273,14 +277,18 @@ impl SchedulerMachine {
                             changed = list::move_focus(
                                 &self.engine.program,
                                 &mut self.engine.objects,
+                                &self.engine.midp_arena,
                                 current,
                                 true,
                             );
                         }
                         -5 | 53 => {
-                            if let Some(lv) =
-                                list::view(&self.engine.program, &self.engine.objects, current)
-                            {
+                            if let Some(lv) = list::view(
+                                &self.engine.program,
+                                &self.engine.objects,
+                                &self.engine.midp_arena,
+                                current,
+                            ) {
                                 if !lv.choices.is_empty() {
                                     let index = lv.focus;
                                     let listener =
@@ -302,6 +310,7 @@ impl SchedulerMachine {
                         scroll = list::paint(
                             &self.engine.program,
                             &self.engine.objects,
+                            &self.engine.midp_arena,
                             current,
                             &mut ui.screen,
                             scroll,
@@ -318,7 +327,7 @@ impl SchedulerMachine {
             }
             return Ok(());
         }
-        if form::get(&self.engine.objects, current).is_some() {
+        if form::get(&self.engine.objects, &self.engine.midp_arena, current).is_some() {
             return self.pump_form_custom_items(ui, current, previous_visible, handler);
         }
         if displayable::is_screen_instance(
@@ -330,6 +339,7 @@ impl SchedulerMachine {
             let key = displayable::screen_paint_key(
                 &self.engine.program,
                 &self.engine.objects,
+                &self.engine.midp_arena,
                 current,
                 scroll,
             );
@@ -339,6 +349,7 @@ impl SchedulerMachine {
                 let (painted, clamped) = displayable::paint_screen_instance(
                     &self.engine.program,
                     &self.engine.objects,
+                    &self.engine.midp_arena,
                     current,
                     &mut ui.screen,
                     scroll,
@@ -356,6 +367,7 @@ impl SchedulerMachine {
                         let (painted, clamped) = displayable::paint_screen_instance(
                             &self.engine.program,
                             &self.engine.objects,
+                            &self.engine.midp_arena,
                             current,
                             &mut ui.screen,
                             requested,
@@ -367,6 +379,7 @@ impl SchedulerMachine {
                     } else if let Some(next_units) = displayable::text_box_key_edit(
                         &self.engine.program,
                         &self.engine.objects,
+                        &self.engine.midp_arena,
                         current,
                         code,
                     ) {
@@ -387,6 +400,7 @@ impl SchedulerMachine {
                                 if displayable::write_text_box_string(
                                     &self.engine.program,
                                     &mut self.engine.objects,
+                                    &mut self.engine.midp_arena,
                                     current,
                                     value_id,
                                 ) {
@@ -394,6 +408,7 @@ impl SchedulerMachine {
                                     let (painted, clamped) = displayable::paint_screen_instance(
                                         &self.engine.program,
                                         &self.engine.objects,
+                                        &self.engine.midp_arena,
                                         current,
                                         &mut ui.screen,
                                         scroll,

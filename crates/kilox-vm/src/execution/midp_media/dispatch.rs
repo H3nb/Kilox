@@ -27,7 +27,8 @@ impl IntMachine {
         argument: Value,
         now: u64,
     ) -> Result<Option<Value>, StringFault> {
-        let state = get(&self.objects, receiver).ok_or(ExecutionError::InvalidHeapState)?;
+        let state = get(&self.objects, &self.midp_arena, receiver)
+            .ok_or(ExecutionError::InvalidHeapState)?;
         if state.phase == Phase::Closed {
             return match call {
                 Call::State => Ok(Some(Value::Int(Phase::Closed.guest_code()))),
@@ -221,12 +222,7 @@ impl IntMachine {
             }
             _ => {}
         }
-        let ObjectBody::Player(state) = &mut heap_object_mut(&mut self.objects, receiver)
-            .expect("validated Player")
-            .body
-        else {
-            unreachable!("PCM Player record");
-        };
+        let state = self.profile_player_mut(receiver).expect("validated Player");
         if call != Call::Close && state.deadline().is_some_and(|deadline| deadline <= now) {
             state.sync_due(now)?;
         } else {

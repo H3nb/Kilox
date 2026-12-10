@@ -81,11 +81,17 @@ impl IntMachine {
                 }
                 let slot = field.slot;
                 let normalized = field.normalize_store_value(value);
-                let cell = &mut self.objects[object_idx]
-                    .instance_fields_mut()
-                    .expect("validated instance field")[slot];
-                let previous = *cell;
-                *cell = normalized;
+                let previous = {
+                    let Some(fields) = self.profile_instance_fields_mut(receiver_id) else {
+                        self.outcome =
+                            MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
+                        return Some(Step::Failed(ExecutionError::UnsupportedClassOperation));
+                    };
+                    let cell = &mut fields[slot];
+                    let previous = *cell;
+                    *cell = normalized;
+                    previous
+                };
                 if self.incomplete_clean
                     && self.incomplete_scan_from < self.next_object_id
                     && is_incomplete_value(&self.objects, previous)
@@ -97,9 +103,14 @@ impl IntMachine {
                 frame.position += 1;
             } else {
                 let slot = field.slot;
-                let value = self.objects[object_idx]
-                    .instance_fields()
-                    .expect("validated instance field")[slot];
+                let Some(value) = self
+                    .profile_instance_fields(receiver_id)
+                    .map(|fields| fields[slot])
+                else {
+                    self.outcome =
+                        MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
+                    return Some(Step::Failed(ExecutionError::UnsupportedClassOperation));
+                };
                 let frame = &mut self.frames[current];
                 frame.stack[receiver_index] = value;
                 frame.position += 1;

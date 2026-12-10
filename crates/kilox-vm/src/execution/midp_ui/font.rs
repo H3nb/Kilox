@@ -4,10 +4,10 @@
 use super::lcdui;
 use crate::classfile::{ClassFile, Constant};
 use crate::execution::vm::{
-    distinct_objects_mut, error, field_reference, heap_object, ClassEnvironment, ClassId,
-    ExecutionError, FieldConstantValue, FieldProgram, GraphicsTarget, IntMachine, MidpObjectArena,
-    NativeFault, ObjectBody, ObjectRecord, PrepareError, PrepareErrorKind, Value, ValueType,
-    TAG_FONT,
+    error, field_reference, heap_object, profile_handle, ClassEnvironment, ClassId, ExecutionError,
+    FieldConstantValue, FieldProgram, GraphicsTarget, IntMachine, MidpObjectArena, NativeFault,
+    ObjectBody, ObjectRecord, PrepareError, PrepareErrorKind, Value, ValueType, TAG_FONT,
+    TAG_IMAGE,
 };
 use crate::graphics::text::{BitmapFont, TextError};
 use crate::graphics::Graphics;
@@ -405,18 +405,17 @@ impl IntMachine {
         receiver: usize,
         args: &[Value],
     ) -> Result<Option<Value>, NativeFault> {
-        let ObjectBody::Graphics {
-            target,
-            state,
-            font,
-        } = &self.objects[receiver].body
-        else {
-            unreachable!("validated Graphics");
+        let receiver_id = self.objects[receiver].id;
+        let (target, font) = {
+            let Some(graphics) = self.profile_graphics(receiver_id) else {
+                unreachable!("validated Graphics");
+            };
+            (graphics.target.clone(), graphics.font)
         };
         match call {
             TextCall::GetFont => {
                 return match font {
-                    Some(id) => Ok(Some(Value::Object(*id))),
+                    Some(id) => Ok(Some(Value::Object(id))),
                     None => self.font_object(FontSpec::default()).map(Some),
                 }
             }
@@ -426,10 +425,10 @@ impl IntMachine {
                 } else {
                     Some(self.objects[self.lcdui_index(args[0], ClassId::Font)?].id)
                 };
-                let ObjectBody::Graphics { font, .. } = &mut self.objects[receiver].body else {
+                let Some(graphics) = self.profile_graphics_mut(receiver_id) else {
                     unreachable!("validated Graphics");
                 };
-                *font = font_id;
+                graphics.font = font_id;
                 return Ok(None);
             }
             _ => {}
@@ -437,7 +436,7 @@ impl IntMachine {
 
         let spec = match font {
             None => FontSpec::default(),
-            Some(id) => heap_object(&self.objects, *id)
+            Some(id) => heap_object(&self.objects, id)
                 .and_then(|object| read_font(&self.midp_arena, object))
                 .ok_or(ExecutionError::UnsupportedClassOperation)?,
         };
@@ -456,10 +455,14 @@ impl IntMachine {
         };
 
         // Text rendering reads the current drawing state and mutates only the pixels.
-        let mut state = state.clone();
+        let mut state = {
+            let Some(graphics) = self.profile_graphics(receiver_id) else {
+                unreachable!("validated Graphics");
+            };
+            graphics.state.clone()
+        };
         let image = match target {
             GraphicsTarget::Image(id) => {
-                let id = *id;
                 Some((id, self.lcdui_index(Value::Object(id), ClassId::Image)?))
             }
             GraphicsTarget::Screen { .. } => None,
@@ -512,19 +515,18 @@ impl IntMachine {
                 }
             }
             self.sync_hd_image_for_cpu_write(image_id)?;
-            let (image, source) = if let Some(source) = source {
-                let (image, source) = distinct_objects_mut(&mut self.objects, image, source);
-                (image, Some(&*source))
-            } else {
-                (&mut self.objects[image], None)
-            };
-            let ObjectBody::Image(image) = &mut image.body else {
+            let (_, image_slot) = profile_handle(&self.objects[image].body)
+                .filter(|(tag, _)| *tag == TAG_IMAGE)
+                .unwrap_or_else(|| unreachable!("validated image"));
+            let Some(img) = self.midp_arena.image_mut(image_slot) else {
                 unreachable!("validated image");
             };
-            let graphics = image
+            let graphics = img
                 .bind_graphics(&mut state)
                 .map_err(lcdui::graphics_error)?;
-            let units = source.map(text_units).unwrap_or(&character);
+            let units = source
+                .map(|i| text_units(&self.objects[i]))
+                .unwrap_or(&character);
             draw(graphics, &units[selection])?;
         } else {
             let units = source

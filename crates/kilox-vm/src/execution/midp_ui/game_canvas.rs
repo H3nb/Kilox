@@ -4,8 +4,8 @@ use super::game_canvas_binding::GameCanvasCall;
 use super::lcdui::LcduiCall;
 use super::ui;
 use crate::execution::vm::{
-    heap_object, ClassId, ExecutionError, IntMachine, MachineOutcome, NativeFault, ObjectBody,
-    ObjectId, ObjectRecord, Step, Value,
+    heap_object, ClassId, ExecutionError, IntMachine, MachineOutcome, NativeFault, ObjectId, Step,
+    Value,
 };
 use crate::surface::{Point, Rect};
 
@@ -241,11 +241,14 @@ impl IntMachine {
                     }
                     if !flushed_hd {
                         self.sync_hd_image_for_read(buffer)?;
-                        let Some(ObjectRecord {
-                            body: ObjectBody::Image(image),
-                            ..
-                        }) = heap_object(&self.objects, buffer)
-                        else {
+                        let (_, image_slot) = crate::execution::vm::profile_handle(
+                            &heap_object(&self.objects, buffer)
+                                .ok_or(ExecutionError::InvalidHeapState)?
+                                .body,
+                        )
+                        .filter(|(tag, _)| *tag == crate::execution::vm::TAG_IMAGE)
+                        .ok_or(ExecutionError::InvalidHeapState)?;
+                        let Some(image) = self.midp_arena.image(image_slot) else {
                             return Err(ExecutionError::InvalidHeapState.into());
                         };
                         let ui = self.ui.as_mut().expect("existing UI");

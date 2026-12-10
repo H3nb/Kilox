@@ -110,7 +110,7 @@ fn large_user_instance_field_limit_rejects_without_heap_mutation() {
         machine.allocate_object(ClassId::User(0)).unwrap();
     }
     assert_eq!(
-        user_instance_field_slots(&machine.objects),
+        user_instance_field_slots(&machine.objects, &machine.midp_arena),
         Some(LARGE_MIDLET_HEAP_USER_INSTANCE_FIELD_SLOTS)
     );
     let object_count = machine.objects.len();
@@ -154,7 +154,7 @@ fn large_user_instance_field_pressure_collects_reclaimable_objects() {
         machine.engine.allocate_object(ClassId::User(0)).unwrap();
     }
     assert_eq!(
-        user_instance_field_slots(&machine.engine.objects),
+        user_instance_field_slots(&machine.engine.objects, &machine.engine.midp_arena),
         Some(LARGE_MIDLET_HEAP_USER_INSTANCE_FIELD_SLOTS)
     );
     assert_eq!(
@@ -162,10 +162,13 @@ fn large_user_instance_field_pressure_collects_reclaimable_objects() {
         SchedulerStep::GarbageCollected { objects: 32 }
     );
     assert_eq!(machine.object_count(), baseline_objects);
-    assert_eq!(user_instance_field_slots(&machine.engine.objects), Some(0));
+    assert_eq!(
+        user_instance_field_slots(&machine.engine.objects, &machine.engine.midp_arena),
+        Some(0)
+    );
     assert!(matches!(machine.step(), SchedulerStep::Advanced { .. }));
     assert_eq!(
-        user_instance_field_slots(&machine.engine.objects),
+        user_instance_field_slots(&machine.engine.objects, &machine.engine.midp_arena),
         Some(8_192)
     );
 }
@@ -236,7 +239,10 @@ fn large_reflective_allocation_pressure_collects_reclaimable_fields() {
         machine.step(),
         SchedulerStep::GarbageCollected { objects: 32 }
     );
-    assert_eq!(user_instance_field_slots(&machine.engine.objects), Some(0));
+    assert_eq!(
+        user_instance_field_slots(&machine.engine.objects, &machine.engine.midp_arena),
+        Some(0)
+    );
 
     let frame = machine.contexts[0].frames.last_mut().unwrap();
     frame.stack.clear();

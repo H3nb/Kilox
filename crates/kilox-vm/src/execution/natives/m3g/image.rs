@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use kilox_host::{RenderError3d, Renderer3d, Surface, TextureFormat3d};
+use kilox_host::{
+    RenderError3d, RenderTarget3d, RenderTargetId, Renderer3d, Surface, TextureFormat3d,
+};
 
 use crate::execution::vm::NativeFault;
 use crate::execution::vm::{
-    object_index, ArrayKind, ClassId, ExecutionError, IntMachine, ObjectBody, Value,
+    object_index, ArrayKind, ClassId, ExecutionError, GraphicsTarget, IntMachine, ObjectBody, Value,
 };
 
 use super::super::Renderer3dSlot;
@@ -186,4 +188,102 @@ pub(super) fn ensure_runtime(machine: &mut IntMachine) -> (&mut M3gRuntime, &mut
         .renderer_3d
         .get_or_insert_with(Renderer3dSlot::default_software);
     (rt, &mut **renderer)
+}
+
+pub(super) fn resolve_target(
+    machine: &mut IntMachine,
+    renderer: &mut dyn Renderer3d,
+    target: RenderTarget3d,
+    graphics: Value,
+    format: i32,
+    pixels: Value,
+) -> Result<(), NativeFault> {
+    if graphics == Value::Null {
+        let Value::Object(id) = pixels else {
+            return Err(ExecutionError::InvalidHeapState.into());
+        };
+        let (width, height) = target.dimensions();
+        let expected = RenderTarget3d::Offscreen {
+            id: RenderTargetId::M3gPixels(id.0),
+            width,
+            height,
+        };
+        if target != expected {
+            return Err(RenderError3d::TargetMismatch.into());
+        }
+        let idx = object_index(&machine.objects, id).ok_or(ExecutionError::InvalidHeapState)?;
+        let ObjectBody::ByteArray(bytes) = &mut machine.objects[idx].body else {
+            return Err(ExecutionError::InvalidHeapState.into());
+        };
+        let bpp = m3g_color_components(format)?;
+        if bytes.len() != width as usize * height as usize * bpp {
+            return Err(RenderError3d::InvalidTexture.into());
+        }
+        let mut surface =
+            Surface::new(width, height, 0).map_err(|_| RenderError3d::AllocationFailed)?;
+        renderer.end_target(target, Some(&mut surface))?;
+        encode_surface_to_m3g_image(&surface, bpp, bytes);
+        return Ok(());
+    }
+
+    let g_idx = machine.lcdui_index(graphics, ClassId::Graphics)?;
+    let place = {
+        let graphics_id = machine.objects[g_idx].id;
+        let Some(profile) = machine.profile_graphics(graphics_id) else {
+            return Err(ExecutionError::InvalidHeapState.into());
+        };
+        profile.target.clone()
+    };
+    let (actual, surface) = match place {
+        GraphicsTarget::Screen { .. } => {
+            let ui = machine.ui.as_mut().ok_or(RenderError3d::TargetMismatch)?;
+            let (width, height) = ui.screen.dimensions();
+            let actual = RenderTarget3d::Screen { width, height };
+            if actual != target {
+                return Err(RenderError3d::TargetMismatch.into());
+            }
+            if let Some(screen) = renderer.resident_screen() {
+                ui.flush_screen_layer(screen)?;
+                screen.end_3d(target)?;
+                ui.mark_screen_rendered();
+                return Ok(());
+            }
+            (actual, &mut ui.screen)
+        }
+        GraphicsTarget::Image(image_id) => {
+            let index = machine.lcdui_index(Value::Object(image_id), ClassId::Image)?;
+            let image_slot =
+                match crate::execution::vm::profile_handle(&machine.objects[index].body) {
+                    Some((crate::execution::vm::TAG_IMAGE, slot)) => slot,
+                    _ => return Err(ExecutionError::InvalidHeapState.into()),
+                };
+            let Some(image) = machine.midp_arena.image_mut(image_slot) else {
+                return Err(ExecutionError::InvalidHeapState.into());
+            };
+            let (width, height) = image.surface().dimensions();
+            let actual = RenderTarget3d::Offscreen {
+                id: RenderTargetId::LcduiImage(image_id.0),
+                width,
+                height,
+            };
+            if target != actual {
+                return Err(RenderError3d::TargetMismatch.into());
+            }
+            (
+                actual,
+                image
+                    .render_surface()
+                    .ok_or(RenderError3d::TargetMismatch)?,
+            )
+        }
+    };
+    if target != actual {
+        return Err(RenderError3d::TargetMismatch.into());
+    }
+    renderer.end_target(target, Some(surface))?;
+    for px in surface.pixels_mut_preserving_opacity() {
+        *px |= 0xff00_0000;
+    }
+    surface.set_known_opaque(true);
+    Ok(())
 }

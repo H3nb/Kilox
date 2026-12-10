@@ -160,9 +160,13 @@ fn draw(
         return Ok(false);
     };
     let renderer = renderer.for_mascot(target.place);
-    let ObjectBody::Graphics { state: lcd, .. } = body(machine, graphics)? else {
+    let Value::Object(graphics_id) = graphics else {
         return Ok(false);
     };
+    let Some(lcd_profile) = machine.profile_graphics(graphics_id) else {
+        return Err(ExecutionError::InvalidHeapState);
+    };
+    let lcd = &lcd_profile.state;
     let state: &[i32; 39] = ints(machine, state)?
         .try_into()
         .map_err(|_| ExecutionError::InvalidHeapState)?;

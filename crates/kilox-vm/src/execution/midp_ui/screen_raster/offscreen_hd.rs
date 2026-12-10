@@ -7,9 +7,7 @@ use kilox_graphics::graphics::{
 use kilox_host::{DrawCommand2d, FontSpec, Point, Renderer3d, Shape2d};
 
 use super::super::{font::text_error, lcdui::graphics_error};
-use crate::execution::vm::{
-    object_index, ExecutionError, IntMachine, NativeFault, ObjectBody, ObjectId,
-};
+use crate::execution::vm::{object_index, ExecutionError, IntMachine, NativeFault, ObjectId};
 
 fn argb(state: &GraphicsState) -> u32 {
     state.color() | (u32::from(state.alpha()) << 24)
@@ -43,9 +41,13 @@ impl IntMachine {
             return Ok(());
         };
         if let Some(index) = object_index(&self.objects, id) {
-            if let ObjectBody::Image(image) = &mut self.objects[index].body {
-                if let Some(surface) = image.render_surface() {
-                    let _ = screen.read_offscreen(id.0, surface)?;
+            if let Some((crate::execution::vm::TAG_IMAGE, slot)) =
+                crate::execution::vm::profile_handle(&self.objects[index].body)
+            {
+                if let Some(image) = self.midp_arena.image_mut(slot) {
+                    if let Some(surface) = image.render_surface() {
+                        let _ = screen.read_offscreen(id.0, surface)?;
+                    }
                 }
             }
         }
@@ -111,7 +113,15 @@ impl IntMachine {
         else {
             return Ok(false);
         };
-        let ObjectBody::Image(image) = &self.objects[target_index].body else {
+        let Some((tag, image_slot)) =
+            crate::execution::vm::profile_handle(&self.objects[target_index].body)
+        else {
+            return Ok(false);
+        };
+        if tag != crate::execution::vm::TAG_IMAGE {
+            return Ok(false);
+        }
+        let Some(image) = self.midp_arena.image(image_slot) else {
             return Ok(false);
         };
         if !image.is_mutable() {
@@ -159,7 +169,15 @@ impl IntMachine {
         else {
             return Ok(false);
         };
-        let ObjectBody::Image(image) = &self.objects[target_index].body else {
+        let Some((tag, image_slot)) =
+            crate::execution::vm::profile_handle(&self.objects[target_index].body)
+        else {
+            return Ok(false);
+        };
+        if tag != crate::execution::vm::TAG_IMAGE {
+            return Ok(false);
+        }
+        let Some(image) = self.midp_arena.image(image_slot) else {
             return Ok(false);
         };
         if !image.is_mutable() {
@@ -208,9 +226,19 @@ impl IntMachine {
         else {
             return Ok(false);
         };
-        let (ObjectBody::Image(dst_img), ObjectBody::Image(src_img)) = (
-            &self.objects[target_index].body,
-            &self.objects[source_index].body,
+        let dst_slot = match crate::execution::vm::profile_handle(&self.objects[target_index].body)
+        {
+            Some((crate::execution::vm::TAG_IMAGE, slot)) => slot,
+            _ => return Ok(false),
+        };
+        let src_slot = match crate::execution::vm::profile_handle(&self.objects[source_index].body)
+        {
+            Some((crate::execution::vm::TAG_IMAGE, slot)) => slot,
+            _ => return Ok(false),
+        };
+        let (Some(dst_img), Some(src_img)) = (
+            self.midp_arena.image(dst_slot),
+            self.midp_arena.image(src_slot),
         ) else {
             return Ok(false);
         };
@@ -282,7 +310,12 @@ impl IntMachine {
         else {
             return Ok(false);
         };
-        let ObjectBody::Image(src_img) = &self.objects[source_index].body else {
+        let src_slot = match crate::execution::vm::profile_handle(&self.objects[source_index].body)
+        {
+            Some((crate::execution::vm::TAG_IMAGE, slot)) => slot,
+            _ => return Ok(false),
+        };
+        let Some(src_img) = self.midp_arena.image(src_slot) else {
             return Ok(false);
         };
         let Some(cmd) = state

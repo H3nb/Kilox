@@ -2,8 +2,8 @@
 use crate::execution::midp_ui::lcdui::graphics_error;
 use crate::execution::midp_ui::screen_raster::SurfaceBlit;
 use crate::execution::vm::{
-    distinct_objects_mut, object_index, ClassId, ExecutionError, GraphicsTarget, IntMachine,
-    NativeFault, ObjectBody, ObjectRecord, Value,
+    object_index, ClassId, ExecutionError, GraphicsTarget, IntMachine, NativeFault, ObjectBody,
+    Value,
 };
 use crate::graphics::image::RasterImage;
 use crate::graphics::nokia::{IntPixelFormat, Manipulation, NokiaError, ShortPixelFormat};
@@ -24,10 +24,16 @@ pub(in crate::execution::natives) fn create_image(
     machine.reserve_lcdui_object()?;
     let surface = Surface::new(width as u32, height as u32, argb).map_err(surface_fault)?;
     let image = RasterImage::from_surface(surface, true);
-    Ok(Some(machine.commit_lcdui_object(
-        ClassId::Image,
-        ObjectBody::Image(image),
-    )))
+    Ok(Some({
+        let slot = machine.midp_arena.insert_image(image);
+        machine.commit_lcdui_object(
+            ClassId::Image,
+            ObjectBody::ProfileHandle {
+                tag: crate::execution::vm::TAG_IMAGE,
+                slot,
+            },
+        )
+    }))
 }
 
 pub(in crate::execution::natives) fn set_argb_color(
@@ -36,10 +42,11 @@ pub(in crate::execution::natives) fn set_argb_color(
 ) -> Result<Option<Value>, NativeFault> {
     let g_idx = local_graphics(machine, frame_index, 0)?;
     let argb = local_int(machine, frame_index, 1)? as u32;
-    let ObjectBody::Graphics { state, .. } = &mut machine.objects[g_idx].body else {
+    let graphics_id = machine.objects[g_idx].id;
+    let Some(graphics) = machine.profile_graphics_mut(graphics_id) else {
         return Err(ExecutionError::InvalidHeapState.into());
     };
-    state.set_argb_color(argb);
+    graphics.state.set_argb_color(argb);
     Ok(None)
 }
 
@@ -48,10 +55,11 @@ pub(in crate::execution::natives) fn get_alpha_component(
     frame_index: usize,
 ) -> Result<Option<Value>, NativeFault> {
     let g_idx = local_graphics(machine, frame_index, 0)?;
-    let ObjectBody::Graphics { state, .. } = &machine.objects[g_idx].body else {
+    let graphics_id = machine.objects[g_idx].id;
+    let Some(graphics) = machine.profile_graphics(graphics_id) else {
         return Err(ExecutionError::InvalidHeapState.into());
     };
-    Ok(Some(Value::Int(i32::from(state.alpha()))))
+    Ok(Some(Value::Int(i32::from(graphics.state.alpha()))))
 }
 
 pub(in crate::execution::natives) fn draw_image(
@@ -68,21 +76,29 @@ pub(in crate::execution::natives) fn draw_image(
     let manipulation =
         Manipulation::try_from(local_int(machine, frame_index, 5)?).map_err(nokia_fault)?;
 
-    let target = match &machine.objects[g_idx].body {
-        ObjectBody::Graphics { target, .. } => target.clone(),
-        _ => return Err(ExecutionError::InvalidHeapState.into()),
+    let target = {
+        let graphics_id = machine.objects[g_idx].id;
+        let Some(graphics) = machine.profile_graphics(graphics_id) else {
+            return Err(ExecutionError::InvalidHeapState.into());
+        };
+        graphics.target.clone()
     };
     match target {
         GraphicsTarget::Screen { .. } => {
             let source_id = machine.objects[img_idx].id;
             if machine.is_hd_image(source_id) {
-                let (w, h) = match &machine.objects[img_idx].body {
-                    ObjectBody::Image(img) => img.surface().dimensions(),
-                    _ => return Err(ExecutionError::InvalidHeapState.into()),
+                let (w, h) = {
+                    let Some(img) = machine.profile_image(source_id) else {
+                        return Err(ExecutionError::InvalidHeapState.into());
+                    };
+                    img.surface().dimensions()
                 };
-                let state_copy = match &machine.objects[g_idx].body {
-                    ObjectBody::Graphics { state, .. } => state.clone(),
-                    _ => return Err(ExecutionError::InvalidHeapState.into()),
+                let state_copy = {
+                    let graphics_id = machine.objects[g_idx].id;
+                    let Some(graphics) = machine.profile_graphics(graphics_id) else {
+                        return Err(ExecutionError::InvalidHeapState.into());
+                    };
+                    graphics.state.clone()
                 };
                 if machine.try_draw_screen_hd_blit(
                     img_idx,
@@ -102,10 +118,19 @@ pub(in crate::execution::natives) fn draw_image(
                 }
                 machine.sync_hd_image_for_read(source_id)?;
             }
-            let (graphics_obj, source_obj) =
-                distinct_objects_mut(&mut machine.objects, g_idx, img_idx);
-            let (ObjectBody::Graphics { state, .. }, ObjectBody::Image(source)) =
-                (&mut graphics_obj.body, &source_obj.body)
+            let graphics_slot =
+                match crate::execution::vm::profile_handle(&machine.objects[g_idx].body) {
+                    Some((crate::execution::vm::TAG_GRAPHICS, slot)) => slot,
+                    _ => return Err(ExecutionError::InvalidHeapState.into()),
+                };
+            let source_slot =
+                match crate::execution::vm::profile_handle(&machine.objects[img_idx].body) {
+                    Some((crate::execution::vm::TAG_IMAGE, slot)) => slot,
+                    _ => return Err(ExecutionError::InvalidHeapState.into()),
+                };
+            let Some((state, source)) = machine
+                .midp_arena
+                .bind_graphics_state_and_image(graphics_slot, source_slot)
             else {
                 return Err(ExecutionError::InvalidHeapState.into());
             };
@@ -127,9 +152,12 @@ pub(in crate::execution::natives) fn draw_image(
             let target_idx = machine.lcdui_index(Value::Object(target_id), ClassId::Image)?;
             if target_idx == img_idx {
                 machine.sync_hd_image_for_cpu_write(target_id)?;
-                let source_snapshot = match &machine.objects[img_idx].body {
-                    ObjectBody::Image(img) => img.surface().clone(),
-                    _ => return Err(ExecutionError::InvalidHeapState.into()),
+                let source_snapshot = {
+                    let source_id = machine.objects[img_idx].id;
+                    let Some(img) = machine.profile_image(source_id) else {
+                        return Err(ExecutionError::InvalidHeapState.into());
+                    };
+                    img.surface().clone()
                 };
                 with_graphics(machine, g_idx, false, |graphics| {
                     graphics
@@ -138,13 +166,18 @@ pub(in crate::execution::natives) fn draw_image(
                 })?;
             } else {
                 let source_id = machine.objects[img_idx].id;
-                let (w, h) = match &machine.objects[img_idx].body {
-                    ObjectBody::Image(img) => img.surface().dimensions(),
-                    _ => return Err(ExecutionError::InvalidHeapState.into()),
+                let (w, h) = {
+                    let Some(img) = machine.profile_image(source_id) else {
+                        return Err(ExecutionError::InvalidHeapState.into());
+                    };
+                    img.surface().dimensions()
                 };
-                let state_copy = match &machine.objects[g_idx].body {
-                    ObjectBody::Graphics { state, .. } => state.clone(),
-                    _ => return Err(ExecutionError::InvalidHeapState.into()),
+                let state_copy = {
+                    let graphics_id = machine.objects[g_idx].id;
+                    let Some(graphics) = machine.profile_graphics(graphics_id) else {
+                        return Err(ExecutionError::InvalidHeapState.into());
+                    };
+                    graphics.state.clone()
                 };
                 if machine.try_draw_image_blit_hd(
                     target_idx,
@@ -166,17 +199,25 @@ pub(in crate::execution::natives) fn draw_image(
                 }
                 machine.sync_hd_image_for_read(source_id)?;
                 machine.sync_hd_image_for_cpu_write(target_id)?;
-                let (graphics_obj, target_obj, source_obj) =
-                    distinct_three_objects_mut(&mut machine.objects, g_idx, target_idx, img_idx)?;
-                let (
-                    ObjectBody::Graphics { state, .. },
-                    ObjectBody::Image(target_img),
-                    ObjectBody::Image(source_img),
-                ) = (
-                    &mut graphics_obj.body,
-                    &mut target_obj.body,
-                    &source_obj.body,
-                )
+                let graphics_slot =
+                    match crate::execution::vm::profile_handle(&machine.objects[g_idx].body) {
+                        Some((crate::execution::vm::TAG_GRAPHICS, slot)) => slot,
+                        _ => return Err(ExecutionError::InvalidHeapState.into()),
+                    };
+                let target_slot =
+                    match crate::execution::vm::profile_handle(&machine.objects[target_idx].body) {
+                        Some((crate::execution::vm::TAG_IMAGE, slot)) => slot,
+                        _ => return Err(ExecutionError::InvalidHeapState.into()),
+                    };
+                let source_slot =
+                    match crate::execution::vm::profile_handle(&machine.objects[img_idx].body) {
+                        Some((crate::execution::vm::TAG_IMAGE, slot)) => slot,
+                        _ => return Err(ExecutionError::InvalidHeapState.into()),
+                    };
+                let Some((state, target_img, source_img)) =
+                    machine
+                        .midp_arena
+                        .bind_draw_target(graphics_slot, target_slot, source_slot)
                 else {
                     return Err(ExecutionError::InvalidHeapState.into());
                 };
@@ -188,34 +229,6 @@ pub(in crate::execution::natives) fn draw_image(
         }
     }
     Ok(None)
-}
-
-pub(super) fn distinct_three_objects_mut(
-    objects: &mut [ObjectRecord],
-    a: usize,
-    b: usize,
-    c: usize,
-) -> Result<(&mut ObjectRecord, &mut ObjectRecord, &mut ObjectRecord), ExecutionError> {
-    if a == b || a == c || b == c {
-        return Err(ExecutionError::InvalidHeapState);
-    }
-    let mut order = [a, b, c];
-    order.sort_unstable();
-    let (low, rest) = objects.split_at_mut(order[1]);
-    let (mid, high) = rest.split_at_mut(order[2] - order[1]);
-    let mut refs = [
-        Some(&mut low[order[0]]),
-        Some(&mut mid[0]),
-        Some(&mut high[0]),
-    ];
-    let mut take = |idx: usize| -> Result<&mut ObjectRecord, ExecutionError> {
-        let pos = order
-            .iter()
-            .position(|&candidate| candidate == idx)
-            .ok_or(ExecutionError::InvalidHeapState)?;
-        refs[pos].take().ok_or(ExecutionError::InvalidHeapState)
-    };
-    Ok((take(a)?, take(b)?, take(c)?))
 }
 
 pub(in crate::execution::natives) fn draw_triangle(
@@ -237,12 +250,20 @@ pub(in crate::execution::natives) fn draw_triangle(
     };
     let argb = local_int(machine, frame_index, 7)? as u32;
     let fill = local_int(machine, frame_index, 8)? != 0;
-    if let ObjectBody::Graphics {
-        state,
-        target: GraphicsTarget::Screen { .. },
-        ..
-    } = &mut machine.objects[g_idx].body
-    {
+    let graphics_id = machine.objects[g_idx].id;
+    let is_screen = machine
+        .profile_graphics(graphics_id)
+        .is_some_and(|graphics| matches!(graphics.target, GraphicsTarget::Screen { .. }));
+    if is_screen {
+        let graphics_slot = match crate::execution::vm::profile_handle(&machine.objects[g_idx].body)
+        {
+            Some((crate::execution::vm::TAG_GRAPHICS, slot)) => slot,
+            _ => return Err(ExecutionError::InvalidHeapState.into()),
+        };
+        let Some(graphics) = machine.midp_arena.graphics_mut(graphics_slot) else {
+            return Err(ExecutionError::InvalidHeapState.into());
+        };
+        let state = &mut graphics.state;
         let shape = if fill {
             kilox_host::Shape2d::FillTriangle([a, b, c])
         } else {
@@ -455,9 +476,12 @@ pub(super) fn with_graphics(
     read: bool,
     action: impl FnOnce(&mut Graphics<'_>) -> Result<(), NativeFault>,
 ) -> Result<(), NativeFault> {
-    let target = match &machine.objects[g_idx].body {
-        ObjectBody::Graphics { target, .. } => target.clone(),
-        _ => return Err(ExecutionError::InvalidHeapState.into()),
+    let target = {
+        let graphics_id = machine.objects[g_idx].id;
+        let Some(graphics) = machine.profile_graphics(graphics_id) else {
+            return Err(ExecutionError::InvalidHeapState.into());
+        };
+        graphics.target.clone()
     };
     match target {
         GraphicsTarget::Image(image_id) => {
@@ -467,10 +491,19 @@ pub(super) fn with_graphics(
                 machine.sync_hd_image_for_cpu_write(image_id)?;
             }
             let img_idx = machine.lcdui_index(Value::Object(image_id), ClassId::Image)?;
-            let (graphics_obj, image_obj) =
-                distinct_objects_mut(&mut machine.objects, g_idx, img_idx);
-            let (ObjectBody::Graphics { state, .. }, ObjectBody::Image(image)) =
-                (&mut graphics_obj.body, &mut image_obj.body)
+            let graphics_slot =
+                match crate::execution::vm::profile_handle(&machine.objects[g_idx].body) {
+                    Some((crate::execution::vm::TAG_GRAPHICS, slot)) => slot,
+                    _ => return Err(ExecutionError::InvalidHeapState.into()),
+                };
+            let image_slot =
+                match crate::execution::vm::profile_handle(&machine.objects[img_idx].body) {
+                    Some((crate::execution::vm::TAG_IMAGE, slot)) => slot,
+                    _ => return Err(ExecutionError::InvalidHeapState.into()),
+                };
+            let Some((state, image)) = machine
+                .midp_arena
+                .bind_graphics_and_image_mut(graphics_slot, image_slot)
             else {
                 return Err(ExecutionError::InvalidHeapState.into());
             };
@@ -478,9 +511,15 @@ pub(super) fn with_graphics(
             action(&mut graphics)
         }
         GraphicsTarget::Screen { .. } => {
-            let ObjectBody::Graphics { state, .. } = &mut machine.objects[g_idx].body else {
+            let graphics_slot =
+                match crate::execution::vm::profile_handle(&machine.objects[g_idx].body) {
+                    Some((crate::execution::vm::TAG_GRAPHICS, slot)) => slot,
+                    _ => return Err(ExecutionError::InvalidHeapState.into()),
+                };
+            let Some(graphics_profile) = machine.midp_arena.graphics_mut(graphics_slot) else {
                 return Err(ExecutionError::InvalidHeapState.into());
             };
+            let state = &mut graphics_profile.state;
             let Some(ui) = machine.ui.as_mut() else {
                 return Err(ExecutionError::InvalidHeapState.into());
             };

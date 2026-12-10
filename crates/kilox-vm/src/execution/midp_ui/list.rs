@@ -5,7 +5,7 @@
 use super::{choice, form, form_render, ui::displayable};
 use crate::execution::vm::{
     heap_object, heap_object_mut, ClassEnvironment, ClassId, ExecutionError, IntProgram,
-    ObjectBody, ObjectId, ObjectRecord, Value,
+    MidpObjectArena, ObjectBody, ObjectId, ObjectRecord, Value,
 };
 use crate::graphics::image::RasterImage;
 use crate::surface::Surface;
@@ -64,6 +64,7 @@ pub(super) fn is_list(
 pub(super) fn view<'a>(
     program: &IntProgram,
     objects: &'a [ObjectRecord],
+    arena: &MidpObjectArena,
     id: ObjectId,
 ) -> Option<ListView<'a>> {
     if !is_list(&program.class_environment, objects, id) {
@@ -89,7 +90,7 @@ pub(super) fn view<'a>(
         Some(Value::Int(v)) if v >= 0 => (v as usize).min(choices.len().saturating_sub(1)),
         _ => 0,
     };
-    let title = form::string(objects, displayable::get_title(program, objects, id));
+    let title = form::string(objects, displayable::get_title(program, objects, arena, id));
     Some(ListView {
         title,
         choices,
@@ -125,10 +126,11 @@ pub(super) fn set_focus(
 pub(super) fn move_focus(
     program: &IntProgram,
     objects: &mut [ObjectRecord],
+    arena: &MidpObjectArena,
     id: ObjectId,
     forward: bool,
 ) -> bool {
-    let Some((old, next, implicit)) = view(program, objects, id).map(|lv| {
+    let Some((old, next, implicit)) = view(program, objects, arena, id).map(|lv| {
         let next = if forward {
             lv.focus
                 .saturating_add(1)
@@ -155,11 +157,13 @@ pub(super) fn move_focus(
 pub(super) fn paint(
     program: &IntProgram,
     objects: &[ObjectRecord],
+    arena: &MidpObjectArena,
     id: ObjectId,
     screen: &mut Surface,
     current_scroll: u32,
 ) -> Result<u32, ExecutionError> {
-    let state = view(program, objects, id).ok_or(ExecutionError::UnsupportedClassOperation)?;
+    let state =
+        view(program, objects, arena, id).ok_or(ExecutionError::UnsupportedClassOperation)?;
     let count = state.choices.len();
     let choices = state.choices;
     let rows = (0..count).map(|index| form_render::ItemRow {
@@ -170,7 +174,7 @@ pub(super) fn paint(
             kind: choices.kind,
             selected: choices.is_selected(index).unwrap_or(false),
             image: choices
-                .element_image(objects, index)
+                .element_image(objects, arena, index)
                 .map(RasterImage::surface),
             wrap: choices.fit == 1,
             focused: state.focus == index,

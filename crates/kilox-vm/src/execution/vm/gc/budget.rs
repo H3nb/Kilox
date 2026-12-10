@@ -278,12 +278,20 @@ pub(in crate::execution) fn allocation_need(
             if call == LcduiCall::CreateImageCopy {
                 let count = call.parameters().len();
                 let args = frame.stack.get(frame.stack.len().checked_sub(count)?..)?;
-                return Some(lcdui::copy_image_allocation(args, objects));
+                return Some(lcdui::copy_image_allocation(
+                    args,
+                    objects,
+                    &machine.midp_arena,
+                ));
             }
             if call == LcduiCall::CreateImageRegion {
                 let count = call.parameters().len();
                 let args = frame.stack.get(frame.stack.len().checked_sub(count)?..)?;
-                return Some(lcdui::region_image_allocation(args, objects));
+                return Some(lcdui::region_image_allocation(
+                    args,
+                    objects,
+                    &machine.midp_arena,
+                ));
             }
             if call == LcduiCall::Ui(super::super::ui::UiCall::GetKeyName) {
                 return Some(AllocationNeed::String(32));
@@ -377,9 +385,12 @@ pub(in crate::execution) fn under_pressure(engine: &IntMachine, need: Allocation
                     .and_then(|used| used.checked_add(requested))
                     .is_none_or(|total| total > limit)
             }),
-        AllocationNeed::Audio(bytes) => {
-            media::audio_under_pressure_for_players(&engine.objects, &engine.player_objects, bytes)
-        }
+        AllocationNeed::Audio(bytes) => media::audio_under_pressure_for_players(
+            &engine.objects,
+            &engine.midp_arena,
+            &engine.player_objects,
+            bytes,
+        ),
         AllocationNeed::String(requested) => string_under_pressure(engine, requested),
         AllocationNeed::ArrayStringBatch {
             array_bytes,

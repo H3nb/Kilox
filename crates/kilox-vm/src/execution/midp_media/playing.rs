@@ -3,43 +3,48 @@
 use kilox_host::audio::MAX_DECODED_AUDIO_BYTES;
 
 use crate::execution::vm::{
-    heap_object, heap_object_mut, ExecutionError, HostObjectHandle, ObjectBody, ObjectId,
-    ObjectRecord, SchedulerMachine,
+    heap_object, profile_handle, ExecutionError, HostObjectHandle, MidpObjectArena, ObjectId,
+    ObjectRecord, SchedulerMachine, TAG_PLAYER,
 };
 
 use super::midi_device::LiveMidiEvent;
 use super::player::{MediaClip, Phase, Player};
 
-pub(in crate::execution) fn get(objects: &[ObjectRecord], id: ObjectId) -> Option<&Player> {
-    match &heap_object(objects, id)?.body {
-        ObjectBody::Player(state) => Some(state),
-        _ => None,
-    }
+fn player_slot(objects: &[ObjectRecord], id: ObjectId) -> Option<u32> {
+    let (tag, slot) = profile_handle(&heap_object(objects, id)?.body)?;
+    (tag == TAG_PLAYER).then_some(slot)
+}
+
+pub(in crate::execution) fn get<'a>(
+    objects: &'a [ObjectRecord],
+    arena: &'a MidpObjectArena,
+    id: ObjectId,
+) -> Option<&'a Player> {
+    arena.player(player_slot(objects, id)?)
 }
 
 pub(in crate::execution) fn player_deadlines<'a>(
     objects: &'a [ObjectRecord],
+    arena: &'a MidpObjectArena,
     player_objects: &'a [ObjectId],
 ) -> impl Iterator<Item = u64> + 'a {
-    player_objects.iter().filter_map(move |&id| {
-        let ObjectBody::Player(player) = &heap_object(objects, id)?.body else {
-            return None;
-        };
-        player.deadline()
-    })
+    player_objects
+        .iter()
+        .filter_map(move |&id| get(objects, arena, id))
+        .filter_map(|player| player.deadline())
 }
 
 pub(in crate::execution) fn finish_due(
     objects: &mut [ObjectRecord],
+    arena: &mut MidpObjectArena,
     player_objects: &[ObjectId],
     now: u64,
 ) -> Result<(), ExecutionError> {
     for &id in player_objects {
-        if let Some(ObjectRecord {
-            body: ObjectBody::Player(player),
-            ..
-        }) = heap_object_mut(objects, id)
-        {
+        let Some(slot) = player_slot(objects, id) else {
+            continue;
+        };
+        if let Some(player) = arena.player_mut(slot) {
             if player.deadline().is_some_and(|deadline| deadline <= now) {
                 player.sync_due(now)?;
             }
@@ -50,12 +55,12 @@ pub(in crate::execution) fn finish_due(
 
 pub(in crate::execution) fn has_playing(
     objects: &[ObjectRecord],
+    arena: &MidpObjectArena,
     player_objects: &[ObjectId],
 ) -> bool {
-    player_objects.iter().any(|&id| {
-        heap_object(objects, id)
-            .is_some_and(|object| matches!(&object.body, ObjectBody::Player(player) if player.phase == Phase::Started))
-    })
+    player_objects
+        .iter()
+        .any(|&id| get(objects, arena, id).is_some_and(|player| player.phase == Phase::Started))
 }
 
 /// Interleaved PCM and the current playback offset on the session clock.
@@ -179,10 +184,7 @@ impl PlayingAudio<'_> {
 impl SchedulerMachine {
     pub fn playing_audio(&self, now: u64) -> impl Iterator<Item = PlayingAudio<'_>> {
         self.engine.player_objects.iter().filter_map(move |&id| {
-            let object = heap_object(&self.engine.objects, id)?;
-            let ObjectBody::Player(player) = &object.body else {
-                return None;
-            };
+            let player = self.engine.profile_player(id)?;
             let (position, remaining_passes, active) = player.project(now);
             let clip = player
                 .clip
@@ -205,10 +207,7 @@ impl SchedulerMachine {
 
     pub fn playing_midi(&self, now: u64) -> impl Iterator<Item = PlayingMidi<'_>> {
         self.engine.player_objects.iter().filter_map(move |&id| {
-            let object = heap_object(&self.engine.objects, id)?;
-            let ObjectBody::Player(player) = &object.body else {
-                return None;
-            };
+            let player = self.engine.profile_player(id)?;
             let (position_nanos, remaining_passes, active) = player.project(now);
             let Some(MediaClip::Midi(midi)) = player.clip.as_ref().filter(|_| active) else {
                 return None;
@@ -233,10 +232,7 @@ impl SchedulerMachine {
 
     pub fn playing_mp3(&self, now: u64) -> impl Iterator<Item = PlayingMp3<'_>> {
         self.engine.player_objects.iter().filter_map(move |&id| {
-            let object = heap_object(&self.engine.objects, id)?;
-            let ObjectBody::Player(player) = &object.body else {
-                return None;
-            };
+            let player = self.engine.profile_player(id)?;
             let (position_nanos, remaining_passes, active) = player.project(now);
             let Some(MediaClip::Mp3(mp3)) = player.clip.as_ref().filter(|_| active) else {
                 return None;
@@ -259,10 +255,7 @@ impl SchedulerMachine {
 
     pub fn playing_aac(&self, now: u64) -> impl Iterator<Item = PlayingAac<'_>> {
         self.engine.player_objects.iter().filter_map(move |&id| {
-            let object = heap_object(&self.engine.objects, id)?;
-            let ObjectBody::Player(player) = &object.body else {
-                return None;
-            };
+            let player = self.engine.profile_player(id)?;
             let (position_nanos, remaining_passes, active) = player.project(now);
             let Some(MediaClip::Aac(aac)) = player.clip.as_ref().filter(|_| active) else {
                 return None;
@@ -286,10 +279,7 @@ impl SchedulerMachine {
 
     pub fn playing_live_midi(&self, now: u64) -> impl Iterator<Item = PlayingLiveMidi<'_>> {
         self.engine.player_objects.iter().filter_map(move |&id| {
-            let object = heap_object(&self.engine.objects, id)?;
-            let ObjectBody::Player(player) = &object.body else {
-                return None;
-            };
+            let player = self.engine.profile_player(id)?;
             let (_, _, active) = player.project(now);
             if !active || !player.is_midi_device() {
                 return None;
@@ -309,13 +299,10 @@ impl SchedulerMachine {
         &mut self,
         mut delivered: impl FnMut(HostObjectHandle) -> u64,
     ) {
-        for &id in &self.engine.player_objects {
+        for index in 0..self.engine.player_objects.len() {
+            let id = self.engine.player_objects[index];
             let handle = self.engine.host_handle(id);
-            if let Some(ObjectRecord {
-                body: ObjectBody::Player(player),
-                ..
-            }) = heap_object_mut(&mut self.engine.objects, id)
-            {
+            if let Some(player) = self.engine.profile_player_mut(id) {
                 if let Some(midi) = &mut player.midi_state {
                     midi.acknowledge(delivered(handle));
                 }
@@ -324,64 +311,78 @@ impl SchedulerMachine {
     }
 
     pub fn stop_audio(&mut self, now: u64) {
-        for &id in &self.engine.player_objects {
-            if let Some(ObjectRecord {
-                body: ObjectBody::Player(player),
-                ..
-            }) = heap_object_mut(&mut self.engine.objects, id)
-            {
+        for index in 0..self.engine.player_objects.len() {
+            let id = self.engine.player_objects[index];
+            if let Some(player) = self.engine.profile_player_mut(id) {
                 player.stop(now);
             }
         }
     }
 }
 
-pub(in crate::execution) fn player_mut(objects: &mut [ObjectRecord], id: ObjectId) -> &mut Player {
-    let ObjectBody::Player(player) = &mut heap_object_mut(objects, id).expect("Player record").body
-    else {
-        unreachable!("Player record")
-    };
-    player
+pub(in crate::execution) fn player_mut<'a>(
+    objects: &[ObjectRecord],
+    arena: &'a mut MidpObjectArena,
+    id: ObjectId,
+) -> &'a mut Player {
+    let slot = player_slot(objects, id).expect("Player record");
+    arena.player_mut(slot).expect("Player record")
 }
 
 pub(in crate::execution) fn audio_bytes_for_players(
     objects: &[ObjectRecord],
+    arena: &MidpObjectArena,
     player_objects: &[ObjectId],
 ) -> usize {
     player_objects
         .iter()
-        .filter_map(|&id| {
-            let ObjectBody::Player(player) = &heap_object(objects, id)?.body else {
-                return None;
-            };
-            Some(player.clip.as_ref()?.audio_bytes())
-        })
+        .filter_map(|&id| get(objects, arena, id))
+        .filter_map(|player| player.clip.as_ref())
+        .map(|clip| clip.audio_bytes())
         .sum()
 }
 
-pub(in crate::execution) fn audio_bytes(objects: &[ObjectRecord]) -> usize {
+pub(in crate::execution) fn audio_bytes(
+    objects: &[ObjectRecord],
+    arena: &MidpObjectArena,
+) -> usize {
     objects
         .iter()
         .filter_map(|object| {
-            let ObjectBody::Player(player) = &object.body else {
-                return None;
-            };
-            Some(player.clip.as_ref()?.audio_bytes())
+            let (tag, slot) = profile_handle(&object.body)?;
+            let player = arena.player(slot)?;
+            (tag == TAG_PLAYER)
+                .then_some(player)?
+                .clip
+                .as_ref()
+                .map(|clip| clip.audio_bytes())
         })
         .sum()
 }
 
-pub(in crate::execution) fn active_player(object: &ObjectRecord) -> bool {
-    matches!(&object.body, ObjectBody::Player(player)
-        if player.phase == Phase::Started || !player.events.pending.is_empty()
-            || player.events.source_cleanup.is_some())
+pub(in crate::execution) fn active_player(player: &Player) -> bool {
+    player.phase == Phase::Started
+        || !player.events.pending.is_empty()
+        || player.events.source_cleanup.is_some()
 }
 
-pub(in crate::execution) fn owns_context(objects: &[ObjectRecord], id: u64) -> bool {
-    objects.iter().any(|object| {
-        matches!(&object.body, ObjectBody::Player(player) if player.events.active == Some(id)
-            || player.events.source_cleanup.is_some_and(|cleanup| cleanup.context == Some(id)))
-    })
+pub(in crate::execution) fn owns_context(
+    objects: &[ObjectRecord],
+    arena: &MidpObjectArena,
+    id: u64,
+) -> bool {
+    objects
+        .iter()
+        .any(|object| match profile_handle(&object.body) {
+            Some((TAG_PLAYER, slot)) => arena.player(slot).is_some_and(|player| {
+                player.events.active == Some(id)
+                    || player
+                        .events
+                        .source_cleanup
+                        .is_some_and(|cleanup| cleanup.context == Some(id))
+            }),
+            _ => false,
+        })
 }
 
 pub(in crate::execution) fn player_references(
@@ -403,9 +404,10 @@ pub(in crate::execution) fn player_references(
 
 pub(in crate::execution) fn audio_under_pressure_for_players(
     objects: &[ObjectRecord],
+    arena: &MidpObjectArena,
     player_objects: &[ObjectId],
     requested: usize,
 ) -> bool {
-    audio_bytes_for_players(objects, player_objects).saturating_add(requested)
+    audio_bytes_for_players(objects, arena, player_objects).saturating_add(requested)
         > MAX_DECODED_AUDIO_BYTES
 }

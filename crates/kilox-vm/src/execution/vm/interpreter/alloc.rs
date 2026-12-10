@@ -482,7 +482,7 @@ impl IntMachine {
             if is_user_class {
                 let used = match next_user_slots {
                     Some(total) => total,
-                    None => user_instance_field_slots(&self.objects)
+                    None => user_instance_field_slots(&self.objects, &self.midp_arena)
                         .ok_or(ExecutionError::InvalidHeapState)?,
                 };
                 let updated = used
@@ -515,6 +515,7 @@ impl IntMachine {
             &self.program.class_environment,
             class,
             fields,
+            &mut self.midp_arena,
         );
         if let Some(ui) = &mut self.ui {
             ui.register_if_form(id, &body);
@@ -536,11 +537,14 @@ impl IntMachine {
     pub(in crate::execution) fn tracked_user_instance_field_slots(&self) -> Option<usize> {
         if let Some((len, total)) = self.user_instance_field_slots_total {
             if len == self.objects.len() {
-                debug_assert_eq!(Some(total), user_instance_field_slots(&self.objects));
+                debug_assert_eq!(
+                    Some(total),
+                    user_instance_field_slots(&self.objects, &self.midp_arena)
+                );
                 return Some(total);
             }
         }
-        user_instance_field_slots(&self.objects)
+        user_instance_field_slots(&self.objects, &self.midp_arena)
     }
 
     pub(in crate::execution) fn record_non_user_heap_push(&mut self) {
@@ -558,7 +562,10 @@ impl IntMachine {
         let complete = record.construction_complete;
         debug_assert!(!matches!(record.class, ClassId::User(_)));
         self.string_bytes += record.string_bytes();
-        self.image_bytes += record.image_bytes();
+        self.image_bytes += match profile_handle(&record.body) {
+            Some((tag, slot)) => self.midp_arena.memory_bytes(tag, slot),
+            None => record.image_bytes(),
+        };
         self.fixed_array_bytes += record.fixed_array_bytes();
         self.objects.push(record);
         self.consume_object_id(id);

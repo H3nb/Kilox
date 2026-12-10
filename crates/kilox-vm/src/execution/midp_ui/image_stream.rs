@@ -636,7 +636,16 @@ impl IntMachine {
             let image =
                 RasterImage::from_jpeg_reader(SegmentReader::new(&self.objects, slots, length))
                     .map_err(stream_error)?;
-            return Ok(self.commit_lcdui_object(ClassId::Image, ObjectBody::Image(image)));
+            return Ok({
+                let slot = self.midp_arena.insert_image(image);
+                self.commit_lcdui_object(
+                    ClassId::Image,
+                    ObjectBody::ProfileHandle {
+                        tag: crate::execution::vm::TAG_IMAGE,
+                        slot,
+                    },
+                )
+            });
         }
         let mut encoded = Vec::new();
         encoded
@@ -648,6 +657,15 @@ impl IntMachine {
             encoded.extend(bytes[..count].iter().map(|&byte| byte as u8));
         }
         let image = RasterImage::from_png(&encoded).map_err(stream_error)?;
-        Ok(self.commit_lcdui_object(ClassId::Image, ObjectBody::Image(image)))
+        Ok({
+            let slot = self.midp_arena.insert_image(image);
+            self.commit_lcdui_object(
+                ClassId::Image,
+                ObjectBody::ProfileHandle {
+                    tag: crate::execution::vm::TAG_IMAGE,
+                    slot,
+                },
+            )
+        })
     }
 }

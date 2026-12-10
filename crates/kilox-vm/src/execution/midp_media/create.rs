@@ -43,7 +43,7 @@ impl IntMachine {
         if self.objects.len() >= self.heap_limits.object_records {
             return Err(ExecutionError::ObjectLimitExceeded.into());
         }
-        if audio_bytes_for_players(&self.objects, &self.player_objects)
+        if audio_bytes_for_players(&self.objects, &self.midp_arena, &self.player_objects)
             .saturating_add(clip.audio_bytes())
             > MAX_DECODED_AUDIO_BYTES
         {
@@ -53,12 +53,18 @@ impl IntMachine {
             .try_reserve(1)
             .map_err(|_| ExecutionError::AllocationFailed)?;
         let id = self.available_object_id()?;
+        let slot = self
+            .midp_arena
+            .insert_player(Player::new(clip, source, metadata));
         self.push_non_user_object(ObjectRecord {
             id,
             class: PCM,
             construction_complete: true,
             throwable_trace: None,
-            body: ObjectBody::Player(Player::new(clip, source, metadata)),
+            body: ObjectBody::ProfileHandle {
+                tag: crate::execution::vm::TAG_PLAYER,
+                slot,
+            },
         });
         self.player_objects.push(id);
         Ok(Value::Object(id))
@@ -121,7 +127,7 @@ impl IntMachine {
         let Value::Object(id) = self.install_clip(MediaClip::Wave(clip), None)? else {
             return Err(ExecutionError::InvalidHeapState.into());
         };
-        let player = player_mut(&mut self.objects, id);
+        let player = player_mut(&self.objects, &mut self.midp_arena, id);
         player.volume = clamped_volume;
         player.start(now);
         Ok(())
@@ -174,7 +180,8 @@ impl IntMachine {
         player_id: ObjectId,
         sequence: &[i8],
     ) -> Result<(), StringFault> {
-        let state = get(&self.objects, player_id).ok_or(ExecutionError::InvalidHeapState)?;
+        let state = get(&self.objects, &self.midp_arena, player_id)
+            .ok_or(ExecutionError::InvalidHeapState)?;
         if !matches!(state.phase, Phase::Unrealized | Phase::Realized) {
             return Err(WRONG_STATE);
         }
@@ -185,13 +192,14 @@ impl IntMachine {
         let clip = tone::decode_sequence(sequence)
             .map_err(|reason| media_decode_fault(reason, ClassId::IllegalArgumentException))?;
         let next_clip = MediaClip::ToneSequence(clip);
-        let total_after = audio_bytes_for_players(&self.objects, &self.player_objects)
-            .saturating_sub(old_bytes)
-            .saturating_add(next_clip.audio_bytes());
+        let total_after =
+            audio_bytes_for_players(&self.objects, &self.midp_arena, &self.player_objects)
+                .saturating_sub(old_bytes)
+                .saturating_add(next_clip.audio_bytes());
         if total_after > MAX_DECODED_AUDIO_BYTES {
             return Err(INVALID);
         }
-        let player = player_mut(&mut self.objects, player_id);
+        let player = player_mut(&self.objects, &mut self.midp_arena, player_id);
         player.clip = Some(next_clip);
         player.position = 0;
         Ok(())

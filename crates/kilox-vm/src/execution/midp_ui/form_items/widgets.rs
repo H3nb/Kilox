@@ -2,7 +2,7 @@
 use super::super::form;
 use crate::execution::vm::{
     heap_object, heap_object_mut, ClassEnvironment, ClassId, ExecutionError, IntMachine,
-    IntProgram, ObjectBody, ObjectId, ObjectRecord, Value,
+    IntProgram, MidpObjectArena, ObjectBody, ObjectId, ObjectRecord, Value,
 };
 use crate::surface::Surface;
 
@@ -117,6 +117,7 @@ pub(in crate::execution::midp_ui) fn gauge_info(
 pub(in crate::execution::midp_ui) fn write_gauge_value(
     program: &IntProgram,
     objects: &mut [ObjectRecord],
+    arena: &mut MidpObjectArena,
     id: ObjectId,
     value: i32,
 ) -> Option<bool> {
@@ -132,7 +133,7 @@ pub(in crate::execution::midp_ui) fn write_gauge_value(
     let slot = fields.get_mut(info.value_slot)?;
     *slot = Value::Int(clamped);
     if let Some(owner) = form::item_owner(objects, id) {
-        if let Some(form) = form::get_mut(objects, owner) {
+        if let Some(form) = form::get_mut(objects, arena, owner) {
             form.dirty = true;
         }
     }
@@ -142,10 +143,11 @@ pub(in crate::execution::midp_ui) fn write_gauge_value(
 pub(in crate::execution::midp_ui) fn step_interactive_gauge(
     program: &IntProgram,
     objects: &mut [ObjectRecord],
+    arena: &mut MidpObjectArena,
     form_id: ObjectId,
     delta: i32,
 ) -> Option<ObjectId> {
-    let items: Vec<ObjectId> = form::get(objects, form_id)?.items.clone();
+    let items: Vec<ObjectId> = form::get(objects, arena, form_id)?.items.clone();
     for item_id in items {
         let Some(info) = gauge_info(program, objects, item_id) else {
             continue;
@@ -154,7 +156,7 @@ pub(in crate::execution::midp_ui) fn step_interactive_gauge(
             continue;
         }
         let target = info.value.saturating_add(delta).clamp(0, info.max_value);
-        if write_gauge_value(program, objects, item_id, target) == Some(true) {
+        if write_gauge_value(program, objects, arena, item_id, target) == Some(true) {
             return Some(item_id);
         }
         return None;
@@ -268,6 +270,7 @@ pub(in crate::execution::midp_ui) fn allocate_date_object(
 pub(in crate::execution::midp_ui) fn write_date_field_object(
     program: &IntProgram,
     objects: &mut [ObjectRecord],
+    arena: &mut MidpObjectArena,
     id: ObjectId,
     date_obj: Option<ObjectId>,
 ) -> bool {
@@ -283,7 +286,7 @@ pub(in crate::execution::midp_ui) fn write_date_field_object(
     };
     *slot = date_obj.map_or(Value::Null, Value::Object);
     if let Some(owner) = form::item_owner(objects, id) {
-        if let Some(form) = form::get_mut(objects, owner) {
+        if let Some(form) = form::get_mut(objects, arena, owner) {
             form.dirty = true;
         }
     }
@@ -339,6 +342,7 @@ fn civil_from_days(days_since_epoch: i64) -> (i64, u32, u32) {
 pub(in crate::execution::midp_ui) fn image_item_content<'a>(
     program: &IntProgram,
     objects: &'a [ObjectRecord],
+    arena: &'a MidpObjectArena,
     id: ObjectId,
 ) -> Option<(Option<&'a Surface>, Option<&'a [u16]>)> {
     let (class, fields) = is_instance_of(&program.class_environment, objects, id, IMAGE_ITEM_NAME)?;
@@ -350,10 +354,13 @@ pub(in crate::execution::midp_ui) fn image_item_content<'a>(
     )?;
     let alt_slot = instance_field_slot(program, class, b"altText", b"Ljava/lang/String;")?;
     let surface = match fields.get(img_slot).copied() {
-        Some(Value::Object(img_id)) => match heap_object(objects, img_id).map(|o| &o.body) {
-            Some(ObjectBody::Image(img)) => Some(img.surface()),
-            _ => None,
-        },
+        Some(Value::Object(img_id)) => {
+            let object = heap_object(objects, img_id)?;
+            let (tag, slot) = crate::execution::vm::profile_handle(&object.body)?;
+            (tag == crate::execution::vm::TAG_IMAGE)
+                .then(|| arena.image(slot).map(|img| img.surface()))
+                .flatten()
+        }
         _ => None,
     };
     let alt = match fields.get(alt_slot).copied() {
@@ -469,6 +476,7 @@ pub(in crate::execution::midp_ui) fn text_field_info<'a>(
 pub(in crate::execution::midp_ui) fn write_text_field_string(
     program: &IntProgram,
     objects: &mut [ObjectRecord],
+    arena: &mut MidpObjectArena,
     id: ObjectId,
     text_id: ObjectId,
 ) -> bool {
@@ -484,7 +492,7 @@ pub(in crate::execution::midp_ui) fn write_text_field_string(
     };
     *cell = Value::Object(text_id);
     if let Some(owner) = form::item_owner(objects, id) {
-        if let Some(form) = form::get_mut(objects, owner) {
+        if let Some(form) = form::get_mut(objects, arena, owner) {
             form.dirty = true;
         }
     }

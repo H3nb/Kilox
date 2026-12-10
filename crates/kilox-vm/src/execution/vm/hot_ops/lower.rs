@@ -347,6 +347,14 @@ fn lower_op(
             ) {
                 return HotOp::Fallback;
             }
+            // Form-backed instances keep their fields in the profile arena,
+            // which the hot loop cannot reach; use the slow interpreter.
+            if program
+                .class_environment
+                .is_class_assignable(symbolic_owner, ClassId::Form)
+            {
+                return HotOp::Fallback;
+            }
             let (Ok(slot), ClassId::User(owner_class)) =
                 (u16::try_from(field.slot), symbolic_owner)
             else {
@@ -362,6 +370,13 @@ fn lower_op(
                 caller_owner,
                 symbolic_owner,
             ) {
+                return HotOp::Fallback;
+            }
+            // See `GetField`: arena-backed Form fields use the slow path.
+            if program
+                .class_environment
+                .is_class_assignable(symbolic_owner, ClassId::Form)
+            {
                 return HotOp::Fallback;
             }
             if matches!(

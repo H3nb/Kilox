@@ -6,8 +6,8 @@ use super::Kind;
 use crate::class_library::string::JavaString;
 use crate::execution::cldc::strings::StringFault;
 use crate::execution::vm::{
-    diagnostics, heap_object, ExecutionError, IntMachine, ObjectBody, ObjectId,
-    SchedulerActivationError, SchedulerMachine, Value, MAX_THREADS,
+    diagnostics, ExecutionError, IntMachine, ObjectId, SchedulerActivationError, SchedulerMachine,
+    Value, MAX_THREADS,
 };
 
 const ERROR_MESSAGE: &[u8; 32] = b"Compressed audio playback failed";
@@ -36,13 +36,15 @@ impl SchedulerMachine {
         }
         self.pump_failed_source_cleanup()?;
         if !uses_listeners(&self.engine.program.class_environment) {
-            return finish_due(&mut self.engine.objects, &self.engine.player_objects, now);
+            return finish_due(
+                &mut self.engine.objects,
+                &mut self.engine.midp_arena,
+                &self.engine.player_objects,
+                now,
+            );
         }
         while let Some((player, context)) = self.engine.player_objects.iter().find_map(|&id| {
-            let object = heap_object(&self.engine.objects, id)?;
-            let ObjectBody::Player(player) = &object.body else {
-                return None;
-            };
+            let player = self.engine.profile_player(id)?;
             let active = player.events.active?;
             self.context(active)?.terminal.as_ref()?;
             Some((id, active))
@@ -51,19 +53,21 @@ impl SchedulerMachine {
                 diagnostics::record_runtime_detail(format!("pump_media retire_callback: {e:?}"));
                 ExecutionError::InvalidHeapState
             })?;
-            let state = player_mut(&mut self.engine.objects, player);
+            let state = player_mut(&self.engine.objects, &mut self.engine.midp_arena, player);
             state.events.pending.pop_front();
             state.events.active = None;
         }
-        finish_due(&mut self.engine.objects, &self.engine.player_objects, now)?;
+        finish_due(
+            &mut self.engine.objects,
+            &mut self.engine.midp_arena,
+            &self.engine.player_objects,
+            now,
+        )?;
         if self.contexts.len() >= MAX_THREADS {
             return Ok(());
         }
         let Some((player, delivery)) = self.engine.player_objects.iter().find_map(|&id| {
-            let object = heap_object(&self.engine.objects, id)?;
-            let ObjectBody::Player(player) = &object.body else {
-                return None;
-            };
+            let player = self.engine.profile_player(id)?;
             if player.events.active.is_some() {
                 return None;
             }
@@ -139,7 +143,9 @@ impl SchedulerMachine {
                     _ => ExecutionError::InvalidHeapState,
                 }
             })?;
-        player_mut(&mut self.engine.objects, player).events.active = Some(id);
+        player_mut(&self.engine.objects, &mut self.engine.midp_arena, player)
+            .events
+            .active = Some(id);
         Ok(())
     }
 }

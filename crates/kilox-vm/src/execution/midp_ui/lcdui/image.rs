@@ -3,7 +3,7 @@ use crate::execution::cldc::strings;
 use crate::execution::vm::NativeFault;
 use crate::execution::vm::{
     class_reflection, gc, heap_object, object_index, ClassId, ExecutionError, IntMachine,
-    ObjectBody, ObjectRecord, SessionServiceHandler, Value,
+    MidpObjectArena, ObjectBody, ObjectRecord, SessionServiceHandler, Value,
 };
 use crate::graphics::{
     image::{PngDecodeError, RasterImage, MAX_ENCODED_PNG_BYTES},
@@ -139,6 +139,7 @@ pub(super) struct RegionImageRequest {
 pub(super) fn region_image_request(
     arguments: &[Value],
     objects: &[ObjectRecord],
+    arena: &MidpObjectArena,
 ) -> Result<RegionImageRequest, NativeFault> {
     if arguments[0] == Value::Null {
         return Err(NativeFault::Guest(ClassId::NullPointerException));
@@ -152,7 +153,10 @@ pub(super) fn region_image_request(
     if source_object.class != ClassId::Image || !source_object.construction_complete {
         return Err(ExecutionError::UnsupportedClassOperation.into());
     }
-    let ObjectBody::Image(source) = &source_object.body else {
+    let (_tag, image_slot) = crate::execution::vm::profile_handle(&source_object.body)
+        .filter(|(tag, _)| *tag == crate::execution::vm::TAG_IMAGE)
+        .ok_or(ExecutionError::UnsupportedClassOperation)?;
+    let Some(source) = arena.image(image_slot) else {
         return Err(ExecutionError::UnsupportedClassOperation.into());
     };
     let region = Region {
@@ -177,6 +181,7 @@ pub(super) fn region_image_request(
 pub(in crate::execution) fn copy_image_allocation(
     arguments: &[Value],
     objects: &[ObjectRecord],
+    arena: &MidpObjectArena,
 ) -> gc::AllocationNeed {
     let Some(Value::Object(id)) = arguments.first().copied() else {
         return gc::AllocationNeed::Object;
@@ -184,7 +189,13 @@ pub(in crate::execution) fn copy_image_allocation(
     let Some(object) = heap_object(objects, id) else {
         return gc::AllocationNeed::Object;
     };
-    let ObjectBody::Image(source) = &object.body else {
+    let Some((tag, image_slot)) = crate::execution::vm::profile_handle(&object.body) else {
+        return gc::AllocationNeed::Object;
+    };
+    if tag != crate::execution::vm::TAG_IMAGE {
+        return gc::AllocationNeed::Object;
+    }
+    let Some(source) = arena.image(image_slot) else {
         return gc::AllocationNeed::Object;
     };
     if !source.is_mutable() {
@@ -197,8 +208,9 @@ pub(in crate::execution) fn copy_image_allocation(
 pub(in crate::execution) fn region_image_allocation(
     arguments: &[Value],
     objects: &[ObjectRecord],
+    arena: &MidpObjectArena,
 ) -> gc::AllocationNeed {
-    match region_image_request(arguments, objects) {
+    match region_image_request(arguments, objects, arena) {
         Ok(request) => {
             gc::AllocationNeed::Image(request.width as usize * request.height as usize * 4)
         }

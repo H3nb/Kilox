@@ -35,14 +35,6 @@ pub(in crate::execution) enum ObjectBody {
         value: JavaString,
         interned: bool,
     },
-    Image(RasterImage),
-    Form(form::FormState),
-    Player(media::Player),
-    Graphics {
-        target: GraphicsTarget,
-        state: GraphicsState,
-        font: Option<ObjectId>,
-    },
     /// Payload lives in `MidpObjectArena` (see `execution::midp_arena`);
     /// `tag` selects the slab and `slot` indexes it deterministically.
     ProfileHandle {
@@ -51,10 +43,21 @@ pub(in crate::execution) enum ObjectBody {
     },
 }
 
-pub(in crate::execution) fn user_instance_field_slots(objects: &[ObjectRecord]) -> Option<usize> {
+pub(in crate::execution) fn user_instance_field_slots(
+    objects: &[ObjectRecord],
+    arena: &MidpObjectArena,
+) -> Option<usize> {
     objects.iter().try_fold(0usize, |total, object| {
         if matches!(object.class, ClassId::User(_)) {
-            total.checked_add(object.instance_fields()?.len())
+            let len = match &object.body {
+                ObjectBody::Instance(fields) => fields.len(),
+                ObjectBody::ProfileHandle {
+                    tag: TAG_FORM,
+                    slot,
+                } => arena.form(*slot)?.fields.len(),
+                _ => return None,
+            };
+            total.checked_add(len)
         } else {
             Some(total)
         }
@@ -107,16 +110,14 @@ impl ObjectRecord {
     }
 
     pub(in crate::execution) fn image_bytes(&self) -> usize {
-        match &self.body {
-            ObjectBody::Image(image) => image.surface().pixels().len() * 4,
-            _ => 0,
-        }
+        // Image payloads now live in the profile arena; callers that need
+        // accounted image bytes look them up by profile handle there.
+        0
     }
 
     pub(in crate::execution) fn instance_fields(&self) -> Option<&[Value]> {
         match &self.body {
             ObjectBody::Instance(fields) => Some(fields),
-            ObjectBody::Form(form) => Some(&form.fields),
             _ => None,
         }
     }
@@ -124,7 +125,6 @@ impl ObjectRecord {
     pub(in crate::execution) fn instance_fields_mut(&mut self) -> Option<&mut [Value]> {
         match &mut self.body {
             ObjectBody::Instance(fields) => Some(fields),
-            ObjectBody::Form(form) => Some(&mut form.fields),
             _ => None,
         }
     }
@@ -139,11 +139,7 @@ impl ObjectRecord {
             ObjectBody::Instance(_)
             | ObjectBody::PackageInput(_)
             | ObjectBody::String { .. }
-            | ObjectBody::Image(_)
-            | ObjectBody::Graphics { .. }
-            | ObjectBody::ProfileHandle { .. }
-            | ObjectBody::Form(_)
-            | ObjectBody::Player(_) => 0,
+            | ObjectBody::ProfileHandle { .. } => 0,
             ObjectBody::IntArray(values) => values.len() * 4,
             ObjectBody::ByteArray(values) => values.len(),
             ObjectBody::BooleanArray(values) => values.len(),
@@ -161,11 +157,7 @@ impl ObjectRecord {
             ObjectBody::Instance(_)
             | ObjectBody::PackageInput(_)
             | ObjectBody::String { .. }
-            | ObjectBody::Image(_)
-            | ObjectBody::Graphics { .. }
-            | ObjectBody::ProfileHandle { .. }
-            | ObjectBody::Form(_)
-            | ObjectBody::Player(_) => None,
+            | ObjectBody::ProfileHandle { .. } => None,
             ObjectBody::IntArray(values) => Some(values.len()),
             ObjectBody::ByteArray(values) => Some(values.len()),
             ObjectBody::BooleanArray(values) => Some(values.len()),

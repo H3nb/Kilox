@@ -190,7 +190,7 @@ impl SchedulerMachine {
             let dirty = ui.screen_state(id).is_none_or(|s| s.dirty);
             return foreground != ui.foreground || foreground && dirty;
         }
-        if let Some(form) = form::get(&self.engine.objects, id) {
+        if let Some(form) = form::get(&self.engine.objects, &self.engine.midp_arena, id) {
             let foreground = ui.desired_foreground
                 && allowed
                 && ui.can_show(&self.engine.objects, &self.engine.midp_arena, id);
@@ -223,7 +223,11 @@ impl SchedulerMachine {
                 .skip(1)
                 .find(|context| {
                     context.guest_thread.is_none()
-                        && !media::owns_context(&self.engine.objects, context.id)
+                        && !media::owns_context(
+                            &self.engine.objects,
+                            &self.engine.midp_arena,
+                            context.id,
+                        )
                 })
                 .is_none();
         };
@@ -237,7 +241,11 @@ impl SchedulerMachine {
             .skip(1)
             .filter(|context| {
                 context.guest_thread.is_none()
-                    && !media::owns_context(&self.engine.objects, context.id)
+                    && !media::owns_context(
+                        &self.engine.objects,
+                        &self.engine.midp_arena,
+                        context.id,
+                    )
             })
             .map(|context| context.id)
             .eq(ui_contexts)
@@ -299,6 +307,7 @@ impl SchedulerMachine {
             let timeout = alert::effective_timeout(
                 &self.engine.program,
                 &self.engine.objects,
+                &self.engine.midp_arena,
                 screen,
                 id,
                 &ui.screen,
@@ -426,24 +435,34 @@ impl SchedulerMachine {
             previous.pixels_mut().copy_from_slice(ui.screen.pixels());
         }
         let lease = self.next_thread_id;
+        let graphics_slot =
+            self.engine
+                .midp_arena
+                .insert_graphics(crate::execution::vm::GraphicsProfile {
+                    target: GraphicsTarget::Screen {
+                        canvas: current,
+                        lease,
+                    },
+                    state,
+                    font: None,
+                });
         self.engine.objects.push(ObjectRecord {
             id: graphics,
             class: ClassId::Graphics,
             construction_complete: true,
             throwable_trace: None,
-            body: ObjectBody::Graphics {
-                target: GraphicsTarget::Screen {
-                    canvas: current,
-                    lease,
-                },
-                state,
-                font: None,
+            body: ObjectBody::ProfileHandle {
+                tag: crate::execution::vm::TAG_GRAPHICS,
+                slot: graphics_slot,
             },
         });
         if let Err(error) =
             self.start_ui_callback(ui, current, 2, OwnedCallbackArgument::Graphics(graphics))
         {
             self.engine.objects.pop();
+            self.engine
+                .midp_arena
+                .reclaim(crate::execution::vm::TAG_GRAPHICS, graphics_slot);
             return Err(error);
         }
         self.engine.consume_object_id(graphics);

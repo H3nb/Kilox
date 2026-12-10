@@ -4,22 +4,14 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use kilox_graphics::graphics::{GraphicsState, StrokeStyle};
-
-use super::super::media::{read_player, write_player};
-use super::{
-    read_object_id_vec, read_opt_object_id, read_value, write_object_id_vec, write_opt_object_id,
-    write_value, MAX_RESOURCE_PATH_BYTES, MAX_UI_COLLECTION,
-};
+use super::{read_value, write_value, MAX_RESOURCE_PATH_BYTES};
 use crate::archive::MAX_ENTRY_BYTES;
 use crate::class_library::string::JavaString;
 use crate::execution::cldc::{package_input, strings};
-use crate::execution::midp_ui::{form, form_items};
 use crate::execution::vm::{
-    ArrayKind, ClassId, ExecutionError, GraphicsTarget, MidletHeapLimits, ObjectBody, ObjectId,
-    TAG_DISPLAY, TAG_FONT, TAG_RECORD_STORE,
+    ArrayKind, ClassId, ExecutionError, MidletHeapLimits, ObjectBody, ObjectId, TAG_DISPLAY,
+    TAG_FONT, TAG_FORM, TAG_GRAPHICS, TAG_IMAGE, TAG_PLAYER, TAG_RECORD_STORE,
 };
-use crate::graphics::image::RasterImage;
 use crate::snapshot::{Decoder, Encoder, SnapshotError};
 
 pub(super) fn write_object_body(
@@ -158,73 +150,10 @@ pub(super) fn write_object_body(
                 enc.write_u16(u)?;
             }
         }
-        ObjectBody::Image(image) => {
-            enc.write_u8(12)?;
-            enc.write_bool(image.is_mutable())?;
-            enc.write_surface(image.surface())?;
-        }
         ObjectBody::ProfileHandle { tag, slot } => {
             enc.write_u8(19)?;
             enc.write_u16(*tag)?;
             enc.write_u32(*slot)?;
-        }
-        ObjectBody::Form(form) => {
-            enc.write_u8(14)?;
-            enc.write_usize(form.fields.len())?;
-            for &value in &form.fields {
-                write_value(enc, value)?;
-            }
-            write_opt_object_id(enc, form.title)?;
-            write_object_id_vec(enc, &form.items)?;
-            write_opt_object_id(enc, form.listener)?;
-            write_object_id_vec(enc, &form.commands)?;
-            write_opt_object_id(enc, form.command_listener)?;
-            enc.write_u32(form.scroll)?;
-            enc.write_bool(form.dirty)?;
-            enc.write_usize(form.custom_slots.len())?;
-            for slot in &form.custom_slots {
-                enc.write_var_u64(slot.id.0)?;
-                enc.write_i32(slot.origin_x)?;
-                enc.write_i32(slot.origin_y)?;
-                enc.write_u32(slot.width)?;
-                enc.write_u32(slot.height)?;
-            }
-            write_object_id_vec(enc, &form.shown_custom_items)?;
-            write_object_id_vec(enc, &form.pending_state_items)?;
-        }
-        ObjectBody::Player(player) => {
-            enc.write_u8(15)?;
-            write_player(enc, player)?;
-        }
-        ObjectBody::Graphics {
-            target,
-            state,
-            font,
-        } => {
-            enc.write_u8(17)?;
-            match *target {
-                GraphicsTarget::Image(id) => {
-                    enc.write_u8(0)?;
-                    enc.write_var_u64(id.0)?;
-                }
-                GraphicsTarget::Screen { canvas, lease } => {
-                    enc.write_u8(1)?;
-                    enc.write_var_u64(canvas.0)?;
-                    enc.write_u64(lease)?;
-                }
-            }
-            let (w, h) = state.target_dimensions();
-            enc.write_u32(w)?;
-            enc.write_u32(h)?;
-            enc.write_point(state.translation())?;
-            enc.write_rect(state.physical_clip())?;
-            let argb = (u32::from(state.alpha()) << 24) | state.color();
-            enc.write_u32(argb)?;
-            enc.write_u8(match state.stroke_style() {
-                StrokeStyle::Solid => 0,
-                StrokeStyle::Dotted => 1,
-            })?;
-            write_opt_object_id(enc, *font)?;
         }
     }
     Ok(())
@@ -395,112 +324,22 @@ where
                 JavaString::from_owned_units(units).map_err(|_| SnapshotError::LimitExceeded)?;
             Ok(ObjectBody::String { value, interned })
         }
-        12 => {
-            let mutable = dec.read_bool()?;
-            let surface = dec.read_surface()?;
-            Ok(ObjectBody::Image(RasterImage::from_surface(
-                surface, mutable,
-            )))
-        }
         19 => {
             let tag = dec.read_u16()?;
-            if !matches!(tag, TAG_DISPLAY | TAG_RECORD_STORE | TAG_FONT) {
+            if !matches!(
+                tag,
+                TAG_IMAGE
+                    | TAG_DISPLAY
+                    | TAG_FORM
+                    | TAG_PLAYER
+                    | TAG_RECORD_STORE
+                    | TAG_GRAPHICS
+                    | TAG_FONT
+            ) {
                 return Err(SnapshotError::CorruptData);
             }
             let slot = dec.read_u32()?;
             Ok(ObjectBody::ProfileHandle { tag, slot })
-        }
-        14 => {
-            let len = dec.read_usize(expected_fields)?;
-            if len != expected_fields {
-                return Err(SnapshotError::InvalidState);
-            }
-            let mut fields = Vec::new();
-            fields
-                .try_reserve_exact(len)
-                .map_err(|_| SnapshotError::AllocationFailed)?;
-            for _ in 0..len {
-                fields.push(read_value(dec)?);
-            }
-            let title = read_opt_object_id(dec)?;
-            let items = read_object_id_vec(dec, MAX_UI_COLLECTION)?;
-            let listener = read_opt_object_id(dec)?;
-            let commands = read_object_id_vec(dec, MAX_UI_COLLECTION)?;
-            let command_listener = read_opt_object_id(dec)?;
-            let scroll = dec.read_u32()?;
-            let dirty = dec.read_bool()?;
-            let slot_count = dec.read_usize(MAX_UI_COLLECTION)?;
-            let mut custom_slots = Vec::new();
-            custom_slots
-                .try_reserve_exact(slot_count)
-                .map_err(|_| SnapshotError::AllocationFailed)?;
-            for _ in 0..slot_count {
-                custom_slots.push(form_items::CustomItemSlot {
-                    id: super::super::vm::read_object_id(dec)?,
-                    origin_x: dec.read_i32()?,
-                    origin_y: dec.read_i32()?,
-                    width: dec.read_u32()?,
-                    height: dec.read_u32()?,
-                });
-            }
-            let shown_custom_items = read_object_id_vec(dec, MAX_UI_COLLECTION)?;
-            let pending_state_items = read_object_id_vec(dec, MAX_UI_COLLECTION)?;
-            Ok(ObjectBody::Form(form::FormState {
-                fields,
-                title,
-                items,
-                listener,
-                commands,
-                command_listener,
-                scroll,
-                dirty,
-                custom_slots,
-                shown_custom_items,
-                pending_state_items,
-            }))
-        }
-        15 => Ok(ObjectBody::Player(read_player(dec)?)),
-        17 => {
-            let target = match dec.read_u8()? {
-                0 => {
-                    let id = dec.read_var_u64()?;
-                    if id == 0 {
-                        return Err(SnapshotError::InvalidState);
-                    }
-                    GraphicsTarget::Image(ObjectId(id))
-                }
-                1 => {
-                    let canvas = dec.read_var_u64()?;
-                    if canvas == 0 {
-                        return Err(SnapshotError::InvalidState);
-                    }
-                    let lease = dec.read_u64()?;
-                    GraphicsTarget::Screen {
-                        canvas: ObjectId(canvas),
-                        lease,
-                    }
-                }
-                _ => return Err(SnapshotError::CorruptData),
-            };
-            let w = dec.read_u32()?;
-            let h = dec.read_u32()?;
-            let translation = dec.read_point()?;
-            let clip = dec.read_rect()?;
-            let argb = dec.read_u32()?;
-            let stroke_style = match dec.read_u8()? {
-                0 => StrokeStyle::Solid,
-                1 => StrokeStyle::Dotted,
-                _ => return Err(SnapshotError::CorruptData),
-            };
-            let mut state = GraphicsState::from_parts((w, h), translation, clip, argb)
-                .map_err(|_| SnapshotError::InvalidState)?;
-            state.set_stroke_style(stroke_style);
-            let font = read_opt_object_id(dec)?;
-            Ok(ObjectBody::Graphics {
-                target,
-                state,
-                font,
-            })
         }
         _ => Err(SnapshotError::CorruptData),
     }

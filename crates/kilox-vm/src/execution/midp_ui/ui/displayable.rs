@@ -5,8 +5,9 @@ use super::super::{form, form_render, text_field_value};
 use crate::classfile::{ClassFile, Constant};
 use crate::execution::vm::{
     error, heap_object, heap_object_mut, inherit_bootstrap_fields, method_reference,
-    rebuild_instance_layouts, ClassEnvironment, ClassId, ExecutionError, FieldProgram, IntProgram,
-    ObjectBody, ObjectId, ObjectRecord, PrepareError, PrepareErrorKind, Value, ValueType,
+    profile_handle, rebuild_instance_layouts, ClassEnvironment, ClassId, ExecutionError,
+    FieldProgram, IntProgram, MidpObjectArena, ObjectBody, ObjectId, ObjectRecord, PrepareError,
+    PrepareErrorKind, Value, ValueType, TAG_FORM,
 };
 use crate::surface::{Point, Rect, Surface};
 
@@ -176,9 +177,10 @@ pub(in crate::execution) fn install_displayable_fields(
 pub(in crate::execution::midp_ui) fn get_title(
     program: &IntProgram,
     objects: &[ObjectRecord],
+    arena: &MidpObjectArena,
     receiver: ObjectId,
 ) -> Option<ObjectId> {
-    if let Some(form) = form::get(objects, receiver) {
+    if let Some(form) = form::get(objects, arena, receiver) {
         return form.title;
     }
     let slot = field_slot(program, ClassId::Displayable, DISPLAYABLE_TITLE_FIELD)?;
@@ -194,10 +196,11 @@ pub(in crate::execution::midp_ui) fn get_title(
 pub(super) fn set_title(
     program: &IntProgram,
     objects: &mut [ObjectRecord],
+    arena: &mut MidpObjectArena,
     receiver: ObjectId,
     title: Option<ObjectId>,
 ) {
-    if let Some(form) = form::get_mut(objects, receiver) {
+    if let Some(form) = form::get_mut(objects, arena, receiver) {
         form.title = title;
         form.dirty = true;
         return;
@@ -217,27 +220,52 @@ pub(super) fn set_title(
 pub(super) fn get_ticker(
     program: &IntProgram,
     objects: &[ObjectRecord],
+    arena: &MidpObjectArena,
     receiver: ObjectId,
 ) -> Value {
     let Some(slot) = field_slot(program, ClassId::Displayable, DISPLAYABLE_TICKER_FIELD) else {
         return Value::Null;
     };
-    heap_object(objects, receiver)
-        .and_then(ObjectRecord::instance_fields)
-        .and_then(|fields| fields.get(slot))
-        .copied()
-        .unwrap_or(Value::Null)
+    let fields = match heap_object(objects, receiver).map(|object| &object.body) {
+        Some(ObjectBody::Instance(values)) => values.as_slice(),
+        Some(ObjectBody::ProfileHandle {
+            tag: TAG_FORM,
+            slot: form_slot,
+        }) => match arena.form(*form_slot) {
+            Some(form) => form.fields.as_slice(),
+            None => return Value::Null,
+        },
+        _ => return Value::Null,
+    };
+    fields.get(slot).copied().unwrap_or(Value::Null)
 }
 
 pub(super) fn set_ticker(
     program: &IntProgram,
     objects: &mut [ObjectRecord],
+    arena: &mut MidpObjectArena,
     receiver: ObjectId,
     ticker: Value,
 ) {
     let Some(slot) = field_slot(program, ClassId::Displayable, DISPLAYABLE_TICKER_FIELD) else {
         return;
     };
+    let form_slot = match heap_object(objects, receiver).map(|object| &object.body) {
+        Some(ObjectBody::ProfileHandle {
+            tag: TAG_FORM,
+            slot,
+        }) => Some(*slot),
+        Some(ObjectBody::Instance(_)) => None,
+        _ => return,
+    };
+    if let Some(form_slot) = form_slot {
+        if let Some(form) = arena.form_mut(form_slot) {
+            if let Some(cell) = form.fields.get_mut(slot) {
+                *cell = ticker;
+            }
+        }
+        return;
+    }
     if let Some(fields) =
         heap_object_mut(objects, receiver).and_then(ObjectRecord::instance_fields_mut)
     {
@@ -282,6 +310,7 @@ fn instance_field_slot(
 pub(super) fn text_box_info<'a>(
     program: &IntProgram,
     objects: &'a [ObjectRecord],
+    arena: &MidpObjectArena,
     id: ObjectId,
 ) -> Option<TextBoxInfo<'a>> {
     let text_box_class = program.class_environment.id_for_name(TEXT_BOX_NAME)?;
@@ -309,7 +338,7 @@ pub(super) fn text_box_info<'a>(
         Some(Value::Int(v)) => v,
         _ => 0,
     };
-    let title = form::string(objects, get_title(program, objects, id));
+    let title = form::string(objects, get_title(program, objects, arena, id));
     Some(TextBoxInfo {
         text_slot,
         text: form::string(objects, text_id),
@@ -322,10 +351,11 @@ pub(super) fn text_box_info<'a>(
 pub(super) fn text_box_key_edit(
     program: &IntProgram,
     objects: &[ObjectRecord],
+    arena: &MidpObjectArena,
     id: ObjectId,
     key_code: i32,
 ) -> Option<Vec<u16>> {
-    let info = text_box_info(program, objects, id)?;
+    let info = text_box_info(program, objects, arena, id)?;
     if info.constraints & text_field_value::UNEDITABLE != 0 {
         return None;
     }
@@ -367,10 +397,11 @@ pub(super) fn text_box_key_edit(
 pub(super) fn write_text_box_string(
     program: &IntProgram,
     objects: &mut [ObjectRecord],
+    arena: &mut MidpObjectArena,
     id: ObjectId,
     value: ObjectId,
 ) -> bool {
-    let Some(slot) = text_box_info(program, objects, id).map(|info| info.text_slot) else {
+    let Some(slot) = text_box_info(program, objects, arena, id).map(|info| info.text_slot) else {
         return false;
     };
     if let Some(fields) = heap_object_mut(objects, id).and_then(ObjectRecord::instance_fields_mut) {
@@ -385,10 +416,11 @@ pub(super) fn write_text_box_string(
 pub(super) fn screen_paint_key(
     program: &IntProgram,
     objects: &[ObjectRecord],
+    arena: &MidpObjectArena,
     id: ObjectId,
     scroll: u32,
 ) -> ScreenPaintKey {
-    let title_id = get_title(program, objects, id);
+    let title_id = get_title(program, objects, arena, id);
     let receiver_class = heap_object(objects, id).map(|object| object.class);
     let text_id = receiver_class
         .and_then(|class| instance_field_slot(program, class, b"text", b"Ljava/lang/String;"))
@@ -401,19 +433,20 @@ pub(super) fn screen_paint_key(
                     _ => None,
                 })
         });
-    let constraints = text_box_info(program, objects, id).map_or(0, |info| info.constraints);
+    let constraints = text_box_info(program, objects, arena, id).map_or(0, |info| info.constraints);
     (title_id, text_id, constraints, scroll)
 }
 
 pub(super) fn paint_screen_instance(
     program: &IntProgram,
     objects: &[ObjectRecord],
+    arena: &MidpObjectArena,
     id: ObjectId,
     screen: &mut Surface,
     requested_scroll: u32,
 ) -> Result<(ScreenPaintKey, u32), ExecutionError> {
     let (title_id, text_id, constraints, _) =
-        screen_paint_key(program, objects, id, requested_scroll);
+        screen_paint_key(program, objects, arena, id, requested_scroll);
     let title = form::string(objects, title_id);
     let raw_text = form::string(objects, text_id);
     let text = raw_text.map(|units| {
@@ -493,23 +526,30 @@ pub(in crate::execution) fn init_object_body(
     environment: &ClassEnvironment,
     class: ClassId,
     fields: Vec<Value>,
+    arena: &mut MidpObjectArena,
 ) -> ObjectBody {
     match form::storage_class(environment, class).unwrap_or(class) {
         ClassId::String => ObjectBody::String {
             value: crate::class_library::string::JavaString::empty(),
             interned: false,
         },
-        ClassId::Form => ObjectBody::Form(form::FormState {
-            fields,
-            ..Default::default()
-        }),
+        ClassId::Form => {
+            let slot = arena.insert_form(form::FormState {
+                fields,
+                ..Default::default()
+            });
+            ObjectBody::ProfileHandle {
+                tag: TAG_FORM,
+                slot,
+            }
+        }
         _ => ObjectBody::Instance(fields),
     }
 }
 
 impl super::UiState {
     pub(in crate::execution) fn register_if_form(&mut self, id: ObjectId, body: &ObjectBody) {
-        if matches!(body, ObjectBody::Form(_)) {
+        if matches!(profile_handle(body), Some((TAG_FORM, _))) {
             self.form_objects.push(id);
         }
     }
@@ -517,7 +557,7 @@ impl super::UiState {
     pub(in crate::execution) fn with_rebuilt_forms(mut self, objects: &[ObjectRecord]) -> Self {
         self.form_objects = objects
             .iter()
-            .filter(|o| matches!(o.body, ObjectBody::Form(_)))
+            .filter(|o| matches!(profile_handle(&o.body), Some((TAG_FORM, _))))
             .map(|o| o.id)
             .collect();
         self

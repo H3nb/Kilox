@@ -3,10 +3,17 @@
 
 use super::super::screen_raster::SurfaceBlit;
 use super::{graphics_error, int, region, LcduiCall};
-use crate::execution::vm::{ExecutionError, NativeFault, ObjectBody, Value};
+use crate::execution::vm::{ExecutionError, NativeFault, Value};
+use crate::graphics::image::RasterImage;
 use crate::graphics::{Graphics, ImageAnchor, ImageTransform, RgbLayout};
 use crate::surface::Point;
 use kilox_host::Shape2d;
+
+/// Draw source resolved from the profile arena (image) or heap (RGB array).
+pub(super) enum DrawSource<'a> {
+    Image(&'a RasterImage),
+    IntArray(&'a [i32]),
+}
 
 pub(super) fn shape(call: LcduiCall, arguments: &[Value]) -> Result<Shape2d, ExecutionError> {
     let point = |offset| Point {
@@ -47,12 +54,9 @@ pub(super) fn shape(call: LcduiCall, arguments: &[Value]) -> Result<Shape2d, Exe
 
 pub(super) fn image_blit<'a>(
     call: LcduiCall,
-    source: &'a ObjectBody,
+    image: &'a RasterImage,
     arguments: &[Value],
 ) -> Result<SurfaceBlit<'a>, NativeFault> {
-    let ObjectBody::Image(image) = source else {
-        return Err(ExecutionError::InvalidHeapState.into());
-    };
     match call {
         LcduiCall::DrawImage => Ok(SurfaceBlit::image(
             image.surface(),
@@ -80,13 +84,16 @@ pub(super) fn image_blit<'a>(
 pub(super) fn blit(
     call: LcduiCall,
     graphics: &mut Graphics<'_>,
-    source: &ObjectBody,
+    source: DrawSource<'_>,
     arguments: &[Value],
 ) -> Result<(), NativeFault> {
     if call != LcduiCall::DrawRgb {
-        return image_blit(call, source, arguments)?.draw(graphics);
+        let DrawSource::Image(image) = source else {
+            return Err(ExecutionError::InvalidHeapState.into());
+        };
+        return image_blit(call, image, arguments)?.draw(graphics);
     }
-    let ObjectBody::IntArray(data) = source else {
+    let DrawSource::IntArray(data) = source else {
         return Err(ExecutionError::InvalidHeapState.into());
     };
     let alpha = match int(arguments[7]) {

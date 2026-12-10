@@ -108,30 +108,11 @@ impl<'a> Marker<'a> {
                         self.object(id)?;
                     }
                 }
-                ObjectBody::Graphics { target, font, .. } => {
-                    match target {
-                        GraphicsTarget::Image(image) => self.object(*image)?,
-                        GraphicsTarget::Screen { canvas, .. } => self.object(*canvas)?,
-                    }
-                    if let Some(font) = font {
-                        self.object(*font)?;
-                    }
-                }
                 ObjectBody::ProfileHandle { tag, slot } => {
                     let mut edges = Vec::new();
                     self.arena
                         .trace_roots(*tag, *slot, &mut |id| edges.push(id));
                     for id in edges {
-                        self.object(id)?;
-                    }
-                }
-                ObjectBody::Form(form) => {
-                    for id in form.object_edges() {
-                        self.object(id)?;
-                    }
-                }
-                ObjectBody::Player(player) => {
-                    for id in media::player_references(player) {
                         self.object(id)?;
                     }
                 }
@@ -145,8 +126,7 @@ impl<'a> Marker<'a> {
                 | ObjectBody::ShortArray(_)
                 | ObjectBody::LongArray(_)
                 | ObjectBody::FloatArray(_)
-                | ObjectBody::DoubleArray(_)
-                | ObjectBody::Image(_) => {}
+                | ObjectBody::DoubleArray(_) => {}
             }
         }
         let mut weak_references_to_clear = Vec::new();
@@ -209,7 +189,8 @@ impl IntMachine {
             if matches!(object.body, ObjectBody::String { interned: true, .. })
                 || matches!(object.body, ObjectBody::ProfileHandle { tag: TAG_RECORD_STORE, slot }
                     if self.midp_arena.record_store(slot).is_some_and(|store| store.opens != 0))
-                || media::active_player(object)
+                || matches!(object.body, ObjectBody::ProfileHandle { tag: TAG_PLAYER, slot }
+                    if self.midp_arena.player(slot).is_some_and(media::active_player))
             {
                 marker.object(object.id)?;
             }

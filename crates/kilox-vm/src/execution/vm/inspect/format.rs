@@ -122,16 +122,22 @@ pub(super) fn describe_object_body(
                 format!("\"{preview}\""),
             )
         }
-        ObjectBody::Image(img) => {
-            let (w, h) = img.surface().dimensions();
-            (
-                HeapObjectKind::Image {
-                    width: w,
-                    height: h,
-                },
-                format!("Image {w}x{h}"),
-            )
-        }
+        ObjectBody::ProfileHandle {
+            tag: TAG_IMAGE,
+            slot,
+        } => match arena.image(*slot) {
+            Some(img) => {
+                let (w, h) = img.surface().dimensions();
+                (
+                    HeapObjectKind::Image {
+                        width: w,
+                        height: h,
+                    },
+                    format!("Image {w}x{h}"),
+                )
+            }
+            None => (HeapObjectKind::NativeHandle, "native".to_owned()),
+        },
         ObjectBody::ProfileHandle {
             tag: TAG_RECORD_STORE,
             slot,

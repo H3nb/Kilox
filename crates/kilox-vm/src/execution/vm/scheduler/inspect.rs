@@ -164,6 +164,7 @@ impl SchedulerMachine {
             .chain(self.alert_deadline())
             .chain(media::player_deadlines(
                 &self.engine.objects,
+                &self.engine.midp_arena,
                 &self.engine.player_objects,
             ))
             .min()

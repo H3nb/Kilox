@@ -215,10 +215,11 @@ impl UiState {
         &self,
         environment: &ClassEnvironment,
         objects: &[ObjectRecord],
+        arena: &MidpObjectArena,
         id: ObjectId,
     ) -> bool {
         self.canvas(id).is_some()
-            || form::get(objects, id).is_some()
+            || form::get(objects, arena, id).is_some()
             || displayable::is_screen_object(environment, objects, id)
     }
 

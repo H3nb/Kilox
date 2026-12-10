@@ -3,6 +3,7 @@
 
 mod call;
 mod dispatch;
+mod dispatch_draw;
 mod draw;
 mod image;
 

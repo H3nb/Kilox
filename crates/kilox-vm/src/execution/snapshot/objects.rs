@@ -16,7 +16,7 @@ use crate::execution::cldc::strings;
 use crate::execution::vm::{
     heap, profile_handle, ClassId, ExecutionError, IntProgram, MidletHeapLimits, MidpObjectArena,
     ObjectBody, ObjectId, ObjectRecord, ThrowableTraceFrame, MAX_FRAMES, TAG_DISPLAY, TAG_FONT,
-    TAG_RECORD_STORE,
+    TAG_FORM, TAG_GRAPHICS, TAG_IMAGE, TAG_PLAYER, TAG_RECORD_STORE,
 };
 use crate::snapshot::{Decoder, Encoder, SnapshotError};
 
@@ -91,6 +91,7 @@ where
     let mut audio_bytes = 0usize;
     let mut user_instance_field_slots = 0usize;
     let mut player_objects = Vec::new();
+    let mut form_fields: BTreeMap<u32, usize> = BTreeMap::new();
     let mut resource_cache: BTreeMap<String, Arc<Vec<u8>>> = BTreeMap::new();
 
     for _ in 0..count {
@@ -136,34 +137,14 @@ where
             &mut read_resource,
         )?;
 
-        if matches!(class, ClassId::User(_)) {
-            let slots = match &body {
-                ObjectBody::Instance(fields) => fields.len(),
-                ObjectBody::Form(form) => form.fields.len(),
-                _ => return Err(SnapshotError::InvalidState),
-            };
-            user_instance_field_slots = user_instance_field_slots
-                .checked_add(slots)
-                .ok_or(SnapshotError::LimitExceeded)?;
-            if let Some(limit) = limits.instance_field_slots {
-                if user_instance_field_slots > limit {
-                    return Err(SnapshotError::LimitExceeded);
-                }
-            }
-        }
-        if let ObjectBody::Player(player) = &body {
-            if let Some(clip) = &player.clip {
-                audio_bytes = audio_bytes
-                    .checked_add(clip.audio_bytes())
-                    .ok_or(SnapshotError::LimitExceeded)?;
-                if audio_bytes > MAX_DECODED_AUDIO_BYTES {
-                    return Err(SnapshotError::LimitExceeded);
-                }
-            }
-            player_objects
-                .try_reserve(1)
-                .map_err(|_| SnapshotError::AllocationFailed)?;
-            player_objects.push(id);
+        if let ObjectBody::ProfileHandle {
+            tag: TAG_FORM,
+            slot,
+        } = body
+        {
+            form_fields
+                .entry(slot)
+                .or_insert(info.instance_layout.len());
         }
 
         let record = ObjectRecord {
@@ -179,12 +160,6 @@ where
         if string_bytes > strings::MAX_STRING_BYTES {
             return Err(SnapshotError::LimitExceeded);
         }
-        image_bytes = image_bytes
-            .checked_add(record.image_bytes())
-            .ok_or(SnapshotError::LimitExceeded)?;
-        if image_bytes > limits.image_bytes {
-            return Err(SnapshotError::LimitExceeded);
-        }
         fixed_array_bytes = fixed_array_bytes
             .checked_add(record.fixed_array_bytes())
             .ok_or(SnapshotError::LimitExceeded)?;
@@ -194,15 +169,19 @@ where
         records.push(record);
     }
 
-    let arena = read_profile_arena(dec, limits.object_records)?;
+    let arena = read_profile_arena(dec, limits.object_records, &form_fields)?;
     // Every profile handle must reference exactly one occupied arena slot,
     // and every occupied slot must be referenced exactly once.
     let mut referenced: std::collections::BTreeSet<(u16, u32)> = std::collections::BTreeSet::new();
     for record in &records {
         if let Some((tag, slot)) = profile_handle(&record.body) {
             let occupied = match tag {
+                TAG_IMAGE => arena.image(slot).is_some(),
                 TAG_DISPLAY => arena.display(slot).is_some(),
+                TAG_FORM => arena.form(slot).is_some(),
+                TAG_PLAYER => arena.player(slot).is_some(),
                 TAG_RECORD_STORE => arena.record_store(slot).is_some(),
+                TAG_GRAPHICS => arena.graphics(slot).is_some(),
                 TAG_FONT => arena.font(slot).is_some(),
                 _ => false,
             };
@@ -211,19 +190,75 @@ where
             }
         }
     }
-    for (slot, entry) in arena.displays().iter().enumerate() {
-        if entry.is_some() && !referenced.contains(&(TAG_DISPLAY, slot as u32)) {
-            return Err(SnapshotError::InvalidState);
-        }
+    macro_rules! check_orphans {
+        ($slab:expr, $tag:expr) => {
+            for (slot, entry) in $slab.iter().enumerate() {
+                if entry.is_some() && !referenced.contains(&($tag, slot as u32)) {
+                    return Err(SnapshotError::InvalidState);
+                }
+            }
+        };
     }
-    for (slot, entry) in arena.record_stores().iter().enumerate() {
-        if entry.is_some() && !referenced.contains(&(TAG_RECORD_STORE, slot as u32)) {
-            return Err(SnapshotError::InvalidState);
+    check_orphans!(arena.images(), TAG_IMAGE);
+    check_orphans!(arena.displays(), TAG_DISPLAY);
+    check_orphans!(arena.forms(), TAG_FORM);
+    check_orphans!(arena.players(), TAG_PLAYER);
+    check_orphans!(arena.record_stores(), TAG_RECORD_STORE);
+    check_orphans!(arena.graphics_slab(), TAG_GRAPHICS);
+    check_orphans!(arena.fonts(), TAG_FONT);
+
+    // Derived heap accounting is computed from the restored arena payloads
+    // in heap order, matching the live machine's incremental accounting.
+    for record in &records {
+        if matches!(record.class, ClassId::User(_)) {
+            let slots = match &record.body {
+                ObjectBody::Instance(fields) => fields.len(),
+                ObjectBody::ProfileHandle {
+                    tag: TAG_FORM,
+                    slot,
+                } => arena
+                    .form(*slot)
+                    .map(|form| form.fields.len())
+                    .ok_or(SnapshotError::InvalidState)?,
+                _ => return Err(SnapshotError::InvalidState),
+            };
+            user_instance_field_slots = user_instance_field_slots
+                .checked_add(slots)
+                .ok_or(SnapshotError::LimitExceeded)?;
+            if let Some(limit) = limits.instance_field_slots {
+                if user_instance_field_slots > limit {
+                    return Err(SnapshotError::LimitExceeded);
+                }
+            }
         }
-    }
-    for (slot, entry) in arena.fonts().iter().enumerate() {
-        if entry.is_some() && !referenced.contains(&(TAG_FONT, slot as u32)) {
-            return Err(SnapshotError::InvalidState);
+        if let ObjectBody::ProfileHandle {
+            tag: TAG_PLAYER,
+            slot,
+        } = record.body
+        {
+            let player = arena.player(slot).ok_or(SnapshotError::InvalidState)?;
+            if let Some(clip) = &player.clip {
+                audio_bytes = audio_bytes
+                    .checked_add(clip.audio_bytes())
+                    .ok_or(SnapshotError::LimitExceeded)?;
+                if audio_bytes > MAX_DECODED_AUDIO_BYTES {
+                    return Err(SnapshotError::LimitExceeded);
+                }
+            }
+            player_objects
+                .try_reserve(1)
+                .map_err(|_| SnapshotError::AllocationFailed)?;
+            player_objects.push(record.id);
+        }
+        let record_image_bytes = match profile_handle(&record.body) {
+            Some((tag, slot)) => arena.memory_bytes(tag, slot),
+            None => record.image_bytes(),
+        };
+        image_bytes = image_bytes
+            .checked_add(record_image_bytes)
+            .ok_or(SnapshotError::LimitExceeded)?;
+        if image_bytes > limits.image_bytes {
+            return Err(SnapshotError::LimitExceeded);
         }
     }
 

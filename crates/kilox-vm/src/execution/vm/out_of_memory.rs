@@ -10,7 +10,11 @@ pub(in crate::execution) const CLASS_NAME: &[u8] = b"java/lang/OutOfMemoryError"
 pub(in crate::execution) fn heap_memory(machine: &IntMachine) -> (i64, i64) {
     let limits = machine.heap_limits;
     let field_slots = machine.objects.iter().fold(0usize, |slots, object| {
-        slots.saturating_add(object.instance_fields().map_or(0, <[Value]>::len))
+        slots.saturating_add(
+            machine
+                .profile_instance_fields(object.id)
+                .map_or(0, <[Value]>::len),
+        )
     });
     let value_bytes = std::mem::size_of::<Value>();
     let record_bytes = std::mem::size_of::<ObjectRecord>();
@@ -20,7 +24,7 @@ pub(in crate::execution) fn heap_memory(machine: &IntMachine) -> (i64, i64) {
         0
     };
     let audio_used = if machine.uses_media {
-        media::audio_bytes(&machine.objects)
+        media::audio_bytes(&machine.objects, &machine.midp_arena)
     } else {
         0
     };

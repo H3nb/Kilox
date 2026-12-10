@@ -3,8 +3,8 @@
 
 use crate::execution::midp_ui::screen_raster;
 use crate::execution::vm::{
-    distinct_objects_mut, heap_object, object_index, ExecutionError, GraphicsTarget, IntMachine,
-    ObjectBody, ObjectId, Value,
+    heap_object_mut, object_index, ExecutionError, GraphicsTarget, IntMachine, ObjectBody,
+    ObjectId, Value,
 };
 use kilox_host::{
     DrawBatch3d, PipelineState3d, Point, Rect, RenderError3d, RenderTarget3d, RenderTargetId,
@@ -26,16 +26,17 @@ pub(in crate::execution::natives) enum Place {
 
 pub(in crate::execution::natives) fn place(machine: &IntMachine, value: Value) -> Option<Place> {
     let index = object_slot(machine, value)?;
-    match &machine.objects[index].body {
-        ObjectBody::Image(_) => Some(Place::Image(index)),
-        ObjectBody::Graphics {
-            target: GraphicsTarget::Screen { canvas, .. },
-            ..
-        } => Some(Place::Screen(*canvas)),
-        ObjectBody::Graphics {
-            target: GraphicsTarget::Image(id),
-            ..
-        } => Some(Place::Image(object_index(&machine.objects, *id)?)),
+    let record = &machine.objects[index];
+    match crate::execution::vm::profile_handle(&record.body)? {
+        (crate::execution::vm::TAG_IMAGE, _) => Some(Place::Image(index)),
+        (crate::execution::vm::TAG_GRAPHICS, _) => {
+            match machine.profile_graphics(record.id)?.target {
+                GraphicsTarget::Screen { canvas, .. } => Some(Place::Screen(canvas)),
+                GraphicsTarget::Image(id) => {
+                    Some(Place::Image(object_index(&machine.objects, id)?))
+                }
+            }
+        }
         _ => None,
     }
 }
@@ -60,32 +61,24 @@ impl Info {
                 let active = ui
                     .active
                     .filter(|active| active.kind == 2 && active.displayable == canvas)?;
-                let ObjectBody::Graphics { state, .. } =
-                    &heap_object(&machine.objects, active.graphics?)?.body
-                else {
-                    return None;
-                };
+                let graphics_id = active.graphics?;
+                let state = &machine.profile_graphics(graphics_id)?.state;
                 (state.target_dimensions(), state.physical_clip(), 4)
             }
             Place::Image(index) => {
                 let record = &machine.objects[index];
-                let ObjectBody::Image(image) = &record.body else {
-                    return None;
-                };
+                let image = machine.profile_image(record.id)?;
                 if !image.is_mutable() {
                     return None;
                 }
                 let size = image.surface().dimensions();
-                let graphics = heap_object(
-                    &machine.objects,
-                    match value {
-                        Value::Object(id) => id,
-                        _ => return None,
-                    },
-                )?;
-                let clip = match &graphics.body {
-                    ObjectBody::Graphics { state, .. } => state.physical_clip(),
-                    _ => Rect {
+                let graphics_id = match value {
+                    Value::Object(id) => id,
+                    _ => return None,
+                };
+                let clip = match machine.profile_graphics(graphics_id) {
+                    Some(graphics) => graphics.state.physical_clip(),
+                    None => Rect {
                         origin: Point { x: 0, y: 0 },
                         width: size.0,
                         height: size.1,
@@ -113,10 +106,10 @@ impl Info {
     fn surface(self, machine: &IntMachine) -> Option<&Surface> {
         match self.place {
             Place::Screen(_) => Some(&machine.ui.as_ref()?.screen),
-            Place::Image(i) => match &machine.objects.get(i)?.body {
-                ObjectBody::Image(image) => Some(image.surface()),
-                _ => None,
-            },
+            Place::Image(i) => {
+                let id = machine.objects.get(i)?.id;
+                machine.profile_image(id).map(|image| image.surface())
+            }
         }
     }
 
@@ -134,9 +127,13 @@ impl Info {
             let image_id = machine.objects[index].id;
             if let Some(screen) = renderer.resident_screen() {
                 if machine.is_hd_image(image_id) {
-                    if let ObjectBody::Image(image) = &mut machine.objects[index].body {
-                        if let Some(surface) = image.render_surface() {
-                            let _ = screen.read_offscreen(image_id.0, surface)?;
+                    if let Some((crate::execution::vm::TAG_IMAGE, slot)) =
+                        crate::execution::vm::profile_handle(&machine.objects[index].body)
+                    {
+                        if let Some(image) = machine.midp_arena.image_mut(slot) {
+                            if let Some(surface) = image.render_surface() {
+                                let _ = screen.read_offscreen(image_id.0, surface)?;
+                            }
                         }
                     }
                     screen.invalidate_offscreen(image_id.0);
@@ -231,11 +228,21 @@ impl Info {
                 if image_index == index {
                     return Err(ExecutionError::InvalidHeapState);
                 }
-                let (image, depth) = distinct_objects_mut(&mut machine.objects, image_index, index);
-                let id = RenderTargetId::LcduiImage(image.id.0);
-                let (ObjectBody::Image(image), ObjectBody::FloatArray(values)) =
-                    (&mut image.body, &mut depth.body)
-                else {
+                let id = RenderTargetId::LcduiImage(machine.objects[image_index].id.0);
+                let image_slot = match crate::execution::vm::profile_handle(
+                    &machine.objects[image_index].body,
+                ) {
+                    Some((crate::execution::vm::TAG_IMAGE, slot)) => slot,
+                    _ => return Err(ExecutionError::InvalidHeapState),
+                };
+                let Some(image) = machine.midp_arena.image_mut(image_slot) else {
+                    return Err(ExecutionError::InvalidHeapState);
+                };
+                let depth_id = machine.objects[index].id;
+                let Some(depth) = heap_object_mut(&mut machine.objects, depth_id) else {
+                    return Err(ExecutionError::InvalidHeapState);
+                };
+                let ObjectBody::FloatArray(values) = &mut depth.body else {
                     return Err(ExecutionError::InvalidHeapState);
                 };
                 if let Some(surface) = image.render_surface() {

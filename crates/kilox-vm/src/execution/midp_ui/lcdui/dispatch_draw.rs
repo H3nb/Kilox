@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! LCDUI CopyArea and shape drawing dispatched from `dispatch.rs`.
+
+use super::call::LcduiCall;
+use super::draw;
+use super::image::{graphics_error, int, region};
+use crate::execution::vm::{
+    profile_handle, ClassId, ExecutionError, GraphicsTarget, IntMachine, NativeFault, Value,
+    TAG_GRAPHICS, TAG_IMAGE,
+};
+use crate::graphics::ImageAnchor;
+use crate::surface::Point;
+
+impl IntMachine {
+    pub(in crate::execution) fn copy_area(
+        &mut self,
+        receiver: usize,
+        arguments: &[Value],
+    ) -> Result<Option<Value>, NativeFault> {
+        let receiver_id = self.objects[receiver].id;
+        let Some(graphics_profile) = self.profile_graphics(receiver_id) else {
+            unreachable!("validated Graphics");
+        };
+        let (target_id, target) = match graphics_profile.target {
+            GraphicsTarget::Image(id) => (id, self.lcdui_index(Value::Object(id), ClassId::Image)?),
+            GraphicsTarget::Screen { .. } => {
+                return Err(NativeFault::Guest(ClassId::IllegalStateException))
+            }
+        };
+        let anchor = ImageAnchor::try_from(int(arguments[7])).map_err(graphics_error)?;
+        self.sync_hd_image_for_cpu_write(target_id)?;
+        let graphics_slot = match profile_handle(&self.objects[receiver].body) {
+            Some((TAG_GRAPHICS, slot)) => slot,
+            _ => unreachable!("validated Graphics target"),
+        };
+        let image_slot = match profile_handle(&self.objects[target].body) {
+            Some((TAG_IMAGE, slot)) => slot,
+            _ => unreachable!("validated Graphics target"),
+        };
+        let Some((state, image)) = self
+            .midp_arena
+            .bind_graphics_and_image_mut(graphics_slot, image_slot)
+        else {
+            unreachable!("validated Graphics target")
+        };
+        image
+            .bind_graphics(state)
+            .map_err(graphics_error)?
+            .copy_image_area(
+                region(&arguments[1..]),
+                Point {
+                    x: int(arguments[5]),
+                    y: int(arguments[6]),
+                },
+                anchor,
+            )
+            .map_err(graphics_error)?;
+        Ok(None)
+    }
+
+    pub(in crate::execution) fn draw_shape(
+        &mut self,
+        call: LcduiCall,
+        receiver: usize,
+        arguments: &[Value],
+    ) -> Result<Option<Value>, NativeFault> {
+        let shape = draw::shape(call, &arguments[1..])?;
+        let receiver_id = self.objects[receiver].id;
+        let Some(graphics_profile) = self.profile_graphics(receiver_id) else {
+            unreachable!("validated Graphics")
+        };
+        let target = graphics_profile.target.clone();
+        if matches!(target, GraphicsTarget::Screen { .. }) {
+            let graphics_slot = match profile_handle(&self.objects[receiver].body) {
+                Some((TAG_GRAPHICS, slot)) => slot,
+                _ => unreachable!("validated Graphics target"),
+            };
+            let Some(graphics_profile) = self.midp_arena.graphics_mut(graphics_slot) else {
+                unreachable!("Graphics")
+            };
+            let state = &mut graphics_profile.state;
+            self.ui
+                .as_mut()
+                .ok_or(ExecutionError::InvalidHeapState)?
+                .draw_screen_shape(self.renderer_3d.as_deref_mut(), state, shape, None)?;
+            return Ok(None);
+        }
+        let GraphicsTarget::Image(target_id) = target else {
+            unreachable!("image target")
+        };
+        let target = self.lcdui_index(Value::Object(target_id), ClassId::Image)?;
+        let state_copy = {
+            let Some(graphics) = self.profile_graphics(receiver_id) else {
+                unreachable!("validated Graphics")
+            };
+            graphics.state.clone()
+        };
+        if self.try_draw_image_shape_hd(target, target_id, &state_copy, shape, None)? {
+            return Ok(None);
+        }
+        self.sync_hd_image_for_cpu_write(target_id)?;
+        let graphics_slot = match profile_handle(&self.objects[receiver].body) {
+            Some((TAG_GRAPHICS, slot)) => slot,
+            _ => unreachable!("validated Graphics target"),
+        };
+        let image_slot = match profile_handle(&self.objects[target].body) {
+            Some((TAG_IMAGE, slot)) => slot,
+            _ => unreachable!("validated Graphics target"),
+        };
+        let Some((state, image)) = self
+            .midp_arena
+            .bind_graphics_and_image_mut(graphics_slot, image_slot)
+        else {
+            unreachable!("validated Graphics target")
+        };
+        let mut graphics = image
+            .bind_graphics(state)
+            .map_err(|_| ExecutionError::UnsupportedClassOperation)?;
+        super::super::screen_raster::raster_shape(&mut graphics, shape, None)?;
+        Ok(None)
+    }
+}

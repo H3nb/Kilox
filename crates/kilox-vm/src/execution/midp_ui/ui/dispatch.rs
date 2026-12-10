@@ -101,7 +101,12 @@ impl IntMachine {
                     Some(self.ui_object(arguments[1], ClassId::Displayable)?)
                 };
                 if next.is_some_and(|id| {
-                    !ui.knows_displayable(&self.program.class_environment, &self.objects, id)
+                    !ui.knows_displayable(
+                        &self.program.class_environment,
+                        &self.objects,
+                        &self.midp_arena,
+                        id,
+                    )
                 }) {
                     return Err(ExecutionError::UnsupportedClassOperation.into());
                 }
@@ -117,7 +122,12 @@ impl IntMachine {
                     if alert::is_alert(&self.program.class_environment, &self.objects, id) {
                         return Err(NativeFault::Guest(ClassId::IllegalArgumentException));
                     }
-                    if !ui.knows_displayable(&self.program.class_environment, &self.objects, id) {
+                    if !ui.knows_displayable(
+                        &self.program.class_environment,
+                        &self.objects,
+                        &self.midp_arena,
+                        id,
+                    ) {
                         return Err(ExecutionError::UnsupportedClassOperation.into());
                     }
                 }
@@ -160,8 +170,13 @@ impl IntMachine {
                 Ok(None)
             }
             UiCall::Width | UiCall::Height => {
-                let form = form::get(&self.objects, receiver);
-                if !ui.knows_displayable(&self.program.class_environment, &self.objects, receiver) {
+                let form = form::get(&self.objects, &self.midp_arena, receiver);
+                if !ui.knows_displayable(
+                    &self.program.class_environment,
+                    &self.objects,
+                    &self.midp_arena,
+                    receiver,
+                ) {
                     return Err(ExecutionError::UnsupportedClassOperation.into());
                 }
                 let (width, height) = ui.screen.dimensions();
@@ -175,7 +190,12 @@ impl IntMachine {
                         &self.objects,
                         receiver,
                     ) {
-                        let title = displayable::get_title(&self.program, &self.objects, receiver);
+                        let title = displayable::get_title(
+                            &self.program,
+                            &self.objects,
+                            &self.midp_arena,
+                            receiver,
+                        );
                         form_render::content_height(&ui.screen, form::string(&self.objects, title))
                     } else {
                         ui.canvas(receiver)
@@ -188,7 +208,7 @@ impl IntMachine {
                 let shown = ui.canvas(receiver).is_some_and(|c| c.shown)
                     || ui.foreground
                         && ui.current == Some(receiver)
-                        && (form::get(&self.objects, receiver).is_some()
+                        && (form::get(&self.objects, &self.midp_arena, receiver).is_some()
                             || displayable::is_screen_instance(
                                 &self.program.class_environment,
                                 &self.objects,
@@ -202,16 +222,31 @@ impl IntMachine {
                 Ok(Some(Value::Int(i32::from(shown))))
             }
             UiCall::GetTitle => {
-                if !ui.knows_displayable(&self.program.class_environment, &self.objects, receiver) {
+                if !ui.knows_displayable(
+                    &self.program.class_environment,
+                    &self.objects,
+                    &self.midp_arena,
+                    receiver,
+                ) {
                     return Err(ExecutionError::UnsupportedClassOperation.into());
                 }
                 Ok(Some(
-                    displayable::get_title(&self.program, &self.objects, receiver)
-                        .map_or(Value::Null, Value::Object),
+                    displayable::get_title(
+                        &self.program,
+                        &self.objects,
+                        &self.midp_arena,
+                        receiver,
+                    )
+                    .map_or(Value::Null, Value::Object),
                 ))
             }
             UiCall::SetTitle => {
-                if !ui.knows_displayable(&self.program.class_environment, &self.objects, receiver) {
+                if !ui.knows_displayable(
+                    &self.program.class_environment,
+                    &self.objects,
+                    &self.midp_arena,
+                    receiver,
+                ) {
                     return Err(ExecutionError::UnsupportedClassOperation.into());
                 }
                 let title = if arguments[1] == Value::Null {
@@ -219,7 +254,13 @@ impl IntMachine {
                 } else {
                     Some(self.ui_object(arguments[1], ClassId::String)?)
                 };
-                displayable::set_title(&self.program, &mut self.objects, receiver, title);
+                displayable::set_title(
+                    &self.program,
+                    &mut self.objects,
+                    &mut self.midp_arena,
+                    receiver,
+                    title,
+                );
                 if displayable::is_screen_object(
                     &self.program.class_environment,
                     &self.objects,
@@ -234,17 +275,28 @@ impl IntMachine {
                 Ok(None)
             }
             UiCall::GetTicker => {
-                if !ui.knows_displayable(&self.program.class_environment, &self.objects, receiver) {
+                if !ui.knows_displayable(
+                    &self.program.class_environment,
+                    &self.objects,
+                    &self.midp_arena,
+                    receiver,
+                ) {
                     return Err(ExecutionError::UnsupportedClassOperation.into());
                 }
                 Ok(Some(displayable::get_ticker(
                     &self.program,
                     &self.objects,
+                    &self.midp_arena,
                     receiver,
                 )))
             }
             UiCall::SetTicker => {
-                if !ui.knows_displayable(&self.program.class_environment, &self.objects, receiver) {
+                if !ui.knows_displayable(
+                    &self.program.class_environment,
+                    &self.objects,
+                    &self.midp_arena,
+                    receiver,
+                ) {
                     return Err(ExecutionError::UnsupportedClassOperation.into());
                 }
                 let ticker = if arguments[1] == Value::Null {
@@ -254,7 +306,13 @@ impl IntMachine {
                         .ok_or(ExecutionError::UnsupportedClassOperation)?;
                     Value::Object(self.ui_object(arguments[1], ticker_class)?)
                 };
-                displayable::set_ticker(&self.program, &mut self.objects, receiver, ticker);
+                displayable::set_ticker(
+                    &self.program,
+                    &mut self.objects,
+                    &mut self.midp_arena,
+                    receiver,
+                    ticker,
+                );
                 Ok(None)
             }
             UiCall::AddCommand | UiCall::RemoveCommand | UiCall::SetCommandListener => {
@@ -270,7 +328,7 @@ impl IntMachine {
                         },
                     )?)
                 };
-                if let Some(form) = form::get_mut(&mut self.objects, receiver) {
+                if let Some(form) = form::get_mut(&self.objects, &mut self.midp_arena, receiver) {
                     register_command(
                         call,
                         argument,
@@ -572,13 +630,13 @@ impl IntMachine {
         index: usize,
         _context: Option<u64>,
     ) -> Result<(), ExecutionError> {
-        let ObjectBody::Graphics {
-            target: GraphicsTarget::Screen { .. },
-            ..
-        } = &self.objects[index].body
-        else {
+        let object_id = self.objects[index].id;
+        let is_screen = self
+            .profile_graphics(object_id)
+            .is_some_and(|graphics| matches!(graphics.target, GraphicsTarget::Screen { .. }));
+        if !is_screen {
             return Ok(());
-        };
+        }
         if self.ui.is_some() {
             Ok(())
         } else {

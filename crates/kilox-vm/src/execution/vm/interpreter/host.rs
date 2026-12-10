@@ -287,7 +287,7 @@ impl IntMachine {
             }
             current = info.superclass;
         };
-        object.instance_fields()?.get(field.slot).copied()
+        self.profile_instance_fields(id)?.get(field.slot).copied()
     }
 
     pub fn instance_field_for_class(
@@ -314,7 +314,7 @@ impl IntMachine {
         )?;
         let field = &self.program.fields[field_id];
         (!field.is_static)
-            .then(|| object.instance_fields()?.get(field.slot).copied())
+            .then(|| self.profile_instance_fields(id)?.get(field.slot).copied())
             .flatten()
     }
 

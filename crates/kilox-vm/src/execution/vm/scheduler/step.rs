@@ -126,8 +126,11 @@ impl SchedulerMachine {
                 .contexts
                 .iter()
                 .all(|context| context.terminal.is_some())
-                && !media::has_playing(&self.engine.objects, &self.engine.player_objects)
-            {
+                && !media::has_playing(
+                    &self.engine.objects,
+                    &self.engine.midp_arena,
+                    &self.engine.player_objects,
+                ) {
                 SchedulerStep::Complete
             } else {
                 SchedulerStep::Quiescent
@@ -527,7 +530,11 @@ impl SchedulerMachine {
                 .contexts
                 .iter()
                 .all(|context| context.terminal.is_some())
-                && !media::has_playing(&self.engine.objects, &self.engine.player_objects)
+                && !media::has_playing(
+                    &self.engine.objects,
+                    &self.engine.midp_arena,
+                    &self.engine.player_objects,
+                )
             {
                 SchedulerRunStop::Complete
             } else {

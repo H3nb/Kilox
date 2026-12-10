@@ -346,6 +346,17 @@ fn owned_graphics_and_display_edges_mark_their_heap_targets() {
     let screen_state = GraphicsState::new(&screen);
     let mut arena = MidpObjectArena::new();
     let display_slot = arena.insert_display(DisplayProfile { midlet });
+    let image_slot = arena.insert_image(image);
+    let image_graphics_slot = arena.insert_graphics(GraphicsProfile {
+        target: GraphicsTarget::Image(image_id),
+        state: image_state,
+        font: None,
+    });
+    let screen_graphics_slot = arena.insert_graphics(GraphicsProfile {
+        target: GraphicsTarget::Screen { canvas, lease: 1 },
+        state: screen_state,
+        font: None,
+    });
     let objects = vec![
         ObjectRecord {
             id: midlet,
@@ -369,17 +380,19 @@ fn owned_graphics_and_display_edges_mark_their_heap_targets() {
             class: ClassId::Image,
             construction_complete: true,
             throwable_trace: None,
-            body: ObjectBody::Image(image),
+            body: ObjectBody::ProfileHandle {
+                tag: TAG_IMAGE,
+                slot: image_slot,
+            },
         },
         ObjectRecord {
             id: image_graphics,
             class: ClassId::Graphics,
             construction_complete: true,
             throwable_trace: None,
-            body: ObjectBody::Graphics {
-                target: GraphicsTarget::Image(image_id),
-                state: image_state,
-                font: None,
+            body: ObjectBody::ProfileHandle {
+                tag: TAG_GRAPHICS,
+                slot: image_graphics_slot,
             },
         },
         ObjectRecord {
@@ -394,10 +407,9 @@ fn owned_graphics_and_display_edges_mark_their_heap_targets() {
             class: ClassId::Graphics,
             construction_complete: true,
             throwable_trace: None,
-            body: ObjectBody::Graphics {
-                target: GraphicsTarget::Screen { canvas, lease: 1 },
-                state: screen_state,
-                font: None,
+            body: ObjectBody::ProfileHandle {
+                tag: TAG_GRAPHICS,
+                slot: screen_graphics_slot,
             },
         },
         ObjectRecord {

@@ -43,23 +43,25 @@ pub struct DisplayChoiceGroup<'a> {
     pub kind: ChoiceGroupKind,
     choices: choice::ChoiceView<'a>,
     objects: &'a [ObjectRecord],
+    arena: &'a crate::execution::vm::MidpObjectArena,
 }
 
 impl<'a> DisplayChoiceGroup<'a> {
     pub fn elements(&self) -> impl Iterator<Item = DisplayChoiceElement<'a>> + '_ {
-        display_choice_elements(self.choices, self.objects)
+        display_choice_elements(self.choices, self.objects, self.arena)
     }
 }
 
 fn display_choice_elements<'a>(
     choices: choice::ChoiceView<'a>,
     objects: &'a [ObjectRecord],
+    arena: &'a crate::execution::vm::MidpObjectArena,
 ) -> impl Iterator<Item = DisplayChoiceElement<'a>> {
     (0..choices.len()).filter_map(move |index| {
         Some(DisplayChoiceElement {
             text: choices.element_text(objects, index)?,
             image: choices
-                .element_image(objects, index)
+                .element_image(objects, arena, index)
                 .map(RasterImage::surface),
             selected: choices.is_selected(index).unwrap_or(false),
         })
@@ -90,12 +92,13 @@ pub struct DisplayList<'a> {
     pub select_command: Option<HostObjectHandle>,
     choices: choice::ChoiceView<'a>,
     objects: &'a [ObjectRecord],
+    arena: &'a crate::execution::vm::MidpObjectArena,
 }
 
 impl<'a> DisplayList<'a> {
     /// Lists elements in guest order with their rendered image snapshots.
     pub fn elements(&self) -> impl Iterator<Item = DisplayChoiceElement<'a>> + '_ {
-        display_choice_elements(self.choices, self.objects)
+        display_choice_elements(self.choices, self.objects, self.arena)
     }
 }
 
@@ -121,7 +124,7 @@ impl SchedulerMachine {
 
     fn visible_command_target(&self) -> Option<CommandTarget<'_>> {
         let id = self.visible_displayable_for_input()?;
-        if let Some(form) = form::get(&self.engine.objects, id) {
+        if let Some(form) = form::get(&self.engine.objects, &self.engine.midp_arena, id) {
             return Some(CommandTarget {
                 id,
                 commands: &form.commands,
@@ -166,7 +169,7 @@ impl SchedulerMachine {
     pub fn visible_list(&self) -> Option<DisplayList<'_>> {
         let id = self.visible_displayable_for_input()?;
         let objects = &self.engine.objects;
-        let state = list::view(&self.engine.program, objects, id)?;
+        let state = list::view(&self.engine.program, objects, &self.engine.midp_arena, id)?;
         let kind = if state.implicit {
             DisplayListKind::Implicit
         } else if state.choices.kind == ChoiceGroupKind::Multiple {
@@ -182,6 +185,7 @@ impl SchedulerMachine {
             select_command: state.visible_select().map(|id| self.engine.host_handle(id)),
             choices: state.choices,
             objects,
+            arena: &self.engine.midp_arena,
         })
     }
 
@@ -222,8 +226,13 @@ impl SchedulerMachine {
     ) -> Result<Option<UiActivation>, SchedulerActivationError> {
         use SchedulerActivationError as Error;
         let (selected, implicit, len, command) = {
-            let state = list::view(&self.engine.program, &self.engine.objects, id)
-                .ok_or(Error::InvalidReceiver)?;
+            let state = list::view(
+                &self.engine.program,
+                &self.engine.objects,
+                &self.engine.midp_arena,
+                id,
+            )
+            .ok_or(Error::InvalidReceiver)?;
             let current = state
                 .choices
                 .is_selected(index)
@@ -268,7 +277,12 @@ impl SchedulerMachine {
     /// Inspects the foreground TextBox when one is visible for input.
     pub fn visible_text_box(&self) -> Option<DisplayTextField<'_>> {
         let id = self.visible_displayable_for_input()?;
-        let info = displayable::text_box_info(&self.engine.program, &self.engine.objects, id)?;
+        let info = displayable::text_box_info(
+            &self.engine.program,
+            &self.engine.objects,
+            &self.engine.midp_arena,
+            id,
+        )?;
         let password = info.constraints & text_field_value::PASSWORD != 0;
         Some(DisplayTextField {
             handle: self.engine.host_handle(id),
@@ -305,8 +319,13 @@ impl SchedulerMachine {
         {
             return Err(Error::ContextStillActive);
         }
-        let info = displayable::text_box_info(&self.engine.program, &self.engine.objects, id)
-            .ok_or(Error::InvalidReceiver)?;
+        let info = displayable::text_box_info(
+            &self.engine.program,
+            &self.engine.objects,
+            &self.engine.midp_arena,
+            id,
+        )
+        .ok_or(Error::InvalidReceiver)?;
         if info.constraints & text_field_value::UNEDITABLE != 0
             || text.len() > info.max_size
             || !text_field_value::valid_text(info.constraints, text)
@@ -333,6 +352,7 @@ impl SchedulerMachine {
         if !displayable::write_text_box_string(
             &self.engine.program,
             &mut self.engine.objects,
+            &mut self.engine.midp_arena,
             id,
             value_id,
         ) {
@@ -348,8 +368,9 @@ impl SchedulerMachine {
     pub fn visible_text_fields(&self) -> impl Iterator<Item = DisplayTextField<'_>> {
         let program = &self.engine.program;
         let objects = &self.engine.objects;
+        let arena = &self.engine.midp_arena;
         self.visible_displayable_for_input()
-            .and_then(|id| form::get(objects, id))
+            .and_then(|id| form::get(objects, arena, id))
             .into_iter()
             .flat_map(|form| form.items.iter().copied())
             .filter_map(|id| {
@@ -369,8 +390,9 @@ impl SchedulerMachine {
     pub fn visible_choice_groups(&self) -> impl Iterator<Item = DisplayChoiceGroup<'_>> {
         let program = &self.engine.program;
         let objects = &self.engine.objects;
+        let arena = &self.engine.midp_arena;
         self.visible_displayable_for_input()
-            .and_then(|id| form::get(objects, id))
+            .and_then(|id| form::get(objects, arena, id))
             .into_iter()
             .flat_map(|form| form.items.iter().copied())
             .filter_map(|id| {
@@ -381,6 +403,7 @@ impl SchedulerMachine {
                     kind: choices.kind,
                     choices,
                     objects,
+                    arena,
                 })
             })
     }
@@ -441,7 +464,7 @@ impl SchedulerMachine {
         displayable: ObjectId,
         item: ObjectId,
     ) -> Result<(), SchedulerActivationError> {
-        let Some(receiver) = form::get(&self.engine.objects, displayable)
+        let Some(receiver) = form::get(&self.engine.objects, &self.engine.midp_arena, displayable)
             .expect("foreground Form")
             .listener
         else {
@@ -516,6 +539,7 @@ impl SchedulerMachine {
         form_items::write_text_field_string(
             &self.engine.program,
             &mut self.engine.objects,
+            &mut self.engine.midp_arena,
             id,
             value,
         );
@@ -527,7 +551,12 @@ impl SchedulerMachine {
         self.visible_command_target()
             .into_iter()
             .flat_map(|target| {
-                let list = list::view(&self.engine.program, &self.engine.objects, target.id);
+                let list = list::view(
+                    &self.engine.program,
+                    &self.engine.objects,
+                    &self.engine.midp_arena,
+                    target.id,
+                );
                 let configured_select = list.as_ref().and_then(|l| l.select);
                 let select = list.as_ref().and_then(list::ListView::visible_select);
                 target
@@ -569,7 +598,12 @@ impl SchedulerMachine {
             .visible_command_target()
             .filter(|target| target.id == displayable)
             .ok_or(SchedulerActivationError::InvalidContext)?;
-        let list = list::view(&self.engine.program, &self.engine.objects, displayable);
+        let list = list::view(
+            &self.engine.program,
+            &self.engine.objects,
+            &self.engine.midp_arena,
+            displayable,
+        );
         let configured_select = list.as_ref().and_then(|l| l.select);
         let visible_select = list.as_ref().and_then(list::ListView::visible_select);
         if (configured_select == Some(command) && visible_select.is_none())
