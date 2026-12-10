@@ -245,7 +245,7 @@ impl RecordStoreDispatchExt for IntMachine {
                     construction_complete: true,
                     throwable_trace: None,
                     body: ObjectBody::ReferenceArray(elements.into_boxed_slice()),
-                });
+                })?;
                 return Ok(Some(Value::Object(array_id)));
             }
             _ => {}
@@ -502,7 +502,7 @@ impl RecordStoreDispatchExt for IntMachine {
                 tag: TAG_RECORD_STORE,
                 slot,
             },
-        });
+        })?;
         Ok(id)
     }
     fn rms_event_dispatch_method(&self) -> Option<usize> {

@@ -423,7 +423,7 @@ impl FontDispatchExt for IntMachine {
                 tag: TAG_FONT,
                 slot,
             },
-        ))
+        )?)
     }
     fn graphics_text(
         &mut self,

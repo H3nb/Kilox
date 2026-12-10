@@ -10,9 +10,9 @@ use std::collections::{BTreeMap, VecDeque};
 
 use super::objects::{write_class_id, write_heap, write_opt_object_id, write_value, RestoredHeap};
 use crate::execution::vm::{
-    class_init, next_host_object_scope, ExecutionError, HostBindingState, IntFrame, MachineOutcome,
-    MonitorRecord, ObjectId, ProfileSnapshotSection, SchedulerBlock, SchedulerContext,
-    SchedulerFailure, SchedulerMachine, StagedProfileSnapshot, Value,
+    class_init, ExecutionError, HostBindingState, IntFrame, MachineOutcome, MonitorRecord,
+    ObjectId, ProfileSnapshotSection, SchedulerBlock, SchedulerContext, SchedulerFailure,
+    SchedulerMachine, StagedProfileSnapshot, Value,
 };
 use crate::snapshot::{
     Decoder, Encoder, SnapshotError, SNAPSHOT_SCHEMA_VERSION, VM_SNAPSHOT_MAGIC,
@@ -46,6 +46,7 @@ pub struct StagedSchedulerSnapshot {
     outcome: MachineOutcome,
     next_request_sequence: u64,
     host_binding: HostBindingState,
+    host_object_scope: u64,
     profile_runtime: StagedProfileSnapshot,
     gc_collections: u64,
     gc_reclaimed_objects: u64,
@@ -277,7 +278,7 @@ impl SchedulerMachine {
         engine.pending_host_call = None;
         engine.next_request_sequence = staged.next_request_sequence;
         engine.host_binding = staged.host_binding;
-        engine.host_object_scope = next_host_object_scope();
+        engine.host_object_scope = staged.host_object_scope;
         engine.gc_collections = staged.gc_collections;
         engine.gc_reclaimed_objects = staged.gc_reclaimed_objects;
 

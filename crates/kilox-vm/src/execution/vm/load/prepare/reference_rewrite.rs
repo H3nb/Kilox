@@ -26,7 +26,8 @@ pub(super) fn compile_reference_method(
     members_by_signature: &BTreeMap<(&[u8], &[u8]), Option<usize>>,
     state: &mut ReferenceCompileState,
 ) -> Result<(), PrepareError> {
-    let method_id = state.member_to_id[member_index].expect("queued method id");
+    let method_id =
+        state.member_to_id[member_index].ok_or(prepare_invariant(0, "queued method id"))?;
     let member = &class.methods[member_index];
     let method_name = class
         .utf8_bytes(member.name_index)
@@ -70,7 +71,10 @@ pub(super) fn compile_reference_method(
     } else {
         check_reference_method(class, member, guest_name)?
     };
-    let code = member.code.as_ref().expect("validated Code presence");
+    let code = member
+        .code
+        .as_ref()
+        .ok_or(prepare_invariant(0, "validated Code presence"))?;
     let mut method = MethodProgram::decode_typed_with_admission(
         code,
         parameters,

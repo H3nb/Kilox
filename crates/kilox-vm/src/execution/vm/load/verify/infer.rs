@@ -41,7 +41,10 @@ impl MethodProgram {
         let mut pending = VecDeque::from([0]);
         while let Some(index) = pending.pop_front() {
             let instruction = &instructions[index];
-            let mut out = states[index].as_ref().expect("queued state").clone();
+            let mut out = states[index]
+                .as_ref()
+                .ok_or(prepare_invariant(instruction.pc, "queued state"))?
+                .clone();
             let successors = self.step_inferred_op(
                 instruction,
                 index,
@@ -422,7 +425,10 @@ impl MethodProgram {
                 let ReturnType::Reference(class) = self.return_type else {
                     unreachable!();
                 };
-                let value = out.stack.pop().expect("non-empty return stack");
+                let value = out
+                    .stack
+                    .pop()
+                    .ok_or(prepare_invariant(instruction.pc, "non-empty return stack"))?;
                 if !assignable_to(value, ValueType::Reference(class), environment) {
                     return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                 }
@@ -511,8 +517,14 @@ impl MethodProgram {
         // an uninitialized local alias, clear that slot to top (None) on handler
         // entry so handlers that read it are rejected while valid try/catch
         // blocks that never touch the slot succeed.
-        let exception_state = covered_handlers.first().map(|(_, catch_class)| {
-            let mut state = states[index].as_ref().expect("queued state").clone();
+        let exception_state = if let Some((_, catch_class)) = covered_handlers.first() {
+            let mut state = states[index]
+                .as_ref()
+                .ok_or(prepare_invariant(
+                    instruction.pc,
+                    "queued handler state is absent",
+                ))?
+                .clone();
             if matches!(instruction.op, Op::Call(_)) {
                 for (slot, after) in state.locals.iter_mut().zip(&out.locals) {
                     if slot.is_some_and(is_uninitialized) && *slot != *after {
@@ -522,8 +534,10 @@ impl MethodProgram {
             }
             state.stack.clear();
             state.stack.push(VerificationValue::Reference(*catch_class));
-            state
-        });
+            Some(state)
+        } else {
+            None
+        };
         for successor in successors {
             if successor >= instructions.len() {
                 return Err(error(instruction.pc, PrepareErrorKind::MissingReturn));
@@ -533,7 +547,7 @@ impl MethodProgram {
         for (successor, catch_class) in covered_handlers {
             let mut handler_state = exception_state
                 .as_ref()
-                .expect("handler entry state")
+                .ok_or(prepare_invariant(instruction.pc, "handler entry state"))?
                 .clone();
             handler_state.stack[0] = VerificationValue::Reference(catch_class);
             if successor <= index {

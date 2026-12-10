@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::execution::vm::prepare_invariant;
 use crate::execution::vm::{
     enqueue_bundle_method, error, select_class_implementation, BundleMethodQueue, CallKind,
     CallSiteProgram, ClassId, FieldProgram, Instruction, IntProgram, MethodProgram, Op,
@@ -239,7 +240,7 @@ fn build_run_method(
     let target = queue
         .environment
         .class(ClassId::Thread)
-        .expect("Thread bootstrap class")
+        .ok_or(prepare_invariant(0, "Thread bootstrap class"))?
         .declared_fields
         .iter()
         .find(|field_id| {

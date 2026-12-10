@@ -130,7 +130,7 @@ impl MediaCreationExt for IntMachine {
                 tag: crate::profile::vm::TAG_PLAYER,
                 slot,
             },
-        });
+        })?;
         self.profile
             .midp_mut()
             .ok_or(ExecutionError::InvalidHeapState)?

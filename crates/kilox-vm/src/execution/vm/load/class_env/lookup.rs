@@ -319,7 +319,10 @@ pub fn callback_member(
     let (owner, index) =
         select_class_implementation(environment, receiver.id, callback.name, callback.descriptor)
             .ok_or_else(|| error(0, PrepareErrorKind::MethodNotFound))?;
-    let declaration = &environment.class(owner).expect("selected owner").methods[index];
+    let declaration = &environment
+        .class(owner)
+        .ok_or(prepare_invariant(0, "selected owner"))?
+        .methods[index];
     if !is_host_callback_access(declaration.access_flags) {
         return Err(error(
             0,

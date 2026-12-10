@@ -68,7 +68,9 @@ impl IntMachine {
             return self.class_mirror(self.reflected_object(receiver)?.class);
         }
         let class = self.mirror_type(receiver)?;
-        let info = environment.class(class).expect("validated Class type");
+        let info = environment
+            .class(class)
+            .ok_or(ExecutionError::InternalInvariant("validated Class type"))?;
         let flag = match call {
             ClassCall::IsArray => is_array_class(class),
             ClassCall::IsInterface => info.is_interface,
@@ -129,7 +131,9 @@ impl IntMachine {
         reserved_frames: usize,
     ) -> Step {
         let caller = &self.frames[current];
-        let receiver = *caller.stack.last().expect("verified Class receiver");
+        let Some(&receiver) = caller.stack.last() else {
+            return self.fail_step(ExecutionError::InternalInvariant("missing Class receiver"));
+        };
         let owner = self.program.methods[caller.method].owner;
         let target = match self
             .mirror_type(receiver)

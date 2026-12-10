@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::call::LcduiCall;
-use super::draw;
-use super::draw::blit;
+use super::draw::{self, blit};
 use super::image::{
     encoded_image_dimensions, encoded_image_source, graphics_error, int, named_image_decode_error,
     named_image_dimensions, named_image_resource, png_error, region, region_image_request,
@@ -11,6 +10,8 @@ use crate::graphics::{
     image::{ImageRegionCopyError, RasterImage},
     GraphicsState, RgbLayout, StrokeStyle,
 };
+#[allow(unused_imports)]
+use crate::profile::extensions::*;
 use crate::profile::vm::MidpClass;
 use crate::profile::vm::{
     heap_object_mut, object_index, profile_handle, ClassId, ExecutionError, GraphicsProfile,
@@ -18,9 +19,6 @@ use crate::profile::vm::{
     SessionServiceHandler, Value, TAG_GRAPHICS, TAG_IMAGE,
 };
 use crate::surface::{Point, MAX_PIXELS};
-
-#[allow(unused_imports)]
-use crate::profile::extensions::*;
 pub trait MachineImagesExt {
     fn image(&self, id: ObjectId) -> Option<&RasterImage>;
     fn graphics_target(&self, id: ObjectId) -> Option<ObjectId>;
@@ -41,12 +39,16 @@ impl MachineImagesExt for IntMachine {
         Some(&self.profile_graphics(id)?.state)
     }
 }
-
 pub(crate) trait LcduiDispatchExt {
     fn lcdui_index(&self, value: Value, class: ClassId) -> Result<usize, NativeFault>;
     fn reserve_lcdui_object(&mut self) -> Result<(), NativeFault>;
     fn commit_lcdui_image(&mut self, image: RasterImage) -> Result<Value, ExecutionError>;
-    fn commit_lcdui_object(&mut self, id: ObjectId, class: ClassId, body: ObjectBody) -> Value;
+    fn commit_lcdui_object(
+        &mut self,
+        id: ObjectId,
+        class: ClassId,
+        body: ObjectBody,
+    ) -> Result<Value, ExecutionError>;
     fn check_image_budget(&self, width: i32, height: i32) -> Result<(), NativeFault>;
     fn snapshot_image_for_display(
         &mut self,
@@ -67,7 +69,6 @@ pub(crate) trait LcduiDispatchExt {
         services: Option<&dyn SessionServiceHandler>,
     ) -> Result<Option<Value>, NativeFault>;
 }
-
 impl LcduiDispatchExt for IntMachine {
     fn lcdui_index(&self, value: Value, class: ClassId) -> Result<usize, NativeFault> {
         if value == Value::Null {
@@ -100,24 +101,29 @@ impl LcduiDispatchExt for IntMachine {
     fn commit_lcdui_image(&mut self, image: RasterImage) -> Result<Value, ExecutionError> {
         let id = self.available_object_id()?;
         let slot = self.profile.arena_mut()?.insert_image(image);
-        Ok(self.commit_lcdui_object(
+        self.commit_lcdui_object(
             id,
             self.midp_id(MidpClass::Image),
             ObjectBody::ProfileHandle {
                 tag: TAG_IMAGE,
                 slot,
             },
-        ))
+        )
     }
-    fn commit_lcdui_object(&mut self, id: ObjectId, class: ClassId, body: ObjectBody) -> Value {
+    fn commit_lcdui_object(
+        &mut self,
+        id: ObjectId,
+        class: ClassId,
+        body: ObjectBody,
+    ) -> Result<Value, ExecutionError> {
         self.push_non_user_object(ObjectRecord {
             id,
             class,
             construction_complete: true,
             throwable_trace: None,
             body,
-        });
-        Value::Object(id)
+        })?;
+        Ok(Value::Object(id))
     }
     fn check_image_budget(&self, width: i32, height: i32) -> Result<(), NativeFault> {
         let pixels = (width as u64)
@@ -329,7 +335,7 @@ impl LcduiDispatchExt for IntMachine {
                         tag: TAG_GRAPHICS,
                         slot,
                     },
-                )))
+                )?))
             }
             LcduiCall::Width | LcduiCall::Height | LcduiCall::IsMutable => {
                 let receiver_id = self.objects[receiver].id;

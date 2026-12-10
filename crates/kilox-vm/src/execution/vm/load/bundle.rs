@@ -85,7 +85,7 @@ pub fn prepare_bundle_program_with_classlibs(
             &parsed_classlib,
             roots,
             classlibs,
-        );
+        )?;
         &filtered_guests
     } else {
         class_files

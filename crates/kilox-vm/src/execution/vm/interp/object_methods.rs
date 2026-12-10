@@ -65,7 +65,8 @@ impl Method {
             (ClassId::String, Self::Equals) => Op::StringCall(StringCall::Equals),
             (ClassId::String, Self::HashCode) => Op::StringCall(StringCall::HashCode),
             (ClassId::BoxedByte | ClassId::BoxedInteger | ClassId::BoxedLong, method) => {
-                let kind = boxed_integral::Kind::of_class(owner).expect("bound wrapper");
+                let kind = boxed_integral::Kind::of_class(owner)
+                    .ok_or(prepare_invariant(0, "bound wrapper"))?;
                 let call = match method {
                     Self::Equals => boxed_integral::InstanceCall::Equals,
                     Self::HashCode => boxed_integral::InstanceCall::HashCode,
@@ -109,7 +110,8 @@ fn description(
         ClassId::Class => Op::ClassCall(ClassCall::ToString),
         ClassId::BoxedByte | ClassId::BoxedInteger | ClassId::BoxedLong => {
             Op::BoxedIntegral(boxed_integral::Call::Instance(
-                boxed_integral::Kind::of_class(owner).expect("bound wrapper"),
+                boxed_integral::Kind::of_class(owner)
+                    .ok_or(prepare_invariant(0, "bound wrapper"))?,
                 boxed_integral::InstanceCall::Text,
             ))
         }

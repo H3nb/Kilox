@@ -324,6 +324,8 @@ pub(super) fn read_terminal_outcome(
 
 fn write_execution_error(enc: &mut Encoder<'_>, err: ExecutionError) -> Result<(), SnapshotError> {
     match err {
+        // An internal fault is diagnostic state with no stable snapshot representation.
+        ExecutionError::InternalInvariant(_) => Err(SnapshotError::InvalidState),
         ExecutionError::CallDepthExceeded => enc.write_u8(0),
         ExecutionError::ObjectLimitExceeded => enc.write_u8(1),
         ExecutionError::UserInstanceFieldLimitExceeded => enc.write_u8(2),

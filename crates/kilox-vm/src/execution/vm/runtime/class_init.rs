@@ -56,7 +56,10 @@ pub fn enqueue(class: ClassId, queue: &mut BundleMethodQueue<'_, '_>) -> Result<
     while queue.environment.is_bundle_class(current)
         && !queue.environment.initializers.contains_key(&current)
     {
-        let info = queue.environment.class(current).expect("linked user class");
+        let info = queue
+            .environment
+            .class(current)
+            .ok_or(prepare_invariant(0, "linked user class"))?;
         chain.push((
             current,
             info.methods
@@ -77,7 +80,7 @@ pub fn enqueue(class: ClassId, queue: &mut BundleMethodQueue<'_, '_>) -> Result<
         let declared_fields = &queue
             .environment
             .class(owner)
-            .expect("linked user class")
+            .ok_or(prepare_invariant(0, "linked user class"))?
             .declared_fields;
         let has_string_constants = declared_fields.iter().any(|&id| {
             queue.fields[id].is_static
@@ -190,13 +193,22 @@ pub fn will_throw_error(machine: &IntMachine, frame: &IntFrame, op: Op) -> bool 
         .any(|class| machine.class_initialization.get(&class) == Some(&Status::Erroneous))
 }
 
-pub fn fail_frames(program: &IntProgram, states: &mut States, frames: &[IntFrame]) {
+pub fn fail_frames(
+    program: &IntProgram,
+    states: &mut States,
+    frames: &[IntFrame],
+) -> Result<(), ExecutionError> {
     for frame in frames {
         let method = &program.methods[frame.method];
         if driver(method) {
-            *states.get_mut(&method.owner).expect("active initializer") = Status::Erroneous;
+            *states
+                .get_mut(&method.owner)
+                .ok_or(ExecutionError::InternalInvariant(
+                    "active initializer has no state",
+                ))? = Status::Erroneous;
         }
     }
+    Ok(())
 }
 
 impl IntMachine {
@@ -237,24 +249,26 @@ impl IntMachine {
                     &[],
                     Some(pc),
                 ));
-                *self
-                    .class_initialization
-                    .get_mut(&class)
-                    .expect("prepared initializer") = Status::Initializing(thread);
+                let Some(status) = self.class_initialization.get_mut(&class) else {
+                    return Some(self.fail_step(ExecutionError::InternalInvariant(
+                        "prepared initializer has no state",
+                    )));
+                };
+                *status = Status::Initializing(thread);
                 Some(Step::Advanced { next_pc: self.pc() })
             }
         }
     }
 
-    pub fn finish_class_initialization(&mut self, frame: &IntFrame) {
+    pub fn finish_class_initialization(&mut self, frame: &IntFrame) -> Result<(), ExecutionError> {
         let method = &self.program.methods[frame.method];
         if driver(method) {
-            *self
-                .class_initialization
-                .get_mut(&method.owner)
-                .expect("active initializer") = Status::Initialized;
+            *self.class_initialization.get_mut(&method.owner).ok_or(
+                ExecutionError::InternalInvariant("active initializer has no state"),
+            )? = Status::Initialized;
             self.refresh_class_init_flags();
         }
+        Ok(())
     }
 }
 

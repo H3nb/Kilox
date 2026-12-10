@@ -198,7 +198,7 @@ fn append_monitor_object(machine: &mut SchedulerMachine, class: ClassId) -> Obje
         throwable_trace: None,
         body: ObjectBody::Instance(fields),
     });
-    machine.engine.consume_object_id(id);
+    assert!(machine.engine.consume_object_id(id).is_ok());
     id
 }
 

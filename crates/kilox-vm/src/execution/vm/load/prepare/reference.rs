@@ -121,8 +121,12 @@ impl IntProgram {
         let methods: Vec<MethodProgram> = state
             .compiled
             .into_iter()
-            .map(|method| method.expect("all bootstrap and reachable methods are present"))
-            .collect();
+            .map(|method| {
+                method.ok_or_else(|| {
+                    prepare_invariant(0, "all bootstrap and reachable methods are present")
+                })
+            })
+            .collect::<Result<_, _>>()?;
         let call_sites = Vec::new();
         let class_environment = finalize_reference_environment(
             class,
@@ -416,11 +420,11 @@ fn finalize_reference_environment(
     entry_count: usize,
 ) -> Result<ClassEnvironment, PrepareError> {
     let mut class_environment = ClassEnvironment::one_user_class(guest_name);
-    register_bootstrap_constructors(&mut class_environment, entry_count);
+    register_bootstrap_constructors(&mut class_environment, entry_count)?;
     {
         let guest = class_environment
             .class_mut(ClassId::User(0))
-            .expect("single guest class exists");
+            .ok_or(prepare_invariant(0, "single guest class exists"))?;
         guest.declared_fields = (0..fields.len()).collect();
         guest.instance_layout = fields
             .iter()

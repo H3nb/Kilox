@@ -64,7 +64,10 @@ pub fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usi
     }
 }
 
-pub fn register_bootstrap_constructors(environment: &mut ClassEnvironment, root_count: usize) {
+pub fn register_bootstrap_constructors(
+    environment: &mut ClassEnvironment,
+    root_count: usize,
+) -> Result<(), PrepareError> {
     for class in [
         ClassId::Object,
         ClassId::Throwable,
@@ -78,7 +81,7 @@ pub fn register_bootstrap_constructors(environment: &mut ClassEnvironment, root_
         };
         environment
             .class_mut(class)
-            .expect("bootstrap class exists")
+            .ok_or_else(|| prepare_invariant(0, "bootstrap class exists"))?
             .methods
             .push(MethodDeclaration {
                 name: b"<init>".to_vec(),
@@ -87,6 +90,7 @@ pub fn register_bootstrap_constructors(environment: &mut ClassEnvironment, root_
                 program_method: Some(program_method),
             });
     }
+    Ok(())
 }
 
 pub fn bootstrap_super_constructor(owner: ClassId, super_constructor: usize) -> MethodProgram {
@@ -231,7 +235,10 @@ pub fn number_format_exception_constructor_target(
     )));
     environment
         .class_mut(ClassId::NumberFormatException)
-        .expect("NumberFormatException was checked above")
+        .ok_or(prepare_invariant(
+            0,
+            "NumberFormatException was checked above",
+        ))?
         .methods
         .push(MethodDeclaration {
             name: NAME.to_vec(),

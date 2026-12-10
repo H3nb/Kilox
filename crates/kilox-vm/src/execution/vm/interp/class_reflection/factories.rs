@@ -95,8 +95,12 @@ pub fn prepare_factories(
                 number_format_exception_constructor_target(queue.environment, queue.methods, pc)?
             }
             _ => {
-                let info = queue.environment.class(class).expect("factory class");
-                let (index, method) = empty_constructor(info).expect("factory constructor");
+                let info = queue
+                    .environment
+                    .class(class)
+                    .ok_or(prepare_invariant(0, "factory class"))?;
+                let (index, method) =
+                    empty_constructor(info).ok_or(prepare_invariant(0, "factory constructor"))?;
                 match method.program_method {
                     Some(id) => id,
                     None => enqueue_bundle_method(class, index, queue, pc)?,
@@ -168,10 +172,10 @@ pub fn is_class(id: ClassId) -> bool {
     matches!(id, ClassId::Class | ClassId::ClassNotFoundException)
 }
 
-pub fn register_classes(environment: &mut ClassEnvironment) {
+pub fn register_classes(environment: &mut ClassEnvironment) -> Result<(), PrepareError> {
     environment
         .class_mut(ClassId::Object)
-        .expect("bootstrap Object")
+        .ok_or_else(|| prepare_invariant(0, "bootstrap Object"))?
         .methods
         .push(ClassCall::GetClass(ClassId::Object).declaration());
     for (id, name, parent, access_flags, methods) in [
@@ -209,6 +213,7 @@ pub fn register_classes(environment: &mut ClassEnvironment) {
             methods,
         });
     }
+    Ok(())
 }
 
 pub fn resource_referenced(classes: &[ClassFile<'_>]) -> bool {
@@ -231,7 +236,9 @@ pub fn ensure_field(
     fields: &mut Vec<FieldProgram>,
     pc: usize,
 ) -> Result<(), PrepareError> {
-    let class = environment.class(ClassId::Class).expect("bootstrap Class");
+    let class = environment
+        .class(ClassId::Class)
+        .ok_or(prepare_invariant(0, "bootstrap Class"))?;
     if class.instance_field_count != 0 {
         return Ok(());
     }
@@ -257,7 +264,7 @@ pub fn ensure_field(
     });
     let class = environment
         .class_mut(ClassId::Class)
-        .expect("bootstrap Class");
+        .ok_or(prepare_invariant(0, "bootstrap Class"))?;
     class.instance_field_count = 1;
     class.instance_layout.push(field);
     // Leave declared_fields empty. A guest Fieldref cannot reach this slot.

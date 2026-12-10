@@ -102,7 +102,7 @@ pub(crate) fn invoke_native(
                 construction_complete: true,
                 throwable_trace: None,
                 body: ObjectBody::ReferenceArray(snapshot.into_boxed_slice()),
-            });
+            })?;
             Ok(Some(Value::Object(array_id)))
         }
         _ => Err(ExecutionError::InvalidHeapState.into()),

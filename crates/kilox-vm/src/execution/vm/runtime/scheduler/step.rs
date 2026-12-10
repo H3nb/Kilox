@@ -131,13 +131,22 @@ impl SchedulerMachine {
             };
         };
         let Some(context_index) = self.context_index(thread_id) else {
-            unreachable!("selected scheduler ID resolves to one context")
+            return self.fail_scheduler_step(
+                thread_id,
+                self.engine.program.entry,
+                0,
+                ExecutionError::InternalInvariant("selected scheduler context is absent"),
+            );
         };
         if self.contexts[context_index].pending_sync_entry {
-            let root = self.contexts[context_index]
-                .frames
-                .first()
-                .expect("live context has a root frame");
+            let Some(root) = self.contexts[context_index].frames.first() else {
+                return self.fail_scheduler_step(
+                    thread_id,
+                    self.engine.program.entry,
+                    0,
+                    ExecutionError::InternalInvariant("live context has no root frame"),
+                );
+            };
             let method_id = root.method;
             let pc = self.engine.program.methods[method_id].instructions[root.position].pc;
             match self.acquire_pending_root_monitor(context_index, thread_id) {
@@ -167,10 +176,14 @@ impl SchedulerMachine {
             }
         }
         let context = &self.contexts[context_index];
-        let frame = context
-            .frames
-            .last()
-            .expect("live context has a root frame");
+        let Some(frame) = context.frames.last() else {
+            return self.fail_scheduler_step(
+                thread_id,
+                self.engine.program.entry,
+                0,
+                ExecutionError::InternalInvariant("live context has no frame"),
+            );
+        };
         let method_id = frame.method;
         let method = &self.engine.program.methods[method_id];
         let instruction = &method.instructions[frame.position];
@@ -244,6 +257,9 @@ impl SchedulerMachine {
         }
         self.wake_class_initialization_waiters();
         self.wake_released_monitors();
+        if let Some(failure) = self.failure {
+            return SchedulerStep::ExecutionFailed(failure);
+        }
 
         if explicit_block.is_some() {
             self.engine.outcome = MachineOutcome::Running;
@@ -257,186 +273,6 @@ impl SchedulerMachine {
         }
 
         self.finish_step_outcome(context_index, thread_id, method_id, pc, op, yielded, result)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn finish_step_outcome(
-        &mut self,
-        context_index: usize,
-        thread_id: u64,
-        method_id: usize,
-        pc: usize,
-        op: Op,
-        yielded: bool,
-        result: Step,
-    ) -> SchedulerStep {
-        let step_result = match result {
-            // A void activation completes when its root frame returns.
-            Step::Advanced { .. } if self.contexts[context_index].frames.is_empty() => {
-                self.contexts[context_index].terminal =
-                    Some(SchedulerTerminalOutcome::ReturnedVoid);
-                self.finish_selected(thread_id);
-                self.retire_java_thread(context_index);
-                SchedulerStep::ReturnedVoid {
-                    thread_id,
-                    method_id,
-                    pc,
-                }
-            }
-            Step::Advanced { .. }
-                if self
-                    .engine
-                    .profile
-                    .pending_repaint_context(thread_id)
-                    .is_some() =>
-            {
-                let canvas = self
-                    .engine
-                    .profile
-                    .pending_repaint_context(thread_id)
-                    .expect("checked service repaint wait");
-                self.engine.outcome = MachineOutcome::Running;
-                self.contexts[context_index].blocked =
-                    Some(SchedulerBlock::ServiceRepaints(canvas));
-                self.finish_selected(thread_id);
-                SchedulerStep::Advanced {
-                    thread_id,
-                    method_id,
-                    pc,
-                }
-            }
-            Step::Advanced { .. } => {
-                self.engine.outcome = MachineOutcome::Running;
-                if yielded {
-                    self.finish_selected(thread_id);
-                    if self.selected.is_some() {
-                        self.ready.push_back(thread_id);
-                    } else {
-                        self.selected = Some(thread_id);
-                        self.remaining_quantum = self.quantum;
-                    }
-                } else {
-                    self.consume_quantum(thread_id);
-                }
-                SchedulerStep::Advanced {
-                    thread_id,
-                    method_id,
-                    pc,
-                }
-            }
-            Step::MonitorBlocked(object) => {
-                self.engine.outcome = MachineOutcome::Running;
-                self.contexts[context_index].blocked = Some(SchedulerBlock::Monitor(object));
-                self.finish_selected(thread_id);
-                SchedulerStep::MonitorBlocked {
-                    thread_id,
-                    method_id,
-                    pc,
-                    object,
-                }
-            }
-            Step::ClassInitializationBlocked(class_index) => {
-                self.engine.outcome = MachineOutcome::Running;
-                self.contexts[context_index].blocked =
-                    Some(SchedulerBlock::ClassInitialization(class_index));
-                self.has_class_init_waiters = true;
-                self.finish_selected(thread_id);
-                SchedulerStep::ClassInitializationBlocked {
-                    thread_id,
-                    method_id,
-                    pc,
-                    class_index,
-                }
-            }
-            Step::TimerBlocked { deadline, sequence } => {
-                self.contexts[context_index].blocked =
-                    Some(SchedulerBlock::Timer { deadline, sequence });
-                self.finish_selected(thread_id);
-                SchedulerStep::TimerBlocked {
-                    thread_id,
-                    method_id,
-                    pc,
-                    deadline,
-                }
-            }
-            Step::Returned(value) => {
-                self.engine.outcome = MachineOutcome::Running;
-                self.contexts[context_index].terminal =
-                    Some(SchedulerTerminalOutcome::Returned(value));
-                self.terminate_implicit_thread(context_index);
-                self.finish_selected(thread_id);
-                SchedulerStep::Returned {
-                    thread_id,
-                    method_id,
-                    pc,
-                    value,
-                }
-            }
-            Step::Uncaught(object) => {
-                self.engine.outcome = MachineOutcome::Running;
-                self.contexts[context_index].terminal =
-                    Some(SchedulerTerminalOutcome::Uncaught(object));
-                self.finish_selected(thread_id);
-                self.retire_java_thread(context_index);
-                SchedulerStep::Uncaught {
-                    thread_id,
-                    method_id,
-                    pc,
-                    object: self.engine.host_handle(object),
-                }
-            }
-            Step::Failed(reason) => {
-                diagnostics::record_runtime_detail(format!("step_failed op={op:?}"));
-                self.engine.outcome = MachineOutcome::Running;
-                let failure = SchedulerFailure {
-                    thread_id,
-                    method_id,
-                    pc,
-                    reason,
-                };
-                self.failure = Some(failure);
-                SchedulerStep::ExecutionFailed(failure)
-            }
-            Step::HostRequested(request) => {
-                let pending = self
-                    .engine
-                    .pending_host_call
-                    .take()
-                    .expect("registered host request");
-                self.engine.outcome = MachineOutcome::Running;
-                self.contexts[context_index].blocked = Some(SchedulerBlock::Host(pending));
-                self.finish_selected(thread_id);
-                SchedulerStep::HostRequested { thread_id, request }
-            }
-            Step::HostPrecondition(reason) => {
-                SchedulerStep::HostPrecondition(SchedulerHostPrecondition {
-                    thread_id,
-                    method_id,
-                    pc,
-                    reason,
-                })
-            }
-            Step::GarbageCollected { .. }
-            | Step::AwaitingHost
-            | Step::HostTerminated(_)
-            | Step::AlreadyHostTerminated(_)
-            | Step::AlreadyReturned(_)
-            | Step::AlreadyFailed(_)
-            | Step::AlreadyUncaught(_) => {
-                unreachable!("scheduler handles pending host calls per context")
-            }
-        };
-        if matches!(
-            step_result,
-            SchedulerStep::Advanced { .. }
-                | SchedulerStep::Returned { .. }
-                | SchedulerStep::ReturnedVoid { .. }
-                | SchedulerStep::Uncaught { .. }
-                | SchedulerStep::HostRequested { .. }
-        ) {
-            self.executed_steps = self.executed_steps.saturating_add(1);
-        }
-        step_result
     }
 
     /// Returns true while a `Canvas.paint(Graphics)` callback is actively executing.
@@ -457,9 +293,15 @@ impl SchedulerMachine {
         let Some(thread_id) = self.selected else {
             return 0;
         };
-        let context_index = self
-            .context_index(thread_id)
-            .expect("selected scheduler ID resolves to one context");
+        let Some(context_index) = self.context_index(thread_id) else {
+            self.fail_scheduler_step(
+                thread_id,
+                self.engine.program.entry,
+                0,
+                ExecutionError::InternalInvariant("selected scheduler context is absent"),
+            );
+            return 0;
+        };
         if self.contexts[context_index].pending_sync_entry
             || !self.contexts[context_index]
                 .frames
@@ -496,6 +338,9 @@ impl SchedulerMachine {
             .engine
             .run_hot_burst(burst_limit, reserved_frames, Some(&mut monitor_ctx));
         self.contexts[context_index].frames = std::mem::take(&mut self.engine.frames);
+        if let MachineOutcome::Failed(reason) = self.engine.outcome {
+            self.fail_scheduler_step(thread_id, self.engine.program.entry, 0, reason);
+        }
         if ran > 0 {
             self.executed_steps = self.executed_steps.saturating_add(ran as u64);
             if single_thread {

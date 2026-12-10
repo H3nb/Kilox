@@ -129,7 +129,10 @@ pub fn build_class_environment_with_guest_count(
     for (index, class) in class_files.iter().enumerate() {
         let id = ClassId::User((index + environment.guest_offset) as u16);
         let this_name = class.class_name_bytes().unwrap_or(b"<unknown>");
-        let is_interface = environment.class(id).expect("inserted class").is_interface;
+        let is_interface = environment
+            .class(id)
+            .ok_or(prepare_invariant(0, "inserted class"))?
+            .is_interface;
         let superclass = if class.super_class == 0 {
             None
         } else {
@@ -205,13 +208,15 @@ pub fn build_class_environment_with_guest_count(
             }
             interfaces.push(interface);
         }
-        let info = environment.class_mut(id).expect("inserted class");
+        let info = environment
+            .class_mut(id)
+            .ok_or(prepare_invariant(0, "inserted class"))?;
         info.superclass = superclass;
         info.interfaces = interfaces;
     }
 
     bundle_hierarchy_order(&environment)?;
-    environment.enable_typed_arrays();
+    environment.enable_typed_arrays()?;
     environment.enable_descriptor_arrays(class_files)?;
 
     let mut fields = Vec::new();
@@ -306,7 +311,7 @@ pub fn build_class_environment_with_guest_count(
             });
             environment
                 .class_mut(owner)
-                .expect("known owner")
+                .ok_or(prepare_invariant(0, "known owner"))?
                 .declared_fields
                 .push(field_id);
         }
@@ -315,7 +320,10 @@ pub fn build_class_environment_with_guest_count(
     let mut declared_method_count = 0usize;
     for (class_index, class) in class_files.iter().enumerate() {
         let owner = ClassId::User((class_index + environment.guest_offset) as u16);
-        let owner_is_interface = environment.class(owner).expect("known owner").is_interface;
+        let owner_is_interface = environment
+            .class(owner)
+            .ok_or(prepare_invariant(0, "known owner"))?
+            .is_interface;
         if class_index < guest_class_count {
             if class.methods.len() > limits.methods.saturating_sub(declared_method_count) {
                 return Err(error(
@@ -376,7 +384,9 @@ pub fn build_class_environment_with_guest_count(
                     ));
                 }
             } else if class_index >= guest_class_count && member.access_flags & ACC_NATIVE != 0 {
-                let owner_name = environment.class_name(owner).expect("known bundle owner");
+                let owner_name = environment
+                    .class_name(owner)
+                    .ok_or(prepare_invariant(0, "known bundle owner"))?;
                 if owner_is_interface
                     || member.code.is_some()
                     || parse_reference_descriptor_in(descriptor, &environment).is_none_or(
@@ -398,7 +408,9 @@ pub fn build_class_environment_with_guest_count(
                     ));
                 }
             } else if allow_session_services && member.access_flags & ACC_NATIVE != 0 {
-                let owner_name = environment.class_name(owner).expect("known bundle owner");
+                let owner_name = environment
+                    .class_name(owner)
+                    .ok_or(prepare_invariant(0, "known bundle owner"))?;
                 if owner_is_interface
                     || member.access_flags != (ACC_PUBLIC | ACC_STATIC | ACC_NATIVE)
                     || member.code.is_some()
@@ -494,7 +506,10 @@ pub fn build_class_environment_with_guest_count(
                 program_method: None,
             });
         }
-        environment.class_mut(owner).expect("known owner").methods = declarations;
+        environment
+            .class_mut(owner)
+            .ok_or(prepare_invariant(0, "known owner"))?
+            .methods = declarations;
     }
     for class in &environment.users {
         for method in &class.methods {

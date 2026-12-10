@@ -127,7 +127,10 @@ impl IntMachine {
             }
         };
         let id = self.allocate_object(ClassId::PackageInputStream)?;
-        let record = self.objects.last_mut().expect("new package stream");
+        let record = self
+            .objects
+            .last_mut()
+            .ok_or(ExecutionError::InternalInvariant("new package stream"))?;
         record.body = ObjectBody::PackageInput(State {
             path,
             length: bytes.len(),
@@ -178,7 +181,7 @@ impl IntMachine {
                 let bytes = Arc::clone(bytes);
                 let ObjectBody::ByteArray(destination) =
                     &mut heap_object_mut(&mut self.objects, destination)
-                        .expect("validated byte array")
+                        .ok_or(ExecutionError::InternalInvariant("validated byte array"))?
                         .body
                 else {
                     unreachable!("validated byte array")

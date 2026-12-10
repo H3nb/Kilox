@@ -370,18 +370,21 @@ impl IntMachine {
         let Some(Value::Int(argument)) = frame.stack.last().copied() else {
             unreachable!("verified native argument")
         };
-        let continuation = self.program.methods[frame.method]
+        let Some(continuation) = self.program.methods[frame.method]
             .instructions
             .get(frame.position + 1)
-            .expect("validated native call has a continuation")
-            .pc;
+        else {
+            return self.fail_step(ExecutionError::InternalInvariant(
+                "native call has no continuation",
+            ));
+        };
         let pending = PendingHostCall {
             operation,
             argument,
             sequence: self.next_request_sequence,
             caller_method: frame.method,
             call_site_pc,
-            continuation_pc: continuation,
+            continuation_pc: continuation.pc,
         };
 
         let frame = &mut self.frames[frame_index];
@@ -390,10 +393,12 @@ impl IntMachine {
         self.next_request_sequence += 1;
         self.pending_host_call = Some(pending);
         self.outcome = MachineOutcome::AwaitingHost;
-        Step::HostRequested(
-            self.pending_host_request()
-                .expect("preflight established live host binding"),
-        )
+        match self.pending_host_request() {
+            Some(request) => Step::HostRequested(request),
+            None => self.fail_step(ExecutionError::InternalInvariant(
+                "host request has no live binding",
+            )),
+        }
     }
 }
 

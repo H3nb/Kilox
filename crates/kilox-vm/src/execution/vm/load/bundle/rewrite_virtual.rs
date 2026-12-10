@@ -175,7 +175,7 @@ pub fn rewrite_invoke_virtual<'bytes>(
     }
     let declaration = &environment
         .class(resolved.0)
-        .expect("resolved owner")
+        .ok_or(prepare_invariant(instruction.pc, "resolved owner"))?
         .methods[resolved.1];
     let protected_get_graphics = bootstrap.permits_protected_profile_call(
         environment,
@@ -304,7 +304,7 @@ pub fn rewrite_invoke_virtual<'bytes>(
     for receiver_class in receiver_classes {
         let receiver = environment
             .class(receiver_class)
-            .expect("bundle receiver class");
+            .ok_or(prepare_invariant(instruction.pc, "bundle receiver class"))?;
         if receiver.is_interface
             || receiver.is_abstract
             || !environment.is_assignable(receiver_class, symbolic_owner)
@@ -333,7 +333,7 @@ pub fn rewrite_invoke_virtual<'bytes>(
         }
         let implementation = &environment
             .class(implementation_owner)
-            .expect("implementation owner")
+            .ok_or(prepare_invariant(instruction.pc, "implementation owner"))?
             .methods[implementation_index];
         let implementation_flags = implementation.access_flags;
         let existing_target = implementation.program_method;

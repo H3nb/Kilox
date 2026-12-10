@@ -105,7 +105,7 @@ impl DisplayDispatchExt for IntMachine {
                         slot,
                     },
                     throwable_trace: None,
-                });
+                })?;
                 self.profile
                     .ui_mut()
                     .ok_or(ExecutionError::InvalidHeapState)?

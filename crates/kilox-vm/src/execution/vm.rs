@@ -189,6 +189,10 @@ pub use state::{
 pub use types::{next_host_object_scope, BundleMode};
 pub use verify::{bootstrap_super_constructor, ensure_runtime_exception_constructor};
 
+pub(in crate::execution) fn prepare_invariant(pc: usize, message: &'static str) -> PrepareError {
+    error(pc, PrepareErrorKind::InternalInvariant(message))
+}
+
 const MAX_CLASS_INPUT_BYTES: usize = 512 * 1024;
 const MAX_CODE: usize = 4096;
 pub(super) const MAX_MIDLET_CODE: usize = 65_535;

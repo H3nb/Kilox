@@ -6,7 +6,7 @@
 //! superinstructions. Control returns to the scheduler whenever a slow,
 //! trapping, allocating, or synchronization instruction is reached.
 
-use super::hot_helpers::{self, is_incomplete, HotMonitorContext};
+use super::hot_helpers::{self, hot_operand, is_incomplete, HotMonitorContext};
 use super::hot_ops::{FastReturnKind, HotOp, NO_INIT_CLASS};
 use super::{
     compare_floating, double_result, float_result, monitors, runtime_value_assignable,
@@ -182,7 +182,7 @@ impl IntMachine {
                     | HotOp::LoadRef(l)
                     | HotOp::LoadLong(l)
                     | HotOp::LoadDouble(l) => {
-                        stack[sp] = locals[l as usize].expect("validated local read");
+                        stack[sp] = hot_operand!(locals[l as usize]);
                         sp += 1;
                         pos += 1;
                         remaining -= 1;
@@ -893,7 +893,8 @@ impl IntMachine {
                         let Some(idx) = objects.index_of(id) else {
                             break;
                         };
-                        let len = objects[idx].array_len().expect("verified array") as i32;
+                        let length = hot_operand!(objects[idx].array_len());
+                        let len = length as i32;
                         stack[sp - 1] = Value::Int(len);
                         pos += 1;
                         remaining -= 1;
@@ -1322,9 +1323,8 @@ impl IntMachine {
                         if objects[obj_idx].class != ClassId::User(owner_class) {
                             break;
                         }
-                        stack[sp - 1] = objects[obj_idx]
-                            .instance_fields()
-                            .expect("validated instance field")[slot as usize];
+                        let fields = hot_operand!(objects[obj_idx].instance_fields());
+                        stack[sp - 1] = fields[slot as usize];
                         pos += 1;
                         remaining -= 1;
                     }
@@ -1338,9 +1338,8 @@ impl IntMachine {
                         if objects[obj_idx].class != ClassId::User(owner_class) {
                             break;
                         }
-                        objects[obj_idx]
-                            .instance_fields_mut()
-                            .expect("validated instance field")[slot as usize] = stack[sp - 1];
+                        let fields = hot_operand!(objects[obj_idx].instance_fields_mut());
+                        fields[slot as usize] = stack[sp - 1];
                         sp -= 2;
                         pos += 1;
                         remaining -= 1;
@@ -1602,8 +1601,8 @@ impl IntMachine {
                         if remaining < 2 {
                             break;
                         }
-                        stack[sp] = locals[a as usize].expect("validated local");
-                        stack[sp + 1] = locals[b as usize].expect("validated local");
+                        stack[sp] = hot_operand!(locals[a as usize]);
+                        stack[sp + 1] = hot_operand!(locals[b as usize]);
                         sp += 2;
                         pos += 2;
                         remaining -= 2;
@@ -1612,7 +1611,7 @@ impl IntMachine {
                         if remaining < 2 {
                             break;
                         }
-                        stack[sp] = locals[a as usize].expect("validated local");
+                        stack[sp] = hot_operand!(locals[a as usize]);
                         stack[sp + 1] = Value::Int(i32::from(k));
                         sp += 2;
                         pos += 2;
@@ -1622,8 +1621,8 @@ impl IntMachine {
                         if remaining < 2 {
                             break;
                         }
-                        stack[sp] = locals[a as usize].expect("validated local");
-                        stack[sp + 1] = locals[b as usize].expect("validated local");
+                        stack[sp] = hot_operand!(locals[a as usize]);
+                        stack[sp + 1] = hot_operand!(locals[b as usize]);
                         sp += 2;
                         pos += 2;
                         remaining -= 2;
@@ -1632,8 +1631,8 @@ impl IntMachine {
                         if remaining < 2 {
                             break;
                         }
-                        stack[sp] = locals[a as usize].expect("validated local");
-                        stack[sp + 1] = locals[b as usize].expect("validated local");
+                        stack[sp] = hot_operand!(locals[a as usize]);
+                        stack[sp + 1] = hot_operand!(locals[b as usize]);
                         sp += 2;
                         pos += 2;
                         remaining -= 2;
@@ -1642,7 +1641,7 @@ impl IntMachine {
                         if remaining < 2 {
                             break;
                         }
-                        let v = locals[a as usize].expect("validated local");
+                        let v = hot_operand!(locals[a as usize]);
                         store_wide_fast(
                             locals,
                             b as usize,
@@ -1734,7 +1733,7 @@ impl IntMachine {
                             break;
                         }
                         stack[sp] = static_fields[slot as usize];
-                        stack[sp + 1] = locals[local as usize].expect("validated local");
+                        stack[sp + 1] = hot_operand!(locals[local as usize]);
                         sp += 2;
                         pos += 2;
                         remaining -= 2;
@@ -1760,7 +1759,7 @@ impl IntMachine {
                         if remaining < 2 {
                             break;
                         }
-                        let v = locals[a as usize].expect("validated local");
+                        let v = hot_operand!(locals[a as usize]);
                         store_word_fast(
                             locals,
                             b as usize,
@@ -2223,14 +2222,9 @@ impl IntMachine {
                     remaining -= 1;
                 }
                 FrameAction::Return(ret_val) => {
-                    let returning = self.frames.pop().expect("non-empty frame stack");
-                    self.finish_exited_frame_inner(returning, false);
-                    if let Some(val) = ret_val {
-                        self.frames
-                            .last_mut()
-                            .expect("caller frame exists")
-                            .stack
-                            .push(val);
+                    if let Err(reason) = self.finish_hot_return(ret_val) {
+                        self.fail_step(reason);
+                        break 'method_loop;
                     }
                     remaining -= 1;
                 }
@@ -2260,14 +2254,9 @@ impl IntMachine {
                     let ret_val = has_value
                         .then(|| self.frames[current].stack.pop())
                         .flatten();
-                    let returning = self.frames.pop().expect("non-empty frame stack");
-                    self.finish_exited_frame_inner(returning, false);
-                    if let Some(val) = ret_val {
-                        self.frames
-                            .last_mut()
-                            .expect("caller frame exists")
-                            .stack
-                            .push(val);
+                    if let Err(reason) = self.finish_hot_return(ret_val) {
+                        self.fail_step(reason);
+                        break 'method_loop;
                     }
                     remaining -= 1;
                 }

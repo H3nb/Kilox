@@ -226,7 +226,7 @@ fn large_reflective_allocation_pressure_collects_reclaimable_fields() {
             is_static: false,
             slot,
         }));
-    class_reflection::register_classes(&mut program.class_environment);
+    assert!(class_reflection::register_classes(&mut program.class_environment).is_ok());
     class_reflection::ensure_field(&mut program.class_environment, &mut program.fields, 0).unwrap();
     program
         .class_environment

@@ -271,7 +271,7 @@ impl super::ClassEnvironment {
         Self::one_user_class(b"TestGuest")
     }
 
-    pub fn enable_typed_arrays(&mut self) {
+    pub fn enable_typed_arrays(&mut self) -> Result<(), PrepareError> {
         let profile_classes = &self.profile_classes;
         let profile = self.profile_factory.bootstrap();
         let number_format_exception = self
@@ -362,12 +362,14 @@ impl super::ClassEnvironment {
             if component.id == ClassId::Object || is_array_class(component.id) {
                 continue;
             }
-            let index = u16::try_from(self.typed_arrays.len()).expect("bounded component classes");
+            let index = u16::try_from(self.typed_arrays.len())
+                .map_err(|_| prepare_invariant(0, "typed array component count exceeded u16"))?;
             let id = ClassId::TypedArray(index);
             let info = multi_array::reference_array_info(id, component);
             self.by_name.insert(info.name.clone(), id);
             self.arrays_by_component.insert(component.id, id);
             self.typed_arrays.push((info, component.id));
         }
+        Ok(())
     }
 }

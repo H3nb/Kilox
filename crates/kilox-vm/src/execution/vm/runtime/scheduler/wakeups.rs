@@ -54,7 +54,7 @@ impl SchedulerMachine {
             && (java_thread::has_priorities(&self.engine.program)
                 || priority_context.is_some_and(|id| self.ready.contains(&id)));
         self.selected = if use_priority {
-            let index = self
+            let Some(index) = self
                 .ready
                 .iter()
                 .enumerate()
@@ -79,7 +79,15 @@ impl SchedulerMachine {
                     (effective, std::cmp::Reverse(index))
                 })
                 .map(|(index, _)| index)
-                .expect("nonempty ready queue");
+            else {
+                self.fail_scheduler_step(
+                    0,
+                    self.engine.program.entry,
+                    0,
+                    ExecutionError::InternalInvariant("ready queue has no selectable context"),
+                );
+                return;
+            };
             let chosen = self.ready.remove(index);
             if let Some(chosen_id) = chosen {
                 self.priority_skips.remove(&chosen_id);
@@ -178,9 +186,15 @@ impl SchedulerMachine {
             debug_assert_eq!(monitor.reentry_count, 0);
             let object = self.engine.objects[index].id;
             for thread_id in monitor.entry_queue.drain(..) {
-                let context_index = self
-                    .context_index(thread_id)
-                    .expect("monitor entry queue identifies a launch context");
+                let Some(context_index) = self.context_index(thread_id) else {
+                    self.fail_scheduler_step(
+                        thread_id,
+                        self.engine.program.entry,
+                        0,
+                        ExecutionError::InternalInvariant("monitor entry context is absent"),
+                    );
+                    return;
+                };
                 let context = &mut self.contexts[context_index];
                 debug_assert_eq!(context.blocked, Some(SchedulerBlock::Monitor(object)));
                 context.blocked = None;

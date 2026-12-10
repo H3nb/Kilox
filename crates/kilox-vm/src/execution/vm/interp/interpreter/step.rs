@@ -20,11 +20,12 @@ impl IntMachine {
         let method_id = self.frames[current].method;
         let instruction =
             self.program.methods[method_id].instructions[self.frames[current].position].clone();
-        if !self.has_pending_class_init
-            && !self.has_erroneous_class_init
-            && self.try_step_hot_op(current, instruction.op)
-        {
-            return Step::Advanced { next_pc: self.pc() };
+        if !self.has_pending_class_init && !self.has_erroneous_class_init {
+            match self.try_step_hot_op(current, instruction.op) {
+                Ok(true) => return Step::Advanced { next_pc: self.pc() },
+                Ok(false) => {}
+                Err(error) => return self.fail_step(error),
+            }
         }
         if matches!(instruction.op, Op::ObjectMonitor(_)) {
             return self.throw_implicit_exception(
@@ -99,13 +100,10 @@ impl IntMachine {
             return Step::Advanced { next_pc: self.pc() };
         }
         if let Op::InitializeConstants(class) = instruction.op {
-            for &field in &self
-                .program
-                .class_environment
-                .class(class)
-                .expect("linked class")
-                .declared_fields
-            {
+            let Some(class) = self.program.class_environment.class(class) else {
+                return self.fail_step(ExecutionError::InternalInvariant("linked class"));
+            };
+            for &field in &class.declared_fields {
                 let field = &self.program.fields[field];
                 if field.is_static
                     && matches!(field.constant_value, Some(FieldConstantValue::Primitive(_)))
@@ -132,19 +130,21 @@ impl IntMachine {
                 scheduler,
             );
         }
-        if let Some(step) = self.try_step_call_and_service_op(
+        match self.try_step_call_and_service_op(
             current,
             &instruction,
             reserved_frames,
             owns_monitor,
             scheduler.as_deref_mut(),
         ) {
-            return step;
+            Ok(Some(step)) => return step,
+            Ok(None) => {}
+            Err(error) => return self.fail_step(error),
         }
-        if let Some(step) =
-            self.try_step_return_or_throw_op(current, method_id, &instruction, owns_monitor)
-        {
-            return step;
+        match self.try_step_return_or_throw_op(current, method_id, &instruction, owns_monitor) {
+            Ok(Some(step)) => return step,
+            Ok(None) => {}
+            Err(error) => return self.fail_step(error),
         }
         if let Some(step) = self.try_step_builtin_op(
             current,
@@ -155,16 +155,19 @@ impl IntMachine {
         ) {
             return step;
         }
-        if let Some(step) =
-            self.try_step_object_and_array_op(current, method_id, &instruction, owns_monitor)
-        {
-            return step;
+        match self.try_step_object_and_array_op(current, method_id, &instruction, owns_monitor) {
+            Ok(Some(step)) => return step,
+            Ok(None) => {}
+            Err(error) => return self.fail_step(error),
         }
 
-        if self.try_step_hot_op(current, instruction.op) {
-            return Step::Advanced { next_pc: self.pc() };
+        match self.try_step_hot_op(current, instruction.op) {
+            Ok(true) => Step::Advanced { next_pc: self.pc() },
+            Ok(false) => self.fail_step(ExecutionError::InternalInvariant(
+                "unhandled prepared opcode",
+            )),
+            Err(error) => self.fail_step(error),
         }
-        unreachable!("handled or rejected before execution")
     }
 
     fn try_step_return_or_throw_op(
@@ -173,30 +176,30 @@ impl IntMachine {
         method_id: usize,
         instruction: &Instruction,
         owns_monitor: bool,
-    ) -> Option<Step> {
+    ) -> Result<Option<Step>, ExecutionError> {
         if instruction.op == Op::LinkageError {
-            return Some(self.throw_implicit_exception(
+            return Ok(Some(self.throw_implicit_exception(
                 ClassId::NoClassDefFoundError,
                 instruction.pc,
                 owns_monitor,
-            ));
+            )));
         }
         if instruction.op == Op::Throw {
             match self.frames[current]
                 .stack
                 .last()
                 .copied()
-                .expect("verified athrow operand")
+                .ok_or(ExecutionError::InternalInvariant("verified athrow operand"))?
             {
                 Value::Null => {
-                    return Some(self.throw_implicit_exception(
+                    return Ok(Some(self.throw_implicit_exception(
                         ClassId::NullPointerException,
                         instruction.pc,
                         owns_monitor,
-                    ));
+                    )));
                 }
                 Value::Object(id) => {
-                    return Some(self.dispatch_throw(id, instruction.pc, owns_monitor))
+                    return Ok(Some(self.dispatch_throw(id, instruction.pc, owns_monitor)))
                 }
                 _ => unreachable!("verified athrow operand"),
             }
@@ -204,21 +207,22 @@ impl IntMachine {
         if instruction.op == Op::ReturnReference {
             let method = &self.program.methods[method_id];
             let ReturnType::Reference(expected) = method.return_type else {
-                self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
-                return Some(Step::Failed(ExecutionError::UnsupportedClassOperation));
+                return Err(ExecutionError::UnsupportedClassOperation);
             };
-            let value = *self.frames[current]
-                .stack
-                .last()
-                .expect("verified reference return");
+            let value =
+                *self.frames[current]
+                    .stack
+                    .last()
+                    .ok_or(ExecutionError::InternalInvariant(
+                        "verified reference return",
+                    ))?;
             if !runtime_value_assignable(
                 value,
                 ValueType::Reference(expected),
                 &self.program.class_environment,
                 &self.objects,
             ) {
-                self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
-                return Some(Step::Failed(ExecutionError::UnsupportedClassOperation));
+                return Err(ExecutionError::UnsupportedClassOperation);
             }
         }
         if matches!(
@@ -230,31 +234,30 @@ impl IntMachine {
                 | Op::ReturnReference
         ) {
             if self.frames.len() == 1 && owns_monitor {
-                self.outcome =
-                    MachineOutcome::Failed(ExecutionError::UnsupportedMonitorTermination);
-                return Some(Step::Failed(ExecutionError::UnsupportedMonitorTermination));
+                return Err(ExecutionError::UnsupportedMonitorTermination);
             }
             let value = self.frames[current]
                 .stack
                 .pop()
-                .expect("validated return value");
-            let returning = self.frames.pop().expect("returned frame");
+                .ok_or(ExecutionError::InternalInvariant("validated return value"))?;
+            let returning = self
+                .frames
+                .pop()
+                .ok_or(ExecutionError::InternalInvariant("returned frame"))?;
             self.finish_exited_frame(returning);
             if let Some(caller) = self.frames.last_mut() {
                 caller.stack.push(value);
-                return Some(Step::Advanced { next_pc: self.pc() });
+                return Ok(Some(Step::Advanced { next_pc: self.pc() }));
             }
             let Value::Int(value) = value else {
                 unreachable!("the only entry method returns int")
             };
             self.outcome = MachineOutcome::Returned(value);
-            return Some(Step::Returned(value));
+            return Ok(Some(Step::Returned(value)));
         }
         if instruction.op == Op::ReturnVoid {
             if self.frames.len() == 1 && owns_monitor {
-                self.outcome =
-                    MachineOutcome::Failed(ExecutionError::UnsupportedMonitorTermination);
-                return Some(Step::Failed(ExecutionError::UnsupportedMonitorTermination));
+                return Err(ExecutionError::UnsupportedMonitorTermination);
             }
             let active = &self.frames[current];
             let method = &self.program.methods[active.method];
@@ -266,28 +269,28 @@ impl IntMachine {
                     .is_some_and(|info| info.superclass.is_some())
                 && !active.constructor_super_initialized
             {
-                self.outcome = MachineOutcome::Failed(ExecutionError::InvalidConstructorState);
-                return Some(Step::Failed(ExecutionError::InvalidConstructorState));
+                return Err(ExecutionError::InvalidConstructorState);
             }
             if method.constructor {
-                if let Err(reason) = self.profile.constructor_returned(
+                self.profile.constructor_returned(
                     method.owner,
                     active.invocation_receiver,
                     &self.program.class_environment,
-                ) {
-                    self.outcome = MachineOutcome::Failed(reason);
-                    return Some(Step::Failed(reason));
-                }
+                )?;
             }
-            let returning = self.frames.pop().expect("active frame");
-            self.finish_class_initialization(&returning);
+            let returning = self
+                .frames
+                .pop()
+                .ok_or(ExecutionError::InternalInvariant("active frame"))?;
+            self.finish_class_initialization(&returning)?;
             let returning_method = returning.method;
             let returning_receiver = returning.invocation_receiver;
             self.finish_exited_frame(returning);
             let method = &self.program.methods[returning_method];
             if method.constructor {
-                let id = returning_receiver
-                    .expect("constructor frame retains original receiver identity");
+                let id = returning_receiver.ok_or(ExecutionError::InternalInvariant(
+                    "constructor frame retains original receiver identity",
+                ))?;
                 let returns_to_delegating_constructor = self.frames.last().is_some_and(|caller| {
                     let caller_method = &self.program.methods[caller.method];
                     caller_method.constructor
@@ -298,15 +301,18 @@ impl IntMachine {
                             .is_constructor_delegation(caller_method.owner, method.owner)
                 });
                 if returns_to_delegating_constructor {
-                    let caller = self
-                        .frames
-                        .last_mut()
-                        .expect("superconstructor caller exists");
+                    let caller =
+                        self.frames
+                            .last_mut()
+                            .ok_or(ExecutionError::InternalInvariant(
+                                "superconstructor caller exists",
+                            ))?;
                     caller.constructor_super_initialized = true;
                     promote_frame_reference(caller, id);
                 } else {
-                    let object = heap_object_mut(&mut self.objects, id)
-                        .expect("constructor receiver exists in heap");
+                    let object = heap_object_mut(&mut self.objects, id).ok_or(
+                        ExecutionError::InternalInvariant("constructor receiver exists in heap"),
+                    )?;
                     debug_assert_eq!(object.class, method.owner);
                     debug_assert!(!object.construction_complete);
                     object.construction_complete = true;
@@ -316,9 +322,9 @@ impl IntMachine {
                     }
                 }
             }
-            return Some(Step::Advanced { next_pc: self.pc() });
+            return Ok(Some(Step::Advanced { next_pc: self.pc() }));
         }
 
-        None
+        Ok(None)
     }
 }

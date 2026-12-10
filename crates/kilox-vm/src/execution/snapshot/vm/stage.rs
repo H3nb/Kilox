@@ -10,9 +10,9 @@ use super::vm_wire::{
 };
 use super::StagedSchedulerSnapshot;
 use crate::execution::vm::{
-    class_init, heap_object, ClassId, ExecutionError, HostBindingState, MonitorRecord, ObjectBody,
-    ProfileSnapshotSection, SchedulerBlock, SchedulerContext, SchedulerMachine,
-    SnapshotStageContext, MAX_THREADS,
+    class_init, heap_object, next_host_object_scope, ClassId, ExecutionError, HostBindingState,
+    MonitorRecord, ObjectBody, ProfileSnapshotSection, SchedulerBlock, SchedulerContext,
+    SchedulerMachine, SnapshotStageContext, MAX_THREADS,
 };
 use crate::snapshot::{Decoder, SnapshotError};
 
@@ -284,6 +284,8 @@ impl SchedulerMachine {
             None
         };
         let executed_steps = dec.read_u64()?;
+        let host_object_scope =
+            next_host_object_scope().map_err(|_| SnapshotError::InvalidState)?;
 
         Ok(StagedSchedulerSnapshot {
             frames,
@@ -299,6 +301,7 @@ impl SchedulerMachine {
             outcome,
             next_request_sequence,
             host_binding,
+            host_object_scope,
             profile_runtime,
             gc_collections,
             gc_reclaimed_objects,

@@ -17,15 +17,18 @@ impl IntProgram {
         }
         let member = selected.ok_or_else(|| error(0, PrepareErrorKind::MethodNotFound))?;
         let arguments = supported_method_arguments(class, member)?;
-        let code = member.code.as_ref().expect("validated Code presence");
+        let code = member
+            .code
+            .as_ref()
+            .ok_or(prepare_invariant(0, "validated Code presence"))?;
         let mut program = Self::verify(code, arguments)?;
         program.methods[0].name = class
             .utf8_bytes(member.name_index)
-            .expect("validated method name")
+            .ok_or(prepare_invariant(0, "validated method name"))?
             .to_vec();
         program.methods[0].descriptor = class
             .utf8_bytes(member.descriptor_index)
-            .expect("validated method descriptor")
+            .ok_or(prepare_invariant(0, "validated method descriptor"))?
             .to_vec();
         Ok(program)
     }
@@ -106,18 +109,22 @@ impl IntProgram {
         let mut compiled: Vec<Option<MethodProgram>> = vec![None];
 
         while let Some(member_index) = pending.pop_front() {
-            let method_id = member_to_id[member_index].expect("queued method id");
+            let method_id =
+                member_to_id[member_index].ok_or(prepare_invariant(0, "queued method id"))?;
             let member = &class.methods[member_index];
             let arguments = supported_method_arguments(class, member)?;
-            let code = member.code.as_ref().expect("validated Code presence");
+            let code = member
+                .code
+                .as_ref()
+                .ok_or(prepare_invariant(0, "validated Code presence"))?;
             let mut method = MethodProgram::decode(code, arguments, true)?;
             method.name = class
                 .utf8_bytes(member.name_index)
-                .expect("validated method name")
+                .ok_or(prepare_invariant(0, "validated method name"))?
                 .to_vec();
             method.descriptor = class
                 .utf8_bytes(member.descriptor_index)
-                .expect("validated method descriptor")
+                .ok_or(prepare_invariant(0, "validated method descriptor"))?
                 .to_vec();
             for instruction in &mut method.instructions {
                 let Op::Invoke(cp_index) = instruction.op else {
@@ -192,8 +199,8 @@ impl IntProgram {
 
         let methods: Vec<MethodProgram> = compiled
             .into_iter()
-            .map(|method| method.expect("queued methods decoded"))
-            .collect();
+            .map(|method| method.ok_or_else(|| prepare_invariant(0, "queued methods decoded")))
+            .collect::<Result<_, _>>()?;
         for method in &methods {
             method.validate_with_environment(
                 &methods,

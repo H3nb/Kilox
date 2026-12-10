@@ -98,12 +98,12 @@ pub(super) fn install_field(
     });
     let reference = environment
         .class_mut(ClassId::Reference)
-        .expect("registered Reference");
+        .ok_or(prepare_invariant(0, "registered Reference"))?;
     reference.declared_fields.push(id);
     for class in [ClassId::Reference, ClassId::WeakReference] {
         let class = environment
             .class_mut(class)
-            .expect("registered reference class");
+            .ok_or(prepare_invariant(0, "registered reference class"))?;
         class.instance_field_count = 1;
         class.instance_layout.push(id);
     }
@@ -163,7 +163,11 @@ pub(super) fn enqueue(
                 .push(ValueType::Reference(ClassId::Object));
             method.max_locals = 2;
             method.max_stack = 2;
-            let return_pc = method.instructions.pop().expect("constructor return").pc;
+            let return_pc = method
+                .instructions
+                .pop()
+                .ok_or(prepare_invariant(0, "constructor return"))?
+                .pc;
             method.instructions.extend(
                 [
                     Op::LoadReference(0),
@@ -235,7 +239,7 @@ pub(super) fn enqueue(
     queue
         .environment
         .class_mut(owner)
-        .expect("registered reference class")
+        .ok_or(prepare_invariant(0, "registered reference class"))?
         .methods[index]
         .program_method = Some(id);
     Ok(id)

@@ -184,7 +184,8 @@ impl SchedulerMachine {
         if self.contexts[index].terminal.is_none() {
             return Err(SchedulerActivationError::ContextStillActive);
         }
-        self.terminate_implicit_thread(index);
+        self.terminate_implicit_thread(index)
+            .map_err(|_| SchedulerActivationError::ExecutionFailed)?;
         self.contexts.remove(index);
         Ok(())
     }

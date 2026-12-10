@@ -144,7 +144,7 @@ mod tests {
     #[test]
     fn class_mirror_resolves_only_a_registered_type() {
         let mut environment = ClassEnvironment::bootstrap();
-        register_classes(&mut environment);
+        assert!(register_classes(&mut environment).is_ok());
         let mut mirror = ObjectRecord {
             id: ObjectId(1),
             class: ClassId::Class,

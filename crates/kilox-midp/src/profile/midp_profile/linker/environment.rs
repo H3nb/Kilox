@@ -28,13 +28,13 @@ pub(super) fn register_bundle_classes(
     if http_referenced {
         http_connection::register_classes(environment);
     }
-    checked_exception::register(environment, class_files);
+    checked_exception::register(environment, class_files)?;
     if references(class_files, &[b"java/util/Enumeration"]) {
         environment.enable_enumeration();
     }
     command::register_classes(environment);
     rms_binding::register_classes(environment);
-    class_reflection::register_classes(environment);
+    class_reflection::register_classes(environment)?;
     let media = allow_session_services && media::referenced(class_files);
     let media_listeners = media && media::listeners_referenced(class_files);
     boxed_integral::Kind::Long.register_if_used(environment, class_files, media_listeners);

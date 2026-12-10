@@ -50,7 +50,10 @@ pub fn is_dispatch_method(name: &[u8], descriptor: &[u8]) -> bool {
         || (name == PRINT_STACK_TRACE && descriptor == VOID_DESCRIPTOR)
 }
 
-pub fn register(environment: &mut ClassEnvironment, classes: &[ClassFile<'_>]) {
+pub fn register(
+    environment: &mut ClassEnvironment,
+    classes: &[ClassFile<'_>],
+) -> Result<(), PrepareError> {
     let no_such_element = references(classes, &[NO_SUCH_ELEMENT]).then_some((
         ClassId::NoSuchElementException,
         NO_SUCH_ELEMENT,
@@ -114,7 +117,7 @@ pub fn register(environment: &mut ClassEnvironment, classes: &[ClassFile<'_>]) {
     for id in [ClassId::Error, ClassId::NoClassDefFoundError] {
         environment
             .class_mut(id)
-            .expect("bootstrap error")
+            .ok_or_else(|| prepare_invariant(0, "bootstrap error"))?
             .methods
             .extend(constructors(id));
     }
@@ -125,7 +128,7 @@ pub fn register(environment: &mut ClassEnvironment, classes: &[ClassFile<'_>]) {
     }
     environment
         .class_mut(ClassId::Throwable)
-        .expect("Throwable bootstrap class")
+        .ok_or_else(|| prepare_invariant(0, "Throwable bootstrap class"))?
         .methods
         .extend([
             MethodDeclaration {
@@ -147,6 +150,7 @@ pub fn register(environment: &mut ClassEnvironment, classes: &[ClassFile<'_>]) {
                 program_method: None,
             },
         ]);
+    Ok(())
 }
 
 fn constructors(_id: ClassId) -> impl Iterator<Item = MethodDeclaration> {
@@ -167,7 +171,7 @@ fn ensure_message_field(
     let throwable = queue
         .environment
         .class(ClassId::Throwable)
-        .expect("Throwable bootstrap class");
+        .ok_or(prepare_invariant(0, "Throwable bootstrap class"))?;
     if let Some(&field) = throwable.instance_layout.first() {
         return Ok(field);
     }
@@ -204,7 +208,7 @@ fn ensure_message_field(
         let class = queue
             .environment
             .class_mut(id)
-            .expect("bootstrap exception");
+            .ok_or(prepare_invariant(0, "bootstrap exception"))?;
         debug_assert!(class.instance_layout.is_empty());
         class.instance_layout.push(field);
         class.instance_field_count = 1;

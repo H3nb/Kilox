@@ -330,7 +330,7 @@ impl ProfileBootstrap for MidpLinker {
         env.midp_classes().exception_name(class)
     }
 
-    fn register_standard_classes(&self, env: &mut ClassEnvironment) {
+    fn register_standard_classes(&self, env: &mut ClassEnvironment) -> Result<(), PrepareError> {
         env.enable_lcdui_objects();
         byte_io::register_classes(env);
         byte_input::register_classes(env, true);
@@ -339,7 +339,7 @@ impl ProfileBootstrap for MidpLinker {
         http_connection::register_classes(env);
         command::register_classes(env);
         rms_binding::register_classes(env);
-        class_reflection::register_classes(env);
+        class_reflection::register_classes(env)?;
         media::register(env, true);
         env.enable_ui();
         form_binding::register_classes(env, true);
@@ -347,6 +347,7 @@ impl ProfileBootstrap for MidpLinker {
         env.enable_midlet_state_change_exception();
         env.enable_enumeration();
         env.enable_connection_not_found_exception();
+        Ok(())
     }
 
     fn may_allocate_string(&self, program: &IntProgram) -> bool {

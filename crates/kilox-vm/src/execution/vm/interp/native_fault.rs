@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 
+#[derive(Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum NativeFault {
     Guest(ClassId),

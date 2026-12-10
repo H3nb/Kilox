@@ -10,19 +10,18 @@ impl IntMachine {
         reserved_frames: usize,
         owns_monitor: bool,
         mut scheduler: Option<&mut SchedulerInstructionContext<'_, '_>>,
-    ) -> Option<Step> {
+    ) -> Result<Option<Step>, ExecutionError> {
         if let Op::Call(target) = instruction.op {
             let callee = &self.program.methods[target];
             if !callee.is_static && !callee.constructor {
-                self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
-                return Some(Step::Failed(ExecutionError::UnsupportedClassOperation));
+                return Err(ExecutionError::UnsupportedClassOperation);
             }
             if let Some(id) = self
                 .program
                 .direct_profile_call(&self.program.methods[target])
             {
                 if let Some(invoke) = self.profile.invoke_call() {
-                    return Some(invoke(
+                    return Ok(Some(invoke(
                         id,
                         self,
                         current,
@@ -30,25 +29,27 @@ impl IntMachine {
                         reserved_frames,
                         owns_monitor,
                         scheduler,
-                    ));
+                    )));
                 }
             }
             if let Some(operation) = self.program.methods[target].native_hook {
-                return Some(self.begin_host_call(current, target, operation, instruction.pc));
+                return Ok(Some(self.begin_host_call(
+                    current,
+                    target,
+                    operation,
+                    instruction.pc,
+                )));
             }
             if self.frames.len().saturating_add(reserved_frames) >= MAX_FRAMES {
-                self.outcome = MachineOutcome::Failed(ExecutionError::CallDepthExceeded);
-                return Some(Step::Failed(ExecutionError::CallDepthExceeded));
+                return Err(ExecutionError::CallDepthExceeded);
             }
             let callee = &self.program.methods[target];
             let receiver_count = usize::from(callee.constructor);
             let argument_count = callee.parameters.len();
             let needed = receiver_count + argument_count;
-            let start = self.frames[current]
-                .stack
-                .len()
-                .checked_sub(needed)
-                .expect("validated invocation stack");
+            let start = self.frames[current].stack.len().checked_sub(needed).ok_or(
+                ExecutionError::InternalInvariant("validated invocation stack"),
+            )?;
             let receiver = if callee.constructor {
                 Some(self.frames[current].stack[start])
             } else {
@@ -63,13 +64,10 @@ impl IntMachine {
                             .is_assignable(object.class, callee.owner)
                 });
                 if !valid_receiver {
-                    self.outcome =
-                        MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
-                    return Some(Step::Failed(ExecutionError::UnsupportedClassOperation));
+                    return Err(ExecutionError::UnsupportedClassOperation);
                 }
             } else if receiver.is_some() {
-                self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
-                return Some(Step::Failed(ExecutionError::UnsupportedClassOperation));
+                return Err(ExecutionError::UnsupportedClassOperation);
             }
             let arguments_start = start + receiver_count;
             if self.frames[current].stack[arguments_start..]
@@ -84,8 +82,7 @@ impl IntMachine {
                     )
                 })
             {
-                self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
-                return Some(Step::Failed(ExecutionError::UnsupportedClassOperation));
+                return Err(ExecutionError::UnsupportedClassOperation);
             }
             let need_trace =
                 callee.constructor && self.program.class_environment.is_throwable(callee.owner);
@@ -94,11 +91,12 @@ impl IntMachine {
                 let Some(Value::UninitializedObject(id)) = receiver else {
                     unreachable!("verified exception constructor receiver")
                 };
-                let object = heap_object(&self.objects, id)
-                    .expect("exception constructor allocation exists");
+                let object = heap_object(&self.objects, id).ok_or(
+                    ExecutionError::InternalInvariant("exception constructor allocation exists"),
+                )?;
                 if object.class == callee_owner && object.throwable_trace.is_none() {
                     debug_assert!(!object.construction_complete);
-                    Some((id, self.creation_trace(instruction.pc)))
+                    Some((id, self.creation_trace(instruction.pc)?))
                 } else {
                     None
                 }
@@ -108,12 +106,12 @@ impl IntMachine {
             if uses_implicit_monitor(callee) {
                 if let Some(context) = scheduler {
                     if self.frames.try_reserve(1).is_err() {
-                        return Some(Step::Failed(ExecutionError::AllocationFailed));
+                        return Ok(Some(Step::Failed(ExecutionError::AllocationFailed)));
                     }
                     match self.enter_static_monitor(current, callee_owner, context) {
-                        Ok(Some(id)) => return Some(Step::MonitorBlocked(id)),
+                        Ok(Some(id)) => return Ok(Some(Step::MonitorBlocked(id))),
                         Ok(None) => {}
-                        Err(reason) => return Some(Step::Failed(reason)),
+                        Err(reason) => return Ok(Some(Step::Failed(reason))),
                     }
                 }
             }
@@ -130,13 +128,13 @@ impl IntMachine {
             // and callee frame construction have succeeded.
             if let Some((id, trace)) = trace_capture {
                 heap_object_mut(&mut self.objects, id)
-                    .expect("live object")
+                    .ok_or(ExecutionError::InternalInvariant("live object"))?
                     .throwable_trace = Some(trace.into_boxed_slice());
             }
             self.frames[current].position += 1;
             self.frames[current].stack.truncate(start);
             self.frames.push(callee_frame);
-            return Some(Step::Advanced { next_pc: self.pc() });
+            return Ok(Some(Step::Advanced { next_pc: self.pc() }));
         }
 
         if instruction.op == Op::CurrentTimeMillis {
@@ -145,13 +143,12 @@ impl IntMachine {
                 .and_then(|context| context.session_services.as_deref())
                 .and_then(SessionServiceHandler::current_time_millis);
             let Some(millis) = millis else {
-                self.outcome = MachineOutcome::Failed(ExecutionError::SessionServiceUnavailable);
-                return Some(Step::Failed(ExecutionError::SessionServiceUnavailable));
+                return Err(ExecutionError::SessionServiceUnavailable);
             };
             let frame = &mut self.frames[current];
             frame.stack.push(Value::Long(millis));
             frame.position += 1;
-            return Some(Step::Advanced { next_pc: self.pc() });
+            return Ok(Some(Step::Advanced { next_pc: self.pc() }));
         }
         if instruction.op == Op::SystemGc {
             let (contexts, monitors, active_monitors) =
@@ -165,15 +162,14 @@ impl IntMachine {
             let plan = match self.plan_collection(contexts, monitors) {
                 Ok(plan) => plan,
                 Err(reason) => {
-                    self.outcome = MachineOutcome::Failed(reason);
-                    return Some(Step::Failed(reason));
+                    return Err(reason);
                 }
             };
             if plan.reclaimed > 0 {
                 self.apply_collection(plan, monitors, active_monitors);
             }
             self.frames[current].position += 1;
-            return Some(Step::Advanced { next_pc: self.pc() });
+            return Ok(Some(Step::Advanced { next_pc: self.pc() }));
         }
         if let Op::NativeCall(id) = instruction.op {
             let services = scheduler
@@ -186,32 +182,33 @@ impl IntMachine {
                         frame.stack.push(value);
                     }
                     frame.position += 1;
-                    return Some(Step::Advanced { next_pc: self.pc() });
+                    return Ok(Some(Step::Advanced { next_pc: self.pc() }));
                 }
                 Err(NativeFault::Guest(class)) => {
-                    return Some(self.throw_implicit_exception(
+                    return Ok(Some(self.throw_implicit_exception(
                         class,
                         instruction.pc,
                         owns_monitor,
-                    ));
+                    )));
                 }
                 Err(NativeFault::Host(reason)) => {
-                    self.outcome = MachineOutcome::Failed(reason);
-                    return Some(Step::Failed(reason));
+                    return Err(reason);
                 }
             }
         }
         if let Op::SessionCall(service) = instruction.op {
             let Some(context) = scheduler.as_mut() else {
-                self.outcome = MachineOutcome::Failed(ExecutionError::SessionServiceUnavailable);
-                return Some(Step::Failed(ExecutionError::SessionServiceUnavailable));
+                return Err(ExecutionError::SessionServiceUnavailable);
             };
             let Some(handler) = context.session_services.as_deref_mut() else {
-                self.outcome = MachineOutcome::Failed(ExecutionError::SessionServiceUnavailable);
-                return Some(Step::Failed(ExecutionError::SessionServiceUnavailable));
+                return Err(ExecutionError::SessionServiceUnavailable);
             };
             if service == SessionService::HostEcho {
-                return Some(self.register_host_call(current, HostOperation::Echo, instruction.pc));
+                return Ok(Some(self.register_host_call(
+                    current,
+                    HostOperation::Echo,
+                    instruction.pc,
+                )));
             }
             let frame = &mut self.frames[current];
             let start = frame.stack.len() - service.argument_count();
@@ -227,53 +224,44 @@ impl IntMachine {
                 Ok(SessionCallOutcome::DelayUntil(deadline)) => {
                     let sequence = *context.next_timer_sequence;
                     let Some(next) = sequence.checked_add(1) else {
-                        self.outcome =
-                            MachineOutcome::Failed(ExecutionError::SessionServiceRejected);
-                        return Some(Step::Failed(ExecutionError::SessionServiceRejected));
+                        return Err(ExecutionError::SessionServiceRejected);
                     };
                     *context.next_timer_sequence = next;
                     (0, Some(Step::TimerBlocked { deadline, sequence }))
                 }
                 Err(reason) => {
-                    self.outcome = MachineOutcome::Failed(reason);
-                    return Some(Step::Failed(reason));
+                    return Err(reason);
                 }
             };
             frame.stack.truncate(start);
             frame.stack.push(Value::Int(value));
             frame.position += 1;
-            return Some(blocked.unwrap_or_else(|| Step::Advanced { next_pc: self.pc() }));
+            return Ok(Some(
+                blocked.unwrap_or_else(|| Step::Advanced { next_pc: self.pc() }),
+            ));
         }
         if let Op::CallInstance(site_id) = instruction.op {
             let (start, receiver, receiver_id, target) = {
                 let Some(site) = self.program.call_sites.get(site_id) else {
-                    self.outcome =
-                        MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
-                    return Some(Step::Failed(ExecutionError::UnsupportedClassOperation));
+                    return Err(ExecutionError::UnsupportedClassOperation);
                 };
                 let needed = site.parameters.len() + 1;
-                let start = self.frames[current]
-                    .stack
-                    .len()
-                    .checked_sub(needed)
-                    .expect("verified instance call stack");
+                let start = self.frames[current].stack.len().checked_sub(needed).ok_or(
+                    ExecutionError::InternalInvariant("verified instance call stack"),
+                )?;
                 let receiver = self.frames[current].stack[start];
                 let Value::Object(receiver_id) = receiver else {
                     if receiver == Value::Null {
-                        return Some(self.throw_implicit_exception(
+                        return Ok(Some(self.throw_implicit_exception(
                             ClassId::NullPointerException,
                             instruction.pc,
                             owns_monitor,
-                        ));
+                        )));
                     }
-                    self.outcome =
-                        MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
-                    return Some(Step::Failed(ExecutionError::UnsupportedClassOperation));
+                    return Err(ExecutionError::UnsupportedClassOperation);
                 };
                 let Some(object) = heap_object(&self.objects, receiver_id) else {
-                    self.outcome =
-                        MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
-                    return Some(Step::Failed(ExecutionError::UnsupportedClassOperation));
+                    return Err(ExecutionError::UnsupportedClassOperation);
                 };
                 let assignable = self
                     .program
@@ -285,15 +273,13 @@ impl IntMachine {
                 let Some(target) = target else {
                     if site.kind == CallKind::Interface {
                         // CLDC 1.1 uses the nearest supported superclass of a linkage error.
-                        return Some(self.throw_implicit_exception(
+                        return Ok(Some(self.throw_implicit_exception(
                             ClassId::Error,
                             instruction.pc,
                             owns_monitor,
-                        ));
+                        )));
                     }
-                    self.outcome =
-                        MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
-                    return Some(Step::Failed(ExecutionError::UnsupportedClassOperation));
+                    return Err(ExecutionError::UnsupportedClassOperation);
                 };
                 let callee = &self.program.methods[target];
                 let arguments = &self.frames[current].stack[start + 1..];
@@ -314,9 +300,7 @@ impl IntMachine {
                             )
                         })
                 {
-                    self.outcome =
-                        MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
-                    return Some(Step::Failed(ExecutionError::UnsupportedClassOperation));
+                    return Err(ExecutionError::UnsupportedClassOperation);
                 }
                 (start, receiver, receiver_id, target)
             };
@@ -325,7 +309,7 @@ impl IntMachine {
                 .direct_profile_call(&self.program.methods[target])
             {
                 if let Some(invoke) = self.profile.invoke_call() {
-                    return Some(invoke(
+                    return Ok(Some(invoke(
                         id,
                         self,
                         current,
@@ -333,29 +317,31 @@ impl IntMachine {
                         reserved_frames,
                         owns_monitor,
                         scheduler,
-                    ));
+                    )));
                 }
             }
             if let Some(call) = byte_io::native_call(&self.program.methods[target]) {
-                return Some(self.step_byte_io(current, call, instruction.pc, owns_monitor));
+                return Ok(Some(self.step_byte_io(
+                    current,
+                    call,
+                    instruction.pc,
+                    owns_monitor,
+                )));
             }
 
             if self.frames.len().saturating_add(reserved_frames) >= MAX_FRAMES {
-                self.outcome = MachineOutcome::Failed(ExecutionError::CallDepthExceeded);
-                return Some(Step::Failed(ExecutionError::CallDepthExceeded));
+                return Err(ExecutionError::CallDepthExceeded);
             }
             if self.frames.try_reserve(1).is_err() {
-                self.outcome = MachineOutcome::Failed(ExecutionError::AllocationFailed);
-                return Some(Step::Failed(ExecutionError::AllocationFailed));
+                return Err(ExecutionError::AllocationFailed);
             }
             if uses_implicit_monitor(&self.program.methods[target]) {
                 if let Some(context) = scheduler {
                     match self.acquire_monitor(current, receiver_id, context) {
                         Ok(true) => {}
-                        Ok(false) => return Some(Step::MonitorBlocked(receiver_id)),
+                        Ok(false) => return Ok(Some(Step::MonitorBlocked(receiver_id))),
                         Err(reason) => {
-                            self.outcome = MachineOutcome::Failed(reason);
-                            return Some(Step::Failed(reason));
+                            return Err(reason);
                         }
                     }
                 }
@@ -372,8 +358,8 @@ impl IntMachine {
             self.frames[current].position += 1;
             self.frames[current].stack.truncate(start);
             self.frames.push(callee_frame);
-            return Some(Step::Advanced { next_pc: self.pc() });
+            return Ok(Some(Step::Advanced { next_pc: self.pc() }));
         }
-        None
+        Ok(None)
     }
 }

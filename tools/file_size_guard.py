@@ -3,14 +3,18 @@
 
 from __future__ import annotations
 
+import difflib
 import os
 import re
+import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 # Layered thresholds (evidence-based from Kilox's empirical distribution and AI-edit ergonomics).
 ADVISORY_PROD_LINES = 500
 MAX_NEW_PROD_LINES = 700
+ADVISORY_FUNCTION_LINES = 120
 
 ADVISORY_INLINE_TEST_LINES = 100
 MAX_NEW_INLINE_TEST_LINES = 150
@@ -64,6 +68,11 @@ LEGACY_TOOL_PY_CEILINGS: dict[str, int] = {
 
 _SKIP_DIRS = {".git", "target", ".idea", "node_modules", "__pycache__", ".gradle", "build"}
 _CFG_TEST_RE = re.compile(r"^\s*#\[cfg\((?:test|all\([^)]*\btest\b[^)]*\))\)\]\s*$")
+_RUST_FUNCTION_RE = re.compile(
+    r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?"
+    r"(?:unsafe\s+)?(?:extern\s+)?fn\s+(\w+)\b"
+)
+_FLAT_DISPATCH_MARKER = "// file-size: flat dispatch table"
 
 
 def _strip_rust_comments_and_strings(line: str) -> str:
@@ -107,8 +116,7 @@ def _strip_rust_comments_and_strings(line: str) -> str:
     return "".join(out)
 
 
-def _count_inline_test_lines(lines: list[str]) -> int:
-    test_lines = 0
+def _inline_test_spans(lines: list[str]):
     i = 0
     n = len(lines)
     while i < n:
@@ -136,10 +144,81 @@ def _count_inline_test_lines(lines: list[str]) -> int:
                     break
                 if not found_brace and ";" in code:
                     break
-            test_lines += i - start
+            yield start, i
         else:
             i += 1
-    return test_lines
+
+
+def _git_output(root: Path, *args: str) -> str | None:
+    try:
+        result = subprocess.run(
+            ["git", *args], cwd=root, capture_output=True, encoding="utf-8", errors="replace"
+        )
+    except OSError:
+        return None
+    return result.stdout if result.returncode == 0 else None
+
+
+def _function_baseline(root: Path) -> tuple[str | None, set[str]]:
+    # Check local edits against HEAD and a clean checkout against its parent.
+    changed = _git_output(root, "diff", "--name-only", "-z", "HEAD", "--", "*.rs")
+    untracked = _git_output(root, "ls-files", "--others", "--exclude-standard", "-z", "--", "*.rs")
+    if changed or untracked:
+        return "HEAD", set((changed or "").split("\0") + (untracked or "").split("\0"))
+    if _git_output(root, "rev-parse", "--verify", "HEAD^") is not None:
+        committed = _git_output(root, "diff", "--name-only", "-z", "HEAD^", "HEAD", "--", "*.rs")
+        return "HEAD^", set((committed or "").split("\0"))
+    # With no parent available, report against the current source alone.
+    return None, set()
+
+
+def _new_long_functions(
+    rel: str, lines: list[str], before: list[str], test_spans: list[tuple[int, int]]
+):
+    unchanged = {
+        i
+        for _, start, length in difflib.SequenceMatcher(None, before, lines, autojunk=False).get_matching_blocks()
+        for i in range(start, start + length)
+    }
+    test_lines = {i for start, end in test_spans for i in range(start, end)}
+    code = [_strip_rust_comments_and_strings(line) for line in lines]
+    old_functions = Counter(
+        match[1]
+        for line in before
+        if (match := _RUST_FUNCTION_RE.match(_strip_rust_comments_and_strings(line)))
+    )
+    new_functions = Counter(match[1] for line in code if (match := _RUST_FUNCTION_RE.match(line)))
+    for start, header in enumerate(code):
+        if start in unchanged or start in test_lines:
+            continue
+        function = _RUST_FUNCTION_RE.match(header)
+        if function is None or new_functions[function[1]] <= old_functions[function[1]]:
+            continue
+        marked_dispatch = False
+        for previous in reversed(lines[:start]):
+            text = previous.strip()
+            if not text or text.startswith(("//", "#[")):
+                marked_dispatch |= text == _FLAT_DISPATCH_MARKER
+            else:
+                break
+        if marked_dispatch:
+            continue
+        depth = 0
+        opened = False
+        for end in range(start, len(lines)):
+            line = code[end]
+            depth += line.count("{") - line.count("}")
+            opened |= "{" in line
+            if not opened and ";" in line:
+                break
+            if opened and depth == 0:
+                length = end - start + 1
+                if length > ADVISORY_FUNCTION_LINES:
+                    yield (
+                        f"{rel}:{start + 1} [function {function[1]}]: {length} lines "
+                        f"(target <= {ADVISORY_FUNCTION_LINES})"
+                    )
+                break
 
 
 def _is_test_rs(rel: str) -> bool:
@@ -215,6 +294,7 @@ def check_file_sizes(root: Path) -> None:
     violations: list[str] = []
     advisories: list[str] = []
     ratchets: list[str] = []
+    base_revision, changed_rust = _function_baseline(root)
 
     seen_prod: set[str] = set()
     seen_inline: set[str] = set()
@@ -238,7 +318,8 @@ def check_file_sizes(root: Path) -> None:
                 )
                 continue
 
-            inline_test = _count_inline_test_lines(lines)
+            test_spans = list(_inline_test_spans(lines))
+            inline_test = sum(end - start for start, end in test_spans)
             prod_lines = total - inline_test
 
             if rel in ARCHITECTURAL_EXCEPTIONS:
@@ -249,6 +330,11 @@ def check_file_sizes(root: Path) -> None:
                         f"{rel} [arch-exception]: {prod_lines} lines exceeds ceiling {arch_ceil} ({reason})"
                     )
             else:
+                if base_revision is None or rel in changed_rust:
+                    before = _git_output(root, "show", f"{base_revision}:{rel}") if base_revision else None
+                    advisories.extend(
+                        _new_long_functions(rel, lines, (before or "").splitlines(), test_spans)
+                    )
                 _check_metric(
                     rel, prod_lines, "prod", MAX_NEW_PROD_LINES, ADVISORY_PROD_LINES,
                     LEGACY_PROD_CEILINGS, seen_prod, violations, advisories, ratchets,

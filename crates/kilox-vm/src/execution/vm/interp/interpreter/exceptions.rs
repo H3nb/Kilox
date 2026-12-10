@@ -46,22 +46,37 @@ impl IntMachine {
         }
     }
 
-    pub fn creation_trace(&self, current_pc: usize) -> Vec<ThrowableTraceFrame> {
+    pub fn creation_trace(
+        &self,
+        current_pc: usize,
+    ) -> Result<Vec<ThrowableTraceFrame>, ExecutionError> {
         self.creation_trace_from(self.frames.len(), current_pc)
     }
 
-    pub fn creation_trace_from(&self, depth: usize, current_pc: usize) -> Vec<ThrowableTraceFrame> {
+    fn creation_trace_from(
+        &self,
+        depth: usize,
+        current_pc: usize,
+    ) -> Result<Vec<ThrowableTraceFrame>, ExecutionError> {
         let frames = &self.frames[..depth];
         frames
             .iter()
             .enumerate()
-            .map(|(index, frame)| ThrowableTraceFrame {
-                method_id: frame.method,
-                pc: frames.get(index + 1).map_or(current_pc, |callee| {
-                    callee
-                        .call_site_pc
-                        .expect("suspended caller has an invocation PC")
-                }),
+            .map(|(index, frame)| {
+                let pc = match frames.get(index + 1) {
+                    Some(callee) => {
+                        callee
+                            .call_site_pc
+                            .ok_or(ExecutionError::InternalInvariant(
+                                "suspended caller has no invocation PC",
+                            ))?
+                    }
+                    None => current_pc,
+                };
+                Ok(ThrowableTraceFrame {
+                    method_id: frame.method,
+                    pc,
+                })
             })
             .collect()
     }
@@ -74,15 +89,23 @@ impl IntMachine {
     ) -> Step {
         // Malformed bytecode must not terminate with explicit monitor claims.
         // Implicit synchronized-method claims are drained by the scheduler.
-        if owns_monitor && self.exception_route(class, fault_pc).handler.is_none() {
-            self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedMonitorTermination);
-            return Step::Failed(ExecutionError::UnsupportedMonitorTermination);
+        if owns_monitor {
+            match self.exception_route(class, fault_pc) {
+                Ok(route) if route.handler.is_none() => {
+                    return self.fail_step(ExecutionError::UnsupportedMonitorTermination)
+                }
+                Ok(_) => {}
+                Err(error) => return self.fail_step(error),
+            }
         }
         if self.objects.len() >= self.heap_limits.object_records {
             self.outcome = MachineOutcome::Failed(ExecutionError::ObjectLimitExceeded);
             return Step::Failed(ExecutionError::ObjectLimitExceeded);
         }
-        let trace = self.creation_trace(fault_pc).into_boxed_slice();
+        let trace = match self.creation_trace(fault_pc) {
+            Ok(trace) => trace.into_boxed_slice(),
+            Err(error) => return self.fail_step(error),
+        };
         let id = match self.allocate_object(class) {
             Ok(id) => id,
             Err(reason) => {
@@ -90,7 +113,11 @@ impl IntMachine {
                 return Step::Failed(reason);
             }
         };
-        let object = self.objects.last_mut().expect("just allocated exception");
+        let Some(object) = self.objects.last_mut() else {
+            return self.fail_step(ExecutionError::InternalInvariant(
+                "allocated exception is absent",
+            ));
+        };
         object.construction_complete = true;
         object.throwable_trace = Some(trace);
         self.dispatch_throw(id, fault_pc, owns_monitor)
@@ -100,7 +127,7 @@ impl IntMachine {
         &self,
         mut thrown_class: ClassId,
         mut throwing_pc: usize,
-    ) -> class_init::ExceptionRoute {
+    ) -> Result<class_init::ExceptionRoute, ExecutionError> {
         let mut wrapper = None;
         for frame_index in (0..self.frames.len()).rev() {
             let frame = &self.frames[frame_index];
@@ -130,10 +157,10 @@ impl IntMachine {
                 })
                 .map(|handler| handler.handler_index)
             {
-                return class_init::ExceptionRoute {
+                return Ok(class_init::ExceptionRoute {
                     handler: Some((frame_index, handler_index)),
                     wrapper,
-                };
+                });
             }
             if class_init::initializer_fault_site(method, throwing_pc)
                 && !self
@@ -145,18 +172,18 @@ impl IntMachine {
                 thrown_class = ClassId::Error;
             }
             if frame_index > 0 {
-                throwing_pc = frame
-                    .call_site_pc
-                    .expect("suspended caller has an invocation PC");
+                throwing_pc = frame.call_site_pc.ok_or(ExecutionError::InternalInvariant(
+                    "suspended caller has no invocation PC",
+                ))?;
             }
         }
-        class_init::ExceptionRoute {
+        Ok(class_init::ExceptionRoute {
             handler: None,
             wrapper,
-        }
+        })
     }
 
-    pub fn complete_unwound_guest_objects(&mut self, keep: usize) {
+    fn complete_unwound_guest_objects(&mut self, keep: usize) -> Result<(), ExecutionError> {
         let (retained, unwound) = self.frames.split_at(keep);
         for frame in unwound {
             if !frame.constructor_super_initialized
@@ -164,14 +191,20 @@ impl IntMachine {
             {
                 continue;
             }
-            let id = frame.invocation_receiver.expect("constructor receiver");
+            let id = frame
+                .invocation_receiver
+                .ok_or(ExecutionError::InternalInvariant(
+                    "constructor has no receiver",
+                ))?;
             if retained.iter().any(|frame| {
                 frame.invocation_receiver == Some(id)
                     && self.program.methods[frame.method].constructor
             }) {
                 continue;
             }
-            let object = heap_object_mut(&mut self.objects, id).expect("live constructor receiver");
+            let object = heap_object_mut(&mut self.objects, id).ok_or(
+                ExecutionError::InternalInvariant("constructor receiver is absent"),
+            )?;
             if self.program.class_environment.is_bundle_class(object.class) {
                 // A superclass can publish its initialized view of this even
                 // when a more derived constructor never returns. Preserve
@@ -179,6 +212,7 @@ impl IntMachine {
                 object.construction_complete = true;
             }
         }
+        Ok(())
     }
 
     pub fn dispatch_throw(
@@ -187,10 +221,17 @@ impl IntMachine {
         throwing_pc: usize,
         owns_monitor: bool,
     ) -> Step {
-        let object = heap_object(&self.objects, id).expect("verified Throwable identity exists");
+        let Some(object) = heap_object(&self.objects, id) else {
+            return self.fail_step(ExecutionError::InternalInvariant(
+                "Throwable object is absent",
+            ));
+        };
         let thrown_class = object.class;
         debug_assert!(self.program.class_environment.is_throwable(thrown_class));
-        let route = self.exception_route(thrown_class, throwing_pc);
+        let route = match self.exception_route(thrown_class, throwing_pc) {
+            Ok(route) => route,
+            Err(error) => return self.fail_step(error),
+        };
         if self.trace_enabled(TraceCategory::ExceptionCaught) {
             self.trace_throw(id, thrown_class, throwing_pc, route.handler);
         }
@@ -200,9 +241,10 @@ impl IntMachine {
         }
         if let Some((frame_index, pc)) = route.wrapper {
             // CLDC permits throwing the nearest supported Error superclass.
-            let trace = self
-                .creation_trace_from(frame_index + 1, pc)
-                .into_boxed_slice();
+            let trace = match self.creation_trace_from(frame_index + 1, pc) {
+                Ok(trace) => trace.into_boxed_slice(),
+                Err(error) => return self.fail_step(error),
+            };
             id = match self.allocate_object(ClassId::Error) {
                 Ok(id) => id,
                 Err(reason) => {
@@ -210,17 +252,25 @@ impl IntMachine {
                     return Step::Failed(reason);
                 }
             };
-            let wrapper = self.objects.last_mut().expect("just allocated Error");
+            let Some(wrapper) = self.objects.last_mut() else {
+                return self.fail_step(ExecutionError::InternalInvariant(
+                    "allocated Error is absent",
+                ));
+            };
             wrapper.construction_complete = true;
             wrapper.throwable_trace = Some(trace);
         }
         let keep = route.handler.map_or(0, |(frame, _)| frame + 1);
-        self.complete_unwound_guest_objects(keep);
-        class_init::fail_frames(
+        if let Err(error) = self.complete_unwound_guest_objects(keep) {
+            return self.fail_step(error);
+        }
+        if let Err(error) = class_init::fail_frames(
             &self.program,
             &mut self.class_initialization,
             &self.frames[keep..],
-        );
+        ) {
+            return self.fail_step(error);
+        }
         self.refresh_class_init_flags();
         if self.has_synchronized_methods {
             for frame in &self.frames[keep..] {
@@ -232,7 +282,10 @@ impl IntMachine {
         }
         if let Some((frame_index, handler_index)) = route.handler {
             self.frames.truncate(frame_index + 1);
-            let frame = self.frames.last_mut().expect("handler frame exists");
+            let Some(frame) = self.frames.last_mut() else {
+                return self
+                    .fail_step(ExecutionError::InternalInvariant("handler frame is absent"));
+            };
             frame.stack.clear();
             frame.stack.push(Value::Object(id));
             frame.position = handler_index;

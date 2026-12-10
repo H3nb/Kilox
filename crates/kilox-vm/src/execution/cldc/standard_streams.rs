@@ -397,7 +397,7 @@ mod tests {
 
     fn environment() -> ClassEnvironment {
         let mut environment = ClassEnvironment::bootstrap();
-        checked_exception::register(&mut environment, &[]);
+        assert!(checked_exception::register(&mut environment, &[]).is_ok());
         environment
     }
 

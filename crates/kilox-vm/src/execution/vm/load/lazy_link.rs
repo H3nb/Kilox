@@ -36,8 +36,8 @@ pub fn filter_linkable_guest_classes<'a>(
     classlib_classes: &[ClassFile<'a>],
     roots: &[(&[u8], &[u8], &[u8])],
     classlibs: &[ClasslibBundle],
-) -> Vec<ClassFile<'a>> {
-    let mut known: BTreeSet<Vec<u8>> = supported_standard_classes(classlibs)
+) -> Result<Vec<ClassFile<'a>>, PrepareError> {
+    let mut known: BTreeSet<Vec<u8>> = supported_standard_classes(classlibs)?
         .into_iter()
         .map(String::into_bytes)
         .collect();
@@ -78,12 +78,12 @@ pub fn filter_linkable_guest_classes<'a>(
         }
     }
 
-    guest_classes
+    Ok(guest_classes
         .iter()
         .zip(keep)
         .filter(|&(_, kept)| kept)
         .map(|(class, _)| class.clone())
-        .collect()
+        .collect())
 }
 
 pub fn parse_field_descriptor_in_mode(

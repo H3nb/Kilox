@@ -16,6 +16,7 @@ impl IntMachine {
     /// required. Dropping callback authority would violate that law
     /// ([Rust `Clone` and `PartialEq`/`Eq`](https://doc.rust-lang.org/std/clone/trait.Clone.html#clone-and-partialeqeq)).
     pub fn fork_detached(&self) -> Self {
+        let scope = next_host_object_scope();
         Self {
             program: self.program.clone(),
             hot_methods: std::sync::Arc::clone(&self.hot_methods),
@@ -42,7 +43,7 @@ impl IntMachine {
             user_class_initialized: self.user_class_initialized.clone(),
             has_pending_class_init: self.has_pending_class_init,
             has_erroneous_class_init: self.has_erroneous_class_init,
-            outcome: self.outcome,
+            outcome: scope.map_or_else(MachineOutcome::Failed, |_| self.outcome),
             pending_host_call: self.pending_host_call,
             next_request_sequence: self.next_request_sequence,
             host_binding: if matches!(self.host_binding, HostBindingState::Bound { .. }) {
@@ -50,7 +51,7 @@ impl IntMachine {
             } else {
                 self.host_binding
             },
-            host_object_scope: next_host_object_scope(),
+            host_object_scope: scope.unwrap_or(0),
             gc_collections: 0,
             gc_reclaimed_objects: 0,
             trace: None,
@@ -65,9 +66,16 @@ impl IntMachine {
         Ok(ObjectId(self.next_object_id))
     }
 
-    pub fn consume_object_id(&mut self, id: ObjectId) {
-        debug_assert_eq!(self.next_object_id, id.0);
-        self.next_object_id = id.0.checked_add(1).expect("reserved object identity");
+    pub fn consume_object_id(&mut self, id: ObjectId) -> Result<(), ExecutionError> {
+        if self.next_object_id != id.0 {
+            return Err(ExecutionError::InternalInvariant(
+                "object identity was not reserved",
+            ));
+        }
+        self.next_object_id =
+            id.0.checked_add(1)
+                .ok_or(ExecutionError::ObjectIdExhausted)?;
+        Ok(())
     }
 
     pub fn host_handle(&self, id: ObjectId) -> HostObjectHandle {
@@ -75,7 +83,8 @@ impl IntMachine {
     }
 
     pub fn resolve_host_handle(&self, handle: HostObjectHandle) -> Option<ObjectId> {
-        (handle.scope == self.host_object_scope).then_some(handle.object_id)
+        (self.host_object_scope != 0 && handle.scope == self.host_object_scope)
+            .then_some(handle.object_id)
     }
 
     pub fn create(program: IntProgram, arguments: &[Value]) -> Self {
@@ -173,6 +182,7 @@ impl IntMachine {
             })
             .collect();
         let hot_methods = hot_ops::compile_program(&program);
+        let scope = next_host_object_scope();
         Self {
             program,
             hot_methods,
@@ -199,11 +209,11 @@ impl IntMachine {
             user_class_initialized,
             has_pending_class_init,
             has_erroneous_class_init: false,
-            outcome: MachineOutcome::Running,
+            outcome: scope.map_or_else(MachineOutcome::Failed, |_| MachineOutcome::Running),
             pending_host_call: None,
             next_request_sequence: 1,
             host_binding: HostBindingState::Unbound,
-            host_object_scope: next_host_object_scope(),
+            host_object_scope: scope.unwrap_or(0),
             gc_collections: 0,
             gc_reclaimed_objects: 0,
             trace: None,
@@ -218,15 +228,17 @@ impl IntMachine {
         destination: Value,
         destination_offset: i32,
         length: i32,
-    ) -> Result<(), ClassId> {
+    ) -> Result<(), NativeFault> {
         if source == Value::Null || destination == Value::Null {
-            return Err(ClassId::NullPointerException);
+            return Err(NativeFault::Guest(ClassId::NullPointerException));
         }
         let (Value::Object(source), Value::Object(destination)) = (source, destination) else {
             unreachable!("verified arraycopy references")
         };
-        let source_index = object_index(&self.objects, source).expect("live array");
-        let destination_index = object_index(&self.objects, destination).expect("live array");
+        let source_index = object_index(&self.objects, source)
+            .ok_or(ExecutionError::InternalInvariant("live array"))?;
+        let destination_index = object_index(&self.objects, destination)
+            .ok_or(ExecutionError::InternalInvariant("live array"))?;
         let source_object = &self.objects[source_index];
         let destination_object = &self.objects[destination_index];
         let environment = &self.program.class_environment;
@@ -236,14 +248,16 @@ impl IntMachine {
         if !is_array_class(source_object.class)
             || (source_object.class != destination_object.class && reference_components.is_none())
         {
-            return Err(ClassId::ArrayStoreException);
+            return Err(NativeFault::Guest(ClassId::ArrayStoreException));
         }
-        let source_len = source_object.array_len().expect("validated array body");
+        let source_len = source_object
+            .array_len()
+            .ok_or(ExecutionError::InternalInvariant("validated array body"))?;
         let destination_len = destination_object
             .array_len()
-            .expect("validated array body");
+            .ok_or(ExecutionError::InternalInvariant("validated array body"))?;
         if source_offset < 0 || destination_offset < 0 || length < 0 {
-            return Err(ClassId::IndexOutOfBoundsException);
+            return Err(NativeFault::Guest(ClassId::IndexOutOfBoundsException));
         }
         let source_offset = source_offset as usize;
         let destination_offset = destination_offset as usize;
@@ -251,11 +265,11 @@ impl IntMachine {
         let source_end = source_offset
             .checked_add(length)
             .filter(|end| *end <= source_len)
-            .ok_or(ClassId::IndexOutOfBoundsException)?;
+            .ok_or(NativeFault::Guest(ClassId::IndexOutOfBoundsException))?;
         let destination_end = destination_offset
             .checked_add(length)
             .filter(|end| *end <= destination_len)
-            .ok_or(ClassId::IndexOutOfBoundsException)?;
+            .ok_or(NativeFault::Guest(ClassId::IndexOutOfBoundsException))?;
         if source == destination {
             match &mut self.objects[source_index].body {
                 ObjectBody::IntArray(values) => {
@@ -342,7 +356,7 @@ impl IntMachine {
                 _ => unreachable!("validated matching arraycopy kinds"),
             }
             if prefix != length {
-                return Err(ClassId::ArrayStoreException);
+                return Err(NativeFault::Guest(ClassId::ArrayStoreException));
             }
         }
         Ok(())
@@ -399,7 +413,7 @@ impl IntMachine {
             construction_complete: true,
             throwable_trace: None,
             body,
-        });
+        })?;
         Ok(id)
     }
 
@@ -408,7 +422,9 @@ impl IntMachine {
         class: ClassId,
         length: usize,
     ) -> Result<ObjectId, ExecutionError> {
-        let kind = ArrayKind::of_class(class).expect("verified array allocation");
+        let kind = ArrayKind::of_class(class).ok_or(ExecutionError::InternalInvariant(
+            "verified array allocation",
+        ))?;
         self.array_allocation_budget(kind, length)?;
         let body = multi_array::zeroed_body(kind, length)?;
         let id = self.available_object_id()?;
@@ -418,7 +434,7 @@ impl IntMachine {
             construction_complete: true,
             throwable_trace: None,
             body,
-        });
+        })?;
         Ok(id)
     }
 
@@ -505,7 +521,7 @@ impl IntMachine {
             throwable_trace: None,
             body,
         });
-        self.consume_object_id(id);
+        self.consume_object_id(id)?;
         self.user_instance_field_slots_total =
             next_user_slots.map(|total| (self.objects.len(), total));
         self.incomplete_clean = false;
@@ -543,10 +559,11 @@ impl IntMachine {
         }
     }
 
-    pub fn push_non_user_object(&mut self, record: ObjectRecord) {
+    pub fn push_non_user_object(&mut self, record: ObjectRecord) -> Result<(), ExecutionError> {
         let id = record.id;
         let complete = record.construction_complete;
         debug_assert!(!self.program.class_environment.is_bundle_class(record.class));
+        self.consume_object_id(id)?;
         self.string_bytes += record.string_bytes();
         self.image_bytes += match profile_handle(&record.body) {
             Some((tag, slot)) => self.profile.handle_memory_bytes(tag, slot),
@@ -554,11 +571,11 @@ impl IntMachine {
         };
         self.fixed_array_bytes += record.fixed_array_bytes();
         self.objects.push(record);
-        self.consume_object_id(id);
         self.record_non_user_heap_push();
         if complete && self.incomplete_scan_from == id.0 {
             self.incomplete_scan_from = self.next_object_id;
         }
+        Ok(())
     }
 
     pub fn advance_incomplete_scan_after_complete(&mut self, id: ObjectId) {

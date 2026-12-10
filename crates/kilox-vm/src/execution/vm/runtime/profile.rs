@@ -259,11 +259,11 @@ pub trait ProfileBootstrap {
         if writer::referenced(class_files) {
             writer::register(environment);
         }
-        checked_exception::register(environment, class_files);
+        checked_exception::register(environment, class_files)?;
         if references(class_files, &[b"java/util/Enumeration"]) {
             environment.enable_enumeration();
         }
-        class_reflection::register_classes(environment);
+        class_reflection::register_classes(environment)?;
         boxed_integral::Kind::Long.register_if_used(environment, class_files, false);
         boxed_integral::Kind::Int.register_if_used(environment, class_files, false);
         boxed_integral::Kind::Byte.register_if_used(environment, class_files, false);
@@ -469,7 +469,12 @@ pub trait ProfileBootstrap {
         None
     }
 
-    fn register_standard_classes(&self, _env: &mut ClassEnvironment) {}
+    fn register_standard_classes(
+        &self,
+        _env: &mut ClassEnvironment,
+    ) -> Result<(), super::PrepareError> {
+        Ok(())
+    }
 
     fn may_allocate_string(&self, _program: &IntProgram) -> bool {
         false

@@ -261,7 +261,7 @@ pub(crate) fn allocate_date_object(
         throwable_trace: None,
         body: ObjectBody::Instance(fields),
     });
-    machine.consume_object_id(id);
+    machine.consume_object_id(id)?;
     machine.user_instance_field_slots_total = None;
     if machine.incomplete_scan_from == id.0 {
         machine.incomplete_scan_from = machine.next_object_id;

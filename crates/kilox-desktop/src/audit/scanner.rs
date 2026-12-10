@@ -226,7 +226,8 @@ where
 pub fn run_audit(config: &AuditConfig) -> Result<CoverageMatrixReport, String> {
     let started = Instant::now();
     let discovered = discover_jars(&config.target, config.recursive, config.filter.as_deref())?;
-    let supported = supported_standard_classes(&midp_classlib_bundles());
+    let supported = supported_standard_classes(&midp_classlib_bundles())
+        .map_err(|error| format!("Unable to enumerate standard VM classes: {error:?}"))?;
 
     let worker_count = config.jobs.max(1).min(discovered.len().max(1));
     let mut indexed_results: Vec<(usize, JarAuditEntry)> = if worker_count <= 1 {

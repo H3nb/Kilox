@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use crate::execution::vm::prepare_invariant;
 use crate::execution::vm::{
     error, rebuild_instance_layouts, ClassEnvironment, ClassId, ClassInfo, FieldConstantValue,
     FieldProgram, MethodDeclaration, PrepareError, PrepareErrorKind, Value, ValueType,
@@ -177,7 +178,7 @@ pub fn ensure_fields(
 ) -> Result<(), PrepareError> {
     if environment
         .class(ClassId::Thread)
-        .expect("Thread bootstrap class")
+        .ok_or(prepare_invariant(0, "Thread bootstrap class"))?
         .instance_field_count
         != 0
     {
@@ -220,7 +221,7 @@ pub(super) fn append_instance_fields(
         .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
     let class = environment
         .class_mut(ClassId::Thread)
-        .expect("Thread bootstrap class");
+        .ok_or(prepare_invariant(0, "Thread bootstrap class"))?;
     for &(name, descriptor, value_type) in specifications {
         let id = fields.len();
         fields.push(FieldProgram {
@@ -270,7 +271,7 @@ pub fn resolve_priority_constant(
     let slot = fields.iter().filter(|field| field.is_static).count();
     environment
         .class_mut(ClassId::Thread)
-        .expect("Thread bootstrap class")
+        .ok_or(prepare_invariant(0, "Thread bootstrap class"))?
         .declared_fields
         .push(id);
     fields.push(FieldProgram {

@@ -3,7 +3,10 @@
 //! cooperative thread scheduler, and in-memory RMS record store for Kilox.
 
 #![forbid(unsafe_code)]
-#![cfg_attr(not(test), deny(clippy::unwrap_used))]
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+)]
 
 pub use kilox_classfile::{archive, classfile, descriptor};
 pub use kilox_host::{presentation, surface};

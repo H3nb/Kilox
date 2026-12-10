@@ -3,6 +3,7 @@
 
 use super::{byte_io, strings::StringCall};
 use crate::classfile::ClassFile;
+use crate::execution::vm::prepare_invariant;
 use crate::execution::vm::{
     ensure_runtime_exception_constructor, error, parse_reference_descriptor_in, ArrayKind,
     BundleMethodQueue, ClassEnvironment, ClassId, ClassInfo, Comparison, FieldProgram, Instruction,
@@ -90,7 +91,9 @@ pub fn install_lock(
         is_static: false,
         slot: 0,
     });
-    let class = environment.class_mut(CLASS).expect("Writer class");
+    let class = environment
+        .class_mut(CLASS)
+        .ok_or(prepare_invariant(0, "Writer class"))?;
     class.declared_fields.push(id);
     class.instance_layout.push(id);
     class.instance_field_count = 1;
@@ -121,7 +124,7 @@ pub fn enqueue(
     queue
         .environment
         .class_mut(CLASS)
-        .expect("Writer class")
+        .ok_or(prepare_invariant(0, "Writer class"))?
         .methods[index]
         .program_method = Some(id);
     queue.methods[id] = Some(build(declaration, queue, pc)?);

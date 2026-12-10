@@ -176,7 +176,7 @@ pub fn rewrite_invoke_static<'bytes>(
     }
     let target = &environment
         .class(declaring_owner)
-        .expect("declaring class")
+        .ok_or(prepare_invariant(instruction.pc, "declaring class"))?
         .methods[target_index];
     check_guest_method_access(environment, declaring_owner, target, owner, instruction.pc)?;
     if target.access_flags & ACC_STATIC == 0 {
@@ -188,7 +188,7 @@ pub fn rewrite_invoke_static<'bytes>(
     if target.access_flags & ACC_NATIVE != 0 {
         let owner_name = environment
             .class_name(declaring_owner)
-            .expect("known native owner");
+            .ok_or(prepare_invariant(instruction.pc, "known native owner"))?;
         if environment.is_bootstrap_class(declaring_owner)
             && natives::NativeId::resolve(environment, owner_name, name, descriptor).is_some()
         {
@@ -281,7 +281,9 @@ pub fn rewrite_invoke_special<'bytes>(
             PrepareErrorKind::InvalidMethodReference,
         ));
     }
-    let symbolic_class = environment.class(symbolic_owner).expect("symbolic owner");
+    let symbolic_class = environment
+        .class(symbolic_owner)
+        .ok_or(prepare_invariant(instruction.pc, "symbolic owner"))?;
     if symbolic_class.is_interface {
         return Err(error(
             instruction.pc,
@@ -461,7 +463,7 @@ pub fn rewrite_invoke_special<'bytes>(
         }
         let declaration = &environment
             .class(resolved_owner)
-            .expect("resolved owner")
+            .ok_or(prepare_invariant(instruction.pc, "resolved owner"))?
             .methods[resolved_index];
         let protected_get_graphics = bootstrap.permits_protected_profile_call(
             environment,
@@ -490,7 +492,9 @@ pub fn rewrite_invoke_special<'bytes>(
         if !environment.is_class_assignable(owner, resolved_owner) || !access_matches {
             return Err(invalid_reference());
         }
-        let caller = environment.class(owner).expect("caller");
+        let caller = environment
+            .class(owner)
+            .ok_or(prepare_invariant(instruction.pc, "caller"))?;
         let (target_owner, target_index) =
             if resolved_owner != owner && caller.access_flags & ACC_SUPER != 0 {
                 let direct_super = caller.superclass.ok_or_else(invalid_reference)?;
@@ -511,7 +515,7 @@ pub fn rewrite_invoke_special<'bytes>(
         }
         let target_flags = environment
             .class(target_owner)
-            .expect("method owner")
+            .ok_or(prepare_invariant(instruction.pc, "method owner"))?
             .methods[target_index]
             .access_flags;
         if !protected_get_graphics
@@ -534,7 +538,7 @@ pub fn rewrite_invoke_special<'bytes>(
         }
         let target_id = environment
             .class(target_owner)
-            .expect("method owner")
+            .ok_or(prepare_invariant(instruction.pc, "method owner"))?
             .methods[target_index]
             .program_method
             .map_or_else(

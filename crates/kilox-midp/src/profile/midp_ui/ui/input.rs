@@ -357,7 +357,7 @@ impl DisplayTimingExt for SchedulerMachine {
                 .reclaim(crate::profile::vm::TAG_GRAPHICS, graphics_slot);
             return Err(error);
         }
-        self.engine.consume_object_id(graphics);
+        self.engine.consume_object_id(graphics)?;
         self.engine.record_non_user_heap_push();
         if self.engine.incomplete_scan_from == graphics.0 {
             self.engine.incomplete_scan_from = self.engine.next_object_id;

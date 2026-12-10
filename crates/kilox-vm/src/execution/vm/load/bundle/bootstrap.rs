@@ -188,7 +188,7 @@ pub fn prepare_bundle_program_inner(
         pending.push_back((owner, member_index));
         root_ids.push(method_id);
     }
-    register_bootstrap_constructors(&mut environment, roots.len());
+    register_bootstrap_constructors(&mut environment, roots.len())?;
     methods.push(Some(bootstrap_super_constructor(ClassId::Exception, 2)));
     methods.push(Some(bootstrap_super_constructor(
         ClassId::RuntimeException,

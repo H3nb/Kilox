@@ -4,6 +4,7 @@
 use super::strings::StringFault;
 use crate::class_library::integral;
 use crate::classfile::{ClassFile, Constant};
+use crate::execution::vm::prepare_invariant;
 use crate::execution::vm::{
     bootstrap_super_constructor, error, heap_object, BundleMethodQueue, ClassEnvironment, ClassId,
     ClassInfo, ExecutionError, FieldConstantValue, FieldProgram, Instruction, IntMachine,
@@ -321,7 +322,10 @@ pub fn enqueue(
     pc: usize,
 ) -> Result<usize, PrepareError> {
     let owner = kind.class();
-    let class = queue.environment.class(owner).expect("wrapper registered");
+    let class = queue
+        .environment
+        .class(owner)
+        .ok_or(prepare_invariant(0, "wrapper registered"))?;
     if let Some(id) = class.methods[0].program_method {
         return Ok(id);
     }
@@ -330,7 +334,7 @@ pub fn enqueue(
         .environment
         .declared_method(ClassId::Object, b"<init>", b"()V")
         .and_then(|method| method.program_method)
-        .expect("Object constructor registered");
+        .ok_or(prepare_invariant(0, "Object constructor registered"))?;
     let mut method = bootstrap_super_constructor(owner, object_ctor);
     method.instructions.pop();
     method.instructions.extend([
@@ -369,7 +373,7 @@ pub fn enqueue(
     queue
         .environment
         .class_mut(owner)
-        .expect("wrapper registered")
+        .ok_or(prepare_invariant(0, "wrapper registered"))?
         .methods[0]
         .program_method = Some(id);
     Ok(id)
@@ -410,7 +414,10 @@ impl IntMachine {
         value: Value,
     ) -> Result<ObjectId, ExecutionError> {
         let id = self.allocate_object(kind.class())?;
-        let object = self.objects.last_mut().expect("new integral wrapper");
+        let object = self
+            .objects
+            .last_mut()
+            .ok_or(ExecutionError::InternalInvariant("new integral wrapper"))?;
         let ObjectBody::Instance(fields) = &mut object.body else {
             unreachable!("integral wrapper instance");
         };
@@ -437,7 +444,9 @@ impl IntMachine {
                 ))
             }
             Call::SignedText(..) => {
-                let value = integral_value(args[0]).expect("verified integral argument");
+                let value = integral_value(args[0]).ok_or(ExecutionError::InternalInvariant(
+                    "verified integral argument",
+                ))?;
                 self.format_integral(value, radix)
             }
             Call::UnsignedText(radix) => {

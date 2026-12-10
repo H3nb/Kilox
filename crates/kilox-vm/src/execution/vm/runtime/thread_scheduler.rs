@@ -11,12 +11,14 @@ impl SchedulerMachine {
         owns_monitor: bool,
         now_nanos: Option<u64>,
     ) -> (Step, bool, Option<SchedulerBlock>) {
-        let stack = &self
-            .engine
-            .frames
-            .last()
-            .expect("selected thread frame")
-            .stack;
+        let Some(frame) = self.engine.frames.last() else {
+            return (
+                Step::Failed(ExecutionError::InternalInvariant("selected thread frame")),
+                false,
+                None,
+            );
+        };
+        let stack = &frame.stack;
         let pop_count = 1 + call.parameters().len();
         let base = stack.len() - pop_count;
         let receiver = stack[base];
@@ -61,7 +63,15 @@ impl SchedulerMachine {
                 None,
             );
         }
-        let thread_id = self.selected.expect("selected scheduler context");
+        let Some(thread_id) = self.selected else {
+            return (
+                Step::Failed(ExecutionError::InternalInvariant(
+                    "selected scheduler context",
+                )),
+                false,
+                None,
+            );
+        };
         let Some(obj_index) = object_index(&self.engine.objects, object_id) else {
             return (Step::Failed(ExecutionError::InvalidHeapState), false, None);
         };
@@ -82,11 +92,13 @@ impl SchedulerMachine {
             );
         }
 
-        let frame = self
-            .engine
-            .frames
-            .last_mut()
-            .expect("selected thread frame");
+        let Some(frame) = self.engine.frames.last_mut() else {
+            return (
+                Step::Failed(ExecutionError::InternalInvariant("selected thread frame")),
+                false,
+                None,
+            );
+        };
         frame.stack.truncate(base);
         frame.position += 1;
 
@@ -167,9 +179,13 @@ impl SchedulerMachine {
                 };
                 let sequence = self.next_timer_sequence;
                 self.next_timer_sequence = sequence.saturating_add(1);
-                let monitor = self.monitors[obj_index]
-                    .as_mut()
-                    .expect("checked owned monitor");
+                let Some(monitor) = self.monitors[obj_index].as_mut() else {
+                    return (
+                        Step::Failed(ExecutionError::InternalInvariant("checked owned monitor")),
+                        false,
+                        None,
+                    );
+                };
                 let saved_reentry = monitor.reentry_count;
                 monitor.owner_thread = None;
                 monitor.reentry_count = 0;
@@ -196,14 +212,14 @@ impl SchedulerMachine {
         owns_monitor: bool,
         now_nanos: Option<u64>,
     ) -> (Step, bool, Option<SchedulerBlock>) {
-        let operand = self
-            .engine
-            .frames
-            .last()
-            .expect("selected thread frame")
-            .stack
-            .last()
-            .copied();
+        let Some(frame) = self.engine.frames.last() else {
+            return (
+                Step::Failed(ExecutionError::InternalInvariant("selected thread frame")),
+                false,
+                None,
+            );
+        };
+        let operand = frame.stack.last().copied();
         let mut result = None;
         let mut pushed_value = None;
         let mut yielded = false;
@@ -246,7 +262,15 @@ impl SchedulerMachine {
             }
             ThreadCall::CurrentThread => {
                 pop_count = 0;
-                let thread_id = self.selected.expect("selected scheduler context");
+                let Some(thread_id) = self.selected else {
+                    return (
+                        Step::Failed(ExecutionError::InternalInvariant(
+                            "selected scheduler context",
+                        )),
+                        false,
+                        None,
+                    );
+                };
                 let Some(index) = self.context_index(thread_id) else {
                     return (Step::Failed(ExecutionError::InvalidHeapState), false, None);
                 };
@@ -269,12 +293,14 @@ impl SchedulerMachine {
                 yielded = true;
             }
             ThreadCall::Join | ThreadCall::JoinTimeout => {
-                let stack = &self
-                    .engine
-                    .frames
-                    .last()
-                    .expect("selected thread frame")
-                    .stack;
+                let Some(frame) = self.engine.frames.last() else {
+                    return (
+                        Step::Failed(ExecutionError::InternalInvariant("selected thread frame")),
+                        false,
+                        None,
+                    );
+                };
+                let stack = &frame.stack;
                 pop_count = if call == ThreadCall::JoinTimeout {
                     2
                 } else {
@@ -402,11 +428,13 @@ impl SchedulerMachine {
                 unreachable!("Thread object operation uses the interpreter")
             }
         }
-        let frame = self
-            .engine
-            .frames
-            .last_mut()
-            .expect("selected thread frame");
+        let Some(frame) = self.engine.frames.last_mut() else {
+            return (
+                Step::Failed(ExecutionError::InternalInvariant("selected thread frame")),
+                false,
+                None,
+            );
+        };
         let new_len = frame.stack.len() - pop_count;
         frame.stack.truncate(new_len);
         if let Some(value) = pushed_value {
@@ -491,24 +519,22 @@ impl SchedulerMachine {
         }
     }
 
-    pub(super) fn terminate_implicit_thread(&mut self, index: usize) {
+    pub(super) fn terminate_implicit_thread(&mut self, index: usize) -> Result<(), ExecutionError> {
         if let Some(id) = self.contexts[index].implicit_thread {
-            self.engine
-                .set_thread_state(id, TERMINATED)
-                .expect("implicit Thread object remains valid");
+            self.engine.set_thread_state(id, TERMINATED)?;
             self.wake_thread_joiners(id);
         }
+        Ok(())
     }
 
-    pub(super) fn retire_java_thread(&mut self, index: usize) {
-        self.terminate_implicit_thread(index);
+    pub(super) fn retire_java_thread(&mut self, index: usize) -> Result<(), ExecutionError> {
+        self.terminate_implicit_thread(index)?;
         if let Some(id) = self.contexts[index].guest_thread {
-            self.engine
-                .set_thread_state(id, TERMINATED)
-                .expect("live Thread object");
+            self.engine.set_thread_state(id, TERMINATED)?;
             self.contexts.remove(index);
             self.wake_thread_joiners(id);
         }
+        Ok(())
     }
 }
 

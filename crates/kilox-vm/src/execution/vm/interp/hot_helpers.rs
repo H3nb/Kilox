@@ -7,9 +7,41 @@ use std::collections::VecDeque;
 use super::heap::ObjectHeap;
 use super::{
     byte_input, byte_io, distinct_objects_mut, is_array_class, CallKind, ClassEnvironment, ClassId,
-    FieldProgram, MethodProgram, MonitorRecord, ObjectBody, ObjectId, ObjectRecord, Value,
-    ValueType,
+    ExecutionError, FieldProgram, IntMachine, MethodProgram, MonitorRecord, ObjectBody, ObjectId,
+    ObjectRecord, Value, ValueType,
 };
+
+// Let the interpreter report an invariant fault at the original instruction.
+macro_rules! hot_operand {
+    ($value:expr) => {
+        match $value {
+            Some(value) => value,
+            None => break,
+        }
+    };
+}
+
+pub(super) use hot_operand;
+
+impl IntMachine {
+    #[inline]
+    pub(super) fn finish_hot_return(&mut self, value: Option<Value>) -> Result<(), ExecutionError> {
+        let returning = self.frames.pop().ok_or(ExecutionError::InternalInvariant(
+            "hot return has no active frame",
+        ))?;
+        self.finish_exited_frame_inner(returning, false);
+        if let Some(value) = value {
+            let caller = self
+                .frames
+                .last_mut()
+                .ok_or(ExecutionError::InternalInvariant(
+                    "hot return has no caller frame",
+                ))?;
+            caller.stack.push(value);
+        }
+        Ok(())
+    }
+}
 
 /// Mutable scheduler monitor state threaded into `IntMachine::run_hot_burst`.
 pub struct HotMonitorContext<'a> {

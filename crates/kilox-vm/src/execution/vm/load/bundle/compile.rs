@@ -91,7 +91,11 @@ fn compile_one_method<'bytes>(
             .utf8_bytes(member.descriptor_index)
             .unwrap_or(b"<unknown>"),
     );
-    let declaration = &state.environment.class(owner).expect("known owner").methods[member_index];
+    let declaration = &state
+        .environment
+        .class(owner)
+        .ok_or(prepare_invariant(0, "known owner"))?
+        .methods[member_index];
     let is_constructor = declaration.name == b"<init>";
     let is_static = declaration.access_flags & ACC_STATIC != 0;
     if declaration.access_flags & ACC_NATIVE != 0 {
@@ -99,7 +103,7 @@ fn compile_one_method<'bytes>(
             let owner_name = state
                 .environment
                 .class_name(owner)
-                .expect("known native owner");
+                .ok_or(prepare_invariant(0, "known native owner"))?;
             let native_id = natives::NativeId::resolve(
                 state.environment,
                 owner_name,
@@ -147,7 +151,10 @@ fn compile_one_method<'bytes>(
         state.midlet,
         is_constructor,
     )?;
-    let code = member.code.as_ref().expect("checked Code");
+    let code = member
+        .code
+        .as_ref()
+        .ok_or(prepare_invariant(0, "checked Code"))?;
     let stack_map = stack_map::attribute(class, code)?;
     let mut method = MethodProgram::decode_typed_with_admission(
         code,

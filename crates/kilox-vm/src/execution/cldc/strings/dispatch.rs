@@ -67,7 +67,7 @@ impl IntMachine {
             construction_complete: true,
             throwable_trace: None,
             body: ObjectBody::String { value, interned },
-        });
+        })?;
         Ok(id)
     }
     pub fn initialize_string(
@@ -106,7 +106,8 @@ impl IntMachine {
                 std::mem::replace(value, JavaString::empty())
             }
             StringConstructor::Chars | StringConstructor::CharsRange => {
-                let arg = frame.locals[1].expect("char[] argument");
+                let arg =
+                    frame.locals[1].ok_or(ExecutionError::InternalInvariant("char[] argument"))?;
                 let range = if constructor == StringConstructor::CharsRange {
                     let Some(Value::Int(offset)) = frame.locals.get(2).copied().flatten() else {
                         return Err(ExecutionError::InvalidConstructorState.into());
@@ -124,7 +125,8 @@ impl IntMachine {
             | StringConstructor::BytesRange
             | StringConstructor::BytesCharset
             | StringConstructor::BytesRangeCharset => {
-                let arg = frame.locals[1].expect("byte[] argument");
+                let arg =
+                    frame.locals[1].ok_or(ExecutionError::InternalInvariant("byte[] argument"))?;
                 if arg == Value::Null {
                     return Err(StringFault::Guest(ClassId::NullPointerException));
                 }
@@ -132,10 +134,12 @@ impl IntMachine {
                     return Err(ExecutionError::InvalidHeapState.into());
                 };
                 let charset_arg = match constructor {
-                    StringConstructor::BytesCharset => Some(frame.locals[2].expect("encoding arg")),
-                    StringConstructor::BytesRangeCharset => {
-                        Some(frame.locals[4].expect("encoding arg"))
-                    }
+                    StringConstructor::BytesCharset => Some(
+                        frame.locals[2].ok_or(ExecutionError::InternalInvariant("encoding arg"))?,
+                    ),
+                    StringConstructor::BytesRangeCharset => Some(
+                        frame.locals[4].ok_or(ExecutionError::InternalInvariant("encoding arg"))?,
+                    ),
                     _ => None,
                 };
                 let charset = if let Some(enc_val) = charset_arg {

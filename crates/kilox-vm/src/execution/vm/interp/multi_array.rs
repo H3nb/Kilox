@@ -148,7 +148,9 @@ impl ClassEnvironment {
             ));
         }
         let id = ClassId::TypedArray(self.typed_arrays.len() as u16);
-        let component_info = self.class(component).expect("known array component");
+        let component_info = self
+            .class(component)
+            .ok_or(prepare_invariant(0, "known array component"))?;
         let name_length = reference_array_name_len(component_info);
         let name_bytes = self
             .nested_array_name_bytes
@@ -220,7 +222,8 @@ pub(super) fn plan(
     let mut bytes = 0usize;
     for (dimension, &count) in counts.iter().enumerate() {
         let length = length(count) as usize;
-        let kind = ArrayKind::of_class(class).expect("verified array class");
+        let kind = ArrayKind::of_class(class)
+            .ok_or(ExecutionError::InternalInvariant("verified array class"))?;
         if length > kind.element_limit(heap_limits) {
             return Err(ExecutionError::ArrayLimitExceeded);
         }
@@ -248,7 +251,7 @@ pub(super) fn plan(
         arrays_at_level = elements;
         class = environment
             .reference_component(class)
-            .expect("verified array rank");
+            .ok_or(ExecutionError::InternalInvariant("verified array rank"))?;
     }
     Ok(Some((objects, bytes)))
 }
@@ -333,9 +336,12 @@ fn stage_tree(
     counts: &[Value],
     environment: &ClassEnvironment,
 ) -> Result<ObjectId, ExecutionError> {
-    let (&count, inner) = counts.split_first().expect("verified dimensions");
+    let (&count, inner) = counts
+        .split_first()
+        .ok_or(ExecutionError::InternalInvariant("verified dimensions"))?;
     let length = length(count) as usize;
-    let kind = ArrayKind::of_class(class).expect("verified array class");
+    let kind = ArrayKind::of_class(class)
+        .ok_or(ExecutionError::InternalInvariant("verified array class"))?;
     let index = records.len();
     let id = ObjectId(first_id + index as u64);
     records.push(ObjectRecord {
@@ -348,7 +354,7 @@ fn stage_tree(
     if !inner.is_empty() && length != 0 {
         let component = environment
             .reference_component(class)
-            .expect("verified array rank");
+            .ok_or(ExecutionError::InternalInvariant("verified array rank"))?;
         for element in 0..length {
             let child = stage_tree(records, first_id, component, inner, environment)?;
             let ObjectBody::ReferenceArray(values) = &mut records[index].body else {

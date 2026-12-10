@@ -53,7 +53,8 @@ pub fn enqueue(
         }
     } else {
         let with_message = declaration.descriptor == MESSAGE_CONSTRUCTOR;
-        let parent = superclass(owner).expect("checked exception superclass");
+        let parent =
+            superclass(owner).ok_or(prepare_invariant(0, "checked exception superclass"))?;
         let superclass_constructor = if is_class(parent) {
             enqueue(parent, 0, queue, pc)?
         } else {
@@ -104,7 +105,7 @@ pub fn enqueue(
     queue
         .environment
         .class_mut(owner)
-        .expect("checked exception method owner")
+        .ok_or(prepare_invariant(0, "checked exception method owner"))?
         .methods[member_index]
         .program_method = Some(id);
     Ok(id)

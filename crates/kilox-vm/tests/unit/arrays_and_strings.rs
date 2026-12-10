@@ -76,8 +76,32 @@ fn boolean_array_uses_a_canonical_low_bit_and_copies() {
     );
     assert_eq!(
         vm.copy_array(Value::Object(source), 0, Value::Object(mismatched), 0, 3),
-        Err(ClassId::ArrayStoreException)
+        Err(crate::execution::vm::NativeFault::Guest(
+            ClassId::ArrayStoreException
+        ))
     );
+}
+
+#[test]
+fn arraycopy_reports_missing_heap_object_without_mutating_destination() {
+    use crate::execution::vm::NativeFault;
+
+    let mut vm = IntMachine::new(primitive_array_program(&[0x03, 0xac], 1).unwrap());
+    let destination = vm.install_byte_array(vec![42]).unwrap();
+    let result = vm.copy_array(
+        Value::Object(ObjectId(u64::MAX)),
+        0,
+        Value::Object(destination),
+        0,
+        1,
+    );
+    assert_eq!(
+        result,
+        Err(NativeFault::Host(ExecutionError::InternalInvariant(
+            "live array"
+        )))
+    );
+    assert_eq!(vm.byte_array(destination), Some([42].as_slice()));
 }
 
 #[test]

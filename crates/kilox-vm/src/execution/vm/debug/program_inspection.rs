@@ -11,11 +11,13 @@ use super::*;
 ///
 /// Used by static API coverage auditing tools to identify missing JSR or
 /// vendor classes without duplicating hardcoded allowlists.
-pub fn supported_standard_classes(bundles: &[ClasslibBundle]) -> BTreeSet<String> {
+pub fn supported_standard_classes(
+    bundles: &[ClasslibBundle],
+) -> Result<BTreeSet<String>, PrepareError> {
     let mut env = ClassEnvironment::bootstrap();
     classlib::profile_factory(bundles)
         .bootstrap()
-        .register_standard_classes(&mut env);
+        .register_standard_classes(&mut env)?;
 
     let mut classes = BTreeSet::new();
     for name in env.by_name.keys() {
@@ -59,7 +61,7 @@ pub fn supported_standard_classes(bundles: &[ClasslibBundle]) -> BTreeSet<String
         }
     }
 
-    classes
+    Ok(classes)
 }
 
 pub fn program_references_class(program: &IntProgram, matches: impl Fn(ClassId) -> bool) -> bool {

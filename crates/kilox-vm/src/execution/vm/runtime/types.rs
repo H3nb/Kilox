@@ -5,12 +5,12 @@ use crate::records::RecordError;
 
 pub static NEXT_HOST_OBJECT_SCOPE: AtomicU64 = AtomicU64::new(1);
 
-pub fn next_host_object_scope() -> u64 {
+pub fn next_host_object_scope() -> Result<u64, ExecutionError> {
     NEXT_HOST_OBJECT_SCOPE
         .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
             current.checked_add(1)
         })
-        .expect("host object scope space exhausted")
+        .map_err(|_| ExecutionError::InternalInvariant("host object scope space exhausted"))
 }
 
 pub fn is_system_arraycopy(owner: &[u8], name: &[u8], descriptor: &[u8]) -> bool {
@@ -313,6 +313,8 @@ pub struct PrepareError {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PrepareErrorKind {
+    /// A linker or verifier invariant failed after validation.
+    InternalInvariant(&'static str),
     MethodNotFound,
     AmbiguousMethod,
     UnsupportedMethod(&'static str),
@@ -447,6 +449,7 @@ pub enum HostBindingError {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostEventError {
+    Execution(ExecutionError),
     NoPendingRequest,
     NoCallbackAuthority,
     StaleToken,

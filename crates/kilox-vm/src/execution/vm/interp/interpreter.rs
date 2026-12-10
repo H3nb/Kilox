@@ -23,6 +23,11 @@ pub use host::push_host_result;
 pub use hot_fallback::{compare_floating, double_result, float_result};
 
 impl IntMachine {
+    pub(super) fn fail_step(&mut self, reason: ExecutionError) -> Step {
+        self.outcome = MachineOutcome::Failed(reason);
+        Step::Failed(reason)
+    }
+
     pub fn new(program: IntProgram) -> Self {
         assert_eq!(
             program.entries.len(),

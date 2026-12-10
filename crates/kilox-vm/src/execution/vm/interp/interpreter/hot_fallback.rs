@@ -4,26 +4,27 @@ use super::super::*;
 
 impl IntMachine {
     #[inline]
-    pub fn try_step_hot_op(&mut self, current: usize, op: Op) -> bool {
+    pub fn try_step_hot_op(&mut self, current: usize, op: Op) -> Result<bool, ExecutionError> {
         let instruction = Instruction { pc: 0, op };
         let check_incomplete =
             self.incomplete_clean && self.incomplete_scan_from < self.next_object_id;
         let objects = &self.objects;
         let incomplete_clean = &mut self.incomplete_clean;
         let frame = &mut self.frames[current];
-        frame.position += 1;
+        let mut next_position = frame.position + 1;
         match instruction.op {
             Op::ArrayLength | Op::ArrayLoad(_) => {
-                if array_access::read(objects, &mut frame.stack, op).is_err() {
-                    frame.position -= 1;
-                    return false;
+                match array_access::read(objects, &mut frame.stack, op) {
+                    Ok(()) => {}
+                    Err(NativeFault::Guest(_)) => return Ok(false),
+                    Err(NativeFault::Host(error)) => return Err(error),
                 }
             }
             Op::ArrayStore(kind) if kind != ArrayKind::Reference => {
-                if array_access::store_primitive(&mut self.objects, &mut frame.stack, kind).is_err()
-                {
-                    frame.position -= 1;
-                    return false;
+                match array_access::store_primitive(&mut self.objects, &mut frame.stack, kind) {
+                    Ok(()) => {}
+                    Err(NativeFault::Guest(_)) => return Ok(false),
+                    Err(NativeFault::Host(error)) => return Err(error),
                 }
             }
             Op::Math(call) => {
@@ -52,11 +53,15 @@ impl IntMachine {
             Op::WideConstant(_) | Op::LoadConstant(_) => {
                 unreachable!("constant pool operand was resolved at prepare")
             }
-            Op::LoadInt(local) | Op::LoadFloat(local) | Op::LoadReference(local) => frame
-                .stack
-                .push(frame.locals[local].expect("validated local read")),
+            Op::LoadInt(local) | Op::LoadFloat(local) | Op::LoadReference(local) => {
+                frame.stack.push(
+                    frame.locals[local]
+                        .ok_or(ExecutionError::InternalInvariant("validated local read"))?,
+                )
+            }
             Op::LoadLong(local) | Op::LoadDouble(local) => {
-                let value = frame.locals[local].expect("verified wide local");
+                let value = frame.locals[local]
+                    .ok_or(ExecutionError::InternalInvariant("verified wide local"))?;
                 debug_assert!(matches!(
                     (instruction.op, value),
                     (Op::LoadLong(_), Value::Long(_)) | (Op::LoadDouble(_), Value::Double(_))
@@ -70,7 +75,10 @@ impl IntMachine {
                 {
                     *incomplete_clean = false;
                 }
-                let value = frame.stack.pop().expect("validated store");
+                let value = frame
+                    .stack
+                    .pop()
+                    .ok_or(ExecutionError::InternalInvariant("validated store"))?;
                 store_runtime_local(&mut frame.locals, local, value, 1);
             }
             Op::StoreLong(local) | Op::StoreDouble(local) => {
@@ -80,7 +88,10 @@ impl IntMachine {
                 {
                     *incomplete_clean = false;
                 }
-                let value = frame.stack.pop().expect("verified wide store");
+                let value = frame
+                    .stack
+                    .pop()
+                    .ok_or(ExecutionError::InternalInvariant("verified wide store"))?;
                 debug_assert!(matches!(
                     (instruction.op, value),
                     (Op::StoreLong(_), Value::Long(_)) | (Op::StoreDouble(_), Value::Double(_))
@@ -116,7 +127,9 @@ impl IntMachine {
                     *incomplete_clean = false;
                 }
                 apply_stack_operation(instruction.op, &mut frame.stack, |value| value.is_wide())
-                    .expect("verified stack operand layout");
+                    .map_err(|_| {
+                        ExecutionError::InternalInvariant("verified stack operand layout")
+                    })?;
             }
             Op::Increment(local, amount) => {
                 let Some(Value::Int(value)) = frame.locals[local] else {
@@ -138,8 +151,7 @@ impl IntMachine {
                 if matches!(instruction.op, Op::Divide | Op::Remainder)
                     && frame.stack.last() == Some(&Value::Int(0))
                 {
-                    frame.position -= 1;
-                    return false;
+                    return Ok(false);
                 }
                 let Some(Value::Int(rhs)) = frame.stack.pop() else {
                     unreachable!("validated RHS")
@@ -201,7 +213,12 @@ impl IntMachine {
             | Op::DoubleToInt
             | Op::DoubleToLong
             | Op::DoubleToFloat => {
-                let input = frame.stack.last_mut().expect("verified conversion operand");
+                let input = frame
+                    .stack
+                    .last_mut()
+                    .ok_or(ExecutionError::InternalInvariant(
+                        "verified conversion operand",
+                    ))?;
                 *input = match (instruction.op, *input) {
                     (Op::NegateFloat, Value::Float(bits)) => Value::Float(bits ^ 0x8000_0000),
                     (Op::IntToFloat, Value::Int(value)) => Value::Float((value as f32).to_bits()),
@@ -269,8 +286,7 @@ impl IntMachine {
                 if matches!(instruction.op, Op::DivideLong | Op::RemainderLong)
                     && frame.stack.last() == Some(&Value::Long(0))
                 {
-                    frame.position -= 1;
-                    return false;
+                    return Ok(false);
                 }
                 let Some(Value::Long(rhs)) = frame.stack.pop() else {
                     unreachable!("validated long RHS")
@@ -343,7 +359,7 @@ impl IntMachine {
                     unreachable!("validated unary integer branch")
                 };
                 if condition.test(value, 0) {
-                    frame.position = target;
+                    next_position = target;
                 }
             }
             Op::CompareBranch(condition, target) => {
@@ -354,12 +370,18 @@ impl IntMachine {
                     unreachable!("validated LHS")
                 };
                 if condition.test(lhs, rhs) {
-                    frame.position = target;
+                    next_position = target;
                 }
             }
             Op::ReferenceCompareBranch(condition, target) => {
-                let rhs = frame.stack.pop().expect("validated reference RHS");
-                let lhs = frame.stack.pop().expect("validated reference LHS");
+                let rhs = frame
+                    .stack
+                    .pop()
+                    .ok_or(ExecutionError::InternalInvariant("validated reference RHS"))?;
+                let lhs = frame
+                    .stack
+                    .pop()
+                    .ok_or(ExecutionError::InternalInvariant("validated reference LHS"))?;
                 let same_reference = reference_identity(lhs) == reference_identity(rhs);
                 let take_branch = match condition {
                     Comparison::Equal => same_reference,
@@ -367,58 +389,65 @@ impl IntMachine {
                     _ => unreachable!("only reference equality branches are decoded"),
                 };
                 if take_branch {
-                    frame.position = target;
+                    next_position = target;
                 }
             }
             Op::NullBranch(branch_if_null, target) => {
-                let value = frame.stack.pop().expect("validated reference");
+                let value = frame
+                    .stack
+                    .pop()
+                    .ok_or(ExecutionError::InternalInvariant("validated reference"))?;
                 if matches!(value, Value::Null) == branch_if_null {
-                    frame.position = target;
+                    next_position = target;
                 }
             }
             Op::GetStatic(field_id) => {
                 let field = &self.program.fields[field_id];
                 if self.program.profile_static_text(field).is_some() {
-                    frame.position -= 1;
-                    return false;
+                    return Ok(false);
                 }
                 frame.stack.push(self.static_fields[field.slot]);
             }
             Op::PutStatic(field_id) => {
                 let field = &self.program.fields[field_id];
-                let value = *frame.stack.last().expect("verified field value");
+                let value = *frame
+                    .stack
+                    .last()
+                    .ok_or(ExecutionError::InternalInvariant("verified field value"))?;
                 if !runtime_value_assignable(
                     value,
                     field.value_type,
                     &self.program.class_environment,
                     objects,
                 ) {
-                    frame.position -= 1;
-                    return false;
+                    return Ok(false);
                 }
-                let value = frame.stack.pop().expect("verified field value");
+                let value = frame
+                    .stack
+                    .pop()
+                    .ok_or(ExecutionError::InternalInvariant("verified field value"))?;
                 if check_incomplete && is_incomplete_value(objects, self.static_fields[field.slot])
                 {
                     *incomplete_clean = false;
                 }
                 self.static_fields[field.slot] = field.normalize_store_value(value);
             }
-            Op::Goto(target) => frame.position = target,
+            Op::Goto(target) => next_position = target,
             Op::Switch(id) => {
                 let Some(Value::Int(key)) = frame.stack.pop() else {
                     unreachable!("verified switch key")
                 };
-                frame.position = self.program.methods[frame.method].switches[id].destination(key);
+                next_position = self.program.methods[frame.method].switches[id].destination(key);
             }
             _ => {
-                frame.position -= 1;
-                return false;
+                return Ok(false);
             }
         }
         debug_assert!(
             runtime_stack_words(&frame.stack) <= self.program.methods[frame.method].max_stack
         );
-        true
+        frame.position = next_position;
+        Ok(true)
     }
 }
 

@@ -4,6 +4,8 @@
 mod callbacks;
 #[path = "scheduler/inspect.rs"]
 mod inspect;
+#[path = "scheduler/outcome.rs"]
+mod outcome;
 #[path = "scheduler/step.rs"]
 mod step;
 #[path = "scheduler/wakeups.rs"]
@@ -72,6 +74,9 @@ impl SchedulerMachine {
         let profile = program.class_environment.profile_factory.create(&program);
 
         let mut engine = IntMachine::without_frames_with_heap_limits(program, heap_limits, profile);
+        if let MachineOutcome::Failed(ExecutionError::InternalInvariant(message)) = engine.outcome {
+            return Err(prepare_invariant(0, message));
+        }
         let receiver = constructor_class
             .map(|class| engine.allocate_object(class))
             .transpose()
@@ -252,12 +257,14 @@ impl SchedulerMachine {
             &self.engine.program,
             &mut self.engine.class_initialization,
             &context.frames,
-        );
+        )
+        .map_err(HostEventError::Execution)?;
         let context = &mut self.contexts[index];
         context.frames.clear();
         context.blocked = None;
         context.terminal = Some(SchedulerTerminalOutcome::HostTerminated(outcome));
-        self.retire_java_thread(index);
+        self.retire_java_thread(index)
+            .map_err(HostEventError::Execution)?;
         self.wake_class_initialization_waiters();
         Ok(())
     }

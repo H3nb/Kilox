@@ -5,6 +5,10 @@
 //! `kilox-graphics`, `kilox-vm`, and `kilox-midp`) behind a single embedding entry point.
 
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+)]
 
 pub use kilox_classfile::{archive, classfile, descriptor};
 pub use kilox_graphics::graphics;
