@@ -12,10 +12,12 @@ use crate::execution::midp_media::{player_references, Player};
 use crate::execution::midp_ui::font::FontSpec;
 use crate::execution::midp_ui::form::FormState;
 use crate::execution::vm::{
-    heap_object, heap_object_mut, GraphicsTarget, IntMachine, ObjectBody, ObjectId, Value,
+    heap_object, heap_object_mut, ExecutionError, GraphicsTarget, IntMachine, ObjectBody, ObjectId,
+    Value,
 };
 use crate::graphics::image::RasterImage;
 use crate::graphics::GraphicsState;
+use crate::snapshot::SnapshotError;
 
 pub(in crate::execution) const TAG_IMAGE: u16 = 1;
 pub(in crate::execution) const TAG_DISPLAY: u16 = 2;
@@ -72,21 +74,29 @@ fn get_mut<T>(slab: &mut [Option<T>], slot: u32) -> Option<&mut T> {
     slab.get_mut(slot as usize).and_then(|entry| entry.as_mut())
 }
 
-fn place<T>(slab: &mut Vec<Option<T>>, slot: u32, value: T) -> bool {
-    let index = slot as usize;
-    while slab.len() <= index {
-        slab.push(None);
+fn place<T>(slab: &mut Vec<Option<T>>, slot: u32, value: T) -> Result<bool, SnapshotError> {
+    let index = usize::try_from(slot).map_err(|_| SnapshotError::AllocationFailed)?;
+    let len = index
+        .checked_add(1)
+        .ok_or(SnapshotError::AllocationFailed)?;
+    if len > slab.len() {
+        slab.try_reserve(len - slab.len())
+            .map_err(|_| SnapshotError::AllocationFailed)?;
+        slab.resize_with(len, || None);
     }
     if slab[index].is_some() {
-        return false;
+        return Ok(false);
     }
     slab[index] = Some(value);
-    true
+    Ok(true)
 }
 
-fn clear<T>(slab: &mut [Option<T>], slot: u32) {
+fn clear<T>(slab: &mut Vec<Option<T>>, slot: u32) {
     if let Some(entry) = slab.get_mut(slot as usize) {
         *entry = None;
+        while slab.last().is_some_and(Option::is_none) {
+            slab.pop();
+        }
     }
 }
 
@@ -103,7 +113,11 @@ impl MidpObjectArena {
         get(&self.displays, slot)
     }
 
-    pub(in crate::execution) fn place_display(&mut self, slot: u32, value: DisplayProfile) -> bool {
+    pub(in crate::execution) fn place_display(
+        &mut self,
+        slot: u32,
+        value: DisplayProfile,
+    ) -> Result<bool, SnapshotError> {
         place(&mut self.displays, slot, value)
     }
 
@@ -130,7 +144,7 @@ impl MidpObjectArena {
         &mut self,
         slot: u32,
         value: RecordStoreProfile,
-    ) -> bool {
+    ) -> Result<bool, SnapshotError> {
         place(&mut self.record_stores, slot, value)
     }
 
@@ -146,7 +160,11 @@ impl MidpObjectArena {
         get(&self.fonts, slot)
     }
 
-    pub(in crate::execution) fn place_font(&mut self, slot: u32, value: FontSpec) -> bool {
+    pub(in crate::execution) fn place_font(
+        &mut self,
+        slot: u32,
+        value: FontSpec,
+    ) -> Result<bool, SnapshotError> {
         place(&mut self.fonts, slot, value)
     }
 
@@ -166,7 +184,11 @@ impl MidpObjectArena {
         get_mut(&mut self.images, slot)
     }
 
-    pub(in crate::execution) fn place_image(&mut self, slot: u32, value: RasterImage) -> bool {
+    pub(in crate::execution) fn place_image(
+        &mut self,
+        slot: u32,
+        value: RasterImage,
+    ) -> Result<bool, SnapshotError> {
         place(&mut self.images, slot, value)
     }
 
@@ -186,7 +208,11 @@ impl MidpObjectArena {
         get_mut(&mut self.forms, slot)
     }
 
-    pub(in crate::execution) fn place_form(&mut self, slot: u32, value: FormState) -> bool {
+    pub(in crate::execution) fn place_form(
+        &mut self,
+        slot: u32,
+        value: FormState,
+    ) -> Result<bool, SnapshotError> {
         place(&mut self.forms, slot, value)
     }
 
@@ -206,7 +232,11 @@ impl MidpObjectArena {
         get_mut(&mut self.players, slot)
     }
 
-    pub(in crate::execution) fn place_player(&mut self, slot: u32, value: Player) -> bool {
+    pub(in crate::execution) fn place_player(
+        &mut self,
+        slot: u32,
+        value: Player,
+    ) -> Result<bool, SnapshotError> {
         place(&mut self.players, slot, value)
     }
 
@@ -230,7 +260,7 @@ impl MidpObjectArena {
         &mut self,
         slot: u32,
         value: GraphicsProfile,
-    ) -> bool {
+    ) -> Result<bool, SnapshotError> {
         place(&mut self.graphics, slot, value)
     }
 
@@ -316,60 +346,60 @@ impl MidpObjectArena {
         }
     }
 
-    /// Marks every heap edge owned by one payload. `mark` must stay
-    /// infallible for the caller; GC collects returned ids afterwards.
+    /// Visits the heap edges owned by one payload.
     pub(in crate::execution) fn trace_roots(
         &self,
         tag: u16,
         slot: u32,
-        mark: &mut dyn FnMut(ObjectId),
-    ) {
+        mark: &mut dyn FnMut(ObjectId) -> Result<(), ExecutionError>,
+    ) -> Result<(), ExecutionError> {
         match tag {
             TAG_DISPLAY => {
                 if let Some(display) = self.display(slot) {
-                    mark(display.midlet);
+                    mark(display.midlet)?;
                 }
             }
             TAG_FORM => {
                 if let Some(form) = self.form(slot) {
                     for value in &form.fields {
                         match value {
-                            Value::Object(id) | Value::UninitializedObject(id) => mark(*id),
+                            Value::Object(id) | Value::UninitializedObject(id) => mark(*id)?,
                             _ => {}
                         }
                     }
                     for id in form.object_edges() {
-                        mark(id);
+                        mark(id)?;
                     }
                 }
             }
             TAG_PLAYER => {
                 if let Some(player) = self.player(slot) {
                     for id in player_references(player) {
-                        mark(id);
+                        mark(id)?;
                     }
                 }
             }
             TAG_RECORD_STORE => {
                 if let Some(store) = self.record_store(slot) {
                     for &id in &store.listeners {
-                        mark(id);
+                        mark(id)?;
                     }
                 }
             }
             TAG_GRAPHICS => {
                 if let Some(graphics) = self.graphics(slot) {
                     match graphics.target {
-                        GraphicsTarget::Image(image) => mark(image),
-                        GraphicsTarget::Screen { canvas, .. } => mark(canvas),
+                        GraphicsTarget::Image(image) => mark(image)?,
+                        GraphicsTarget::Screen { canvas, .. } => mark(canvas)?,
                     }
                     if let Some(font) = graphics.font {
-                        mark(font);
+                        mark(font)?;
                     }
                 }
             }
             _ => {}
         }
+        Ok(())
     }
 }
 

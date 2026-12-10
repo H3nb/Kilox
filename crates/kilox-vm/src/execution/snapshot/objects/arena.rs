@@ -162,6 +162,8 @@ pub(super) fn read_profile_arena(
     max_slots: usize,
     form_fields: &BTreeMap<u32, usize>,
 ) -> Result<MidpObjectArena, SnapshotError> {
+    // Only occupied slots are placed, so older snapshots with trailing holes
+    // restore to the same canonical slab lengths as newly swept heaps.
     let mut arena = MidpObjectArena::new();
     let image_len = dec.read_usize(max_slots)?;
     for slot in 0..image_len {
@@ -169,7 +171,7 @@ pub(super) fn read_profile_arena(
             let mutable = dec.read_bool()?;
             let surface = dec.read_surface()?;
             let placed =
-                arena.place_image(slot as u32, RasterImage::from_surface(surface, mutable));
+                arena.place_image(slot as u32, RasterImage::from_surface(surface, mutable))?;
             if !placed {
                 return Err(SnapshotError::InvalidState);
             }
@@ -187,7 +189,7 @@ pub(super) fn read_profile_arena(
                 DisplayProfile {
                     midlet: ObjectId(midlet),
                 },
-            );
+            )?;
             if !placed {
                 return Err(SnapshotError::InvalidState);
             }
@@ -249,7 +251,7 @@ pub(super) fn read_profile_arena(
                     shown_custom_items,
                     pending_state_items,
                 },
-            );
+            )?;
             if !placed {
                 return Err(SnapshotError::InvalidState);
             }
@@ -258,7 +260,7 @@ pub(super) fn read_profile_arena(
     let player_len = dec.read_usize(max_slots)?;
     for slot in 0..player_len {
         if dec.read_bool()? {
-            let placed = arena.place_player(slot as u32, read_player(dec)?);
+            let placed = arena.place_player(slot as u32, read_player(dec)?)?;
             if !placed {
                 return Err(SnapshotError::InvalidState);
             }
@@ -277,7 +279,7 @@ pub(super) fn read_profile_arena(
                     opens,
                     listeners,
                 },
-            );
+            )?;
             if !placed {
                 return Err(SnapshotError::InvalidState);
             }
@@ -328,7 +330,7 @@ pub(super) fn read_profile_arena(
                     state,
                     font,
                 },
-            );
+            )?;
             if !placed {
                 return Err(SnapshotError::InvalidState);
             }
@@ -342,7 +344,7 @@ pub(super) fn read_profile_arena(
             let size = dec.read_u8()?;
             let spec =
                 FontSpec::from_parts(face, style, size).ok_or(SnapshotError::InvalidState)?;
-            if !arena.place_font(slot as u32, spec) {
+            if !arena.place_font(slot as u32, spec)? {
                 return Err(SnapshotError::InvalidState);
             }
         }

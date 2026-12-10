@@ -79,6 +79,7 @@ impl<'a> Marker<'a> {
         ui: Option<&ui::UiState>,
     ) -> Result<CollectionPlan, ExecutionError> {
         let objects = self.objects;
+        let arena = self.arena;
         while let Some(index) = self.pending.pop() {
             if let Some(canvas) = ui.and_then(|ui| ui.canvas(objects[index].id)) {
                 for id in canvas.commands.iter().copied().chain(canvas.listener) {
@@ -109,12 +110,7 @@ impl<'a> Marker<'a> {
                     }
                 }
                 ObjectBody::ProfileHandle { tag, slot } => {
-                    let mut edges = Vec::new();
-                    self.arena
-                        .trace_roots(*tag, *slot, &mut |id| edges.push(id));
-                    for id in edges {
-                        self.object(id)?;
-                    }
+                    arena.trace_roots(*tag, *slot, &mut |id| self.object(id))?;
                 }
                 ObjectBody::Instance(_)
                 | ObjectBody::PackageInput(_)

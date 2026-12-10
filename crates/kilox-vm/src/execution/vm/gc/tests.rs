@@ -332,6 +332,45 @@ fn suspended_context_root_and_monitor_slots_survive_compaction() {
 }
 
 #[test]
+fn profile_arena_round_trips_after_sweeping_its_last_slot() -> Result<(), Box<dyn std::error::Error>>
+{
+    let archive = PackageArchive::open(include_bytes!(
+        "../../../../../../tests/fixtures/lcdui-midlet-45_3.jar"
+    ))?;
+    let program = IntProgram::prepare_midlet_bundle_from_archive(&archive, b"LcduiMidletProof")
+        .map_err(|error| format!("{error:?}"))?;
+    let mut before =
+        SchedulerMachine::new(program.clone()).map_err(|error| format!("{error:?}"))?;
+    let mut restored = SchedulerMachine::new(program).map_err(|error| format!("{error:?}"))?;
+    let live = before
+        .engine
+        .commit_lcdui_image(RasterImage::new_mutable(1, 1)?);
+    before
+        .engine
+        .commit_lcdui_image(RasterImage::new_mutable(2, 2)?);
+    // Keep the first image rooted for this collection without changing the saved layout.
+    before.engine.static_fields.push(live);
+    let plan = before
+        .engine
+        .plan_collection(&before.contexts, &before.monitors)
+        .map_err(|error| format!("{error:?}"))?;
+    assert_eq!(plan.reclaimed, 1);
+    before.engine.apply_collection(
+        plan,
+        &mut before.monitors,
+        Some(&mut before.active_monitors),
+    );
+    before.engine.static_fields.pop();
+
+    restored.restore_snapshot(&before.save_snapshot()?)?;
+    assert!(
+        before == restored,
+        "the swept arena must round-trip exactly"
+    );
+    Ok(())
+}
+
+#[test]
 fn owned_graphics_and_display_edges_mark_their_heap_targets() {
     let midlet = ObjectId(1);
     let display = ObjectId(2);
