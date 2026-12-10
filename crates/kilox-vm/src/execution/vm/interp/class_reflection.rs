@@ -2,6 +2,7 @@
 //! CLDC 1.1 Class and Object.getClass, with MIDP suite resource lookup.
 
 use super::*;
+#[path = "class_reflection/mirror_tags.rs"]
 mod mirror_tags;
 pub use mirror_tags::class_tag;
 
@@ -126,7 +127,9 @@ impl ClassCall {
     }
 }
 
+#[path = "class_reflection/factories.rs"]
 mod factories;
+#[path = "class_reflection/runtime.rs"]
 mod runtime;
 
 pub use factories::{

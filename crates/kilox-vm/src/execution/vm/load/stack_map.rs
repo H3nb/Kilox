@@ -435,4 +435,5 @@ pub(super) fn is_return(op: Op) -> bool {
 }
 
 #[cfg(test)]
+#[path = "stack_map/tests.rs"]
 mod tests;

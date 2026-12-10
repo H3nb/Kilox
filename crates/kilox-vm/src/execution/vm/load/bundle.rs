@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+#[path = "bundle/bootstrap.rs"]
 pub(super) mod bootstrap;
+#[path = "bundle/compile.rs"]
 pub(super) mod compile;
+#[path = "bundle/env_builder.rs"]
 pub(super) mod env_builder;
+#[path = "bundle/instance_layout.rs"]
 mod instance_layout;
+#[path = "bundle/queue.rs"]
 mod queue;
+#[path = "bundle/rewrite_static.rs"]
 mod rewrite_static;
+#[path = "bundle/rewrite_virtual.rs"]
 mod rewrite_virtual;
 
 use super::*;
@@ -98,4 +105,5 @@ pub fn prepare_bundle_program_with_classlibs(
 }
 
 #[cfg(test)]
+#[path = "bundle/tests.rs"]
 mod tests;

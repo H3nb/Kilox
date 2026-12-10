@@ -8,9 +8,13 @@
 
 use super::SchedulerMachine;
 
+#[path = "inspect/format.rs"]
 mod format;
+#[path = "inspect/heap_view.rs"]
 mod heap_view;
+#[path = "inspect/types.rs"]
 mod types;
+#[path = "inspect/watch.rs"]
 mod watch;
 
 pub use types::*;

@@ -259,7 +259,9 @@ pub struct HotMethod {
     pub(super) owner_class: u16,
 }
 
+#[path = "hot_ops/lower.rs"]
 mod lower;
+#[path = "hot_ops/peephole.rs"]
 mod peephole;
 
 pub use lower::compile_program;

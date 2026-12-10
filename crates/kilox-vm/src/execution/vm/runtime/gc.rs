@@ -6,7 +6,9 @@ use super::*;
 
 pub use mark::Marker;
 
+#[path = "gc/budget.rs"]
 mod budget;
+#[path = "gc/mark.rs"]
 mod mark;
 
 pub use budget::AllocationNeed;

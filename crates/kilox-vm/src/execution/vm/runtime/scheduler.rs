@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+#[path = "scheduler/callbacks.rs"]
 mod callbacks;
+#[path = "scheduler/inspect.rs"]
 mod inspect;
+#[path = "scheduler/step.rs"]
 mod step;
+#[path = "scheduler/wakeups.rs"]
 mod wakeups;
 
 use super::*;

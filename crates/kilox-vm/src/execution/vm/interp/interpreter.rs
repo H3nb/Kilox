@@ -1,12 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+#[path = "interpreter/alloc.rs"]
 mod alloc;
+#[path = "interpreter/dispatch_builtins.rs"]
 mod dispatch_builtins;
+#[path = "interpreter/dispatch_calls.rs"]
 mod dispatch_calls;
+#[path = "interpreter/dispatch_objects.rs"]
 mod dispatch_objects;
+#[path = "interpreter/exceptions.rs"]
 mod exceptions;
+#[path = "interpreter/host.rs"]
 mod host;
+#[path = "interpreter/hot_fallback.rs"]
 mod hot_fallback;
+#[path = "interpreter/step.rs"]
 mod step;
 
 use super::*;

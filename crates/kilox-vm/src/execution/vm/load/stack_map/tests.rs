@@ -8,7 +8,7 @@ use crate::execution::vm::{ClassId, ReturnType, ValueType};
 #[test]
 fn legacy_stack_map_compares_interface_references_without_asserting_a_concrete_type() {
     let mut class = parse_class(include_bytes!(
-        "../../../../../../tests/fixtures/compiled/FloatExecutionProof.class"
+        "../../../../../../../tests/fixtures/compiled/FloatExecutionProof.class"
     ))
     .unwrap();
     let environment = ClassEnvironment::test_environment();
@@ -54,7 +54,7 @@ fn legacy_stack_map_compares_interface_references_without_asserting_a_concrete_t
 #[test]
 fn extracts_only_legacy_stack_map_and_rejects_duplicates() {
     let mut class = parse_class(include_bytes!(
-        "../../../../../../tests/fixtures/compiled/FloatExecutionProof.class"
+        "../../../../../../../tests/fixtures/compiled/FloatExecutionProof.class"
     ))
     .unwrap();
     let name = |class: &mut ClassFile<'_>, name: &'static [u8]| {
@@ -99,7 +99,7 @@ fn extracts_only_legacy_stack_map_and_rejects_duplicates() {
 #[test]
 fn legacy_stack_map_accepts_dead_trailing_locals_and_rejects_live_top() {
     let mut class = parse_class(include_bytes!(
-        "../../../../../../tests/fixtures/compiled/FloatExecutionProof.class"
+        "../../../../../../../tests/fixtures/compiled/FloatExecutionProof.class"
     ))
     .unwrap();
     let environment = ClassEnvironment::test_environment();

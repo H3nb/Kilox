@@ -23,44 +23,84 @@ use crate::classfile::{
     is_supported_version, parse_class, ClassFile, Code, Constant, Member, ParseError,
 };
 
+// Keep module paths stable while grouping the source files by responsibility.
+#[path = "vm/interp/array_access.rs"]
 mod array_access;
+#[path = "vm/load/bundle.rs"]
 mod bundle;
+#[path = "vm/interp/bytecode.rs"]
 mod bytecode;
+#[path = "vm/load/callback_resolution.rs"]
 mod callback_resolution;
+#[path = "vm/interp/checked_exception.rs"]
 pub mod checked_exception;
+#[path = "vm/load/class_env.rs"]
 mod class_env;
+#[path = "vm/runtime/class_init.rs"]
 pub mod class_init;
+#[path = "vm/interp/class_reflection.rs"]
 pub mod class_reflection;
+#[path = "vm/load/class_refs.rs"]
 mod class_refs;
+#[path = "vm/load/classlib.rs"]
 mod classlib;
+#[path = "vm/debug/diagnostics.rs"]
 pub mod diagnostics;
+#[path = "vm/runtime/gc.rs"]
 pub mod gc;
+#[path = "vm/runtime/heap.rs"]
 pub mod heap;
+#[path = "vm/runtime/heap_limits.rs"]
 mod heap_limits;
+#[path = "vm/interp/hot_helpers.rs"]
 mod hot_helpers;
+#[path = "vm/interp/hot_loop.rs"]
 mod hot_loop;
+#[path = "vm/interp/hot_ops.rs"]
 pub mod hot_ops;
+#[path = "vm/debug/inspect.rs"]
 mod inspect;
+#[path = "vm/interp/interpreter.rs"]
 mod interpreter;
+#[path = "vm/load/lazy_link.rs"]
 pub mod lazy_link;
+#[path = "vm/load/member_names.rs"]
 mod member_names;
+#[path = "vm/runtime/monitors.rs"]
 mod monitors;
+#[path = "vm/interp/multi_array.rs"]
 mod multi_array;
+#[path = "vm/interp/native_fault.rs"]
 mod native_fault;
+#[path = "vm/interp/object_methods.rs"]
 pub mod object_methods;
+#[path = "vm/runtime/out_of_memory.rs"]
 pub mod out_of_memory;
+#[path = "vm/load/prepare.rs"]
 mod prepare;
+#[path = "vm/runtime/profile.rs"]
 mod profile;
+#[path = "vm/interp/profile_call.rs"]
 mod profile_call;
+#[path = "vm/debug/program_inspection.rs"]
 mod program_inspection;
+#[path = "vm/interp/reference.rs"]
 pub mod reference;
+#[path = "vm/runtime/scheduler.rs"]
 mod scheduler;
+#[path = "vm/load/stack_map.rs"]
 pub mod stack_map;
+#[path = "vm/runtime/state.rs"]
 mod state;
+#[path = "vm/interp/switch.rs"]
 mod switch;
+#[path = "vm/runtime/thread_scheduler.rs"]
 mod thread_scheduler;
+#[path = "vm/debug/trace.rs"]
 pub mod trace;
+#[path = "vm/runtime/types.rs"]
 mod types;
+#[path = "vm/load/verify.rs"]
 mod verify;
 
 use bundle::*;

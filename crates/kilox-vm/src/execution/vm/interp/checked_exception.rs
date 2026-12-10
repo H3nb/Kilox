@@ -3,7 +3,9 @@
 
 use super::*;
 
+#[path = "checked_exception/synth.rs"]
 mod synth;
+#[path = "checked_exception/trace.rs"]
 mod trace;
 #[cfg(test)]
 use trace::trace_frame_length;

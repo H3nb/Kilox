@@ -2,8 +2,11 @@
 
 use super::*;
 
+#[path = "state/object.rs"]
 mod object;
+#[path = "state/scheduler.rs"]
 mod scheduler;
+#[path = "state/value.rs"]
 mod value;
 
 pub use object::{

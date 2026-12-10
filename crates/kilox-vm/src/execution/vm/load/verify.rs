@@ -1,12 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+#[path = "verify/decode.rs"]
 mod decode;
+#[path = "verify/exceptions.rs"]
 mod exceptions;
+#[path = "verify/infer.rs"]
 mod infer;
+#[path = "verify/infer_builtins.rs"]
 mod infer_builtins;
+#[path = "verify/infer_calls.rs"]
 mod infer_calls;
+#[path = "verify/infer_ops.rs"]
 mod infer_ops;
+#[path = "verify/profile_calls.rs"]
 mod profile_calls;
+#[path = "verify/types.rs"]
 mod types;
 
 use super::*;
@@ -143,4 +151,5 @@ impl MethodProgram {
 }
 
 #[cfg(test)]
+#[path = "verify/tests.rs"]
 mod tests;

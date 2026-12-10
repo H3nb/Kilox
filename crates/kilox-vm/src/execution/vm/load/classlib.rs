@@ -21,7 +21,8 @@ use super::{
     ProfileBootstrap,
 };
 
-const CLDC_CLASSLIB_JAR: &[u8] = include_bytes!("../../../../../classlib/kilox-classlib-cldc.jar");
+const CLDC_CLASSLIB_JAR: &[u8] =
+    include_bytes!("../../../../../../classlib/kilox-classlib-cldc.jar");
 
 /// Archive source for a classlib bundle passed by a profile crate to `kilox-vm`.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -366,7 +366,7 @@ mod tests {
 
     #[test]
     fn over_budget_tree_leaves_counts_heap_and_next_id_unchanged() {
-        let bytes = include_bytes!("../../../../../tests/fixtures/compiled/MinimalClass.class");
+        let bytes = include_bytes!("../../../../../../tests/fixtures/compiled/MinimalClass.class");
         let fixture = parse_class(bytes).unwrap();
         let mut program = IntProgram::prepare(&fixture, b"answer").unwrap();
         let environment = &mut program.class_environment;

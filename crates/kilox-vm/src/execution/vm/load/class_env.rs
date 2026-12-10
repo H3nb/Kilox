@@ -2,8 +2,11 @@
 
 use super::*;
 
+#[path = "class_env/bootstrap.rs"]
 mod bootstrap;
+#[path = "class_env/lookup.rs"]
 mod lookup;
+#[path = "class_env/program.rs"]
 mod program;
 
 pub const BOOTSTRAP_CLASS_COUNT: usize = 29;

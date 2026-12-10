@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+#[path = "prepare/calls.rs"]
 mod calls;
+#[path = "prepare/descriptors.rs"]
 mod descriptors;
+#[path = "prepare/reference.rs"]
 mod reference;
+#[path = "prepare/reference_rewrite.rs"]
 mod reference_rewrite;
 
 use super::*;
