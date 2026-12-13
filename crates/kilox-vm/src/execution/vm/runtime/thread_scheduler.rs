@@ -424,7 +424,8 @@ impl SchedulerMachine {
             | ThreadCall::GetPriority
             | ThreadCall::SetPriority
             | ThreadCall::GetName
-            | ThreadCall::SetName => {
+            | ThreadCall::SetName
+            | ThreadCall::ToString => {
                 unreachable!("Thread object operation uses the interpreter")
             }
         }

@@ -62,12 +62,41 @@ public class InputStreamReader extends Reader {
         }
     }
 
+    public long skip(long n) throws IOException {
+        if (n < 0L) {
+            throw new IllegalArgumentException();
+        }
+        synchronized (lock) {
+            requireOpen();
+            long skipped = 0L;
+            while (skipped < n) {
+                if (read() < 0) {
+                    break;
+                }
+                skipped++;
+            }
+            return skipped;
+        }
+    }
+
     public boolean ready() throws IOException {
         synchronized (lock) {
             requireOpen();
             return (encoding != LATIN1 && (int) decodeStep(encoding, pendingChar, NEED_BYTE) >= 0)
                     || in.available() > 0;
         }
+    }
+
+    public boolean markSupported() {
+        return false;
+    }
+
+    public void mark(int readAheadLimit) throws IOException {
+        throw new IOException();
+    }
+
+    public void reset() throws IOException {
+        throw new IOException();
     }
 
     public void close() throws IOException {

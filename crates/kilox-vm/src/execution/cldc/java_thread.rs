@@ -285,6 +285,64 @@ pub fn initialize(
     Ok(())
 }
 
+pub fn format_description_units(
+    objects: &[ObjectRecord],
+    name_id: Option<ObjectId>,
+    priority: i32,
+) -> Result<Vec<u16>, ExecutionError> {
+    const PREFIX: &[u8] = b"Thread[";
+    const DEFAULT_NAME: &[u8] = b"Thread";
+    let name_units: Option<&[u16]> = match name_id {
+        None => None,
+        Some(id) => match &heap_object(objects, id)
+            .ok_or(ExecutionError::InvalidHeapState)?
+            .body
+        {
+            crate::execution::vm::ObjectBody::String { value, .. } => Some(value.as_units()),
+            _ => return Err(ExecutionError::InvalidHeapState),
+        },
+    };
+    let prio_str = priority.to_string();
+    let name_len = name_units.map_or(DEFAULT_NAME.len(), <[u16]>::len);
+    let total = PREFIX.len() + name_len + 1 + prio_str.len() + 1;
+    let mut out = Vec::new();
+    out.try_reserve_exact(total)
+        .map_err(|_| ExecutionError::AllocationFailed)?;
+    out.extend(PREFIX.iter().map(|&b| u16::from(b)));
+    if let Some(units) = name_units {
+        out.extend_from_slice(units);
+    } else {
+        out.extend(DEFAULT_NAME.iter().map(|&b| u16::from(b)));
+    }
+    out.push(u16::from(b','));
+    out.extend(prio_str.bytes().map(u16::from));
+    out.push(u16::from(b']'));
+    Ok(out)
+}
+
+pub fn description_byte_budget(
+    program: &IntProgram,
+    objects: &[ObjectRecord],
+    receiver: Value,
+) -> usize {
+    let name_units = match receiver {
+        Value::Object(id) => thread_name(program, objects, id)
+            .ok()
+            .flatten()
+            .and_then(|sid| heap_object(objects, sid))
+            .and_then(|obj| match &obj.body {
+                crate::execution::vm::ObjectBody::String { value, .. } => {
+                    Some(value.as_units().len())
+                }
+                _ => None,
+            })
+            .unwrap_or(6),
+        _ => 6,
+    };
+    // "Thread[" (7) + name + "," (1) + priority (up to 11) + "]" (1)
+    name_units.saturating_add(20).saturating_mul(2)
+}
+
 pub use binding::{
     ensure_fields, register_classes, resolve_priority_constant, ThreadCall, ThreadConstructor,
 };

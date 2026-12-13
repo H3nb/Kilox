@@ -261,6 +261,12 @@ pub fn allocation_need(
         | Op::Throw
         | Op::CheckCast(_) => Some(AllocationNeed::Object),
         Op::JavaThread(java_thread::ThreadCall::GetName) => Some(AllocationNeed::String(12)),
+        Op::JavaThread(java_thread::ThreadCall::ToString) => {
+            let receiver = frame.stack.last().copied().unwrap_or(Value::Null);
+            Some(AllocationNeed::String(
+                java_thread::description_byte_budget(program, &machine.objects, receiver),
+            ))
+        }
         Op::JavaThread(_) => Some(AllocationNeed::Object),
 
         _ => None,

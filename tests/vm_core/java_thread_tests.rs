@@ -170,3 +170,26 @@ fn spawned_thread_retains_its_throwable_creation_trace() {
     assert_eq!(vm.run(10_000), SchedulerRunStop::Complete);
     assert_completed(&vm, &expected_trace);
 }
+
+#[test]
+fn thread_to_string_formats_name_and_priority() {
+    let class = include_bytes!("../fixtures/compiled/ThreadToStringProof.class");
+    let program = IntProgram::prepare_scheduler_bundle_from_bytes(
+        &[class],
+        &[
+            (b"ThreadToStringProof", b"verify", b"()I"),
+            (b"ThreadToStringProof", b"idle", b"()I"),
+        ],
+    )
+    .expect("prepare Thread.toString() regression fixture");
+    let mut vm = SchedulerMachine::new(program).expect("create scheduler");
+    assert_eq!(vm.run(10_000), SchedulerRunStop::Complete);
+    assert_eq!(
+        vm.thread_terminal_outcome(1),
+        Some(SchedulerTerminalOutcome::Returned(0b1111)),
+        "uncaught={:?}, failure={:?}",
+        vm.thread_uncaught_exception(1)
+            .and_then(|exc| vm.exception_class_name(exc)),
+        vm.failure()
+    );
+}

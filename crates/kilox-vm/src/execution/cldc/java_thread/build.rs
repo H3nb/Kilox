@@ -38,7 +38,7 @@ pub fn enqueue_builtin(
     let call = ThreadCall::resolve(&declaration.name, &declaration.descriptor);
     if matches!(
         call,
-        Some(ThreadCall::GetPriority | ThreadCall::SetPriority)
+        Some(ThreadCall::GetPriority | ThreadCall::SetPriority | ThreadCall::ToString)
     ) && priority_slot(queue.environment, queue.fields).is_none()
     {
         append_instance_fields(
@@ -48,8 +48,10 @@ pub fn enqueue_builtin(
             pc,
         )?;
     }
-    if matches!(call, Some(ThreadCall::GetName | ThreadCall::SetName))
-        && name_slot(queue.environment, queue.fields).is_none()
+    if matches!(
+        call,
+        Some(ThreadCall::GetName | ThreadCall::SetName | ThreadCall::ToString)
+    ) && name_slot(queue.environment, queue.fields).is_none()
     {
         append_instance_fields(
             queue.environment,
@@ -217,7 +219,8 @@ fn build_method(
                 ThreadCall::Start
                 | ThreadCall::Interrupt
                 | ThreadCall::GetName
-                | ThreadCall::SetName => 0x0001,
+                | ThreadCall::SetName
+                | ThreadCall::ToString => 0x0001,
             },
             is_static: call.is_static(),
             constructor: false,

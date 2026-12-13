@@ -299,7 +299,9 @@ impl IntMachine {
             }
         }
         if let Op::JavaThread(call) = instruction.op {
-            use java_thread::ThreadCall::{GetName, GetPriority, IsAlive, SetName, SetPriority};
+            use java_thread::ThreadCall::{
+                GetName, GetPriority, IsAlive, SetName, SetPriority, ToString,
+            };
             let frame = &self.frames[current];
             let start =
                 frame.stack.len() - call.parameters().len() - usize::from(!call.is_static());
@@ -388,6 +390,28 @@ impl IntMachine {
                     };
                     java_thread::set_thread_name(&self.program, &mut self.objects, id, name_id)
                         .map(|()| None)
+                }
+                ToString => {
+                    let Value::Object(id) = frame.stack[start] else {
+                        unreachable!("verified Thread receiver");
+                    };
+                    let priority = java_thread::priority(&self.program, &self.objects, id)
+                        .unwrap_or(java_thread::NORM_PRIORITY);
+                    java_thread::thread_name(&self.program, &self.objects, id).and_then(|name_id| {
+                        let units = java_thread::format_description_units(
+                            &self.objects,
+                            name_id,
+                            priority,
+                        )?;
+                        let text = JavaString::from_units(&units)
+                            .map_err(|_| ExecutionError::AllocationFailed)?;
+                        self.allocate_string(text, false)
+                            .map(|sid| Some(Value::Object(sid)))
+                            .map_err(|err| match err {
+                                StringFault::Host(host) => host,
+                                StringFault::Guest(_) => ExecutionError::InvalidHeapState,
+                            })
+                    })
                 }
                 _ => Err(if scheduler.is_none() {
                     ExecutionError::SchedulerContextRequired

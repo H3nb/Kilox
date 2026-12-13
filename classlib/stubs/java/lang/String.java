@@ -13,6 +13,7 @@ public final class String {
     public String substring(int beginIndex) { return ""; }
     public String substring(int beginIndex, int endIndex) { return ""; }
     public boolean startsWith(String prefix) { return false; }
+    public boolean endsWith(String suffix) { return false; }
     public String toUpperCase() { return ""; }
     public byte[] getBytes() { return null; }
     public static String valueOf(boolean value) { return ""; }

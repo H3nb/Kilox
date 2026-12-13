@@ -80,3 +80,26 @@ fn assert_read_finishes(restored: &mut SchedulerMachine) {
 fn pending_virtual_input_read_dispatches_to_the_guest() {
     assert_read_finishes(&mut inside_virtual_read());
 }
+
+#[test]
+fn input_stream_reader_skip_and_mark_contract() {
+    let class = include_bytes!("../fixtures/compiled/InputStreamReaderSkipProof.class");
+    let program = IntProgram::prepare_scheduler_bundle_from_bytes(
+        &[class],
+        &[
+            (b"InputStreamReaderSkipProof", b"verify", b"()I"),
+            (b"InputStreamReaderSkipProof", b"idle", b"()I"),
+        ],
+    )
+    .expect("prepare InputStreamReader skip/mark regression fixture");
+    let mut vm = SchedulerMachine::new(program).expect("create scheduler");
+    assert_eq!(vm.run(20_000), SchedulerRunStop::Complete);
+    assert_eq!(
+        vm.thread_terminal_outcome(1),
+        Some(SchedulerTerminalOutcome::Returned(0xFF)),
+        "uncaught={:?}, failure={:?}",
+        vm.thread_uncaught_exception(1)
+            .and_then(|exc| vm.exception_class_name(exc)),
+        vm.failure()
+    );
+}

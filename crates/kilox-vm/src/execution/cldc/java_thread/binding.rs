@@ -25,6 +25,7 @@ pub enum ThreadCall {
     JoinTimeout,
     ActiveCount,
     Interrupt,
+    ToString,
 }
 
 impl ThreadCall {
@@ -43,6 +44,7 @@ impl ThreadCall {
             (b"join", b"(J)V") => Some(Self::JoinTimeout),
             (b"activeCount", b"()I") => Some(Self::ActiveCount),
             (b"interrupt", b"()V") => Some(Self::Interrupt),
+            (b"toString", b"()Ljava/lang/String;") => Some(Self::ToString),
             _ => None,
         }
     }
@@ -62,6 +64,7 @@ impl ThreadCall {
             Self::JoinTimeout => (b"join", b"(J)V"),
             Self::ActiveCount => (b"activeCount", b"()I"),
             Self::Interrupt => (b"interrupt", b"()V"),
+            Self::ToString => (b"toString", b"()Ljava/lang/String;"),
         }
     }
 
@@ -77,7 +80,7 @@ impl ThreadCall {
     pub fn result(self) -> Option<ValueType> {
         match self {
             Self::CurrentThread => Some(ValueType::Reference(ClassId::Thread)),
-            Self::GetName => Some(ValueType::Reference(ClassId::String)),
+            Self::GetName | Self::ToString => Some(ValueType::Reference(ClassId::String)),
             Self::IsAlive | Self::GetPriority | Self::ActiveCount => Some(ValueType::Int),
             _ => None,
         }
@@ -159,6 +162,7 @@ pub fn register_classes(environment: &mut ClassEnvironment) {
             (b"join", b"(J)V", 0x0011),
             (b"activeCount", b"()I", 0x0009),
             (b"interrupt", b"()V", 0x0001),
+            (b"toString", b"()Ljava/lang/String;", 0x0001),
         ]
         .into_iter()
         .map(|(name, descriptor, access_flags)| MethodDeclaration {
