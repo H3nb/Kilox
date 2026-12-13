@@ -13,7 +13,61 @@ use serde::{Deserialize, Serialize};
 
 use crate::session::write_png;
 
-pub const SWEEP_REPORT_SCHEMA_VERSION: u32 = 1;
+pub const SWEEP_REPORT_SCHEMA_VERSION: u32 = 2;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackageIdentity {
+    pub jar_digest: String,
+    pub jad_digest: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SweepConditions {
+    pub clock_ms: i64,
+    pub rms: crate::save::InitialRms,
+    pub inputs: super::macro_script::InputMacro,
+    heap_profile: String,
+    object_records: usize,
+    array_bytes: usize,
+    image_bytes: usize,
+    instance_field_slots: Option<usize>,
+    archive_bytes: usize,
+    entry_bytes: usize,
+    expanded_bytes: usize,
+    entries: usize,
+}
+
+impl SweepConditions {
+    pub fn new(
+        clock_ms: i64,
+        limits: kilox::session::MidletLimits,
+        inputs: super::macro_script::InputMacro,
+    ) -> Self {
+        let heap = limits.heap;
+        let archive = limits.archive;
+        Self {
+            clock_ms,
+            rms: crate::save::InitialRms::Disabled,
+            inputs,
+            heap_profile: format!("{:?}", heap.profile),
+            object_records: heap.object_records,
+            array_bytes: heap.array_bytes,
+            image_bytes: heap.image_bytes,
+            instance_field_slots: heap.instance_field_slots,
+            archive_bytes: archive.archive_bytes,
+            entry_bytes: archive.entry_bytes,
+            expanded_bytes: archive.expanded_bytes,
+            entries: archive.entries,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Comparison {
+    pub equivalent: usize,
+    pub different: Vec<String>,
+    pub insufficient: Vec<String>,
+}
 
 /// High-level observable outcome for one MIDlet in a parallel sweep.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -64,6 +118,7 @@ impl SweepStatus {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SweepEntry {
+    pub package: Option<PackageIdentity>,
     pub relative_path: String,
     pub midlet_name: Option<String>,
     pub midlet_vendor: Option<String>,
@@ -107,6 +162,7 @@ pub struct SweepSummary {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SweepRunMetadata {
+    pub conditions: Option<SweepConditions>,
     pub target: String,
     pub ticks: u32,
     pub fps: u32,
@@ -120,6 +176,8 @@ pub struct SweepRunMetadata {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SweepReport {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comparison: Option<Comparison>,
     pub schema_version: u32,
     pub metadata: SweepRunMetadata,
     pub summary: SweepSummary,
@@ -137,6 +195,7 @@ impl SweepReport {
         let summary = summarize(&entries, total_wall_ms, jobs);
         Self {
             schema_version: SWEEP_REPORT_SCHEMA_VERSION,
+            comparison: None,
             metadata,
             summary,
             entries,
@@ -268,12 +327,26 @@ pub struct VisualChange {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SweepDiff {
+    pub comparison: Comparison,
     pub improvements: Vec<StatusChange>,
     pub regressions: Vec<StatusChange>,
     pub lateral_changes: Vec<StatusChange>,
     pub visual_changes: Vec<VisualChange>,
     pub added: Vec<String>,
     pub removed: Vec<String>,
+}
+
+impl SweepRunMetadata {
+    fn same_run(&self, other: &Self) -> bool {
+        self.ticks == other.ticks
+            && self.fps == other.fps
+            && self.width == other.width
+            && self.height == other.height
+            && self.device == other.device
+            && self.step_budget == other.step_budget
+            && self.timeout_ms == other.timeout_ms
+            && self.conditions == other.conditions
+    }
 }
 
 impl SweepDiff {
@@ -308,7 +381,26 @@ impl SweepDiff {
         }
 
         let mut diff = Self::default();
+        let known = [baseline, current].iter().all(|r| {
+            r.schema_version == SWEEP_REPORT_SCHEMA_VERSION
+                && r.metadata
+                    .conditions
+                    .as_ref()
+                    .is_some_and(|c| c.rms != crate::save::InitialRms::Unknown)
+        });
+        let same_run = baseline.metadata.same_run(&current.metadata);
         for (&path, &curr_entry) in &curr_map {
+            if let Some(base) = base_map.get(path) {
+                if !known || base.package.is_none() || curr_entry.package.is_none() {
+                    diff.comparison.insufficient.push(path.to_owned());
+                    continue;
+                }
+                if !same_run || base.package != curr_entry.package {
+                    diff.comparison.different.push(path.to_owned());
+                    continue;
+                }
+                diff.comparison.equivalent += 1;
+            }
             match base_map.get(path) {
                 None => diff.added.push(path.to_owned()),
                 Some(&base_entry) if base_entry.status == curr_entry.status => {
@@ -370,6 +462,20 @@ impl SweepDiff {
             self.added.len(),
             self.removed.len()
         );
+        let _ = writeln!(out, "  Comparable: {}", self.comparison.equivalent);
+        for (label, paths) in [
+            ("Different inputs", &self.comparison.different),
+            ("Insufficient evidence", &self.comparison.insufficient),
+        ] {
+            if !paths.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "  {label} ({} skipped): {}",
+                    paths.len(),
+                    paths.join(", ")
+                );
+            }
+        }
         if !self.regressions.is_empty() {
             let _ = writeln!(out, "  Regressions:");
             for change in &self.regressions {
@@ -572,122 +678,4 @@ fn failure_signature(entry: &SweepEntry) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn stub_entry(path: &str, status: SweepStatus, exc: Option<&str>) -> SweepEntry {
-        SweepEntry {
-            relative_path: path.to_owned(),
-            midlet_name: None,
-            midlet_vendor: None,
-            status,
-            ticks_completed: 60,
-            elapsed_ms: 12,
-            non_black_pixels: usize::from(status == SweepStatus::Rendered) * 100,
-            total_pixels: 240 * 320,
-            frame_changes: 1,
-            frame_hash: 42,
-            visible_commands: Vec::new(),
-            error_summary: exc.map(str::to_owned),
-            exception_class: exc.map(str::to_owned),
-            top_frame: None,
-            stdout_tail: Vec::new(),
-            stderr_tail: Vec::new(),
-            thumbnail_path: None,
-        }
-    }
-
-    fn stub_meta() -> SweepRunMetadata {
-        SweepRunMetadata {
-            target: "roms".to_owned(),
-            ticks: 60,
-            fps: 60,
-            width: 240,
-            height: 320,
-            device: "k800i".to_owned(),
-            step_budget: 50_000,
-            timeout_ms: 15_000,
-            input_macro: None,
-        }
-    }
-
-    #[test]
-    fn groups_failures_by_frequency_and_diffs_regressions_vs_improvements() {
-        let base = SweepReport::build(
-            stub_meta(),
-            vec![
-                stub_entry("a.jar", SweepStatus::Rendered, None),
-                stub_entry("b.jar", SweepStatus::RuntimeFault, Some("NullPointer")),
-                stub_entry("c.jar", SweepStatus::RuntimeFault, Some("NullPointer")),
-                stub_entry("old.jar", SweepStatus::Blank, None),
-            ],
-            500,
-            4,
-        );
-        assert_eq!(base.summary.top_failures[0].signature, "NullPointer");
-        assert_eq!(base.summary.top_failures[0].count, 2);
-
-        let curr = SweepReport::build(
-            stub_meta(),
-            vec![
-                stub_entry("a.jar", SweepStatus::Blank, None),
-                stub_entry("b.jar", SweepStatus::Rendered, None),
-                stub_entry("c.jar", SweepStatus::RuntimeFault, Some("NullPointer")),
-                stub_entry("new.jar", SweepStatus::Rendered, None),
-            ],
-            450,
-            4,
-        );
-
-        let diff = SweepDiff::compare(&base, &curr);
-        assert_eq!(diff.regressions.len(), 1);
-        assert_eq!(diff.regressions[0].relative_path, "a.jar");
-        assert_eq!(diff.improvements.len(), 1);
-        assert_eq!(diff.improvements[0].relative_path, "b.jar");
-        assert_eq!(diff.added, vec!["new.jar"]);
-        assert_eq!(diff.removed, vec!["old.jar"]);
-    }
-
-    #[test]
-    fn visual_diff_computes_pixel_percentage_and_writes_side_by_side_png() {
-        let dir =
-            std::env::temp_dir().join(format!("kilox-desktop-visdiff-test-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("create temp dir");
-
-        let before_png = dir.join("before.png");
-        let after_png = dir.join("after.png");
-        let diff_dir = dir.join("diffs");
-
-        let s_before = Surface::new(4, 4, 0xff10_2030).expect("before surface");
-        let mut s_after = Surface::new(4, 4, 0xff10_2030).expect("after surface");
-        // Change 4 out of 16 pixels (25%).
-        for px in s_after.pixels_mut().iter_mut().take(4) {
-            *px = 0xff00_ff00;
-        }
-        write_png(&before_png, &s_before).expect("write before");
-        write_png(&after_png, &s_after).expect("write after");
-
-        let mut e1 = stub_entry("game.jar", SweepStatus::Rendered, None);
-        e1.frame_hash = 111;
-        e1.thumbnail_path = Some(before_png.to_string_lossy().into_owned());
-        let mut e2 = stub_entry("game.jar", SweepStatus::Rendered, None);
-        e2.frame_hash = 222;
-        e2.thumbnail_path = Some(after_png.to_string_lossy().into_owned());
-
-        let base = SweepReport::build(stub_meta(), vec![e1], 100, 1);
-        let curr = SweepReport::build(stub_meta(), vec![e2], 100, 1);
-        let diff = SweepDiff::compare_with_visual_dir(&base, &curr, Some(&diff_dir));
-
-        assert_eq!(diff.visual_changes.len(), 1);
-        let vc = &diff.visual_changes[0];
-        assert!((vc.pixel_diff_percent.unwrap_or(0.0) - 25.0).abs() < 0.01);
-        let diff_img = vc
-            .diff_image_path
-            .as_ref()
-            .expect("side-by-side diff PNG should be written");
-        assert!(Path::new(diff_img).is_file());
-
-        let _ = fs::remove_dir_all(&dir);
-    }
-}
+mod tests;

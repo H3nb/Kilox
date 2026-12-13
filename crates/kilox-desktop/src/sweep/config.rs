@@ -24,6 +24,7 @@ pub fn sweep_usage() -> &'static str {
        --filter <substr>      Only include JAR paths containing <substr> (case-insensitive)\n\
        -j, --jobs <N>         Worker threads 1..=64 (default: CPU core count)\n\
        --ticks <N>            Headless ticks per JAR 1..=100000 (default: 120)\n\
+       --clock-ms <N>         Initial Unix time in ms for all entries (default: host clock)\n\
        --fps <hz>             Simulated frame rate 1..=120 (default: 60)\n\
        --width <px>           Logical screen width 1..=1024 (default: 240)\n\
        --height <px>          Logical screen height 1..=1024 (default: 320)\n\
@@ -61,6 +62,7 @@ where
         .clamp(1, 64);
     let mut jobs = default_jobs;
     let mut ticks = DEFAULT_SWEEP_TICKS;
+    let mut clock_ms = None;
     let mut fps = DEFAULT_FPS;
     let mut width = DEFAULT_WIDTH;
     let mut height = DEFAULT_HEIGHT;
@@ -93,6 +95,13 @@ where
             "--ticks" => {
                 let raw = next_value(&mut iter, "--ticks")?;
                 ticks = parse_range_u32(&raw, "--ticks", 1, 100_000)?;
+            }
+            "--clock-ms" => {
+                clock_ms = Some(
+                    next_value(&mut iter, &arg)?
+                        .parse::<i64>()
+                        .map_err(|_| "invalid --clock-ms")?,
+                )
             }
             "--fps" => {
                 let raw = next_value(&mut iter, "--fps")?;
@@ -191,6 +200,7 @@ where
 
     Ok(Some(SweepConfig {
         target,
+        clock_ms: clock_ms.unwrap_or_else(crate::session::host_clock_ms),
         recursive,
         filter,
         jobs,

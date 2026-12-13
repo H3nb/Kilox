@@ -70,11 +70,13 @@ cargo run --release -p kilox-desktop --no-default-features -- game.jar --no-save
 
 # Static API coverage scan & parallel headless batch sweep across a local JAR folder
 cargo run --release -p kilox-desktop --no-default-features -- audit path/to/roms -r --out coverage.json
-cargo run --release -p kilox-desktop --no-default-features -- sweep path/to/roms -r -j 8 --ticks 120 --report sweep.json --thumbs thumbs/
+cargo run --release -p kilox-desktop --no-default-features -- sweep path/to/roms -r -j 8 --ticks 120 --clock-ms 1700000000000 --report sweep.json --thumbs thumbs/
 
 # Build the Libretro core library (see crates/kilox-libretro/README.md)
 cargo build --locked --release -p kilox-libretro
 ```
+
+For sweep comparisons, repeat the same --clock-ms and run options with --diff sweep.json. Reports distinguish comparable entries from changed inputs and incomplete evidence, including older reports.
 
 Replay v2 seeds the guest clock before construction. Use the same JAR, effective JAD, entry point, device, dimensions, FPS, budget, heap limits, renderer and initial RMS. The recording stores fingerprints only. Use the recorded tick count if the MIDlet exited early. Ordinary playback warns on mismatches and accepts v1 with incomplete initial conditions. Strict playback requires headless mode and a v2 reference hash. The diagnose command accepts --replay and defaults to the recorded ticks, dimensions, FPS and budget.
 

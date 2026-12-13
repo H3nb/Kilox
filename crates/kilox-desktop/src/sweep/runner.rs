@@ -19,7 +19,10 @@ use crate::session::{
 };
 
 use super::macro_script::InputMacro;
-use super::report::{SweepDiff, SweepEntry, SweepReport, SweepRunMetadata, SweepStatus};
+use super::report::{
+    PackageIdentity, SweepConditions, SweepDiff, SweepEntry, SweepReport, SweepRunMetadata,
+    SweepStatus,
+};
 
 pub const DEFAULT_SWEEP_TICKS: u32 = 120;
 pub const DEFAULT_SWEEP_TIMEOUT_MS: u64 = 15_000;
@@ -29,6 +32,7 @@ const TAIL_LINES: usize = 8;
 #[derive(Debug, Clone)]
 pub struct SweepConfig {
     pub target: PathBuf,
+    pub clock_ms: i64,
     pub recursive: bool,
     pub filter: Option<String>,
     pub jobs: usize,
@@ -205,6 +209,11 @@ where
         .unwrap_or_default();
 
     let metadata = SweepRunMetadata {
+        conditions: Some(SweepConditions::new(
+            config.clock_ms,
+            config.limits,
+            config.input_macro.clone(),
+        )),
         target: config.target.to_string_lossy().into_owned(),
         ticks: config.ticks,
         fps: config.fps,
@@ -227,7 +236,7 @@ pub fn run_sweep_cli(config: &SweepConfig) -> Result<(), String> {
     };
 
     let print_lock = Mutex::new(());
-    let report = run_sweep(config, |entry, done, total| {
+    let mut report = run_sweep(config, |entry, done, total| {
         if let Ok(_guard) = print_lock.lock() {
             let extra = match entry.status {
                 SweepStatus::Rendered => format!(
@@ -271,6 +280,7 @@ pub fn run_sweep_cli(config: &SweepConfig) -> Result<(), String> {
         let diff =
             SweepDiff::compare_with_visual_dir(base, &report, config.diff_images_dir.as_deref());
         print!("{}", diff.format_summary());
+        report.comparison = Some(diff.comparison);
     }
 
     if let Some(report_path) = &config.report_path {
@@ -283,8 +293,11 @@ pub fn run_sweep_cli(config: &SweepConfig) -> Result<(), String> {
 
 fn run_one_isolated(item: &DiscoveredJar, config: &SweepConfig) -> SweepEntry {
     let started = Instant::now();
-    let outcome = catch_unwind(AssertUnwindSafe(|| run_one_jar(item, config, started)));
-    match outcome {
+    let mut package = None;
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        run_one_jar(item, config, started, &mut package)
+    }));
+    let mut entry = match outcome {
         Ok(entry) => entry,
         Err(payload) => {
             let msg = if let Some(s) = payload.downcast_ref::<&str>() {
@@ -295,6 +308,7 @@ fn run_one_isolated(item: &DiscoveredJar, config: &SweepConfig) -> SweepEntry {
                 "unexpected panic in sweep worker".to_owned()
             };
             SweepEntry {
+                package: None,
                 relative_path: item.relative_path.clone(),
                 midlet_name: None,
                 midlet_vendor: None,
@@ -314,10 +328,17 @@ fn run_one_isolated(item: &DiscoveredJar, config: &SweepConfig) -> SweepEntry {
                 thumbnail_path: None,
             }
         }
-    }
+    };
+    entry.package = package;
+    entry
 }
 
-fn run_one_jar(item: &DiscoveredJar, config: &SweepConfig, started: Instant) -> SweepEntry {
+fn run_one_jar(
+    item: &DiscoveredJar,
+    config: &SweepConfig,
+    started: Instant,
+    package: &mut Option<PackageIdentity>,
+) -> SweepEntry {
     let total_pixels = (config.width as usize) * (config.height as usize);
     let timeout = Duration::from_millis(config.timeout_ms);
 
@@ -376,8 +397,18 @@ fn run_one_jar(item: &DiscoveredJar, config: &SweepConfig, started: Instant) -> 
         limits: config.limits,
         device_profile: config.device_profile,
     }) {
-        Ok((rt, _)) => rt,
+        Ok((rt, jad_digest)) => {
+            *package = Some(PackageIdentity {
+                jar_digest: crate::save::digest_hex(rt.package_digest()),
+                jad_digest,
+            });
+            rt
+        }
         Err(detail) => {
+            *package = Some(PackageIdentity {
+                jar_digest: crate::save::content_digest(&jar_bytes),
+                jad_digest: detail.jad_digest,
+            });
             return make_error_entry(
                 item,
                 meta.name,
@@ -396,7 +427,7 @@ fn run_one_jar(item: &DiscoveredJar, config: &SweepConfig, started: Instant) -> 
     };
 
     let mut session = DesktopSession::from_runtime(runtime, false);
-    if let Err(fault) = session.boot_detailed(config.step_budget, crate::session::host_clock_ms()) {
+    if let Err(fault) = session.boot_detailed(config.step_budget, config.clock_ms) {
         session.flush_diagnostics();
         return make_error_entry(
             item,
@@ -498,6 +529,7 @@ fn run_one_jar(item: &DiscoveredJar, config: &SweepConfig, started: Instant) -> 
     };
 
     SweepEntry {
+        package: None,
         relative_path: item.relative_path.clone(),
         midlet_name: meta.name,
         midlet_vendor: meta.vendor,
@@ -560,6 +592,7 @@ fn make_error_entry(
     stderr_tail: Vec<String>,
 ) -> SweepEntry {
     SweepEntry {
+        package: None,
         relative_path: item.relative_path.clone(),
         midlet_name,
         midlet_vendor,
@@ -581,95 +614,4 @@ fn make_error_entry(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::atomic::AtomicUsize;
-
-    fn workspace_fixtures_dir() -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("..")
-            .join("tests")
-            .join("fixtures")
-    }
-
-    #[test]
-    fn parallel_sweep_classifies_rendered_and_corrupt_jars_and_writes_report_and_thumbs() {
-        let base_dir =
-            std::env::temp_dir().join(format!("kilox-desktop-sweep-test-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base_dir);
-        let roms_dir = base_dir.join("roms");
-        let thumbs_dir = base_dir.join("thumbs");
-        let report_path = base_dir.join("report.json");
-        fs::create_dir_all(&roms_dir).expect("create roms dir");
-
-        let fixtures = workspace_fixtures_dir();
-        fs::copy(
-            fixtures.join("android-embedding.jar"),
-            roms_dir.join("01-rendered.jar"),
-        )
-        .expect("copy rendered fixture");
-        fs::copy(
-            fixtures.join("device-lights-45_3.jar"),
-            roms_dir.join("02-blank.jar"),
-        )
-        .expect("copy blank fixture");
-        fs::write(roms_dir.join("03-corrupt.jar"), b"not-a-valid-zip").expect("write corrupt jar");
-
-        let config = SweepConfig {
-            target: roms_dir.clone(),
-            recursive: false,
-            filter: None,
-            jobs: 2,
-            ticks: 10,
-            fps: 60,
-            width: 240,
-            height: 320,
-            step_budget: 50_000,
-            timeout_ms: 10_000,
-            device_profile: DeviceProfile::SonyEricssonK800i,
-            limits: MidletLimits::frontend_defaults(),
-            input_macro_spec: Some("2:fire".to_owned()),
-            input_macro: InputMacro::parse("2:fire").expect("valid macro"),
-            report_path: Some(report_path.clone()),
-            diff_path: None,
-            diff_images_dir: None,
-            thumbs_dir: Some(thumbs_dir.clone()),
-        };
-
-        let progress_hits = AtomicUsize::new(0);
-        let report = run_sweep(&config, |_entry, _done, _total| {
-            progress_hits.fetch_add(1, Ordering::Relaxed);
-        })
-        .expect("sweep should succeed");
-
-        assert_eq!(progress_hits.load(Ordering::Relaxed), 3);
-        assert_eq!(report.summary.total, 3);
-        assert_eq!(report.entries.len(), 3);
-        assert_eq!(report.entries[0].relative_path, "01-rendered.jar");
-        assert_eq!(report.entries[0].status, SweepStatus::Rendered);
-        assert!(report.entries[0].non_black_pixels > 0);
-        let thumb_path = report.entries[0]
-            .thumbnail_path
-            .as_ref()
-            .expect("rendered jar should have PNG thumbnail");
-        assert!(Path::new(thumb_path).is_file());
-
-        assert_eq!(report.entries[1].relative_path, "02-blank.jar");
-        assert_eq!(report.entries[1].status, SweepStatus::Blank);
-
-        assert_eq!(report.entries[2].relative_path, "03-corrupt.jar");
-        assert_eq!(report.entries[2].status, SweepStatus::LoadError);
-        assert_eq!(report.summary.rendered, 1);
-        assert_eq!(report.summary.blank, 1);
-        assert_eq!(report.summary.load_error, 1);
-
-        report
-            .write_json(&report_path)
-            .expect("report json should write");
-        let reloaded = SweepReport::read_json(&report_path).expect("report json should reload");
-        assert_eq!(reloaded, report);
-
-        let _ = fs::remove_dir_all(&base_dir);
-    }
-}
+mod tests;

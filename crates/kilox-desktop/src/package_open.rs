@@ -12,6 +12,7 @@ use kilox::surface::Surface;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoadErrorDetail {
     pub signature: String,
+    pub jad_digest: Option<String>,
     pub message: String,
 }
 
@@ -62,6 +63,7 @@ pub fn open_runtime_detailed(
     let mut effective_jad = params.jad_bytes.filter(|_| params.main_class.is_none());
     let make_surface = || {
         Surface::new(params.width, params.height, 0xff00_0000).map_err(|err| LoadErrorDetail {
+            jad_digest: None,
             signature: "InvalidDimensions".to_owned(),
             message: format!("invalid logical screen dimensions: {err}"),
         })
@@ -118,7 +120,11 @@ pub fn open_runtime_detailed(
             params.main_class.is_some(),
             params.limits.archive,
         );
-        LoadErrorDetail { signature, message }
+        LoadErrorDetail {
+            signature,
+            message,
+            jad_digest: effective_jad.map(crate::save::content_digest),
+        }
     })?;
     runtime.set_device_profile(params.device_profile);
     runtime.set_aac_playback_supported(true);

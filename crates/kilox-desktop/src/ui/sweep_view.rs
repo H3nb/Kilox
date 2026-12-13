@@ -327,6 +327,12 @@ impl SweepViewState {
                 .show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
                         ui.strong("A/B Diff:");
+                        ui.weak(format!(
+                            "{} comparable, {} different inputs, {} unverified",
+                            diff.comparison.equivalent,
+                            diff.comparison.different.len(),
+                            diff.comparison.insufficient.len()
+                        ));
                         ui.colored_label(
                             egui::Color32::from_rgb(120, 235, 145),
                             format!("+{} improved", diff.improvements.len()),
@@ -477,6 +483,11 @@ impl SweepViewState {
         };
 
         let config = SweepConfig {
+            clock_ms: self
+                .baseline
+                .as_ref()
+                .and_then(|(_, r)| r.metadata.conditions.as_ref())
+                .map_or_else(crate::session::host_clock_ms, |c| c.clock_ms),
             target: PathBuf::from(self.target_dir.trim()),
             recursive: self.recursive,
             filter: (!self.filter.trim().is_empty()).then(|| self.filter.trim().to_owned()),
