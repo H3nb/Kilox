@@ -87,6 +87,9 @@ pub struct JarAuditEntry {
     pub midlet_name: Option<String>,
     pub class_count: usize,
     pub parse_errors: usize,
+    /// Coverage only describes the class symbols that could be read.
+    #[serde(default)]
+    pub incomplete_scan: bool,
     pub status: JarCoverageStatus,
     pub detected_apis: Vec<String>,
     pub missing_classes: Vec<String>,
@@ -129,7 +132,20 @@ pub struct CoverageMatrixReport {
     pub api_usage: Vec<ApiUsageRow>,
     pub missing_packages: Vec<MissingPackageRow>,
     pub missing_classes: Vec<MissingClassRow>,
+    #[serde(deserialize_with = "read_jar_entries")]
     pub jars: Vec<JarAuditEntry>,
+}
+
+fn read_jar_entries<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<JarAuditEntry>, D::Error> {
+    let mut entries = Vec::<JarAuditEntry>::deserialize(deserializer)?;
+    // Older schema-1 reports carried only the counts and coverage status.
+    for entry in &mut entries {
+        entry.incomplete_scan |=
+            entry.parse_errors != 0 || entry.status == JarCoverageStatus::ParseError;
+    }
+    Ok(entries)
 }
 
 pub fn audit_usage() -> &'static str {
@@ -420,6 +436,7 @@ fn scan_single_jar(
                 midlet_name: None,
                 class_count: 0,
                 parse_errors: 1,
+                incomplete_scan: true,
                 status: JarCoverageStatus::ParseError,
                 detected_apis: Vec::new(),
                 missing_classes: Vec::new(),
@@ -436,6 +453,7 @@ fn scan_single_jar(
                 midlet_name: None,
                 class_count: 0,
                 parse_errors: 1,
+                incomplete_scan: true,
                 status: JarCoverageStatus::ParseError,
                 detected_apis: Vec::new(),
                 missing_classes: Vec::new(),
@@ -466,6 +484,7 @@ fn scan_single_jar(
 
         let Ok(Some(class_bytes)) = archive.read(entry) else {
             parse_errors += 1;
+            first_parse_error.get_or_insert_with(|| format!("Could not read {entry}"));
             continue;
         };
         let cf = match parse_class(&class_bytes) {
@@ -526,6 +545,7 @@ fn scan_single_jar(
         midlet_name,
         class_count,
         parse_errors,
+        incomplete_scan: class_count == 0 || parse_errors != 0,
         status,
         detected_apis: detected_apis.into_iter().collect(),
         missing_classes,
@@ -555,6 +575,7 @@ fn package_of(internal_class: &str) -> String {
 
 fn format_human_matrix(r: &CoverageMatrixReport, top: usize) -> String {
     let mut out = String::new();
+    let incomplete = r.jars.iter().filter(|entry| entry.incomplete_scan).count();
     let _ = writeln!(out, "=== Kilox Static API Coverage Matrix ===");
     let _ = writeln!(
         out,
@@ -573,6 +594,15 @@ fn format_human_matrix(r: &CoverageMatrixReport, top: usize) -> String {
         r.partial_coverage_jars,
         r.parse_error_jars
     );
+    let _ = writeln!(
+        out,
+        "Incomplete scans: {incomplete} (included in the coverage counts)"
+    );
+    let _ = writeln!(
+        out,
+        "Coverage compares external class symbols from parsed classes with the Kilox inventory."
+    );
+    let _ = writeln!(out, "A full match can include unreadable classes. Method support and runtime behavior are untested.");
 
     if !r.api_usage.is_empty() {
         let _ = writeln!(out, "\nDetected JSR / Vendor API Usage (top {}):", top);
@@ -608,10 +638,10 @@ fn format_human_matrix(r: &CoverageMatrixReport, top: usize) -> String {
                 row.class_name, row.jar_count, row.percent
             );
         }
-    } else if r.total_jars > 0 && r.parse_error_jars == 0 {
+    } else if r.total_jars > 0 && incomplete == 0 {
         let _ = writeln!(
             out,
-            "\nAll referenced external classes are covered by Kilox!"
+            "\nAll scanned external class symbols appear in the Kilox inventory."
         );
     }
 
@@ -668,10 +698,66 @@ mod tests {
         assert_eq!(report.total_jars, 1);
         assert_eq!(report.full_coverage_jars, 1);
         assert_eq!(report.partial_coverage_jars, 0);
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(json["jars"][0]["incomplete_scan"], false);
+        let human = format_human_matrix(&report, 10);
+        assert!(human.contains("Incomplete scans: 0"));
+        assert!(human.contains("All scanned external class symbols"));
         assert!(report.missing_classes.is_empty());
         assert!(report
             .api_usage
             .iter()
             .any(|row| row.api == "jsr184_m3g" && row.jar_count == 1));
+    }
+
+    #[test]
+    fn audit_distinguishes_incomplete_scans_from_missing_symbols() {
+        use std::io::Write;
+        let mut jar = fs::read(fixture_path("m3g-world.jar")).unwrap();
+        // Both classes are stored uncompressed. Damage their payloads one
+        // at a time so discovery still sees both entries in the archive.
+        let offsets: Vec<_> = jar
+            .windows(4)
+            .enumerate()
+            .filter_map(|(i, bytes)| (bytes == [0xca, 0xfe, 0xba, 0xbe]).then_some(i))
+            .collect();
+        assert_eq!(offsets.len(), 2);
+        let path = std::env::temp_dir().join(format!("kilox-audit-{}.jar", std::process::id()));
+        let cfg = parse_audit_config([path.to_string_lossy().into_owned()])
+            .unwrap()
+            .unwrap();
+        for (index, &offset) in offsets.iter().enumerate() {
+            jar[offset] = 0;
+            fs::File::create_new(&path)
+                .unwrap()
+                .write_all(&jar)
+                .unwrap();
+            let report = run_audit(&cfg);
+            fs::remove_file(&path).unwrap();
+            let report = report.unwrap();
+            let entry = &report.jars[0];
+            assert_eq!(entry.class_count, 2);
+            assert_eq!(entry.parse_errors, index + 1);
+            assert_eq!(
+                entry.status,
+                [JarCoverageStatus::Full, JarCoverageStatus::ParseError][index]
+            );
+            assert_eq!(report.full_coverage_jars, 1 - index);
+            assert_eq!(report.parse_error_jars, index);
+            let mut json = serde_json::to_value(&report).unwrap();
+            assert_eq!(json["jars"][0]["incomplete_scan"], true);
+            let human = format_human_matrix(&report, 10);
+            assert!(human.contains("Incomplete scans: 1"));
+            assert!(human.contains("class symbols"));
+            assert!(!human.contains("All scanned external class symbols"));
+
+            json["jars"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("incomplete_scan");
+            let old: CoverageMatrixReport = serde_json::from_value(json).unwrap();
+            assert_eq!(old, report);
+            assert!(format_human_matrix(&old, 10).contains("Incomplete scans: 1"));
+        }
     }
 }
