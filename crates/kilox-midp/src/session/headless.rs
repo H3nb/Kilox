@@ -180,17 +180,23 @@ impl HeadlessSession {
             &crate::midp_classlib_bundles(),
         )
         .map_err(SessionError::Program)?;
-        let app_properties = if program.uses_midlet_app_property() {
-            borrowed
-                .manifest_main()
-                .map_err(SessionError::Manifest)?
-                .as_ref()
-                .map(|manifest| AppProperties::new(manifest, None))
-                .unwrap_or_default()
-        } else {
-            AppProperties::default()
-        };
+        let app_properties = Self::manifest_properties(&borrowed, &program)?;
         Self::from_midlet_program(archive, program, surface, limits.heap, app_properties)
+    }
+
+    fn manifest_properties(
+        archive: &PackageArchive<'_>,
+        program: &IntProgram,
+    ) -> Result<AppProperties, SessionError> {
+        if !program.uses_midlet_app_property() {
+            return Ok(AppProperties::default());
+        }
+        Ok(archive
+            .manifest_main()
+            .map_err(SessionError::Manifest)?
+            .as_ref()
+            .map(|manifest| AppProperties::new(manifest, None))
+            .unwrap_or_default())
     }
 
     pub(super) fn from_midlet_archive(
@@ -236,12 +242,13 @@ impl HeadlessSession {
         program: IntProgram,
         surface: Surface,
     ) -> Result<Self, SessionError> {
+        let app_properties = Self::manifest_properties(&archive.as_archive(), &program)?;
         Self::from_archive_with_limits(
             archive,
             program,
             surface,
             MidletHeapLimits::default(),
-            AppProperties::default(),
+            app_properties,
         )
     }
 

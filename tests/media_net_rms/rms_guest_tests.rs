@@ -1,17 +1,115 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use kilox::{
-    execution::{SchedulerRunStop, SchedulerTerminalOutcome},
-    session::{HeadlessSession, KeyInput, RecordSlot, TimedInput},
+    execution::{SchedulerRunStop, SchedulerTerminalOutcome, Value},
+    session::{HeadlessSession, KeyInput, MidletRuntime, MidletState, RecordSlot, TimedInput},
     surface::Surface,
 };
 use std::{
     fs,
+    io::Write,
     path::{Path, PathBuf},
 };
 
 const STORE: &str = "rms-proof";
 const CLASS: &[u8] = b"RmsProof";
+
+fn probe_jar(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut archive = rawzip::ZipArchiveWriter::new(Vec::new());
+    for &(name, bytes) in entries {
+        let (entry, config) = archive.new_file(name).start().unwrap();
+        let mut content = config.wrap(entry);
+        content.write_all(bytes).unwrap();
+        let (entry, descriptor) = content.finish().unwrap();
+        entry.finish(descriptor).unwrap();
+    }
+    archive.finish().unwrap()
+}
+
+const OWNER_CHECK: &[u8] = include_bytes!("../fixtures/compiled/OwnerCheck.class");
+const IDENTITY: &str = "MIDlet-Vendor: Kilox\nMIDlet-Name: Demo\nMIDlet-Version: 1.0\n";
+
+fn owner_probe(identity: &str, with_jad: bool, expected: i32) {
+    let manifest = format!(
+        "Manifest-Version: 1.0\n{identity}MIDlet-1: Probe,,RmsOwnerProbe\n\
+        MicroEdition-Configuration: CLDC-1.1\nMicroEdition-Profile: MIDP-2.0\n\n"
+    );
+    let jar = probe_jar(&[
+        ("META-INF/MANIFEST.MF", manifest.as_bytes()),
+        ("OwnerCheck.class", OWNER_CHECK),
+        (
+            "RmsOwnerProbe.class",
+            include_bytes!("../fixtures/compiled/RmsOwnerProbe.class"),
+        ),
+    ]);
+    let surface = Surface::new(1, 1, 0).unwrap();
+    let mut vm = if with_jad {
+        let jad = format!(
+            "{identity}MIDlet-Jar-URL: probe.jar\nMIDlet-Jar-Size: {}\n",
+            jar.len()
+        );
+        MidletRuntime::new_from_package(&jar, Some(jad.as_bytes()), 1, surface)
+    } else {
+        MidletRuntime::new(&jar, b"RmsOwnerProbe", surface)
+    }
+    .unwrap();
+    vm.run(8_000).unwrap();
+    vm.request_start().unwrap();
+    vm.run(8_000).unwrap();
+    assert_eq!(vm.state(), Some(MidletState::Active));
+    assert_eq!(
+        vm.session()
+            .scheduler()
+            .static_field_for_class(b"RmsOwnerProbe", b"result", b"I"),
+        Some(Value::Int(expected)),
+        "identity {identity:?}"
+    );
+    assert_eq!(vm.session().records().get("slot", 1), Some(&[42][..]));
+}
+
+#[test]
+fn rms_shared_open_reuses_only_the_effective_suite_handle() {
+    owner_probe(IDENTITY, false, 1);
+    owner_probe(IDENTITY, true, 1);
+}
+
+#[test]
+fn rms_shared_open_rejects_unknown_owners_without_incrementing_opens() {
+    for identity in [
+        "MIDlet-Vendor: kilox\nMIDlet-Name: Demo\n",
+        "MIDlet-Vendor: Kilox\nMIDlet-Name: demo\n",
+        "MIDlet-Vendor: Other\nMIDlet-Name: Other\n",
+        "MIDlet-Name: Demo\n",
+        "MIDlet-Vendor: Kilox\n",
+        "",
+    ] {
+        owner_probe(identity, false, 2);
+    }
+}
+
+#[test]
+fn rms_shared_open_reads_manifest_for_static_session_roots() {
+    let manifest = format!("Manifest-Version: 1.0\n{IDENTITY}\n");
+    let jar = probe_jar(&[
+        ("META-INF/MANIFEST.MF", manifest.as_bytes()),
+        ("OwnerCheck.class", OWNER_CHECK),
+    ]);
+    let mut vm = HeadlessSession::new(
+        &jar,
+        &[
+            (b"OwnerCheck", b"check", b"()I"),
+            (b"OwnerCheck", b"reopen", b"()I"),
+        ],
+        Surface::new(1, 1, 0).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(vm.run(8_000), SchedulerRunStop::Complete);
+    assert_eq!(
+        vm.scheduler().thread_terminal_outcome(1),
+        Some(SchedulerTerminalOutcome::Returned(1))
+    );
+    run_second_root(&mut vm, 42);
+}
 
 fn session() -> HeadlessSession {
     HeadlessSession::new(
@@ -33,7 +131,7 @@ fn assert_prepared(vm: &HeadlessSession) {
     assert_eq!(vm.records().get(STORE, 2), Some(&[][..]));
 }
 
-fn finish(vm: &mut HeadlessSession) {
+fn run_second_root(vm: &mut HeadlessSession, expected: i32) {
     vm.enqueue_input(TimedInput {
         at_nanos: vm.timeline().now_nanos(),
         key: KeyInput::Pressed(0),
@@ -43,8 +141,12 @@ fn finish(vm: &mut HeadlessSession) {
     assert_eq!(vm.run(5_000), SchedulerRunStop::Complete);
     assert_eq!(
         vm.scheduler().thread_terminal_outcome(id),
-        Some(SchedulerTerminalOutcome::Returned(127))
+        Some(SchedulerTerminalOutcome::Returned(expected))
     );
+}
+
+fn finish(vm: &mut HeadlessSession) {
+    run_second_root(vm, 127);
     assert!(vm.records().store_names().all(|name| name != STORE));
 }
 

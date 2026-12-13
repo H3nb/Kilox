@@ -189,6 +189,24 @@ impl RecordStoreDispatchExt for IntMachine {
                 if args[1] == Value::Null || args[2] == Value::Null {
                     return Err(RmsFault::Guest(ClassId::IllegalArgumentException));
                 }
+                // Only the active suite is mounted. An unknown owner must never
+                // fall through to a same-named local store or change its opens.
+                let matches_property = |key: &[u16], argument: Value| -> Result<bool, RmsFault> {
+                    let requested = self
+                        .string_value(argument)
+                        .map_err(|_| ExecutionError::InvalidHeapState)?;
+                    Ok(services.app_property(key).is_some_and(|value| {
+                        !value.is_empty()
+                            && value
+                                .encode_utf16()
+                                .eq(requested.as_units().iter().copied())
+                    }))
+                };
+                if !matches_property(&b"MIDlet-Vendor".map(u16::from), args[1])?
+                    || !matches_property(&b"MIDlet-Name".map(u16::from), args[2])?
+                {
+                    return Err(RmsFault::Profile(MidpClass::RecordStoreNotFoundException));
+                }
                 return self
                     .open_rms(name, false, services)
                     .map(|id| Some(Value::Object(id)));

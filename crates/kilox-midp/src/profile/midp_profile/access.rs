@@ -5,6 +5,7 @@ use super::{calls::MidpCall, MidpClass, MidpProfileState};
 #[allow(unused_imports)]
 use crate::profile::extensions::*;
 use crate::profile::midp_arena::MidpObjectArena;
+use crate::profile::midp_net_rms::RmsCall;
 use crate::profile::midp_ui::ui::UiState;
 use crate::profile::native_api::m3g_pass::M3gRuntime;
 use crate::profile::natives::{self, Renderer3dSlot};
@@ -116,6 +117,7 @@ impl SchedulerImagesExt for crate::profile::vm::SchedulerMachine {
 }
 
 pub trait MidletProgramExt {
+    /// Includes implicit property reads to identify the owner of an RMS store.
     fn uses_midlet_app_property(&self) -> bool;
 }
 
@@ -127,7 +129,10 @@ impl MidletProgramExt for crate::profile::vm::IntProgram {
             .any(|instruction| {
                 matches!(
                     MidpCall::resolve(instruction.op, &self.class_environment),
-                    Some(MidpCall::MidletAppProperty(..))
+                    Some(
+                        MidpCall::MidletAppProperty(..)
+                            | MidpCall::RmsCall(RmsCall::OpenRecordStoreShared)
+                    )
                 )
             })
     }
