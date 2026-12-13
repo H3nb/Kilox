@@ -2,6 +2,27 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "siemens-media-48_0.jar",
+      "source": "java/SiemensMediaMidlet.java",
+      "source_sha256": "f415fdd03672bc8c88cc145b83d2a5b21ca431a03001e518b279f149e5afdc5b",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "license": "GPL-3.0-only",
+      "compiler": "Microsoft OpenJDK 17.0.20",
+      "command": "javac --release 8 -g:none -classpath classlib/kilox-classlib-midp.jar -sourcepath tests/fixtures/api -d target/compat-fixture-classes tests/fixtures/java/SiemensMediaMidlet.java",
+      "packaging": "Normalize with normalize_classfile() from tools/build_classlib.py, then pack() from tests/fixtures/generate_embedding.py with stem siemens-media and classes in the listed order, with note.mid from the embedding-config fixture generator.",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 2468,
+      "sha256": "1e60684fc476175cb18c363a35420f06d8802e98f32c95967fea54d9acc3dc08",
+      "classes": [
+        {
+          "path": "SiemensMediaMidlet.class",
+          "sha256": "e56703019fbd36aa34a6333b3762338ca56bc1d39b95cee81e6b3cc2239273b8"
+        }
+      ],
+      "expected": "Siemens Player arrays, lifecycle, volume and loop count use real MIDI. Missing resources, unsupported locators and malformed streams fail."
+    },
+    {
       "path": "constructor-clock-48_0.jar",
       "source": "java/ConstructorClockMidlet.java",
       "source_sha256": "c704ca946c8b5bb9904954b403c6d3a207b5cbb9730af13aec7e867b3f45faf8",

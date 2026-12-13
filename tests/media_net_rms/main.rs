@@ -11,3 +11,4 @@ mod rms_enumeration_guest_tests;
 mod rms_guest_tests;
 mod rms_time_tests;
 mod vendor_audio_tests;
+mod vendor_player_tests;
