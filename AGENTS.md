@@ -20,6 +20,12 @@ Start with this file and only the specific document in [docs/README.md](docs/REA
 - **Strict scope discipline (no drive-by refactors):** Limit structural cleanup strictly to code directly touched by the active task. Keep each increment small and atomic (split work exceeding ~500–800 lines of new code into sequential verified sub-tasks). If you spot unrelated technical debt, report it briefly instead of expanding the diff.
 - **Self-explanatory code & honest tests:** Prefer clear naming and control flow; use comments to explain *why* (invariants or spec subtleties), not *what*. Every bug fix must include a focused regression test verifying real observable behavior (pixels, audio, state, exceptions). **Never weaken or delete existing assertions** just to make a test pass.
 
+### MIDlet compatibility
+
+- **Use specifications and real-world evidence together.** Start with public specifications and vendor documentation. Investigate reproducible failures in commercial MIDlets even when their inputs violate a specification. Identify what the MIDlet relies on and distinguish inferred handset behavior from direct observations.
+- **Prefer documented variations.** When reproducible evidence supports a compatibility extension, implement the narrowest deterministic rule for the affected input or API. Explain the evidence and limits of any deviation. Use `DeviceProfile` for device-specific behavior. Avoid fixes keyed to titles or JAR hashes, blanket exception suppression, and simulated success. Preserve memory safety, resource limits, and valid input behavior.
+- **Verify the affected behavior.** Use a minimal, original regression fixture. When relaxing validation, cover valid input, the tolerated case, and a nearby case that must still fail. Recheck the affected MIDlet locally when available. Report only what was verified. For example, successful startup alone cannot establish correct audio playback.
+
 ## 3. Architecture, Performance & Anti-Contradiction Guardrails
 
 To prevent drift across multiple AI providers/harnesses, follow these invariants strictly:
