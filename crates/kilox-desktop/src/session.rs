@@ -35,8 +35,10 @@ pub use boot::{
     open_runtime_detailed, read_jar_bounded, scale_nanos, try_activate_softkey_command,
     visible_command_labels, OpenRuntimeParams, SuiteMetadata,
 };
+#[cfg(feature = "wgpu")]
+pub use faults::format_runtime_error;
 pub(crate) use faults::lifecycle_fault;
-pub use faults::{format_runtime_error, FaultSummary};
+pub use faults::FaultSummary;
 
 const STARTUP_TICKS_LIMIT: u32 = 2_000;
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]

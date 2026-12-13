@@ -23,7 +23,7 @@ use crate::save;
 #[cfg(feature = "wgpu")]
 use crate::session::try_activate_softkey_command;
 use crate::session::{
-    boot_midlet_detailed, count_non_black_pixels, format_runtime_error, open_runtime_detailed,
+    boot_midlet_detailed, count_non_black_pixels, lifecycle_fault, open_runtime_detailed,
     read_jar_bounded, surface_frame_hash, visible_command_labels, write_png, write_ppm,
     DesktopSession, OpenRuntimeParams,
 };
@@ -154,19 +154,18 @@ fn run_smoke(
     mut replayer: Option<InputReplayer>,
     mut recorder: Option<InputRecorder>,
 ) -> Result<(), String> {
+    if let Some(fault) = lifecycle_fault(session.runtime()) {
+        return Err(fault.message);
+    }
     let mut completed = 0;
     let frame_nanos = 1_000_000_000u64 / u64::from(config.fps);
     for tick in 0..ticks {
         if let Some(rep) = &mut replayer {
             rep.apply_tick(tick, session);
         }
-        if let Err(err) = session.drive_scaled(frame_nanos, config.step_budget) {
-            return Err(format_runtime_error(
-                &format!("runtime fault at tick {tick}"),
-                &err,
-                session.runtime(),
-            ));
-        }
+        session
+            .drive_detailed(frame_nanos, config.step_budget, tick)
+            .map_err(|fault| fault.message)?;
         completed = tick + 1;
         if let Some(rec) = &mut recorder {
             rec.advance_tick();

@@ -266,3 +266,9 @@ fn replay_requires_the_same_initial_save_and_rejects_an_unavailable_slot() {
     drop(lease);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn replay_smoke_reports_failed_start_instead_of_clean_exit() {
+    let cfg = config("midlet-faults.jar", &["--class", "MidletStartFaultProof"]);
+    assert!(runner::run(&cfg).unwrap_err().contains("startApp"));
+}

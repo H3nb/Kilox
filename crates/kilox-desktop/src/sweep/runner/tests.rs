@@ -184,6 +184,7 @@ fn sweep_keeps_lifecycle_outcomes_and_boot_frame_on_timeout() {
         10000,
     );
     assert_eq!(clean.status, SweepStatus::CleanExit);
+    assert_eq!(clean.ticks_completed, 1);
     assert!(clean.exception_class.is_none());
     let failed = run("midlet-faults.jar", Some("MidletStartFaultProof"), 0);
     assert_eq!(failed.status, SweepStatus::RuntimeFault);

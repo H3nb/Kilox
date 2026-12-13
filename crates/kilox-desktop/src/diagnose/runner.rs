@@ -186,7 +186,9 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
     let mut timed_out = false;
 
     for tick in 0..config.ticks {
-        if runtime_fault.is_some() || session.runtime().state() == Some(MidletState::Destroyed) {
+        if runtime_fault.is_some()
+            || (tick > 0 && session.runtime().state() == Some(MidletState::Destroyed))
+        {
             break;
         }
         if total_started.elapsed() >= timeout {
@@ -291,6 +293,9 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
 
     let replay_hash_match = replayer
         .as_ref()
+        .filter(|r| {
+            !timed_out && runtime_fault.is_none() && ticks_completed == r.recording().total_ticks
+        })
         .and_then(|r| r.recording().expected_final_frame_hash)
         .map(|expected| expected == final_frame_hash);
 

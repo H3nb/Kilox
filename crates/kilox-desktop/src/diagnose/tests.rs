@@ -137,6 +137,9 @@ fn diagnose_replays_krec_json_and_verifies_golden_frame_hash() {
     assert_eq!(replay_report.ticks_completed, 6);
     assert_eq!(replay_report.final_frame_hash, base_report.final_frame_hash);
     assert_eq!(replay_report.replay_hash_match, Some(true));
+    let mut truncated = replay_cfg;
+    truncated.ticks = 5;
+    assert_eq!(run_diagnose(&truncated).unwrap().replay_hash_match, None);
 }
 
 #[test]
@@ -156,6 +159,7 @@ fn lifecycle_exit_uses_callback_outcome_even_without_trace() {
         };
         let clean = diagnose("midlet-notifications.jar", "MidletNotifyFailureProof");
         assert_eq!(clean.outcome, "clean_exit");
+        assert_eq!(clean.ticks_completed, 1);
         assert!(clean.fault.is_none());
         assert!(clean.failure_signature.is_none());
 

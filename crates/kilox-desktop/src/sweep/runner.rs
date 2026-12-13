@@ -447,7 +447,9 @@ fn run_guest(
     let mut ticks_completed = 0;
     let mut timed_out = false;
     for tick in 0..config.ticks {
-        if fault.is_some() || session.runtime().state() == Some(MidletState::Destroyed) {
+        if fault.is_some()
+            || (tick > 0 && session.runtime().state() == Some(MidletState::Destroyed))
+        {
             break;
         }
         if started.elapsed() >= timeout {
@@ -473,10 +475,10 @@ fn run_guest(
         .and_then(|s| save_thumbnail_if_configured(config, item, s));
     let status = if fault.is_some() {
         SweepStatus::RuntimeFault
-    } else if session.runtime().state() == Some(MidletState::Destroyed) {
-        SweepStatus::CleanExit
     } else if timed_out {
         SweepStatus::Timeout
+    } else if session.runtime().state() == Some(MidletState::Destroyed) {
+        SweepStatus::CleanExit
     } else if frames.first_non_black_tick.is_some() {
         SweepStatus::Rendered
     } else {
