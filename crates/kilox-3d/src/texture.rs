@@ -240,7 +240,7 @@ fn texel_index(coord: f32, extent: u32, mode: WrapMode) -> usize {
 }
 
 #[inline]
-fn texel_index_pot(coord: f32, extent: u32, mask: usize, mode: WrapMode) -> usize {
+pub(crate) fn texel_index_pot(coord: f32, extent: u32, mask: usize, mode: WrapMode) -> usize {
     if !coord.is_finite() {
         return 0;
     }
@@ -260,7 +260,12 @@ fn texel_index_pot(coord: f32, extent: u32, mask: usize, mode: WrapMode) -> usiz
 }
 
 #[inline]
-fn linear_axis_pot(coord: f32, extent: u32, mask: usize, mode: WrapMode) -> (usize, usize, f32) {
+pub(crate) fn linear_axis_pot(
+    coord: f32,
+    extent: u32,
+    mask: usize,
+    mode: WrapMode,
+) -> (usize, usize, f32) {
     let w = if !coord.is_finite() {
         0.0
     } else {

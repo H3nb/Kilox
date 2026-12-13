@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Watertight half-space triangle software rasterizer with precomputed `f32` planes.
 
+use super::fast::rasterize_fast;
 use super::fragment::commit_fragment;
-use super::tile::rasterize_tiled;
+use super::tile::{rasterize_tiled_with, GenericKernel, TileKernel};
 use super::{
     perspective_lod, project_uv, safe_recip, BoundTextures, Edge, Plane, RasterTarget,
     ScreenVertex, TextureLod,
 };
+use crate::math::clamp01;
 use crate::texture::apply_tex_env;
 use kilox_host::{PipelineState3d, MAX_TEX_UNITS};
 
@@ -14,7 +16,7 @@ use kilox_host::{PipelineState3d, MAX_TEX_UNITS};
 const DEPTH_OFFSET_UNIT: f32 = 1.0 / 65_535.0;
 
 /// Clipped bounding-box area threshold below which scanline early-break beats 4x4 tiling.
-const SMALL_BBOX_AREA_THRESHOLD: i64 = 64;
+pub(super) const SMALL_BBOX_AREA_THRESHOLD: i64 = 64;
 
 pub(super) enum TexLodMode {
     Fixed(f32),
@@ -44,6 +46,8 @@ pub(super) struct TriangleSetup<'a> {
     pub inv_w: Plane,
     pub perspective_vary: bool,
     pub color: [Plane; 4],
+    /// Pre-quantized RGBA8 color when all 3 vertices carry identical `[0, 1]` color.
+    pub const_color: Option<[u8; 4]>,
     pub eye_depth: Plane,
     pub tex: [TexUnitPlanes; MAX_TEX_UNITS],
     pub active_tex_mask: u8,
@@ -260,7 +264,11 @@ pub(super) fn shade_and_commit_pixel(
     commit_fragment(target, tri.state, idx, depth, frag, eye_depth);
 }
 
-fn rasterize_small_scanline(target: &mut RasterTarget<'_>, tri: &TriangleSetup<'_>) {
+pub(super) fn rasterize_small_scanline_with<K: TileKernel>(
+    kernel: &K,
+    target: &mut RasterTarget<'_>,
+    tri: &TriangleSetup<'_>,
+) {
     let stride = target.width as usize;
     let [e0_edge, e1_edge, e2_edge] = tri.edges;
     let start_x = tri.min_x as f32 + 0.5;
@@ -276,7 +284,7 @@ fn rasterize_small_scanline(target: &mut RasterTarget<'_>, tri: &TriangleSetup<'
             if e0_edge.is_inside(e0) && e1_edge.is_inside(e1) && e2_edge.is_inside(e2) {
                 entered = true;
                 let x_rel = (px as f32 + 0.5) - tri.origin_x;
-                shade_and_commit_pixel(target, tri, row_offset + px as usize, x_rel, y_rel, None);
+                kernel.shade_pixel(target, tri, row_offset + px as usize, x_rel, y_rel, None);
             } else if entered {
                 break;
             }
@@ -328,6 +336,14 @@ fn build_triangle_setup<'a>(
             f64::from(v2.color[c]) * nw[2],
         )
     });
+    let const_color = (v0.color == v1.color && v1.color == v2.color).then(|| {
+        [
+            (clamp01(v0.color[0]) * 255.0 + 0.5) as u8,
+            (clamp01(v0.color[1]) * 255.0 + 0.5) as u8,
+            (clamp01(v0.color[2]) * 255.0 + 0.5) as u8,
+            (clamp01(v0.color[3]) * 255.0 + 0.5) as u8,
+        ]
+    });
     let eye_depth = if state.fog.is_some() {
         basis.plane(
             f64::from(v0.eye_depth) * nw[0],
@@ -374,6 +390,7 @@ fn build_triangle_setup<'a>(
         inv_w,
         perspective_vary,
         color,
+        const_color,
         eye_depth,
         tex,
         active_tex_mask,
@@ -423,9 +440,12 @@ pub(crate) fn rasterize_triangle(
     };
 
     let bbox_area = i64::from(max_x - min_x) * i64::from(max_y - min_y);
+    if !target.force_reference && rasterize_fast(target, &setup, bbox_area) {
+        return;
+    }
     if bbox_area <= SMALL_BBOX_AREA_THRESHOLD {
-        rasterize_small_scanline(target, &setup);
+        rasterize_small_scanline_with(&GenericKernel, target, &setup);
     } else {
-        rasterize_tiled(target, &setup);
+        rasterize_tiled_with(&GenericKernel, target, &setup);
     }
 }

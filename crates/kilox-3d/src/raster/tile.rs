@@ -6,6 +6,56 @@ use super::triangle::{sample_unit_texture, shade_and_commit_pixel, TexLodMode, T
 use super::{perspective_lod, safe_recip, RasterTarget};
 use kilox_host::MAX_TEX_UNITS;
 
+/// Pluggable per-triangle tile and partial-pixel shading kernel shared across the
+/// generic reference rasterizer and S3c's integer fast paths.
+pub(super) trait TileKernel {
+    fn fill_interior_tile(
+        &self,
+        target: &mut RasterTarget<'_>,
+        tri: &TriangleSetup<'_>,
+        tx: i32,
+        ty: i32,
+    );
+
+    fn shade_pixel(
+        &self,
+        target: &mut RasterTarget<'_>,
+        tri: &TriangleSetup<'_>,
+        idx: usize,
+        x_rel: f32,
+        y_rel: f32,
+        tile_lods: Option<&[Option<f32>; MAX_TEX_UNITS]>,
+    );
+}
+
+pub(super) struct GenericKernel;
+
+impl TileKernel for GenericKernel {
+    #[inline]
+    fn fill_interior_tile(
+        &self,
+        target: &mut RasterTarget<'_>,
+        tri: &TriangleSetup<'_>,
+        tx: i32,
+        ty: i32,
+    ) {
+        fill_interior_tile(target, tri, tx, ty);
+    }
+
+    #[inline]
+    fn shade_pixel(
+        &self,
+        target: &mut RasterTarget<'_>,
+        tri: &TriangleSetup<'_>,
+        idx: usize,
+        x_rel: f32,
+        y_rel: f32,
+        tile_lods: Option<&[Option<f32>; MAX_TEX_UNITS]>,
+    ) {
+        shade_and_commit_pixel(target, tri, idx, x_rel, y_rel, tile_lods);
+    }
+}
+
 struct TileRowState {
     z: f32,
     inv_w: f32,
@@ -74,7 +124,7 @@ impl TileRowState {
 }
 
 #[inline]
-fn compute_tile_lods(
+pub(super) fn compute_tile_lods(
     tri: &TriangleSetup<'_>,
     cx_rel: f32,
     cy_rel: f32,
@@ -208,7 +258,8 @@ fn fill_interior_tile(target: &mut RasterTarget<'_>, tri: &TriangleSetup<'_>, tx
 
 /// Fills a 4x4 tile straddling a triangle edge or clip boundary, clipped to `[x0..x1, y0..y1]`.
 #[allow(clippy::too_many_arguments)]
-fn fill_partial_tile(
+fn fill_partial_tile<K: TileKernel>(
+    kernel: &K,
     target: &mut RasterTarget<'_>,
     tri: &TriangleSetup<'_>,
     tx: i32,
@@ -231,7 +282,7 @@ fn fill_partial_tile(
             let row_offset = py as usize * stride;
             for px in x0..x1 {
                 let x_rel = (px as f32 + 0.5) - tri.origin_x;
-                shade_and_commit_pixel(
+                kernel.shade_pixel(
                     target,
                     tri,
                     row_offset + px as usize,
@@ -261,7 +312,7 @@ fn fill_partial_tile(
             if edge0.is_inside(e0) && edge1.is_inside(e1) && edge2.is_inside(e2) {
                 entered = true;
                 let x_rel = (px as f32 + 0.5) - tri.origin_x;
-                shade_and_commit_pixel(
+                kernel.shade_pixel(
                     target,
                     tri,
                     row_offset + px as usize,
@@ -277,7 +328,11 @@ fn fill_partial_tile(
 }
 
 /// Rasterizes medium/large triangles (`bbox_area > 64`) using a screen-aligned 4x4 tile grid.
-pub(super) fn rasterize_tiled(target: &mut RasterTarget<'_>, tri: &TriangleSetup<'_>) {
+pub(super) fn rasterize_tiled_with<K: TileKernel>(
+    kernel: &K,
+    target: &mut RasterTarget<'_>,
+    tri: &TriangleSetup<'_>,
+) {
     let tile_min_x = tri.min_x & !3;
     let tile_min_y = tri.min_y & !3;
     let [edge0, edge1, edge2] = tri.edges;
@@ -322,11 +377,12 @@ pub(super) fn rasterize_tiled(target: &mut RasterTarget<'_>, tri: &TriangleSetup
             let all_inside =
                 edge0.accepts_tile(e0) && edge1.accepts_tile(e1) && edge2.accepts_tile(e2);
             if all_inside && full_y && tx >= tri.min_x && tx + 4 <= tri.max_x {
-                fill_interior_tile(target, tri, tx, ty);
+                kernel.fill_interior_tile(target, tri, tx, ty);
             } else {
                 let x0 = tx.max(tri.min_x);
                 let x1 = (tx + 4).min(tri.max_x);
                 fill_partial_tile(
+                    kernel,
                     target,
                     tri,
                     tx,

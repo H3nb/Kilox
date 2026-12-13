@@ -33,6 +33,7 @@ pub struct SoftwareRenderer3d {
     vertex_scratch: Vec<ClipVertex>,
     reusable_color: Vec<u32>,
     reusable_depth: Vec<u32>,
+    force_reference_raster: bool,
 }
 
 impl SoftwareRenderer3d {
@@ -47,6 +48,14 @@ impl SoftwareRenderer3d {
 
     pub fn has_texture(&self, key: kilox_host::TextureKey) -> bool {
         self.textures.get(&key.id).is_some_and(|tex| tex.key == key)
+    }
+
+    /// Forces the generic reference triangle rasterizer instead of integer fast paths.
+    ///
+    /// Intended for differential parity testing against the fast paths.
+    #[doc(hidden)]
+    pub fn set_force_reference_raster(&mut self, force: bool) {
+        self.force_reference_raster = force;
     }
 
     /// Encodes a `Surface` as a binary PPM (`P6`) image for headless visual inspection/testing.
@@ -249,6 +258,7 @@ impl Renderer3d for SoftwareRenderer3d {
             color: &mut pass.color,
             depth: pass.depth_enabled.then_some(pass.depth.as_mut_slice()),
             clip: pass.clip,
+            force_reference: self.force_reference_raster,
         };
         draw_batch(
             target,
@@ -300,6 +310,7 @@ impl Renderer3d for SoftwareRenderer3d {
             color: surface.pixels_mut(),
             depth,
             clip,
+            force_reference: self.force_reference_raster,
         };
         draw_batch(
             raster,

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Watertight half-space triangle, line, and point software rasterizer.
 
+mod fast;
 mod fragment;
 mod primitives;
 mod tile;
@@ -58,6 +59,7 @@ pub(crate) struct RasterTarget<'a> {
     pub color: &'a mut [u32],
     pub depth: Option<&'a mut [u32]>,
     pub clip: Rect,
+    pub force_reference: bool,
 }
 
 #[inline]
