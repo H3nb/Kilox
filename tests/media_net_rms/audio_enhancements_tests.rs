@@ -168,6 +168,10 @@ fn build_smf_format0_multitrack() -> Vec<u8> {
 }
 
 fn build_suite() -> Vec<u8> {
+    build_suite_with_nokia_wave(&build_ima_adpcm_wav())
+}
+
+fn build_suite_with_nokia_wave(nokia_wave: &[u8]) -> Vec<u8> {
     let manifest = b"Manifest-Version: 1.0\n\
 MIDlet-Name: Audio Enhance Test\n\
 MIDlet-Version: 1.0\n\
@@ -175,7 +179,6 @@ MIDlet-Vendor: Kilox Tests\n\
 MicroEdition-Configuration: CLDC-1.1\n\
 MicroEdition-Profile: MIDP-2.1\n\
 MIDlet-1: AudioEnhance, , audio.AudioEnhanceMidlet\n\n";
-    let adpcm = build_ima_adpcm_wav();
     let ota = build_ota_ringtone();
     let amr = build_amr_nb();
     let mp3 = build_mp3();
@@ -191,7 +194,7 @@ MIDlet-1: AudioEnhance, , audio.AudioEnhanceMidlet\n\n";
         ),
         ("audio/MemoryDataSource.class", MEMORY_DS_CLASS),
         ("audio/MemorySourceStream.class", MEMORY_SS_CLASS),
-        ("audio/adpcm.wav", adpcm.as_slice()),
+        ("audio/adpcm.wav", nokia_wave),
         ("audio/ring.ota", ota.as_slice()),
         ("audio/voice.amr", amr.as_slice()),
         ("audio/track.mp3", mp3.as_slice()),
@@ -340,4 +343,32 @@ fn end_to_end_nokia_sound_defers_only_invalid_ota_until_play() {
     assert_eq!(pcm.len(), 1);
     assert_eq!(pcm[0].samples.len(), 15_238);
     assert!(pcm[0].samples.iter().any(|&sample| sample != 0));
+}
+
+fn run_nokia_wave(bytes: &[u8]) -> MidletRuntime {
+    let jar = build_suite_with_nokia_wave(bytes);
+    let mut vm =
+        MidletRuntime::new_from_package(&jar, None, 1, Surface::new(1, 1, 0).unwrap()).unwrap();
+    vm.run(50_000).unwrap();
+    vm.request_start().unwrap();
+    vm.run(200_000).unwrap();
+    vm
+}
+
+#[test]
+fn nokia_wave_with_amr_nb_signature_matches_mmapi_pcm() {
+    let vm = run_nokia_wave(&build_amr_nb());
+    assert_eq!(field(&vm, b"nokiaAdpcmOk"), 1);
+    let voices: Vec<_> = vm
+        .session()
+        .playing_audio()
+        .filter(|v| v.sample_rate_hz == 8000 && v.channels == 1 && v.samples.len() == 800)
+        .collect();
+    assert_eq!(voices.len(), 2);
+    assert_eq!(voices[0].samples, voices[1].samples);
+    assert!(voices[0].samples.iter().any(|&v| v != 0));
+
+    for invalid in [b"#!AMR\n".as_slice(), b"#!AMR-WB\n", &build_ota_ringtone()] {
+        assert_eq!(field(&run_nokia_wave(invalid), b"nokiaAdpcmOk"), 0);
+    }
 }

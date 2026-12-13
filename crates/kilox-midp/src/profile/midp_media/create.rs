@@ -236,6 +236,13 @@ impl MediaCreationExt for IntMachine {
             .try_reserve_exact(bytes.len())
             .map_err(|_| ExecutionError::AllocationFailed)?;
         owned.extend(bytes.iter().map(|&byte| byte as u8));
+        // Some MIDlets use FORMAT_WAV for digitized sound stored as RFC 4867
+        // AMR-NB. Keep this hint correction local to Nokia Sound.
+        let format = if format == AudioFormat::Wave && owned.starts_with(b"#!AMR\n") {
+            AudioFormat::Amr
+        } else {
+            format
+        };
         let clip = match decode_audio(
             services,
             &owned,
