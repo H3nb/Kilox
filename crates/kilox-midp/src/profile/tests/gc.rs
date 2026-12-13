@@ -390,11 +390,22 @@ fn profile_arena_round_trips_after_sweeping_its_last_slot() -> Result<(), Box<dy
     );
     before.engine.static_fields.pop();
 
-    restored.restore_snapshot(&before.save_snapshot()?)?;
+    let bytes = before.save_snapshot()?;
+    restored.restore_snapshot(&bytes)?;
+    assert_eq!(bytes, restored.save_snapshot()?);
     assert!(
         before == restored,
         "the swept arena must round-trip exactly"
     );
+    let mut fork = before.engine.fork_detached();
+    for engine in [&mut before.engine, &mut restored.engine, &mut fork] {
+        let slot = engine
+            .profile
+            .arena_mut()
+            .map_err(|e| format!("{e:?}"))?
+            .insert_image(RasterImage::new_mutable(3, 3)?);
+        assert_eq!(slot, 1);
+    }
     Ok(())
 }
 

@@ -3,7 +3,7 @@
 //!
 //! Guest objects whose payload belongs to the MIDP profile are stored in
 //! typed slabs here instead of `ObjectBody`; the heap record carries only
-//! `ObjectBody::ProfileHandle { tag, slot }`. Allocation scans for the
+//! `ObjectBody::ProfileHandle { tag, slot }`. Allocation tracks the
 //! lowest free slot (then appends), so slot assignment is deterministic
 //! and survives snapshot/fork without any hash-map iteration. Slabs are
 //! held by `IntMachine` for now and move behind the profile trait in L3.4.
@@ -49,67 +49,100 @@ pub(crate) struct GraphicsProfile {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct MidpObjectArena {
-    images: Vec<Option<RasterImage>>,
-    displays: Vec<Option<DisplayProfile>>,
-    forms: Vec<Option<FormState>>,
-    players: Vec<Option<Player>>,
-    record_stores: Vec<Option<RecordStoreProfile>>,
-    graphics: Vec<Option<GraphicsProfile>>,
-    fonts: Vec<Option<FontSpec>>,
+    images: Slab<RasterImage>,
+    displays: Slab<DisplayProfile>,
+    forms: Slab<FormState>,
+    players: Slab<Player>,
+    record_stores: Slab<RecordStoreProfile>,
+    graphics: Slab<GraphicsProfile>,
+    fonts: Slab<FontSpec>,
 }
 
-fn insert<T>(slab: &mut Vec<Option<T>>, value: T) -> u32 {
-    if let Some(slot) = slab.iter().position(|entry| entry.is_none()) {
-        slab[slot] = Some(value);
-        return slot as u32;
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Slab<T> {
+    slots: Vec<Option<T>>,
+    // First hole, or slots.len() for a dense slab. Rebuilt by place during restore.
+    first_free: usize,
+}
+
+impl<T> Default for Slab<T> {
+    fn default() -> Self {
+        Self::EMPTY
     }
-    slab.push(Some(value));
-    (slab.len() - 1) as u32
 }
 
-fn get<T>(slab: &[Option<T>], slot: u32) -> Option<&T> {
-    slab.get(slot as usize).and_then(|entry| entry.as_ref())
-}
+impl<T> Slab<T> {
+    const EMPTY: Self = Self {
+        slots: Vec::new(),
+        first_free: 0,
+    };
 
-fn get_mut<T>(slab: &mut [Option<T>], slot: u32) -> Option<&mut T> {
-    slab.get_mut(slot as usize).and_then(|entry| entry.as_mut())
-}
-
-fn place<T>(slab: &mut Vec<Option<T>>, slot: u32, value: T) -> Result<bool, SnapshotError> {
-    let index = usize::try_from(slot).map_err(|_| SnapshotError::AllocationFailed)?;
-    let len = index
-        .checked_add(1)
-        .ok_or(SnapshotError::AllocationFailed)?;
-    if len > slab.len() {
-        slab.try_reserve(len - slab.len())
-            .map_err(|_| SnapshotError::AllocationFailed)?;
-        slab.resize_with(len, || None);
+    fn insert(&mut self, value: T) -> u32 {
+        let slot = self.first_free;
+        if slot == self.slots.len() {
+            self.slots.push(Some(value));
+            self.first_free += 1;
+        } else {
+            self.fill(slot, value);
+        }
+        slot as u32
     }
-    if slab[index].is_some() {
-        return Ok(false);
-    }
-    slab[index] = Some(value);
-    Ok(true)
-}
 
-fn clear<T>(slab: &mut Vec<Option<T>>, slot: u32) {
-    if let Some(entry) = slab.get_mut(slot as usize) {
-        *entry = None;
-        while slab.last().is_some_and(Option::is_none) {
-            slab.pop();
+    fn fill(&mut self, index: usize, value: T) {
+        self.slots[index] = Some(value);
+        if self.first_free == index {
+            while self.slots.get(self.first_free).is_some_and(Option::is_some) {
+                self.first_free += 1;
+            }
+        }
+    }
+
+    fn get(&self, slot: u32) -> Option<&T> {
+        self.slots.get(slot as usize)?.as_ref()
+    }
+    fn get_mut(&mut self, slot: u32) -> Option<&mut T> {
+        self.slots.get_mut(slot as usize)?.as_mut()
+    }
+
+    fn place(&mut self, slot: u32, value: T) -> Result<bool, SnapshotError> {
+        let index = usize::try_from(slot).map_err(|_| SnapshotError::AllocationFailed)?;
+        let len = index
+            .checked_add(1)
+            .ok_or(SnapshotError::AllocationFailed)?;
+        if len > self.slots.len() {
+            self.slots
+                .try_reserve(len - self.slots.len())
+                .map_err(|_| SnapshotError::AllocationFailed)?;
+            self.slots.resize_with(len, || None);
+        }
+        if self.slots[index].is_some() {
+            return Ok(false);
+        }
+        self.fill(index, value);
+        Ok(true)
+    }
+
+    fn clear(&mut self, slot: u32) {
+        let index = slot as usize;
+        if let Some(entry) = self.slots.get_mut(index) {
+            *entry = None;
+            while self.slots.last().is_some_and(Option::is_none) {
+                self.slots.pop();
+            }
+            self.first_free = self.first_free.min(index).min(self.slots.len());
         }
     }
 }
 
 impl MidpObjectArena {
     pub(super) const EMPTY: Self = Self {
-        images: Vec::new(),
-        displays: Vec::new(),
-        forms: Vec::new(),
-        players: Vec::new(),
-        record_stores: Vec::new(),
-        graphics: Vec::new(),
-        fonts: Vec::new(),
+        images: Slab::EMPTY,
+        displays: Slab::EMPTY,
+        forms: Slab::EMPTY,
+        players: Slab::EMPTY,
+        record_stores: Slab::EMPTY,
+        graphics: Slab::EMPTY,
+        fonts: Slab::EMPTY,
     };
 
     pub(crate) fn new() -> Self {
@@ -117,11 +150,11 @@ impl MidpObjectArena {
     }
 
     pub(crate) fn insert_display(&mut self, value: DisplayProfile) -> u32 {
-        insert(&mut self.displays, value)
+        self.displays.insert(value)
     }
 
     pub(crate) fn display(&self, slot: u32) -> Option<&DisplayProfile> {
-        get(&self.displays, slot)
+        self.displays.get(slot)
     }
 
     pub(crate) fn place_display(
@@ -129,23 +162,23 @@ impl MidpObjectArena {
         slot: u32,
         value: DisplayProfile,
     ) -> Result<bool, SnapshotError> {
-        place(&mut self.displays, slot, value)
+        self.displays.place(slot, value)
     }
 
     pub(crate) fn displays(&self) -> &[Option<DisplayProfile>] {
-        &self.displays
+        &self.displays.slots
     }
 
     pub(crate) fn insert_record_store(&mut self, value: RecordStoreProfile) -> u32 {
-        insert(&mut self.record_stores, value)
+        self.record_stores.insert(value)
     }
 
     pub(crate) fn record_store(&self, slot: u32) -> Option<&RecordStoreProfile> {
-        get(&self.record_stores, slot)
+        self.record_stores.get(slot)
     }
 
     pub(crate) fn record_store_mut(&mut self, slot: u32) -> Option<&mut RecordStoreProfile> {
-        get_mut(&mut self.record_stores, slot)
+        self.record_stores.get_mut(slot)
     }
 
     pub(crate) fn place_record_store(
@@ -153,39 +186,39 @@ impl MidpObjectArena {
         slot: u32,
         value: RecordStoreProfile,
     ) -> Result<bool, SnapshotError> {
-        place(&mut self.record_stores, slot, value)
+        self.record_stores.place(slot, value)
     }
 
     pub(crate) fn record_stores(&self) -> &[Option<RecordStoreProfile>] {
-        &self.record_stores
+        &self.record_stores.slots
     }
 
     pub(crate) fn insert_font(&mut self, value: FontSpec) -> u32 {
-        insert(&mut self.fonts, value)
+        self.fonts.insert(value)
     }
 
     pub(crate) fn font(&self, slot: u32) -> Option<&FontSpec> {
-        get(&self.fonts, slot)
+        self.fonts.get(slot)
     }
 
     pub(crate) fn place_font(&mut self, slot: u32, value: FontSpec) -> Result<bool, SnapshotError> {
-        place(&mut self.fonts, slot, value)
+        self.fonts.place(slot, value)
     }
 
     pub(crate) fn fonts(&self) -> &[Option<FontSpec>] {
-        &self.fonts
+        &self.fonts.slots
     }
 
     pub(crate) fn insert_image(&mut self, value: RasterImage) -> u32 {
-        insert(&mut self.images, value)
+        self.images.insert(value)
     }
 
     pub(crate) fn image(&self, slot: u32) -> Option<&RasterImage> {
-        get(&self.images, slot)
+        self.images.get(slot)
     }
 
     pub(crate) fn image_mut(&mut self, slot: u32) -> Option<&mut RasterImage> {
-        get_mut(&mut self.images, slot)
+        self.images.get_mut(slot)
     }
 
     pub(crate) fn place_image(
@@ -193,23 +226,23 @@ impl MidpObjectArena {
         slot: u32,
         value: RasterImage,
     ) -> Result<bool, SnapshotError> {
-        place(&mut self.images, slot, value)
+        self.images.place(slot, value)
     }
 
     pub(crate) fn images(&self) -> &[Option<RasterImage>] {
-        &self.images
+        &self.images.slots
     }
 
     pub(crate) fn insert_form(&mut self, value: FormState) -> u32 {
-        insert(&mut self.forms, value)
+        self.forms.insert(value)
     }
 
     pub(crate) fn form(&self, slot: u32) -> Option<&FormState> {
-        get(&self.forms, slot)
+        self.forms.get(slot)
     }
 
     pub(crate) fn form_mut(&mut self, slot: u32) -> Option<&mut FormState> {
-        get_mut(&mut self.forms, slot)
+        self.forms.get_mut(slot)
     }
 
     pub(crate) fn place_form(
@@ -217,43 +250,43 @@ impl MidpObjectArena {
         slot: u32,
         value: FormState,
     ) -> Result<bool, SnapshotError> {
-        place(&mut self.forms, slot, value)
+        self.forms.place(slot, value)
     }
 
     pub(crate) fn forms(&self) -> &[Option<FormState>] {
-        &self.forms
+        &self.forms.slots
     }
 
     pub(crate) fn insert_player(&mut self, value: Player) -> u32 {
-        insert(&mut self.players, value)
+        self.players.insert(value)
     }
 
     pub(crate) fn player(&self, slot: u32) -> Option<&Player> {
-        get(&self.players, slot)
+        self.players.get(slot)
     }
 
     pub(crate) fn player_mut(&mut self, slot: u32) -> Option<&mut Player> {
-        get_mut(&mut self.players, slot)
+        self.players.get_mut(slot)
     }
 
     pub(crate) fn place_player(&mut self, slot: u32, value: Player) -> Result<bool, SnapshotError> {
-        place(&mut self.players, slot, value)
+        self.players.place(slot, value)
     }
 
     pub(crate) fn players(&self) -> &[Option<Player>] {
-        &self.players
+        &self.players.slots
     }
 
     pub(crate) fn insert_graphics(&mut self, value: GraphicsProfile) -> u32 {
-        insert(&mut self.graphics, value)
+        self.graphics.insert(value)
     }
 
     pub(crate) fn graphics(&self, slot: u32) -> Option<&GraphicsProfile> {
-        get(&self.graphics, slot)
+        self.graphics.get(slot)
     }
 
     pub(crate) fn graphics_mut(&mut self, slot: u32) -> Option<&mut GraphicsProfile> {
-        get_mut(&mut self.graphics, slot)
+        self.graphics.get_mut(slot)
     }
 
     pub(crate) fn place_graphics(
@@ -261,11 +294,11 @@ impl MidpObjectArena {
         slot: u32,
         value: GraphicsProfile,
     ) -> Result<bool, SnapshotError> {
-        place(&mut self.graphics, slot, value)
+        self.graphics.place(slot, value)
     }
 
     pub(crate) fn graphics_slab(&self) -> &[Option<GraphicsProfile>] {
-        &self.graphics
+        &self.graphics.slots
     }
 
     /// Split borrow of a graphics state and its target image for binding.
@@ -274,8 +307,8 @@ impl MidpObjectArena {
         graphics_slot: u32,
         image_slot: u32,
     ) -> Option<(&mut GraphicsState, &mut RasterImage)> {
-        let graphics = self.graphics.get_mut(graphics_slot as usize)?.as_mut()?;
-        let image = self.images.get_mut(image_slot as usize)?.as_mut()?;
+        let graphics = self.graphics.get_mut(graphics_slot)?;
+        let image = self.images.get_mut(image_slot)?;
         Some((&mut graphics.state, image))
     }
 
@@ -285,8 +318,8 @@ impl MidpObjectArena {
         graphics_slot: u32,
         image_slot: u32,
     ) -> Option<(&mut GraphicsState, &RasterImage)> {
-        let graphics = self.graphics.get_mut(graphics_slot as usize)?.as_mut()?;
-        let image = self.images.get(image_slot as usize)?.as_ref()?;
+        let graphics = self.graphics.get_mut(graphics_slot)?;
+        let image = self.images.get(image_slot)?;
         Some((&mut graphics.state, image))
     }
 
@@ -296,7 +329,7 @@ impl MidpObjectArena {
         dst_slot: u32,
         src_slot: u32,
     ) -> Option<(&mut RasterImage, &RasterImage)> {
-        let images = self.images.as_mut_slice();
+        let images = self.images.slots.as_mut_slice();
         let [dst, src] = images
             .get_disjoint_mut([dst_slot as usize, src_slot as usize])
             .ok()?;
@@ -311,8 +344,8 @@ impl MidpObjectArena {
         target_slot: u32,
         source_slot: u32,
     ) -> Option<(&mut GraphicsState, &mut RasterImage, &RasterImage)> {
-        let graphics = self.graphics.get_mut(graphics_slot as usize)?.as_mut()?;
-        let images = self.images.as_mut_slice();
+        let graphics = self.graphics.get_mut(graphics_slot)?;
+        let images = self.images.slots.as_mut_slice();
         let [target, source] = images
             .get_disjoint_mut([target_slot as usize, source_slot as usize])
             .ok()?;
@@ -323,13 +356,13 @@ impl MidpObjectArena {
     /// Unknown tags and empty slots are ignored so sweep stays total.
     pub(crate) fn reclaim(&mut self, tag: u16, slot: u32) {
         match tag {
-            TAG_IMAGE => clear(&mut self.images, slot),
-            TAG_DISPLAY => clear(&mut self.displays, slot),
-            TAG_FORM => clear(&mut self.forms, slot),
-            TAG_PLAYER => clear(&mut self.players, slot),
-            TAG_RECORD_STORE => clear(&mut self.record_stores, slot),
-            TAG_GRAPHICS => clear(&mut self.graphics, slot),
-            TAG_FONT => clear(&mut self.fonts, slot),
+            TAG_IMAGE => self.images.clear(slot),
+            TAG_DISPLAY => self.displays.clear(slot),
+            TAG_FORM => self.forms.clear(slot),
+            TAG_PLAYER => self.players.clear(slot),
+            TAG_RECORD_STORE => self.record_stores.clear(slot),
+            TAG_GRAPHICS => self.graphics.clear(slot),
+            TAG_FONT => self.fonts.clear(slot),
             _ => {}
         }
     }
@@ -459,3 +492,6 @@ impl ProfileObjectsExt for IntMachine {
         self.profile.arena_mut().ok()?.graphics_mut(slot)
     }
 }
+
+#[cfg(test)]
+mod tests;
