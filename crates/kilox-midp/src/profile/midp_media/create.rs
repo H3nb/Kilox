@@ -168,7 +168,8 @@ impl MediaCreationExt for IntMachine {
                     bytes,
                     hint,
                     self.midp_id(MidpClass::MediaException),
-                )?;
+                )?
+                .ok_or_else(|| self.unsupported_media())?;
                 let metadata = controls::extract_player_metadata(services, bytes, hint);
                 (clip, metadata)
             }
@@ -235,12 +236,17 @@ impl MediaCreationExt for IntMachine {
             .try_reserve_exact(bytes.len())
             .map_err(|_| ExecutionError::AllocationFailed)?;
         owned.extend(bytes.iter().map(|&byte| byte as u8));
-        let clip = decode_audio(
+        let clip = match decode_audio(
             services,
             &owned,
             Some(format),
             ClassId::IllegalArgumentException,
-        )?;
+        )? {
+            Some(clip) => clip,
+            // Private Sound contract: defer only malformed OTA data to play().
+            None if format == AudioFormat::NokiaOta => return Ok(Value::Null),
+            None => return Err(INVALID),
+        };
         let metadata = controls::extract_player_metadata(services, &owned, Some(format));
         self.install_clip_with_metadata(clip, None, metadata)
     }

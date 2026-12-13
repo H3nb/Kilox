@@ -66,8 +66,13 @@ public class Sound {
         if (loop < 0) {
             throw new IllegalArgumentException();
         }
-        if (this.state == SOUND_UNINITIALIZED || this.player == null) {
+        if (this.state == SOUND_UNINITIALIZED) {
             return;
+        }
+        // Only invalid OTA data initializes a stopped Sound without a player.
+        // Nokia UI 1.1 permits reporting corrupt data on each play attempt.
+        if (this.player == null) {
+            throw new IllegalArgumentException();
         }
         try {
             if (this.state == SOUND_PLAYING || this.player.getState() == Player.STARTED) {

@@ -132,19 +132,23 @@ pub(super) fn media_decode_fault(error: AudioDecodeError, invalid: ClassId) -> S
     }
 }
 
+/// Only a decoder's explicit rejection of the input yields None. Missing
+/// services and resource failures must remain immediate errors.
 pub(super) fn decode_audio(
     services: Option<&dyn SessionServiceHandler>,
     bytes: &[u8],
     hint: Option<AudioFormat>,
     invalid: ClassId,
-) -> Result<MediaClip, StringFault> {
+) -> Result<Option<MediaClip>, StringFault> {
     let decoder = services
         .and_then(SessionServiceHandler::audio_decoder)
         .ok_or(StringFault::Guest(invalid))?;
-    match decoder
-        .decode(bytes, hint)
-        .map_err(|err| media_decode_fault(err, invalid))?
-    {
+    let decoded = match decoder.decode(bytes, hint) {
+        Ok(decoded) => decoded,
+        Err(AudioDecodeError::Invalid) => return Ok(None),
+        Err(err) => return Err(media_decode_fault(err, invalid)),
+    };
+    match decoded {
         DecodedAudio::Wave(clip) => Ok(MediaClip::Wave(clip)),
         DecodedAudio::Amr(clip) => Ok(MediaClip::Amr(clip)),
         DecodedAudio::ToneSequence(clip) => Ok(MediaClip::ToneSequence(clip)),
@@ -152,5 +156,67 @@ pub(super) fn decode_audio(
         DecodedAudio::Mp3(clip) => Ok(MediaClip::Mp3(clip)),
         DecodedAudio::Aac(clip) => Ok(MediaClip::Aac(clip)),
         _ => Err(StringFault::Guest(invalid)),
+    }
+    .map(Some)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::profile::vm::{SessionCallOutcome, SessionService};
+    use kilox_host::audio::AudioDecoder;
+
+    struct RejectingDecoder(AudioDecodeError);
+
+    impl AudioDecoder for RejectingDecoder {
+        fn decode(
+            &self,
+            _: &[u8],
+            _: Option<AudioFormat>,
+        ) -> Result<DecodedAudio, AudioDecodeError> {
+            Err(self.0)
+        }
+    }
+
+    impl SessionServiceHandler for RejectingDecoder {
+        fn now_nanos(&self) -> u64 {
+            0
+        }
+
+        fn call(
+            &mut self,
+            _: SessionService,
+            _: [i32; 3],
+        ) -> Result<SessionCallOutcome, ExecutionError> {
+            Err(ExecutionError::UnsupportedClassOperation)
+        }
+
+        fn audio_decoder(&self) -> Option<&dyn AudioDecoder> {
+            Some(self)
+        }
+    }
+
+    #[test]
+    fn ota_rejection_is_distinct_from_missing_services_and_allocation_failure() {
+        let decode = |services: Option<&dyn SessionServiceHandler>| {
+            decode_audio(
+                services,
+                &[],
+                Some(AudioFormat::NokiaOta),
+                ClassId::IllegalArgumentException,
+            )
+        };
+        assert!(matches!(
+            decode(None),
+            Err(StringFault::Guest(ClassId::IllegalArgumentException))
+        ));
+        assert!(matches!(
+            decode(Some(&RejectingDecoder(AudioDecodeError::AllocationFailed))),
+            Err(StringFault::Host(ExecutionError::AllocationFailed))
+        ));
+        assert!(matches!(
+            decode(Some(&RejectingDecoder(AudioDecodeError::Invalid))),
+            Ok(None)
+        ));
     }
 }

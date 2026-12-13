@@ -185,6 +185,10 @@ MIDlet-1: AudioEnhance, , audio.AudioEnhanceMidlet\n\n";
     for (name, bytes) in [
         ("META-INF/MANIFEST.MF", manifest.as_slice()),
         ("audio/AudioEnhanceMidlet.class", AUDIO_ENHANCE_CLASS),
+        (
+            "audio/NokiaToneFailure.class",
+            include_bytes!("../fixtures/compiled/NokiaToneFailure.class").as_slice(),
+        ),
         ("audio/MemoryDataSource.class", MEMORY_DS_CLASS),
         ("audio/MemorySourceStream.class", MEMORY_SS_CLASS),
         ("audio/adpcm.wav", adpcm.as_slice()),
@@ -290,4 +294,50 @@ fn end_to_end_nokia_sound_amr_mp3_adpcm_ota_tone_control_and_alert_sound() {
         1,
         "expected Nokia SoundListener SOUND_STOPPED callback after playback end"
     );
+}
+
+#[test]
+fn end_to_end_nokia_sound_defers_only_invalid_ota_until_play() {
+    const CLASS: &[u8] = b"audio/NokiaToneFailure";
+    let mut vm = MidletRuntime::new_with_heap_profile(
+        &build_suite(),
+        CLASS,
+        Surface::new(1, 1, 0).unwrap(),
+        kilox::session::MidletHeapProfile::Large,
+    )
+    .unwrap();
+    let read = |vm: &MidletRuntime, name: &[u8]| {
+        vm.session()
+            .scheduler()
+            .static_field_for_class(CLASS, name, b"I")
+    };
+    vm.run(50_000).unwrap();
+    vm.request_start().unwrap();
+    for _ in 0..50_000 {
+        if read(&vm, b"stage") == Some(Value::Int(1)) || vm.state() == Some(MidletState::Destroyed)
+        {
+            break;
+        }
+        vm.step().unwrap();
+    }
+    assert_eq!(
+        vm.state(),
+        Some(MidletState::Active),
+        "{:?}",
+        vm.lifecycle_exception()
+    );
+    assert_eq!(read(&vm, b"immediate"), Some(Value::Int(4)));
+    assert_eq!(read(&vm, b"rejected"), Some(Value::Int(4)));
+    // Listener digits: release (3), valid init/play (10), stop/release/invalid init (131).
+    assert_eq!(read(&vm, b"events"), Some(Value::Int(310_131)));
+    assert_eq!(read(&vm, b"stage"), Some(Value::Int(1)));
+    assert_eq!(vm.session().playing_audio().count(), 0);
+
+    vm.run(50_000).unwrap();
+    assert_eq!(read(&vm, b"stage"), Some(Value::Int(2)));
+    assert_eq!(read(&vm, b"events"), Some(Value::Int(310_131_310)));
+    let pcm: Vec<_> = vm.session().playing_audio().collect();
+    assert_eq!(pcm.len(), 1);
+    assert_eq!(pcm[0].samples.len(), 15_238);
+    assert!(pcm[0].samples.iter().any(|&sample| sample != 0));
 }
