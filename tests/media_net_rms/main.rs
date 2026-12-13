@@ -9,4 +9,5 @@ mod midp_wave_tests;
 mod mmapi_controls_tests;
 mod rms_enumeration_guest_tests;
 mod rms_guest_tests;
+mod rms_time_tests;
 mod vendor_audio_tests;

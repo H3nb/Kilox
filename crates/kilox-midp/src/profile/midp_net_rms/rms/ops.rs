@@ -424,7 +424,12 @@ impl RecordStoreDispatchExt for IntMachine {
                     .map_err(RmsServiceError::Record)?;
                 Ok(Some(Value::Int(version as i32)))
             }
-            RmsCall::GetLastModified => Ok(Some(Value::Long(0))),
+            RmsCall::GetLastModified => {
+                let modified = records(services)?
+                    .last_modified(name)
+                    .map_err(RmsServiceError::Record)?;
+                Ok(Some(Value::Long(modified)))
+            }
             RmsCall::SetMode => {
                 let authmode = int(args[1])?;
                 if authmode != 0 && authmode != 1 {

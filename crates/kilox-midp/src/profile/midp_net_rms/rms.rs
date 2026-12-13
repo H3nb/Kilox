@@ -58,18 +58,24 @@ fn mutate_records(
     services: &mut dyn SessionServiceHandler,
     mutation: RmsMutation<'_>,
 ) -> Result<Option<u32>, RmsServiceError> {
+    // Sessions without an explicit clock or System.currentTimeMillis
+    // bytecode still have a deterministic timeline starting at the epoch.
+    let now = services
+        .current_time_millis()
+        .unwrap_or_else(|| (services.now_nanos() / 1_000_000) as i64);
     if let Some(records) = services.profile_state_mut() {
         let records = records
             .downcast_mut::<SessionRecords>()
             .ok_or(RmsServiceError::Unavailable)?;
-        return apply_rms_mutation(records, mutation).map_err(RmsServiceError::Record);
+        return apply_rms_mutation(records, mutation, now).map_err(RmsServiceError::Record);
     }
 
     let mut candidate = session_records(services)
         .ok_or(RmsServiceError::Unavailable)?
         .staged_clone()
         .map_err(RmsServiceError::Record)?;
-    let result = apply_rms_mutation(&mut candidate, mutation).map_err(RmsServiceError::Record)?;
+    let result =
+        apply_rms_mutation(&mut candidate, mutation, now).map_err(RmsServiceError::Record)?;
     services
         .commit_profile_state(&mut candidate)
         .map_err(|_| RmsServiceError::Commit)?;
@@ -79,15 +85,18 @@ fn mutate_records(
 fn apply_rms_mutation(
     records: &mut SessionRecords,
     mutation: RmsMutation<'_>,
+    now: i64,
 ) -> Result<Option<u32>, RecordError> {
     match mutation {
-        RmsMutation::Create(store) => records.create_store(store).map(|_| None),
+        RmsMutation::Create(store) => records.create_store_at(store, now).map(|_| None),
         RmsMutation::DeleteStore(store) => records.delete_store(store).map(|_| None),
-        RmsMutation::Add(store, payload) => records.add_record(store, payload).map(Some),
-        RmsMutation::Set(store, id, payload) => {
-            records.set_record(store, id, payload).map(|()| None)
+        RmsMutation::Add(store, payload) => records.add_record_at(store, payload, now).map(Some),
+        RmsMutation::Set(store, id, payload) => records
+            .set_record_at(store, id, payload, now)
+            .map(|()| None),
+        RmsMutation::DeleteRecord(store, id) => {
+            records.delete_record_at(store, id, now).map(|()| None)
         }
-        RmsMutation::DeleteRecord(store, id) => records.delete_record(store, id).map(|()| None),
     }
 }
 

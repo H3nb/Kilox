@@ -1,11 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{
-    advance_next, clone_string, next_after_max_record, next_id_after, read, record_position,
-    valid_legacy_name, validate_guest_name, Record, RecordError, Store, LEGACY_MAX_NAME_BYTES,
-    LEGACY_MAX_WIRE_BYTES, LEGACY_RECORD_HEADER_BYTES, MAX_PAYLOAD_BYTES, MAX_RECORDS,
-    MAX_RECORD_BYTES, MAX_STORES, MAX_STORE_NAME_BYTES, MAX_WIRE_BYTES, RECORD_HEADER_BYTES,
-    STORE_HEADER_BYTES, WIRE_MAGIC,
+    advance_next, next_after_max_record, next_id_after, record_position, valid_legacy_name,
+    validate_guest_name, Record, RecordError, Store, LEGACY_MAX_NAME_BYTES, MAX_PAYLOAD_BYTES,
+    MAX_RECORDS, MAX_RECORD_BYTES, MAX_STORES, MAX_STORE_NAME_BYTES,
 };
+
+const LEGACY_RECORD_HEADER_BYTES: usize = 1 + 4 + 4;
+const STORE_HEADER_BYTES: usize = 2 + MAX_STORE_NAME_BYTES + 4 + 4 + 1 + 2;
+const RECORD_HEADER_BYTES: usize = 4 + 4;
+const TIMED_MAGIC: &[u8; 4] = b"RMS\x03";
+const WIRE_MAGIC: &[u8; 4] = b"RMS\x02";
+const LEGACY_MAX_WIRE_BYTES: usize =
+    2 + MAX_RECORDS * (LEGACY_RECORD_HEADER_BYTES + LEGACY_MAX_NAME_BYTES) + MAX_PAYLOAD_BYTES;
+#[doc(hidden)]
+pub const MAX_WIRE_BYTES: usize = 4
+    + 2
+    + MAX_STORES * (STORE_HEADER_BYTES + 8)
+    + MAX_RECORDS * RECORD_HEADER_BYTES
+    + MAX_PAYLOAD_BYTES;
 
 impl super::SessionRecords {
     /// Inserts or replaces a record for the existing low-level host probe.
@@ -83,6 +95,7 @@ impl super::SessionRecords {
                         rms_visible: false,
                         next_record_id: next_id_after(id),
                         version: 1,
+                        modified_ms: 0,
                         records,
                     },
                 );
@@ -120,12 +133,19 @@ impl super::SessionRecords {
             .binary_search_by(|store| store.name.as_str().cmp(name))
     }
 
+    // Keep the flat and RMS v2 encodings byte-for-byte for untimed data.
+    // RMS v3 inserts a signed big-endian millisecond value after each version.
+    fn has_timestamps(&self) -> bool {
+        self.stores.iter().any(|store| store.modified_ms != 0)
+    }
+
     fn can_encode_legacy(&self) -> bool {
         self.stores.iter().all(|store| {
             !store.records.is_empty()
                 && store.name.len() <= LEGACY_MAX_NAME_BYTES
                 && !store.rms_visible
                 && store.version == 1
+                && store.modified_ms == 0
                 && store.next_record_id == next_after_max_record(store)
         })
     }
@@ -143,6 +163,11 @@ impl super::SessionRecords {
                     .sum::<usize>()
         } else {
             4 + 2
+                + if self.has_timestamps() {
+                    8 * self.stores.len()
+                } else {
+                    0
+                }
                 + self
                     .stores
                     .iter()
@@ -169,13 +194,17 @@ impl super::SessionRecords {
             return;
         }
 
-        image.extend_from_slice(WIRE_MAGIC);
+        let timed = self.has_timestamps();
+        image.extend_from_slice(if timed { TIMED_MAGIC } else { WIRE_MAGIC });
         image.extend_from_slice(&(self.stores.len() as u16).to_be_bytes());
         for store in &self.stores {
             image.extend_from_slice(&(store.name.len() as u16).to_be_bytes());
             image.extend_from_slice(store.name.as_bytes());
             image.extend_from_slice(&store.next_record_id.unwrap_or(0).to_be_bytes());
             image.extend_from_slice(&store.version.to_be_bytes());
+            if timed {
+                image.extend_from_slice(&store.modified_ms.to_be_bytes());
+            }
             image.push(u8::from(store.rms_visible));
             image.extend_from_slice(&(store.records.len() as u16).to_be_bytes());
             for record in &store.records {
@@ -218,6 +247,7 @@ impl super::SessionRecords {
                 rms_visible: store.rms_visible,
                 next_record_id: store.next_record_id,
                 version: store.version,
+                modified_ms: store.modified_ms,
                 records,
             });
         }
@@ -233,8 +263,10 @@ impl super::SessionRecords {
         if bytes.len() > MAX_WIRE_BYTES {
             return Err(RecordError::LimitExceeded);
         }
-        if bytes.starts_with(WIRE_MAGIC) {
-            Self::decode_v2(&bytes[WIRE_MAGIC.len()..])
+        if let Some(data) = bytes.strip_prefix(TIMED_MAGIC) {
+            Self::decode_stores(data, true)
+        } else if let Some(data) = bytes.strip_prefix(WIRE_MAGIC) {
+            Self::decode_stores(data, false)
         } else if bytes.len() <= LEGACY_MAX_WIRE_BYTES {
             Self::decode_legacy(bytes)
         } else {
@@ -282,7 +314,7 @@ impl super::SessionRecords {
         Ok(result)
     }
 
-    fn decode_v2(mut bytes: &[u8]) -> Result<Self, RecordError> {
+    fn decode_stores(mut bytes: &[u8], timed: bool) -> Result<Self, RecordError> {
         let store_count = usize::from(u16::from_be_bytes(read(&mut bytes)?));
         if store_count > MAX_STORES {
             return Err(RecordError::LimitExceeded);
@@ -320,6 +352,11 @@ impl super::SessionRecords {
             if version == 0 || version > i32::MAX as u32 {
                 return Err(RecordError::InvalidImage);
             }
+            let modified_ms = if timed {
+                i64::from_be_bytes(read(&mut bytes)?)
+            } else {
+                0
+            };
             let rms_visible = match read::<1>(&mut bytes)? {
                 [0] => false,
                 [1] => true,
@@ -381,6 +418,7 @@ impl super::SessionRecords {
                 rms_visible,
                 next_record_id,
                 version,
+                modified_ms,
                 records,
             });
         }
@@ -389,4 +427,21 @@ impl super::SessionRecords {
         }
         Ok(result)
     }
+}
+
+fn clone_string(value: &str) -> Result<String, RecordError> {
+    let mut owned = String::new();
+    owned
+        .try_reserve_exact(value.len())
+        .map_err(|_| RecordError::AllocationFailed)?;
+    owned.push_str(value);
+    Ok(owned)
+}
+
+fn read<const N: usize>(bytes: &mut &[u8]) -> Result<[u8; N], RecordError> {
+    let (word, rest) = bytes
+        .split_first_chunk::<N>()
+        .ok_or(RecordError::InvalidImage)?;
+    *bytes = rest;
+    Ok(*word)
 }

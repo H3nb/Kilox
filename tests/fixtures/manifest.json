@@ -2,6 +2,27 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "rms-time-48_0.jar",
+      "source": "java/RmsTimeMidlet.java",
+      "source_sha256": "252c2ea50b8a7fdedf0a1c9a777b51ced0b53d9bd0d774a6bafd6a416bb70c7c",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "license": "GPL-3.0-only",
+      "compiler": "Microsoft OpenJDK 17.0.20",
+      "command": "javac --release 8 -g:none -sourcepath 'tests/fixtures/api-lifecycle;tests/fixtures/api-rms-time;tests/fixtures/api-rms;tests/fixtures/../../classlib/src' -d target/compat-fixture-classes tests/fixtures/java/RmsTimeMidlet.java",
+      "packaging": "Normalize with normalize_classfile() from tools/build_classlib.py, then pack() from tests/fixtures/generate_embedding.py with stem rms-time and classes in the listed order.",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 2033,
+      "sha256": "3a97a4735f31617963bbf23667a30703d72b80023e2acdb0ee9ace82afbef3b8",
+      "classes": [
+        {
+          "path": "RmsTimeMidlet.class",
+          "sha256": "187681a968710ae5f55cd02c2d8039d8aab3c52ea4a36b5abee35aae438b11f2"
+        }
+      ],
+      "expected": "Observe per-store modification times, payloads, versions and listener events across repeated starts and failed mutations."
+    },
+    {
       "path": "samsung-vibration-48_0.jar",
       "source": "java/SamsungVibrationMidlet.java",
       "source_sha256": "1d95c19c0a8699059c16d5d3882caf99c3e1980f3a901840ed21a0c23715e761",
