@@ -392,18 +392,18 @@ fn abi_serializes_and_unserializes_state_including_padded_buffers_and_rejects_co
     assert!(size > 64);
 
     // Null and undersized buffers must fail cleanly.
-    unsafe {
-        assert!(!retro_serialize(std::ptr::null_mut(), size));
-        let mut too_small = vec![0u8; size - 1];
-        assert!(!retro_serialize(
-            too_small.as_mut_ptr().cast(),
-            too_small.len()
-        ));
-    }
+    // SAFETY: `retro_serialize` rejects null pointers before forming any slice.
+    assert!(!unsafe { retro_serialize(std::ptr::null_mut(), size) });
+    let mut too_small = vec![0u8; size - 1];
+    // SAFETY: `too_small` is an exclusively owned, writable buffer of `too_small.len()` bytes
+    // with no aliasing for the duration of this synchronous call.
+    assert!(!unsafe { retro_serialize(too_small.as_mut_ptr().cast(), too_small.len()) });
 
     // Exact-size save and oversized (padded) save must both succeed.
     let mut exact = vec![0xAAu8; size];
     let mut padded = vec![0xBBu8; size + 128];
+    // SAFETY: `exact` and `padded` are exclusively owned, writable buffers passed sequentially
+    // with their exact byte lengths and no aliasing.
     unsafe {
         assert!(retro_serialize(exact.as_mut_ptr().cast(), exact.len()));
         assert!(retro_serialize(padded.as_mut_ptr().cast(), padded.len()));
@@ -420,15 +420,16 @@ fn abi_serializes_and_unserializes_state_including_padded_buffers_and_rejects_co
     // Corrupt snapshot must fail without altering live state.
     let mut corrupt = exact.clone();
     corrupt[size / 2] ^= 0x55;
-    unsafe {
-        assert!(!retro_unserialize(std::ptr::null(), size));
-        assert!(!retro_unserialize(corrupt.as_ptr().cast(), corrupt.len()));
-    }
+    // SAFETY: `retro_unserialize` rejects null pointers before forming any slice.
+    assert!(!unsafe { retro_unserialize(std::ptr::null(), size) });
+    // SAFETY: `corrupt` is a live, readable buffer of `corrupt.len()` bytes with no mutable aliasing.
+    assert!(!unsafe { retro_unserialize(corrupt.as_ptr().cast(), corrupt.len()) });
     FRONTEND.with_borrow_mut(|frontend| frontend.exercise_input = false);
     retro_run();
     FRONTEND.with_borrow(|frontend| assert_eq!(frontend.last_video, mutated_video));
 
     // Unserialize from padded buffer and verify screen reverts to early_video!
+    // SAFETY: `padded` is a live, readable buffer of `padded.len()` bytes with no mutable aliasing.
     unsafe {
         assert!(retro_unserialize(padded.as_ptr().cast(), padded.len()));
     }
@@ -436,6 +437,7 @@ fn abi_serializes_and_unserializes_state_including_padded_buffers_and_rejects_co
     FRONTEND.with_borrow(|frontend| assert_eq!(frontend.last_video, early_video));
 
     // Also unserialize from exact buffer and verify identical behavior.
+    // SAFETY: `exact` is a live, readable buffer of `exact.len()` bytes with no mutable aliasing.
     unsafe {
         assert!(retro_unserialize(exact.as_ptr().cast(), exact.len()));
     }

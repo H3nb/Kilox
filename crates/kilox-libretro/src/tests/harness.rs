@@ -81,9 +81,10 @@ unsafe extern "C" fn environment(command: c_uint, data: *mut c_void) -> bool {
             // SAFETY: SET_MESSAGE supplies a readable legacy retro_message.
             let msg = unsafe { &*data.cast::<LegacyMsg>() };
             if !msg.msg.is_null() {
-                frontend
-                    .osd_messages
-                    .push(unsafe { CStr::from_ptr(msg.msg) }.to_owned());
+                // SAFETY: `msg.msg` was verified non-null and comes from `Callbacks::osd`
+                // as a live NUL-terminated `&CStr` for the duration of this synchronous call.
+                let text = unsafe { CStr::from_ptr(msg.msg) }.to_owned();
+                frontend.osd_messages.push(text);
             }
             true
         }
@@ -117,8 +118,12 @@ unsafe extern "C" fn environment(command: c_uint, data: *mut c_void) -> bool {
             }
             frontend.input_descriptors.clear();
             let mut next = data.cast::<Desc>();
-            // SAFETY: SET_INPUT_DESCRIPTORS passes a NULL-terminated array.
+            // SAFETY: `descriptors::register` passes a live `InputDescriptor` array
+            // terminated by a sentinel with `description.is_null()`.
             while !unsafe { (*next).description.is_null() } {
+                // SAFETY: `next` points to a non-sentinel element within the live array,
+                // its `description` is a static NUL-terminated C string, and `next.add(1)`
+                // advances to the next element or the terminating sentinel.
                 unsafe {
                     frontend.input_descriptors.push((
                         (*next).device,
@@ -138,8 +143,13 @@ unsafe extern "C" fn environment(command: c_uint, data: *mut c_void) -> bool {
             true
         }
         15 => {
-            // SAFETY: GET_VARIABLE supplies one writable Variable and a valid key.
+            // SAFETY: GET_VARIABLE supplies one live, writable `Variable`.
             let option = unsafe { &mut *data.cast::<Variable>() };
+            if option.key.is_null() {
+                return false;
+            }
+            // SAFETY: `option.key` was verified non-null and points to a static
+            // NUL-terminated option key C string from `options.rs`.
             let key = unsafe { CStr::from_ptr(option.key) };
             let value = match key.to_bytes() {
                 b"kilox_device_profile" => frontend.options[0],
@@ -162,9 +172,13 @@ unsafe extern "C" fn environment(command: c_uint, data: *mut c_void) -> bool {
             true
         }
         16 => {
-            // SAFETY: SET_VARIABLES supplies an array terminated by an entry with a null key.
             let mut next = data.cast::<Variable>();
+            // SAFETY: `options::register_legacy` passes a live `Variable` array
+            // terminated by a sentinel with `key.is_null()`.
             while !unsafe { (*next).key.is_null() } {
+                // SAFETY: `next` points to a non-sentinel `Variable` within the live array,
+                // both `key` and `value` are static NUL-terminated C strings, and `next.add(1)`
+                // advances to the next entry or the terminating sentinel.
                 unsafe {
                     frontend.registered.push((
                         CStr::from_ptr((*next).key).to_owned(),
@@ -232,9 +246,10 @@ unsafe extern "C" fn environment(command: c_uint, data: *mut c_void) -> bool {
             // SAFETY: SET_MESSAGE_EXT supplies a readable retro_message_ext.
             let msg = unsafe { &*data.cast::<MsgExt>() };
             if !msg.msg.is_null() {
-                frontend
-                    .osd_messages
-                    .push(unsafe { CStr::from_ptr(msg.msg) }.to_owned());
+                // SAFETY: `msg.msg` was verified non-null and comes from `Callbacks::osd`
+                // as a live NUL-terminated `&CStr` for the duration of this synchronous call.
+                let text = unsafe { CStr::from_ptr(msg.msg) }.to_owned();
+                frontend.osd_messages.push(text);
             }
             true
         }
@@ -244,7 +259,11 @@ unsafe extern "C" fn environment(command: c_uint, data: *mut c_void) -> bool {
             frontend.v2_categories.clear();
             frontend.v2_definitions.clear();
             let mut cat = payload.categories;
+            // SAFETY: When non-null, `payload.categories` points to a live
+            // `CoreOptionV2Category` array terminated by a `key.is_null()` sentinel.
             while !cat.is_null() && !unsafe { (*cat).key.is_null() } {
+                // SAFETY: `cat` points to a non-sentinel category in the live array,
+                // its `key` is a static NUL-terminated C string, and `cat.add(1)` stays in bounds.
                 unsafe {
                     frontend
                         .v2_categories
@@ -253,7 +272,11 @@ unsafe extern "C" fn environment(command: c_uint, data: *mut c_void) -> bool {
                 }
             }
             let mut def = payload.definitions;
+            // SAFETY: When non-null, `payload.definitions` points to a live
+            // `CoreOptionV2Definition` array terminated by a `key.is_null()` sentinel.
             while !def.is_null() && !unsafe { (*def).key.is_null() } {
+                // SAFETY: `def` points to a non-sentinel definition in the live array,
+                // its `key` is a static NUL-terminated C string, and `def.add(1)` stays in bounds.
                 unsafe {
                     frontend
                         .v2_definitions
