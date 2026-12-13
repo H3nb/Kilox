@@ -2,6 +2,27 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "constructor-clock-48_0.jar",
+      "source": "java/ConstructorClockMidlet.java",
+      "source_sha256": "c704ca946c8b5bb9904954b403c6d3a207b5cbb9730af13aec7e867b3f45faf8",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "license": "GPL-3.0-only",
+      "compiler": "Microsoft OpenJDK 17.0.20",
+      "command": "javac --release 8 -g:none -sourcepath tests/fixtures/api-lifecycle -d target/compat-fixture-classes tests/fixtures/java/ConstructorClockMidlet.java",
+      "packaging": "Normalize with normalize_classfile() from tools/build_classlib.py, then pack() from tests/fixtures/generate_embedding.py with stem constructor-clock and classes in the listed order.",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 1260,
+      "sha256": "0ced72c32e45a1dd960c8adc5071e193fbeccd7c8d6e91174503e213fe25821e",
+      "classes": [
+        {
+          "path": "ConstructorClockMidlet.class",
+          "sha256": "37f4c65a203464fc50adeb68beca95a190e3c9cec385b9e58789a3e805bc53fd"
+        }
+      ],
+      "expected": "A class initializer polls the guest clock, then the constructor polls a flag set by a sleeping worker."
+    },
+    {
       "path": "optional-array-48_0.jar",
       "source": "java/OptionalArrayMidlet.java",
       "source_sha256": "fe311d7125ae1aa0d305f55a66f162f3196e012980b0c029d84f237a89923d9a",

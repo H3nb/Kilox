@@ -64,6 +64,61 @@ fn speed_scaling_and_quick_checkpoint_rewind_virtual_time() {
 }
 
 #[test]
+fn constructor_clock_advances_while_polling_and_wakes_a_worker() {
+    use kilox::execution::Value;
+
+    let jar = fs::read(fixture_path("constructor-clock-48_0.jar")).unwrap();
+    let mut runtime = MidletRuntime::new(
+        &jar,
+        b"ConstructorClockMidlet",
+        Surface::new(1, 1, 0).unwrap(),
+    )
+    .unwrap();
+    boot_midlet_detailed(&mut runtime, 500, 123_456).unwrap();
+    let session = runtime.session();
+    assert_eq!(runtime.state(), Some(kilox::session::MidletState::Active));
+    assert_eq!(
+        session.scheduler().static_field(b"initial", b"J"),
+        Some(Value::Long(123_456))
+    );
+    let elapsed = session.timeline().now_nanos() / 1_000_000;
+    assert!(elapsed >= 36);
+    assert_eq!(
+        session.scheduler().static_field(b"elapsed", b"J"),
+        Some(Value::Long(elapsed as i64))
+    );
+    assert_eq!(session.wall_clock_millis(), Some(123_456 + elapsed as i64));
+}
+
+#[test]
+fn constructor_clock_preserves_initial_time_and_instruction_limit() {
+    let jar = fs::read(fixture_path("wall-clock-midlet.jar")).unwrap();
+    let mut fast =
+        MidletRuntime::new(&jar, b"WallClockMidlet", Surface::new(32, 32, 0).unwrap()).unwrap();
+    boot_midlet_detailed(&mut fast, 50_000, 123_456).unwrap();
+    assert_eq!(fast.session().timeline().now_nanos(), 0);
+    assert_eq!(fast.session().wall_clock_millis(), Some(123_456));
+
+    let jar = fs::read(fixture_path("embedding-budget-48_0.jar")).unwrap();
+    let mut busy = MidletRuntime::new(
+        &jar,
+        b"EmbeddingBudgetMidlet",
+        Surface::new(1, 1, 0).unwrap(),
+    )
+    .unwrap();
+    let fault = boot_midlet_detailed(&mut busy, 1, 123_456).unwrap_err();
+    assert_eq!(
+        fault.exception_class.as_deref(),
+        Some("ConstructorBudgetExceeded")
+    );
+    assert_eq!(
+        busy.session().scheduler().executed_steps(),
+        u64::from(STARTUP_TICKS_LIMIT)
+    );
+    assert_eq!(busy.state(), None);
+}
+
+#[test]
 fn write_png_emits_valid_png_signature_and_dimensions() {
     let surface = Surface::new(8, 6, 0xff11_2233).expect("valid surface");
     let out_path =

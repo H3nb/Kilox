@@ -103,29 +103,22 @@ pub fn boot_midlet_detailed(
 ) -> Result<(), FaultSummary> {
     runtime.set_wall_clock_millis(clock_ms);
 
-    // 1. Run constructor until MIDlet reaches initial Paused state.
-    for _ in 0..STARTUP_TICKS_LIMIT {
+    // Keep the first slice at the replay epoch. A runnable constructor
+    // can poll the clock or wait on a sleeping worker without ever becoming
+    // quiescent, so advance one virtual frame between bounded slices.
+    for tick in 0..STARTUP_TICKS_LIMIT {
         if runtime.state().is_some() {
             break;
         }
-        let stop = match runtime.run(budget) {
-            Ok(stop) => stop,
-            Err(err) => {
-                return Err(extract_fault_summary(
-                    "MIDlet constructor failed",
-                    &err,
-                    runtime,
-                ));
-            }
-        };
-        if stop == SchedulerRunStop::Quiescent && runtime.state().is_none() {
-            if let Err(err) = runtime.drive(16_666_667, budget) {
-                return Err(extract_fault_summary(
-                    "MIDlet constructor failed",
-                    &err,
-                    runtime,
-                ));
-            }
+        let elapsed = if tick == 0 { 0 } else { 16_666_667 };
+        let stop = runtime
+            .drive(elapsed, budget)
+            .map_err(|err| extract_fault_summary("MIDlet constructor failed", &err, runtime))?;
+        if !matches!(
+            stop,
+            SchedulerRunStop::BudgetExhausted | SchedulerRunStop::Quiescent
+        ) {
+            break;
         }
     }
 
