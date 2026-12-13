@@ -3,6 +3,29 @@
 //!
 //! Re-exports the modular workspace crates (`kilox-classfile`, `kilox-host`,
 //! `kilox-graphics`, `kilox-vm`, and `kilox-midp`) behind a single embedding entry point.
+//!
+//! # Callback receivers
+//!
+//! [`session::HeadlessSession::activate_callback`] requires a handle scoped to
+//! the session's VM timeline.
+//!
+//! ```
+//! use kilox::{execution::HostObjectHandle, session::HeadlessSession};
+//!
+//! fn activate(session: &mut HeadlessSession, receiver: HostObjectHandle) {
+//!     let _ = session.activate_callback(0, receiver, b"tick", None);
+//! }
+//! ```
+//!
+//! A raw guest object ID lacks the scope required for activation.
+//!
+//! ```compile_fail,E0308
+//! use kilox::{execution::ObjectId, session::HeadlessSession};
+//!
+//! fn activate(session: &mut HeadlessSession, receiver: ObjectId) {
+//!     let _ = session.activate_callback(0, receiver, b"tick", None);
+//! }
+//! ```
 
 #![forbid(unsafe_code)]
 #![cfg_attr(

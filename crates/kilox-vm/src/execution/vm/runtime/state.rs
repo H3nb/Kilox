@@ -61,20 +61,29 @@ impl HostBindingState {
     }
 }
 
+pub const CALL_SITE_MAY_PROFILE: u8 = 1 << 0;
+pub const CALL_SITE_MAY_BYTE_IO: u8 = 1 << 1;
+
 /// A bounded guest machine and its current host-callback authority.
+///
+/// Ownership can move to another thread.
+///
+/// ```
+/// use kilox_vm::execution::IntMachine;
+///
+/// fn requires_send<T: Send>() {}
+/// requires_send::<IntMachine>();
+/// ```
 ///
 /// This type intentionally does not implement [`Clone`]. An explicit detached
 /// logical fork is available through [`IntMachine::fork_detached`].
 ///
-/// ```compile_fail
-/// use kilox::execution::IntMachine;
+/// ```compile_fail,E0277
+/// use kilox_vm::execution::IntMachine;
 ///
 /// fn requires_clone<T: Clone>() {}
 /// requires_clone::<IntMachine>();
 /// ```
-pub const CALL_SITE_MAY_PROFILE: u8 = 1 << 0;
-pub const CALL_SITE_MAY_BYTE_IO: u8 = 1 << 1;
-
 #[derive(Debug)]
 pub struct IntMachine {
     pub program: IntProgram,

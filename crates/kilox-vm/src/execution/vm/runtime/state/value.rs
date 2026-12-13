@@ -16,14 +16,6 @@ impl ObjectId {
 /// Raw guest IDs cannot be supplied where this handle is required.
 /// A detached fork starts a new scope. Existing handles stay valid only for the
 /// original machine, subject to normal object lifetime.
-///
-/// ```compile_fail
-/// use kilox::{execution::ObjectId, session::HeadlessSession};
-///
-/// fn activate_raw_id(session: &mut HeadlessSession, id: ObjectId) {
-///     let _ = session.activate_callback(0, id, b"tick", None);
-/// }
-/// ```
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct HostObjectHandle {
     pub object_id: ObjectId,
