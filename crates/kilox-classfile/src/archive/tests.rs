@@ -319,3 +319,186 @@ fn tolerates_legacy_non_utf8_non_class_entries_and_rejects_flagged_class_or_unsa
         );
     }
 }
+
+fn build_single_entry_zip(
+    local_name: &[u8],
+    central_name: &[u8],
+    payload: &[u8],
+    local_extra: &[u8],
+    central_extra: &[u8],
+    flags: u16,
+) -> Vec<u8> {
+    let crc = rawzip::crc32(payload);
+    let size = payload.len() as u32;
+    let mut out = Vec::new();
+    // Local file header
+    out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+    out.extend_from_slice(&20u16.to_le_bytes());
+    out.extend_from_slice(&flags.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes()); // STORE
+    out.extend_from_slice(&0u32.to_le_bytes()); // mtime/mdate
+    out.extend_from_slice(&crc.to_le_bytes());
+    out.extend_from_slice(&size.to_le_bytes());
+    out.extend_from_slice(&size.to_le_bytes());
+    out.extend_from_slice(&(local_name.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(local_extra.len() as u16).to_le_bytes());
+    out.extend_from_slice(local_name);
+    out.extend_from_slice(local_extra);
+    out.extend_from_slice(payload);
+
+    let cd_offset = out.len() as u32;
+    // Central directory header
+    out.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+    out.extend_from_slice(&20u16.to_le_bytes());
+    out.extend_from_slice(&20u16.to_le_bytes());
+    out.extend_from_slice(&flags.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes()); // STORE
+    out.extend_from_slice(&0u32.to_le_bytes()); // mtime/mdate
+    out.extend_from_slice(&crc.to_le_bytes());
+    out.extend_from_slice(&size.to_le_bytes());
+    out.extend_from_slice(&size.to_le_bytes());
+    out.extend_from_slice(&(central_name.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(central_extra.len() as u16).to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes()); // comment len
+    out.extend_from_slice(&0u16.to_le_bytes()); // disk start
+    out.extend_from_slice(&0u16.to_le_bytes()); // internal attr
+    out.extend_from_slice(&0u32.to_le_bytes()); // external attr
+    out.extend_from_slice(&0u32.to_le_bytes()); // local header offset
+    out.extend_from_slice(central_name);
+    out.extend_from_slice(central_extra);
+    let cd_size = out.len() as u32 - cd_offset;
+
+    // EOCD
+    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&cd_size.to_le_bytes());
+    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
+}
+
+#[test]
+fn tolerates_redundant_zip64_extra_field_and_rejects_mismatched_zip64() {
+    let payload = b"hello";
+    let mut redundant_zip64 = Vec::new();
+    redundant_zip64.extend_from_slice(&0x0001u16.to_le_bytes());
+    redundant_zip64.extend_from_slice(&16u16.to_le_bytes());
+    redundant_zip64.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+    redundant_zip64.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+
+    let ok_zip = build_single_entry_zip(
+        b"res/a.txt",
+        b"res/a.txt",
+        payload,
+        &redundant_zip64,
+        &redundant_zip64,
+        0,
+    );
+    let archive = PackageArchive::open(&ok_zip).expect("redundant ZIP64 extra field accepted");
+    assert_eq!(
+        archive.read("res/a.txt").unwrap().unwrap().as_ref(),
+        payload
+    );
+
+    // Nearby invalid: ZIP64 extra field with mismatched size must fail as UnsupportedFormat.
+    let mut mismatch_zip64 = Vec::new();
+    mismatch_zip64.extend_from_slice(&0x0001u16.to_le_bytes());
+    mismatch_zip64.extend_from_slice(&16u16.to_le_bytes());
+    mismatch_zip64.extend_from_slice(&99u64.to_le_bytes());
+    mismatch_zip64.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+    let bad_zip = build_single_entry_zip(
+        b"res/a.txt",
+        b"res/a.txt",
+        payload,
+        &mismatch_zip64,
+        &mismatch_zip64,
+        0,
+    );
+    assert_eq!(
+        PackageArchive::open(&bad_zip).unwrap_err(),
+        ArchiveError::UnsupportedFormat
+    );
+}
+
+#[test]
+fn tolerates_truncated_local_jar_marker_only_when_central_has_jar_marker() {
+    let ok_zip = build_single_entry_zip(
+        b"META-INF/",
+        b"META-INF/",
+        b"",
+        &[0xFE, 0xCA],
+        &[0xFE, 0xCA, 0x00, 0x00],
+        0,
+    );
+    assert!(PackageArchive::open(&ok_zip).is_ok());
+
+    // Nearby invalid: truncated 0xCAFE without matching central 0xCAFE marker must fail.
+    let missing_central =
+        build_single_entry_zip(b"META-INF/", b"META-INF/", b"", &[0xFE, 0xCA], &[], 0);
+    assert_eq!(
+        PackageArchive::open(&missing_central).unwrap_err(),
+        ArchiveError::Malformed
+    );
+
+    // Nearby invalid: arbitrary 2-byte trailing garbage must fail even when central has 0xCAFE.
+    let garbage_tail = build_single_entry_zip(
+        b"META-INF/",
+        b"META-INF/",
+        b"",
+        &[0xDE, 0xAD],
+        &[0xFE, 0xCA, 0x00, 0x00],
+        0,
+    );
+    assert_eq!(
+        PackageArchive::open(&garbage_tail).unwrap_err(),
+        ArchiveError::Malformed
+    );
+}
+
+#[test]
+fn tolerates_opaque_legacy_local_central_name_mismatch_and_rejects_unsafe_or_ascii() {
+    // Tolerated: non-UTF-8 central name vs UTF-8 non-ASCII local name (bit 11 clear, non-class).
+    let ok_zip = build_single_entry_zip(
+        b"\xd0\xaf\xd1\x80\xd0\xbb\xd1\x8b\xd0\xba.lnk",
+        b"\xb3\xafT\x80\xb3\xbf.lnk",
+        b"LNK",
+        &[],
+        &[],
+        0,
+    );
+    let archive = PackageArchive::open(&ok_zip).expect("opaque legacy name mismatch accepted");
+    assert_eq!(archive.names().count(), 0);
+
+    // Nearby invalid: ASCII local name mismatching non-UTF-8 central name must still fail.
+    let ascii_local =
+        build_single_entry_zip(b"shortcut.lnk", b"\xb3\xafT\x80.lnk", b"LNK", &[], &[], 0);
+    assert_eq!(
+        PackageArchive::open(&ascii_local).unwrap_err(),
+        ArchiveError::Malformed
+    );
+
+    // Nearby invalid: traversal in local name must still fail.
+    let traversal_local = build_single_entry_zip(
+        b"../\xd0\xaf.lnk",
+        b"\xb3\xafT\x80.lnk",
+        b"LNK",
+        &[],
+        &[],
+        0,
+    );
+    assert_eq!(
+        PackageArchive::open(&traversal_local).unwrap_err(),
+        ArchiveError::Malformed
+    );
+
+    // Nearby invalid: `.class` local name must still fail.
+    let class_local =
+        build_single_entry_zip(b"\xd0\xaf.class", b"\xb3\xafT\x80.lnk", b"LNK", &[], &[], 0);
+    assert_eq!(
+        PackageArchive::open(&class_local).unwrap_err(),
+        ArchiveError::Malformed
+    );
+}

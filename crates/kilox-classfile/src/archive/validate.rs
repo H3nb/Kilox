@@ -7,20 +7,56 @@ use rawzip::extra_fields::{ExtraFieldId, ExtraFields};
 
 use super::ArchiveError;
 
+const JAR_MARKER_EXTRA_ID: u16 = 0xCAFE;
+const TRUNCATED_JAR_MARKER: [u8; 2] = JAR_MARKER_EXTRA_ID.to_le_bytes();
+
+#[derive(Clone, Copy)]
+pub(super) struct ExtraFieldContext {
+    pub compressed_size: u64,
+    pub uncompressed_size: u64,
+    pub allow_legacy_padding: bool,
+    pub allow_truncated_jar_marker: bool,
+}
+
+fn is_redundant_zip64(data: &[u8], compressed_size: u64, uncompressed_size: u64) -> bool {
+    if compressed_size == u64::from(u32::MAX) || uncompressed_size == u64::from(u32::MAX) {
+        return false;
+    }
+    let Ok(raw) = <[u8; 16]>::try_from(data) else {
+        return false;
+    };
+    let zip64_uncompressed = u64::from_le_bytes([
+        raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7],
+    ]);
+    let zip64_compressed = u64::from_le_bytes([
+        raw[8], raw[9], raw[10], raw[11], raw[12], raw[13], raw[14], raw[15],
+    ]);
+    zip64_uncompressed == uncompressed_size && zip64_compressed == compressed_size
+}
+
 pub(super) fn validate_extra_fields(
     mut fields: ExtraFields<'_>,
-    allow_legacy_padding: bool,
-) -> Result<(), ArchiveError> {
-    if fields.any(|(id, _)| id == ExtraFieldId::ZIP64) {
-        return Err(ArchiveError::UnsupportedFormat);
+    ctx: ExtraFieldContext,
+) -> Result<bool, ArchiveError> {
+    let mut has_jar_marker = false;
+    for (id, data) in &mut fields {
+        if id == ExtraFieldId::ZIP64 {
+            if !is_redundant_zip64(data, ctx.compressed_size, ctx.uncompressed_size) {
+                return Err(ArchiveError::UnsupportedFormat);
+            }
+        } else if id.as_u16() == JAR_MARKER_EXTRA_ID {
+            has_jar_marker = true;
+        }
     }
     let tail = fields.remaining_bytes();
     // Some legacy packages align stored data by padding the local header
-    // after its complete extra fields.
+    // after its complete extra fields, or truncate the 0xCAFE JAR marker
+    // in the local header by omitting its 2-byte zero length.
     if tail.is_empty()
-        || allow_legacy_padding && tail.len() < 4 && tail.iter().all(|&byte| byte == 0)
+        || (ctx.allow_legacy_padding && tail.len() < 4 && tail.iter().all(|&byte| byte == 0))
+        || (ctx.allow_truncated_jar_marker && tail == TRUNCATED_JAR_MARKER)
     {
-        Ok(())
+        Ok(has_jar_marker)
     } else {
         Err(ArchiveError::Malformed)
     }

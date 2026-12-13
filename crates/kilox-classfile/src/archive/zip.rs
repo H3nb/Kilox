@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use super::manifest::{self, ManifestError, ManifestMain};
 use super::validate::{
     descriptor_end, read_u16, read_u32, validate_extra_fields, verify_entry_ranges,
+    ExtraFieldContext,
 };
 use super::{ArchiveError, ArchiveLimits, Entry, PackageArchive, MAX_NAME_BYTES};
 
@@ -51,7 +52,15 @@ impl<'a> PackageArchive<'a> {
             if read_u16(bytes, central_offset + 34) != Some(0) {
                 return Err(ArchiveError::UnsupportedFormat);
             }
-            validate_extra_fields(header.extra_fields(), false)?;
+            let has_jar_marker = validate_extra_fields(
+                header.extra_fields(),
+                ExtraFieldContext {
+                    compressed_size: header.compressed_size_hint(),
+                    uncompressed_size: header.uncompressed_size_hint(),
+                    allow_legacy_padding: false,
+                    allow_truncated_jar_marker: false,
+                },
+            )?;
             let flags = header.flags();
             let method = header.compression_method();
             if !matches!(
@@ -101,7 +110,14 @@ impl<'a> PackageArchive<'a> {
             let differing_flags = local.flags().bits() ^ flags.bits();
             let compatible_flags = differing_flags == 0
                 || (differing_flags == UTF8_NAME_FLAG && path.as_bytes().is_ascii());
-            if local.file_path().as_bytes() != path.as_bytes()
+            let names_match = local.file_path().as_bytes() == path.as_bytes()
+                || compatible_opaque_legacy_local_name(
+                    &entry_name,
+                    flags.bits(),
+                    local.flags().bits(),
+                    local.file_path().as_bytes(),
+                );
+            if !names_match
                 || !compatible_flags
                 || local.compression_method() != method
                 || (method == CompressionMethod::STORE && data.len() != expanded_size)
@@ -110,7 +126,15 @@ impl<'a> PackageArchive<'a> {
             }
             let stored_and_aligned =
                 method == CompressionMethod::STORE && data.start.is_multiple_of(4);
-            validate_extra_fields(local.extra_fields(), stored_and_aligned)?;
+            validate_extra_fields(
+                local.extra_fields(),
+                ExtraFieldContext {
+                    compressed_size: local.compressed_size_hint(),
+                    uncompressed_size: local.uncompressed_size_hint(),
+                    allow_legacy_padding: stored_and_aligned,
+                    allow_truncated_jar_marker: has_jar_marker,
+                },
+            )?;
             let local_values = [
                 u64::from(local.crc32()),
                 local.compressed_size_hint(),
@@ -335,6 +359,41 @@ fn entry_name(path: &[u8], utf8_flagged: bool) -> Result<EntryName<'_>, ArchiveE
             Ok(EntryName::OpaqueLegacy { is_directory })
         }
     }
+}
+
+fn compatible_opaque_legacy_local_name(
+    central_name: &EntryName<'_>,
+    central_flags: u16,
+    local_flags: u16,
+    local_path: &[u8],
+) -> bool {
+    const UTF8_NAME_FLAG: u16 = 0x0800;
+    let EntryName::OpaqueLegacy { is_directory } = *central_name else {
+        return false;
+    };
+    if (central_flags | local_flags) & UTF8_NAME_FLAG != 0 || local_path.is_ascii() {
+        return false;
+    }
+    if local_path.len() > MAX_NAME_BYTES {
+        return false;
+    }
+    let trimmed = local_path.strip_prefix(b"./").unwrap_or(local_path);
+    let local_is_dir = trimmed.ends_with(b"/");
+    if local_is_dir != is_directory {
+        return false;
+    }
+    let body = trimmed.strip_suffix(b"/").unwrap_or(trimmed);
+    if trimmed.iter().any(|&b| matches!(b, b'\\' | b'\0' | b':'))
+        || body
+            .split(|&b| b == b'/')
+            .any(|part| matches!(part, b"" | b"." | b".."))
+    {
+        return false;
+    }
+    let is_class = !local_is_dir
+        && trimmed.len() >= 6
+        && trimmed[trimmed.len() - 6..].eq_ignore_ascii_case(b".class");
+    !is_class
 }
 
 fn read_entry_bytes<'a>(bytes: &'a [u8], entry: &Entry) -> Result<Cow<'a, [u8]>, ArchiveError> {
