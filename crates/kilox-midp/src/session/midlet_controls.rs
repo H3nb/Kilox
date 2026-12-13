@@ -354,6 +354,11 @@ impl MidletRuntime {
         self.session.set_device_profile(profile);
     }
 
+    /// Returns the active device identity profile.
+    pub fn device_profile(&self) -> DeviceProfile {
+        self.session.device_profile()
+    }
+
     /// Reports whether the host delivers held-key repeat events.
     pub fn set_key_repeat_supported(&mut self, supported: bool) {
         self.session.set_key_repeat_supported(supported);

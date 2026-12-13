@@ -327,9 +327,16 @@ pub(crate) fn dispatch_keyboard(
         if let Some(rec) = recorder.as_deref_mut() {
             rec.record_key(event);
         }
+        let profile = runtime.device_profile();
+        let mapped_event = match event {
+            KeyInput::Pressed(code) => KeyInput::Pressed(profile.map_canonical_key(code)),
+            KeyInput::Released(code) => KeyInput::Released(profile.map_canonical_key(code)),
+            KeyInput::Repeated(code) => KeyInput::Repeated(profile.map_canonical_key(code)),
+            other => other,
+        };
         let _ = runtime.enqueue_input(TimedInput {
             at_nanos: now,
-            key: event,
+            key: mapped_event,
         });
     }
 }

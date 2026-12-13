@@ -621,10 +621,11 @@ impl DisplayEventsExt for SchedulerMachine {
                     continue;
                 }
             };
+            let profile = crate::session::DeviceProfile::from_services(Some(&*handler));
             let suppress = ui
                 .canvas(current)
                 .and_then(|canvas| canvas.game.as_ref())
-                .is_some_and(|game| game.suppress && game_canvas::is_game_key(code));
+                .is_some_and(|game| game.suppress && game_canvas::is_game_key(profile, code));
             if !suppress {
                 self.start_ui_callback(ui, current, kind, OwnedCallbackArgument::Int(code))?;
             }
@@ -633,7 +634,7 @@ impl DisplayEventsExt for SchedulerMachine {
                 ui.canvas_mut(current)
                     .and_then(|canvas| canvas.game.as_mut()),
             ) {
-                game.note_key(pressed, code);
+                game.note_key_for(profile, pressed, code);
             }
             handler.consume_ui_input();
             if !suppress {

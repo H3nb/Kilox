@@ -11,7 +11,9 @@ use crate::profile::vm::{
 };
 use crate::surface::{Point, Rect};
 
-const GAME_KEYS: &[(i32, u8)] = &[
+use crate::session::DeviceProfile;
+
+const STANDARD_GAME_KEYS: &[(i32, u8)] = &[
     (-1, 1),
     (-2, 6),
     (-3, 2),
@@ -28,6 +30,33 @@ const GAME_KEYS: &[(i32, u8)] = &[
     (53, 8),
 ];
 
+const SIEMENS_GAME_KEYS: &[(i32, u8)] = &[
+    (-59, 1),
+    (-60, 6),
+    (-61, 2),
+    (-62, 5),
+    (-26, 8),
+    (49, 9),
+    (51, 10),
+    (55, 11),
+    (57, 12),
+    (50, 1),
+    (56, 6),
+    (52, 2),
+    (54, 5),
+    (53, 8),
+];
+
+fn game_keys(profile: DeviceProfile) -> &'static [(i32, u8)] {
+    match profile {
+        DeviceProfile::Siemens => SIEMENS_GAME_KEYS,
+        DeviceProfile::Generic
+        | DeviceProfile::SonyEricssonK800i
+        | DeviceProfile::NokiaS40
+        | DeviceProfile::NokiaTouch => STANDARD_GAME_KEYS,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct GameCanvasState {
     pub buffer: ObjectId,
@@ -37,9 +66,16 @@ pub(crate) struct GameCanvasState {
 }
 
 impl GameCanvasState {
+    #[cfg(test)]
     pub(super) fn note_key(&mut self, pressed: bool, code: i32) {
-        let Some((index, &(_, action))) =
-            GAME_KEYS.iter().enumerate().find(|(_, key)| key.0 == code)
+        self.note_key_for(DeviceProfile::Generic, pressed, code);
+    }
+
+    pub(super) fn note_key_for(&mut self, profile: DeviceProfile, pressed: bool, code: i32) {
+        let Some((index, &(_, action))) = game_keys(profile)
+            .iter()
+            .enumerate()
+            .find(|(_, key)| key.0 == code)
         else {
             return;
         };
@@ -55,17 +91,18 @@ impl GameCanvasState {
     }
 
     fn poll_keys(&mut self) -> i32 {
-        let pressed =
-            GAME_KEYS
-                .iter()
-                .enumerate()
-                .fold(self.latched, |bits, (index, &(_, action))| {
-                    if self.held & (1 << index) != 0 {
-                        bits | (1 << action)
-                    } else {
-                        bits
-                    }
-                });
+        // Both STANDARD_GAME_KEYS and SIEMENS_GAME_KEYS share the exact same
+        // action order per bit index (0..14).
+        let pressed = STANDARD_GAME_KEYS.iter().enumerate().fold(
+            self.latched,
+            |bits, (index, &(_, action))| {
+                if self.held & (1 << index) != 0 {
+                    bits | (1 << action)
+                } else {
+                    bits
+                }
+            },
+        );
         self.latched = 0;
         i32::from(pressed)
     }
@@ -78,23 +115,8 @@ impl GameCanvasState {
 
 /// Canonical logical key codes are a host policy. The numeric keypad has
 /// equivalent directional and fire keys.
-pub(super) fn is_game_key(code: i32) -> bool {
-    GAME_KEYS.iter().any(|&(key, _)| key == code)
-}
-
-pub(super) fn game_action(code: i32) -> Option<i32> {
-    if let Some(&(_, action)) = GAME_KEYS.iter().find(|&&(key, _)| key == code) {
-        return Some(i32::from(action));
-    }
-    matches!(code, 35 | 42 | 48..=57).then_some(0)
-}
-
-pub(super) fn key_code(action: i32) -> Option<i32> {
-    // The canonical logical keys come before the numeric aliases.
-    GAME_KEYS
-        .iter()
-        .find(|&&(_, candidate)| i32::from(candidate) == action)
-        .map(|&(code, _)| code)
+pub(super) fn is_game_key(profile: DeviceProfile, code: i32) -> bool {
+    game_keys(profile).iter().any(|&(key, _)| key == code)
 }
 
 pub(crate) trait GameCanvasDispatchExt {
@@ -348,6 +370,14 @@ mod tests {
         assert_eq!(game.poll_keys(), 0);
         game.note_key(true, -5);
         game.clear_keys();
+        assert_eq!(game.poll_keys(), 0);
+
+        // Siemens profile maps -26 to FIRE (action 8 -> bit 0x100) and -59 to UP (action 1 -> bit 0x002).
+        game.note_key_for(DeviceProfile::Siemens, true, -26);
+        game.note_key_for(DeviceProfile::Siemens, true, -59);
+        assert_eq!(game.poll_keys(), (1 << 8) | (1 << 1));
+        game.note_key_for(DeviceProfile::Siemens, false, -26);
+        game.note_key_for(DeviceProfile::Siemens, false, -59);
         assert_eq!(game.poll_keys(), 0);
     }
 }

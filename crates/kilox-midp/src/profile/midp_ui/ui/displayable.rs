@@ -18,29 +18,6 @@ pub(super) const TICKER_NAME: &[u8] = b"javax/microedition/lcdui/Ticker";
 pub(super) const DISPLAYABLE_TITLE_FIELD: &[u8] = b"vm$title";
 pub(super) const DISPLAYABLE_TICKER_FIELD: &[u8] = b"vm$ticker";
 
-const PRINTABLE_ASCII: &str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
-
-pub(super) fn key_name(code: i32) -> Option<&'static str> {
-    match code {
-        -1 => Some("UP"),
-        -2 => Some("DOWN"),
-        -3 => Some("LEFT"),
-        -4 => Some("RIGHT"),
-        -5 => Some("SELECT"),
-        -6 => Some("SOFT1"),
-        -7 => Some("SOFT2"),
-        -8 => Some("CLEAR"),
-        -9 => Some("MENU"),
-        -10 => Some("SEND"),
-        -11 => Some("END"),
-        32..=126 => {
-            let offset = (code - 32) as usize;
-            Some(&PRINTABLE_ASCII[offset..offset + 1])
-        }
-        _ => None,
-    }
-}
-
 pub(super) fn ticker_class(environment: &ClassEnvironment) -> Option<ClassId> {
     environment.id_for_name(TICKER_NAME)
 }

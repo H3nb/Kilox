@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::super::{alert, form, form_render, game_canvas};
+use super::super::{alert, form, form_render};
 use super::binding::UiCall;
 use super::displayable;
 use super::displayable::{clipped_region, union};
@@ -421,10 +421,11 @@ impl DisplayDispatchExt for IntMachine {
                 let Value::Int(code) = arguments[1] else {
                     return Err(ExecutionError::UnsupportedClassOperation.into());
                 };
+                let profile = crate::session::DeviceProfile::from_services(services);
                 let result = if call == UiCall::GetGameAction {
-                    game_canvas::game_action(code)
+                    profile.game_action(code)
                 } else {
-                    game_canvas::key_code(code)
+                    profile.key_code(code)
                 };
                 result
                     .map(|value| Some(Value::Int(value)))
@@ -434,7 +435,9 @@ impl DisplayDispatchExt for IntMachine {
                 let Value::Int(code) = arguments[1] else {
                     return Err(ExecutionError::UnsupportedClassOperation.into());
                 };
-                let name = displayable::key_name(code)
+                let profile = crate::session::DeviceProfile::from_services(services);
+                let name = profile
+                    .key_name(code)
                     .ok_or(NativeFault::Guest(ClassId::IllegalArgumentException))?;
                 let text = JavaString::from_modified_utf8(name.as_bytes())
                     .map_err(|_| ExecutionError::UnsupportedClassOperation)?;

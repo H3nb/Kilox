@@ -6,10 +6,7 @@ use kilox::session::{KeyInput, PointerInput};
 use kilox::surface::Point;
 use serde::{Deserialize, Serialize};
 
-use crate::keymap::{
-    KEY_DOWN, KEY_FIRE, KEY_GAME_C, KEY_GAME_D, KEY_LEFT, KEY_RIGHT, KEY_SOFT_LEFT, KEY_SOFT_RIGHT,
-    KEY_UP,
-};
+use crate::keymap::{KEY_DOWN, KEY_FIRE, KEY_GAME_C, KEY_GAME_D, KEY_LEFT, KEY_RIGHT, KEY_UP};
 use crate::session::DesktopSession;
 
 const DEFAULT_HOLD_TICKS: u32 = 2;
@@ -66,21 +63,23 @@ impl InputMacro {
 
     /// Dispatches any press/release events scheduled for `tick`.
     pub fn apply_tick(&self, tick: u32, session: &mut DesktopSession) {
+        let profile = session.runtime().device_profile();
         for step in &self.steps {
             let release_tick = step.tick.saturating_add(step.hold_ticks);
             match &step.action {
                 MacroAction::Key(code) => {
+                    let mapped = profile.map_canonical_key(*code);
                     if tick == step.tick {
-                        session.enqueue_key(KeyInput::Pressed(*code));
+                        session.enqueue_key(KeyInput::Pressed(mapped));
                     } else if tick == release_tick {
-                        session.enqueue_key(KeyInput::Released(*code));
+                        session.enqueue_key(KeyInput::Released(mapped));
                     }
                 }
                 MacroAction::Softkey(slot) => {
                     let key_code = if *slot == 0 {
-                        KEY_SOFT_LEFT
+                        profile.softkey_left_code()
                     } else {
-                        KEY_SOFT_RIGHT
+                        profile.softkey_right_code()
                     };
                     if tick == step.tick {
                         if !session.activate_softkey(*slot) {
