@@ -255,19 +255,15 @@ fn framework_size_changed_overflow_unwinds_as_guest_error_only_for_size_changed(
 fn lazy_link_descriptors_allow_unresolved_only_in_midlet_mode() {
     let env = ClassEnvironment::test_environment();
 
-    // Missing class & array descriptors fail in strict mode, map to Object in midlet mode.
-    assert_eq!(
-        lazy_link::parse_field_descriptor_in_mode(b"Lcom/vendor/Missing;", &env, false),
-        None
-    );
-    assert_eq!(
-        lazy_link::parse_field_descriptor_in_mode(b"Lcom/vendor/Missing;", &env, true),
-        Some(ValueType::Reference(ClassId::Object))
-    );
-    assert_eq!(
-        lazy_link::parse_field_descriptor_in_mode(b"[[Lcom/vendor/Missing;", &env, true),
-        Some(ValueType::Reference(ClassId::Object))
-    );
+    // MIDlet linking preserves the outer array even when its component is absent.
+    for (descriptor, expected) in [
+        (b"Lcom/vendor/Missing;".as_slice(), ClassId::Object),
+        (b"[[Lcom/vendor/Missing;", ClassId::ObjectArray),
+    ] {
+        let parse = |lazy| lazy_link::parse_field_descriptor_in_mode(descriptor, &env, lazy);
+        assert_eq!(parse(false), None);
+        assert_eq!(parse(true), Some(ValueType::Reference(expected)));
+    }
     // Malformed descriptors are still rejected even in midlet mode.
     for bad in [
         b"L;".as_slice(),
@@ -295,10 +291,17 @@ fn lazy_link_descriptors_allow_unresolved_only_in_midlet_mode() {
             vec![
                 ValueType::Int,
                 ValueType::Reference(ClassId::Object),
-                ValueType::Reference(ClassId::Object),
+                ValueType::Reference(ClassId::ObjectArray),
             ],
             ReturnType::Reference(ClassId::Object),
         ))
+    );
+    let array_result =
+        |lazy| lazy_link::parse_reference_descriptor_in_mode(b"()[Lcom/vendor/Ret;", &env, lazy);
+    assert_eq!(array_result(false), None);
+    assert_eq!(
+        array_result(true),
+        Some((vec![], ReturnType::Reference(ClassId::ObjectArray)))
     );
 }
 
