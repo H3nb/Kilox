@@ -75,7 +75,7 @@
       "source_sha256_normalization": "UTF-8 source normalized to LF",
       "license": "GPL-3.0-only",
       "compiler": "Microsoft OpenJDK 17.0.20",
-      "command": "javac --release 8 -g:none -sourcepath 'tests/fixtures/api-lifecycle;tests/fixtures/api-canvas;tests/fixtures/api-lcdui' -d target/compat-fixture-classes tests/fixtures/java/SerialThreadMidlet.java",
+      "command": "javac --release 8 -g:none -sourcepath 'tests/fixtures/api-lifecycle;tests/fixtures/api-serial' -d target/compat-fixture-classes tests/fixtures/java/SerialThreadMidlet.java",
       "packaging": "Normalize with normalize_classfile() from tools/build_classlib.py, then pack() from tests/fixtures/generate_embedding.py with stem serial-thread and classes in the listed order.",
       "class_file_version": "48.0",
       "preverified": false,
