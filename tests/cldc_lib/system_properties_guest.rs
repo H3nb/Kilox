@@ -104,6 +104,24 @@ fn a_packaged_midlet_reads_the_emulated_profile_and_default_locale() {
 }
 
 #[test]
+fn samsung_vibration_constructs_without_claiming_hardware_support() {
+    let mut vm = MidletRuntime::new(
+        include_bytes!("../fixtures/samsung-vibration-48_0.jar"),
+        b"SamsungVibrationMidlet",
+        Surface::new(1, 1, 0).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(vm.run(2000).unwrap(), SchedulerRunStop::Complete);
+    vm.request_start().unwrap();
+    assert_eq!(vm.run(2000).unwrap(), SchedulerRunStop::Complete);
+    let scheduler = vm.session().scheduler();
+    assert_eq!(
+        scheduler.instance_field(scheduler.launch_receiver().unwrap(), b"result", b"I"),
+        Some(Value::Int(1))
+    );
+}
+
+#[test]
 fn midlet_reports_jsr_versions_and_honest_samsung_audioclip_support() {
     let mut archive = rawzip::ZipArchiveWriter::new(Vec::new());
     let manifest = b"Manifest-Version: 1.0\n\

@@ -2,6 +2,27 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "samsung-vibration-48_0.jar",
+      "source": "java/SamsungVibrationMidlet.java",
+      "source_sha256": "1d95c19c0a8699059c16d5d3882caf99c3e1980f3a901840ed21a0c23715e761",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "license": "GPL-3.0-only",
+      "compiler": "Microsoft OpenJDK 17.0.20",
+      "command": "javac --release 8 -g:none -sourcepath 'tests/fixtures/api-lifecycle;tests/fixtures/../../classlib/src' -d target/compat-fixture-classes tests/fixtures/java/SamsungVibrationMidlet.java",
+      "packaging": "Normalize with normalize_classfile() from tools/build_classlib.py, then pack() from tests/fixtures/generate_embedding.py with stem samsung-vibration and classes in the listed order.",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 917,
+      "sha256": "324fa7f9f35cecfbcfe6a9b662fe0833926fcba6b3b28dee09d182d98981311f",
+      "classes": [
+        {
+          "path": "SamsungVibrationMidlet.class",
+          "sha256": "241bb3a44f075204cf1b717b25f629b38e07004590f2b8e1177d9d91cb3f6fa0"
+        }
+      ],
+      "expected": "Constructing Samsung Vibration is permitted without advertising vibration support."
+    },
+    {
       "path": "command-init-48_0.jar",
       "source": "java/CommandInitMidlet.java",
       "source_sha256": "4521840e3bb8403cd4bfd726466b9a131ece5f25b99f796c8721cace210016c6",
