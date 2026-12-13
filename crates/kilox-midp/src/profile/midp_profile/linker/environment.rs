@@ -47,7 +47,6 @@ pub(super) fn register_bundle_classes(
     if media {
         media::register(environment, media_listeners);
     }
-    standard_streams::register(environment, class_files)?;
     let command_referenced = command::referenced_in_bundle(class_files);
     let (form_referenced, item_state_listener) = if midlet {
         form::referenced_in_bundle(class_files)
@@ -94,7 +93,9 @@ pub(super) fn register_bundle_classes(
             environment.enable_midlet_state_change_exception();
         }
     }
-    Ok(())
+    // Resolve inherited printStackTrace only once all optional exception
+    // types are known. Profile classes retain their original registration order.
+    standard_streams::register(environment, class_files)
 }
 
 pub(super) fn install_early_bundle_fields(

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use kilox::execution::{IntMachine, IntProgram, Step, ThrowableTraceFrame, Value};
+use kilox::session::{MidletRuntime, MidletState};
+use kilox::surface::Surface;
+use std::io::Write;
 
 const CLASS: &[u8] = include_bytes!("../fixtures/compiled/ThrowablePrintStackTraceProof.class");
 const OWNER: &[u8] = b"ThrowablePrintStackTraceProof";
@@ -40,6 +43,56 @@ fn bytes(stream: Option<&[i8]>) -> Vec<u8> {
         .iter()
         .map(|byte| *byte as u8)
         .collect()
+}
+
+fn start_trace_midlet(name: &str, class: &[u8]) -> MidletRuntime {
+    let mut archive = rawzip::ZipArchiveWriter::new(Vec::new());
+    let (entry, config) = archive.new_file(format!("{name}.class")).start().unwrap();
+    let mut content = config.wrap(entry);
+    content.write_all(class).unwrap();
+    let (entry, descriptor) = content.finish().unwrap();
+    entry.finish(descriptor).unwrap();
+    let jar = archive.finish().unwrap();
+    let mut vm = MidletRuntime::new(&jar, name.as_bytes(), Surface::new(1, 1, 0).unwrap()).unwrap();
+    vm.run(8_000).unwrap();
+    vm.request_start().unwrap();
+    vm.run(8_000).unwrap();
+    assert_eq!(vm.state(), Some(MidletState::Active));
+    vm
+}
+
+macro_rules! trace_case {
+    ($test:ident, $variant:literal, $pc:literal, $stdout:literal) => {
+        #[test]
+        fn $test() {
+            let name = concat!("MidletTrace$", $variant);
+            let vm = start_trace_midlet(name, include_bytes!(concat!(
+                "../fixtures/compiled/MidletTrace$", $variant, ".class"
+            )));
+            let scheduler = vm.session().scheduler();
+            assert_eq!(bytes(scheduler.standard_output()), $stdout);
+            let stderr = String::from_utf8(bytes(scheduler.standard_error())).unwrap();
+            assert_eq!(stderr, format!(
+                "javax.microedition.midlet.MIDletStateChangeException\n\tat {name}.startApp(pc {})\n",
+                $pc
+            ));
+        }
+    };
+}
+
+trace_case!(print_stack_trace_direct, "Direct", 4, b"");
+trace_case!(print_stack_trace_caught, "Caught", 4, b"");
+trace_case!(print_stack_trace_base, "Base", 4, b"");
+trace_case!(print_stack_trace_explicit, "Explicit", 12, b"42\n");
+
+#[test]
+fn print_stack_trace_on_non_throwable_leaves_streams_unlinked() {
+    let vm = start_trace_midlet(
+        "MidletTrace$Unrelated",
+        include_bytes!("../fixtures/compiled/MidletTrace$Unrelated.class"),
+    );
+    assert_eq!(vm.session().scheduler().standard_error(), None);
+    assert_eq!(vm.session().scheduler().standard_output(), None);
 }
 
 #[test]
