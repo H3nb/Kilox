@@ -85,6 +85,9 @@ macro_rules! service_state {
                 .unwrap_or(super::locale::DEFAULT_LOCALE),
             aac_playback_supported: $s.aac_playback_supported,
             archive: $archive,
+            prepared_resource: Default::default(),
+            #[cfg(test)]
+            validated_entries: Default::default(),
             streams: &mut $s.streams,
             timeline: &mut $s.timeline,
             wall_clock: $s.wall_clock,
@@ -590,4 +593,48 @@ impl HeadlessSession {
     pub fn set_aac_playback_supported(&mut self, supported: bool) {
         self.aac_playback_supported = Some(supported);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn named_image_reads_each_valid_entry_once_even_after_preflight_gc() {
+    let class = b"imageprobe/NamedImageProof";
+    let mut session = HeadlessSession::new_for_class(
+        include_bytes!("../../../../tests/fixtures/named-image.jar"),
+        class,
+        &[CallbackEntry {
+            receiver_class: class,
+            name: b"probe",
+            descriptor: b"()V",
+        }],
+        Surface::new(1, 1, 0).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(session.run(200), SchedulerRunStop::Complete);
+    let receiver = session.scheduler().launch_receiver().unwrap();
+    session
+        .activate_callback(0, receiver, b"probe", None)
+        .unwrap();
+    let archive = session.archive.as_archive();
+    let mut services = service_state!(session, &archive, None);
+    assert_eq!(
+        session.scheduler.run_with_session(500, &mut services),
+        SchedulerRunStop::Complete
+    );
+    assert_eq!(session.scheduler.gc_collections(), 1);
+    // Two independent loads of pixels.png and one malformed PNG pass ZIP validation.
+    assert_eq!(services.validated_entries.get(), 3);
+
+    use crate::execution::SessionServiceHandler;
+    let path = "imageprobe/pixels.png";
+    let len = services.resource_size(path).unwrap();
+    services.preflight_resource(path.to_owned(), len, &mut |data| {
+        assert_eq!(data.len(), len)
+    });
+    assert_eq!(
+        services.read_resource(path, len - 1),
+        Err(ExecutionError::ArrayLimitExceeded)
+    );
+    services.preflight_resource(path.to_owned(), len, &mut |_| {});
+    assert_eq!(services.read_resource("absent.png", len), Ok(None));
 }

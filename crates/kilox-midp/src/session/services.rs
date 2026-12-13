@@ -27,6 +27,11 @@ use super::wall_clock::WallClock;
 
 pub(super) const MAX_PLATFORM_REQUEST_UNITS: usize = 4_096;
 
+pub(super) struct PreparedResource<'jar> {
+    path: String,
+    bytes: Cow<'jar, [u8]>,
+}
+
 pub(super) struct ServiceState<'a, 'jar, 'transport> {
     pub(super) surface: Option<&'a mut Surface>,
     pub(super) records: &'a mut SessionRecords,
@@ -37,6 +42,11 @@ pub(super) struct ServiceState<'a, 'jar, 'transport> {
     pub(super) key_repeat_supported: bool,
     pub(super) locale: &'a str,
     pub(super) aac_playback_supported: Option<bool>,
+    #[cfg(test)]
+    pub(super) validated_entries: std::cell::Cell<usize>,
+    // Local to this scheduler run. A preflight retry after GC may reuse
+    // the same entry, but dispatch consumes it, even on decode failure.
+    pub(super) prepared_resource: std::cell::Cell<Option<PreparedResource<'jar>>>,
     pub(super) archive: &'a PackageArchive<'jar>,
     pub(super) streams: &'a mut ResourceStreams,
     pub(super) timeline: &'a mut SessionTimeline,
@@ -49,6 +59,29 @@ pub(super) struct ServiceState<'a, 'jar, 'transport> {
     pub(super) pending_platform_request: &'a mut Option<PlatformRequest>,
     pub(super) next_platform_request_sequence: &'a mut u64,
     pub(super) midlet: Option<&'a mut Lifecycle>,
+}
+
+impl<'jar> ServiceState<'_, 'jar, '_> {
+    fn take_or_read_resource(
+        &self,
+        path: &str,
+        limit: usize,
+    ) -> Result<Option<Cow<'jar, [u8]>>, ExecutionError> {
+        if let Some(prepared) = self.prepared_resource.take() {
+            if prepared.path == path && prepared.bytes.len() <= limit {
+                return Ok(Some(prepared.bytes));
+            }
+        }
+        let result = self.archive.read_bounded(path, limit);
+        #[cfg(test)]
+        if matches!(result, Ok(Some(_))) {
+            self.validated_entries.set(self.validated_entries.get() + 1);
+        }
+        result.map_err(|error| match error {
+            ArchiveError::LimitExceeded => ExecutionError::ArrayLimitExceeded,
+            _ => ExecutionError::SessionServiceRejected,
+        })
+    }
 }
 
 impl SessionServiceHandler for ServiceState<'_, '_, '_> {
@@ -212,17 +245,20 @@ impl SessionServiceHandler for ServiceState<'_, '_, '_> {
         self.archive.entry_size(path)
     }
 
+    fn preflight_resource(&self, path: String, limit: usize, inspect: &mut dyn FnMut(&[u8])) {
+        if let Ok(Some(bytes)) = self.take_or_read_resource(&path, limit) {
+            inspect(&bytes);
+            self.prepared_resource
+                .set(Some(PreparedResource { path, bytes }));
+        }
+    }
+
     fn read_resource(
         &self,
         path: &str,
         limit: usize,
     ) -> Result<Option<Cow<'_, [u8]>>, ExecutionError> {
-        self.archive
-            .read_bounded(path, limit)
-            .map_err(|error| match error {
-                ArchiveError::LimitExceeded => ExecutionError::ArrayLimitExceeded,
-                _ => ExecutionError::SessionServiceRejected,
-            })
+        self.take_or_read_resource(path, limit)
     }
 
     fn profile_state(&self) -> Option<&dyn std::any::Any> {

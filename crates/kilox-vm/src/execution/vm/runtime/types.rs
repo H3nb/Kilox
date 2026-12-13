@@ -228,6 +228,14 @@ pub trait SessionServiceHandler {
     fn resource_size(&self, _path: &str) -> Option<usize> {
         None
     }
+    /// Inspect a bounded resource for allocation preflight. Implementations
+    /// may hand the validated bytes to the matching read during dispatch.
+    /// Failed reads are reported by dispatch in the usual exception order.
+    fn preflight_resource(&self, path: String, limit: usize, inspect: &mut dyn FnMut(&[u8])) {
+        if let Ok(Some(bytes)) = self.read_resource(&path, limit) {
+            inspect(&bytes);
+        }
+    }
     fn read_resource(
         &self,
         _path: &str,

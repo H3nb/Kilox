@@ -80,12 +80,11 @@ pub(super) fn encoded_image_dimensions(source: &[i8]) -> Result<(u32, u32), Nati
     RasterImage::encoded_dimensions(&encoded).map_err(png_error)
 }
 
-pub(super) fn named_image_resource<'a>(
+fn named_image_path(
     machine: &IntMachine,
     caller: ClassId,
     name: Value,
-    services: Option<&'a dyn SessionServiceHandler>,
-) -> Result<Cow<'a, [u8]>, NativeFault> {
+) -> Result<String, NativeFault> {
     if name == Value::Null {
         return Err(NativeFault::Guest(ClassId::NullPointerException));
     }
@@ -93,8 +92,17 @@ pub(super) fn named_image_resource<'a>(
         strings::StringFault::Guest(class) => NativeFault::Guest(class),
         strings::StringFault::Host(reason) => NativeFault::Host(reason),
     })?;
-    let path = class_reflection::resource_path(&machine.program.class_environment, caller, name)
-        .ok_or(NativeFault::Guest(ClassId::IoException))?;
+    class_reflection::resource_path(&machine.program.class_environment, caller, name)
+        .ok_or(NativeFault::Guest(ClassId::IoException))
+}
+
+pub(super) fn named_image_resource<'a>(
+    machine: &IntMachine,
+    caller: ClassId,
+    name: Value,
+    services: Option<&'a dyn SessionServiceHandler>,
+) -> Result<Cow<'a, [u8]>, NativeFault> {
+    let path = named_image_path(machine, caller, name)?;
     let services = services.ok_or(NativeFault::Guest(ClassId::IoException))?;
     services
         .read_resource(&path, MAX_ENCODED_PNG_BYTES)
@@ -122,12 +130,16 @@ pub(crate) fn named_image_allocation(
     arguments: &[Value],
     services: Option<&dyn SessionServiceHandler>,
 ) -> gc::AllocationNeed {
-    let dimensions = named_image_resource(machine, caller, arguments[0], services)
-        .and_then(|source| named_image_dimensions(&source));
-    match dimensions {
-        Ok((width, height)) => gc::AllocationNeed::Image(width as usize * height as usize * 4),
-        Err(_) => gc::AllocationNeed::Object,
+    let mut need = gc::AllocationNeed::Object;
+    if let (Some(services), Ok(path)) = (services, named_image_path(machine, caller, arguments[0]))
+    {
+        services.preflight_resource(path, MAX_ENCODED_PNG_BYTES, &mut |bytes| {
+            if let Ok((width, height)) = named_image_dimensions(bytes) {
+                need = gc::AllocationNeed::Image(width as usize * height as usize * 4);
+            }
+        });
     }
+    need
 }
 
 pub(super) struct RegionImageRequest {
