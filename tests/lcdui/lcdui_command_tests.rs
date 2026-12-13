@@ -6,6 +6,19 @@ use kilox::{
     surface::Surface,
 };
 
+#[test]
+fn command_constructor_exposes_base_fields_after_super() {
+    let mut vm = MidletRuntime::new(
+        include_bytes!("../fixtures/command-init-48_0.jar"),
+        b"CommandInitMidlet",
+        Surface::new(2, 2, 0).unwrap(),
+    )
+    .unwrap();
+    vm.run(2000).unwrap();
+    assert_eq!(vm.state(), Some(MidletState::Paused));
+    assert_eq!(field(&vm, b"checks"), 31);
+}
+
 fn runtime() -> MidletRuntime {
     MidletRuntime::new(
         include_bytes!("../fixtures/lcdui-command-callback-45_3.jar"),

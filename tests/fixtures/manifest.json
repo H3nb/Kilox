@@ -2,6 +2,31 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "command-init-48_0.jar",
+      "source": "java/CommandInitMidlet.java",
+      "source_sha256": "4521840e3bb8403cd4bfd726466b9a131ece5f25b99f796c8721cace210016c6",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "license": "GPL-3.0-only",
+      "compiler": "Microsoft OpenJDK 17.0.20",
+      "command": "javac --release 8 -g:none -sourcepath 'tests/fixtures/api-lifecycle;tests/fixtures/api-command' -d target/compat-fixture-classes tests/fixtures/java/CommandInitMidlet.java",
+      "packaging": "Normalize with normalize_classfile() from tools/build_classlib.py, then pack() from tests/fixtures/generate_embedding.py with stem command-init and classes in the listed order.",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 1921,
+      "sha256": "2e88d4684aa20ae57a1f46470da2576464122b8f65ad54766445a935991f9990",
+      "classes": [
+        {
+          "path": "CommandInitMidlet.class",
+          "sha256": "8cce6f487f4ea62af6172f35415747ec501aa8d1adba2aafa21da8c35a3dde5a"
+        },
+        {
+          "path": "DerivedCommand.class",
+          "sha256": "63d92b76197c606a14ac1e6f2770512e5728fc19328e696860490dff39692d32"
+        }
+      ],
+      "expected": "Command getters observe initialized base fields after super, with null label and null receiver controls."
+    },
+    {
       "path": "serial-thread-48_0.jar",
       "source": "java/SerialThreadMidlet.java",
       "source_sha256": "9d467aad431cd81c04fa81cabbf98e7f385e2dabc68b774b113abbb34d3cbb04",

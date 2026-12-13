@@ -588,17 +588,24 @@ impl CommandDispatchExt for IntMachine {
         };
         let object =
             heap_object(&self.objects, receiver).ok_or(ExecutionError::InvalidHeapState)?;
-        if !object.construction_complete
-            || !self
-                .program
-                .class_environment
-                .is_assignable(object.class, self.midp_id(MidpClass::Command))
+        if !self
+            .program
+            .class_environment
+            .is_assignable(object.class, self.midp_id(MidpClass::Command))
         {
             return Err(ExecutionError::UnsupportedClassOperation.into());
         }
         let fields = object
             .instance_fields()
             .ok_or(ExecutionError::InvalidHeapState)?;
+        // The subclass may call getters after super() but before returning
+        // from its own constructor. Only initialize_command sets this final,
+        // non-null base field, after validating all constructor arguments.
+        if !object.construction_complete
+            && !matches!(fields.get(SHORT_LABEL_SLOT), Some(Value::Object(_)))
+        {
+            return Err(ExecutionError::UnsupportedClassOperation.into());
+        }
         let value = match call {
             CommandCall::Type => *fields
                 .get(COMMAND_TYPE_SLOT)
