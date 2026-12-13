@@ -9,8 +9,8 @@
 //!   absent from the runtime are excluded from eager bundle linking so loading
 //!   them via `Class.forName` fails lazily instead of aborting startup.
 //! - Field and method descriptors referencing unloaded types resolve as
-//!   `ClassId::Object` reference slots while preserving exact raw descriptor
-//!   bytes for member lookup.
+//!   Object slots, retaining the outer array for reference arrays. Member
+//!   lookup still uses the original descriptor bytes.
 //! - Exception handlers catching unloaded exception classes are omitted since
 //!   no runtime instance of an unloaded class can ever be thrown.
 
@@ -97,10 +97,8 @@ pub fn parse_field_descriptor_in_mode(
     if !allow_unresolved {
         return None;
     }
-    if descriptor.starts_with(b"[")
-        && multi_array::descriptor_len(descriptor) == Some(descriptor.len())
-    {
-        return Some(ValueType::Reference(ClassId::Object));
+    if descriptor.starts_with(b"[") {
+        return unresolved_array_type(descriptor);
     }
     if descriptor.first() == Some(&b'L') && descriptor.last() == Some(&b';') {
         let inner = &descriptor[1..descriptor.len() - 1];
@@ -154,6 +152,18 @@ pub fn parse_reference_descriptor_in_mode(
     (return_at == signature.len()).then_some((parameters, return_type))
 }
 
+// An absent reference component does not erase the array itself. Object[]
+// is a known supertype for verification, not a registration of the missing
+// class. Allocating the unresolved array still takes the linkage-error path.
+fn unresolved_array_type(descriptor: &[u8]) -> Option<ValueType> {
+    let rank = multi_array::rank(descriptor);
+    if rank == 0 || rank > usize::from(u8::MAX) {
+        return None;
+    }
+    let name = descriptor[rank..].strip_prefix(b"L")?.strip_suffix(b";")?;
+    is_valid_internal_class_name(name).then_some(ValueType::Reference(ClassId::ObjectArray))
+}
+
 fn parse_reference_type_lenient(
     signature: &[u8],
     at: &mut usize,
@@ -169,8 +179,9 @@ fn parse_reference_type_lenient(
         b'[' => {
             let remaining = signature.get(*at..end)?;
             let length = multi_array::descriptor_len(remaining)?;
+            let ty = unresolved_array_type(&remaining[..length])?;
             *at += length;
-            Some(ValueType::Reference(ClassId::Object))
+            Some(ty)
         }
         b'L' => {
             let semicolon = signature[*at + 1..end]
@@ -683,6 +694,31 @@ pub fn record_stack_map_in_mode(
 mod tests {
     use super::*;
     use crate::classfile::Code;
+
+    #[test]
+    fn missing_array_components_only_use_the_midlet_fallback_for_valid_names() {
+        let env = ClassEnvironment::test_environment();
+        let field = |d: &[u8], lazy| parse_field_descriptor_in_mode(d, &env, lazy);
+        assert_eq!(field(b"[Loptional/Clip;", false), None);
+        assert_eq!(
+            field(b"[Loptional/Clip;", true),
+            Some(ValueType::Reference(ClassId::ObjectArray))
+        );
+        assert_eq!(
+            field(b"[I", true),
+            Some(ValueType::Reference(ClassId::IntArray))
+        );
+        for bad in [
+            b"[L;".as_slice(),
+            b"[Lbad.name;",
+            b"[Lbad//name;",
+            b"[Lx;I",
+            b"[V",
+        ] {
+            assert_eq!(field(bad, true), None);
+        }
+        assert!(parse_reference_descriptor_in_mode(b"([Lbad.name;)V", &env, true).is_none());
+    }
 
     #[test]
     fn goto_w_decodes_and_executes_forward_branch() {

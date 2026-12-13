@@ -2,6 +2,27 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "optional-array-48_0.jar",
+      "source": "java/OptionalArrayMidlet.java",
+      "source_sha256": "fe311d7125ae1aa0d305f55a66f162f3196e012980b0c029d84f237a89923d9a",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "license": "GPL-3.0-only",
+      "compiler": "Microsoft OpenJDK 17.0.20",
+      "command": "javac --release 8 -g:none -sourcepath tests/fixtures/api-lifecycle -d target/compat-fixture-classes tests/fixtures/java/OptionalArrayMidlet.java",
+      "packaging": "Normalize with normalize_classfile() from tools/build_classlib.py, then pack() from tests/fixtures/generate_embedding.py with stem optional-array and classes in the listed order.",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 1118,
+      "sha256": "3525725e5e1196c21227591713e0c4deeff9e4fcf5f1540c2821c727c450d47f",
+      "classes": [
+        {
+          "path": "OptionalArrayMidlet.class",
+          "sha256": "ca59a9c4fcaff169858813ca78f90a2c817385d7eb08d84e0e596dd513be5e89"
+        }
+      ],
+      "expected": "Omit Absent.class. Guarded array use verifies, a null load throws and allocation still fails linkage."
+    },
+    {
       "path": "rms-time-48_0.jar",
       "source": "java/RmsTimeMidlet.java",
       "source_sha256": "252c2ea50b8a7fdedf0a1c9a777b51ced0b53d9bd0d774a6bafd6a416bb70c7c",

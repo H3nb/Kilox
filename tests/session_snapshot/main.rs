@@ -11,6 +11,7 @@ mod midlet_platform_request_tests;
 mod midlet_refusal_tests;
 mod midlet_runtime_tests;
 mod midlet_short_array_tests;
+mod optional_array_tests;
 mod package_archive_tests;
 mod quick_compatibility_tests;
 mod session_host_tests;
