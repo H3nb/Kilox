@@ -263,7 +263,11 @@ where
         step_budget,
         timeout_ms,
         device_profile,
-        limits: MidletLimits { archive, heap },
+        limits: MidletLimits {
+            archive,
+            heap,
+            ..MidletLimits::frontend_defaults()
+        },
         input_macro,
         replay,
         frames_at,

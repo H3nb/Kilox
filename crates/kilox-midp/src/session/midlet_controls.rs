@@ -7,7 +7,8 @@ use super::midlet_types::{MidletError, MidletFault, MidletOperation};
 use super::RecordSlot;
 use super::{
     DeviceProfile, HeadlessSession, HttpTransport, PlatformRequest, PlatformRequestError,
-    PlatformRequestPolicy, RecordSlotError, RecordStorage, SessionError, SpeedError, TimelineError,
+    PlatformRequestPolicy, RecordError, RecordLimits, RecordSlotError, RecordStorage, SessionError,
+    SocketTransport, SpeedError, TimelineError,
 };
 use crate::execution::{ExecutionError, HostObjectHandle};
 #[allow(unused_imports)]
@@ -55,14 +56,39 @@ impl MidletRuntime {
         self.session.report_audio_playback_failure(player)
     }
 
+    /// Updates the session's RMS quota ceilings if all currently stored records fit.
+    pub fn set_record_limits(&mut self, limits: RecordLimits) -> Result<(), RecordError> {
+        self.session.set_record_limits(limits)
+    }
+
     /// Attaches an explicit HTTP adapter for guest GCF requests.
     pub fn set_http_transport<T: HttpTransport + 'static>(&mut self, transport: T) {
         self.session.set_http_transport(transport);
     }
 
+    /// Attaches a boxed explicit HTTP adapter for guest GCF requests.
+    pub fn set_http_transport_box(&mut self, transport: Box<dyn HttpTransport + Send>) {
+        self.session.set_http_transport_box(transport);
+    }
+
     /// Removes the adapter. Buffered guest responses remain usable.
     pub fn clear_http_transport(&mut self) {
         self.session.clear_http_transport();
+    }
+
+    /// Attaches an explicit host-provided socket transport for `socket://host:port`.
+    pub fn set_socket_transport<T: SocketTransport + 'static>(&mut self, transport: T) {
+        self.session.set_socket_transport(transport);
+    }
+
+    /// Attaches a boxed host-provided socket transport for `socket://host:port`.
+    pub fn set_socket_transport_box(&mut self, transport: Box<dyn SocketTransport>) {
+        self.session.set_socket_transport_box(transport);
+    }
+
+    /// Removes the explicit socket transport.
+    pub fn clear_socket_transport(&mut self) {
+        self.session.clear_socket_transport();
     }
 
     pub fn set_platform_request_policy<P: PlatformRequestPolicy + 'static>(&mut self, policy: P) {

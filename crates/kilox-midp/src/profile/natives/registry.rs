@@ -253,7 +253,13 @@ pub(super) fn resolve(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<Na
             b"playAlertSound",
             b"(Ljavax/microedition/lcdui/Display;I)Z",
         ) => Some(NativeId::LcduiAlertPlaySound),
-        _ => super::vfs::resolve(owner, name, descriptor),
+        _ => super::vfs::resolve(owner, name, descriptor)
+            .or_else(|| {
+                crate::profile::midp_net_rms::http_connection::output::resolve_native(
+                    owner, name, descriptor,
+                )
+            })
+            .or_else(|| super::socket::resolve(owner, name, descriptor)),
     }
 }
 
@@ -352,5 +358,24 @@ pub(super) fn result(id: NativeId, environment: &ClassEnvironment) -> Option<Val
         NativeId::VfsListRoots | NativeId::VfsList => environment
             .reference_array_of(ClassId::String)
             .map(ValueType::Reference),
+        NativeId::HttpOutputWriteByte
+        | NativeId::HttpOutputWriteBytes
+        | NativeId::HttpOutputFlush
+        | NativeId::HttpOutputClose
+        | NativeId::SocketFlush
+        | NativeId::SocketShutdownInput
+        | NativeId::SocketShutdownOutput
+        | NativeId::SocketClose
+        | NativeId::SocketSetOption => None,
+        NativeId::SocketOpen => Some(ValueType::Long),
+        NativeId::SocketRead
+        | NativeId::SocketWrite
+        | NativeId::SocketAvailable
+        | NativeId::SocketGetOption
+        | NativeId::SocketGetPort
+        | NativeId::SocketGetLocalPort => Some(ValueType::Int),
+        NativeId::SocketGetAddress | NativeId::SocketGetLocalAddress => {
+            Some(ValueType::Reference(ClassId::String))
+        }
     }
 }

@@ -274,6 +274,7 @@ impl ProfileBootstrap for MidpLinker {
                 http_connection::DATA_INPUT_STREAM,
                 http_connection::DATA_OUTPUT_STREAM,
                 http_connection::KILOX_CONNECTOR_NAME,
+                http_connection::KILOX_HTTP_OUTPUT_STREAM_NAME,
             ] {
                 enqueue(name);
             }

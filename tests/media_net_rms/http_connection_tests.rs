@@ -53,6 +53,7 @@ fn response(body: &[u8]) -> HttpResponse {
     HttpResponse {
         status_code: Some(200),
         status_message: Some("OK".to_owned()),
+        headers: Vec::new(),
         body: body.to_vec(),
     }
 }

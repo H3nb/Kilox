@@ -3,14 +3,16 @@ use super::{MidletHeapLimits, MidletHeapProfile, SessionError, TimelineError};
 use crate::archive::ArchiveLimits;
 use crate::descriptor::{DescriptorError, PackageMatchError};
 use crate::execution::{MidletNotification, ObjectId, SchedulerActivationError, SchedulerFailure};
+use crate::records::RecordLimits;
 
 #[allow(unused_imports)]
 use crate::profile::extensions::*;
-/// Package and guest heap limits chosen by the host for a MIDlet.
+/// Package, guest heap, and RMS storage limits chosen by the host for a MIDlet.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct MidletLimits {
     pub archive: ArchiveLimits,
     pub heap: MidletHeapLimits,
+    pub records: RecordLimits,
 }
 
 impl MidletLimits {
@@ -23,6 +25,7 @@ impl MidletLimits {
                 ..ArchiveLimits::default()
             },
             heap: MidletHeapProfile::Large.into(),
+            records: RecordLimits::default(),
         }
     }
 }

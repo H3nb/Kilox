@@ -11,8 +11,8 @@ use kilox_vm::class_library::string::JavaString;
 use kilox_vm::execution::cldc::strings::StringFault;
 
 use super::{
-    CONNECTION_FIELDS, INPUT_FIELDS, MAX_RESPONSE_BYTES, MAX_RESPONSE_MESSAGE_BYTES, MAX_URL_BYTES,
-    STATE_SETUP,
+    CONNECTION_FIELDS, FIELD_BODY, INPUT_FIELDS, MAX_HEADER_BLOCK_BYTES, MAX_RESPONSE_BYTES,
+    MAX_RESPONSE_MESSAGE_BYTES, MAX_URL_BYTES, STATE_SETUP,
 };
 
 use super::binding::Call;
@@ -20,7 +20,7 @@ use super::step::{connection_state, fail_machine};
 
 pub(super) fn byte_array_length(machine: &IntMachine, receiver: ObjectId) -> Option<usize> {
     let fields = heap_object(&machine.objects, receiver)?.instance_fields()?;
-    let Value::Object(body) = *fields.get(5)? else {
+    let Value::Object(body) = *fields.get(FIELD_BODY)? else {
         return None;
     };
     machine.byte_array(body).map(<[i8]>::len)
@@ -226,12 +226,25 @@ pub(crate) fn allocation_need(
     ) {
         return Some(gc::AllocationNeed::ArrayStringBatch {
             objects: if call == Call::ConnectorOpenDataInputStream {
-                5
+                6
             } else {
-                4
+                5
             },
-            array_bytes: MAX_RESPONSE_BYTES,
+            array_bytes: MAX_RESPONSE_BYTES + MAX_HEADER_BLOCK_BYTES,
             string_bytes: MAX_RESPONSE_MESSAGE_BYTES,
+        });
+    }
+    if matches!(
+        call,
+        Call::ConnectorOpenOutputStream | Call::ConnectorOpenDataOutputStream
+    ) {
+        return Some(gc::AllocationNeed::ArrayBatch {
+            objects: if call == Call::ConnectorOpenDataOutputStream {
+                3
+            } else {
+                2
+            },
+            bytes: 0,
         });
     }
     if call.is_static() {
@@ -249,26 +262,56 @@ pub(crate) fn allocation_need(
             Call::GetHost | Call::GetFile | Call::GetRef | Call::GetQuery => {
                 Some(gc::AllocationNeed::String(MAX_URL_BYTES))
             }
-            Call::GetRequestMethod => Some(gc::AllocationNeed::String("GET".len() * 2)),
+            Call::GetRequestMethod => Some(gc::AllocationNeed::String("POST".len() * 2)),
+            Call::GetRequestProperty => Some(gc::AllocationNeed::String(MAX_HEADER_BLOCK_BYTES)),
+            Call::SetRequestProperty => Some(gc::AllocationNeed::Array(MAX_HEADER_BLOCK_BYTES)),
+            Call::OpenOutputStream => Some(gc::AllocationNeed::ObjectFields(2)),
+            Call::OpenDataOutputStream => Some(gc::AllocationNeed::ArrayBatch {
+                objects: 2,
+                bytes: 0,
+            }),
             Call::GetResponseCode
             | Call::GetResponseMessage
             | Call::GetLength
+            | Call::GetHeaderFieldInt
+            | Call::GetHeaderFieldDate
+            | Call::GetExpiration
+            | Call::GetDate
+            | Call::GetLastModified
             | Call::OpenInputStream
             | Call::OpenDataInputStream
                 if state == STATE_SETUP =>
             {
                 Some(gc::AllocationNeed::ArrayStringBatch {
                     objects: if call == Call::OpenDataInputStream {
-                        4
+                        5
                     } else if call == Call::OpenInputStream {
-                        3
+                        4
                     } else {
-                        2
+                        3
                     },
-                    array_bytes: MAX_RESPONSE_BYTES,
+                    array_bytes: MAX_RESPONSE_BYTES + MAX_HEADER_BLOCK_BYTES,
                     string_bytes: MAX_RESPONSE_MESSAGE_BYTES,
                 })
             }
+            Call::GetType
+            | Call::GetEncoding
+            | Call::GetHeaderFieldName
+            | Call::GetHeaderFieldIndex
+            | Call::GetHeaderFieldKey
+                if state == STATE_SETUP =>
+            {
+                Some(gc::AllocationNeed::ArrayStringBatch {
+                    objects: 4,
+                    array_bytes: MAX_RESPONSE_BYTES + MAX_HEADER_BLOCK_BYTES,
+                    string_bytes: MAX_RESPONSE_MESSAGE_BYTES + MAX_HEADER_BLOCK_BYTES,
+                })
+            }
+            Call::GetType
+            | Call::GetEncoding
+            | Call::GetHeaderFieldName
+            | Call::GetHeaderFieldIndex
+            | Call::GetHeaderFieldKey => Some(gc::AllocationNeed::String(MAX_HEADER_BLOCK_BYTES)),
             Call::OpenInputStream => Some(gc::AllocationNeed::ObjectFields(INPUT_FIELDS.len())),
             Call::OpenDataInputStream => Some(gc::AllocationNeed::ArrayBatch {
                 objects: 2,

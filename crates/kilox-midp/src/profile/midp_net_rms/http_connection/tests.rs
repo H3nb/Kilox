@@ -108,3 +108,58 @@ fn rejects_ambiguous_or_unsafe_http_url_forms() {
         Err(UrlError::UnsupportedScheme)
     );
 }
+
+#[test]
+fn http_headers_encode_update_lookup_and_reject_crlf() {
+    use super::headers::{
+        decode_headers, find_header_last, header_at, parse_content_length, parse_header_int,
+        parse_http_date, update_request_property,
+    };
+
+    let raw = update_request_property(None, "X-Test", Some("one")).unwrap();
+    let raw = update_request_property(Some(&raw), "x-test", Some("two")).unwrap();
+    let raw = update_request_property(Some(&raw), "Accept", Some("*/*")).unwrap();
+    assert_eq!(find_header_last(&raw, "X-TEST").as_deref(), Some("two"));
+    assert_eq!(
+        header_at(&raw, 0),
+        Some(("X-Test".to_owned(), "two".to_owned()))
+    );
+    assert_eq!(
+        header_at(&raw, 1),
+        Some(("Accept".to_owned(), "*/*".to_owned()))
+    );
+    assert_eq!(header_at(&raw, 2), None);
+
+    let removed = update_request_property(Some(&raw), "X-TEST", None).unwrap();
+    assert_eq!(
+        decode_headers(&removed),
+        Some(vec![("Accept".to_owned(), "*/*".to_owned())])
+    );
+
+    // Header injection / malformed keys must be rejected.
+    assert!(update_request_property(None, "", Some("x")).is_none());
+    assert!(update_request_property(None, "Bad:Key", Some("x")).is_none());
+    assert!(update_request_property(None, "X-A\r\nB", Some("x")).is_none());
+    assert!(update_request_property(None, "X-A", Some("v\nnext")).is_none());
+
+    assert_eq!(parse_header_int(" 42 "), Some(42));
+    assert_eq!(parse_header_int("nope"), None);
+    assert_eq!(parse_content_length("1024"), Some(1024));
+    assert_eq!(parse_content_length("-5"), None);
+
+    // RFC 1123, RFC 850, ANSI C asctime all parse to 784_111_777_000 ms.
+    let expected = 784_111_777_000i64;
+    assert_eq!(
+        parse_http_date("Sun, 06 Nov 1994 08:49:37 GMT"),
+        Some(expected)
+    );
+    assert_eq!(
+        parse_http_date("Sunday, 06-Nov-94 08:49:37 GMT"),
+        Some(expected)
+    );
+    assert_eq!(parse_http_date("Sun Nov  6 08:49:37 1994"), Some(expected));
+    // Leap day valid vs non-leap day invalid.
+    assert!(parse_http_date("Tue, 29 Feb 2000 00:00:00 GMT").is_some());
+    assert!(parse_http_date("Tue, 29 Feb 2001 00:00:00 GMT").is_none());
+    assert_eq!(parse_http_date("invalid"), None);
+}

@@ -3,7 +3,7 @@
 
 #[allow(unused_imports)]
 use crate::profile::extensions::*;
-use crate::records::{SessionRecords, MAX_WIRE_BYTES};
+use crate::records::{RecordError, SessionRecords};
 use kilox_host::{PlatformRequest, PlatformRequestDisposition, Surface};
 use kilox_vm::execution::{
     read_activation_error, read_object_id, read_scheduler_failure_unchecked,
@@ -138,7 +138,7 @@ impl HeadlessSession {
         self.scheduler.save_snapshot_payload(enc)?;
 
         let wire_len = self.records.wire_len();
-        if wire_len > MAX_WIRE_BYTES {
+        if wire_len > self.records.limits().max_wire_bytes() {
             return Err(SnapshotError::LimitExceeded);
         }
         let mut records_bytes = Vec::new();
@@ -206,9 +206,14 @@ impl HeadlessSession {
             })
         })?;
 
-        let records_bytes = dec.read_len_bytes(MAX_WIRE_BYTES)?;
-        let records =
-            SessionRecords::decode(&records_bytes).map_err(|_| SnapshotError::InvalidState)?;
+        let max_wire_bytes = self.records.limits().max_wire_bytes();
+        let records_bytes = dec.read_len_bytes(max_wire_bytes)?;
+        let records = SessionRecords::decode_with_limits(&records_bytes, self.records.limits())
+            .map_err(|err| match err {
+                RecordError::LimitExceeded => SnapshotError::LimitExceeded,
+                RecordError::AllocationFailed => SnapshotError::AllocationFailed,
+                _ => SnapshotError::InvalidState,
+            })?;
 
         let timeline = SessionTimeline::read_snapshot(dec)?;
         let wall_clock = if dec.read_bool()? {

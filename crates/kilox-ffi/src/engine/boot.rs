@@ -136,6 +136,12 @@ impl KiloxEngine {
         if let Some(vfs) = config.vfs {
             runtime.set_vfs_box(vfs);
         }
+        if let Some(http_transport) = config.http_transport {
+            runtime.set_http_transport_box(http_transport);
+        }
+        if let Some(socket_transport) = config.socket_transport {
+            runtime.set_socket_transport_box(socket_transport);
+        }
         let sample_rate_hz = config.audio_sample_rate_hz.max(8_000);
         let mixer = AudioMixer::new_buffered(sample_rate_hz, config.sound_bank);
         let renderer = mixer.renderer();

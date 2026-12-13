@@ -22,7 +22,10 @@ pub mod vfs;
 pub use audio::{LiveMidiEvent, MAX_LIVE_MIDI_BACKLOG};
 pub use draw2d::{DrawCommand2d, FontFace2d, FontSpec, ImageTransform2d, Shape2d};
 pub use input::{InputEvent, KeyInput, MultiPointerInput, PointerInput, TimedInput};
-pub use net::{HttpPermission, HttpRequest, HttpResponse, HttpTransport, HttpTransportError};
+pub use net::{
+    HttpPermission, HttpRequest, HttpResponse, HttpTransport, HttpTransportError, SocketHandle,
+    SocketOpenRequest, SocketOption, SocketPermission, SocketTransport, SocketTransportError,
+};
 pub use platform::{
     DeviceFeedback, HostClipboard, PlatformRequest, PlatformRequestDisposition,
     PlatformRequestError, PlatformRequestPolicy,

@@ -674,3 +674,73 @@ fn engine_config_defaults_to_no_vfs_and_accepts_memory_vfs() {
     assert!(engine.runtime.vfs().is_some());
     assert_eq!(engine.runtime.vfs().unwrap().roots().len(), 2);
 }
+
+#[test]
+fn engine_config_wires_optional_http_socket_transports_and_record_limits() {
+    use kilox_host::{
+        HttpRequest, HttpResponse, HttpTransport, HttpTransportError, SocketHandle,
+        SocketOpenRequest, SocketTransport, SocketTransportError,
+    };
+
+    struct DenyHttp;
+    impl HttpTransport for DenyHttp {
+        fn perform(&mut self, _: &HttpRequest) -> Result<HttpResponse, HttpTransportError> {
+            Err(HttpTransportError::Denied)
+        }
+    }
+    struct DenySocket;
+    impl SocketTransport for DenySocket {
+        fn open(&mut self, _: &SocketOpenRequest) -> Result<SocketHandle, SocketTransportError> {
+            Err(SocketTransportError::Denied)
+        }
+        fn read(&mut self, _: SocketHandle, _: &mut [u8]) -> Result<usize, SocketTransportError> {
+            Err(SocketTransportError::Closed)
+        }
+        fn write(&mut self, _: SocketHandle, _: &[u8]) -> Result<usize, SocketTransportError> {
+            Err(SocketTransportError::Closed)
+        }
+        fn close(&mut self, _: SocketHandle) -> Result<(), SocketTransportError> {
+            Ok(())
+        }
+        fn remote_address(&self, _: SocketHandle) -> Result<String, SocketTransportError> {
+            Err(SocketTransportError::Closed)
+        }
+        fn remote_port(&self, _: SocketHandle) -> Result<u16, SocketTransportError> {
+            Err(SocketTransportError::Closed)
+        }
+        fn local_address(&self, _: SocketHandle) -> Result<String, SocketTransportError> {
+            Err(SocketTransportError::Closed)
+        }
+        fn local_port(&self, _: SocketHandle) -> Result<u16, SocketTransportError> {
+            Err(SocketTransportError::Closed)
+        }
+    }
+
+    let defaults = EngineConfig::default();
+    assert!(defaults.http_transport.is_none());
+    assert!(defaults.socket_transport.is_none());
+    assert_eq!(
+        defaults.limits.records,
+        kilox::session::RecordLimits::default()
+    );
+
+    let config = EngineConfig {
+        limits: MidletLimits {
+            records: kilox::session::RecordLimits::large(),
+            ..MidletLimits::frontend_defaults()
+        },
+        http_transport: Some(Box::new(DenyHttp)),
+        socket_transport: Some(Box::new(DenySocket)),
+        ..EngineConfig::default()
+    };
+    let mut engine =
+        KiloxEngine::prepare_runtime_for_class(CANVAS_JAR, b"CanvasSceneMidlet", 120, 160, config)
+            .unwrap();
+    assert_eq!(engine.boot(0).unwrap(), RunStatus::Complete);
+    assert_eq!(
+        engine.runtime.session().records().limits(),
+        kilox::session::RecordLimits::large()
+    );
+    engine.clear_http_transport();
+    engine.clear_socket_transport();
+}

@@ -145,10 +145,13 @@ fn http_call_preflight_covers_component_and_response_strings() {
                 assert!(matches!(
                     need,
                     AllocationNeed::ArrayStringBatch {
-                        objects: 2,
-                        array_bytes: http_connection::MAX_RESPONSE_BYTES,
+                        objects: 3,
+                        array_bytes,
                         string_bytes,
-                    } if string_bytes > 0
+                    } if array_bytes
+                        == http_connection::MAX_RESPONSE_BYTES
+                            + http_connection::MAX_HEADER_BLOCK_BYTES
+                        && string_bytes > 0
                 ));
 
                 let used_string_bytes = machine.engine.objects.iter().fold(0, |sum, object| {

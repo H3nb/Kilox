@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Route Connector.open calls into the installed package adapter.
+//! Route Connector.open calls into the installed classlib adapter (`file:` / `socket:`)
+//! and enqueue `KiloxHttpOutputStream` methods when HTTP output streams are referenced.
 
 use super as http_connection;
 #[allow(unused_imports)]
@@ -11,6 +12,8 @@ use crate::profile::vm::{
 use crate::profile::{ExecutionError, IntFrame};
 
 pub(crate) const KILOX_CONNECTOR_NAME: &[u8] = b"javax/microedition/io/KiloxConnector";
+pub(crate) const KILOX_HTTP_OUTPUT_STREAM_NAME: &[u8] =
+    b"javax/microedition/io/KiloxHttpOutputStream";
 
 /// Prepares `KiloxConnector` methods on-demand when the MIDP classlib bundle is
 /// loaded while dispatching HTTP through a profile call site.
@@ -41,12 +44,47 @@ pub(crate) fn lower_connector_call(
             }
         }
     }
+    if matches!(
+        call,
+        http_connection::Call::ConnectorOpenOutputStream
+            | http_connection::Call::ConnectorOpenDataOutputStream
+    ) {
+        enqueue_http_output_stream_methods(queue, pc)?;
+    }
     MidpCall::HttpCall(call).op(queue.environment, pc)
 }
 
-/// Dispatches `file:` URLs from `Connector.open*` into `KiloxConnector` without
-/// adding any extra frames or steps to HTTP calls.
-pub(crate) fn try_dispatch_file_connector(
+/// Ensures virtual `OutputStream` overrides on `KiloxHttpOutputStream` are compiled
+/// whenever guest bytecode opens an HTTP output stream.
+pub(crate) fn enqueue_http_output_stream_methods(
+    queue: &mut BundleMethodQueue<'_, '_>,
+    pc: usize,
+) -> Result<(), PrepareError> {
+    let Some(stream_class) = queue.environment.id_for_name(KILOX_HTTP_OUTPUT_STREAM_NAME) else {
+        return Ok(());
+    };
+    const METHODS: [(&[u8], &[u8]); 4] = [
+        (b"write", b"(I)V"),
+        (b"write", b"([BII)V"),
+        (b"flush", b"()V"),
+        (b"close", b"()V"),
+    ];
+    for &(name, descriptor) in &METHODS {
+        if let Some(member) = queue.environment.class(stream_class).and_then(|class| {
+            class
+                .methods
+                .iter()
+                .position(|m| m.name == name && m.descriptor == descriptor)
+        }) {
+            let _ = enqueue_bundle_method(stream_class, member, queue, pc)?;
+        }
+    }
+    Ok(())
+}
+
+/// Dispatches `file:` and `socket:` URLs from `Connector.open*` into `KiloxConnector`
+/// without adding extra frames or steps to HTTP calls.
+pub(crate) fn try_dispatch_classlib_connector(
     machine: &mut IntMachine,
     call: http_connection::Call,
     current: usize,
@@ -54,10 +92,13 @@ pub(crate) fn try_dispatch_file_connector(
     pc: usize,
     url: &str,
 ) -> Option<Step> {
-    if !url
+    let is_file = url
         .get(..5)
-        .is_some_and(|p| p.eq_ignore_ascii_case("file:"))
-    {
+        .is_some_and(|p| p.eq_ignore_ascii_case("file:"));
+    let is_socket = url
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("socket:"));
+    if !is_file && !is_socket {
         return None;
     }
     let (name, descriptor): (&[u8], &[u8]) = match call {

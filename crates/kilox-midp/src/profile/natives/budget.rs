@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Pre-flight allocation policy for the MIDP native registry.
 
-use super::{mascot, platform, vfs, NativeId};
+use super::{mascot, platform, socket, vfs, NativeId};
 use crate::profile::vm::{gc::AllocationNeed, IntFrame, IntMachine, SessionServiceHandler, Value};
 
 pub(super) fn allocation_need(
@@ -43,7 +43,13 @@ pub(super) fn allocation_need(
         | NativeId::VfsOpenCheck
         | NativeId::VfsRename
         | NativeId::VfsSetFileConnection
-        | NativeId::VfsPathPart => delegated_need(id, machine, frame, services),
+        | NativeId::VfsPathPart
+        | NativeId::HttpOutputWriteByte
+        | NativeId::HttpOutputWriteBytes
+        | NativeId::HttpOutputFlush
+        | NativeId::HttpOutputClose
+        | NativeId::SocketGetAddress
+        | NativeId::SocketGetLocalAddress => delegated_need(id, machine, frame, services),
         NativeId::MediaToneSetSequence => Some(AllocationNeed::Audio(16_000 * 8 * 2)),
         NativeId::MediaMetaDataValue => Some(AllocationNeed::String(
             kilox_host::audio::MAX_METADATA_VALUE_BYTES * 2,
@@ -129,7 +135,19 @@ pub(super) fn allocation_need(
         | NativeId::VfsSetAttr
         | NativeId::VfsReadAt
         | NativeId::VfsWriteAt
-        | NativeId::VfsSync => Some(AllocationNeed::Object),
+        | NativeId::VfsSync
+        | NativeId::SocketOpen
+        | NativeId::SocketRead
+        | NativeId::SocketWrite
+        | NativeId::SocketFlush
+        | NativeId::SocketAvailable
+        | NativeId::SocketShutdownInput
+        | NativeId::SocketShutdownOutput
+        | NativeId::SocketClose
+        | NativeId::SocketSetOption
+        | NativeId::SocketGetOption
+        | NativeId::SocketGetPort
+        | NativeId::SocketGetLocalPort => Some(AllocationNeed::Object),
     }
 }
 
@@ -147,6 +165,17 @@ fn delegated_need(
         | NativeId::VfsRename
         | NativeId::VfsSetFileConnection
         | NativeId::VfsPathPart => Some(vfs::string_allocation_need()),
+        NativeId::HttpOutputWriteByte
+        | NativeId::HttpOutputWriteBytes
+        | NativeId::HttpOutputFlush
+        | NativeId::HttpOutputClose => {
+            crate::profile::midp_net_rms::http_connection::output::native_allocation_need(
+                id, machine, frame,
+            )
+        }
+        NativeId::SocketGetAddress | NativeId::SocketGetLocalAddress => {
+            Some(socket::address_allocation_need())
+        }
         _ => mascot::allocation_need(id, machine, frame)
             .or_else(|| platform::allocation_need(id, machine, frame, services)),
     }

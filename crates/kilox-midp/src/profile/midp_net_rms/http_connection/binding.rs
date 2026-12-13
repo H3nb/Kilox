@@ -303,6 +303,9 @@ pub(crate) fn enqueue_builtin(
     )
     .filter(|call| !call.is_static())
     .ok_or_else(|| error(pc, PrepareErrorKind::InvalidMethodReference))?;
+    if matches!(call, Call::OpenOutputStream | Call::OpenDataOutputStream) {
+        super::enqueue_http_output_stream_methods(queue, pc)?;
+    }
     let (parameters, return_type) =
         parse_reference_descriptor_in(&declaration.descriptor, queue.environment)
             .ok_or_else(|| error(pc, PrepareErrorKind::InvalidMethodReference))?;

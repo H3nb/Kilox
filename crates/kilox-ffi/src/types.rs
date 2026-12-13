@@ -9,7 +9,10 @@ use kilox::session::{
 };
 use kilox::snapshot::SnapshotError;
 use kilox_audio::{AudioError, SoundBank};
-use kilox_host::{DeviceFeedback, HostClipboard, Renderer3d, SurfaceError, VirtualFileSystem};
+use kilox_host::{
+    DeviceFeedback, HostClipboard, HttpTransport, Renderer3d, SocketTransport, SurfaceError,
+    VirtualFileSystem,
+};
 
 pub(super) const DEFAULT_AUDIO_SAMPLE_RATE_HZ: u32 = 44_100;
 
@@ -44,6 +47,10 @@ pub struct EngineConfig {
     pub clipboard: Option<Box<dyn HostClipboard>>,
     /// Optional virtual filesystem for sandboxed JSR-75 `FileConnection`.
     pub vfs: Option<Box<dyn VirtualFileSystem>>,
+    /// Optional host-provided HTTP transport for `HttpConnection`.
+    pub http_transport: Option<Box<dyn HttpTransport>>,
+    /// Optional host-provided client socket transport for `socket://host:port`.
+    pub socket_transport: Option<Box<dyn SocketTransport>>,
 }
 
 impl Default for EngineConfig {
@@ -61,6 +68,8 @@ impl Default for EngineConfig {
             device_feedback: None,
             clipboard: None,
             vfs: None,
+            http_transport: None,
+            socket_transport: None,
         }
     }
 }

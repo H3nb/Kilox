@@ -205,6 +205,7 @@ impl MidletRuntime {
             class.as_bytes(),
             surface,
             limits.heap,
+            limits.records,
             &manifest,
             descriptor.as_ref(),
         )

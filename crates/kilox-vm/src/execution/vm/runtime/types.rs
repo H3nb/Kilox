@@ -214,6 +214,14 @@ pub trait SessionServiceHandler {
     ) -> Result<kilox_host::HttpResponse, kilox_host::HttpTransportError> {
         Err(kilox_host::HttpTransportError::Denied)
     }
+    /// Optional host-provided client stream socket transport (`socket://host:port`).
+    fn socket_transport(&self) -> Option<&dyn kilox_host::SocketTransport> {
+        None
+    }
+    /// Mutable access to the optional host-provided client stream socket transport.
+    fn socket_transport_mut(&mut self) -> Option<&mut dyn kilox_host::SocketTransport> {
+        None
+    }
     /// The result borrows session state and uses Java modified UTF-8.
     fn system_property(&self, _key: &[u16]) -> Option<&[u8]> {
         None

@@ -1,25 +1,35 @@
 // SPDX-License-Identifier: GPL-3.0-only
+//! HTTP connection open, Setup-state configuration, and metadata dispatch.
 
 #[allow(unused_imports)]
 use crate::profile::extensions::*;
 use crate::profile::vm::MidpClass;
-use kilox_host::{HttpRequest, HttpTransportError};
-
 use crate::profile::vm::{
     heap_object, heap_object_mut, trace, ClassId, ExecutionError, IntMachine, MachineOutcome,
     ObjectId, ObjectRecord, SessionServiceHandler, Step, TraceCategory, Value,
 };
 use kilox_vm::execution::cldc::strings::StringFault;
 
+use super::binding::Call;
+use super::connected::{ensure_connected, step_connected_call};
+use super::headers::{find_header_last, header_at, update_request_property};
+use super::output::open_output_stream;
+use super::stream::{allocate_http_string, finish_call, step_input_stream};
+use super::url::{parse_http_url, UrlError};
 use super::{
-    DATA_INPUT_STREAM, MAX_RESPONSE_BYTES, MAX_RESPONSE_MESSAGE_BYTES, MAX_URL_BYTES,
-    REQUEST_TIMEOUT, SECURITY, STATE_CLOSED, STATE_CONNECTED, STATE_CONNECTING, STATE_FAILED,
-    STATE_SETUP,
+    method_name, FIELD_BODY, FIELD_INPUT_OPENED, FIELD_MODE, FIELD_OUTPUT_OPENED,
+    FIELD_REQUEST_BODY, FIELD_REQUEST_BODY_LEN, FIELD_REQUEST_HEADERS, FIELD_REQUEST_METHOD,
+    FIELD_RESPONSE_CODE, FIELD_RESPONSE_HEADERS, FIELD_RESPONSE_MESSAGE, FIELD_STATE, FIELD_URL,
+    MAX_URL_BYTES, METHOD_GET, METHOD_HEAD, METHOD_POST, STATE_CLOSED, STATE_SETUP,
 };
 
-use super::binding::Call;
-use super::stream::{allocate_http_string, byte_array_length, finish_call, step_input_stream};
-use super::url::{parse_http_url, UrlError};
+#[derive(Clone, Copy)]
+pub(super) struct CallSite {
+    pub(super) current: usize,
+    pub(super) start: usize,
+    pub(super) pc: usize,
+    pub(super) owns_monitor: bool,
+}
 
 pub(crate) fn step(
     machine: &mut IntMachine,
@@ -80,7 +90,7 @@ pub(super) fn fail_machine(machine: &mut IntMachine, reason: ExecutionError) -> 
     Step::Failed(reason)
 }
 
-pub(super) fn step_open(
+fn step_open(
     machine: &mut IntMachine,
     call: Call,
     current: usize,
@@ -93,27 +103,7 @@ pub(super) fn step_open(
     let Value::Object(url_id) = url_value else {
         return machine.throw_implicit_exception(ClassId::NullPointerException, pc, owns_monitor);
     };
-    let url_units = match machine.string_value(url_value) {
-        Ok(value) => value.as_units().to_vec(),
-        Err(_) => {
-            return machine.throw_implicit_exception(
-                ClassId::IllegalArgumentException,
-                pc,
-                owns_monitor,
-            )
-        }
-    };
-    if url_units.len().saturating_mul(2) > MAX_URL_BYTES {
-        return machine.throw_implicit_exception(
-            ClassId::IllegalArgumentException,
-            pc,
-            owns_monitor,
-        );
-    }
-    let Some(url) = String::from_utf16(&url_units)
-        .ok()
-        .filter(|u| u.len() <= MAX_URL_BYTES)
-    else {
+    let Some(url) = read_guest_url(machine, url_value) else {
         return machine.throw_implicit_exception(
             ClassId::IllegalArgumentException,
             pc,
@@ -121,68 +111,23 @@ pub(super) fn step_open(
         );
     };
     if let Some(step) =
-        super::file_router::try_dispatch_file_connector(machine, call, current, start, pc, &url)
+        super::file_router::try_dispatch_classlib_connector(machine, call, current, start, pc, &url)
     {
         return step;
     }
-    let parsed = match parse_http_url(&url) {
-        Ok(parsed) => parsed,
-        Err(UrlError::UnsupportedScheme) => {
-            if machine.trace_enabled(TraceCategory::Network) {
-                let preview = trace::truncate_preview(&url);
-                machine.record_trace_at_frame(
-                    TraceCategory::Network,
-                    current,
-                    Some(pc),
-                    format!("Connector.open(\"{preview}\") -> ConnectionNotFoundException"),
-                );
-            }
-            return machine.throw_implicit_exception(
-                machine.midp_id(MidpClass::ConnectionNotFoundException),
-                pc,
-                owns_monitor,
-            );
-        }
-        Err(UrlError::Invalid) => {
-            if machine.trace_enabled(TraceCategory::Network) {
-                let preview = trace::truncate_preview(&url);
-                machine.record_trace_at_frame(
-                    TraceCategory::Network,
-                    current,
-                    Some(pc),
-                    format!("Connector.open(\"{preview}\") -> IllegalArgumentException"),
-                );
-            }
-            return machine.throw_implicit_exception(
-                ClassId::IllegalArgumentException,
-                pc,
-                owns_monitor,
-            );
-        }
-    };
-    if matches!(
+    if let Err(err) = parse_http_url(&url) {
+        return reject_open_url(machine, current, pc, owns_monitor, &url, err);
+    }
+    let is_output_shorthand = matches!(
         call,
         Call::ConnectorOpenOutputStream | Call::ConnectorOpenDataOutputStream
-    ) {
-        if machine.trace_enabled(TraceCategory::Network) {
-            let preview = trace::truncate_preview(&url);
-            machine.record_trace_at_frame(
-                TraceCategory::Network,
-                current,
-                Some(pc),
-                format!("Connector.openOutputStream(\"{preview}\") -> IOException"),
-            );
-        }
-        return machine.throw_implicit_exception(ClassId::IoException, pc, owns_monitor);
-    }
+    );
     let mode = match call {
-        Call::OpenDefault => 3,
+        Call::OpenDefault
+        | Call::ConnectorOpenOutputStream
+        | Call::ConnectorOpenDataOutputStream => 3,
         Call::ConnectorOpenInputStream | Call::ConnectorOpenDataInputStream => 1,
-        Call::OpenMode => match machine.frames[current].stack[start + 1] {
-            Value::Int(mode) => mode,
-            _ => return fail_machine(machine, ExecutionError::InvalidHeapState),
-        },
-        Call::OpenModeTimeout => match machine.frames[current].stack[start + 1] {
+        Call::OpenMode | Call::OpenModeTimeout => match machine.frames[current].stack[start + 1] {
             Value::Int(mode) => mode,
             _ => return fail_machine(machine, ExecutionError::InvalidHeapState),
         },
@@ -195,25 +140,15 @@ pub(super) fn step_open(
             owns_monitor,
         );
     }
-    let id = match machine.allocate_object(machine.midp_id(MidpClass::HttpConnectionImpl)) {
+    let initial_method = if is_output_shorthand {
+        METHOD_POST
+    } else {
+        METHOD_GET
+    };
+    let id = match allocate_http_connection(machine, url_id, mode, initial_method) {
         Ok(id) => id,
         Err(reason) => return fail_machine(machine, reason),
     };
-    let Some(object) = heap_object_mut(&mut machine.objects, id) else {
-        return fail_machine(machine, ExecutionError::InvalidHeapState);
-    };
-    let Some(fields) = object.instance_fields_mut() else {
-        return fail_machine(machine, ExecutionError::InvalidHeapState);
-    };
-    fields[0] = Value::Object(url_id);
-    fields[1] = Value::Int(mode);
-    fields[2] = Value::Int(STATE_SETUP);
-    fields[3] = Value::Int(-1);
-    fields[4] = Value::Null;
-    fields[5] = Value::Null;
-    fields[6] = Value::Int(0);
-    object.construction_complete = true;
-    let _ = parsed;
     if machine.trace_enabled(TraceCategory::Network) {
         let preview = trace::truncate_preview(&url);
         machine.record_trace_at_frame(
@@ -223,6 +158,12 @@ pub(super) fn step_open(
             format!("Connector.open(\"{preview}\", mode={mode}) -> ok"),
         );
     }
+    let site = CallSite {
+        current,
+        start,
+        pc,
+        owns_monitor,
+    };
     if matches!(
         call,
         Call::ConnectorOpenInputStream | Call::ConnectorOpenDataInputStream
@@ -232,32 +173,92 @@ pub(super) fn step_open(
         } else {
             Call::OpenInputStream
         };
-        return step_connection(
+        return step_connection(machine, stream_call, site, id, services);
+    }
+    if is_output_shorthand {
+        return open_output_stream(
             machine,
-            stream_call,
-            CallSite {
-                current,
-                start,
-                pc,
-                owns_monitor,
-            },
+            site,
             id,
-            services,
+            call == Call::ConnectorOpenDataOutputStream,
         );
     }
-    let frame = &mut machine.frames[current];
-    frame.stack.truncate(start);
-    frame.stack.push(Value::Object(id));
-    frame.position += 1;
-    Step::Advanced {
-        next_pc: machine.pc(),
+    finish_call(machine, current, start, Some(Value::Object(id)))
+}
+
+fn read_guest_url(machine: &IntMachine, value: Value) -> Option<String> {
+    let units = machine.string_value(value).ok()?.as_units();
+    if units.len().saturating_mul(2) > MAX_URL_BYTES {
+        return None;
     }
+    String::from_utf16(units)
+        .ok()
+        .filter(|u| u.len() <= MAX_URL_BYTES)
+}
+
+fn reject_open_url(
+    machine: &mut IntMachine,
+    current: usize,
+    pc: usize,
+    owns_monitor: bool,
+    url: &str,
+    err: UrlError,
+) -> Step {
+    let (label, class) = match err {
+        UrlError::UnsupportedScheme => (
+            "ConnectionNotFoundException",
+            machine.midp_id(MidpClass::ConnectionNotFoundException),
+        ),
+        UrlError::Invalid => (
+            "IllegalArgumentException",
+            ClassId::IllegalArgumentException,
+        ),
+    };
+    if machine.trace_enabled(TraceCategory::Network) {
+        let preview = trace::truncate_preview(url);
+        machine.record_trace_at_frame(
+            TraceCategory::Network,
+            current,
+            Some(pc),
+            format!("Connector.open(\"{preview}\") -> {label}"),
+        );
+    }
+    machine.throw_implicit_exception(class, pc, owns_monitor)
+}
+
+fn allocate_http_connection(
+    machine: &mut IntMachine,
+    url_id: ObjectId,
+    mode: i32,
+    method: i32,
+) -> Result<ObjectId, ExecutionError> {
+    let id = machine.allocate_object(machine.midp_id(MidpClass::HttpConnectionImpl))?;
+    let object =
+        heap_object_mut(&mut machine.objects, id).ok_or(ExecutionError::InvalidHeapState)?;
+    let fields = object
+        .instance_fields_mut()
+        .ok_or(ExecutionError::InvalidHeapState)?;
+    fields[FIELD_URL] = Value::Object(url_id);
+    fields[FIELD_MODE] = Value::Int(mode);
+    fields[FIELD_STATE] = Value::Int(STATE_SETUP);
+    fields[FIELD_RESPONSE_CODE] = Value::Int(-1);
+    fields[FIELD_RESPONSE_MESSAGE] = Value::Null;
+    fields[FIELD_BODY] = Value::Null;
+    fields[FIELD_INPUT_OPENED] = Value::Int(0);
+    fields[FIELD_REQUEST_METHOD] = Value::Int(method);
+    fields[FIELD_REQUEST_HEADERS] = Value::Null;
+    fields[FIELD_RESPONSE_HEADERS] = Value::Null;
+    fields[FIELD_REQUEST_BODY] = Value::Null;
+    fields[FIELD_REQUEST_BODY_LEN] = Value::Int(0);
+    fields[FIELD_OUTPUT_OPENED] = Value::Int(0);
+    object.construction_complete = true;
+    Ok(id)
 }
 
 pub(super) fn connection_state(machine: &IntMachine, id: ObjectId) -> Result<i32, ExecutionError> {
     match heap_object(&machine.objects, id)
         .and_then(ObjectRecord::instance_fields)
-        .and_then(|fields| fields.get(2))
+        .and_then(|fields| fields.get(FIELD_STATE))
     {
         Some(Value::Int(state)) => Ok(*state),
         _ => Err(ExecutionError::InvalidHeapState),
@@ -272,130 +273,11 @@ pub(super) fn set_connection_state(
     let fields = heap_object_mut(&mut machine.objects, id)
         .and_then(ObjectRecord::instance_fields_mut)
         .ok_or(ExecutionError::InvalidHeapState)?;
-    fields[2] = Value::Int(state);
+    fields[FIELD_STATE] = Value::Int(state);
     Ok(())
 }
 
-pub(super) fn ensure_connected(
-    machine: &mut IntMachine,
-    id: ObjectId,
-    services: Option<&mut dyn SessionServiceHandler>,
-    pc: usize,
-    owns_monitor: bool,
-) -> Result<(), Step> {
-    match connection_state(machine, id) {
-        Ok(STATE_CONNECTED) => return Ok(()),
-        Ok(STATE_CLOSED | STATE_FAILED | STATE_CONNECTING) => {
-            return Err(machine.throw_implicit_exception(ClassId::IoException, pc, owns_monitor));
-        }
-        Ok(STATE_SETUP) => {}
-        _ => return Err(fail_machine(machine, ExecutionError::InvalidHeapState)),
-    }
-    let url_value = heap_object(&machine.objects, id)
-        .and_then(ObjectRecord::instance_fields)
-        .and_then(|fields| fields.first())
-        .copied()
-        .unwrap_or(Value::Null);
-    let Value::Object(url_id) = url_value else {
-        return Err(fail_machine(machine, ExecutionError::InvalidHeapState));
-    };
-    let url_units = match machine.string_value(url_value) {
-        Ok(value) => value.as_units().to_vec(),
-        Err(_) => return Err(fail_machine(machine, ExecutionError::InvalidHeapState)),
-    };
-    let url = match String::from_utf16(&url_units) {
-        Ok(url) => url,
-        Err(_) => return Err(fail_machine(machine, ExecutionError::InvalidHeapState)),
-    };
-    let parsed = match parse_http_url(&url) {
-        Ok(parsed) => parsed,
-        Err(_) => return Err(fail_machine(machine, ExecutionError::InvalidHeapState)),
-    };
-    if let Err(reason) = set_connection_state(machine, id, STATE_CONNECTING) {
-        return Err(fail_machine(machine, reason));
-    }
-    let request = HttpRequest {
-        method: "GET",
-        url: parsed.request_url,
-        max_response_bytes: MAX_RESPONSE_BYTES,
-        timeout: REQUEST_TIMEOUT,
-    };
-    let result = services
-        .ok_or(HttpTransportError::Denied)
-        .and_then(|services| services.http_request(&request));
-    let response = match result {
-        Ok(response) => response,
-        Err(HttpTransportError::Denied) => {
-            let _ = set_connection_state(machine, id, STATE_FAILED);
-            return Err(machine.throw_implicit_exception(SECURITY, pc, owns_monitor));
-        }
-        _ => {
-            let _ = set_connection_state(machine, id, STATE_FAILED);
-            return Err(machine.throw_implicit_exception(ClassId::IoException, pc, owns_monitor));
-        }
-    };
-    if response.body.len() > request.max_response_bytes
-        || response
-            .status_code
-            .is_some_and(|code| !(100..=599).contains(&code))
-        || response
-            .status_message
-            .as_ref()
-            .is_some_and(|message| message.len() > MAX_RESPONSE_MESSAGE_BYTES)
-    {
-        let _ = set_connection_state(machine, id, STATE_FAILED);
-        return Err(machine.throw_implicit_exception(ClassId::IoException, pc, owns_monitor));
-    }
-    let response_message = match response.status_message {
-        Some(message) => match allocate_http_string(machine, &message) {
-            Ok(value) => value,
-            Err(StringFault::Guest(class)) => {
-                let _ = set_connection_state(machine, id, STATE_FAILED);
-                return Err(machine.throw_implicit_exception(class, pc, owns_monitor));
-            }
-            Err(StringFault::Host(error)) => {
-                let _ = set_connection_state(machine, id, STATE_FAILED);
-                return Err(fail_machine(machine, error));
-            }
-        },
-        None => Value::Null,
-    };
-    let mut body = Vec::new();
-    if body.try_reserve_exact(response.body.len()).is_err() {
-        let _ = set_connection_state(machine, id, STATE_FAILED);
-        return Err(fail_machine(machine, ExecutionError::AllocationFailed));
-    }
-    body.extend(response.body.into_iter().map(|byte| byte as i8));
-    let body_id = match machine.install_byte_array(body) {
-        Ok(id) => id,
-        Err(reason) => {
-            let _ = set_connection_state(machine, id, STATE_FAILED);
-            return Err(fail_machine(machine, reason));
-        }
-    };
-    let fields = match heap_object_mut(&mut machine.objects, id)
-        .and_then(ObjectRecord::instance_fields_mut)
-    {
-        Some(fields) => fields,
-        None => return Err(fail_machine(machine, ExecutionError::InvalidHeapState)),
-    };
-    fields[3] = Value::Int(response.status_code.map_or(-1, i32::from));
-    fields[4] = response_message;
-    fields[5] = Value::Object(body_id);
-    fields[2] = Value::Int(STATE_CONNECTED);
-    let _ = url_id;
-    Ok(())
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct CallSite {
-    current: usize,
-    start: usize,
-    pc: usize,
-    owns_monitor: bool,
-}
-
-pub(super) fn step_connection(
+fn step_connection(
     machine: &mut IntMachine,
     call: Call,
     site: CallSite,
@@ -430,222 +312,241 @@ pub(super) fn step_connection(
             | Call::GetQuery
             | Call::GetPort
             | Call::GetRequestMethod
+            | Call::GetRequestProperty
     ) {
-        let url_value = heap_object(&machine.objects, receiver)
-            .and_then(ObjectRecord::instance_fields)
-            .and_then(|fields| fields.first())
-            .copied()
-            .unwrap_or(Value::Null);
-        if call == Call::GetUrl {
-            return finish_call(machine, current, start, Some(url_value));
-        }
-        let url = match machine.string_value(url_value) {
-            Ok(value) => match String::from_utf16(value.as_units()) {
-                Ok(url) => url,
-                Err(_) => return fail_machine(machine, ExecutionError::InvalidHeapState),
-            },
-            Err(_) => return fail_machine(machine, ExecutionError::InvalidHeapState),
-        };
-        let parsed = match parse_http_url(&url) {
-            Ok(parsed) => parsed,
-            Err(_) => return fail_machine(machine, ExecutionError::InvalidHeapState),
-        };
-        let text = match call {
-            Call::GetProtocol => Some("http"),
-            Call::GetHost => Some(parsed.host.as_str()),
-            Call::GetFile => parsed.file.as_deref(),
-            Call::GetRef => parsed.reference.as_deref(),
-            Call::GetQuery => parsed.query.as_deref(),
-            Call::GetRequestMethod => Some("GET"),
-            _ => None,
-        };
-        if call == Call::GetPort {
-            return finish_call(machine, current, start, Some(Value::Int(parsed.port)));
-        }
-        let Some(text) = text else {
-            return finish_call(machine, current, start, Some(Value::Null));
-        };
-        return match allocate_http_string(machine, text) {
-            Ok(value) => finish_call(machine, current, start, Some(value)),
-            Err(StringFault::Guest(class)) => {
-                machine.throw_implicit_exception(class, pc, owns_monitor)
-            }
-            Err(StringFault::Host(reason)) => fail_machine(machine, reason),
-        };
+        return step_metadata_getter(machine, call, site, receiver);
     }
     if call == Call::SetRequestMethod {
-        let requested = machine.frames[current].stack[start + 1];
-        if requested == Value::Null {
-            return machine.throw_implicit_exception(
-                ClassId::NullPointerException,
-                pc,
-                owns_monitor,
-            );
-        }
-        let is_get = machine.string_value(requested).is_ok_and(|value| {
-            value.as_units() == b"GET".iter().map(|b| u16::from(*b)).collect::<Vec<_>>()
-        });
-        if state != STATE_SETUP || !is_get {
-            return machine.throw_implicit_exception(ClassId::IoException, pc, owns_monitor);
-        }
-        return finish_call(machine, current, start, None);
+        return step_set_request_method(machine, site, receiver, state);
     }
     if call == Call::SetRequestProperty {
-        let key = machine.frames[current].stack[start + 1];
-        if key == Value::Null {
-            return machine.throw_implicit_exception(
-                ClassId::NullPointerException,
-                pc,
-                owns_monitor,
-            );
-        }
-        if state != STATE_SETUP {
-            return machine.throw_implicit_exception(ClassId::IoException, pc, owns_monitor);
-        }
-        return finish_call(machine, current, start, None);
-    }
-    if matches!(
-        call,
-        Call::GetRequestProperty | Call::GetType | Call::GetEncoding
-    ) {
-        return finish_call(machine, current, start, Some(Value::Null));
+        return step_set_request_property(machine, site, receiver, state);
     }
     if matches!(call, Call::OpenOutputStream | Call::OpenDataOutputStream) {
+        return open_output_stream(machine, site, receiver, call == Call::OpenDataOutputStream);
+    }
+    if state == STATE_CLOSED {
         return machine.throw_implicit_exception(ClassId::IoException, pc, owns_monitor);
     }
-    let connection_closed = state == STATE_CLOSED;
-    if matches!(
-        call,
-        Call::GetLength
-            | Call::OpenInputStream
-            | Call::OpenDataInputStream
-            | Call::GetResponseCode
-            | Call::GetResponseMessage
-            | Call::GetHeaderFieldName
-            | Call::GetHeaderFieldIndex
-            | Call::GetHeaderFieldInt
-            | Call::GetHeaderFieldDate
-            | Call::GetHeaderFieldKey
-            | Call::GetExpiration
-            | Call::GetDate
-            | Call::GetLastModified
-    ) {
-        if connection_closed {
-            return machine.throw_implicit_exception(ClassId::IoException, pc, owns_monitor);
-        }
-        if let Err(step) = ensure_connected(machine, receiver, services, pc, owns_monitor) {
-            return step;
-        }
+    if let Err(step) = ensure_connected(machine, receiver, services, pc, owns_monitor) {
+        return step;
     }
-    match call {
-        Call::GetLength => {
-            let value = byte_array_length(machine, receiver).map_or(-1, |length| length as i64);
-            finish_call(machine, current, start, Some(Value::Long(value)))
+    step_connected_call(machine, call, site, receiver)
+}
+
+fn step_metadata_getter(
+    machine: &mut IntMachine,
+    call: Call,
+    site: CallSite,
+    receiver: ObjectId,
+) -> Step {
+    let CallSite {
+        current,
+        start,
+        pc,
+        owns_monitor,
+    } = site;
+    let Some(fields) =
+        heap_object(&machine.objects, receiver).and_then(ObjectRecord::instance_fields)
+    else {
+        return fail_machine(machine, ExecutionError::InvalidHeapState);
+    };
+    if call == Call::GetRequestMethod {
+        let method_code = match fields.get(FIELD_REQUEST_METHOD) {
+            Some(Value::Int(code)) => *code,
+            _ => METHOD_GET,
+        };
+        return finish_string(machine, site, Some(method_name(method_code)));
+    }
+    if call == Call::GetRequestProperty {
+        let key_val = machine.frames[current].stack[start + 1];
+        if key_val == Value::Null {
+            return finish_call(machine, current, start, Some(Value::Null));
         }
-        Call::GetResponseCode => {
-            let value = heap_object(&machine.objects, receiver)
-                .and_then(ObjectRecord::instance_fields)
-                .and_then(|fields| fields.get(3))
-                .copied()
-                .unwrap_or(Value::Int(-1));
-            finish_call(machine, current, start, Some(value))
+        let Some(key) = read_guest_string(machine, key_val) else {
+            return fail_machine(machine, ExecutionError::InvalidHeapState);
+        };
+        let found = header_field_from_slot(machine, receiver, FIELD_REQUEST_HEADERS, &key);
+        return finish_string(machine, site, found.as_deref());
+    }
+    let url_value = fields.get(FIELD_URL).copied().unwrap_or(Value::Null);
+    if call == Call::GetUrl {
+        return finish_call(machine, current, start, Some(url_value));
+    }
+    let Some(url) = read_guest_string(machine, url_value) else {
+        return fail_machine(machine, ExecutionError::InvalidHeapState);
+    };
+    let Ok(parsed) = parse_http_url(&url) else {
+        return fail_machine(machine, ExecutionError::InvalidHeapState);
+    };
+    if call == Call::GetPort {
+        return finish_call(machine, current, start, Some(Value::Int(parsed.port)));
+    }
+    let text = match call {
+        Call::GetProtocol => Some("http"),
+        Call::GetHost => Some(parsed.host.as_str()),
+        Call::GetFile => parsed.file.as_deref(),
+        Call::GetRef => parsed.reference.as_deref(),
+        Call::GetQuery => parsed.query.as_deref(),
+        _ => return machine.throw_implicit_exception(ClassId::IoException, pc, owns_monitor),
+    };
+    finish_string(machine, site, text)
+}
+
+fn step_set_request_method(
+    machine: &mut IntMachine,
+    site: CallSite,
+    receiver: ObjectId,
+    state: i32,
+) -> Step {
+    let CallSite {
+        current,
+        start,
+        pc,
+        owns_monitor,
+    } = site;
+    let requested = machine.frames[current].stack[start + 1];
+    if requested == Value::Null {
+        return machine.throw_implicit_exception(ClassId::NullPointerException, pc, owns_monitor);
+    }
+    let output_opened = heap_object(&machine.objects, receiver)
+        .and_then(ObjectRecord::instance_fields)
+        .and_then(|fields| fields.get(FIELD_OUTPUT_OPENED))
+        .copied()
+        .unwrap_or(Value::Int(0))
+        != Value::Int(0);
+    if state != STATE_SETUP || output_opened {
+        return machine.throw_implicit_exception(ClassId::IoException, pc, owns_monitor);
+    }
+    let Some(method_str) = read_guest_string(machine, requested) else {
+        return machine.throw_implicit_exception(ClassId::IoException, pc, owns_monitor);
+    };
+    let code = match method_str.as_str() {
+        "GET" => METHOD_GET,
+        "HEAD" => METHOD_HEAD,
+        "POST" => METHOD_POST,
+        _ => return machine.throw_implicit_exception(ClassId::IoException, pc, owns_monitor),
+    };
+    let Some(fields) =
+        heap_object_mut(&mut machine.objects, receiver).and_then(ObjectRecord::instance_fields_mut)
+    else {
+        return fail_machine(machine, ExecutionError::InvalidHeapState);
+    };
+    fields[FIELD_REQUEST_METHOD] = Value::Int(code);
+    finish_call(machine, current, start, None)
+}
+
+fn step_set_request_property(
+    machine: &mut IntMachine,
+    site: CallSite,
+    receiver: ObjectId,
+    state: i32,
+) -> Step {
+    let CallSite {
+        current,
+        start,
+        pc,
+        owns_monitor,
+    } = site;
+    let key_val = machine.frames[current].stack[start + 1];
+    let val_val = machine.frames[current].stack[start + 2];
+    if key_val == Value::Null {
+        return machine.throw_implicit_exception(ClassId::NullPointerException, pc, owns_monitor);
+    }
+    let (output_opened, existing_headers_val) =
+        match heap_object(&machine.objects, receiver).and_then(ObjectRecord::instance_fields) {
+            Some(fields) => (
+                fields.get(FIELD_OUTPUT_OPENED).copied() != Some(Value::Int(0)),
+                fields
+                    .get(FIELD_REQUEST_HEADERS)
+                    .copied()
+                    .unwrap_or(Value::Null),
+            ),
+            None => return fail_machine(machine, ExecutionError::InvalidHeapState),
+        };
+    if state != STATE_SETUP || output_opened {
+        return machine.throw_implicit_exception(ClassId::IoException, pc, owns_monitor);
+    }
+    let Some(key) = read_guest_string(machine, key_val) else {
+        return machine.throw_implicit_exception(ClassId::IoException, pc, owns_monitor);
+    };
+    let value = if val_val == Value::Null {
+        None
+    } else {
+        let Some(v) = read_guest_string(machine, val_val) else {
+            return machine.throw_implicit_exception(ClassId::IoException, pc, owns_monitor);
+        };
+        Some(v)
+    };
+    let raw = match existing_headers_val {
+        Value::Object(arr_id) => machine.byte_array(arr_id),
+        _ => None,
+    };
+    let Some(updated) = update_request_property(raw, &key, value.as_deref()) else {
+        return machine.throw_implicit_exception(ClassId::IoException, pc, owns_monitor);
+    };
+    let stored = if updated.is_empty() {
+        Value::Null
+    } else {
+        match machine.install_byte_array(updated) {
+            Ok(id) => Value::Object(id),
+            Err(reason) => return fail_machine(machine, reason),
         }
-        Call::GetResponseMessage => {
-            let value = heap_object(&machine.objects, receiver)
-                .and_then(ObjectRecord::instance_fields)
-                .and_then(|fields| fields.get(4))
-                .copied()
-                .unwrap_or(Value::Null);
-            finish_call(machine, current, start, Some(value))
-        }
-        Call::GetHeaderFieldName | Call::GetHeaderFieldIndex | Call::GetHeaderFieldKey => {
-            finish_call(machine, current, start, Some(Value::Null))
-        }
-        Call::GetHeaderFieldInt => {
-            let default_value = machine.frames[current].stack[start + 2];
-            finish_call(machine, current, start, Some(default_value))
-        }
-        Call::GetHeaderFieldDate => {
-            let default_value = machine.frames[current].stack[start + 2];
-            finish_call(machine, current, start, Some(default_value))
-        }
-        Call::GetExpiration | Call::GetDate | Call::GetLastModified => {
-            finish_call(machine, current, start, Some(Value::Long(0)))
-        }
-        Call::OpenInputStream | Call::OpenDataInputStream => {
-            let fields = match heap_object(&machine.objects, receiver)
-                .and_then(ObjectRecord::instance_fields)
-            {
-                Some(fields) => fields,
-                None => return fail_machine(machine, ExecutionError::InvalidHeapState),
-            };
-            if fields.get(6) != Some(&Value::Int(0)) {
-                return machine.throw_implicit_exception(ClassId::IoException, pc, owns_monitor);
-            }
-            let Some(Value::Object(body_id)) = fields.get(5).copied() else {
-                return fail_machine(machine, ExecutionError::InvalidHeapState);
-            };
-            let body_len = match machine.byte_array(body_id) {
-                Some(bytes) => bytes.len(),
-                None => return fail_machine(machine, ExecutionError::InvalidHeapState),
-            };
-            let stream_id =
-                match machine.allocate_object(machine.midp_id(MidpClass::HttpInputStream)) {
-                    Ok(id) => id,
-                    Err(reason) => return fail_machine(machine, reason),
-                };
-            {
-                let Some(stream) = heap_object_mut(&mut machine.objects, stream_id) else {
-                    return fail_machine(machine, ExecutionError::InvalidHeapState);
-                };
-                let Some(stream_fields) = stream.instance_fields_mut() else {
-                    return fail_machine(machine, ExecutionError::InvalidHeapState);
-                };
-                stream_fields[0] = Value::Object(body_id);
-                stream_fields[1] = Value::Int(0);
-                stream_fields[2] = Value::Int(0);
-                stream_fields[3] = Value::Int(0);
-                stream.construction_complete = true;
-            }
-            let result = if call == Call::OpenDataInputStream {
-                let Some(class) = machine
-                    .program
-                    .class_environment
-                    .id_for_name(DATA_INPUT_STREAM)
-                else {
-                    return fail_machine(machine, ExecutionError::InvalidHeapState);
-                };
-                let data_id = match machine.allocate_object(class) {
-                    Ok(id) => id,
-                    Err(reason) => return fail_machine(machine, reason),
-                };
-                let Some(data) = heap_object_mut(&mut machine.objects, data_id) else {
-                    return fail_machine(machine, ExecutionError::InvalidHeapState);
-                };
-                let Some(data_fields) = data.instance_fields_mut() else {
-                    return fail_machine(machine, ExecutionError::InvalidHeapState);
-                };
-                if data_fields.len() != 1 {
-                    return fail_machine(machine, ExecutionError::InvalidHeapState);
-                }
-                data_fields[0] = Value::Object(stream_id);
-                data.construction_complete = true;
-                Value::Object(data_id)
-            } else {
-                Value::Object(stream_id)
-            };
-            let _ = body_len;
-            let Some(connection_fields) = heap_object_mut(&mut machine.objects, receiver)
-                .and_then(ObjectRecord::instance_fields_mut)
-            else {
-                return fail_machine(machine, ExecutionError::InvalidHeapState);
-            };
-            connection_fields[6] = Value::Int(1);
-            finish_call(machine, current, start, Some(result))
-        }
-        Call::Close | Call::GetUrl | Call::GetRequestMethod | Call::SetRequestMethod => {
-            fail_machine(machine, ExecutionError::UnsupportedClassOperation)
-        }
-        _ => fail_machine(machine, ExecutionError::UnsupportedClassOperation),
+    };
+    let Some(fields) =
+        heap_object_mut(&mut machine.objects, receiver).and_then(ObjectRecord::instance_fields_mut)
+    else {
+        return fail_machine(machine, ExecutionError::InvalidHeapState);
+    };
+    fields[FIELD_REQUEST_HEADERS] = stored;
+    finish_call(machine, current, start, None)
+}
+
+pub(super) fn read_guest_string(machine: &IntMachine, value: Value) -> Option<String> {
+    let units = machine.string_value(value).ok()?.as_units();
+    String::from_utf16(units).ok()
+}
+
+pub(super) fn header_field_from_slot(
+    machine: &IntMachine,
+    receiver: ObjectId,
+    slot: usize,
+    name: &str,
+) -> Option<String> {
+    let fields = heap_object(&machine.objects, receiver)?.instance_fields()?;
+    let Value::Object(arr_id) = *fields.get(slot)? else {
+        return None;
+    };
+    let raw = machine.byte_array(arr_id)?;
+    find_header_last(raw, name)
+}
+
+pub(super) fn header_entry_at(
+    machine: &IntMachine,
+    receiver: ObjectId,
+    index: usize,
+) -> Option<(String, String)> {
+    let fields = heap_object(&machine.objects, receiver)?.instance_fields()?;
+    let Value::Object(arr_id) = *fields.get(FIELD_RESPONSE_HEADERS)? else {
+        return None;
+    };
+    let raw = machine.byte_array(arr_id)?;
+    header_at(raw, index)
+}
+
+pub(super) fn finish_string(machine: &mut IntMachine, site: CallSite, text: Option<&str>) -> Step {
+    let CallSite {
+        current,
+        start,
+        pc,
+        owns_monitor,
+    } = site;
+    let Some(text) = text else {
+        return finish_call(machine, current, start, Some(Value::Null));
+    };
+    match allocate_http_string(machine, text) {
+        Ok(value) => finish_call(machine, current, start, Some(value)),
+        Err(StringFault::Guest(class)) => machine.throw_implicit_exception(class, pc, owns_monitor),
+        Err(StringFault::Host(reason)) => fail_machine(machine, reason),
     }
 }

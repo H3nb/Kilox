@@ -8,6 +8,7 @@ pub(crate) mod mascot;
 pub(crate) mod nokia;
 pub(crate) mod platform;
 pub(crate) mod registry;
+pub(crate) mod socket;
 pub(crate) mod vfs;
 
 pub(crate) use super::native_api::Renderer3dSlot;
@@ -89,6 +90,28 @@ pub(super) const BINDINGS: NativeBindings = NativeBindings {
             | NativeId::VfsReadAt
             | NativeId::VfsWriteAt
             | NativeId::VfsSync => vfs::invoke(id, machine, frame, services),
+            NativeId::HttpOutputWriteByte
+            | NativeId::HttpOutputWriteBytes
+            | NativeId::HttpOutputFlush
+            | NativeId::HttpOutputClose => {
+                crate::profile::midp_net_rms::http_connection::output::invoke_native(
+                    id, machine, frame, services,
+                )
+            }
+            NativeId::SocketOpen
+            | NativeId::SocketRead
+            | NativeId::SocketWrite
+            | NativeId::SocketFlush
+            | NativeId::SocketAvailable
+            | NativeId::SocketShutdownInput
+            | NativeId::SocketShutdownOutput
+            | NativeId::SocketClose
+            | NativeId::SocketSetOption
+            | NativeId::SocketGetOption
+            | NativeId::SocketGetAddress
+            | NativeId::SocketGetPort
+            | NativeId::SocketGetLocalAddress
+            | NativeId::SocketGetLocalPort => socket::invoke(id, machine, frame, services),
             _ => platform::invoke(id, machine, frame, feedback),
         }
     },

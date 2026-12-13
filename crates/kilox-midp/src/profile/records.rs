@@ -1,18 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 mod codec;
+mod limits;
+mod store_ops;
 
-const LEGACY_MAX_NAME_BYTES: usize = 64;
-const MAX_STORE_NAME_BYTES: usize = 128;
-const MAX_STORE_NAME_CHARS: usize = 32;
-const MAX_STORES: usize = 256;
-#[doc(hidden)]
-pub const MAX_RECORDS: usize = 256;
-#[doc(hidden)]
-pub const MAX_RECORD_BYTES: usize = 64 * 1024;
-#[doc(hidden)]
-pub const MAX_PAYLOAD_BYTES: usize = 256 * 1024;
-pub use codec::MAX_WIRE_BYTES;
+pub use limits::RecordLimits;
+
+use limits::{
+    LEGACY_MAX_NAME_BYTES, LEGACY_RECORD_HEADER_BYTES, MAX_STORE_NAME_BYTES, MAX_STORE_NAME_CHARS,
+    RECORD_HEADER_BYTES, STORE_HEADER_BYTES,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -24,99 +21,72 @@ pub enum RecordError {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct Record {
-    id: u32,
-    payload: Vec<u8>,
+pub(super) struct Record {
+    pub(super) id: u32,
+    pub(super) payload: Vec<u8>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct Store {
-    name: String,
+pub(super) struct Store {
+    pub(super) name: String,
     // Retains intentional RMS stores while hiding legacy host-probe keys.
-    rms_visible: bool,
-    next_record_id: Option<u32>,
-    version: u32,
-    modified_ms: i64,
-    records: Vec<Record>,
+    pub(super) rms_visible: bool,
+    pub(super) next_record_id: Option<u32>,
+    pub(super) version: u32,
+    pub(super) modified_ms: i64,
+    pub(super) records: Vec<Record>,
 }
 
 /// Bounded, session-owned MIDP-style named stores and byte records.
 ///
 /// The host backend accepts case-sensitive store names of 1–32 Unicode scalar
 /// values; that bound is not a verified mapping of Java UTF-16 name semantics.
-/// The session holds at most 256 stores and 256 total records, with 256 KiB of
-/// record payloads and at most 64 KiB in one record. The lower-level
+/// By default the session holds at most 256 stores and 256 total records, with
+/// 256 KiB of record payloads and at most 64 KiB in one record; hosts may opt
+/// into higher bounded ceilings via [`RecordLimits`]. The lower-level
 /// `put`/`remove` methods remain for the existing host probe; they do not model
 /// guest `RecordStore` commit or version behavior.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct SessionRecords {
-    stores: Vec<Store>,
-    record_count: usize,
-    payload_bytes: usize,
+    pub(super) stores: Vec<Store>,
+    pub(super) record_count: usize,
+    pub(super) payload_bytes: usize,
+    pub(super) limits: RecordLimits,
 }
 
 impl SessionRecords {
-    /// Creates or exposes a store, returning whether it was newly created.
-    pub fn create_store(&mut self, name: &str) -> Result<bool, RecordError> {
-        self.create_store_at(name, 0)
+    /// Creates an empty record collection enforcing the given bounded ceilings.
+    pub fn new_with_limits(limits: RecordLimits) -> Self {
+        Self {
+            stores: Vec::new(),
+            record_count: 0,
+            payload_bytes: 0,
+            limits: limits.sanitized(),
+        }
     }
 
-    pub(crate) fn create_store_at(
-        &mut self,
-        name: &str,
-        modified_ms: i64,
-    ) -> Result<bool, RecordError> {
-        validate_guest_name(name)?;
-        let insert_at = match self.store_position(name) {
-            Ok(index) => {
-                if !self.stores[index].rms_visible {
-                    self.stores[index].modified_ms = modified_ms;
-                    self.stores[index].rms_visible = true;
-                }
-                return Ok(false);
-            }
-            Err(index) => index,
-        };
-        if self.stores.len() == MAX_STORES {
+    /// Returns the active RMS quota ceilings for this session.
+    pub fn limits(&self) -> RecordLimits {
+        self.limits
+    }
+
+    /// Updates the RMS quota ceilings if all currently stored data fits within them.
+    pub fn set_limits(&mut self, limits: RecordLimits) -> Result<(), RecordError> {
+        let sanitized = limits.sanitized();
+        if self.stores.len() > sanitized.max_stores
+            || self.record_count > sanitized.max_records
+            || self.payload_bytes > sanitized.max_payload_bytes
+            || self.stores.iter().any(|store| {
+                store
+                    .records
+                    .iter()
+                    .any(|record| record.payload.len() > sanitized.max_record_bytes)
+            })
+        {
             return Err(RecordError::LimitExceeded);
         }
-
-        let mut owned_name = String::new();
-        owned_name
-            .try_reserve_exact(name.len())
-            .map_err(|_| RecordError::AllocationFailed)?;
-        owned_name.push_str(name);
-        self.stores
-            .try_reserve(1)
-            .map_err(|_| RecordError::AllocationFailed)?;
-        self.stores.insert(
-            insert_at,
-            Store {
-                name: owned_name,
-                rms_visible: true,
-                next_record_id: Some(1),
-                version: 1,
-                modified_ms,
-                records: Vec::new(),
-            },
-        );
-        Ok(true)
-    }
-
-    /// Removes a store and all its records. Returns false if the name is absent.
-    pub fn delete_store(&mut self, name: &str) -> Result<bool, RecordError> {
-        validate_guest_name(name)?;
-        let Ok(index) = self.store_position(name) else {
-            return Ok(false);
-        };
-        let store = self.stores.remove(index);
-        self.record_count -= store.records.len();
-        self.payload_bytes -= store
-            .records
-            .iter()
-            .map(|record| record.payload.len())
-            .sum::<usize>();
-        Ok(true)
+        self.limits = sanitized;
+        Ok(())
     }
 
     /// Lists RMS-visible names in bytewise name order, excluding host-probe keys.
@@ -127,7 +97,7 @@ impl SessionRecords {
             .map(|store| store.name.as_str())
     }
 
-    fn store(&self, name: &str) -> Result<&Store, RecordError> {
+    pub(super) fn store(&self, name: &str) -> Result<&Store, RecordError> {
         validate_guest_name(name)?;
         self.store_position(name)
             .map(|i| &self.stores[i])
@@ -160,7 +130,9 @@ impl SessionRecords {
 
     /// Returns remaining payload bytes available under the session RMS quota.
     pub fn size_available(&self) -> usize {
-        MAX_PAYLOAD_BYTES.saturating_sub(self.payload_bytes)
+        self.limits
+            .max_payload_bytes
+            .saturating_sub(self.payload_bytes)
     }
 
     pub fn get(&self, store: &str, id: u32) -> Option<&[u8]> {
@@ -217,132 +189,13 @@ impl SessionRecords {
             .filter(|id| *id <= i32::MAX as u32)
             .ok_or(RecordError::LimitExceeded)
     }
-
-    /// Adds a byte record with a monotonically increasing, never-reused ID.
-    ///
-    /// The update is atomic within this in-memory session. Durable commit is
-    /// still controlled explicitly by the host's `RecordSlot` save operation.
-    pub fn add_record(&mut self, name: &str, payload: &[u8]) -> Result<u32, RecordError> {
-        self.add_record_at(name, payload, 0)
-    }
-
-    pub(crate) fn add_record_at(
-        &mut self,
-        name: &str,
-        payload: &[u8],
-        modified_ms: i64,
-    ) -> Result<u32, RecordError> {
-        validate_guest_name(name)?;
-        let store_index = self
-            .store_position(name)
-            .map_err(|_| RecordError::InvalidKey)?;
-        let store = &self.stores[store_index];
-        let id = store
-            .next_record_id
-            .filter(|id| *id <= i32::MAX as u32)
-            .ok_or(RecordError::LimitExceeded)?;
-        self.check_new_payload(payload.len())?;
-        let next_version = next_version(store.version)?;
-
-        let mut data = Vec::new();
-        data.try_reserve_exact(payload.len())
-            .map_err(|_| RecordError::AllocationFailed)?;
-        data.extend_from_slice(payload);
-        self.stores[store_index]
-            .records
-            .try_reserve(1)
-            .map_err(|_| RecordError::AllocationFailed)?;
-        let Err(insertion) = record_position(&self.stores[store_index], id) else {
-            return Err(RecordError::InvalidKey);
-        };
-        self.stores[store_index]
-            .records
-            .insert(insertion, Record { id, payload: data });
-        self.stores[store_index].rms_visible = true;
-        self.stores[store_index].next_record_id = next_id_after(id);
-        self.stores[store_index].version = next_version;
-        self.stores[store_index].modified_ms = modified_ms;
-        self.record_count += 1;
-        self.payload_bytes += payload.len();
-        Ok(id)
-    }
-
-    /// Replaces an existing record and increments the store version.
-    pub fn set_record(&mut self, name: &str, id: u32, payload: &[u8]) -> Result<(), RecordError> {
-        self.set_record_at(name, id, payload, 0)
-    }
-
-    pub(crate) fn set_record_at(
-        &mut self,
-        name: &str,
-        id: u32,
-        payload: &[u8],
-        modified_ms: i64,
-    ) -> Result<(), RecordError> {
-        validate_guest_name(name)?;
-        if id == 0 {
-            return Err(RecordError::InvalidKey);
-        }
-        let store_index = self
-            .store_position(name)
-            .map_err(|_| RecordError::InvalidKey)?;
-        let record_index =
-            record_position(&self.stores[store_index], id).map_err(|_| RecordError::InvalidKey)?;
-        let previous_bytes = self.stores[store_index].records[record_index].payload.len();
-        if payload.len() > MAX_RECORD_BYTES
-            || self.payload_bytes - previous_bytes + payload.len() > MAX_PAYLOAD_BYTES
-        {
-            return Err(RecordError::LimitExceeded);
-        }
-        let next_version = next_version(self.stores[store_index].version)?;
-        let mut data = Vec::new();
-        data.try_reserve_exact(payload.len())
-            .map_err(|_| RecordError::AllocationFailed)?;
-        data.extend_from_slice(payload);
-        self.stores[store_index].records[record_index].payload = data;
-        self.stores[store_index].rms_visible = true;
-        self.stores[store_index].version = next_version;
-        self.stores[store_index].modified_ms = modified_ms;
-        self.payload_bytes = self.payload_bytes - previous_bytes + payload.len();
-        Ok(())
-    }
-
-    /// Deletes an existing record without making its ID available again.
-    pub fn delete_record(&mut self, name: &str, id: u32) -> Result<(), RecordError> {
-        self.delete_record_at(name, id, 0)
-    }
-
-    pub(crate) fn delete_record_at(
-        &mut self,
-        name: &str,
-        id: u32,
-        modified_ms: i64,
-    ) -> Result<(), RecordError> {
-        validate_guest_name(name)?;
-        if id == 0 {
-            return Err(RecordError::InvalidKey);
-        }
-        let store_index = self
-            .store_position(name)
-            .map_err(|_| RecordError::InvalidKey)?;
-        let record_index =
-            record_position(&self.stores[store_index], id).map_err(|_| RecordError::InvalidKey)?;
-        let next_version = next_version(self.stores[store_index].version)?;
-        let record = self.stores[store_index].records.remove(record_index);
-        self.stores[store_index].rms_visible = true;
-        self.stores[store_index].version = next_version;
-        self.stores[store_index].modified_ms = modified_ms;
-        self.record_count -= 1;
-        self.payload_bytes -= record.payload.len();
-        Ok(())
-    }
 }
 
-fn valid_legacy_name(name: &str) -> bool {
+pub(super) fn valid_legacy_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= LEGACY_MAX_NAME_BYTES && !name.contains('\0')
 }
 
-fn validate_guest_name(name: &str) -> Result<(), RecordError> {
+pub(super) fn validate_guest_name(name: &str) -> Result<(), RecordError> {
     if name.is_empty() || name.len() > MAX_STORE_NAME_BYTES {
         return Err(RecordError::InvalidKey);
     }
@@ -352,29 +205,29 @@ fn validate_guest_name(name: &str) -> Result<(), RecordError> {
     Ok(())
 }
 
-fn record_position(store: &Store, id: u32) -> Result<usize, usize> {
+pub(super) fn record_position(store: &Store, id: u32) -> Result<usize, usize> {
     store.records.binary_search_by_key(&id, |record| record.id)
 }
 
-fn next_id_after(id: u32) -> Option<u32> {
+pub(super) fn next_id_after(id: u32) -> Option<u32> {
     id.checked_add(1)
 }
 
-fn advance_next(current: Option<u32>, id: u32) -> Option<u32> {
+pub(super) fn advance_next(current: Option<u32>, id: u32) -> Option<u32> {
     match current {
         Some(next) if id >= next => next_id_after(id),
         _ => current,
     }
 }
 
-fn next_after_max_record(store: &Store) -> Option<u32> {
+pub(super) fn next_after_max_record(store: &Store) -> Option<u32> {
     store
         .records
         .last()
         .and_then(|record| next_id_after(record.id))
 }
 
-fn next_version(version: u32) -> Result<u32, RecordError> {
+pub(super) fn next_version(version: u32) -> Result<u32, RecordError> {
     version
         .checked_add(1)
         .filter(|next| *next <= i32::MAX as u32)

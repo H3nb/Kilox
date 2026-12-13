@@ -6,8 +6,10 @@ use std::borrow::Cow;
 
 use sha2::{Digest, Sha256};
 
-use crate::records::SessionRecords;
-use kilox_host::{HttpTransport, PlatformRequest, PlatformRequestPolicy, RecordStorage};
+use crate::records::{RecordLimits, SessionRecords};
+use kilox_host::{
+    HttpTransport, PlatformRequest, PlatformRequestPolicy, RecordStorage, SocketTransport,
+};
 
 use crate::archive::{
     ArchiveError, ManifestError, ManifestMain, OwnedPackageArchive, PackageArchive,
@@ -59,6 +61,7 @@ pub struct HeadlessSession {
     pub(super) wall_clock: Option<WallClock>,
     pub(super) streams: ResourceStreams,
     pub(super) http_transport: Option<Box<dyn HttpTransport + Send>>,
+    pub(super) socket_transport: Option<Box<dyn SocketTransport>>,
     pub(super) platform_request_policy: Option<Box<dyn PlatformRequestPolicy + Send>>,
     pub(super) device_feedback: Option<Box<dyn kilox_host::DeviceFeedback>>,
     pub(super) host_clipboard: Option<Box<dyn kilox_host::HostClipboard>>,
@@ -92,6 +95,7 @@ macro_rules! service_state {
             timeline: &mut $s.timeline,
             wall_clock: $s.wall_clock,
             http_transport: $s.http_transport.as_deref_mut(),
+            socket_transport: $s.socket_transport.as_deref_mut(),
             platform_request_policy: $s.platform_request_policy.as_deref(),
             device_feedback: $s.device_feedback.as_deref(),
             host_clipboard: $s.host_clipboard.as_deref(),
@@ -184,7 +188,14 @@ impl HeadlessSession {
         )
         .map_err(SessionError::Program)?;
         let app_properties = Self::manifest_properties(&borrowed, &program)?;
-        Self::from_midlet_program(archive, program, surface, limits.heap, app_properties)
+        Self::from_midlet_program(
+            archive,
+            program,
+            surface,
+            limits.heap,
+            limits.records,
+            app_properties,
+        )
     }
 
     fn manifest_properties(
@@ -207,6 +218,7 @@ impl HeadlessSession {
         receiver_class: &[u8],
         surface: Surface,
         heap_limits: MidletHeapLimits,
+        record_limits: RecordLimits,
         manifest: &ManifestMain,
         descriptor: Option<&ApplicationDescriptor<'_>>,
     ) -> Result<Self, SessionError> {
@@ -222,7 +234,14 @@ impl HeadlessSession {
             AppProperties::default()
         };
         let owned = OwnedPackageArchive::from_borrowed(archive);
-        Self::from_midlet_program(owned, program, surface, heap_limits, app_properties)
+        Self::from_midlet_program(
+            owned,
+            program,
+            surface,
+            heap_limits,
+            record_limits,
+            app_properties,
+        )
     }
 
     fn from_midlet_program(
@@ -230,10 +249,17 @@ impl HeadlessSession {
         program: IntProgram,
         surface: Surface,
         heap_limits: MidletHeapLimits,
+        record_limits: RecordLimits,
         app_properties: AppProperties,
     ) -> Result<Self, SessionError> {
-        let mut session =
-            Self::from_archive_with_limits(archive, program, surface, heap_limits, app_properties)?;
+        let mut session = Self::from_archive_with_limits(
+            archive,
+            program,
+            surface,
+            heap_limits,
+            record_limits,
+            app_properties,
+        )?;
         session
             .scheduler
             .set_quantum(crate::execution::MIDLET_SCHEDULER_QUANTUM);
@@ -251,6 +277,7 @@ impl HeadlessSession {
             program,
             surface,
             MidletHeapLimits::default(),
+            RecordLimits::default(),
             app_properties,
         )
     }
@@ -260,6 +287,7 @@ impl HeadlessSession {
         program: IntProgram,
         surface: Surface,
         heap_limits: MidletHeapLimits,
+        record_limits: RecordLimits,
         app_properties: AppProperties,
     ) -> Result<Self, SessionError> {
         let mut scheduler = SchedulerMachine::new_with_heap_limits(program, heap_limits)
@@ -279,12 +307,13 @@ impl HeadlessSession {
             aac_playback_supported: None,
             scheduler,
             surface,
-            records: SessionRecords::default(),
+            records: SessionRecords::new_with_limits(record_limits),
             record_storage: None,
             timeline: SessionTimeline::default(),
             wall_clock,
             streams: ResourceStreams::default(),
             http_transport: None,
+            socket_transport: None,
             platform_request_policy: None,
             device_feedback: None,
             host_clipboard: None,
@@ -476,7 +505,11 @@ impl HeadlessSession {
         if self.scheduler.has_open_record_stores() {
             return Err(RecordSlotError::RecordsInUse);
         }
-        let Some(records) = super::record_slot::load_from_storage(storage, &self.package_digest)?
+        let Some(records) = super::record_slot::load_from_storage(
+            storage,
+            &self.package_digest,
+            self.records.limits(),
+        )?
         else {
             return Ok(false);
         };
@@ -507,8 +540,11 @@ impl HeadlessSession {
         if self.scheduler.has_open_record_stores() {
             return Err(RecordSlotError::RecordsInUse);
         }
-        let candidate =
-            super::record_slot::load_from_storage(storage.as_ref(), &self.package_digest)?;
+        let candidate = super::record_slot::load_from_storage(
+            storage.as_ref(),
+            &self.package_digest,
+            self.records.limits(),
+        )?;
         let loaded = candidate.is_some();
         if let Some(records) = candidate {
             self.records = records;

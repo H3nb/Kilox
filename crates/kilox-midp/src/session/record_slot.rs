@@ -9,12 +9,15 @@ use crate::profile::extensions::*;
 use kilox_host::storage::FileRecordStorage;
 use kilox_host::{RecordStorage, RecordStorageError};
 
-use crate::records::{RecordError, SessionRecords, MAX_WIRE_BYTES};
+use crate::records::{RecordError, RecordLimits, SessionRecords};
 
 const MAGIC: &[u8; 8] = b"J2MREC\0\0";
 const VERSION: u16 = 1;
 const HEADER_BYTES: usize = 42;
-const MAX_FILE_BYTES: usize = HEADER_BYTES + MAX_WIRE_BYTES + 4;
+
+const fn max_file_bytes(limits: RecordLimits) -> usize {
+    HEADER_BYTES + limits.max_wire_bytes() + 4
+}
 
 #[derive(Debug)]
 #[non_exhaustive]
@@ -58,7 +61,14 @@ pub struct RecordSlot(FileRecordStorage);
 #[cfg(feature = "fs")]
 impl RecordSlot {
     pub fn open(directory: &Path) -> Result<Self, RecordSlotError> {
-        FileRecordStorage::try_open(directory, MAX_FILE_BYTES)?
+        Self::open_with_limits(directory, RecordLimits::default())
+    }
+
+    pub fn open_with_limits(
+        directory: &Path,
+        limits: RecordLimits,
+    ) -> Result<Self, RecordSlotError> {
+        FileRecordStorage::try_open(directory, max_file_bytes(limits))?
             .map(Self)
             .ok_or(RecordSlotError::Busy)
     }
@@ -78,11 +88,12 @@ impl RecordStorage for RecordSlot {
 pub(super) fn load_from_storage(
     storage: &dyn RecordStorage,
     digest: &[u8; 32],
+    limits: RecordLimits,
 ) -> Result<Option<SessionRecords>, RecordSlotError> {
     let Some(bytes) = storage.load()? else {
         return Ok(None);
     };
-    decode(&bytes, digest).map(Some)
+    decode(&bytes, digest, limits).map(Some)
 }
 
 pub(super) fn save_to_storage(
@@ -91,7 +102,7 @@ pub(super) fn save_to_storage(
     records: &SessionRecords,
 ) -> Result<(), RecordSlotError> {
     // Refuse to overwrite a damaged blob or a slot belonging to another package.
-    load_from_storage(storage, digest)?;
+    load_from_storage(storage, digest, records.limits())?;
     let mut bytes = Vec::new();
     bytes
         .try_reserve_exact(HEADER_BYTES + records.wire_len() + 4)
@@ -104,8 +115,12 @@ pub(super) fn save_to_storage(
     storage.save(&bytes).map_err(RecordSlotError::from)
 }
 
-fn decode(bytes: &[u8], digest: &[u8; 32]) -> Result<SessionRecords, RecordSlotError> {
-    if bytes.len() > MAX_FILE_BYTES {
+fn decode(
+    bytes: &[u8],
+    digest: &[u8; 32],
+    limits: RecordLimits,
+) -> Result<SessionRecords, RecordSlotError> {
+    if bytes.len() > max_file_bytes(limits) {
         return Err(RecordSlotError::InvalidImage);
     }
     let (body, checksum) = bytes
@@ -126,5 +141,5 @@ fn decode(bytes: &[u8], digest: &[u8; 32]) -> Result<SessionRecords, RecordSlotE
     if &header[10..] != digest {
         return Err(RecordSlotError::PackageMismatch);
     }
-    SessionRecords::decode(records).map_err(RecordSlotError::Records)
+    SessionRecords::decode_with_limits(records, limits).map_err(RecordSlotError::Records)
 }

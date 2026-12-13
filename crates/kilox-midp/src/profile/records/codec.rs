@@ -1,23 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{
     advance_next, next_after_max_record, next_id_after, record_position, valid_legacy_name,
-    validate_guest_name, Record, RecordError, Store, LEGACY_MAX_NAME_BYTES, MAX_PAYLOAD_BYTES,
-    MAX_RECORDS, MAX_RECORD_BYTES, MAX_STORES, MAX_STORE_NAME_BYTES,
+    validate_guest_name, Record, RecordError, RecordLimits, Store, LEGACY_MAX_NAME_BYTES,
+    LEGACY_RECORD_HEADER_BYTES, MAX_STORE_NAME_BYTES, RECORD_HEADER_BYTES, STORE_HEADER_BYTES,
 };
 
-const LEGACY_RECORD_HEADER_BYTES: usize = 1 + 4 + 4;
-const STORE_HEADER_BYTES: usize = 2 + MAX_STORE_NAME_BYTES + 4 + 4 + 1 + 2;
-const RECORD_HEADER_BYTES: usize = 4 + 4;
 const TIMED_MAGIC: &[u8; 4] = b"RMS\x03";
 const WIRE_MAGIC: &[u8; 4] = b"RMS\x02";
-const LEGACY_MAX_WIRE_BYTES: usize =
-    2 + MAX_RECORDS * (LEGACY_RECORD_HEADER_BYTES + LEGACY_MAX_NAME_BYTES) + MAX_PAYLOAD_BYTES;
-#[doc(hidden)]
-pub const MAX_WIRE_BYTES: usize = 4
-    + 2
-    + MAX_STORES * (STORE_HEADER_BYTES + 8)
-    + MAX_RECORDS * RECORD_HEADER_BYTES
-    + MAX_PAYLOAD_BYTES;
 
 impl super::SessionRecords {
     /// Inserts or replaces a record for the existing low-level host probe.
@@ -36,9 +25,12 @@ impl super::SessionRecords {
             }
             _ => 0,
         };
-        if payload.len() > MAX_RECORD_BYTES
-            || self.payload_bytes - replaced_bytes + payload.len() > MAX_PAYLOAD_BYTES
-            || existing_record.is_none() && self.record_count == MAX_RECORDS
+        let next_payload_bytes = (self.payload_bytes - replaced_bytes)
+            .checked_add(payload.len())
+            .ok_or(RecordError::LimitExceeded)?;
+        if payload.len() > self.limits.max_record_bytes
+            || next_payload_bytes > self.limits.max_payload_bytes
+            || existing_record.is_none() && self.record_count >= self.limits.max_records
         {
             return Err(RecordError::LimitExceeded);
         }
@@ -56,7 +48,7 @@ impl super::SessionRecords {
                         advance_next(self.stores[store_index].next_record_id, id);
                 }
                 Err(position) => {
-                    if self.stores[store_index].records.len() == MAX_RECORDS {
+                    if self.stores[store_index].records.len() >= self.limits.max_records {
                         return Err(RecordError::LimitExceeded);
                     }
                     self.stores[store_index]
@@ -72,7 +64,7 @@ impl super::SessionRecords {
                 }
             },
             Err(store_insert) => {
-                if self.stores.len() == MAX_STORES {
+                if self.stores.len() >= self.limits.max_stores {
                     return Err(RecordError::LimitExceeded);
                 }
                 let mut owned_store = String::new();
@@ -102,7 +94,7 @@ impl super::SessionRecords {
                 self.record_count += 1;
             }
         }
-        self.payload_bytes = self.payload_bytes - replaced_bytes + payload.len();
+        self.payload_bytes = next_payload_bytes;
         Ok(())
     }
 
@@ -119,9 +111,13 @@ impl super::SessionRecords {
     }
 
     pub(super) fn check_new_payload(&self, payload_len: usize) -> Result<(), RecordError> {
-        if payload_len > MAX_RECORD_BYTES
-            || self.payload_bytes + payload_len > MAX_PAYLOAD_BYTES
-            || self.record_count == MAX_RECORDS
+        let next_payload_bytes = self
+            .payload_bytes
+            .checked_add(payload_len)
+            .ok_or(RecordError::LimitExceeded)?;
+        if payload_len > self.limits.max_record_bytes
+            || next_payload_bytes > self.limits.max_payload_bytes
+            || self.record_count >= self.limits.max_records
         {
             return Err(RecordError::LimitExceeded);
         }
@@ -219,7 +215,7 @@ impl super::SessionRecords {
     /// Keep the live payloads independent until the host accepts the commit.
     #[doc(hidden)]
     pub fn staged_clone(&self) -> Result<Self, RecordError> {
-        if self.wire_len() > MAX_WIRE_BYTES {
+        if self.wire_len() > self.limits.max_wire_bytes() {
             return Err(RecordError::LimitExceeded);
         }
         let mut stores = Vec::new();
@@ -255,31 +251,39 @@ impl super::SessionRecords {
             stores,
             record_count: self.record_count,
             payload_bytes: self.payload_bytes,
+            limits: self.limits,
         })
     }
 
     #[doc(hidden)]
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordError> {
-        if bytes.len() > MAX_WIRE_BYTES {
+        Self::decode_with_limits(bytes, RecordLimits::default())
+    }
+
+    /// Decodes an RMS wire image while enforcing the provided bounded `limits`.
+    #[doc(hidden)]
+    pub fn decode_with_limits(bytes: &[u8], limits: RecordLimits) -> Result<Self, RecordError> {
+        let limits = limits.sanitized();
+        if bytes.len() > limits.max_wire_bytes() {
             return Err(RecordError::LimitExceeded);
         }
         if let Some(data) = bytes.strip_prefix(TIMED_MAGIC) {
-            Self::decode_stores(data, true)
+            Self::decode_stores(data, true, limits)
         } else if let Some(data) = bytes.strip_prefix(WIRE_MAGIC) {
-            Self::decode_stores(data, false)
-        } else if bytes.len() <= LEGACY_MAX_WIRE_BYTES {
-            Self::decode_legacy(bytes)
+            Self::decode_stores(data, false, limits)
+        } else if bytes.len() <= limits.legacy_max_wire_bytes() {
+            Self::decode_legacy(bytes, limits)
         } else {
             Err(RecordError::LimitExceeded)
         }
     }
 
-    fn decode_legacy(mut bytes: &[u8]) -> Result<Self, RecordError> {
+    fn decode_legacy(mut bytes: &[u8], limits: RecordLimits) -> Result<Self, RecordError> {
         let count = usize::from(u16::from_be_bytes(read(&mut bytes)?));
-        if count > MAX_RECORDS {
+        if count > limits.max_records {
             return Err(RecordError::LimitExceeded);
         }
-        let mut result = Self::default();
+        let mut result = Self::new_with_limits(limits);
         let mut previous: Option<(String, u32)> = None;
         for _ in 0..count {
             let [name_len] = read(&mut bytes)?;
@@ -314,12 +318,16 @@ impl super::SessionRecords {
         Ok(result)
     }
 
-    fn decode_stores(mut bytes: &[u8], timed: bool) -> Result<Self, RecordError> {
+    fn decode_stores(
+        mut bytes: &[u8],
+        timed: bool,
+        limits: RecordLimits,
+    ) -> Result<Self, RecordError> {
         let store_count = usize::from(u16::from_be_bytes(read(&mut bytes)?));
-        if store_count > MAX_STORES {
+        if store_count > limits.max_stores {
             return Err(RecordError::LimitExceeded);
         }
-        let mut result = Self::default();
+        let mut result = Self::new_with_limits(limits);
         result
             .stores
             .try_reserve_exact(store_count)
@@ -366,7 +374,7 @@ impl super::SessionRecords {
                 return Err(RecordError::InvalidImage);
             }
             let count = usize::from(u16::from_be_bytes(read(&mut bytes)?));
-            if result.record_count + count > MAX_RECORDS {
+            if result.record_count.saturating_add(count) > limits.max_records {
                 return Err(RecordError::LimitExceeded);
             }
             if !rms_visible && count == 0 {
@@ -381,8 +389,11 @@ impl super::SessionRecords {
                 let id = u32::from_be_bytes(read(&mut bytes)?);
                 let len = usize::try_from(u32::from_be_bytes(read(&mut bytes)?))
                     .map_err(|_| RecordError::InvalidImage)?;
-                if id == 0 || id <= previous_id || len > MAX_RECORD_BYTES {
+                if id == 0 || id <= previous_id {
                     return Err(RecordError::InvalidImage);
+                }
+                if len > limits.max_record_bytes {
+                    return Err(RecordError::LimitExceeded);
                 }
                 let (payload, rest) = bytes
                     .split_at_checked(len)
@@ -391,8 +402,11 @@ impl super::SessionRecords {
                 if next_record_id.is_some_and(|next| next <= id) {
                     return Err(RecordError::InvalidImage);
                 }
-                result.payload_bytes += len;
-                if result.payload_bytes > MAX_PAYLOAD_BYTES {
+                result.payload_bytes = result
+                    .payload_bytes
+                    .checked_add(len)
+                    .ok_or(RecordError::LimitExceeded)?;
+                if result.payload_bytes > limits.max_payload_bytes {
                     return Err(RecordError::LimitExceeded);
                 }
                 let mut owned_payload = Vec::new();

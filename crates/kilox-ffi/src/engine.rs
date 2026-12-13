@@ -9,8 +9,9 @@ use kilox::session::{MidletError, MidletRuntime, RecordStorage};
 use kilox::snapshot::SnapshotError;
 use kilox_audio::{AudioMixer, AudioRenderer, PlaybackFailure};
 use kilox_host::{
-    DeviceFeedback, HostClipboard, KeyInput, MultiPointerInput, PlatformRequest,
-    PlatformRequestError, PlatformRequestPolicy, Point, PointerInput, Surface, TimedInput,
+    DeviceFeedback, HostClipboard, HttpTransport, KeyInput, MultiPointerInput, PlatformRequest,
+    PlatformRequestError, PlatformRequestPolicy, Point, PointerInput, SocketTransport, Surface,
+    TimedInput,
 };
 
 use crate::types::{EngineState, FfiError, FrameStep, PointerAction};
@@ -78,6 +79,26 @@ impl KiloxEngine {
     /// Removes any attached clipboard callback.
     pub fn clear_clipboard(&mut self) {
         self.runtime.clear_clipboard();
+    }
+
+    /// Installs an explicit host-provided HTTP transport for `HttpConnection`.
+    pub fn set_http_transport(&mut self, transport: impl HttpTransport + 'static) {
+        self.runtime.set_http_transport(transport);
+    }
+
+    /// Removes any attached HTTP transport.
+    pub fn clear_http_transport(&mut self) {
+        self.runtime.clear_http_transport();
+    }
+
+    /// Installs an explicit host-provided client socket transport for `socket://host:port`.
+    pub fn set_socket_transport(&mut self, transport: impl SocketTransport + 'static) {
+        self.runtime.set_socket_transport(transport);
+    }
+
+    /// Removes any attached socket transport.
+    pub fn clear_socket_transport(&mut self) {
+        self.runtime.clear_socket_transport();
     }
 
     /// Returns the latest guest platform request awaiting an after-exit decision.

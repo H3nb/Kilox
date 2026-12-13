@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Explicit host-provided HTTP transport contracts (no ambient networking in VM core).
+//! Explicit host-provided HTTP and socket transport contracts (no ambient networking in VM core).
 
 use std::time::Duration;
 
@@ -8,20 +8,23 @@ use std::time::Duration;
 /// The adapter must enforce the `timeout` from entry to `perform` and cap the
 /// buffered response at `max_response_bytes`. It owns the clock and transport,
 /// must release native resources before returning, and must not re-enter the VM.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HttpRequest {
     pub method: &'static str,
     pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
     pub max_response_bytes: usize,
     pub timeout: Duration,
 }
 
 /// Fully buffered, native-resource-free HTTP response returned to the VM.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HttpResponse {
     /// `None` represents a response whose status line could not be parsed.
     pub status_code: Option<u16>,
     pub status_message: Option<String>,
+    pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
 }
 
@@ -55,4 +58,135 @@ pub trait HttpTransport: Send {
 
     /// Perform the bounded request and return the complete response.
     fn perform(&mut self, request: &HttpRequest) -> Result<HttpResponse, HttpTransportError>;
+}
+
+/// Opaque handle identifying a host-managed stream socket opened via [`SocketTransport`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SocketHandle(pub u64);
+
+/// Bounded client socket connection request (`socket://host:port`) issued by the VM.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SocketOpenRequest {
+    pub host: String,
+    pub port: u16,
+    pub timeout: Duration,
+}
+
+/// MIDP 2.0 `SocketConnection` option identifier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SocketOption {
+    /// `SocketConnection.DELAY` (0): disable (`0`) or enable (non-zero) Nagle's algorithm.
+    Delay,
+    /// `SocketConnection.LINGER` (1): linger time in seconds (`0` disables linger).
+    Linger,
+    /// `SocketConnection.KEEPALIVE` (2): disable (`0`) or enable (non-zero) keep-alive.
+    KeepAlive,
+    /// `SocketConnection.RCVBUF` (3): receive buffer size hint in bytes (`> 0`).
+    RcvBuf,
+    /// `SocketConnection.SNDBUF` (4): send buffer size hint in bytes (`> 0`).
+    SndBuf,
+}
+
+/// Current host policy for the MIDP socket permission before opening a connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SocketPermission {
+    Allowed,
+    Denied,
+    Unknown,
+}
+
+/// Failure reported by an explicitly attached socket transport.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SocketTransportError {
+    /// The host policy denied opening or using this socket.
+    Denied,
+    /// The socket operation reached its configured deadline.
+    TimedOut,
+    /// The socket or stream side is already closed or invalid.
+    Closed,
+    /// The socket option or value was rejected as invalid.
+    InvalidOption,
+    /// The host transport does not support this socket option.
+    UnsupportedOption,
+    /// A transport or I/O error occurred.
+    Failed,
+}
+
+/// Explicit host-provided client stream socket transport for `socket://host:port`.
+///
+/// There is no ambient network fallback. The host owns all underlying OS or
+/// virtual socket resources, enforces timeouts and quotas, and releases
+/// resources on `close` or `Drop`.
+pub trait SocketTransport: Send {
+    /// Defaults to unknown because an adapter may decide per destination.
+    fn permission(&self) -> SocketPermission {
+        SocketPermission::Unknown
+    }
+
+    /// Opens a client stream socket to `request.host:request.port`.
+    fn open(&mut self, request: &SocketOpenRequest) -> Result<SocketHandle, SocketTransportError>;
+
+    /// Reads up to `buf.len()` bytes from the socket. Returning `0` signals EOF.
+    fn read(&mut self, handle: SocketHandle, buf: &mut [u8])
+        -> Result<usize, SocketTransportError>;
+
+    /// Writes up to `data.len()` bytes to the socket and returns the count written.
+    fn write(&mut self, handle: SocketHandle, data: &[u8]) -> Result<usize, SocketTransportError>;
+
+    /// Flushes any buffered outbound bytes on the socket.
+    fn flush(&mut self, _handle: SocketHandle) -> Result<(), SocketTransportError> {
+        Ok(())
+    }
+
+    /// Returns the number of bytes immediately readable without blocking.
+    fn available(&mut self, _handle: SocketHandle) -> Result<usize, SocketTransportError> {
+        Ok(0)
+    }
+
+    /// Shuts down the inbound half of a duplex socket when the input stream closes.
+    fn shutdown_input(&mut self, _handle: SocketHandle) -> Result<(), SocketTransportError> {
+        Ok(())
+    }
+
+    /// Shuts down the outbound half of a duplex socket when the output stream closes.
+    fn shutdown_output(&mut self, _handle: SocketHandle) -> Result<(), SocketTransportError> {
+        Ok(())
+    }
+
+    /// Closes the socket handle and releases any host-side resources.
+    fn close(&mut self, handle: SocketHandle) -> Result<(), SocketTransportError>;
+
+    /// Applies a MIDP `SocketConnection` option hint.
+    fn set_option(
+        &mut self,
+        _handle: SocketHandle,
+        _option: SocketOption,
+        _value: i32,
+    ) -> Result<(), SocketTransportError> {
+        Err(SocketTransportError::UnsupportedOption)
+    }
+
+    /// Queries a MIDP `SocketConnection` option (`Ok(None)` reports `-1` to the guest).
+    fn get_option(
+        &mut self,
+        _handle: SocketHandle,
+        _option: SocketOption,
+    ) -> Result<Option<i32>, SocketTransportError> {
+        Ok(None)
+    }
+
+    /// Returns the remote address string (`SocketConnection.getAddress`).
+    fn remote_address(&self, handle: SocketHandle) -> Result<String, SocketTransportError>;
+
+    /// Returns the remote port (`SocketConnection.getPort`).
+    fn remote_port(&self, handle: SocketHandle) -> Result<u16, SocketTransportError>;
+
+    /// Returns the local address string (`SocketConnection.getLocalAddress`).
+    fn local_address(&self, handle: SocketHandle) -> Result<String, SocketTransportError>;
+
+    /// Returns the local port (`SocketConnection.getLocalPort`).
+    fn local_port(&self, handle: SocketHandle) -> Result<u16, SocketTransportError>;
 }

@@ -2,9 +2,10 @@
 
 #[allow(unused_imports)]
 use crate::profile::extensions::*;
+use crate::records::{RecordError, RecordLimits};
 use kilox_host::{
     HttpTransport, KeyInput, MultiPointerInput, PlatformRequest, PlatformRequestDisposition,
-    PlatformRequestError, PlatformRequestPolicy, PointerInput, TimedInput,
+    PlatformRequestError, PlatformRequestPolicy, PointerInput, SocketTransport, TimedInput,
 };
 
 use crate::execution::{
@@ -18,16 +19,41 @@ use super::timeline::{SessionTimeline, TimelineError};
 use super::wall_clock::WallClock;
 
 impl HeadlessSession {
+    /// Updates the session's RMS quota ceilings if all currently stored records fit.
+    pub fn set_record_limits(&mut self, limits: RecordLimits) -> Result<(), RecordError> {
+        self.records.set_limits(limits)
+    }
+
     /// Attaches an explicit, synchronous HTTP adapter. No transport is used
     /// unless the embedding calls this method.
     pub fn set_http_transport<T: HttpTransport + 'static>(&mut self, transport: T) {
         self.http_transport = Some(Box::new(transport));
     }
 
+    /// Attaches a boxed explicit, synchronous HTTP adapter.
+    pub fn set_http_transport_box(&mut self, transport: Box<dyn HttpTransport + Send>) {
+        self.http_transport = Some(transport);
+    }
+
     /// Removes the explicit HTTP adapter. Buffered guest responses remain
     /// usable; an unopened HTTP connection will be denied when it first sends.
     pub fn clear_http_transport(&mut self) {
         self.http_transport = None;
+    }
+
+    /// Attaches an explicit host-provided socket transport for `socket://host:port`.
+    pub fn set_socket_transport<T: SocketTransport + 'static>(&mut self, transport: T) {
+        self.socket_transport = Some(Box::new(transport));
+    }
+
+    /// Attaches a boxed host-provided socket transport for `socket://host:port`.
+    pub fn set_socket_transport_box(&mut self, transport: Box<dyn SocketTransport>) {
+        self.socket_transport = Some(transport);
+    }
+
+    /// Removes the explicit socket transport. New `socket://` connections will be denied.
+    pub fn clear_socket_transport(&mut self) {
+        self.socket_transport = None;
     }
 
     /// Sets the nonblocking classifier and concurrent-request ingress adapter.

@@ -7,7 +7,8 @@ use std::borrow::Cow;
 use crate::records::SessionRecords;
 use kilox_host::{
     HttpRequest, HttpResponse, HttpTransport, HttpTransportError, InputEvent, PlatformRequest,
-    PlatformRequestDisposition, PlatformRequestPolicy, RecordStorage,
+    PlatformRequestDisposition, PlatformRequestPolicy, RecordStorage, SocketPermission,
+    SocketTransport,
 };
 
 use crate::archive::{ArchiveError, PackageArchive};
@@ -52,6 +53,7 @@ pub(super) struct ServiceState<'a, 'jar, 'transport> {
     pub(super) timeline: &'a mut SessionTimeline,
     pub(super) wall_clock: Option<WallClock>,
     pub(super) http_transport: Option<&'transport mut (dyn HttpTransport + Send + 'static)>,
+    pub(super) socket_transport: Option<&'transport mut (dyn SocketTransport + 'static)>,
     pub(super) platform_request_policy: Option<&'a (dyn PlatformRequestPolicy + Send + 'static)>,
     pub(super) device_feedback: Option<&'a (dyn kilox_host::DeviceFeedback + 'static)>,
     pub(super) host_clipboard: Option<&'a (dyn kilox_host::HostClipboard + 'static)>,
@@ -114,22 +116,37 @@ impl SessionServiceHandler for ServiceState<'_, '_, '_> {
         {
             return status;
         }
-        if !permission
+        if permission
             .iter()
             .copied()
             .eq("javax.microedition.io.Connector.http".encode_utf16())
         {
-            return 0;
+            return match self
+                .http_transport
+                .as_deref()
+                .map(HttpTransport::permission)
+            {
+                Some(HttpPermission::Allowed) => 1,
+                Some(HttpPermission::Denied) | None => 0,
+                Some(_) => -1,
+            };
         }
-        match self
-            .http_transport
-            .as_deref()
-            .map(HttpTransport::permission)
+        if permission
+            .iter()
+            .copied()
+            .eq("javax.microedition.io.Connector.socket".encode_utf16())
         {
-            Some(HttpPermission::Allowed) => 1,
-            Some(HttpPermission::Denied) | None => 0,
-            Some(_) => -1,
+            return match self
+                .socket_transport
+                .as_deref()
+                .map(SocketTransport::permission)
+            {
+                Some(SocketPermission::Allowed) => 1,
+                Some(SocketPermission::Denied) | None => 0,
+                Some(_) => -1,
+            };
         }
+        0
     }
 
     fn vfs(&self) -> Option<&dyn kilox_host::VirtualFileSystem> {
@@ -186,6 +203,18 @@ impl SessionServiceHandler for ServiceState<'_, '_, '_> {
             .as_deref_mut()
             .ok_or(HttpTransportError::Denied)?
             .perform(request)
+    }
+
+    fn socket_transport(&self) -> Option<&dyn SocketTransport> {
+        self.socket_transport
+            .as_deref()
+            .map(|t| t as &dyn SocketTransport)
+    }
+
+    fn socket_transport_mut(&mut self) -> Option<&mut dyn SocketTransport> {
+        self.socket_transport
+            .as_deref_mut()
+            .map(|t| t as &mut dyn SocketTransport)
     }
 
     fn app_property(&self, key: &[u16]) -> Option<&str> {

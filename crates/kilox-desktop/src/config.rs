@@ -445,7 +445,11 @@ impl RunConfig {
             filter,
             shader,
             step_budget,
-            limits: MidletLimits { archive, heap },
+            limits: MidletLimits {
+                archive,
+                heap,
+                ..MidletLimits::frontend_defaults()
+            },
             device_profile,
             save_dir,
             no_save,
