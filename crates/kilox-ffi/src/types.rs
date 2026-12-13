@@ -32,7 +32,9 @@ pub struct EngineConfig {
     pub audio_sample_rate_hz: u32,
     /// Optional durable storage to load before startup.
     pub record_storage: Option<Box<dyn RecordStorage>>,
-    /// Optional in-memory SoundFont for MIDI playback.
+    /// SoundFont selected by the host for MIDI synthesis. The default is
+    /// None, even with the default-soundfont feature. Other PCM sources
+    /// remain available without a bank. Prepare the bank off the audio thread.
     pub sound_bank: Option<SoundBank>,
     /// Optional 3D backend. The VM otherwise uses its software renderer.
     pub renderer_3d: Option<Box<dyn Renderer3d>>,
@@ -126,7 +128,8 @@ pub struct FrameStep {
     pub width: u32,
     /// Logical framebuffer height in pixels.
     pub height: u32,
-    /// Whether any guest audio voice is currently active.
+    /// Reports active guest voices at synchronization, including MIDI without
+    /// a bank. PCM can still be silent. Pull samples to measure the output.
     pub has_active_audio: bool,
 }
 

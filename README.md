@@ -14,7 +14,7 @@ It is architected as a deterministic, memory-safe VM core (`#![forbid(unsafe_cod
 
 - **Clean-room CLDC 1.1 & MIDP 2.0–2.1 Runtime:** Dual-tier bytecode engine (compact `HotOp` fast-path + canonical reference interpreter with bit-for-bit parity tests), deterministic mark-sweep GC, virtual clock, thread scheduler, durable RMS, and clean-room Java standard libraries across split `classlib/` profile bundles (`cldc`, `midp`, `shared-3d`).
 - **2D & Scalable 3D Graphics:** CPU software renderer by default plus `wgpu` GPU presentation (nearest/linear, CRT shader) and HD 2D/3D rasterization (`--3d-scale 2..16`) supporting **JSR-184 M3G 1.1**, **JSR-239 OpenGL ES 1.1 / EGL**, and **Mascot Capsule Micro3D V3** (full packed MBAC v5 + MTRA v4/v5).
-- **Audio & Media (`kilox-audio`):** Lock-free buffered mixer with built-in lossless AOSP SONiVOX GM SoundBank + custom SoundFont SF2 MIDI synthesis (`rustysynth`), real-time `MIDIControl`, WAV/PCM, AMR-NB, MP3, optional AAC, iMelody, SMAF, and JSR-135 tone sequences.
+- **Audio & Media (`kilox-audio`):** Buffered mixer with nonblocking callback reads (try_lock) with built-in lossless AOSP SONiVOX GM SoundBank + custom SoundFont SF2 MIDI synthesis (`rustysynth`), real-time `MIDIControl`, WAV/PCM, AMR-NB, MP3, optional AAC, iMelody, SMAF, and JSR-135 tone sequences.
 - **Vendor Extensions & Device Profiles:** Configurable profiles (`k800i`, `generic`, `nokia-s40`, `nokia-touch`, `siemens`) including **Nokia UI 1.0–2.0 (non-OS)**, `DirectGraphics`, multi-touch, and gesture recognition.
 - **Modern Save/Load State & Developer Workbench:** Atomic binary snapshots (`KiloxEngine::save_state` / `load_state` & Libretro `retro_serialize`), default `egui` + `wgpu` desktop GUI (Library, Player, Save Slots, Dev Console, Heap Inspector / Value Scanner / RAM Watch, Visual Batch Sweep), deterministic TAS replay, `--trace`, `diagnose`, `audit`, and parallel `sweep`.
 - **Cross-Platform Embedding:** Owned `'static + Send`, zero-`std::fs` `KiloxEngine` (`kilox-ffi`), ARM64 **Android** JNI + Vulkan host (`android/`), and **Libretro** C ABI core (`kilox-libretro`).
@@ -77,6 +77,8 @@ cargo build --locked --release -p kilox-libretro
 ```
 
 For sweep comparisons, repeat the same --clock-ms and run options with --diff sweep.json. Reports distinguish comparable entries from changed inputs and incomplete evidence, including older reports.
+
+Frontend authors can use the [kilox-ffi MIDI example](crates/kilox-ffi/src/lib.rs) to select a SoundFont before boot. A default engine leaves MIDI synthesis disabled until the host supplies a bank.
 
 Replay v2 seeds the guest clock before construction. Use the same JAR, effective JAD, entry point, device, dimensions, FPS, budget, heap limits, renderer and initial RMS. The recording stores fingerprints only. Use the recorded tick count if the MIDlet exited early. Ordinary playback warns on mismatches and accepts v1 with incomplete initial conditions. Strict playback requires headless mode and a v2 reference hash. The diagnose command accepts --replay and defaults to the recorded ticks, dimensions, FPS and budget.
 

@@ -4,6 +4,30 @@
 //! Designed as a thin, `'static + Send`, zero-filesystem boundary ready to be
 //! exposed through UniFFI (Kotlin/Swift), `wasm-bindgen`, or C-ABI shims.
 
+//! # MIDI output
+//!
+//! Prepare the bank on the host before boot. With the default-soundfont feature,
+//! SoundBank::builtin()? can replace SoundBank::from_bytes(sf2)? below.
+//! Step the guest regularly and pull stereo frames at the configured sample rate.
+//!
+//! ```
+//! use kilox_ffi::{EngineConfig, KiloxEngine, SoundBank};
+//! # fn play(jar: &[u8], sf2: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
+//! let mut config = EngineConfig::default();
+//! config.sound_bank = Some(SoundBank::from_bytes(sf2)?);
+//! config.audio_sample_rate_hz = 48_000;
+//! let mut engine = KiloxEngine::prepare_runtime(jar, None, 1, 240, 320, config)?;
+//! engine.boot(0)?;
+//! let mut stereo = [0i16; 1600];
+//! engine.step_frame(16_666_667)?;
+//! let frames = engine.pull_audio_pcm(&mut stereo);
+//! // Deliver stereo[..frames * 2] to the host output.
+//! # Ok(()) }
+//! ```
+//!
+//! FrameStep::has_active_audio reflects guest activity. Without a selected bank,
+//! MIDI voices can be active while the PCM buffer contains silence.
+
 #![forbid(unsafe_code)]
 #![cfg_attr(
     not(test),
