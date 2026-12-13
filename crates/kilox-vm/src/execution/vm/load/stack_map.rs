@@ -258,7 +258,8 @@ fn is_local_live_from(method: &MethodProgram, start: usize, slot: usize) -> bool
             | Op::ReturnReference
             | Op::ReturnVoid
             | Op::Throw
-            | Op::LinkageError => {}
+            | Op::LinkageError
+            | Op::DeferredTrap(_) => {}
             Op::Goto(target) => worklist.push(target),
             Op::CompareBranch(_, target)
             | Op::ZeroBranch(_, target)
@@ -377,7 +378,9 @@ impl Reader<'_, '_, '_> {
                     .map_err(|_| invalid(pc))?;
                 let class = match self.method.instructions[position].op {
                     Op::AllocateObject(class) => class,
-                    Op::LinkageError if self.allow_unresolved => ClassId::Object,
+                    Op::LinkageError | Op::DeferredTrap(_) if self.allow_unresolved => {
+                        ClassId::Object
+                    }
                     _ => return Err(invalid(pc)),
                 };
                 VerificationValue::Uninitialized { site, class }

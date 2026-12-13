@@ -31,7 +31,7 @@ pub(super) fn register_bundle_classes(
     if http_referenced {
         http_connection::register_classes(environment);
     }
-    checked_exception::register(environment, class_files)?;
+    checked_exception::register_with_security(environment, class_files, midlet)?;
     if references(class_files, &[b"java/util/Enumeration"]) {
         environment.enable_enumeration();
     }

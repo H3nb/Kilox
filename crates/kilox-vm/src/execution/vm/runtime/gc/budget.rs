@@ -114,7 +114,7 @@ pub fn allocation_need(
         Op::ProfileCall(id) => machine
             .profile
             .allocation_need(id, machine, frame, services),
-        Op::LinkageError => Some(AllocationNeed::Object),
+        Op::LinkageError | Op::DeferredTrap(_) => Some(AllocationNeed::Object),
         Op::GetStatic(field) => program
             .profile_static_text(&program.fields[field])
             .map(|text| AllocationNeed::String(text.len() * 2)),

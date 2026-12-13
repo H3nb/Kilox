@@ -309,6 +309,17 @@ pub enum Op {
     InstanceOf(ClassId),
     InstanceOfMissing,
     LinkageError,
+    DeferredTrap(DeferredTrap),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeferredTrap {
+    /// JVMS linkage/access/verification failure deferred in `MidletSession`
+    /// mode; throws CLDC 1.1 `java.lang.Error` if executed at runtime.
+    LinkageOrVerify,
+    /// Guest `new <MIDlet subclass>` deferred in `MidletSession` mode; throws
+    /// JSR-118 `java.lang.SecurityException` if executed at runtime.
+    GuestMidletCreation,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

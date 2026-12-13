@@ -262,12 +262,13 @@ pub fn prepare_bundle_program_inner(
         };
         compile_queued_methods(&mut state)?;
     }
-    let methods = methods
+    let mut methods = methods
         .into_iter()
         .map(|method| method.ok_or_else(|| error(0, PrepareErrorKind::UnresolvedMethod)))
         .collect::<Result<Vec<_>, _>>()?;
     lazy_link::validate_bundle_methods(
-        &methods,
+        &mut methods,
+        &root_ids,
         &fields,
         &environment,
         &call_sites,

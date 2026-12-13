@@ -65,6 +65,10 @@ pub fn rewrite_invoke_virtual<'bytes>(
         ));
     };
     if !class_is_accessible_from(environment, symbolic_owner, owner) {
+        if midlet {
+            instruction.op = Op::DeferredTrap(DeferredTrap::LinkageOrVerify);
+            return Ok(());
+        }
         return Err(error(
             instruction.pc,
             PrepareErrorKind::InvalidMethodReference,
@@ -74,6 +78,10 @@ pub fn rewrite_invoke_virtual<'bytes>(
         .class(symbolic_owner)
         .is_some_and(|info| info.is_interface);
     if owner_is_interface != is_interface_instruction {
+        if midlet {
+            instruction.op = Op::DeferredTrap(DeferredTrap::LinkageOrVerify);
+            return Ok(());
+        }
         return Err(error(
             instruction.pc,
             PrepareErrorKind::InvalidMethodReference,
@@ -176,11 +184,26 @@ pub fn rewrite_invoke_virtual<'bytes>(
         name,
         descriptor,
     );
-    let protected_guest = !protected_get_graphics
-        && check_guest_method_access(environment, resolved.0, declaration, owner, instruction.pc)?;
+    let protected_guest = if protected_get_graphics {
+        false
+    } else {
+        match check_guest_method_access(environment, resolved.0, declaration, owner, instruction.pc)
+        {
+            Ok(protected) => protected,
+            Err(_) if midlet => {
+                instruction.op = Op::DeferredTrap(DeferredTrap::LinkageOrVerify);
+                return Ok(());
+            }
+            Err(err) => return Err(err),
+        }
+    };
     if declaration.access_flags & ACC_STATIC != 0
         || (is_interface_instruction && declaration.access_flags & ACC_PRIVATE != 0)
     {
+        if midlet {
+            instruction.op = Op::DeferredTrap(DeferredTrap::LinkageOrVerify);
+            return Ok(());
+        }
         return Err(error(
             instruction.pc,
             PrepareErrorKind::InvalidMethodReference,
@@ -265,8 +288,19 @@ pub fn rewrite_invoke_virtual<'bytes>(
     let receiver_owner = if protected_get_graphics {
         owner
     } else if protected_guest {
-        protected_receiver_owner(environment, resolved.0, symbolic_owner, owner)
-            .ok_or_else(|| error(instruction.pc, PrepareErrorKind::InvalidMethodReference))?
+        match protected_receiver_owner(environment, resolved.0, symbolic_owner, owner) {
+            Some(owner) => owner,
+            None if midlet => {
+                instruction.op = Op::DeferredTrap(DeferredTrap::LinkageOrVerify);
+                return Ok(());
+            }
+            None => {
+                return Err(error(
+                    instruction.pc,
+                    PrepareErrorKind::InvalidMethodReference,
+                ));
+            }
+        }
     } else {
         symbolic_owner
     };

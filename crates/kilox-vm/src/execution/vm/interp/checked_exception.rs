@@ -54,13 +54,22 @@ pub fn register(
     environment: &mut ClassEnvironment,
     classes: &[ClassFile<'_>],
 ) -> Result<(), PrepareError> {
+    register_with_security(environment, classes, false)
+}
+
+pub fn register_with_security(
+    environment: &mut ClassEnvironment,
+    classes: &[ClassFile<'_>],
+    always_security: bool,
+) -> Result<(), PrepareError> {
     let no_such_element = references(classes, &[NO_SUCH_ELEMENT]).then_some((
         ClassId::NoSuchElementException,
         NO_SUCH_ELEMENT,
         ClassId::RuntimeException,
     ));
     let security = (environment.class(ClassId::SecurityException).is_none()
-        && (references(classes, &[b"java/lang/SecurityException"])
+        && (always_security
+            || references(classes, &[b"java/lang/SecurityException"])
             || system::exit_referenced(classes)))
     .then_some((
         ClassId::SecurityException,

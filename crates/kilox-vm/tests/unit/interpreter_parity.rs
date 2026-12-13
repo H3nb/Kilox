@@ -462,3 +462,121 @@ fn classlib_hot_ops_lower_synchronized_fields_arrays_and_monitors() {
         "Vector reference array store must lower to HotOp::AStoreRef"
     );
 }
+
+#[test]
+fn deferred_trap_falls_back_cleanly_and_preserves_dual_interpreter_parity() {
+    let mut env = ClassEnvironment::test_environment();
+    assert!(super::vm::checked_exception::register_with_security(&mut env, &[], true).is_ok());
+    for (trap, expected_class, caught_val) in [
+        (DeferredTrap::LinkageOrVerify, ClassId::Error, 71),
+        (
+            DeferredTrap::GuestMidletCreation,
+            ClassId::SecurityException,
+            82,
+        ),
+    ] {
+        // Method 0: calls Method 1 (hot CallStaticFast -> callee Fallback trap), catches expected_class -> returns caught_val.
+        let caller = MethodProgram {
+            instructions: vec![
+                Instruction {
+                    pc: 0,
+                    op: Op::Push(1),
+                },
+                Instruction { pc: 1, op: Op::Pop },
+                Instruction {
+                    pc: 2,
+                    op: Op::Call(1),
+                },
+                Instruction {
+                    pc: 5,
+                    op: Op::Push(0),
+                },
+                Instruction {
+                    pc: 6,
+                    op: Op::ReturnInt,
+                },
+                Instruction { pc: 7, op: Op::Pop },
+                Instruction {
+                    pc: 8,
+                    op: Op::Push(caught_val),
+                },
+                Instruction {
+                    pc: 9,
+                    op: Op::ReturnInt,
+                },
+            ],
+            code_len: 10,
+            max_stack: 2,
+            max_locals: 0,
+            parameters: Vec::new(),
+            return_type: ReturnType::Int,
+            owner: ClassId::User(0),
+            access_flags: 0x0009,
+            is_static: true,
+            constructor: false,
+            name: b"entry".to_vec(),
+            descriptor: b"()I".to_vec(),
+            exception_handlers: vec![ExceptionHandlerProgram {
+                start_pc: 2,
+                end_pc: 5,
+                handler_index: 5,
+                catch_class: Some(expected_class),
+            }],
+            native_hook: None,
+            switches: Vec::new(),
+        };
+        let callee = MethodProgram {
+            instructions: vec![Instruction {
+                pc: 0,
+                op: Op::DeferredTrap(trap),
+            }],
+            code_len: 1,
+            max_stack: 0,
+            max_locals: 0,
+            parameters: Vec::new(),
+            return_type: ReturnType::Void,
+            owner: ClassId::User(0),
+            access_flags: 0x0009,
+            is_static: true,
+            constructor: false,
+            name: b"trap".to_vec(),
+            descriptor: b"()V".to_vec(),
+            exception_handlers: Vec::new(),
+            native_hook: None,
+            switches: Vec::new(),
+        };
+        let program = IntProgram {
+            methods: vec![caller, callee],
+            entry: 0,
+            entries: vec![0],
+            fields: Vec::new(),
+            call_sites: Vec::new(),
+            class_environment: env.clone(),
+            string_literals: Vec::new(),
+        };
+        let hot_methods = hot_ops::compile_program(&program);
+        assert_eq!(hot_methods[1].ops.as_ref(), &[hot_ops::HotOp::Fallback]);
+
+        let mut fast = IntMachine::new(program.clone());
+        let mut slow = IntMachine::new(program);
+        for _ in 0..64 {
+            let frame = fast.frames.last().unwrap();
+            let hot = fast.incomplete_clean
+                && fast.objects.len() < fast.heap_limits.object_records
+                && fast.can_enter_hot_burst(frame)
+                && fast.run_hot_burst(1, 0, None) == 1;
+            let expected_step = slow.step();
+            if !hot {
+                assert_eq!(fast.step(), expected_step);
+            }
+            assert_eq!(fast.frames, slow.frames);
+            assert_eq!(fast.objects, slow.objects);
+            assert_eq!(fast.outcome, slow.outcome);
+            if let Step::Returned(val) = expected_step {
+                assert_eq!(val, caught_val);
+                break;
+            }
+        }
+        assert_eq!(fast.outcome, MachineOutcome::Returned(caught_val));
+    }
+}

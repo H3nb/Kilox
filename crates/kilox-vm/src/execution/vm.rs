@@ -156,7 +156,7 @@ pub use bytecode::ArrayKind;
 pub use bytecode::ClassId;
 #[allow(unused_imports)]
 pub use bytecode::{};
-pub use bytecode::{Comparison, Op};
+pub use bytecode::{Comparison, DeferredTrap, Op};
 pub use callback_resolution::prepared_callback as vm_prepared_callback;
 pub use class_env::{
     error, is_host_callback_access, parameter_local_slots, reject_protected_guest_call,

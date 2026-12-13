@@ -16,6 +16,7 @@ mod compat;
 mod gc_tests;
 mod heap_and_gc;
 mod host_and_lifecycle;
+mod lazy_link_compat;
 mod midp_ui_and_media;
 
 pub(super) fn profile_bundles() -> [ClasslibBundle; 2] {

@@ -154,6 +154,10 @@ pub fn rewrite_invoke_static<'bytes>(
         ));
     };
     if !class_is_accessible_from(environment, symbolic_owner, owner) {
+        if midlet {
+            instruction.op = Op::DeferredTrap(DeferredTrap::LinkageOrVerify);
+            return Ok(());
+        }
         return Err(error(
             instruction.pc,
             PrepareErrorKind::InvalidMethodReference,
@@ -178,8 +182,19 @@ pub fn rewrite_invoke_static<'bytes>(
         .class(declaring_owner)
         .ok_or(prepare_invariant(instruction.pc, "declaring class"))?
         .methods[target_index];
-    check_guest_method_access(environment, declaring_owner, target, owner, instruction.pc)?;
+    match check_guest_method_access(environment, declaring_owner, target, owner, instruction.pc) {
+        Ok(_) => {}
+        Err(_) if midlet => {
+            instruction.op = Op::DeferredTrap(DeferredTrap::LinkageOrVerify);
+            return Ok(());
+        }
+        Err(err) => return Err(err),
+    }
     if target.access_flags & ACC_STATIC == 0 {
+        if midlet {
+            instruction.op = Op::DeferredTrap(DeferredTrap::LinkageOrVerify);
+            return Ok(());
+        }
         return Err(error(
             instruction.pc,
             PrepareErrorKind::InvalidMethodReference,
@@ -276,6 +291,10 @@ pub fn rewrite_invoke_special<'bytes>(
         ));
     };
     if !class_is_accessible_from(environment, symbolic_owner, owner) {
+        if midlet {
+            instruction.op = Op::DeferredTrap(DeferredTrap::LinkageOrVerify);
+            return Ok(());
+        }
         return Err(error(
             instruction.pc,
             PrepareErrorKind::InvalidMethodReference,
@@ -285,6 +304,10 @@ pub fn rewrite_invoke_special<'bytes>(
         .class(symbolic_owner)
         .ok_or(prepare_invariant(instruction.pc, "symbolic owner"))?;
     if symbolic_class.is_interface {
+        if midlet {
+            instruction.op = Op::DeferredTrap(DeferredTrap::LinkageOrVerify);
+            return Ok(());
+        }
         return Err(error(
             instruction.pc,
             PrepareErrorKind::InvalidMethodReference,
@@ -352,6 +375,10 @@ pub fn rewrite_invoke_special<'bytes>(
                 ));
             }
             if !member_is_accessible_from(environment, symbolic_owner, method.access_flags, owner) {
+                if midlet {
+                    instruction.op = Op::DeferredTrap(DeferredTrap::LinkageOrVerify);
+                    return Ok(());
+                }
                 return Err(error(instruction.pc, PrepareErrorKind::InvalidConstructor));
             }
         }
@@ -473,14 +500,24 @@ pub fn rewrite_invoke_special<'bytes>(
             name,
             descriptor,
         );
-        let protected_guest = !protected_get_graphics
-            && check_guest_method_access(
+        let protected_guest = if protected_get_graphics {
+            false
+        } else {
+            match check_guest_method_access(
                 environment,
                 resolved_owner,
                 declaration,
                 owner,
                 instruction.pc,
-            )?;
+            ) {
+                Ok(protected) => protected,
+                Err(_) if midlet => {
+                    instruction.op = Op::DeferredTrap(DeferredTrap::LinkageOrVerify);
+                    return Ok(());
+                }
+                Err(err) => return Err(err),
+            }
+        };
         let package_private = is_package_private_method(declaration.access_flags);
         let access_matches = if resolved_owner == owner {
             declaration.access_flags & ACC_STATIC == 0
@@ -490,6 +527,10 @@ pub fn rewrite_invoke_special<'bytes>(
             declaration.access_flags & (ACC_PUBLIC | ACC_PRIVATE | ACC_STATIC) == ACC_PUBLIC
         };
         if !environment.is_class_assignable(owner, resolved_owner) || !access_matches {
+            if midlet && environment.is_class_assignable(owner, resolved_owner) {
+                instruction.op = Op::DeferredTrap(DeferredTrap::LinkageOrVerify);
+                return Ok(());
+            }
             return Err(invalid_reference());
         }
         let caller = environment

@@ -184,6 +184,17 @@ impl IntMachine {
                 owns_monitor,
             )));
         }
+        if let Op::DeferredTrap(trap) = instruction.op {
+            let class = match trap {
+                DeferredTrap::LinkageOrVerify => ClassId::Error,
+                DeferredTrap::GuestMidletCreation => ClassId::SecurityException,
+            };
+            return Ok(Some(self.throw_implicit_exception(
+                class,
+                instruction.pc,
+                owns_monitor,
+            )));
+        }
         if instruction.op == Op::Throw {
             match self.frames[current]
                 .stack

@@ -254,7 +254,7 @@ pub trait ProfileBootstrap {
         environment: &mut ClassEnvironment,
         class_files: &[super::ClassFile<'_>],
         allow_session_services: bool,
-        _application: bool,
+        application: bool,
     ) -> Result<(), super::PrepareError> {
         use super::*;
         reference::register(environment, class_files);
@@ -267,7 +267,7 @@ pub trait ProfileBootstrap {
         if writer::referenced(class_files) {
             writer::register(environment);
         }
-        checked_exception::register(environment, class_files)?;
+        checked_exception::register_with_security(environment, class_files, application)?;
         if references(class_files, &[b"java/util/Enumeration"]) {
             environment.enable_enumeration();
         }

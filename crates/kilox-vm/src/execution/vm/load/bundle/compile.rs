@@ -374,6 +374,10 @@ fn rewrite_constant_or_field<'bytes>(
                 ));
             };
             if !class_is_accessible_from(environment, field_owner, owner) {
+                if midlet {
+                    instruction.op = Op::DeferredTrap(DeferredTrap::LinkageOrVerify);
+                    return Ok(());
+                }
                 return Err(error(
                     instruction.pc,
                     PrepareErrorKind::InvalidFieldReference,
@@ -426,6 +430,10 @@ fn rewrite_constant_or_field<'bytes>(
                         .class(field.owner)
                         .is_some_and(|class| class.is_interface))
             {
+                if midlet {
+                    instruction.op = Op::DeferredTrap(DeferredTrap::LinkageOrVerify);
+                    return Ok(());
+                }
                 return Err(error(
                     instruction.pc,
                     PrepareErrorKind::InvalidFieldReference,
