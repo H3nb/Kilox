@@ -411,12 +411,13 @@ impl<'a> Decoder<'a> {
             .ok_or(SnapshotError::LimitExceeded)?;
         let slice = self.read_slice(raw_bytes)?;
         for (dst, &word) in surface
-            .pixels_mut_preserving_opacity()
+            .pixels_mut()
             .iter_mut()
             .zip(slice.as_chunks::<4>().0)
         {
             *dst = u32::from_le_bytes(word);
         }
+        surface.recompute_alpha_class();
         Ok(surface)
     }
 }

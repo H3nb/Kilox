@@ -391,7 +391,7 @@ impl Transfers {
                         *dest = u32::from_be_bytes([a, r, g, b]);
                     }
                 }
-                output.set_known_opaque(output.pixels().iter().all(|pixel| pixel >> 24 == 255));
+                output.recompute_alpha_class();
                 stats.color_readbacks += 1;
             }
             if let Some(depth) = depth {

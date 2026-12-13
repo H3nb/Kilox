@@ -3,7 +3,7 @@ use super::command;
 use super::{
     validate_layout, Graphics, GraphicsError, ImageAnchor, ImageTransform, Region, RgbLayout,
 };
-use crate::surface::{Point, Rect, Surface};
+use crate::surface::{Point, Rect, Surface, SurfaceAlpha};
 
 impl<'a> Graphics<'a> {
     pub(super) fn draw_line_wide(&mut self, from: (i64, i64), to: (i64, i64)) {
@@ -164,72 +164,32 @@ impl<'a> Graphics<'a> {
         if area.width == 0 || area.height == 0 {
             return Ok(());
         }
-        let source_stride = image.dimensions().0 as usize;
-        let source_pixels = image.pixels();
-        let target_stride = self.target.dimensions().0 as usize;
-        let target = self.target.pixels_mut_preserving_opacity();
-        let copy_w = area.width as usize;
-        match transform {
-            ImageTransform::None => {
-                let src_x0 = region.x as usize + (i64::from(area.origin.x) - origin.0) as usize;
-                let src_y0 = region.y as usize + (i64::from(area.origin.y) - origin.1) as usize;
-                for y in 0..area.height as usize {
-                    let from = (src_y0 + y) * source_stride + src_x0;
-                    let to = (area.origin.y as usize + y) * target_stride + area.origin.x as usize;
-                    let src_row = &source_pixels[from..from + copy_w];
-                    let dst_row = &mut target[to..to + copy_w];
-                    for (dst, &src) in dst_row.iter_mut().zip(src_row.iter()) {
-                        let a = src >> 24;
-                        if a == 255 {
-                            *dst = src;
-                        } else if a != 0 {
-                            *dst = source_over(src, *dst);
-                        }
-                    }
+        let alpha_class = image.alpha_class();
+        let target_opaque = self.target.is_known_opaque();
+        let mut geom = BlitGeom {
+            src: image.pixels(),
+            src_stride: image.dimensions().0 as usize,
+            dst_stride: self.target.dimensions().0 as usize,
+            dst: self.target.pixels_mut_preserving_opacity(),
+            dst_origin: (area.origin.x as usize, area.origin.y as usize),
+            copy: (area.width as usize, area.height as usize),
+            region_origin: (region.x as usize, region.y as usize),
+            region_size: (region.width as usize, region.height as usize),
+            tx0: (i64::from(area.origin.x) - origin.0) as usize,
+            ty0: (i64::from(area.origin.y) - origin.1) as usize,
+        };
+        match alpha_class {
+            SurfaceAlpha::Opaque => match transform {
+                ImageTransform::None | ImageTransform::MirrorRot180 => {
+                    blit_horizontal_copy(&mut geom, transform == ImageTransform::MirrorRot180);
                 }
+                _ => blit_transformed(&mut geom, transform, |dst, src| *dst = src),
+            },
+            SurfaceAlpha::BinaryAlpha => blit_transformed(&mut geom, transform, blend_binary_alpha),
+            _ if target_opaque => {
+                blit_transformed(&mut geom, transform, blend_translucent_opaque_dst)
             }
-            ImageTransform::Mirror => {
-                let transformed_x0 = (i64::from(area.origin.x) - origin.0) as usize;
-                let src_x_right = region.x as usize + region.width as usize - 1 - transformed_x0;
-                let src_y0 = region.y as usize + (i64::from(area.origin.y) - origin.1) as usize;
-                for y in 0..area.height as usize {
-                    let row_start = (src_y0 + y) * source_stride;
-                    let to = (area.origin.y as usize + y) * target_stride + area.origin.x as usize;
-                    let src_slice = &source_pixels
-                        [row_start + src_x_right + 1 - copy_w..=row_start + src_x_right];
-                    let dst_row = &mut target[to..to + copy_w];
-                    for (dst, &src) in dst_row.iter_mut().zip(src_slice.iter().rev()) {
-                        let a = src >> 24;
-                        if a == 255 {
-                            *dst = src;
-                        } else if a != 0 {
-                            *dst = source_over(src, *dst);
-                        }
-                    }
-                }
-            }
-            _ => {
-                for y in 0..area.height {
-                    let transformed_y = (i64::from(area.origin.y) + i64::from(y) - origin.1) as u32;
-                    let to = (area.origin.y as usize + y as usize) * target_stride
-                        + area.origin.x as usize;
-                    for x in 0..area.width {
-                        let transformed_x =
-                            (i64::from(area.origin.x) + i64::from(x) - origin.0) as u32;
-                        let (source_x, source_y) = transform.source_pixel(
-                            transformed_x,
-                            transformed_y,
-                            region.width as u32,
-                            region.height as u32,
-                        );
-                        let from = (region.y as usize + source_y as usize) * source_stride
-                            + region.x as usize
-                            + source_x as usize;
-                        target[to + x as usize] =
-                            source_over(source_pixels[from], target[to + x as usize]);
-                    }
-                }
-            }
+            _ => blit_transformed(&mut geom, transform, blend_translucent_general),
         }
         Ok(())
     }
@@ -395,16 +355,7 @@ pub fn source_over(source: u32, destination: u32) -> u32 {
     }
     let dst_alpha = destination >> 24;
     if dst_alpha == 255 {
-        // Bit-exact divisionless fast path for opaque destinations (screens & MIDP mutable images).
-        let inv = 255 - source_alpha;
-        let div255 = |sum: u32| {
-            let t = sum + 128;
-            (t + (t >> 8)) >> 8
-        };
-        let r = div255(((source >> 16) & 255) * source_alpha + ((destination >> 16) & 255) * inv);
-        let g = div255(((source >> 8) & 255) * source_alpha + ((destination >> 8) & 255) * inv);
-        let b = div255((source & 255) * source_alpha + (destination & 255) * inv);
-        return 0xff00_0000 | (r << 16) | (g << 8) | b;
+        return source_over_opaque_swar(source, destination, source_alpha);
     }
     let destination_weight = dst_alpha * (255 - source_alpha);
     let alpha_numerator = source_alpha * 255 + destination_weight;
@@ -421,4 +372,163 @@ pub fn source_over(source: u32, destination: u32) -> u32 {
         result |= channel << shift;
     }
     result
+}
+
+/// Bit-exact nearest-integer SWAR `source_over` for opaque destinations (`dst >> 24 == 255`).
+/// Processes R+B in parallel in one `u32` lane pair and G separately with `+ 128` rounding,
+/// matching `source_over` and `source_over.wgsl` bit-for-bit.
+#[inline(always)]
+pub(super) fn source_over_opaque_swar(source: u32, destination: u32, source_alpha: u32) -> u32 {
+    let inv = 255 - source_alpha;
+    let rb_t =
+        (source & 0x00ff_00ff) * source_alpha + (destination & 0x00ff_00ff) * inv + 0x0080_0080;
+    let rb = ((rb_t + ((rb_t >> 8) & 0x00ff_00ff)) >> 8) & 0x00ff_00ff;
+    let g_t = ((source >> 8) & 0xff) * source_alpha + ((destination >> 8) & 0xff) * inv + 128;
+    let g = (g_t + (g_t >> 8)) & 0xff00;
+    0xff00_0000 | rb | g
+}
+
+struct BlitGeom<'a> {
+    src: &'a [u32],
+    src_stride: usize,
+    dst: &'a mut [u32],
+    dst_stride: usize,
+    dst_origin: (usize, usize),
+    copy: (usize, usize),
+    region_origin: (usize, usize),
+    region_size: (usize, usize),
+    tx0: usize,
+    ty0: usize,
+}
+
+impl BlitGeom<'_> {
+    #[inline(always)]
+    fn src_y(&self, dy: usize, flip_y: bool) -> usize {
+        if flip_y {
+            self.region_origin.1 + self.region_size.1 - 1 - self.ty0 - dy
+        } else {
+            self.region_origin.1 + self.ty0 + dy
+        }
+    }
+}
+
+#[inline(always)]
+fn blend_binary_alpha(dst: &mut u32, src: u32) {
+    // Alpha is strictly 0x00 or 0xFF, so bit 31 selects src or dst branchlessly.
+    let mask = ((src as i32) >> 31) as u32;
+    *dst = (src & mask) | (*dst & !mask);
+}
+
+#[inline(always)]
+fn blend_translucent_opaque_dst(dst: &mut u32, src: u32) {
+    let a = src >> 24;
+    if a == 255 {
+        *dst = src;
+    } else if a != 0 {
+        *dst = source_over_opaque_swar(src, *dst, a);
+    }
+}
+
+#[inline(always)]
+fn blend_translucent_general(dst: &mut u32, src: u32) {
+    let a = src >> 24;
+    if a == 255 {
+        *dst = src;
+    } else if a != 0 {
+        *dst = source_over(src, *dst);
+    }
+}
+
+fn blit_transformed<F: Fn(&mut u32, u32)>(
+    g: &mut BlitGeom<'_>,
+    transform: ImageTransform,
+    blend: F,
+) {
+    match transform {
+        ImageTransform::None | ImageTransform::MirrorRot180 => {
+            blit_horizontal_fwd(g, transform == ImageTransform::MirrorRot180, blend);
+        }
+        ImageTransform::Mirror | ImageTransform::Rot180 => {
+            blit_horizontal_rev(g, transform == ImageTransform::Rot180, blend);
+        }
+        _ => blit_vertical_strided(g, transform, blend),
+    }
+}
+
+fn blit_horizontal_copy(g: &mut BlitGeom<'_>, flip_y: bool) {
+    let src_x0 = g.region_origin.0 + g.tx0;
+    for dy in 0..g.copy.1 {
+        let from = g.src_y(dy, flip_y) * g.src_stride + src_x0;
+        let to = (g.dst_origin.1 + dy) * g.dst_stride + g.dst_origin.0;
+        g.dst[to..to + g.copy.0].copy_from_slice(&g.src[from..from + g.copy.0]);
+    }
+}
+
+fn blit_horizontal_fwd<F: Fn(&mut u32, u32)>(g: &mut BlitGeom<'_>, flip_y: bool, blend: F) {
+    let src_x0 = g.region_origin.0 + g.tx0;
+    for dy in 0..g.copy.1 {
+        let from = g.src_y(dy, flip_y) * g.src_stride + src_x0;
+        let to = (g.dst_origin.1 + dy) * g.dst_stride + g.dst_origin.0;
+        for (dst, &src) in g.dst[to..to + g.copy.0]
+            .iter_mut()
+            .zip(&g.src[from..from + g.copy.0])
+        {
+            blend(dst, src);
+        }
+    }
+}
+
+fn blit_horizontal_rev<F: Fn(&mut u32, u32)>(g: &mut BlitGeom<'_>, flip_y: bool, blend: F) {
+    let src_x_right = g.region_origin.0 + g.region_size.0 - 1 - g.tx0;
+    let src_x_left = src_x_right + 1 - g.copy.0;
+    for dy in 0..g.copy.1 {
+        let row_start = g.src_y(dy, flip_y) * g.src_stride;
+        let to = (g.dst_origin.1 + dy) * g.dst_stride + g.dst_origin.0;
+        for (dst, &src) in g.dst[to..to + g.copy.0].iter_mut().zip(
+            g.src[row_start + src_x_left..=row_start + src_x_right]
+                .iter()
+                .rev(),
+        ) {
+            blend(dst, src);
+        }
+    }
+}
+
+fn blit_vertical_strided<F: Fn(&mut u32, u32)>(
+    g: &mut BlitGeom<'_>,
+    transform: ImageTransform,
+    blend: F,
+) {
+    let flip_col = matches!(
+        transform,
+        ImageTransform::Rot270 | ImageTransform::MirrorRot90
+    );
+    let step_down = matches!(
+        transform,
+        ImageTransform::Rot270 | ImageTransform::MirrorRot270
+    );
+    let src_row_start = if step_down {
+        g.region_origin.1 + g.tx0
+    } else {
+        g.region_origin.1 + g.region_size.1 - 1 - g.tx0
+    };
+    let src_step = if step_down {
+        g.src_stride
+    } else {
+        g.src_stride.wrapping_neg()
+    };
+    for dy in 0..g.copy.1 {
+        let src_col = if flip_col {
+            g.region_origin.0 + g.region_size.0 - 1 - g.ty0 - dy
+        } else {
+            g.region_origin.0 + g.ty0 + dy
+        };
+        let mut src_idx = src_row_start * g.src_stride + src_col;
+        let to = (g.dst_origin.1 + dy) * g.dst_stride + g.dst_origin.0;
+        for dst in &mut g.dst[to..to + g.copy.0] {
+            let src = g.src[src_idx];
+            src_idx = src_idx.wrapping_add(src_step);
+            blend(dst, src);
+        }
+    }
 }

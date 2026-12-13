@@ -40,7 +40,7 @@ pub use render3d::{
     MAX_TEX_UNITS,
 };
 pub use storage::{RecordStorage, RecordStorageError};
-pub use surface::{Point, Rect, Surface, SurfaceError, MAX_PIXELS};
+pub use surface::{Point, Rect, Surface, SurfaceAlpha, SurfaceError, MAX_PIXELS};
 pub use vfs::{
     MemoryVfs, VfsAccess, VfsAttributePatch, VfsDirEntry, VfsEntryKind, VfsError, VfsLimits,
     VfsMetadata, VfsPath, VfsRoot, VfsVolumeStats, VirtualFileSystem, DEFAULT_ROOT_QUOTA_BYTES,

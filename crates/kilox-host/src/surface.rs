@@ -38,6 +38,27 @@ impl std::fmt::Display for SurfaceError {
 
 impl std::error::Error for SurfaceError {}
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SurfaceAlpha {
+    /// Every pixel has alpha == 255.
+    Opaque,
+    /// Every pixel has alpha == 0 or alpha == 255 (not all 255).
+    BinaryAlpha,
+    /// At least one pixel may have fractional alpha (1..=254), or alpha is unknown.
+    Translucent,
+}
+
+impl SurfaceAlpha {
+    fn merge(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Opaque, Self::Opaque) => Self::Opaque,
+            (Self::Translucent, _) | (_, Self::Translucent) => Self::Translucent,
+            _ => Self::BinaryAlpha,
+        }
+    }
+}
+
 /// A row-major raster of owned 0xAARRGGBB words.
 ///
 /// Drawing replaces destination pixels exactly, including the alpha byte.
@@ -47,7 +68,7 @@ pub struct Surface {
     width: u32,
     height: u32,
     pixels: Box<[u32]>,
-    known_opaque: bool,
+    alpha_class: SurfaceAlpha,
 }
 
 impl PartialEq for Surface {
@@ -70,7 +91,7 @@ impl Surface {
             width,
             height,
             pixels: pixels.into_boxed_slice(),
-            known_opaque: (pixel >> 24) == 255,
+            alpha_class: classify_pixel(pixel),
         })
     }
 
@@ -79,12 +100,12 @@ impl Surface {
         if pixel_count(width, height)? != pixels.len() {
             return Err(SurfaceError::InvalidPixelCount);
         }
-        let known_opaque = pixels.iter().all(|&pixel| pixel >> 24 == 255);
+        let alpha_class = classify_pixels(&pixels);
         Ok(Self {
             width,
             height,
             pixels,
-            known_opaque,
+            alpha_class,
         })
     }
 
@@ -97,24 +118,51 @@ impl Surface {
     }
 
     pub fn pixels_mut(&mut self) -> &mut [u32] {
-        self.known_opaque = false;
+        self.alpha_class = SurfaceAlpha::Translucent;
         &mut self.pixels
     }
 
     /// Mutable pixel access for callers (such as `Graphics` compositors) that
     /// guarantee opaque destinations remain opaque (`alpha == 255`).
+    ///
+    /// `BinaryAlpha` degrades to `Translucent` because compositing onto a
+    /// transparent mutable surface (e.g. Nokia UI) can introduce fractional alpha.
     pub fn pixels_mut_preserving_opacity(&mut self) -> &mut [u32] {
+        if self.alpha_class == SurfaceAlpha::BinaryAlpha {
+            self.alpha_class = SurfaceAlpha::Translucent;
+        }
         &mut self.pixels
     }
 
     /// Fast-path opacity query maintained across structured `Surface` / `Graphics` writes.
     pub fn is_known_opaque(&self) -> bool {
-        self.known_opaque
+        self.alpha_class == SurfaceAlpha::Opaque
     }
 
     /// Marks whether every pixel is verified to have alpha == 255.
     pub fn set_known_opaque(&mut self, opaque: bool) {
-        self.known_opaque = opaque;
+        self.alpha_class = if opaque {
+            SurfaceAlpha::Opaque
+        } else {
+            SurfaceAlpha::Translucent
+        };
+    }
+
+    /// Returns the tracked alpha classification of this surface.
+    pub fn alpha_class(&self) -> SurfaceAlpha {
+        self.alpha_class
+    }
+
+    /// Overrides the tracked alpha classification when the caller knows the exact class.
+    pub fn set_alpha_class(&mut self, alpha: SurfaceAlpha) {
+        self.alpha_class = alpha;
+    }
+
+    /// Reclassifies the surface in a single scan over its pixels and returns the result.
+    pub fn recompute_alpha_class(&mut self) -> SurfaceAlpha {
+        let class = classify_pixels(&self.pixels);
+        self.alpha_class = class;
+        class
     }
 
     /// Fills the intersection of the rectangle and this surface.
@@ -127,14 +175,15 @@ impl Surface {
         if rows.is_empty() {
             return;
         }
-        if (pixel >> 24) != 255 {
-            self.known_opaque = false;
-        } else if columns.start == 0
+        let pixel_alpha = classify_pixel(pixel);
+        if columns.start == 0
             && columns.end == self.width as usize
             && rows.start == 0
             && rows.end == self.height as usize
         {
-            self.known_opaque = true;
+            self.alpha_class = pixel_alpha;
+        } else {
+            self.alpha_class = self.alpha_class.merge(pixel_alpha);
         }
         let stride = self.width as usize;
         for row in rows {
@@ -150,7 +199,15 @@ impl Surface {
         else {
             return;
         };
-        self.known_opaque &= source.known_opaque;
+        if copy.destination_x == 0
+            && copy.destination_y == 0
+            && copy.width == self.width as usize
+            && copy.height == self.height as usize
+        {
+            self.alpha_class = source.alpha_class;
+        } else {
+            self.alpha_class = self.alpha_class.merge(source.alpha_class);
+        }
         for row in 0..copy.height {
             let from = copy.source_row(row, source.width as usize);
             let to = copy.destination_row(row, self.width as usize);
@@ -178,6 +235,34 @@ impl Surface {
             let to = copy.destination_row(row, stride);
             self.pixels.copy_within(from..from + copy.width, to);
         }
+    }
+}
+
+fn classify_pixel(pixel: u32) -> SurfaceAlpha {
+    match pixel >> 24 {
+        255 => SurfaceAlpha::Opaque,
+        0 => SurfaceAlpha::BinaryAlpha,
+        _ => SurfaceAlpha::Translucent,
+    }
+}
+
+fn classify_pixels(pixels: &[u32]) -> SurfaceAlpha {
+    let mut has_transparent = false;
+    for &pixel in pixels {
+        let alpha = pixel >> 24;
+        if alpha == 255 {
+            continue;
+        }
+        if alpha == 0 {
+            has_transparent = true;
+        } else {
+            return SurfaceAlpha::Translucent;
+        }
+    }
+    if has_transparent {
+        SurfaceAlpha::BinaryAlpha
+    } else {
+        SurfaceAlpha::Opaque
     }
 }
 
@@ -308,5 +393,48 @@ mod tests {
             0x8000_0000,
         );
         assert!(!raw.is_known_opaque());
+        assert_eq!(raw.alpha_class(), SurfaceAlpha::Translucent);
+    }
+
+    #[test]
+    fn surface_alpha_classification_and_degradation_invariants() {
+        let opaque = Surface::from_pixels(2, 1, vec![0xff01_0203, 0xff04_0506].into()).unwrap();
+        assert_eq!(opaque.alpha_class(), SurfaceAlpha::Opaque);
+
+        let mut binary = Surface::from_pixels(2, 1, vec![0x0001_0203, 0xff04_0506].into()).unwrap();
+        assert_eq!(binary.alpha_class(), SurfaceAlpha::BinaryAlpha);
+        assert!(!binary.is_known_opaque());
+
+        // Preserving-opacity mutation must degrade BinaryAlpha -> Translucent.
+        let _ = binary.pixels_mut_preserving_opacity();
+        assert_eq!(binary.alpha_class(), SurfaceAlpha::Translucent);
+
+        // Recompute restores BinaryAlpha when pixels remain strictly 0 or 255.
+        assert_eq!(binary.recompute_alpha_class(), SurfaceAlpha::BinaryAlpha);
+
+        let translucent =
+            Surface::from_pixels(2, 1, vec![0x0001_0203, 0x7f04_0506].into()).unwrap();
+        assert_eq!(translucent.alpha_class(), SurfaceAlpha::Translucent);
+
+        // Partial fill of Opaque with transparent yields BinaryAlpha; full opaque restores Opaque.
+        let mut s = Surface::new(2, 2, 0xffff_ffff).unwrap();
+        s.fill(
+            Rect {
+                origin: Point { x: 0, y: 0 },
+                width: 1,
+                height: 1,
+            },
+            0x0000_0000,
+        );
+        assert_eq!(s.alpha_class(), SurfaceAlpha::BinaryAlpha);
+        s.fill(
+            Rect {
+                origin: Point { x: 0, y: 0 },
+                width: 2,
+                height: 2,
+            },
+            0xff11_2233,
+        );
+        assert_eq!(s.alpha_class(), SurfaceAlpha::Opaque);
     }
 }

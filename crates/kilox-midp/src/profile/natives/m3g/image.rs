@@ -2,7 +2,8 @@
 
 use crate::profile::native_api::{self, m3g_pass, ArrayKind, ArrayView, ClassId, NativeFault};
 use kilox_host::{
-    RenderError3d, RenderTarget3d, RenderTargetId, Renderer3d, Surface, TextureFormat3d,
+    RenderError3d, RenderTarget3d, RenderTargetId, Renderer3d, Surface, SurfaceAlpha,
+    TextureFormat3d,
 };
 use kilox_vm::execution::{ExecutionError, IntMachine, Value};
 
@@ -94,7 +95,11 @@ pub(super) fn decode_m3g_image_to_surface(
         };
         *pixel = (a << 24) | (r << 16) | (g << 8) | b;
     }
-    surface.set_known_opaque(bpp == 3);
+    if bpp == 3 {
+        surface.set_alpha_class(SurfaceAlpha::Opaque);
+    } else {
+        surface.recompute_alpha_class();
+    }
     Ok(surface)
 }
 

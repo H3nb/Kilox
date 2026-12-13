@@ -317,9 +317,8 @@ impl Renderer3d for SoftwareRenderer3d {
             return Err(RenderError3d::TargetMismatch);
         }
         if let Some(dst) = dst_logical {
-            let all_opaque = pass.color.iter().all(|&px| (px >> 24) == 255);
             dst.pixels_mut().copy_from_slice(&pass.color);
-            dst.set_known_opaque(all_opaque);
+            dst.recompute_alpha_class();
         }
         self.active = None;
         Ok(())
