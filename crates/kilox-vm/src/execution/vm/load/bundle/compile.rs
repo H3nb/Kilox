@@ -390,11 +390,25 @@ fn rewrite_constant_or_field<'bytes>(
                     instruction.pc,
                 )? {
                     Some(field_id) => field_id,
-                    None if midlet => {
-                        instruction.op = Op::LinkageError;
-                        return Ok(());
-                    }
                     None => {
+                        if let Some(constant) = environment
+                            .profile_factory
+                            .bootstrap()
+                            .inherited_integer_constant(environment, field_owner, name, descriptor)
+                        {
+                            if !matches!(instruction.op, Op::GetStatic(_)) {
+                                return Err(error(
+                                    instruction.pc,
+                                    PrepareErrorKind::InvalidFieldReference,
+                                ));
+                            }
+                            instruction.op = Op::Push(constant);
+                            return Ok(());
+                        }
+                        if midlet {
+                            instruction.op = Op::LinkageError;
+                            return Ok(());
+                        }
                         return Err(error(instruction.pc, PrepareErrorKind::UnresolvedField));
                     }
                 },

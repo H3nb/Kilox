@@ -7,6 +7,7 @@ pub(crate) mod access;
 pub(crate) mod calls;
 pub(crate) mod classes;
 pub(crate) use classes::{MidpClass, MidpClassIds, MidpOperand, MIDLET_STATE_CHANGE_EXCEPTION};
+pub(crate) mod constants;
 pub(crate) mod events;
 pub(crate) mod linker;
 pub(crate) mod snapshot;

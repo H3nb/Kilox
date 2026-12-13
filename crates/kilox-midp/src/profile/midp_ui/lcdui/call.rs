@@ -1,18 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::graphics::StrokeStyle;
 use crate::profile::midp_profile::MidpOperand;
 use crate::profile::vm::MidpClass;
 use crate::profile::vm::{ClassEnvironment, ClassId, ValueType};
 
 #[allow(unused_imports)]
 use crate::profile::extensions::*;
-pub(crate) fn stroke_constant(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<i32> {
-    match (owner, name, descriptor) {
-        (b"javax/microedition/lcdui/Graphics", b"SOLID", b"I") => Some(StrokeStyle::Solid as i32),
-        (b"javax/microedition/lcdui/Graphics", b"DOTTED", b"I") => Some(StrokeStyle::Dotted as i32),
-        _ => None,
-    }
-}
 
 pub(crate) fn is_lcdui_object_class(class: ClassId, environment: &ClassEnvironment) -> bool {
     [

@@ -331,6 +331,35 @@ pub trait ProfileBootstrap {
         None
     }
 
+    fn inherited_integer_constant(
+        &self,
+        env: &ClassEnvironment,
+        owner: ClassId,
+        name: &[u8],
+        descriptor: &[u8],
+    ) -> Option<i32> {
+        let mut stack = vec![owner];
+        let mut visited = Vec::new();
+        while let Some(class_id) = stack.pop() {
+            if visited.contains(&class_id) {
+                continue;
+            }
+            visited.push(class_id);
+            let Some(info) = env.class(class_id) else {
+                continue;
+            };
+            if let Some(value) = self.integer_constant(&info.name, name, descriptor) {
+                return Some(value);
+            }
+            // JVMS §5.4.3.2: search direct superinterfaces before superclass.
+            if let Some(superclass) = info.superclass {
+                stack.push(superclass);
+            }
+            stack.extend(info.interfaces.iter().copied());
+        }
+        None
+    }
+
     fn lower_library_call(
         &self,
         _call: (&[u8], &[u8], &[u8]),

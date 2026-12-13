@@ -24,6 +24,7 @@ mod lcdui_command_tests;
 mod lcdui_guest_tests;
 mod lcdui_widgets_tests;
 mod line_drawing_tests;
+mod midp_constants_tests;
 mod midp_font_tests;
 mod midp_list_tests;
 mod named_image_tests;

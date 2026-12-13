@@ -9,7 +9,7 @@ pub(crate) mod dispatch_draw;
 pub(crate) mod draw;
 pub(crate) mod image;
 
-pub(crate) use call::{is_lcdui_object_class, stroke_constant, LcduiCall};
+pub(crate) use call::{is_lcdui_object_class, LcduiCall};
 pub(super) use image::png_error;
 pub(crate) use image::{
     copy_image_allocation, encoded_image_allocation, graphics_error, named_image_allocation,
