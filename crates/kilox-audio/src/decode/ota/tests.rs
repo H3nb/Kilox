@@ -303,7 +303,7 @@ fn ota_all_ones_control_preserves_scale_only_between_complete_paired_notes() {
     assert_eq!(clip, valid);
     assert_eq!(clip.samples.len(), 6000);
     let crossings = |s: &[i16]| s.windows(2).filter(|v| v[0] <= 0 && v[1] > 0).count();
-    for note in clip.samples[..4500].chunks_exact(1500) {
+    for note in clip.samples[..4500].as_chunks::<1500>().0 {
         assert_eq!(crossings(&note[100..1300]), 33);
     }
     assert_eq!(crossings(&clip.samples[4600..5800]), 66);
@@ -321,4 +321,48 @@ fn ota_all_ones_control_preserves_scale_only_between_complete_paired_notes() {
     ] {
         assert_eq!(decode(&bad), Err(AudioDecodeError::Invalid));
     }
+}
+
+#[test]
+fn ota_does_not_guess_an_incomplete_last_note_or_skip_internal_zero_runs() {
+    // Both final notes have the same first nine bits. The missing bits
+    // distinguish a quarter from an eighth note, even after repeated quarters.
+    let song = |duration| {
+        let mut w = BitWriter::new();
+        w.push(2, 8);
+        w.push(0x4a, 8);
+        w.push(0x1d, 7);
+        w.push(1, 3);
+        w.push(0, 4);
+        w.push(1, 8);
+        w.push(0, 9);
+        w.push(4, 8);
+        w.push(4, 3);
+        w.push(16, 5);
+        for length in [2, 2, duration] {
+            w.push(1, 3);
+            w.push(10, 4);
+            w.push(length, 3);
+            w.push(0, 2);
+        }
+        w.finish()
+    };
+    let quarter = song(2);
+    let eighth = song(3);
+    assert_ne!(
+        decode(&quarter).unwrap().duration(),
+        decode(&eighth).unwrap().duration()
+    );
+    let partial = &quarter[..quarter.len() - 1];
+    assert_eq!(partial, &eighth[..eighth.len() - 1]);
+    assert_eq!(decode(partial), Err(AudioDecodeError::Invalid));
+
+    let mut gap = temporary_song(1, 3);
+    gap.push(0, 24);
+    gap.push(1, 3);
+    gap.push(10, 4);
+    gap.push(4, 3);
+    gap.push(0, 2);
+    assert_eq!(decode(&gap.finish()), Err(AudioDecodeError::Invalid));
+    assert_eq!(decode(&[0; 64]), Err(AudioDecodeError::Invalid));
 }
