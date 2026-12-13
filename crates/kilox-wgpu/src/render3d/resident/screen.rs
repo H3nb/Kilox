@@ -50,10 +50,9 @@ impl PublishedScreen {
 
 pub(in crate::render3d) struct Screen {
     pub(super) frame: PublishedScreen,
-    pub(super) working: Option<Attachments>,
+    pub(in crate::render3d) working: Option<Attachments>,
     pub(super) published: Option<Attachments>,
     pub(super) seeded: bool,
-    pub(super) immediate: Option<Attachments>,
     pub(super) depth_owner: Option<u64>,
     pub(super) center_read: bool,
     pub(super) published_center: bool,

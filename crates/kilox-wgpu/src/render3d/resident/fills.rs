@@ -73,7 +73,7 @@ impl Fills {
         gpu.write_words(&render.params, params);
         gpu.queue
             .write_buffer(&render.instances, 0, &self.instances);
-        let mut pass = screen.pass(encoder, wgpu::LoadOp::Load, wgpu::LoadOp::Load);
+        let mut pass = screen.color_pass(encoder, wgpu::LoadOp::Load);
         pass.set_pipeline(&render.pipeline);
         pass.set_bind_group(0, &render.binding, &[]);
         pass.set_vertex_buffer(0, render.instances.slice(..));

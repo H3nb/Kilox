@@ -5,7 +5,7 @@ use kilox_host::{
     Rect, RenderError3d, RenderTarget3d, Renderer3d, Surface, Viewport3d,
 };
 
-use super::super::{geometry, mipmap, scale::RasterSize, target::Attachments, WgpuRenderer3d};
+use super::super::{geometry, mipmap, target::Attachments, WgpuRenderer3d};
 use super::draw2d::{Prepared, SubmitOutcome};
 use super::screen::{
     attachment_bytes, copy_color, copy_color_into, copy_region_into, PublishedFrame,
@@ -31,6 +31,7 @@ impl ResidentScreen for WgpuRenderer3d {
         if matches!(command, Prepared::Empty) {
             return Ok(true);
         }
+        self.flush_resident_3d_draws()?;
         if self
             .resident
             .as_ref()
@@ -71,6 +72,7 @@ impl ResidentScreen for WgpuRenderer3d {
         if matches!(command, Prepared::Empty) {
             return Ok(true);
         }
+        self.flush_resident_3d_draws()?;
         if self
             .resident
             .as_ref()
@@ -180,6 +182,7 @@ impl ResidentScreen for WgpuRenderer3d {
         let Some(area) = geometry::area(size, rect, Viewport3d::full(size.0, size.1), None) else {
             return Ok(true);
         };
+        self.flush_resident_3d_draws()?;
         self.flush_fills_only()?;
         let has_matching = self
             .resident
@@ -327,6 +330,7 @@ impl ResidentScreen for WgpuRenderer3d {
             return Ok(());
         };
         self.ensure_screen(cpu)?;
+        self.flush_resident_3d_draws()?;
         self.flush_fills_only()?;
         if self
             .resident
@@ -351,36 +355,12 @@ impl ResidentScreen for WgpuRenderer3d {
     }
 
     fn clear_depth(&mut self, owner: u64, rect: Rect, value: f32) -> Result<(), RenderError3d> {
-        let screen = self
-            .resident
-            .as_mut()
-            .ok_or(RenderError3d::BackendFailure)?;
-        if let Some(target) = screen
-            .immediate
-            .as_ref()
-            .filter(|_| screen.depth_owner == Some(owner))
-        {
-            let size = target.size.logical;
-            let viewport = Viewport3d::full(size.0, size.1);
-            if let Some(area) = geometry::area(size, rect, viewport, None) {
-                self.target_ops.clear(
-                    &self.gpu,
-                    &mut self.transfers,
-                    target,
-                    kilox_host::Clear3d {
-                        depth: Some(value),
-                        ..Default::default()
-                    },
-                    viewport,
-                    target.size.scissor(area),
-                )?;
-            }
-        }
-        Ok(())
+        self.clear_depth_resident(owner, rect, value)
     }
 
     fn publish(&mut self, cpu: &Surface) -> Result<(), RenderError3d> {
         self.ensure_screen(cpu)?;
+        self.flush_resident_3d_draws()?;
         self.flush_fills_only()?;
         {
             let screen = self
@@ -432,7 +412,6 @@ impl ResidentScreen for WgpuRenderer3d {
         let bytes = [
             screen.working.as_ref(),
             Some(published),
-            screen.immediate.as_ref(),
             self.active.as_ref().map(|pass| &pass.attachments),
             self.reusable.as_ref().map(|(_, attachments)| attachments),
             self.immediate.as_ref().map(|(_, attachments)| attachments),
@@ -457,7 +436,7 @@ impl ResidentScreen for WgpuRenderer3d {
     }
 
     fn read(&mut self, output: &mut Surface, published: bool) -> Result<bool, RenderError3d> {
-        self.flush_active_draws()?;
+        self.flush_pending_draws()?;
         if !published {
             self.submit_batch()?;
         }
@@ -496,30 +475,11 @@ impl ResidentScreen for WgpuRenderer3d {
     }
 
     fn read_depth(&mut self, owner: u64, output: &mut [u32]) -> Result<(), RenderError3d> {
-        self.flush_active_draws()?;
-        let screen = self
-            .resident
-            .as_ref()
-            .ok_or(RenderError3d::BackendFailure)?;
-        let immediate = screen
-            .immediate
-            .as_ref()
-            .filter(|_| screen.depth_owner == Some(owner))
-            .ok_or(RenderError3d::DepthAttachmentMismatch)?;
-        let gpu = &self.gpu;
-        let source = if immediate.size.scale > 1 {
-            self.rescale
-                .as_mut()
-                .ok_or(RenderError3d::BackendFailure)?
-                .reduce(gpu, immediate, true, true)?
-        } else {
-            immediate
-        };
-        self.transfers
-            .read_depth(gpu, source, output, &mut self.stats)
+        self.read_depth_resident(owner, output)
     }
 
     fn invalidate_color(&mut self) {
+        let _ = self.flush_resident_3d_draws();
         if let Some(screen) = &mut self.resident {
             if screen.fills_owner.is_none() {
                 screen.draw2d.fills.discard();
@@ -587,64 +547,6 @@ impl ResidentScreen for WgpuRenderer3d {
         state: &PipelineState3d,
         batch: &DrawBatch3d<'_>,
     ) -> Result<bool, RenderError3d> {
-        geometry::validate(state)?;
-        let size = cpu.dimensions();
-        let Some(area) = geometry::area(size, clip, state.viewport, state.scissor) else {
-            return Ok(false);
-        };
-        let stride = size.0 as usize;
-        if depth.len() < (area.y + area.height) as usize * stride
-            || depth.len() > cpu.pixels().len()
-            || !depth.len().is_multiple_of(stride)
-        {
-            return Err(RenderError3d::DepthAttachmentMismatch);
-        }
-        self.ensure_screen(cpu)?;
-        self.submit_batch()?;
-        let gpu = &self.gpu;
-        let raster = RasterSize::for_target(gpu, target(size), self.screen_scale, true)?;
-        let screen = self
-            .resident
-            .as_mut()
-            .ok_or(RenderError3d::BackendFailure)?;
-        let working = screen
-            .working
-            .as_ref()
-            .ok_or(RenderError3d::BackendFailure)?;
-        if screen
-            .immediate
-            .as_ref()
-            .is_none_or(|att| att.size != raster)
-        {
-            screen.immediate =
-                Some(gpu.checked(|| Attachments::new(gpu, raster, true, self.rescale.as_ref()))?);
-            screen.depth_owner = None;
-        }
-        let immediate = screen
-            .immediate
-            .as_ref()
-            .ok_or(RenderError3d::BackendFailure)?;
-        copy_color(gpu, working, immediate)?;
-        if screen.depth_owner != Some(owner) {
-            self.target_ops
-                .seed(gpu, &mut self.transfers, immediate, depth)?;
-            self.stats.depth_uploads += 1;
-            screen.depth_owner = Some(owner);
-        }
-        self.draw
-            .get_mut()
-            .map_err(|_| RenderError3d::BackendFailure)?
-            .render_immediate(
-                gpu,
-                &self.textures,
-                immediate,
-                area,
-                state,
-                batch,
-                &mut self.stats,
-            )?;
-        copy_color(gpu, immediate, working)?;
-        screen.center_read = true;
-        Ok(true)
+        self.draw_3d_resident(cpu, (owner, depth), clip, state, batch)
     }
 }

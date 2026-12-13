@@ -417,7 +417,7 @@ impl Composite {
         binding: &wgpu::BindGroup,
         dynamic_offset: u32,
     ) {
-        let mut pass = screen.pass(encoder, wgpu::LoadOp::Load, wgpu::LoadOp::Load);
+        let mut pass = screen.color_pass(encoder, wgpu::LoadOp::Load);
         pass.set_scissor_rect(area.x, area.y, area.width, area.height);
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, binding, &[dynamic_offset]);

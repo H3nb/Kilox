@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use kilox_host::{render3d::ResidentScreen, Clear3d, CullMode, Point, PrimitiveKind};
+use kilox_host::{
+    draw2d::Region, render3d::ResidentScreen, Clear3d, CompareFunc, CullMode, DrawCommand2d, Point,
+    PrimitiveKind, Shape2d,
+};
 
 use super::*;
 
@@ -186,4 +189,289 @@ fn resident_immediate_keeps_hd_depth_and_reads_color_only_on_request() {
     gpu.read(&mut logical, false).unwrap();
     assert_eq!(logical.pixels()[2], 0xffff_0000);
     assert_eq!(gpu.transfer_stats().color_readbacks, 1);
+}
+
+#[test]
+fn resident_draw_3d_batches_consecutive_draws_directly_into_working() {
+    let Some((_serial, device, queue)) = crate::tests::test_device() else {
+        return;
+    };
+    let scale = 4u32;
+    let (w, h) = (16u32, 4u32);
+    let mut gpu = WgpuRenderer3d::with_screen_scale(device.clone(), queue.clone(), scale).unwrap();
+    let published = gpu.enable_resident_screen().unwrap();
+    let bg = Surface::new(w, h, 0xff10_2030).unwrap();
+    let mut depth = vec![1.0f32.to_bits(); (w * h) as usize];
+    let state = PipelineState3d {
+        viewport: Viewport3d::full(w, h),
+        cull_mode: CullMode::None,
+        depth_func: CompareFunc::Less,
+        ..Default::default()
+    };
+    let full = rect(0, 0, w, h);
+    for col in 0..w {
+        let x0 = -1.0 + 2.0 * (col as f32) / (w as f32);
+        let x1 = -1.0 + 2.0 * ((col + 1) as f32) / (w as f32);
+        let z = -0.5 + (col as f32) * 0.05;
+        let quad = [[x0, -1.0, z], [x1, -1.0, z], [x0, 1.0, z], [x1, 1.0, z]];
+        let color = [((col + 1) * 15) as u8, 40, (255 - col * 15) as u8, 255];
+        assert!(gpu
+            .draw_3d(&bg, (7, &depth), full, &state, &strip(&quad, color))
+            .unwrap());
+    }
+    gpu.publish(&bg).unwrap();
+
+    let stats = gpu.transfer_stats();
+    assert_eq!(stats.draw_submissions, 16);
+    assert!(
+        stats.queue_submits <= 2,
+        "expected <= 2 queue submits for 16 consecutive resident draw_3d calls, got {}",
+        stats.queue_submits
+    );
+    assert_eq!(stats.queue_submits, 1);
+    assert_eq!(stats.depth_uploads, 1);
+    assert_eq!(stats.color_uploads, 1);
+    assert_eq!(stats.color_readbacks, 0);
+    assert_eq!(stats.depth_readbacks, 0);
+
+    // Working carries color+depth (8B/px) and published carries color (4B/px);
+    // no separate immediate color/depth attachment exists.
+    let phys_pixels = u64::from(w * scale) * u64::from(h * scale);
+    assert_eq!(
+        published.attachment_bytes().unwrap(),
+        Some(12 * phys_pixels)
+    );
+
+    let frame = published.texture().unwrap().unwrap();
+    let raw = crate::tests::readback(&device, &queue, &frame);
+    let phys_w = (w * scale) as usize;
+    for col in 0..w {
+        let expected = [((col + 1) * 15) as u8, 40, (255 - col * 15) as u8, 255];
+        let px = (col * scale + scale / 2) as usize;
+        let py = (scale / 2) as usize;
+        assert_eq!(raw[py * phys_w + px], expected, "column {col}");
+    }
+
+    gpu.read_depth(7, &mut depth).unwrap();
+    assert_eq!(gpu.transfer_stats().depth_readbacks, 1);
+    assert_eq!(gpu.transfer_stats().color_readbacks, 0);
+    for col in 0..w {
+        let expected_z = (-0.5 + (col as f32) * 0.05) * 0.5 + 0.5;
+        let actual = f32::from_bits(depth[col as usize]);
+        assert!(
+            (actual - expected_z).abs() < 1e-5,
+            "column {col}: expected depth {expected_z}, got {actual}"
+        );
+    }
+}
+
+#[test]
+fn resident_draw_3d_clear_depth_draw_3d_flushes_in_exact_order() {
+    let Some((_serial, device, queue)) = crate::tests::test_device() else {
+        return;
+    };
+    let mut gpu = WgpuRenderer3d::with_screen_scale(device.clone(), queue.clone(), 4).unwrap();
+    let published = gpu.enable_resident_screen().unwrap();
+    let bg = Surface::new(4, 4, 0xff10_2030).unwrap();
+    let mut depth = [1.0f32.to_bits(); 16];
+    let state = PipelineState3d {
+        viewport: Viewport3d::full(4, 4),
+        cull_mode: CullMode::None,
+        depth_func: CompareFunc::Less,
+        ..Default::default()
+    };
+    let full = rect(0, 0, 4, 4);
+    let left_near = [
+        [-1.0, -1.0, -0.5],
+        [0.0, -1.0, -0.5],
+        [-1.0, 1.0, -0.5],
+        [0.0, 1.0, -0.5],
+    ];
+    let right_near = [
+        [0.0, -1.0, -0.5],
+        [1.0, -1.0, -0.5],
+        [0.0, 1.0, -0.5],
+        [1.0, 1.0, -0.5],
+    ];
+    let far_all = [
+        [-1.0, -1.0, 0.0],
+        [1.0, -1.0, 0.0],
+        [-1.0, 1.0, 0.0],
+        [1.0, 1.0, 0.0],
+    ];
+    gpu.draw_3d(
+        &bg,
+        (1, &depth),
+        full,
+        &state,
+        &strip(&left_near, [255, 0, 0, 255]),
+    )
+    .unwrap();
+    gpu.draw_3d(
+        &bg,
+        (1, &depth),
+        full,
+        &state,
+        &strip(&right_near, [255, 0, 0, 255]),
+    )
+    .unwrap();
+    // Must flush the 2 batched draws before clearing depth on the right half.
+    gpu.clear_depth(1, rect(2, 0, 2, 4), 1.0).unwrap();
+    gpu.draw_3d(
+        &bg,
+        (1, &depth),
+        full,
+        &state,
+        &strip(&far_all, [0, 255, 0, 255]),
+    )
+    .unwrap();
+    gpu.publish(&bg).unwrap();
+
+    let stats = gpu.transfer_stats();
+    assert_eq!(stats.draw_submissions, 3);
+    assert_eq!(stats.queue_submits, 2);
+    assert_eq!(stats.depth_uploads, 1);
+    assert_eq!(stats.color_readbacks, 0);
+
+    let frame = published.texture().unwrap().unwrap();
+    let raw = crate::tests::readback(&device, &queue, &frame);
+    assert_eq!(raw[4], [255, 0, 0, 255]);
+    assert_eq!(raw[12], [0, 255, 0, 255]);
+
+    gpu.read_depth(1, &mut depth).unwrap();
+    assert!((f32::from_bits(depth[0]) - 0.25).abs() < 1e-5);
+    assert!((f32::from_bits(depth[3]) - 0.5).abs() < 1e-5);
+}
+
+#[test]
+fn resident_draw_3d_interleaved_with_2d_overlay_and_owner_switch_preserves_order() {
+    let Some((_serial, device, queue)) = crate::tests::test_device() else {
+        return;
+    };
+    let mut gpu = WgpuRenderer3d::with_screen_scale(device.clone(), queue.clone(), 4).unwrap();
+    let published = gpu.enable_resident_screen().unwrap();
+    let bg = Surface::new(8, 4, 0xff10_2030).unwrap();
+    let depth = [1.0f32.to_bits(); 32];
+    let state = PipelineState3d {
+        viewport: Viewport3d::full(8, 4),
+        cull_mode: CullMode::None,
+        depth_func: CompareFunc::Less,
+        ..Default::default()
+    };
+    let full = rect(0, 0, 8, 4);
+    let left_near = [
+        [-1.0, -1.0, -0.5],
+        [0.0, -1.0, -0.5],
+        [-1.0, 1.0, -0.5],
+        [0.0, 1.0, -0.5],
+    ];
+    let mid_all = [
+        [-1.0, -1.0, 0.0],
+        [1.0, -1.0, 0.0],
+        [-1.0, 1.0, 0.0],
+        [1.0, 1.0, 0.0],
+    ];
+
+    // 1) Draw near red quad on left half (depth = 0.25).
+    gpu.draw_3d(
+        &bg,
+        (1, &depth),
+        full,
+        &state,
+        &strip(&left_near, [255, 0, 0, 255]),
+    )
+    .unwrap();
+    // 2) Full-screen 2D opaque green fill must flush draw 1 first and leave depth intact.
+    assert!(gpu
+        .submit_2d(
+            &bg,
+            &DrawCommand2d::Shape {
+                shape: Shape2d::FillRect(Region {
+                    x: 0,
+                    y: 0,
+                    width: 8,
+                    height: 4,
+                }),
+                translation: Point { x: 0, y: 0 },
+                clip: full,
+                color: 0xff00_ff00,
+                stroke_dotted: false,
+            },
+        )
+        .unwrap());
+    // 3) Draw mid-depth blue quad across whole screen:
+    //    - left half fails depth test (0.5 >= 0.25) -> stays 2D green;
+    //    - right half passes depth test (0.5 < 1.0) -> overwrites 2D green with blue.
+    gpu.draw_3d(
+        &bg,
+        (1, &depth),
+        full,
+        &state,
+        &strip(&mid_all, [0, 0, 255, 255]),
+    )
+    .unwrap();
+    // 4) Translucent CPU layer over x=6..8 must flush draw 3 first.
+    let overlay = Surface::new(8, 4, 0x80ff_ffff).unwrap();
+    gpu.compose(&bg, &overlay, rect(6, 0, 2, 4)).unwrap();
+    gpu.publish(&bg).unwrap();
+
+    let frame = published.texture().unwrap().unwrap();
+    let raw = crate::tests::readback(&device, &queue, &frame);
+    let at = |lx: u32, ly: u32| raw[((ly * 4 + 2) * 32 + lx * 4 + 2) as usize];
+    assert_eq!(at(1, 1), [0, 255, 0, 255]);
+    assert_eq!(at(4, 1), [0, 0, 255, 255]);
+    assert_eq!(at(7, 1), [128, 128, 255, 255]);
+    assert_eq!(gpu.transfer_stats().depth_uploads, 1);
+    assert_eq!(gpu.transfer_stats().color_readbacks, 0);
+
+    // 5) Pending draw -> invalidate_color -> re-seed -> draw with same owner preserves depth.
+    let far_left = [
+        [-1.0, -1.0, -0.75],
+        [-0.5, -1.0, -0.75],
+        [-1.0, 1.0, -0.75],
+        [-0.5, 1.0, -0.75],
+    ];
+    let between_all = [
+        [-1.0, -1.0, -0.25],
+        [1.0, -1.0, -0.25],
+        [-1.0, 1.0, -0.25],
+        [1.0, 1.0, -0.25],
+    ];
+    gpu.draw_3d(
+        &bg,
+        (1, &depth),
+        full,
+        &state,
+        &strip(&far_left, [255, 255, 0, 255]),
+    )
+    .unwrap();
+    gpu.invalidate_color();
+    let fresh_bg = Surface::new(8, 4, 0xff22_3344).unwrap();
+    // Depth is 0.125 on x=0..2, 0.25 on x=2..4, 0.5 on x=4..8, so z=-0.25 (depth 0.375)
+    // fails on x=0..4 (keeps fresh_bg) and passes on x=4..8 (paints magenta).
+    gpu.draw_3d(
+        &fresh_bg,
+        (1, &depth),
+        full,
+        &state,
+        &strip(&between_all, [255, 0, 255, 255]),
+    )
+    .unwrap();
+    // Switching depth_owner flushes owner 1's pending magenta draw before seeding owner 2's depth.
+    gpu.draw_3d(
+        &fresh_bg,
+        (2, &depth),
+        full,
+        &state,
+        &strip(&left_near, [0, 255, 255, 255]),
+    )
+    .unwrap();
+    gpu.publish(&fresh_bg).unwrap();
+
+    let frame = published.texture().unwrap().unwrap();
+    let raw = crate::tests::readback(&device, &queue, &frame);
+    let at = |lx: u32, ly: u32| raw[((ly * 4 + 2) * 32 + lx * 4 + 2) as usize];
+    assert_eq!(at(0, 1), [0, 255, 255, 255]);
+    assert_eq!(at(5, 1), [255, 0, 255, 255]);
+    assert_eq!(gpu.transfer_stats().depth_uploads, 2);
 }

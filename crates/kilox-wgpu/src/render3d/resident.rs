@@ -4,6 +4,7 @@
 mod composite;
 mod draw2d;
 mod fills;
+mod immediate_3d;
 mod offscreen;
 mod screen;
 mod screen_impl;
@@ -51,7 +52,6 @@ impl WgpuRenderer3d {
             working: None,
             published: None,
             seeded: false,
-            immediate: None,
             depth_owner: None,
             center_read: false,
             published_center: false,
@@ -106,6 +106,7 @@ impl WgpuRenderer3d {
                     .checked(|| Attachments::new(&self.gpu, size, false, self.rescale.as_ref()))?,
             );
             resident.seeded = false;
+            resident.depth_owner = None;
         }
         if !resident.seeded {
             let working = resident
@@ -162,7 +163,7 @@ impl WgpuRenderer3d {
     }
 
     fn submit_batch(&mut self) -> Result<(), RenderError3d> {
-        self.flush_active_draws()?;
+        self.flush_pending_draws()?;
         let Some(screen) = &mut self.resident else {
             return Ok(());
         };
@@ -251,6 +252,7 @@ impl WgpuRenderer3d {
         if !self.supports_2d_commands() {
             return Ok(false);
         }
+        self.flush_resident_3d_draws()?;
         self.flush_fills_only()?;
         if self
             .resident
@@ -299,6 +301,7 @@ impl WgpuRenderer3d {
         if !self.supports_2d_commands() || dst_owner == src_owner {
             return Ok(false);
         }
+        self.flush_resident_3d_draws()?;
         self.flush_fills_only()?;
         {
             let screen = self

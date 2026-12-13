@@ -15,7 +15,7 @@ use kilox_host::{
 };
 
 use super::{
-    draw::Draw,
+    draw::{Draw, DrawOwner},
     rescale::Rescale,
     scale::RasterSize,
     target::{Attachments, Transfers},
@@ -157,7 +157,7 @@ impl WgpuRenderer3d {
         if let Some(pass) = &self.active {
             if matches!(pass.id, RenderTarget3d::Screen { .. }) {
                 if let Ok(mut draw) = self.draw.lock() {
-                    let _ = draw.flush(&self.gpu, &pass.attachments);
+                    let _ = draw.flush_if(DrawOwner::Active, &self.gpu, &pass.attachments);
                 }
                 return Some(&pass.attachments.color);
             }
@@ -180,13 +180,50 @@ impl WgpuRenderer3d {
     }
 
     pub(super) fn flush_active_draws(&mut self) -> Result<(), RenderError3d> {
+        let draw = self
+            .draw
+            .get_mut()
+            .map_err(|_| RenderError3d::BackendFailure)?;
+        if draw.owner() != DrawOwner::Active {
+            return Ok(());
+        }
         let Some(pass) = self.active.as_ref() else {
+            draw.discard();
             return Ok(());
         };
-        self.draw
+        draw.flush(&self.gpu, &pass.attachments)
+    }
+
+    pub(super) fn flush_resident_3d_draws(&mut self) -> Result<(), RenderError3d> {
+        let draw = self
+            .draw
+            .get_mut()
+            .map_err(|_| RenderError3d::BackendFailure)?;
+        if draw.owner() != DrawOwner::ResidentWorking {
+            return Ok(());
+        }
+        let Some(working) = self
+            .resident
+            .as_ref()
+            .and_then(|screen| screen.working.as_ref())
+        else {
+            draw.discard();
+            return Ok(());
+        };
+        draw.flush(&self.gpu, working)
+    }
+
+    pub(super) fn flush_pending_draws(&mut self) -> Result<(), RenderError3d> {
+        let owner = self
+            .draw
             .get_mut()
             .map_err(|_| RenderError3d::BackendFailure)?
-            .flush(&self.gpu, &pass.attachments)
+            .owner();
+        match owner {
+            DrawOwner::None => Ok(()),
+            DrawOwner::Active => self.flush_active_draws(),
+            DrawOwner::ResidentWorking => self.flush_resident_3d_draws(),
+        }
     }
 }
 
@@ -240,6 +277,7 @@ impl Renderer3d for WgpuRenderer3d {
         if initial_color.is_some_and(|src| src.dimensions() != size.logical) {
             return Err(RenderError3d::TargetMismatch);
         }
+        self.flush_resident_3d_draws()?;
         let gpu = &self.gpu;
         let attachments = gpu.checked(|| {
             self.reusable
@@ -287,7 +325,7 @@ impl Renderer3d for WgpuRenderer3d {
             geometry::area(pass.attachments.size.logical, pass.clip, viewport, scissor)
         };
         if let Some(area) = area {
-            self.flush_active_draws()?;
+            self.flush_pending_draws()?;
             let pass = self.active.as_ref().ok_or(RenderError3d::NoActiveTarget)?;
             self.target_ops.clear(
                 &self.gpu,
@@ -304,7 +342,7 @@ impl Renderer3d for WgpuRenderer3d {
     fn sync_texture(&mut self, upload: TextureUpload<'_>) -> Result<(), RenderError3d> {
         self.gpu.check_live()?;
         if !self.textures.has(upload.key) {
-            self.flush_active_draws()?;
+            self.flush_pending_draws()?;
         }
         self.textures.sync(&self.gpu, upload)
     }
@@ -322,14 +360,14 @@ impl Renderer3d for WgpuRenderer3d {
     ) -> Result<(), RenderError3d> {
         self.gpu.check_live()?;
         if !self.textures.has(key) {
-            self.flush_active_draws()?;
+            self.flush_pending_draws()?;
         }
         self.textures
             .sync_levels(&self.gpu, key, size, format, mips)
     }
 
     fn retain_textures(&mut self, live: &mut dyn FnMut(u64) -> bool) {
-        let _ = self.flush_active_draws();
+        let _ = self.flush_pending_draws();
         self.textures.retain(live);
     }
 
@@ -339,18 +377,24 @@ impl Renderer3d for WgpuRenderer3d {
         batch: &DrawBatch3d<'_>,
     ) -> Result<(), RenderError3d> {
         self.gpu.check_live()?;
-        let pass = self.active.as_ref().ok_or(RenderError3d::NoActiveTarget)?;
-        geometry::validate(state)?;
-        if let Some(area) = geometry::area(
-            pass.attachments.size.logical,
-            pass.clip,
-            state.viewport,
-            state.scissor,
-        ) {
+        let area = {
+            let pass = self.active.as_ref().ok_or(RenderError3d::NoActiveTarget)?;
+            geometry::validate(state)?;
+            geometry::area(
+                pass.attachments.size.logical,
+                pass.clip,
+                state.viewport,
+                state.scissor,
+            )
+        };
+        if let Some(area) = area {
+            self.flush_resident_3d_draws()?;
+            let pass = self.active.as_ref().ok_or(RenderError3d::NoActiveTarget)?;
             self.draw
                 .get_mut()
                 .map_err(|_| RenderError3d::BackendFailure)?
                 .record(
+                    DrawOwner::Active,
                     &self.gpu,
                     &self.textures,
                     &pass.attachments,
@@ -392,7 +436,7 @@ impl Renderer3d for WgpuRenderer3d {
         let Some(area) = geometry::area(size, clip, state.viewport, state.scissor) else {
             return Ok(());
         };
-        self.flush_active_draws()?;
+        self.flush_pending_draws()?;
         let gpu = &self.gpu;
         let attachments = gpu.checked(|| {
             self.immediate
@@ -482,7 +526,7 @@ impl Renderer3d for WgpuRenderer3d {
     }
 
     fn invalidate_caches(&mut self) {
-        let _ = self.flush_active_draws();
+        let _ = self.flush_pending_draws();
         if let Ok(draw) = self.draw.get_mut() {
             draw.discard();
         }

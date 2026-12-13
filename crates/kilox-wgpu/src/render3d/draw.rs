@@ -19,6 +19,14 @@ use super::{
     uniform, Gpu, TransferStats3d,
 };
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum DrawOwner {
+    #[default]
+    None,
+    Active,
+    ResidentWorking,
+}
+
 struct RecordedDraw {
     pipeline: Key,
     uniform_offset: u32,
@@ -38,6 +46,7 @@ pub(super) struct Draw {
     pipelines: HashMap<Key, wgpu::RenderPipeline>,
     geometry: Geometry,
     pending: Vec<RecordedDraw>,
+    owner: DrawOwner,
     queue_submits: u64,
 }
 
@@ -89,8 +98,13 @@ impl Draw {
             pipelines: HashMap::new(),
             geometry: Geometry::default(),
             pending: Vec::new(),
+            owner: DrawOwner::None,
             queue_submits: 0,
         }
+    }
+
+    pub fn owner(&self) -> DrawOwner {
+        self.owner
     }
 
     pub fn queue_submits(&self) -> u64 {
@@ -100,6 +114,20 @@ impl Draw {
     pub fn discard(&mut self) {
         self.pending.clear();
         self.ring.clear();
+        self.owner = DrawOwner::None;
+    }
+
+    pub fn flush_if(
+        &mut self,
+        owner: DrawOwner,
+        gpu: &Gpu,
+        target: &Attachments,
+    ) -> Result<(), RenderError3d> {
+        if self.owner == owner {
+            self.flush(gpu, target)
+        } else {
+            Ok(())
+        }
     }
 
     #[expect(
@@ -108,6 +136,7 @@ impl Draw {
     )]
     pub fn record(
         &mut self,
+        owner: DrawOwner,
         gpu: &Gpu,
         textures: &Textures,
         target: &Attachments,
@@ -116,6 +145,9 @@ impl Draw {
         batch: &DrawBatch3d<'_>,
         stats: &mut TransferStats3d,
     ) -> Result<(), RenderError3d> {
+        if self.owner != DrawOwner::None && self.owner != owner {
+            return Err(RenderError3d::BackendFailure);
+        }
         let max_bytes = gpu.device.limits().max_buffer_size;
         let vertex_count = self.geometry.assemble(
             state,
@@ -160,6 +192,7 @@ impl Draw {
             texture0: texture0.clone(),
             texture1: texture1.clone(),
         });
+        self.owner = owner;
         stats.draw_submissions += 1;
         Ok(())
     }
@@ -178,7 +211,16 @@ impl Draw {
         batch: &DrawBatch3d<'_>,
         stats: &mut TransferStats3d,
     ) -> Result<(), RenderError3d> {
-        self.record(gpu, textures, target, area, state, batch, stats)?;
+        self.record(
+            DrawOwner::None,
+            gpu,
+            textures,
+            target,
+            area,
+            state,
+            batch,
+            stats,
+        )?;
         self.flush(gpu, target)
     }
 

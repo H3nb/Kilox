@@ -144,6 +144,37 @@ impl Attachments {
         }
     }
 
+    pub fn attach_depth(
+        &mut self,
+        gpu: &Gpu,
+        rescale: Option<&Rescale>,
+    ) -> Result<(), RenderError3d> {
+        if self.depth.is_some() {
+            return Ok(());
+        }
+        use wgpu::TextureUsages as U;
+        let (depth, depth_view, bindings) = gpu.checked(|| {
+            let depth = texture(
+                gpu,
+                self.size.physical,
+                1,
+                DEPTH,
+                U::RENDER_ATTACHMENT | U::COPY_SRC | U::TEXTURE_BINDING,
+                "Kilox 3D depth",
+            );
+            let depth_view = depth.create_view(&Default::default());
+            let bindings =
+                rescale.map(|resolve| resolve.bind(gpu, &self.color_view, Some(&depth_view)));
+            (depth, depth_view, bindings)
+        })?;
+        self.depth = Some(depth);
+        self.depth_view = Some(depth_view);
+        if bindings.is_some() {
+            self.bindings = bindings;
+        }
+        Ok(())
+    }
+
     pub fn matches(&self, size: RasterSize, depth: bool) -> bool {
         self.size == size && self.depth.is_some() == depth
     }
@@ -179,23 +210,31 @@ impl Attachments {
         })
     }
 
-    pub fn color_only_pass<'a>(
+    pub fn color_pass<'a>(
         &'a self,
         encoder: &'a mut wgpu::CommandEncoder,
+        color: wgpu::LoadOp<wgpu::Color>,
     ) -> wgpu::RenderPass<'a> {
         encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("Kilox HD color transfer"),
+            label: Some("Kilox color pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &self.color_view,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    load: color,
                     store: wgpu::StoreOp::Store,
                 },
             })],
             ..Default::default()
         })
+    }
+
+    pub fn color_only_pass<'a>(
+        &'a self,
+        encoder: &'a mut wgpu::CommandEncoder,
+    ) -> wgpu::RenderPass<'a> {
+        self.color_pass(encoder, wgpu::LoadOp::Clear(wgpu::Color::BLACK))
     }
 
     pub fn initialize(&self, gpu: &Gpu, supplied_color: bool) {
