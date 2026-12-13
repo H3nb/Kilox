@@ -15,7 +15,8 @@ pub const DEFAULT_WIDTH: u32 = 240;
 pub const DEFAULT_HEIGHT: u32 = 320;
 pub const DEFAULT_SCALE: u32 = 2;
 pub const DEFAULT_FPS: u32 = 60;
-pub const DEFAULT_STEP_BUDGET: usize = 50_000;
+pub const DEFAULT_STEP_BUDGET: usize = 250_000;
+pub const MAX_STEP_BUDGET: usize = 1_000_000;
 const MIB: usize = 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -172,7 +173,7 @@ pub fn usage() -> &'static str {
        --3d-scale <N>       Internal screen raster scale (default: 1, requires --3d gpu)\n\
        --filter <mode>      nearest | linear (GPU window, default: nearest)\n\
        --shader <effect>    none | crt (GPU window, default: none)\n\
-       --budget <steps>     Max VM steps per run slice (default: 50000)\n\
+       --budget <steps>     Max VM steps per tick 100..=1000000 (default: 250000)\n\
        --device <profile>   Device properties: k800i | generic | nokia-s40 | nokia-touch | siemens (default: k800i)\n\
        --heap <profile>     Heap profile: legacy | expanded | large (default: large)\n\
        --heap-objects <N>   Override simultaneous heap object records\n\
@@ -332,7 +333,7 @@ impl RunConfig {
                 }
                 "--budget" => {
                     let value = next_value(&mut iter, "--budget")?;
-                    step_budget = parse_range_usize(&value, "--budget", 100, 65_536)?;
+                    step_budget = parse_range_usize(&value, "--budget", 100, MAX_STEP_BUDGET)?;
                 }
                 "--heap" => {
                     let value = next_value(&mut iter, "--heap")?;

@@ -8,7 +8,7 @@ use kilox_host::Surface;
 use super::{BootPhase, KiloxEngine};
 use crate::types::{EngineConfig, FfiError, RunStatus, DEFAULT_AUDIO_SAMPLE_RATE_HZ};
 
-const DEFAULT_BOOT_BUDGET: usize = 500_000;
+const DEFAULT_BOOT_BUDGET: usize = 2_000_000;
 const DEFAULT_FRAME_BUDGET: usize = 250_000;
 
 impl KiloxEngine {

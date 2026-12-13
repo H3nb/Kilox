@@ -9,6 +9,7 @@ use kilox::session::{DeviceProfile, MidletHeapLimits, MidletLimits};
 use crate::config::{
     parse_device_profile, parse_heap_profile, parse_mib, parse_positive_usize, parse_range_u32,
     parse_range_usize, DEFAULT_FPS, DEFAULT_HEIGHT, DEFAULT_STEP_BUDGET, DEFAULT_WIDTH,
+    MAX_STEP_BUDGET,
 };
 
 use super::macro_script::InputMacro;
@@ -28,7 +29,7 @@ pub fn sweep_usage() -> &'static str {
        --fps <hz>             Simulated frame rate 1..=120 (default: 60)\n\
        --width <px>           Logical screen width 1..=1024 (default: 240)\n\
        --height <px>          Logical screen height 1..=1024 (default: 320)\n\
-       --budget <steps>       Max VM steps per tick 100..=65536 (default: 50000)\n\
+       --budget <steps>       Max VM steps per tick 100..=1000000 (default: 250000)\n\
        --timeout-ms <ms>      Wall-clock timeout per JAR in ms (default: 15000)\n\
        --device <profile>     k800i | generic | nokia-s40 | nokia-touch | siemens (default: k800i)\n\
        --input <macro>        Scripted input schedule, e.g. '30:fire,60:down,90:soft1'\n\
@@ -117,7 +118,7 @@ where
             }
             "--budget" => {
                 let raw = next_value(&mut iter, "--budget")?;
-                step_budget = parse_range_usize(&raw, "--budget", 100, 65_536)?;
+                step_budget = parse_range_usize(&raw, "--budget", 100, MAX_STEP_BUDGET)?;
             }
             "--timeout-ms" => {
                 let raw = next_value(&mut iter, "--timeout-ms")?;

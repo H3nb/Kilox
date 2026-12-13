@@ -170,6 +170,40 @@ fn budgeted_frame_driver_executes_multiple_slices_for_busy_midlet() {
 }
 
 #[test]
+fn drive_scaled_executes_multi_slice_budget_with_single_clock_advance() {
+    let jar_path = fixture_path("embedding-budget-48_0.jar");
+    let jar_bytes = fs::read(&jar_path).expect("budget fixture should exist");
+    let runtime = open_runtime(&OpenRuntimeParams {
+        jar_bytes: &jar_bytes,
+        jad_bytes: None,
+        jar_display_name: "embedding-budget-48_0.jar",
+        midlet_number: 1,
+        main_class: None,
+        width: 240,
+        height: 320,
+        limits: kilox::session::MidletLimits::frontend_defaults(),
+        device_profile: kilox::session::DeviceProfile::SonyEricssonK800i,
+    })
+    .expect("budget runtime should open");
+
+    let mut session = DesktopSession::from_runtime(runtime, false);
+    session.boot(1_000).expect("budget fixture should boot");
+    let t0 = session.runtime().session().timeline().now_nanos();
+    let s0 = session.runtime().session().scheduler().executed_steps();
+    let _ = session
+        .drive_scaled(16_666_667, 250_000)
+        .expect("multi-slice drive should succeed");
+    let t1 = session.runtime().session().timeline().now_nanos();
+    let s1 = session.runtime().session().scheduler().executed_steps();
+    assert_eq!(t1 - t0, 16_666_667);
+    assert!(
+        s1 - s0 > kilox::execution::MAX_RUN_STEPS as u64,
+        "expected multi-slice drive to exceed single MAX_RUN_STEPS slice (ran {} steps)",
+        s1 - s0
+    );
+}
+
+#[test]
 fn open_runtime_error_reports_failing_class_filename_and_avoids_stale_detail() {
     let mut bad_class =
         include_bytes!("../../../../tests/fixtures/compiled/MinimalClass.class").to_vec();

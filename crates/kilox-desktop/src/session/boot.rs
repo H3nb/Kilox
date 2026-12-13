@@ -10,10 +10,8 @@ use std::{
 
 use kilox::archive::{ArchiveLimits, PackageArchive};
 use kilox::execution::midp::*;
-use kilox::execution::SchedulerRunStop;
-#[cfg(any(feature = "wgpu", test))]
-use kilox::session::MidletError;
-use kilox::session::{MidletRuntime, MidletState, PointerInput, TimelineError};
+use kilox::execution::{SchedulerRunStop, MAX_RUN_STEPS};
+use kilox::session::{MidletError, MidletRuntime, MidletState, PointerInput, TimelineError};
 use serde::{Deserialize, Serialize};
 
 use super::faults::{extract_fault_summary, lifecycle_fault, FaultSummary};
@@ -100,6 +98,43 @@ pub(crate) fn metadata_from_archive(archive: &PackageArchive<'_>) -> SuiteMetada
     }
 }
 
+/// Runs up to `budget` guest instructions across deterministic `MAX_RUN_STEPS` slices,
+/// advancing the virtual clock once on the first slice.
+pub(crate) fn drive_budget_slices(
+    runtime: &mut MidletRuntime,
+    elapsed_nanos: u64,
+    budget: usize,
+) -> Result<SchedulerRunStop, MidletError> {
+    let mut remaining = budget;
+    let first = remaining.min(MAX_RUN_STEPS);
+    let mut stop = runtime.drive(elapsed_nanos, first)?;
+    remaining -= first;
+    while stop == SchedulerRunStop::BudgetExhausted && remaining > 0 {
+        let slice = remaining.min(MAX_RUN_STEPS);
+        stop = runtime.run(slice)?;
+        remaining -= slice;
+    }
+    Ok(stop)
+}
+
+/// Runs up to `budget` guest instructions across deterministic `MAX_RUN_STEPS` slices
+/// without advancing virtual time.
+pub(crate) fn run_budget_slices(
+    runtime: &mut MidletRuntime,
+    budget: usize,
+) -> Result<SchedulerRunStop, MidletError> {
+    let mut remaining = budget;
+    let first = remaining.min(MAX_RUN_STEPS);
+    let mut stop = runtime.run(first)?;
+    remaining -= first;
+    while stop == SchedulerRunStop::BudgetExhausted && remaining > 0 {
+        let slice = remaining.min(MAX_RUN_STEPS);
+        stop = runtime.run(slice)?;
+        remaining -= slice;
+    }
+    Ok(stop)
+}
+
 /// Seeds the guest wall clock and executes the MIDlet
 /// constructor plus initial `startApp()` slice, returning a structured fault
 /// summary on failure.
@@ -118,8 +153,7 @@ pub fn boot_midlet_detailed(
             break;
         }
         let elapsed = if tick == 0 { 0 } else { 16_666_667 };
-        let stop = runtime
-            .drive(elapsed, budget)
+        let stop = drive_budget_slices(runtime, elapsed, budget)
             .map_err(|err| extract_fault_summary("MIDlet constructor failed", &err, runtime))?;
         if !matches!(
             stop,
@@ -156,7 +190,7 @@ pub fn boot_midlet_detailed(
     }
 
     // 2. Drive one initial tick so startApp() can paint its first frame.
-    if let Err(err) = runtime.run(budget) {
+    if let Err(err) = run_budget_slices(runtime, budget) {
         return Err(extract_fault_summary(
             "MIDlet startApp() failed",
             &err,
@@ -197,6 +231,7 @@ pub fn drive_runtime_frame_budgeted(
     work_budget: Duration,
     speed_multiplier: f32,
 ) -> Result<(), MidletError> {
+    let slice_budget = step_budget.min(MAX_RUN_STEPS);
     let mut now = Instant::now();
     let work_until = now + work_budget;
     loop {
@@ -207,9 +242,9 @@ pub fn drive_runtime_frame_budgeted(
         let raw_nanos = u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX);
         let scaled = scale_nanos(raw_nanos, speed_multiplier);
         let stop = if scaled > 0 {
-            runtime.drive(scaled, step_budget)?
+            runtime.drive(scaled, slice_budget)?
         } else {
-            runtime.run(step_budget)?
+            runtime.run(slice_budget)?
         };
         now = Instant::now();
         if now >= work_until || runtime.state() == Some(MidletState::Destroyed) {

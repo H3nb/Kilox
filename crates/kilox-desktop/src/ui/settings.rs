@@ -197,7 +197,7 @@ pub(super) fn show_game_profile_editor(ui: &mut egui::Ui, cfg: &mut GameProfileC
         ui.add(
             egui::DragValue::new(&mut cfg.step_budget)
                 .speed(1000)
-                .range(1_000..=65_536),
+                .range(1_000..=crate::config::MAX_STEP_BUDGET),
         );
     });
     ui.checkbox(

@@ -153,7 +153,7 @@ impl DesktopSession {
         step_budget: usize,
     ) -> Result<SchedulerRunStop, MidletError> {
         let scaled = scale_nanos(elapsed_nanos, self.speed_multiplier);
-        let res = self.runtime.drive(scaled, step_budget);
+        let res = boot::drive_budget_slices(&mut self.runtime, scaled, step_budget);
         self.diagnostics
             .poll_runtime(&mut self.runtime, self.mirror_trace_to_console);
         res
@@ -180,8 +180,11 @@ impl DesktopSession {
     #[cfg(feature = "gui")]
     pub fn step_replay_frame(&mut self, fps: u32, budget: usize) -> Result<u64, MidletError> {
         let before = self.runtime.session().scheduler().executed_steps();
-        self.runtime
-            .drive(1_000_000_000 / u64::from(fps.max(1)), budget)?;
+        boot::drive_budget_slices(
+            &mut self.runtime,
+            1_000_000_000 / u64::from(fps.max(1)),
+            budget,
+        )?;
         self.poll_diagnostics();
         Ok(self
             .runtime

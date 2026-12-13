@@ -8,6 +8,7 @@ use kilox::session::{DeviceProfile, MidletHeapLimits, MidletLimits};
 use crate::config::{
     parse_device_profile, parse_heap_profile, parse_mib, parse_positive_usize, parse_range_u32,
     parse_range_usize, DEFAULT_FPS, DEFAULT_HEIGHT, DEFAULT_STEP_BUDGET, DEFAULT_WIDTH,
+    MAX_STEP_BUDGET,
 };
 use crate::replay::InputRecording;
 use crate::sweep::macro_script::InputMacro;
@@ -51,7 +52,7 @@ pub fn diagnose_usage() -> &'static str {
        --fps <hz>             Simulated frame rate 1..=120 (default: 60)\n\
        --width <px>           Logical screen width 1..=1024 (default: 240)\n\
        --height <px>          Logical screen height 1..=1024 (default: 320)\n\
-       --budget <steps>       Max VM steps per tick 100..=65536 (default: 50000)\n\
+       --budget <steps>       Max VM steps per tick 100..=1000000 (default: 250000)\n\
        --timeout-ms <ms>      Wall-clock timeout in ms (default: 20000)\n\
        --device <profile>     k800i | generic | nokia-s40 | nokia-touch | siemens (default: k800i)\n\
        --input <macro>        Scripted input schedule, e.g. '30:fire,60:down,90:soft1'\n\
@@ -140,7 +141,7 @@ where
                     &next_value(&mut iter, &arg)?,
                     &arg,
                     100,
-                    65_536,
+                    MAX_STEP_BUDGET,
                 )?)
             }
             "--timeout-ms" => {
@@ -235,7 +236,8 @@ where
             .and_then(|r| r.initial.as_ref())
             .map_or(DEFAULT_STEP_BUDGET, |s| s.step_budget)
     });
-    if width > 1024 || height > 1024 || fps > 120 || !(100..=65_536).contains(&step_budget) {
+    if width > 1024 || height > 1024 || fps > 120 || !(100..=MAX_STEP_BUDGET).contains(&step_budget)
+    {
         return Err("replay exceeds diagnose configuration limits".to_owned());
     }
     let frames_at = frames_at.unwrap_or_else(|| {

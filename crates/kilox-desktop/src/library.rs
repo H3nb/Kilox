@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::{
     parse_device_profile, Filter, Renderer, RunConfig, Shader, DEFAULT_FPS, DEFAULT_HEIGHT,
-    DEFAULT_SCALE, DEFAULT_STEP_BUDGET, DEFAULT_WIDTH,
+    DEFAULT_SCALE, DEFAULT_STEP_BUDGET, DEFAULT_WIDTH, MAX_STEP_BUDGET,
 };
 use crate::save::data_root_dir;
 use crate::session::{metadata_from_archive, read_jar_bounded};
@@ -93,7 +93,7 @@ impl GameProfileConfig {
             scale_3d: self.use_gpu_3d.then_some(self.scale_3d.clamp(1, 16)),
             filter: Filter::Nearest,
             shader: Shader::None,
-            step_budget: self.step_budget.clamp(100, 65_536),
+            step_budget: self.step_budget.clamp(100, MAX_STEP_BUDGET),
             limits: MidletLimits::frontend_defaults(),
             device_profile: self.device_profile(),
             save_dir: None,
