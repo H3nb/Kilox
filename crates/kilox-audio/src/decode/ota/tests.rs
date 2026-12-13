@@ -217,3 +217,56 @@ fn ota_overcount_needs_a_final_pattern_and_an_intact_aligned_terminator() {
     extra.push(0);
     assert_eq!(decode(&extra), Err(AudioDecodeError::Invalid));
 }
+
+fn scale_led_song(prefix: u32, extra_bits: u8, declared: u32) -> Vec<u8> {
+    let mut w = BitWriter::new();
+    w.push(2, 8);
+    w.push(0x4a, 8);
+    w.push(0x1d, 7);
+    w.push(1, 3);
+    w.push(0, 4);
+    w.push(1, 8);
+    w.push(0, 9);
+    w.push(declared, 8);
+    w.push(prefix, extra_bits);
+    w.push(2, 3);
+    w.push(0, 2); // Scale 1
+    w.push(5, 3);
+    w.push(6, 4);
+    w.push(4, 3);
+    w.push(16, 5); // 160 bpm
+    for pitch in [10, 0, 10] {
+        w.push(1, 3);
+        w.push(pitch, 4);
+        w.push(2, 3);
+        w.push(0, 2);
+    }
+    let mut data = w.finish();
+    data.push(0);
+    data
+}
+
+#[test]
+fn ota_leading_zero_pair_requires_the_entire_scale_led_pattern() {
+    let valid = decode(&scale_led_song(0, 0, 6)).unwrap();
+    let padded = decode(&scale_led_song(0, 2, 6)).unwrap();
+    assert_eq!(padded, valid);
+    assert_eq!(padded.samples.len(), 18_000);
+    assert!(padded.samples[6000..12_000].iter().all(|&s| s == 0));
+    assert_eq!(padded.samples[..6000], padded.samples[12000..]);
+    assert!(padded.samples.iter().any(|&s| s > 4000));
+
+    let mut no_end = scale_led_song(0, 2, 6);
+    no_end.pop();
+    let mut extra = scale_led_song(0, 2, 6);
+    extra.push(0);
+    for bad in [
+        no_end,
+        extra,
+        scale_led_song(0, 2, 5),
+        scale_led_song(0, 2, 7),
+        scale_led_song(0, 3, 6),
+    ] {
+        assert_eq!(decode(&bad), Err(AudioDecodeError::Invalid));
+    }
+}

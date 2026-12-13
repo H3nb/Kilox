@@ -31,6 +31,7 @@ const BASE_NOTE_FREQ_HZ: [f64; 12] = [
     493.883_301, // B
 ];
 
+#[derive(Clone, Copy)]
 struct BitReader<'a> {
     bytes: &'a [u8],
     bit_pos: usize,
@@ -53,10 +54,9 @@ impl<'a> BitReader<'a> {
         Some(value)
     }
 
-    // The caller already read a complete zero ID. It may be filler only
-    // if an entire octet-aligned command end still follows (Smart Messaging 3.0 §3.6).
-    fn at_zero_padding_before_end(&self, instruction_start: usize) -> bool {
-        let aligned = instruction_start.div_ceil(8);
+    // Filler must be followed by a complete byte-aligned command end (§3.6).
+    fn at_zero_padding_before_end(&self, padding_start: usize) -> bool {
+        let aligned = padding_start.div_ceil(8);
         if self.bit_pos > aligned * 8 || self.bytes.len() != aligned + 1 || self.bytes[aligned] != 0
         {
             return false;
@@ -275,13 +275,25 @@ pub(super) fn decode(bytes: &[u8]) -> Result<PcmClip, AudioDecodeError> {
             insts
                 .try_reserve_exact(count)
                 .map_err(|_| AudioDecodeError::AllocationFailed)?;
+            // A single Basic Song pattern can have two stray zero bits before
+            // its initial scale. 000 is never a legal first instruction here.
+            // Require the exact declared count and an intact terminator below.
+            let padded_scale =
+                song_type == 1 && commands_seen == command_count && pattern_seq_len == 1 && {
+                    let mut probe = reader;
+                    probe.read_bits(5) == Some(0b00_010)
+                };
+            if padded_scale {
+                reader.skip_bits(2).ok_or(AudioDecodeError::Invalid)?;
+            }
             for _ in 0..specifier {
                 let instruction_start = reader.bit_pos;
                 let inst_id = reader.read_bits(3).ok_or(AudioDecodeError::Invalid)?;
                 // Some Basic Songs overstate the final instruction count.
                 // Accept only complete notes followed by zero alignment and
                 // command end. Never treat a partial ID or note as padding.
-                if inst_id == 0
+                if !padded_scale
+                    && inst_id == 0
                     && song_type == 1
                     && commands_seen == command_count
                     && pattern_index + 1 == pattern_seq_len
@@ -325,6 +337,23 @@ pub(super) fn decode(bytes: &[u8]) -> Result<PcmClip, AudioDecodeError> {
                 if insts.len() < MAX_INSTRUCTIONS {
                     insts.push(parsed);
                 }
+            }
+            if padded_scale
+                && (!reader.at_zero_padding_before_end(reader.bit_pos)
+                    || !matches!(
+                        insts.last(),
+                        Some(OtaInstruction::Note { pitch: 1..=12, .. })
+                    )
+                    || insts.iter().any(|inst| {
+                        matches!(
+                            inst,
+                            OtaInstruction::Note { pitch: 13.., .. }
+                                | OtaInstruction::Note { duration: 6.., .. }
+                                | OtaInstruction::Style(3)
+                        )
+                    }))
+            {
+                return Err(AudioDecodeError::Invalid);
             }
             patterns[pattern_id] = insts;
         } else if patterns[pattern_id].is_empty() {
