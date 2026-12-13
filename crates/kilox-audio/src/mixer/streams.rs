@@ -167,7 +167,7 @@ impl Streams {
             {
                 if active.update_from(v) {
                     clear_ready(
-                        &self.ready,
+                        &mut self.ready,
                         StreamKey::Mp3(active.handle, active.fingerprint),
                     );
                 }
@@ -184,7 +184,7 @@ impl Streams {
             {
                 if active.update_from(v) {
                     clear_ready(
-                        &self.ready,
+                        &mut self.ready,
                         StreamKey::Aac(active.handle, active.fingerprint),
                     );
                 }
@@ -231,9 +231,10 @@ impl Streams {
     }
 }
 
-fn clear_ready(rings: &[(StreamKey, ReadyPcm)], key: StreamKey) {
-    if let Some((_, pcm)) = rings.iter().find(|(id, _)| *id == key) {
-        pcm.clear();
+fn clear_ready(rings: &mut Vec<(StreamKey, ReadyPcm)>, key: StreamKey) {
+    if let Some(pos) = rings.iter().position(|(id, _)| *id == key) {
+        rings[pos].1.clear();
+        rings.remove(pos);
     }
 }
 

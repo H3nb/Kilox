@@ -11,6 +11,7 @@ mod voices;
 use std::sync::{Arc, Mutex};
 
 use crate::live_midi::ActiveLiveMidi;
+use crate::MidiSynthConfig;
 use ready_pcm::ReadyPcm;
 pub(crate) use streams::BufferedStreams;
 use streams::Streams;
@@ -18,7 +19,8 @@ use streams::Streams;
 pub(crate) use self::dsp::{cubic_hermite, pitch_ratio, soft_clip, speed_pitch_ratio, GainRamp};
 use self::dsp::{mono_i16, to_i16};
 pub(crate) use self::sync::{
-    delivered_midi_sequence, reset_voices, sync_voices, take_playback_failures, SyncBatch,
+    delivered_midi_sequence, reset_voices, set_midi_config, sync_voices, take_playback_failures,
+    SyncBatch,
 };
 use self::voices::{ActiveMidi, ActivePcm};
 
@@ -28,6 +30,7 @@ const MIDI_RESUME_TOLERANCE_NANOS: u64 = 250_000_000;
 
 pub(crate) struct MixerState {
     output_sample_rate_hz: u32,
+    midi_config: MidiSynthConfig,
     pcm: Vec<ActivePcm>,
     midi: Vec<ActiveMidi>,
     paused_midi: Vec<ActiveMidi>,
@@ -40,9 +43,10 @@ pub(crate) struct MixerState {
 }
 
 impl MixerState {
-    pub(crate) fn new(output_sample_rate_hz: u32) -> Self {
+    pub(crate) fn new(output_sample_rate_hz: u32, midi_config: MidiSynthConfig) -> Self {
         Self {
             output_sample_rate_hz,
+            midi_config,
             pcm: Vec::new(),
             midi: Vec::new(),
             paused_midi: Vec::new(),

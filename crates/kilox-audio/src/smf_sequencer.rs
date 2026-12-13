@@ -11,12 +11,12 @@
 use std::sync::Arc;
 
 use kilox_host::LiveMidiEvent;
-use rustysynth::{Synthesizer, SynthesizerSettings};
+use rustysynth::Synthesizer;
 
 use crate::live_midi::LiveMidiQueue;
 pub(crate) use crate::smf::ParsedSmf;
 use crate::smf::{self, EventKind};
-use crate::SoundBank;
+use crate::{MidiSynthConfig, SoundBank};
 
 const BLOCK_FRAMES: usize = 64;
 /// Matches `rustysynth::Synthesizer`'s default headroom master volume.
@@ -91,8 +91,9 @@ impl SmfSequencer {
         sample_rate_hz: u32,
         looping: bool,
         speed: f64,
+        midi_config: MidiSynthConfig,
     ) -> Option<Self> {
-        let settings = SynthesizerSettings::new(sample_rate_hz as i32);
+        let settings = midi_config.to_synthesizer_settings(sample_rate_hz);
         let synth = Synthesizer::new(&bank.font, &settings).ok()?;
         Some(Self {
             synth,

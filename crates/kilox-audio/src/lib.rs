@@ -12,6 +12,7 @@ mod decode;
 mod default_soundfont;
 mod live_midi;
 mod metadata;
+mod midi_config;
 mod mixer;
 mod mp3_voice;
 mod playback_failure;
@@ -32,6 +33,7 @@ use rustysynth::{MidiFileError, SoundFont, SoundFontError, SynthesizerError};
 pub type LiveMidiMessage = LiveMidiEvent;
 
 pub use decode::MediaDecoder;
+pub use midi_config::MidiSynthConfig;
 pub use mixer::AudioRenderer;
 pub use playback_failure::{PlaybackFailure, PlaybackFailureKind};
 
@@ -216,9 +218,22 @@ pub struct AudioMixer {
 impl AudioMixer {
     /// Creates a synchronous mixer for offline rendering, with compressed decode on pull.
     pub fn new(output_sample_rate_hz: u32, sound_bank: Option<SoundBank>) -> Self {
+        Self::new_with_midi_config(
+            output_sample_rate_hz,
+            sound_bank,
+            MidiSynthConfig::default(),
+        )
+    }
+
+    /// Creates a synchronous mixer with explicit SF2 MIDI synthesizer settings.
+    pub fn new_with_midi_config(
+        output_sample_rate_hz: u32,
+        sound_bank: Option<SoundBank>,
+        midi_config: MidiSynthConfig,
+    ) -> Self {
         let rate = output_sample_rate_hz.max(8_000);
         Self {
-            state: Arc::new(Mutex::new(mixer::MixerState::new(rate))),
+            state: Arc::new(Mutex::new(mixer::MixerState::new(rate, midi_config))),
             buffered: None,
             sound_bank,
             output_sample_rate_hz: rate,
@@ -228,11 +243,29 @@ impl AudioMixer {
     /// Creates a device mixer. Host voice synchronization supplies up to 60 ms
     /// of compressed PCM per voice. The callback never invokes a decoder.
     pub fn new_buffered(output_sample_rate_hz: u32, sound_bank: Option<SoundBank>) -> Self {
-        let mut mixer = Self::new(output_sample_rate_hz, sound_bank);
+        Self::new_buffered_with_midi_config(
+            output_sample_rate_hz,
+            sound_bank,
+            MidiSynthConfig::default(),
+        )
+    }
+
+    /// Creates a device mixer with explicit SF2 MIDI synthesizer settings.
+    pub fn new_buffered_with_midi_config(
+        output_sample_rate_hz: u32,
+        sound_bank: Option<SoundBank>,
+        midi_config: MidiSynthConfig,
+    ) -> Self {
+        let mut mixer = Self::new_with_midi_config(output_sample_rate_hz, sound_bank, midi_config);
         mixer.buffered = Some(Mutex::new(mixer::BufferedStreams::new(
             mixer.output_sample_rate_hz,
         )));
         mixer
+    }
+
+    /// Updates SF2 MIDI synthesizer settings for subsequently created MIDI voices.
+    pub fn set_midi_config(&self, config: MidiSynthConfig) {
+        mixer::set_midi_config(&self.state, config);
     }
 
     /// Returns a cloneable pull handle. Use `new_buffered` for a device callback.

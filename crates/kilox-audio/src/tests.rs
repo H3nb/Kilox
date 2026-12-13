@@ -661,3 +661,119 @@ fn aac_voice_handles_invalid_bytes_safely_and_streams_optional_m4a() {
         );
     }
 }
+
+#[test]
+fn pcm_unity_rate_and_interior_span_match_reference_catmull_rom() {
+    fn ref_neighbor(base: isize, frames: usize, loops: bool) -> usize {
+        if base < 0 {
+            if loops {
+                ((base % frames as isize) + frames as isize) as usize % frames
+            } else {
+                0
+            }
+        } else if (base as usize) >= frames {
+            if loops {
+                (base as usize) % frames
+            } else {
+                frames - 1
+            }
+        } else {
+            base as usize
+        }
+    }
+
+    // Stereo waveform with distinct L/R values so both channels and interior/boundary spans are verified.
+    let stereo: Vec<i16> = (0..64)
+        .flat_map(|i| {
+            let l = ((i as f32 * 0.37).sin() * 14_000.0) as i16;
+            let r = ((i as f32 * 0.61).cos() * 12_000.0) as i16;
+            [l, r]
+        })
+        .collect();
+
+    for (src_rate, speed_milli, pitch_milli, remaining_passes) in [
+        (44_100u32, 100_000u32, 0i32, 1i32), // unity-rate non-looping
+        (44_100, 100_000, 0, -1),            // unity-rate infinite loop
+        (22_050, 100_000, 0, 2),             // resampled finite loop (interior + wrap)
+        (22_050, 115_000, -350, -1),         // fractional step with pitch + speed
+    ] {
+        let out_rate = 44_100u32;
+        let frames = stereo.len() / 2;
+        let mixer = AudioMixer::new(out_rate, None);
+        let renderer = mixer.renderer();
+        let voice = PcmVoiceInput {
+            handle: 1,
+            sample_rate_hz: src_rate,
+            channels: 2,
+            samples: &stereo,
+            frame: 0,
+            remaining_passes,
+            volume: 80,
+            speed_milli,
+            pitch_milli,
+        };
+        mixer.sync_voices(&[voice], &[]);
+        let mut actual = vec![0.0f32; 200 * 2];
+        renderer.render_interleaved_f32(&mut actual, 2);
+
+        // Reference Catmull-Rom mix.
+        let step = (f64::from(src_rate) / f64::from(out_rate))
+            * mixer::speed_pitch_ratio(speed_milli, pitch_milli);
+        let gain = 0.8f32;
+        let norm = 1.0 / 32_768.0;
+        let mut cursor = 0.0f64;
+        let mut rem = remaining_passes;
+        let mut expected = vec![0.0f32; 200 * 2];
+        for frame in 0..200 {
+            if (cursor.floor() as usize) >= frames {
+                if rem == -1 {
+                    cursor %= frames as f64;
+                } else if rem > 1 {
+                    rem -= 1;
+                    cursor %= frames as f64;
+                } else {
+                    break;
+                }
+            }
+            let loops = rem == -1 || rem > 1;
+            let idx1 = (cursor.floor() as usize).min(frames - 1);
+            let frac = (cursor - idx1 as f64) as f32;
+            let idx0 = ref_neighbor(idx1 as isize - 1, frames, loops);
+            let idx2 = ref_neighbor(idx1 as isize + 1, frames, loops);
+            let idx3 = ref_neighbor(idx1 as isize + 2, frames, loops);
+            let l = mixer::cubic_hermite(
+                f32::from(stereo[idx0 * 2]),
+                f32::from(stereo[idx1 * 2]),
+                f32::from(stereo[idx2 * 2]),
+                f32::from(stereo[idx3 * 2]),
+                frac,
+            ) * norm
+                * gain;
+            let r = mixer::cubic_hermite(
+                f32::from(stereo[idx0 * 2 + 1]),
+                f32::from(stereo[idx1 * 2 + 1]),
+                f32::from(stereo[idx2 * 2 + 1]),
+                f32::from(stereo[idx3 * 2 + 1]),
+                frac,
+            ) * norm
+                * gain;
+            expected[frame * 2] = mixer::soft_clip(l);
+            expected[frame * 2 + 1] = mixer::soft_clip(r);
+            cursor += step;
+            if cursor >= frames as f64 {
+                if rem == -1 {
+                    cursor %= frames as f64;
+                } else if rem > 1 {
+                    rem -= 1;
+                    cursor %= frames as f64;
+                } else {
+                    break;
+                }
+            }
+        }
+        assert_eq!(
+            actual, expected,
+            "PCM fast-path mismatch for rate={src_rate} speed={speed_milli} pitch={pitch_milli} passes={remaining_passes}"
+        );
+    }
+}

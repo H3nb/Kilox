@@ -19,6 +19,8 @@ use kilox::{
     surface::{Point, Surface},
 };
 use kilox_audio::{AudioMixer, Mp3VoiceInput, PcmVoiceInput};
+#[cfg(feature = "default-soundfont")]
+use kilox_audio::{MidiSynthConfig, MidiVoiceInput, SoundBank};
 
 const BENCH_MICRO_JAR: &[u8] = include_bytes!("../../../tests/fixtures/bench-micro-48_0.jar");
 const FORM_COMMAND_JAR: &[u8] =
@@ -670,6 +672,175 @@ fn bench_audio_mixer() {
     println!();
 }
 
+#[cfg(feature = "default-soundfont")]
+fn build_polyphonic_bench_smf() -> Vec<u8> {
+    fn push_vlq(out: &mut Vec<u8>, mut value: u32) {
+        let mut buf = [0u8; 4];
+        let mut n = 0usize;
+        buf[n] = (value & 0x7F) as u8;
+        n += 1;
+        value >>= 7;
+        while value > 0 {
+            buf[n] = ((value & 0x7F) as u8) | 0x80;
+            n += 1;
+            value >>= 7;
+        }
+        while n > 0 {
+            n -= 1;
+            out.push(buf[n]);
+        }
+    }
+
+    // 480 TPQN, 120 BPM (500,000 us/quarter), 4 beats = 2.0 seconds looping sequence.
+    // 5 melodic channels + percussion sustain 20 simultaneous notes across the loop.
+    let mut track = Vec::new();
+    track.extend_from_slice(&[0x00, 0xFF, 0x51, 0x03, 0x07, 0xA1, 0x20]); // 120 BPM
+                                                                          // Program changes: Piano (0), Strings (48), Finger Bass (33), Saw Lead (81), Nylon Guitar (24)
+    for (ch, prog) in [(0u8, 0u8), (1, 48), (2, 33), (3, 81), (4, 24)] {
+        track.extend_from_slice(&[0x00, 0xC0 | ch, prog]);
+    }
+    // Tick 0: 16 sustained chord notes + 4 percussion hits = 20 simultaneous voices.
+    let chord_notes: &[(u8, u8, u8)] = &[
+        (0, 60, 96),
+        (0, 64, 92),
+        (0, 67, 92),
+        (0, 71, 88),
+        (1, 48, 84),
+        (1, 55, 84),
+        (1, 60, 80),
+        (1, 64, 80),
+        (2, 36, 100),
+        (2, 43, 92),
+        (3, 72, 86),
+        (3, 76, 86),
+        (3, 79, 86),
+        (4, 52, 82),
+        (4, 59, 82),
+        (4, 62, 82),
+        (9, 36, 104),
+        (9, 38, 96),
+        (9, 42, 88),
+        (9, 49, 90),
+    ];
+    for &(ch, note, vel) in chord_notes {
+        track.extend_from_slice(&[0x00, 0x90 | ch, note, vel]);
+    }
+    // Arpeggio re-triggers every 120 ticks (eighth-note subdivisions) to keep envelopes active.
+    let arp_notes: &[(u8, u8)] = &[
+        (0, 72),
+        (3, 84),
+        (4, 67),
+        (9, 42),
+        (0, 76),
+        (3, 81),
+        (4, 64),
+        (9, 36),
+    ];
+    for step in 0..15u32 {
+        let (ch, note) = arp_notes[(step as usize) % arp_notes.len()];
+        push_vlq(&mut track, 120);
+        track.extend_from_slice(&[0x90 | ch, note, 90]);
+        if step > 0 {
+            let (prev_ch, prev_note) = arp_notes[((step - 1) as usize) % arp_notes.len()];
+            track.extend_from_slice(&[0x00, 0x80 | prev_ch, prev_note, 0]);
+        }
+    }
+    // Final 120 ticks to 1,920 ticks (2.0s), release all sustained notes cleanly.
+    push_vlq(&mut track, 120);
+    for (idx, &(ch, note, _)) in chord_notes.iter().enumerate() {
+        if idx > 0 {
+            track.push(0x00);
+        }
+        track.extend_from_slice(&[0x80 | ch, note, 0]);
+    }
+    track.extend_from_slice(&[0x00, 0xFF, 0x2F, 0x00]);
+
+    let mut smf = Vec::with_capacity(14 + 8 + track.len());
+    smf.extend_from_slice(b"MThd\x00\x00\x00\x06\x00\x00\x00\x01\x01\xe0MTrk");
+    smf.extend_from_slice(&(track.len() as u32).to_be_bytes());
+    smf.extend_from_slice(&track);
+    smf
+}
+
+#[cfg(feature = "default-soundfont")]
+fn bench_polyphonic_midi() {
+    println!(
+        "## 7. Polyphonic SF2 MIDI Pull Latency (`44.1 kHz` Stereo `f32`, Built-in SoundBank, 20-Voice Chord/Arpeggio)"
+    );
+    println!(
+        "| Synth Preset & Block | Warmup / N | Budget (ms) | Median (us) | Mean (us) | p95 (us) | Max (us) | CV% | % Budget (p95) |"
+    );
+    println!("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
+
+    const OUT_RATE: u32 = 44_100;
+    let bank = SoundBank::builtin().expect("load built-in SoundBank");
+    let smf = build_polyphonic_bench_smf();
+    let midi_voice = MidiVoiceInput {
+        handle: 10,
+        smf_bytes: &smf,
+        content_hash: 0x5100_0020,
+        position_nanos: 0,
+        duration_nanos: 2_000_000_000,
+        remaining_passes: -1,
+        volume: 100,
+        speed_milli: 100_000,
+        pitch_milli: 0,
+        live_events: &[],
+    };
+
+    let warmup = 50;
+    let iters = 400;
+    let presets = [
+        ("default (64 poly, fx on)", MidiSynthConfig::default()),
+        ("low_spec (24 poly, fx off)", MidiSynthConfig::low_spec()),
+    ];
+    for (preset_name, config) in presets {
+        for block_frames in [256usize, 512usize] {
+            let mixer =
+                AudioMixer::new_buffered_with_midi_config(OUT_RATE, Some(bank.clone()), config);
+            let renderer = mixer.renderer();
+            mixer.sync_voices(&[], &[midi_voice]);
+
+            let mut out = vec![0.0f32; block_frames * 2];
+            for _ in 0..warmup {
+                renderer.render_interleaved_f32(&mut out, 2);
+            }
+            let mut samples = Vec::with_capacity(iters);
+            let mut energy = 0.0f64;
+            for _ in 0..iters {
+                let start = Instant::now();
+                renderer.render_interleaved_f32(&mut out, 2);
+                samples.push(start.elapsed());
+                energy += out.iter().map(|s| f64::from(s.abs())).sum::<f64>();
+            }
+            assert!(
+                energy > 0.0,
+                "expected non-silent polyphonic MIDI output for {preset_name}"
+            );
+            let s = Stats::from_durations(&samples);
+            let budget_ms = block_frames as f64 / OUT_RATE as f64 * 1000.0;
+            let pct_budget = (s.p95_us / 1000.0) / budget_ms * 100.0;
+            println!(
+                "| `{preset_name}, {block_frames} frames` | {warmup} / {} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} | {:.1}% | {:.2}% |",
+                s.samples,
+                budget_ms,
+                s.median_us,
+                s.mean_us,
+                s.p95_us,
+                s.max_us,
+                s.cv_pct,
+                pct_budget,
+            );
+        }
+    }
+    println!();
+}
+
+#[cfg(not(feature = "default-soundfont"))]
+fn bench_polyphonic_midi() {
+    println!("## 7. Polyphonic SF2 MIDI Pull Latency (skipped: `default-soundfont` disabled)\n");
+}
+
 fn main() {
     let build_profile = if cfg!(debug_assertions) {
         "DEBUG (WARNING: run with --release for valid baseline numbers)"
@@ -690,4 +861,5 @@ fn main() {
     bench_scheduler_responsiveness();
     bench_2d_and_3d_software();
     bench_audio_mixer();
+    bench_polyphonic_midi();
 }

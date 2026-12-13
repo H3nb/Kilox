@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 
 use crate::live_midi::ActiveLiveMidi;
 use crate::{
-    AacVoiceInput, LiveMidiVoiceInput, MidiVoiceInput, Mp3VoiceInput, PcmVoiceInput,
-    PlaybackFailure, SoundBank,
+    AacVoiceInput, LiveMidiVoiceInput, MidiSynthConfig, MidiVoiceInput, Mp3VoiceInput,
+    PcmVoiceInput, PlaybackFailure, SoundBank,
 };
 
 use super::dsp::{lock_unpoisoned, GainRamp, LowPass1Pole};
@@ -43,6 +43,10 @@ pub(crate) fn delivered_midi_sequence(state: &Mutex<MixerState>, handle: u64) ->
 
 pub(crate) fn take_playback_failures(state: &Mutex<MixerState>) -> Vec<PlaybackFailure> {
     lock_unpoisoned(state).streams.take_failures()
+}
+
+pub(crate) fn set_midi_config(state: &Mutex<MixerState>, config: MidiSynthConfig) {
+    lock_unpoisoned(state).midi_config = config;
 }
 
 pub(crate) fn reset_voices(state: &Mutex<MixerState>, buffered: Option<&Mutex<BufferedStreams>>) {
@@ -117,7 +121,7 @@ pub(crate) fn sync_voices(
 
     // Identify brand-new voices so parsing and synth construction run off-lock.
     // Seeks on existing SMF voices now execute in-place in O(events) without rebuilding.
-    let (new_pcm_indices, new_midi_indices, new_streams, new_live_indices) = {
+    let (new_pcm_indices, new_midi_indices, new_streams, new_live_indices, midi_config) = {
         let guard = lock_unpoisoned(state);
         let new_pcm: Vec<usize> = pcm_inputs
             .iter()
@@ -158,7 +162,13 @@ pub(crate) fn sync_voices(
                 .then_some(idx)
             })
             .collect();
-        (new_pcm, new_midi, guard.streams.missing(&streams), new_live)
+        (
+            new_pcm,
+            new_midi,
+            guard.streams.missing(&streams),
+            new_live,
+            guard.midi_config,
+        )
     };
 
     let mut prepared_pcm = Vec::with_capacity(new_pcm_indices.len());
@@ -193,12 +203,14 @@ pub(crate) fn sync_voices(
                 midi_fingerprints[idx],
                 bank,
                 output_rate_hz,
+                midi_config,
             ) {
                 prepared_midi.push(active);
             }
         }
         for idx in new_live_indices {
-            if let Some(active) = ActiveLiveMidi::new(&live_midi_inputs[idx], bank, output_rate_hz)
+            if let Some(active) =
+                ActiveLiveMidi::new(&live_midi_inputs[idx], bank, output_rate_hz, midi_config)
             {
                 prepared_live.push(active);
             }

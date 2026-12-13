@@ -4,10 +4,10 @@
 use std::collections::VecDeque;
 
 use kilox_host::MAX_LIVE_MIDI_BACKLOG;
-use rustysynth::{Synthesizer, SynthesizerSettings};
+use rustysynth::Synthesizer;
 
 use crate::mixer::GainRamp;
-use crate::{LiveMidiEvent, LiveMidiVoiceInput, SoundBank};
+use crate::{LiveMidiEvent, LiveMidiVoiceInput, MidiSynthConfig, SoundBank};
 
 const MAX_MESSAGES_PER_RENDER: usize = 256;
 
@@ -80,9 +80,10 @@ impl ActiveLiveMidi {
         voice: &LiveMidiVoiceInput<'_>,
         bank: &SoundBank,
         output_rate_hz: u32,
+        midi_config: MidiSynthConfig,
     ) -> Option<Self> {
         let synth_rate = output_rate_hz.clamp(16_000, 192_000);
-        let settings = SynthesizerSettings::new(synth_rate as i32);
+        let settings = midi_config.to_synthesizer_settings(synth_rate);
         let synth = Synthesizer::new(&bank.font, &settings).ok()?;
         let mut active = Self {
             handle: voice.handle,
@@ -276,8 +277,9 @@ mod tests {
             volume: 100,
             pitch_milli: 7000,
         };
-        let mut whole = ActiveLiveMidi::new(&input, &bank, 48_000).unwrap();
-        let mut split = ActiveLiveMidi::new(&input, &bank, 48_000).unwrap();
+        let cfg = MidiSynthConfig::default();
+        let mut whole = ActiveLiveMidi::new(&input, &bank, 48_000, cfg).unwrap();
+        let mut split = ActiveLiveMidi::new(&input, &bank, 48_000, cfg).unwrap();
         let reset = [
             LiveMidiEvent::stream_reset(2),
             LiveMidiEvent {
@@ -319,9 +321,10 @@ mod tests {
             },
             &bank,
             48_000,
+            cfg,
         )
         .unwrap();
-        let mut reset_voice = ActiveLiveMidi::new(&input, &bank, 48_000).unwrap();
+        let mut reset_voice = ActiveLiveMidi::new(&input, &bank, 48_000, cfg).unwrap();
         reset_voice.begin_pull();
         reset_voice.mix_into(48_000, &mut [0.0; 73], &mut [0.0; 73]);
         reset_voice.update_from(&LiveMidiVoiceInput {

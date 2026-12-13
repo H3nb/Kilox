@@ -62,7 +62,15 @@ fn loop_restart_resets_faded_controllers_and_master_volume() {
     track.extend_from_slice(&[0x00, 0xFF, 0x2F, 0x00]);
 
     let parsed = Arc::new(ParsedSmf::parse(&build_smf(480, &track)).unwrap());
-    let mut seq = SmfSequencer::new(parsed, &fixture_bank(), 44_100, true, 1.0).unwrap();
+    let mut seq = SmfSequencer::new(
+        parsed,
+        &fixture_bank(),
+        44_100,
+        true,
+        1.0,
+        MidiSynthConfig::default(),
+    )
+    .unwrap();
 
     let pass1_peak = render_peak(&mut seq, 8_820); // 0.0s..0.2s (audible)
     assert!(pass1_peak > 0.01, "pass 1 should be audible: {pass1_peak}");
@@ -95,7 +103,15 @@ fn sysex_master_volume_and_gm_reset_apply_live_and_on_seek() {
     let bank = fixture_bank();
 
     // Live playback check
-    let mut seq = SmfSequencer::new(Arc::clone(&parsed), &bank, 44_100, false, 1.0).unwrap();
+    let mut seq = SmfSequencer::new(
+        Arc::clone(&parsed),
+        &bank,
+        44_100,
+        false,
+        1.0,
+        MidiSynthConfig::default(),
+    )
+    .unwrap();
     let muted_peak = render_peak(&mut seq, 20_000); // 0.0s..0.45s
     assert!(
         muted_peak < 1e-5,
@@ -108,7 +124,15 @@ fn sysex_master_volume_and_gm_reset_apply_live_and_on_seek() {
     );
 
     // Seek check: seeking to 0.25s replays MasterVolume(0) so note at 0.25s stays silent.
-    let mut seq_seek = SmfSequencer::new(parsed, &bank, 44_100, false, 1.0).unwrap();
+    let mut seq_seek = SmfSequencer::new(
+        parsed,
+        &bank,
+        44_100,
+        false,
+        1.0,
+        MidiSynthConfig::default(),
+    )
+    .unwrap();
     seq_seek.seek_nanos(250_000_000);
     let seek_muted = render_peak(&mut seq_seek, 4_410);
     assert!(
@@ -133,7 +157,15 @@ fn shared_parser_handles_truncated_mthd_prefix_and_missing_eot() {
     assert_eq!(summary.duration_nanos, 500_000_000);
     assert_eq!(parsed.duration_nanos, summary.duration_nanos);
 
-    let mut seq = SmfSequencer::new(parsed, &fixture_bank(), 44_100, false, 1.0).unwrap();
+    let mut seq = SmfSequencer::new(
+        parsed,
+        &fixture_bank(),
+        44_100,
+        false,
+        1.0,
+        MidiSynthConfig::default(),
+    )
+    .unwrap();
     assert!(render_peak(&mut seq, 4_410) > 0.01);
 }
 
@@ -146,7 +178,15 @@ fn non_looping_end_releases_held_notes_and_finishes_tail() {
     track.extend_from_slice(&[0xFF, 0x2F, 0x00]);
 
     let parsed = Arc::new(ParsedSmf::parse(&build_smf(480, &track)).unwrap());
-    let mut seq = SmfSequencer::new(parsed, &fixture_bank(), 44_100, false, 1.0).unwrap();
+    let mut seq = SmfSequencer::new(
+        parsed,
+        &fixture_bank(),
+        44_100,
+        false,
+        1.0,
+        MidiSynthConfig::default(),
+    )
+    .unwrap();
 
     let body_peak = render_peak(&mut seq, 4_500);
     assert!(body_peak > 0.01);
@@ -179,7 +219,15 @@ fn sub_block_loop_preserves_phase_across_repeated_cycles() {
 
     let parsed = Arc::new(ParsedSmf::parse(&build_smf(480, &track)).unwrap());
     assert_eq!(parsed.duration_nanos, 100_000_000);
-    let mut seq = SmfSequencer::new(parsed, &fixture_bank(), 44_100, true, 1.0).unwrap();
+    let mut seq = SmfSequencer::new(
+        parsed,
+        &fixture_bank(),
+        44_100,
+        true,
+        1.0,
+        MidiSynthConfig::default(),
+    )
+    .unwrap();
 
     // Render exactly 10.5 cycles (44,100 * 1.05 = 46,305 frames) in non-aligned chunks (97 frames).
     let total_frames = 46_305usize;
@@ -209,6 +257,14 @@ fn gm2_bank_select_normalizes_melody_and_rhythm_msb() {
     track.extend_from_slice(&[0x80, 0x45, 0x00, 0x00, 0xFF, 0x2F, 0x00]);
 
     let parsed = Arc::new(ParsedSmf::parse(&build_smf(480, &track)).unwrap());
-    let mut seq = SmfSequencer::new(parsed, &fixture_bank(), 44_100, false, 1.0).unwrap();
+    let mut seq = SmfSequencer::new(
+        parsed,
+        &fixture_bank(),
+        44_100,
+        false,
+        1.0,
+        MidiSynthConfig::default(),
+    )
+    .unwrap();
     assert!(render_peak(&mut seq, 4_410) > 0.01);
 }

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::live_midi::SourcePhase;
 use crate::smf_sequencer::{ParsedSmf, SmfSequencer};
-use crate::{MidiVoiceInput, PcmVoiceInput, SoundBank};
+use crate::{MidiSynthConfig, MidiVoiceInput, PcmVoiceInput, SoundBank};
 
 use super::dsp::{
     cubic_hermite, pitch_ratio, speed_pitch_ratio, speed_ratio, GainRamp, LowPass1Pole,
@@ -158,6 +158,47 @@ impl ActivePcm {
         let slew = GainRamp::step_for_rate(output_rate_hz);
         let norm = 1.0 / 32_768.0;
 
+        if step == 1.0 && self.cursor_fp >= 0.0 && self.cursor_fp.fract() == 0.0 {
+            let mut idx = self.cursor_fp as usize;
+            for (l_slot, r_slot) in left.iter_mut().zip(right.iter_mut()) {
+                if idx >= frames {
+                    if self.remaining_passes == -1 {
+                        idx %= frames;
+                    } else if self.remaining_passes > 1 {
+                        self.remaining_passes -= 1;
+                        idx %= frames;
+                    } else {
+                        self.finished = true;
+                        break;
+                    }
+                }
+                let (l1, r1) = self.sample_pair(idx, channels);
+                let mut l = l1 * norm;
+                let mut r = r1 * norm;
+                if let Some(ref mut lpf) = self.lpf {
+                    (l, r) = lpf.filter(l, r);
+                }
+                let g = self.gain.next(slew);
+                *l_slot += l * g;
+                *r_slot += r * g;
+
+                idx += 1;
+                if idx >= frames {
+                    if self.remaining_passes == -1 {
+                        idx %= frames;
+                    } else if self.remaining_passes > 1 {
+                        self.remaining_passes -= 1;
+                        idx %= frames;
+                    } else {
+                        self.finished = true;
+                        break;
+                    }
+                }
+            }
+            self.cursor_fp = idx as f64;
+            return;
+        }
+
         for (l_slot, r_slot) in left.iter_mut().zip(right.iter_mut()) {
             let cur_idx = self.cursor_fp.floor() as usize;
             if cur_idx >= frames {
@@ -171,12 +212,18 @@ impl ActivePcm {
                     break;
                 }
             }
-            let loops = self.remaining_passes == -1 || self.remaining_passes > 1;
             let idx1 = (self.cursor_fp.floor() as usize).min(frames - 1);
             let frac = (self.cursor_fp - idx1 as f64) as f32;
-            let idx0 = self.neighbor_index(idx1 as isize - 1, frames, loops);
-            let idx2 = self.neighbor_index(idx1 as isize + 1, frames, loops);
-            let idx3 = self.neighbor_index(idx1 as isize + 2, frames, loops);
+            let (idx0, idx2, idx3) = if idx1 >= 1 && idx1 + 2 < frames {
+                (idx1 - 1, idx1 + 1, idx1 + 2)
+            } else {
+                let loops = self.remaining_passes == -1 || self.remaining_passes > 1;
+                (
+                    self.neighbor_index(idx1 as isize - 1, frames, loops),
+                    self.neighbor_index(idx1 as isize + 1, frames, loops),
+                    self.neighbor_index(idx1 as isize + 2, frames, loops),
+                )
+            };
 
             let (l0, r0) = self.sample_pair(idx0, channels);
             let (l1, r1) = self.sample_pair(idx1, channels);
@@ -229,6 +276,7 @@ impl ActiveMidi {
         fingerprint: MidiFingerprint,
         bank: &SoundBank,
         output_rate_hz: u32,
+        midi_config: MidiSynthConfig,
     ) -> Option<Self> {
         let smf = Arc::new(ParsedSmf::parse(voice.smf_bytes)?);
         let synth_rate = output_rate_hz.clamp(16_000, 192_000);
@@ -238,8 +286,14 @@ impl ActiveMidi {
             voice.speed_milli
         };
         let infinite = voice.remaining_passes == -1;
-        let mut sequencer =
-            SmfSequencer::new(smf, bank, synth_rate, infinite, speed_ratio(speed_milli))?;
+        let mut sequencer = SmfSequencer::new(
+            smf,
+            bank,
+            synth_rate,
+            infinite,
+            speed_ratio(speed_milli),
+            midi_config,
+        )?;
         if voice.position_nanos > 20_000_000 {
             sequencer.seek_nanos(voice.position_nanos);
         }
