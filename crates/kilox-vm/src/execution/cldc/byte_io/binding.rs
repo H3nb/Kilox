@@ -360,6 +360,7 @@ pub fn virtual_site(
         parameters,
         return_type,
         targets,
+        monomorphic_target: None,
     });
     Ok(id)
 }

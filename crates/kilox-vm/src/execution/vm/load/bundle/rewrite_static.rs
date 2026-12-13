@@ -609,6 +609,7 @@ pub fn rewrite_invoke_special<'bytes>(
             parameters,
             return_type,
             targets: vec![(owner, target_id)],
+            monomorphic_target: Some(target_id),
         });
         instruction.op = Op::CallInstance(call_sites.len() - 1);
     }

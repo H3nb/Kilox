@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use super::leaf::detect_leaf_pattern;
 use super::peephole::fuse_pair;
@@ -8,6 +8,34 @@ use super::{
     ArrayKind, CallKind, ClassId, Comparison, IntProgram, MethodProgram, Op, StringCall, ValueType,
 };
 use super::{FastReturnKind, HotMethod, HotOp, StoreNarrow, NO_INIT_CLASS};
+
+pub fn new_lazy_table(method_count: usize) -> Arc<[OnceLock<HotMethod>]> {
+    let mut slots = Vec::with_capacity(method_count);
+    slots.resize_with(method_count, OnceLock::new);
+    Arc::from(slots.into_boxed_slice())
+}
+
+#[inline(always)]
+pub fn get_or_compile<'a>(
+    slots: &'a [OnceLock<HotMethod>],
+    program: &IntProgram,
+    method_id: usize,
+) -> &'a HotMethod {
+    if let Some(hot) = slots[method_id].get() {
+        return hot;
+    }
+    compile_slot_cold(slots, program, method_id)
+}
+
+#[cold]
+#[inline(never)]
+fn compile_slot_cold<'a>(
+    slots: &'a [OnceLock<HotMethod>],
+    program: &IntProgram,
+    method_id: usize,
+) -> &'a HotMethod {
+    slots[method_id].get_or_init(|| compile_method(program, &program.methods[method_id]))
+}
 
 pub fn compile_program(program: &IntProgram) -> Arc<[HotMethod]> {
     let methods: Vec<HotMethod> = program

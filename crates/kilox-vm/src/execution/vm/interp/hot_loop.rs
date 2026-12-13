@@ -6,11 +6,12 @@
 //! superinstructions. Control returns to the scheduler whenever a slow,
 //! trapping, allocating, or synchronization instruction is reached.
 
-use super::hot_calls;
+use super::hot_calls::{self, ObjIdxCache};
 use super::hot_helpers::{
-    self, hot_operand, is_incomplete, store_wide_fast, store_word_fast, HotMonitorContext,
+    self, hot_operand, is_incomplete, read_byte_array_elem, read_int_array_elem, store_wide_fast,
+    store_word_fast, HotMonitorContext,
 };
-use super::hot_ops::{FastReturnKind, HotOp, NO_INIT_CLASS};
+use super::hot_ops::{self, FastReturnKind, HotOp, NO_INIT_CLASS};
 use super::{
     class_reflection, compare_floating, double_result, float_result, monitors,
     uses_implicit_monitor, ClassId, IntFrame, IntMachine, ObjectBody, ObjectRecord, Value,
@@ -21,7 +22,7 @@ impl IntMachine {
     /// Returns true if the current top frame's next instruction can enter `run_hot_burst`.
     #[inline(always)]
     pub(in crate::execution) fn can_enter_hot_burst(&self, frame: &IntFrame) -> bool {
-        let hot = &self.hot_methods[frame.method];
+        let hot = hot_ops::get_or_compile(&self.hot_methods, &self.program, frame.method);
         if frame.position == 0
             && frame.call_site_pc.is_none()
             && hot.owner_class != NO_INIT_CLASS
@@ -61,6 +62,7 @@ impl IntMachine {
         };
         // 2-slot object-ID -> objects-index cache, valid throughout this burst
         // because hot ops never allocate or compact `self.objects`.
+        let mut obj_cache = ObjIdxCache::new();
 
         const PRESIZE_CAP: usize = 64;
         let mut saved_sp = [0usize; PRESIZE_CAP];
@@ -101,7 +103,9 @@ impl IntMachine {
             let fields = program.fields.as_slice();
             let literal_string_ids = self.literal_string_ids.as_slice();
             let hot_methods = &self.hot_methods;
-            let hot_method = &hot_methods[method_id];
+            let hot_method = hot_ops::get_or_compile(hot_methods, program, method_id);
+            let call_site_ic = self.call_site_ic.as_mut_slice();
+            let oc = &mut obj_cache;
             let ops = hot_method.ops.as_ref();
             let wide_consts = hot_method.wide_consts.as_ref();
             let return_kind = hot_method.return_kind;
@@ -870,7 +874,7 @@ impl IntMachine {
                         let Value::Object(id) = stack[sp - 1] else {
                             break;
                         };
-                        let Some(idx) = objects.index_of(id) else {
+                        let Some(idx) = oc.lookup(objects, id) else {
                             break;
                         };
                         let length = hot_operand!(objects[idx].array_len());
@@ -884,7 +888,7 @@ impl IntMachine {
                             break;
                         };
                         let Some(v) =
-                            hot_helpers::read_byte_array_elem(objects, stack[sp - 2], index, false)
+                            read_byte_array_elem(objects, oc, stack[sp - 2], index, false)
                         else {
                             break;
                         };
@@ -900,8 +904,7 @@ impl IntMachine {
                         let Value::Int(index) = stack[sp - 1] else {
                             break;
                         };
-                        let Some(v) =
-                            hot_helpers::read_byte_array_elem(objects, stack[sp - 2], index, true)
+                        let Some(v) = read_byte_array_elem(objects, oc, stack[sp - 2], index, true)
                         else {
                             break;
                         };
@@ -914,9 +917,7 @@ impl IntMachine {
                         let Value::Int(index) = stack[sp - 1] else {
                             break;
                         };
-                        let Some(v) =
-                            hot_helpers::read_int_array_elem(objects, stack[sp - 2], index)
-                        else {
+                        let Some(v) = read_int_array_elem(objects, oc, stack[sp - 2], index) else {
                             break;
                         };
                         sp -= 1;
@@ -933,7 +934,7 @@ impl IntMachine {
                         else {
                             break;
                         };
-                        let Some(obj_idx) = objects.index_of(id) else {
+                        let Some(obj_idx) = oc.lookup(objects, id) else {
                             break;
                         };
                         let val = match &objects[obj_idx].body {
@@ -965,7 +966,7 @@ impl IntMachine {
                         else {
                             break;
                         };
-                        let Some(obj_idx) = objects.index_of(id) else {
+                        let Some(obj_idx) = oc.lookup(objects, id) else {
                             break;
                         };
                         let ObjectBody::ReferenceArray(a) = &objects[obj_idx].body else {
@@ -989,7 +990,7 @@ impl IntMachine {
                         else {
                             break;
                         };
-                        let Some(obj_idx) = objects.index_of(id) else {
+                        let Some(obj_idx) = oc.lookup(objects, id) else {
                             break;
                         };
                         let ok = match &mut objects[obj_idx].body {
@@ -1024,7 +1025,7 @@ impl IntMachine {
                         else {
                             break;
                         };
-                        let Some(obj_idx) = objects.index_of(id) else {
+                        let Some(obj_idx) = oc.lookup(objects, id) else {
                             break;
                         };
                         let ObjectBody::IntArray(a) = &mut objects[obj_idx].body else {
@@ -1044,7 +1045,7 @@ impl IntMachine {
                         else {
                             break;
                         };
-                        let Some(obj_idx) = objects.index_of(id) else {
+                        let Some(obj_idx) = oc.lookup(objects, id) else {
                             break;
                         };
                         let ObjectBody::ShortArray(a) = &mut objects[obj_idx].body else {
@@ -1064,7 +1065,7 @@ impl IntMachine {
                         else {
                             break;
                         };
-                        let Some(obj_idx) = objects.index_of(id) else {
+                        let Some(obj_idx) = oc.lookup(objects, id) else {
                             break;
                         };
                         let ObjectBody::CharArray(a) = &mut objects[obj_idx].body else {
@@ -1084,7 +1085,7 @@ impl IntMachine {
                         else {
                             break;
                         };
-                        let Some(obj_idx) = objects.index_of(id) else {
+                        let Some(obj_idx) = oc.lookup(objects, id) else {
                             break;
                         };
                         let ObjectBody::LongArray(a) = &mut objects[obj_idx].body else {
@@ -1104,7 +1105,7 @@ impl IntMachine {
                         else {
                             break;
                         };
-                        let Some(obj_idx) = objects.index_of(id) else {
+                        let Some(obj_idx) = oc.lookup(objects, id) else {
                             break;
                         };
                         let ObjectBody::FloatArray(a) = &mut objects[obj_idx].body else {
@@ -1124,7 +1125,7 @@ impl IntMachine {
                         else {
                             break;
                         };
-                        let Some(obj_idx) = objects.index_of(id) else {
+                        let Some(obj_idx) = oc.lookup(objects, id) else {
                             break;
                         };
                         let ObjectBody::DoubleArray(a) = &mut objects[obj_idx].body else {
@@ -1144,6 +1145,7 @@ impl IntMachine {
                         };
                         if !hot_helpers::try_astore_ref_fast(
                             objects,
+                            oc,
                             class_env,
                             stack[sp - 3],
                             index,
@@ -1168,6 +1170,7 @@ impl IntMachine {
                         };
                         if !hot_helpers::try_array_copy_fast(
                             objects,
+                            oc,
                             stack[sp - 5],
                             src_off,
                             stack[sp - 3],
@@ -1219,7 +1222,7 @@ impl IntMachine {
                         let Value::Object(id) = stack[sp - 1] else {
                             break;
                         };
-                        let Some(obj_idx) = objects.index_of(id) else {
+                        let Some(obj_idx) = oc.lookup(objects, id) else {
                             break;
                         };
                         let obj_class = objects[obj_idx].class;
@@ -1239,7 +1242,7 @@ impl IntMachine {
                         let Some(Value::Object(id)) = locals[0] else {
                             break;
                         };
-                        let Some(obj_idx) = objects.index_of(id) else {
+                        let Some(obj_idx) = oc.lookup(objects, id) else {
                             break;
                         };
                         let obj_class = objects[obj_idx].class;
@@ -1261,7 +1264,7 @@ impl IntMachine {
                         let Value::Object(id) = stack[sp - 2] else {
                             break;
                         };
-                        let Some(obj_idx) = objects.index_of(id) else {
+                        let Some(obj_idx) = oc.lookup(objects, id) else {
                             break;
                         };
                         let obj_class = objects[obj_idx].class;
@@ -1278,6 +1281,7 @@ impl IntMachine {
                     HotOp::PutFieldRefFast(field_id) => {
                         if !hot_helpers::try_put_field_ref_fast(
                             objects,
+                            oc,
                             class_env,
                             &fields[field_id as usize],
                             stack[sp - 2],
@@ -1300,7 +1304,7 @@ impl IntMachine {
                         match stack[sp - 1] {
                             Value::Null => {}
                             Value::Object(id) => {
-                                let Some(obj_idx) = objects.index_of(id) else {
+                                let Some(obj_idx) = oc.lookup(objects, id) else {
                                     break;
                                 };
                                 let obj_class = objects[obj_idx].class;
@@ -1319,7 +1323,7 @@ impl IntMachine {
                         let is_instance = match stack[sp - 1] {
                             Value::Null => false,
                             Value::Object(id) => {
-                                let Some(obj_idx) = objects.index_of(id) else {
+                                let Some(obj_idx) = oc.lookup(objects, id) else {
                                     break;
                                 };
                                 let obj_class = objects[obj_idx].class;
@@ -1332,7 +1336,7 @@ impl IntMachine {
                         remaining -= 1;
                     }
                     HotOp::BoxedIntValue => {
-                        let Some(v) = hot_helpers::try_boxed_int_value(objects, stack[sp - 1])
+                        let Some(v) = hot_helpers::try_boxed_int_value(objects, oc, stack[sp - 1])
                         else {
                             break;
                         };
@@ -1372,7 +1376,7 @@ impl IntMachine {
                         let Value::Object(id) = stack[sp - 1] else {
                             break;
                         };
-                        let Some(obj_idx) = objects.index_of(id) else {
+                        let Some(obj_idx) = oc.lookup(objects, id) else {
                             break;
                         };
                         if !hot_helpers::try_acquire_uncontended(objects, obj_idx, ctx) {
@@ -1389,7 +1393,7 @@ impl IntMachine {
                         let Value::Object(id) = stack[sp - 1] else {
                             break;
                         };
-                        let Some(obj_idx) = objects.index_of(id) else {
+                        let Some(obj_idx) = oc.lookup(objects, id) else {
                             break;
                         };
                         let implicit_claims = if has_synchronized_methods {
@@ -1426,7 +1430,7 @@ impl IntMachine {
                         let Value::Object(id) = stack[sp - 1] else {
                             break;
                         };
-                        let Some(obj_idx) = objects.index_of(id) else {
+                        let Some(obj_idx) = oc.lookup(objects, id) else {
                             break;
                         };
                         let ObjectRecord {
@@ -1447,7 +1451,7 @@ impl IntMachine {
                         else {
                             break;
                         };
-                        let Some(obj_idx) = objects.index_of(id) else {
+                        let Some(obj_idx) = oc.lookup(objects, id) else {
                             break;
                         };
                         let ObjectRecord {
@@ -1468,7 +1472,8 @@ impl IntMachine {
                         remaining -= 1;
                     }
                     HotOp::StringGetChars => {
-                        if !hot_helpers::try_string_get_chars_fast(objects, &stack[sp - 5..sp]) {
+                        if !hot_helpers::try_string_get_chars_fast(objects, oc, &stack[sp - 5..sp])
+                        {
                             break;
                         }
                         sp -= 5;
@@ -1476,7 +1481,8 @@ impl IntMachine {
                         remaining -= 1;
                     }
                     HotOp::CallStaticFast(target) => {
-                        let callee_hot = &hot_methods[target as usize];
+                        let callee_hot =
+                            hot_ops::get_or_compile(hot_methods, program, target as usize);
                         if callee_hot.owner_class != NO_INIT_CLASS
                             && !user_class_initialized[callee_hot.owner_class as usize]
                         {
@@ -1495,8 +1501,10 @@ impl IntMachine {
                         if let Some(steps) = hot_calls::try_inline_leaf_call(
                             program,
                             hot_methods,
+                            call_site_ic,
                             user_class_initialized,
                             objects,
+                            oc,
                             stack,
                             &mut sp,
                             site_id as usize,
@@ -2081,9 +2089,7 @@ impl IntMachine {
                         else {
                             break;
                         };
-                        let Some(v) =
-                            hot_helpers::read_byte_array_elem(objects, arr_v, index, false)
-                        else {
+                        let Some(v) = read_byte_array_elem(objects, oc, arr_v, index, false) else {
                             break;
                         };
                         stack[sp] = Value::Int(v);
@@ -2100,9 +2106,7 @@ impl IntMachine {
                         else {
                             break;
                         };
-                        let Some(v) =
-                            hot_helpers::read_byte_array_elem(objects, arr_v, index, true)
-                        else {
+                        let Some(v) = read_byte_array_elem(objects, oc, arr_v, index, true) else {
                             break;
                         };
                         stack[sp] = Value::Int(v);
@@ -2119,8 +2123,7 @@ impl IntMachine {
                         else {
                             break;
                         };
-                        let Some(v) = hot_helpers::read_int_array_elem(objects, arr_v, index)
-                        else {
+                        let Some(v) = read_int_array_elem(objects, oc, arr_v, index) else {
                             break;
                         };
                         stack[sp] = Value::Int(v);
@@ -2142,8 +2145,9 @@ impl IntMachine {
                         let Some(Value::Int(index)) = locals[local as usize] else {
                             break;
                         };
-                        let Some(v) = hot_helpers::read_byte_array_elem(
+                        let Some(v) = read_byte_array_elem(
                             objects,
+                            oc,
                             static_fields[slot as usize],
                             index,
                             false,
@@ -2169,8 +2173,9 @@ impl IntMachine {
                         let Some(Value::Int(index)) = locals[local as usize] else {
                             break;
                         };
-                        let Some(v) = hot_helpers::read_byte_array_elem(
+                        let Some(v) = read_byte_array_elem(
                             objects,
+                            oc,
                             static_fields[slot as usize],
                             index,
                             true,
@@ -2215,6 +2220,7 @@ impl IntMachine {
                         site_id,
                         sp,
                         keep,
+                        &mut obj_cache,
                         monitor_ctx.as_deref_mut(),
                         &mut sync_frame_count,
                     ) else {
@@ -2245,6 +2251,7 @@ impl IntMachine {
                         current,
                         has_value,
                         caller_sp,
+                        &mut obj_cache,
                         monitor_ctx.as_deref_mut(),
                         &mut sync_frame_count,
                     ) {

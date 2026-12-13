@@ -5,6 +5,7 @@
 use std::collections::VecDeque;
 
 use super::heap::ObjectHeap;
+use super::hot_calls::ObjIdxCache;
 use super::{
     byte_input, byte_io, distinct_objects_mut, is_array_class, store_runtime_local, CallKind,
     ClassEnvironment, ClassId, ExecutionError, FieldProgram, IntMachine, MethodProgram,
@@ -124,6 +125,7 @@ fn monitor_ready_fast(object: &ObjectRecord) -> bool {
 #[inline(always)]
 pub(super) fn read_byte_array_elem(
     objects: &ObjectHeap,
+    obj_cache: &mut ObjIdxCache,
     array_val: Value,
     index: i32,
     unsigned: bool,
@@ -131,7 +133,7 @@ pub(super) fn read_byte_array_elem(
     let Value::Object(id) = array_val else {
         return None;
     };
-    let obj_idx = objects.index_of(id)?;
+    let obj_idx = obj_cache.lookup(objects, id)?;
     match &objects[obj_idx].body {
         ObjectBody::ByteArray(a) => a.get(index as usize).map(|&b| {
             if unsigned {
@@ -148,13 +150,14 @@ pub(super) fn read_byte_array_elem(
 #[inline(always)]
 pub(super) fn read_int_array_elem(
     objects: &ObjectHeap,
+    obj_cache: &mut ObjIdxCache,
     array_val: Value,
     index: i32,
 ) -> Option<i32> {
     let Value::Object(id) = array_val else {
         return None;
     };
-    let obj_idx = objects.index_of(id)?;
+    let obj_idx = obj_cache.lookup(objects, id)?;
     let ObjectBody::IntArray(a) = &objects[obj_idx].body else {
         return None;
     };
@@ -286,9 +289,11 @@ pub(super) fn try_release_uncontended(
 
 /// Fast-path `AASTORE` for reference arrays. Returns `false` without mutating
 /// any state on null array, out-of-bounds, or `ArrayStoreException`.
+#[allow(clippy::too_many_arguments)]
 #[inline]
 pub(super) fn try_astore_ref_fast(
     objects: &mut ObjectHeap,
+    obj_cache: &mut ObjIdxCache,
     class_env: &ClassEnvironment,
     array_val: Value,
     index: i32,
@@ -299,7 +304,7 @@ pub(super) fn try_astore_ref_fast(
     let Value::Object(arr_id) = array_val else {
         return false;
     };
-    let Some(arr_idx) = objects.index_of(arr_id) else {
+    let Some(arr_idx) = obj_cache.lookup(objects, arr_id) else {
         return false;
     };
     let arr_class = objects[arr_idx].class;
@@ -313,7 +318,7 @@ pub(super) fn try_astore_ref_fast(
     let store_id = match reference {
         Value::Null => ObjectId(0),
         Value::Object(val_id) => {
-            let Some(val_idx) = objects.index_of(val_id) else {
+            let Some(val_idx) = obj_cache.lookup(objects, val_id) else {
                 return false;
             };
             if arr_class != ClassId::ObjectArray {
@@ -347,9 +352,11 @@ pub(super) fn try_astore_ref_fast(
 
 /// Fast-path `PutField` for reference fields on an exact `field.owner` instance.
 /// Returns `false` without mutating any state on null, subclass, or type mismatch.
+#[allow(clippy::too_many_arguments)]
 #[inline]
 pub(super) fn try_put_field_ref_fast(
     objects: &mut ObjectHeap,
+    obj_cache: &mut ObjIdxCache,
     class_env: &ClassEnvironment,
     field: &FieldProgram,
     receiver: Value,
@@ -360,7 +367,7 @@ pub(super) fn try_put_field_ref_fast(
     let Value::Object(recv_id) = receiver else {
         return false;
     };
-    let Some(obj_idx) = objects.index_of(recv_id) else {
+    let Some(obj_idx) = obj_cache.lookup(objects, recv_id) else {
         return false;
     };
     let obj_class = objects[obj_idx].class;
@@ -373,7 +380,7 @@ pub(super) fn try_put_field_ref_fast(
     match value {
         Value::Null => {}
         Value::Object(val_id) => {
-            let Some(val_idx) = objects.index_of(val_id) else {
+            let Some(val_idx) = obj_cache.lookup(objects, val_id) else {
                 return false;
             };
             let val_class = objects[val_idx].class;
@@ -404,6 +411,7 @@ pub(super) fn try_put_field_ref_fast(
 #[inline]
 pub(super) fn try_array_copy_fast(
     objects: &mut ObjectHeap,
+    obj_cache: &mut ObjIdxCache,
     source: Value,
     source_offset: i32,
     destination: Value,
@@ -416,10 +424,10 @@ pub(super) fn try_array_copy_fast(
     let (Value::Object(src_id), Value::Object(dst_id)) = (source, destination) else {
         return false;
     };
-    let Some(src_idx) = objects.index_of(src_id) else {
+    let Some(src_idx) = obj_cache.lookup(objects, src_id) else {
         return false;
     };
-    let Some(dst_idx) = objects.index_of(dst_id) else {
+    let Some(dst_idx) = obj_cache.lookup(objects, dst_id) else {
         return false;
     };
     let src_class = objects[src_idx].class;
@@ -493,16 +501,20 @@ pub(super) fn try_array_copy_fast(
 /// Fast-path `String.getChars(int, int, char[], int)`. Returns `false` without
 /// mutating any state on null, invalid range, or out-of-bounds.
 #[inline]
-pub(super) fn try_string_get_chars_fast(objects: &mut ObjectHeap, args: &[Value]) -> bool {
+pub(super) fn try_string_get_chars_fast(
+    objects: &mut ObjectHeap,
+    obj_cache: &mut ObjIdxCache,
+    args: &[Value],
+) -> bool {
     let [Value::Object(src_id), Value::Int(src_begin), Value::Int(src_end), Value::Object(dst_id), Value::Int(dst_begin)] =
         *args
     else {
         return false;
     };
-    let Some(src_idx) = objects.index_of(src_id) else {
+    let Some(src_idx) = obj_cache.lookup(objects, src_id) else {
         return false;
     };
-    let Some(dst_idx) = objects.index_of(dst_id) else {
+    let Some(dst_idx) = obj_cache.lookup(objects, dst_id) else {
         return false;
     };
     if src_idx == dst_idx {
@@ -534,11 +546,15 @@ pub(super) fn try_cached_string_literal(
 }
 
 #[inline(always)]
-pub(super) fn try_boxed_int_value(objects: &ObjectHeap, value: Value) -> Option<i32> {
+pub(super) fn try_boxed_int_value(
+    objects: &ObjectHeap,
+    obj_cache: &mut ObjIdxCache,
+    value: Value,
+) -> Option<i32> {
     let Value::Object(id) = value else {
         return None;
     };
-    let obj = objects.get(objects.index_of(id)?)?;
+    let obj = objects.get(obj_cache.lookup(objects, id)?)?;
     if obj.class != ClassId::BoxedInteger || !obj.construction_complete {
         return None;
     }
@@ -595,6 +611,7 @@ pub(super) fn call_virtual_target_signature_ok(
 #[inline]
 pub(super) fn try_package_input_call(
     objects: &mut ObjectHeap,
+    obj_cache: &mut ObjIdxCache,
     obj_idx: usize,
     callee: &MethodProgram,
     args: &[Value],
@@ -632,7 +649,7 @@ pub(super) fn try_package_input_call(
             let [Value::Object(dst_id), Value::Int(off), Value::Int(len)] = *args else {
                 return None;
             };
-            let dst_idx = objects.index_of(dst_id)?;
+            let dst_idx = obj_cache.lookup(objects, dst_id)?;
             if dst_idx == obj_idx {
                 return None;
             }

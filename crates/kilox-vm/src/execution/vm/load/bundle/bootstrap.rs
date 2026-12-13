@@ -262,6 +262,7 @@ pub fn prepare_bundle_program_inner(
         };
         compile_queued_methods(&mut state)?;
     }
+    CallSiteProgram::finalize_monomorphic_targets(&mut call_sites, &environment);
     let mut methods = methods
         .into_iter()
         .map(|method| method.ok_or_else(|| error(0, PrepareErrorKind::UnresolvedMethod)))

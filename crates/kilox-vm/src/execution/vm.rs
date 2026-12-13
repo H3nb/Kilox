@@ -116,6 +116,7 @@ pub use member_names::method_name_kind;
 use member_names::*;
 use prepare::*;
 use program_inspection::uses_strings;
+pub(crate) use state::CallSiteIc;
 use state::*;
 pub use state::{default_value, user_instance_field_slots, PendingHostCall};
 use switch::SwitchProgram;

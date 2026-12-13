@@ -100,17 +100,103 @@ pub struct CallSiteProgram {
     pub parameters: Vec<ValueType>,
     pub return_type: ReturnType,
     pub targets: Vec<(ClassId, usize)>,
+    pub monomorphic_target: Option<usize>,
 }
 
 impl CallSiteProgram {
     pub fn target_for(&self, receiver: ClassId) -> Option<usize> {
         match self.kind {
-            CallKind::Special => self.targets.first().map(|(_, target)| *target),
-            CallKind::Virtual | CallKind::Interface => self
-                .targets
-                .iter()
-                .find(|(class, _)| *class == receiver)
-                .map(|(_, target)| *target),
+            CallKind::Special => self
+                .monomorphic_target
+                .or_else(|| self.targets.first().map(|(_, target)| *target)),
+            CallKind::Virtual | CallKind::Interface => {
+                if let [(only_class, target)] = self.targets.as_slice() {
+                    return (*only_class == receiver).then_some(*target);
+                }
+                self.targets
+                    .iter()
+                    .find(|(class, _)| *class == receiver)
+                    .map(|(_, target)| *target)
+            }
+        }
+    }
+
+    /// Resolves the dispatch target for a concrete live receiver class already
+    /// verified assignable to `self.owner`.
+    #[inline(always)]
+    pub fn target_for_assignable(&self, receiver: ClassId) -> Option<usize> {
+        if let Some(target) = self.monomorphic_target {
+            return Some(target);
+        }
+        self.target_for(receiver)
+    }
+
+    /// Precomputes closed-world CHA `monomorphic_target` for finalized call sites.
+    ///
+    /// A virtual/interface site receives `Some(target)` only when `targets` is
+    /// non-empty, every entry maps to `target`, and every concrete assignable
+    /// class in the closed-world `environment` is represented in `targets`.
+    pub fn finalize_monomorphic_targets(call_sites: &mut [Self], environment: &ClassEnvironment) {
+        let mut has_user_subclass = vec![false; environment.users.len()];
+        for info in &environment.users {
+            if let Some(ClassId::User(sup)) = info.superclass {
+                if let Some(flag) = has_user_subclass.get_mut(usize::from(sup)) {
+                    *flag = true;
+                }
+            }
+        }
+        let concrete_classes: Vec<ClassId> = environment
+            .users
+            .iter()
+            .chain(environment.bootstrap.iter())
+            .chain(environment.typed_arrays.iter().map(|(info, _)| info))
+            .filter(|info| !info.is_interface && !info.is_abstract)
+            .map(|info| info.id)
+            .collect();
+        let mut assignable_cache: std::collections::BTreeMap<ClassId, Vec<ClassId>> =
+            std::collections::BTreeMap::new();
+
+        for site in call_sites {
+            site.monomorphic_target = match site.kind {
+                CallKind::Special => site.targets.first().map(|&(_, target)| target),
+                CallKind::Virtual | CallKind::Interface => {
+                    let Some(&(_, first_target)) = site.targets.first() else {
+                        continue;
+                    };
+                    if !site
+                        .targets
+                        .iter()
+                        .all(|&(_, target)| target == first_target)
+                    {
+                        continue;
+                    }
+                    if let ClassId::User(idx) = site.owner {
+                        if let Some(info) = environment.users.get(usize::from(idx)) {
+                            if !info.is_interface
+                                && !info.is_abstract
+                                && !has_user_subclass[usize::from(idx)]
+                            {
+                                site.monomorphic_target = (site.targets.as_slice()
+                                    == [(site.owner, first_target)])
+                                .then_some(first_target);
+                                continue;
+                            }
+                        }
+                    }
+                    let assignable = assignable_cache.entry(site.owner).or_insert_with(|| {
+                        concrete_classes
+                            .iter()
+                            .copied()
+                            .filter(|&cls| environment.is_assignable(cls, site.owner))
+                            .collect()
+                    });
+                    let complete = site.targets.len() >= assignable.len()
+                        && assignable
+                            .iter()
+                            .all(|&cls| site.targets.iter().any(|&(c, _)| c == cls));
+                    complete.then_some(first_target)
+                }
+            };
         }
     }
 }

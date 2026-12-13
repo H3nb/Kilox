@@ -10,9 +10,9 @@ use std::collections::{BTreeMap, VecDeque};
 
 use super::objects::{write_class_id, write_heap, write_opt_object_id, write_value, RestoredHeap};
 use crate::execution::vm::{
-    class_init, ExecutionError, HostBindingState, IntFrame, MachineOutcome, MonitorRecord,
-    ObjectId, ProfileSnapshotSection, SchedulerBlock, SchedulerContext, SchedulerFailure,
-    SchedulerMachine, StagedProfileSnapshot, Value,
+    class_init, CallSiteIc, ExecutionError, HostBindingState, IntFrame, MachineOutcome,
+    MonitorRecord, ObjectId, ProfileSnapshotSection, SchedulerBlock, SchedulerContext,
+    SchedulerFailure, SchedulerMachine, StagedProfileSnapshot, Value,
 };
 use crate::snapshot::{
     Decoder, Encoder, SnapshotError, SNAPSHOT_SCHEMA_VERSION, VM_SNAPSHOT_MAGIC,
@@ -251,6 +251,8 @@ impl SchedulerMachine {
         let engine = &mut self.engine;
         engine.frames = staged.frames;
         engine.frame_scratch.clear();
+        engine.call_site_ic.fill(CallSiteIc::EMPTY);
+        engine.gc_scratch.clear();
         engine.exited_method_monitors.clear();
         let object_count = staged.heap.heap.len();
         engine.objects = staged.heap.heap;

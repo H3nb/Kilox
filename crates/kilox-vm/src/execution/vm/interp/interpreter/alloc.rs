@@ -20,6 +20,8 @@ impl IntMachine {
         Self {
             program: self.program.clone(),
             hot_methods: std::sync::Arc::clone(&self.hot_methods),
+            call_site_ic: vec![CallSiteIc::EMPTY; self.program.call_sites.len()],
+            gc_scratch: gc::GcScratch::new(),
             uses_byte_io: self.uses_byte_io,
             incomplete_cleanup_always: self.incomplete_cleanup_always,
             call_site_flags: self.call_site_flags.clone(),
@@ -191,11 +193,14 @@ impl IntMachine {
                 flags
             })
             .collect();
-        let hot_methods = hot_ops::compile_program(&program);
+        let hot_methods = hot_ops::new_lazy_table(program.methods.len());
+        let call_site_ic = vec![CallSiteIc::EMPTY; program.call_sites.len()];
         let scope = next_host_object_scope();
         Self {
             program,
             hot_methods,
+            call_site_ic,
+            gc_scratch: gc::GcScratch::new(),
             uses_byte_io,
             incomplete_cleanup_always,
             call_site_flags,

@@ -512,7 +512,10 @@ fn owned_graphics_and_display_edges_mark_their_heap_targets() {
     marker.object(image_graphics).unwrap();
     marker.object(screen_graphics).unwrap();
     let plan = marker.finish().unwrap();
-    assert_eq!(plan.marked, [true, true, true, true, true, true, false]);
+    assert_eq!(
+        (0..7).map(|i| plan.is_marked(i)).collect::<Vec<_>>(),
+        [true, true, true, true, true, true, false]
+    );
     assert_eq!(plan.reclaimed, 1);
 }
 

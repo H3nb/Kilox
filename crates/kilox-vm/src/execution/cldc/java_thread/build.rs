@@ -347,6 +347,7 @@ fn runnable_site(queue: &mut BundleMethodQueue<'_, '_>, pc: usize) -> Result<usi
         parameters: Vec::new(),
         return_type: ReturnType::Void,
         targets,
+        monomorphic_target: None,
     });
     Ok(site_id)
 }

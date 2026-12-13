@@ -278,6 +278,7 @@ pub fn rewrite_invoke_virtual<'bytes>(
             parameters,
             return_type,
             targets: vec![(resolved.0, target_id)],
+            monomorphic_target: Some(target_id),
         });
         instruction.op = Op::CallInstance(site_id);
         return Ok(());
@@ -422,6 +423,7 @@ pub fn rewrite_invoke_virtual<'bytes>(
         parameters,
         return_type,
         targets,
+        monomorphic_target: None,
     });
     instruction.op = Op::CallInstance(site_id);
     Ok(())

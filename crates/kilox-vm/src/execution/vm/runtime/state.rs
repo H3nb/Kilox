@@ -64,6 +64,34 @@ impl HostBindingState {
 pub const CALL_SITE_MAY_PROFILE: u8 = 1 << 0;
 pub const CALL_SITE_MAY_BYTE_IO: u8 = 1 << 1;
 
+/// Derived 1-entry monomorphic inline cache for polymorphic virtual/interface
+/// call sites. Excluded from `PartialEq`, snapshots, and `layout_digest()`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CallSiteIc {
+    receiver: Option<ClassId>,
+    target: u32,
+}
+
+impl CallSiteIc {
+    pub const EMPTY: Self = Self {
+        receiver: None,
+        target: 0,
+    };
+
+    #[inline(always)]
+    pub fn lookup(self, receiver_class: ClassId) -> Option<usize> {
+        (self.receiver == Some(receiver_class)).then_some(self.target as usize)
+    }
+
+    #[inline(always)]
+    pub fn update(&mut self, receiver_class: ClassId, target: usize) {
+        if let Ok(target) = u32::try_from(target) {
+            self.receiver = Some(receiver_class);
+            self.target = target;
+        }
+    }
+}
+
 /// A bounded guest machine and its current host-callback authority.
 ///
 /// Ownership can move to another thread.
@@ -87,7 +115,9 @@ pub const CALL_SITE_MAY_BYTE_IO: u8 = 1 << 1;
 #[derive(Debug)]
 pub struct IntMachine {
     pub program: IntProgram,
-    pub hot_methods: std::sync::Arc<[hot_ops::HotMethod]>,
+    pub hot_methods: std::sync::Arc<[std::sync::OnceLock<hot_ops::HotMethod>]>,
+    pub call_site_ic: Vec<CallSiteIc>,
+    pub gc_scratch: gc::GcScratch,
     pub uses_byte_io: bool,
     pub incomplete_cleanup_always: bool,
     pub call_site_flags: Vec<u8>,

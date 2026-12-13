@@ -167,6 +167,8 @@ impl IntMachine {
             };
             if plan.reclaimed > 0 {
                 self.apply_collection(plan, monitors, active_monitors);
+            } else {
+                self.recycle_collection_plan(plan);
             }
             self.frames[current].position += 1;
             return Ok(Some(Step::Advanced { next_pc: self.pc() }));

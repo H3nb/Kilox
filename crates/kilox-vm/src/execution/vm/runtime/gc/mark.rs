@@ -1,11 +1,88 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::super::*;
 
+/// Reusable mark-sweep scratch buffers owned by [`IntMachine`] to avoid
+/// per-collection allocations and keep the mark bitmap compact in L1 cache.
+#[derive(Debug, Default)]
+pub struct GcScratch {
+    marked_bits: Vec<u64>,
+    pending: Vec<usize>,
+    weak_refs: Vec<(usize, usize)>,
+}
+
+impl GcScratch {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn clear(&mut self) {
+        self.marked_bits.clear();
+        self.pending.clear();
+        self.weak_refs.clear();
+    }
+
+    #[cfg(test)]
+    pub fn capacities(&self) -> (usize, usize, usize) {
+        (
+            self.marked_bits.capacity(),
+            self.pending.capacity(),
+            self.weak_refs.capacity(),
+        )
+    }
+
+    #[inline(always)]
+    pub fn is_marked(&self, index: usize) -> bool {
+        let word = index >> 6;
+        let bit = 1u64 << (index & 63);
+        self.marked_bits.get(word).is_some_and(|w| (w & bit) != 0)
+    }
+
+    #[inline(always)]
+    fn mark(&mut self, index: usize) -> bool {
+        let word = index >> 6;
+        let bit = 1u64 << (index & 63);
+        let Some(slot) = self.marked_bits.get_mut(word) else {
+            return false;
+        };
+        if (*slot & bit) != 0 {
+            return false;
+        }
+        *slot |= bit;
+        true
+    }
+
+    fn prepare(&mut self, object_count: usize) -> Result<(), ExecutionError> {
+        let words = object_count.div_ceil(64);
+        self.marked_bits.clear();
+        if self.marked_bits.capacity() < words {
+            self.marked_bits
+                .try_reserve(words)
+                .map_err(|_| ExecutionError::AllocationFailed)?;
+        }
+        self.marked_bits.resize(words, 0);
+        self.pending.clear();
+        if self.pending.capacity() < object_count {
+            self.pending
+                .try_reserve(object_count)
+                .map_err(|_| ExecutionError::AllocationFailed)?;
+        }
+        self.weak_refs.clear();
+        Ok(())
+    }
+}
+
 pub struct CollectionPlan {
-    pub marked: Vec<bool>,
-    pub weak_references_to_clear: Vec<(usize, usize)>,
+    scratch: GcScratch,
+    pub object_count: usize,
     pub reclaimed: usize,
     pub reclaims_incomplete: bool,
+}
+
+impl CollectionPlan {
+    #[inline(always)]
+    pub fn is_marked(&self, index: usize) -> bool {
+        index < self.object_count && self.scratch.is_marked(index)
+    }
 }
 
 pub struct Marker<'a> {
@@ -13,8 +90,7 @@ pub struct Marker<'a> {
     profile: &'a dyn VmProfile,
     environment: &'a ClassEnvironment,
     referent_slot: Option<usize>,
-    marked: Vec<bool>,
-    pending: Vec<usize>,
+    scratch: GcScratch,
 }
 
 impl<'a> Marker<'a> {
@@ -24,30 +100,36 @@ impl<'a> Marker<'a> {
         environment: &'a ClassEnvironment,
         referent_slot: Option<usize>,
     ) -> Result<Self, ExecutionError> {
-        let mut marked = Vec::new();
-        marked
-            .try_reserve_exact(objects.len())
-            .map_err(|_| ExecutionError::AllocationFailed)?;
-        marked.resize(objects.len(), false);
-        let mut pending = Vec::new();
-        pending
-            .try_reserve_exact(objects.len())
-            .map_err(|_| ExecutionError::AllocationFailed)?;
+        Self::with_scratch(
+            objects,
+            profile,
+            environment,
+            referent_slot,
+            GcScratch::new(),
+        )
+    }
+
+    pub fn with_scratch(
+        objects: &'a super::super::heap::ObjectHeap,
+        profile: &'a dyn VmProfile,
+        environment: &'a ClassEnvironment,
+        referent_slot: Option<usize>,
+        mut scratch: GcScratch,
+    ) -> Result<Self, ExecutionError> {
+        scratch.prepare(objects.len())?;
         Ok(Self {
             objects,
             profile,
             environment,
             referent_slot,
-            marked,
-            pending,
+            scratch,
         })
     }
 
     pub fn object(&mut self, id: ObjectId) -> Result<(), ExecutionError> {
         let index = object_index(self.objects, id).ok_or(ExecutionError::InvalidHeapState)?;
-        if !self.marked[index] {
-            self.marked[index] = true;
-            self.pending.push(index);
+        if self.scratch.mark(index) {
+            self.scratch.pending.push(index);
         }
         Ok(())
     }
@@ -77,7 +159,7 @@ impl<'a> Marker<'a> {
     pub fn finish(mut self) -> Result<CollectionPlan, ExecutionError> {
         let objects = self.objects;
         let profile = self.profile;
-        while let Some(index) = self.pending.pop() {
+        while let Some(index) = self.scratch.pending.pop() {
             profile.trace_object_roots(
                 objects[index].id,
                 profile_handle(&objects[index].body),
@@ -113,10 +195,9 @@ impl<'a> Marker<'a> {
                 | ObjectBody::DoubleArray(_) => {}
             }
         }
-        let mut weak_references_to_clear = Vec::new();
         if let Some(referent_slot) = self.referent_slot {
             for (index, object) in objects.iter().enumerate() {
-                if !self.marked[index]
+                if !self.scratch.is_marked(index)
                     || !reference::is_weak_reference(self.environment, object.class)
                 {
                     continue;
@@ -129,25 +210,32 @@ impl<'a> Marker<'a> {
                 if let Value::Object(referent) = value {
                     let referent_index =
                         object_index(objects, referent).ok_or(ExecutionError::InvalidHeapState)?;
-                    if !self.marked[referent_index] {
-                        weak_references_to_clear
+                    if !self.scratch.is_marked(referent_index) {
+                        self.scratch
+                            .weak_refs
                             .try_reserve(1)
                             .map_err(|_| ExecutionError::AllocationFailed)?;
-                        weak_references_to_clear.push((index, referent_slot));
+                        self.scratch.weak_refs.push((index, referent_slot));
                     }
                 } else if value != Value::Null {
                     return Err(ExecutionError::InvalidHeapState);
                 }
             }
         }
-        let reclaimed = self.marked.iter().filter(|marked| !**marked).count();
+        let marked_count: usize = self
+            .scratch
+            .marked_bits
+            .iter()
+            .map(|word| word.count_ones() as usize)
+            .sum();
+        let reclaimed = objects.len().saturating_sub(marked_count);
         let reclaims_incomplete = objects
             .iter()
-            .zip(&self.marked)
-            .any(|(object, marked)| !marked && !object.construction_complete);
+            .enumerate()
+            .any(|(index, object)| !object.construction_complete && !self.scratch.is_marked(index));
         Ok(CollectionPlan {
-            marked: self.marked,
-            weak_references_to_clear,
+            scratch: self.scratch,
+            object_count: objects.len(),
             reclaimed,
             reclaims_incomplete,
         })
@@ -156,15 +244,17 @@ impl<'a> Marker<'a> {
 
 impl IntMachine {
     pub fn plan_collection(
-        &self,
+        &mut self,
         contexts: &[SchedulerContext],
         monitors: &[Option<MonitorRecord>],
     ) -> Result<CollectionPlan, ExecutionError> {
-        let mut marker = Marker::new(
+        let scratch = std::mem::take(&mut self.gc_scratch);
+        let mut marker = Marker::with_scratch(
             &self.objects,
             self.profile.as_ref(),
             &self.program.class_environment,
             reference::referent_slot(&self.program),
+            scratch,
         )?;
         if let Some(id) = self.out_of_memory {
             marker.object(id)?;
@@ -224,17 +314,23 @@ impl IntMachine {
         marker.finish()
     }
 
+    /// Returns a planned scratch buffer back to `self` when a collection plan
+    /// is discarded without calling [`Self::apply_collection`].
+    pub fn recycle_collection_plan(&mut self, plan: CollectionPlan) {
+        self.gc_scratch = plan.scratch;
+    }
+
     pub fn apply_collection(
         &mut self,
         plan: CollectionPlan,
         monitors: &mut [Option<MonitorRecord>],
         active_monitors: Option<&mut Vec<usize>>,
     ) {
-        debug_assert_eq!(plan.marked.len(), self.objects.len());
+        debug_assert_eq!(plan.object_count, self.objects.len());
         if !monitors.is_empty() {
             let mut destination = 0;
-            for (source, marked) in plan.marked.iter().copied().enumerate() {
-                if marked {
+            for source in 0..plan.object_count {
+                if plan.scratch.is_marked(source) {
                     if source != destination {
                         monitors[destination] = monitors[source].take();
                     }
@@ -255,7 +351,7 @@ impl IntMachine {
                 }
             }
         }
-        for (object_index, referent_slot) in plan.weak_references_to_clear {
+        for &(object_index, referent_slot) in &plan.scratch.weak_refs {
             if let Some(referent) = self
                 .objects
                 .get_mut(object_index)
@@ -266,8 +362,9 @@ impl IntMachine {
             }
         }
         let mut index = 0;
+        let scratch = &plan.scratch;
         self.objects.retain(|object| {
-            let keep = plan.marked[index];
+            let keep = scratch.is_marked(index);
             index += 1;
             if !keep {
                 self.string_bytes -= object.string_bytes();
@@ -281,6 +378,7 @@ impl IntMachine {
             }
             keep
         });
+        self.gc_scratch = plan.scratch;
         self.profile
             .on_gc_complete(&mut |id| heap_object(&self.objects, id).is_some());
         self.user_instance_field_slots_total = None;

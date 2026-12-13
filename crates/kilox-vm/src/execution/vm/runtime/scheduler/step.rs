@@ -48,6 +48,7 @@ impl SchedulerMachine {
                 if !plan.reclaims_incomplete {
                     self.engine.incomplete_clean = true;
                 }
+                self.engine.recycle_collection_plan(plan);
                 None
             }
             Err(ExecutionError::AllocationFailed)

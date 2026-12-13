@@ -67,6 +67,7 @@ impl IntMachine {
                     if !plan.reclaims_incomplete {
                         self.incomplete_clean = true;
                     }
+                    self.recycle_collection_plan(plan);
                 }
                 Err(ExecutionError::AllocationFailed)
                     if pressure && self.out_of_memory.is_some() => {}

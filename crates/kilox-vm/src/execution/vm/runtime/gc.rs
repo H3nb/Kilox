@@ -16,4 +16,4 @@ pub use budget::{
     allocation_need, array_bytes, array_under_pressure, incomplete_cleanup, under_pressure,
 };
 #[allow(unused_imports)]
-pub use mark::CollectionPlan;
+pub use mark::{CollectionPlan, GcScratch};

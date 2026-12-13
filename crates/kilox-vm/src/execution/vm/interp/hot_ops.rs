@@ -324,7 +324,8 @@ mod lower;
 mod peephole;
 
 pub(crate) use leaf::LeafPattern;
-pub use lower::compile_program;
+#[allow(unused_imports)]
+pub use lower::{compile_program, get_or_compile, new_lazy_table};
 #[cfg(test)]
 use peephole::fuse_pair;
 

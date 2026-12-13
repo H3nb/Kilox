@@ -188,7 +188,7 @@ pub fn resolve_instance_target(
     site: &CallSiteProgram,
     receiver_class: ClassId,
 ) -> Option<usize> {
-    site.target_for(receiver_class)
+    site.target_for_assignable(receiver_class)
         .filter(|target| program.methods.get(*target).is_some())
 }
 
