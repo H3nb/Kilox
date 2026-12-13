@@ -13,4 +13,5 @@ public abstract class Displayable {
     public void addCommand(Command cmd) {}
     public void removeCommand(Command cmd) {}
     public void setCommandListener(CommandListener l) {}
+    protected void sizeChanged(int w, int h) {}
 }

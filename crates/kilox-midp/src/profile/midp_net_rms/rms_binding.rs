@@ -305,6 +305,7 @@ pub(crate) fn register_classes(environment: &mut ClassEnvironment) {
         store.methods = [
             (RmsCall::OpenRecordStore, 0x0009),
             (RmsCall::OpenRecordStoreAuth, 0x0009),
+            (RmsCall::OpenRecordStoreShared, 0x0009),
             (RmsCall::CloseRecordStore, 0x0001),
             (RmsCall::AddRecord, 0x0001),
             (RmsCall::GetRecord, 0x0001),

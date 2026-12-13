@@ -322,6 +322,9 @@ impl ProfileBootstrap for MidpLinker {
     fn owns_callback(&self, method: &MethodProgram, env: &ClassEnvironment) -> bool {
         method.owner == env.midp_id(MidpClass::Canvas)
             && ui::is_canvas_callback((method.name.as_slice(), method.descriptor.as_slice()))
+            || (method.owner == env.midp_id(MidpClass::Displayable)
+                && method.name == b"sizeChanged"
+                && method.descriptor == b"(II)V")
             || game_canvas_binding::is_default_paint(method, env)
             // Display.callSerially accepts Thread as a Runnable, including
             // subclasses that inherit the built-in target-delegating run().

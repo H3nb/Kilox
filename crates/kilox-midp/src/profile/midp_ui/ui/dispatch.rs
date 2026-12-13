@@ -4,7 +4,7 @@ use super::super::{alert, form, form_render, game_canvas};
 use super::binding::UiCall;
 use super::displayable;
 use super::displayable::{clipped_region, union};
-use super::state::{UiServiceBatch, UiServiceWaiter};
+use super::service_repaints;
 #[allow(unused_imports)]
 use crate::profile::extensions::*;
 use crate::profile::vm::MidpClass;
@@ -182,22 +182,23 @@ impl DisplayDispatchExt for IntMachine {
             }
             UiCall::SetCurrentItem => {
                 let item = self.ui_object(arguments[1], self.midp_id(MidpClass::Item))?;
-                if let Some(owner) = form::item_owner(&self.objects, item) {
-                    let ui = self
-                        .profile
-                        .ui_mut()
-                        .ok_or(ExecutionError::InvalidHeapState)?;
-                    ui.pending = Some(Some(owner));
-                    ui.pending_alert_return = None;
-                    ui.desired_foreground = true;
-                    if self.trace_enabled(TraceCategory::Lcdui) {
-                        let owner_name = self.trace_object_class_name(owner);
-                        self.record_trace(
-                            TraceCategory::Lcdui,
-                            None,
-                            format!("Display.setCurrentItem(form={owner_name})"),
-                        );
-                    }
+                let Some(owner) = form::item_owner(&self.objects, item) else {
+                    return Err(NativeFault::Guest(ClassId::IllegalStateException));
+                };
+                let ui = self
+                    .profile
+                    .ui_mut()
+                    .ok_or(ExecutionError::InvalidHeapState)?;
+                ui.pending = Some(Some(owner));
+                ui.pending_alert_return = None;
+                ui.desired_foreground = true;
+                if self.trace_enabled(TraceCategory::Lcdui) {
+                    let owner_name = self.trace_object_class_name(owner);
+                    self.record_trace(
+                        TraceCategory::Lcdui,
+                        None,
+                        format!("Display.setCurrentItem(form={owner_name})"),
+                    );
                 }
                 Ok(None)
             }
@@ -501,6 +502,13 @@ impl DisplayDispatchExt for IntMachine {
                 };
                 Ok(Some(Value::Int(color)))
             }
+            UiCall::GetBorderStyle => {
+                let Value::Int(highlighted) = arguments[1] else {
+                    return Err(ExecutionError::UnsupportedClassOperation.into());
+                };
+                // JSR-118: Graphics.SOLID (0) when highlighted, Graphics.DOTTED (1) otherwise.
+                Ok(Some(Value::Int(i32::from(highlighted == 0))))
+            }
             UiCall::GetBestImageWidth | UiCall::GetBestImageHeight => {
                 let Value::Int(image_type) = arguments[1] else {
                     return Err(ExecutionError::UnsupportedClassOperation.into());
@@ -554,93 +562,14 @@ impl DisplayDispatchExt for IntMachine {
         arguments: &[Value],
         context: Option<u64>,
     ) -> Result<Option<ObjectId>, NativeFault> {
-        let receiver = self.ui_object(arguments[0], self.midp_id(MidpClass::Canvas))?;
-        let ui = self
-            .profile
-            .ui()
-            .ok_or(ExecutionError::UnsupportedClassOperation)?;
-        let canvas = ui
-            .canvas(receiver)
-            .ok_or(ExecutionError::UnsupportedClassOperation)?;
-        let painting = ui
-            .active
-            .filter(|active| active.kind == 2 && active.displayable == receiver);
-        if painting.is_some_and(|paint| Some(paint.context) == context) {
-            // A paint cannot wait for another paint of the same Canvas. Leave
-            // its repaint request queued until the current callback returns.
-            return Ok(None);
-        }
-        Ok((canvas.shown && (canvas.dirty.is_some() || painting.is_some())).then_some(receiver))
+        service_repaints::service_repaints_pending(self, arguments, context)
     }
     fn queue_service_repaints(
         &mut self,
         context: u64,
         canvas: ObjectId,
     ) -> Result<(), ExecutionError> {
-        let ui = self
-            .profile
-            .ui_mut()
-            .ok_or(ExecutionError::UnsupportedClassOperation)?;
-        if ui
-            .service_waiters
-            .iter()
-            .any(|waiter| waiter.context == context)
-            || ui
-                .service_batches
-                .iter()
-                .any(|batch| batch.waiters.iter().any(|waiter| waiter.context == context))
-        {
-            return Err(ExecutionError::InvalidHeapState);
-        }
-        let waiter = UiServiceWaiter { context, canvas };
-        if ui
-            .canvas(canvas)
-            .is_some_and(|canvas| canvas.dirty.is_none())
-        {
-            let active = ui.active.ok_or(ExecutionError::InvalidHeapState)?;
-            // The repaint was already dispatched. Wait for the outer paint to finish
-            // without taking responsibility for any future repaint requests.
-            let paint_context = ui.service_batches.first().map_or(active.context, |batch| {
-                batch
-                    .parent
-                    .filter(|parent| parent.kind == 2 && parent.displayable == canvas)
-                    .map_or(batch.paint_context, |parent| parent.context)
-            });
-            if let Some(batch) = ui
-                .service_batches
-                .iter_mut()
-                .find(|batch| batch.paint_context == paint_context)
-            {
-                batch
-                    .waiters
-                    .try_reserve(1)
-                    .map_err(|_| ExecutionError::AllocationFailed)?;
-                batch.waiters.push(waiter);
-            } else {
-                ui.service_batches
-                    .try_reserve(1)
-                    .map_err(|_| ExecutionError::AllocationFailed)?;
-                let mut waiters = Vec::new();
-                waiters
-                    .try_reserve(1)
-                    .map_err(|_| ExecutionError::AllocationFailed)?;
-                waiters.push(waiter);
-                ui.service_batches.insert(
-                    0,
-                    UiServiceBatch {
-                        paint_context,
-                        parent: None,
-                        waiters,
-                    },
-                );
-            }
-            return Ok(());
-        }
-        ui.service_waiters
-            .try_reserve(1)
-            .map_err(|_| ExecutionError::AllocationFailed)?;
-        ui.service_waiters.push(waiter);
-        Ok(())
+        service_repaints::queue_service_repaints(self, context, canvas)
     }
 }
 

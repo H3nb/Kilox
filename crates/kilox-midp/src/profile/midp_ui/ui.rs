@@ -4,12 +4,14 @@
 #[allow(unused_imports)]
 use crate::profile::extensions::*;
 pub(crate) mod binding;
+pub(crate) mod callbacks;
 pub(crate) mod dispatch;
 pub(crate) mod displayable;
 pub(crate) mod input;
 pub(crate) mod inspect;
 mod inspection_types;
 pub(crate) mod pump;
+mod service_repaints;
 pub(crate) mod state;
 
 pub(crate) const PAINT_CALLBACK: (&[u8], &[u8]) =
@@ -41,10 +43,10 @@ const KEY_REPEATED_EVENT: u8 = 12;
 pub(super) const CUSTOM_ITEM_PAINT_EVENT: u8 = 13;
 pub(super) const CUSTOM_ITEM_EVENT: u8 = 14;
 
-pub(crate) use binding::{
-    builtin_call, enqueue_builtin, is_canvas_callback, is_listener_callback, is_ui_class,
-    prepare_listeners, prepare_pointer_callbacks, references_call_serially, register_methods,
-    UiCall,
+pub(crate) use binding::{builtin_call, enqueue_builtin, is_ui_class, register_methods, UiCall};
+pub(crate) use callbacks::{
+    is_canvas_callback, is_listener_callback, prepare_listeners, prepare_pointer_callbacks,
+    references_call_serially,
 };
 pub(super) use displayable::{clipped_region, scroll_line};
 pub use inspection_types::{

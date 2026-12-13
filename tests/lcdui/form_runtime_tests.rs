@@ -114,3 +114,59 @@ fn form_pixels_and_item_ownership_follow_scroll_and_launch() {
     assert_eq!(field(&vm, b"initialDiagnostic"), Some(Value::Int(42)));
     continue_from_scroll(&mut vm);
 }
+
+#[test]
+fn display_border_style_set_current_item_size_changed_and_shared_rms() {
+    use std::io::Write;
+    let manifest = b"Manifest-Version: 1.0\n\
+MIDlet-Name: DisplayApiGap\n\
+MIDlet-Version: 1.0\n\
+MIDlet-Vendor: Kilox Tests\n\
+MicroEdition-Configuration: CLDC-1.1\n\
+MicroEdition-Profile: MIDP-2.1\n\
+MIDlet-1: DisplayApiGap, , DisplayApiGapMidlet\n\n";
+    let mut zip = rawzip::ZipArchiveWriter::new(Vec::new());
+    for (name, bytes) in [
+        ("META-INF/MANIFEST.MF", manifest.as_slice()),
+        (
+            "DisplayApiGapMidlet.class",
+            include_bytes!("../fixtures/compiled/DisplayApiGapMidlet.class").as_slice(),
+        ),
+        (
+            "DisplayApiGapMidlet$SizingForm.class",
+            include_bytes!("../fixtures/compiled/DisplayApiGapMidlet$SizingForm.class").as_slice(),
+        ),
+    ] {
+        let (entry, config) = zip.new_file(name).start().unwrap();
+        let mut writer = config.wrap(entry);
+        writer.write_all(bytes).unwrap();
+        let (entry, descriptor) = writer.finish().unwrap();
+        entry.finish(descriptor).unwrap();
+    }
+    let jar = zip.finish().unwrap();
+    let mut vm = MidletRuntime::new_from_package(
+        &jar,
+        None,
+        1,
+        Surface::new(120, 160, 0xff00_0000).unwrap(),
+    )
+    .expect("prepare DisplayApiGapMidlet");
+    vm.run(10_000).unwrap();
+    assert_eq!(vm.state(), Some(MidletState::Paused));
+    vm.request_start().unwrap();
+    vm.run(20_000).unwrap();
+    assert_eq!(vm.state(), Some(MidletState::Active));
+    assert_eq!(
+        vm.session().scheduler().static_field(b"results", b"I"),
+        Some(Value::Int(0x7F))
+    );
+    let current = vm
+        .session()
+        .scheduler()
+        .current_displayable()
+        .expect("setCurrentItem should show owning Form");
+    assert_eq!(
+        vm.session().scheduler().object_class_name(current),
+        Some(b"DisplayApiGapMidlet$SizingForm".as_slice())
+    );
+}
