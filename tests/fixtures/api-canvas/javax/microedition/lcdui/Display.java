@@ -9,6 +9,7 @@ public class Display {
     }
 
     public static native Display getDisplay(MIDlet midlet);
+    public native void callSerially(Runnable runnable);
     public native Displayable getCurrent();
     public native void setCurrent(Displayable displayable);
 }

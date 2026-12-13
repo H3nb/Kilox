@@ -2,6 +2,35 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "serial-thread-48_0.jar",
+      "source": "java/SerialThreadMidlet.java",
+      "source_sha256": "9d467aad431cd81c04fa81cabbf98e7f385e2dabc68b774b113abbb34d3cbb04",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "license": "GPL-3.0-only",
+      "compiler": "Microsoft OpenJDK 17.0.20",
+      "command": "javac --release 8 -g:none -sourcepath 'tests/fixtures/api-lifecycle;tests/fixtures/api-canvas;tests/fixtures/api-lcdui' -d target/compat-fixture-classes tests/fixtures/java/SerialThreadMidlet.java",
+      "packaging": "Normalize with normalize_classfile() from tools/build_classlib.py, then pack() from tests/fixtures/generate_embedding.py with stem serial-thread and classes in the listed order.",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 1947,
+      "sha256": "5eb588733f71f5b9761e6566a373239031452a2b0b26c0598442fcb2a1ed5692",
+      "classes": [
+        {
+          "path": "SerialThreadMidlet.class",
+          "sha256": "88b91215dbe341cde3d5caa4eb41388405d4bf092d040e2ec3f1b6a67d9c7f8b"
+        },
+        {
+          "path": "SerialThread.class",
+          "sha256": "3631f3eeeec4b48fbeb02218f9369c8824cce062ac9b52a85b54e255f9c736bb"
+        },
+        {
+          "path": "SerialDigit.class",
+          "sha256": "7e11672ee09f645aaa839cf88bc3ea68226e10af9949ebcf6787d079ab7b3188"
+        }
+      ],
+      "expected": "Queued Thread, inherited Thread.run and direct Runnable callbacks survive GC and append one digit each in order."
+    },
+    {
       "path": "startup-selection-48_0.jar",
       "source": "java/StartupSelectionMidlet.java",
       "source_sha256": "2f2e4c9f49f3936620619160734045ddc4f53a6061db64f25600cb397312f068",

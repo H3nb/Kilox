@@ -33,6 +33,7 @@ mod png_guest_tests;
 mod png_image_tests;
 mod presentation_tests;
 mod raster_image_tests;
+mod serial_thread_tests;
 mod sprite_collision_tests;
 mod sprite_layer_tests;
 mod surface_tests;

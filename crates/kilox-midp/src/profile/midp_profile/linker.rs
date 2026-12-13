@@ -323,6 +323,11 @@ impl ProfileBootstrap for MidpLinker {
         method.owner == env.midp_id(MidpClass::Canvas)
             && ui::is_canvas_callback((method.name.as_slice(), method.descriptor.as_slice()))
             || game_canvas_binding::is_default_paint(method, env)
+            // Display.callSerially accepts Thread as a Runnable, including
+            // subclasses that inherit the built-in target-delegating run().
+            || (method.owner == ClassId::Thread
+                && method.name == b"run"
+                && method.descriptor == b"()V")
     }
 
     fn callback_signature(&self, method: &MethodProgram) -> bool {
