@@ -334,7 +334,7 @@ mod tests {
             class: ClassId::Object,
             construction_complete: true,
             throwable_trace: None,
-            body: ObjectBody::Instance(Vec::new()),
+            body: ObjectBody::Instance(Box::default()),
         }
     }
 

@@ -187,6 +187,7 @@ pub fn register(
             profile_backed_fields: false,
             instance_field_count: 0,
             instance_layout: Vec::new(),
+            ref_slots: Box::default(),
             declared_fields: Vec::new(),
             methods: Vec::new(),
         });
@@ -292,11 +293,9 @@ pub fn install_standard(vm: &mut IntMachine) -> Result<(), ExecutionError> {
         let stream = vm.allocate_object(stream_class)?;
         let stream_object =
             heap_object_mut(&mut vm.objects, stream).ok_or(ExecutionError::InvalidHeapState)?;
-        let field = stream_object
-            .instance_fields_mut()
-            .and_then(|fields| fields.get_mut(destination))
-            .ok_or(ExecutionError::InvalidHeapState)?;
-        *field = Value::Object(sink);
+        if !stream_object.set_instance_ref(destination, Some(sink)) {
+            return Err(ExecutionError::InvalidHeapState);
+        }
         stream_object.construction_complete = true;
         vm.static_fields[slot] = Value::Object(stream);
     }
@@ -316,9 +315,7 @@ fn standard_bytes<'a>(vm: &'a IntMachine, name: &[u8]) -> Option<&'a [i8]> {
     let Value::Object(id) = vm.static_field_for_class(SYSTEM_NAME, name, STREAM_DESCRIPTOR)? else {
         return None;
     };
-    let Value::Object(sink) = *heap_object(&vm.objects, id)?.instance_fields()?.first()? else {
-        return None;
-    };
+    let sink = heap_object(&vm.objects, id)?.instance_object(0)?;
     let (Value::Object(storage), count) = vm.stream_fields(sink).ok()? else {
         return None;
     };

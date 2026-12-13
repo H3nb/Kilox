@@ -5,7 +5,8 @@ use super::leaf::detect_leaf_pattern;
 use super::peephole::fuse_pair;
 use super::{
     boxed_integral, class_init, hot_helpers, protected_field_receiver, uses_implicit_monitor,
-    ArrayKind, CallKind, ClassId, Comparison, IntProgram, MethodProgram, Op, StringCall, ValueType,
+    ArrayKind, CallKind, ClassId, Comparison, FieldStorageKind, IntProgram, MethodProgram, Op,
+    StringCall, ValueType,
 };
 use super::{FastReturnKind, HotMethod, HotOp, StoreNarrow, NO_INIT_CLASS};
 
@@ -449,7 +450,11 @@ fn lower_op(
             else {
                 return HotOp::Fallback;
             };
-            HotOp::GetFieldFast { slot, owner_class }
+            HotOp::GetFieldFast {
+                slot,
+                owner_class,
+                kind: FieldStorageKind::from_value_type(field.value_type),
+            }
         }
         Op::PutField(field_id, symbolic_owner) => {
             let field = &program.fields[field_id];

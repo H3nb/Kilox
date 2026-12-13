@@ -5,6 +5,7 @@
 use crate::profile::extensions::*;
 use crate::profile::vm::MidpClass;
 use crate::profile::vm::{
+    decode_int_field, decode_ref_field, decode_ref_value, encode_int_field, encode_ref_field,
     heap_object, heap_object_mut, trace, ClassId, ExecutionError, IntMachine, MachineOutcome,
     ObjectId, ObjectRecord, SessionServiceHandler, Step, TraceCategory, Value,
 };
@@ -238,31 +239,27 @@ fn allocate_http_connection(
     let fields = object
         .instance_fields_mut()
         .ok_or(ExecutionError::InvalidHeapState)?;
-    fields[FIELD_URL] = Value::Object(url_id);
-    fields[FIELD_MODE] = Value::Int(mode);
-    fields[FIELD_STATE] = Value::Int(STATE_SETUP);
-    fields[FIELD_RESPONSE_CODE] = Value::Int(-1);
-    fields[FIELD_RESPONSE_MESSAGE] = Value::Null;
-    fields[FIELD_BODY] = Value::Null;
-    fields[FIELD_INPUT_OPENED] = Value::Int(0);
-    fields[FIELD_REQUEST_METHOD] = Value::Int(method);
-    fields[FIELD_REQUEST_HEADERS] = Value::Null;
-    fields[FIELD_RESPONSE_HEADERS] = Value::Null;
-    fields[FIELD_REQUEST_BODY] = Value::Null;
-    fields[FIELD_REQUEST_BODY_LEN] = Value::Int(0);
-    fields[FIELD_OUTPUT_OPENED] = Value::Int(0);
+    fields[FIELD_URL] = encode_ref_field(Some(url_id));
+    fields[FIELD_MODE] = encode_int_field(mode);
+    fields[FIELD_STATE] = encode_int_field(STATE_SETUP);
+    fields[FIELD_RESPONSE_CODE] = encode_int_field(-1);
+    fields[FIELD_RESPONSE_MESSAGE] = 0;
+    fields[FIELD_BODY] = 0;
+    fields[FIELD_INPUT_OPENED] = 0;
+    fields[FIELD_REQUEST_METHOD] = encode_int_field(method);
+    fields[FIELD_REQUEST_HEADERS] = 0;
+    fields[FIELD_RESPONSE_HEADERS] = 0;
+    fields[FIELD_REQUEST_BODY] = 0;
+    fields[FIELD_REQUEST_BODY_LEN] = 0;
+    fields[FIELD_OUTPUT_OPENED] = 0;
     object.construction_complete = true;
     Ok(id)
 }
 
 pub(super) fn connection_state(machine: &IntMachine, id: ObjectId) -> Result<i32, ExecutionError> {
-    match heap_object(&machine.objects, id)
-        .and_then(ObjectRecord::instance_fields)
-        .and_then(|fields| fields.get(FIELD_STATE))
-    {
-        Some(Value::Int(state)) => Ok(*state),
-        _ => Err(ExecutionError::InvalidHeapState),
-    }
+    heap_object(&machine.objects, id)
+        .and_then(|obj| obj.instance_int(FIELD_STATE))
+        .ok_or(ExecutionError::InvalidHeapState)
 }
 
 pub(super) fn set_connection_state(
@@ -270,10 +267,11 @@ pub(super) fn set_connection_state(
     id: ObjectId,
     state: i32,
 ) -> Result<(), ExecutionError> {
-    let fields = heap_object_mut(&mut machine.objects, id)
-        .and_then(ObjectRecord::instance_fields_mut)
-        .ok_or(ExecutionError::InvalidHeapState)?;
-    fields[FIELD_STATE] = Value::Int(state);
+    let ok = heap_object_mut(&mut machine.objects, id)
+        .is_some_and(|obj| obj.set_instance_int(FIELD_STATE, state));
+    if !ok {
+        return Err(ExecutionError::InvalidHeapState);
+    }
     Ok(())
 }
 
@@ -352,10 +350,11 @@ fn step_metadata_getter(
         return fail_machine(machine, ExecutionError::InvalidHeapState);
     };
     if call == Call::GetRequestMethod {
-        let method_code = match fields.get(FIELD_REQUEST_METHOD) {
-            Some(Value::Int(code)) => *code,
-            _ => METHOD_GET,
-        };
+        let method_code = fields
+            .get(FIELD_REQUEST_METHOD)
+            .copied()
+            .map(decode_int_field)
+            .unwrap_or(METHOD_GET);
         return finish_string(machine, site, Some(method_name(method_code)));
     }
     if call == Call::GetRequestProperty {
@@ -369,7 +368,10 @@ fn step_metadata_getter(
         let found = header_field_from_slot(machine, receiver, FIELD_REQUEST_HEADERS, &key);
         return finish_string(machine, site, found.as_deref());
     }
-    let url_value = fields.get(FIELD_URL).copied().unwrap_or(Value::Null);
+    let url_value = fields
+        .get(FIELD_URL)
+        .copied()
+        .map_or(Value::Null, decode_ref_value);
     if call == Call::GetUrl {
         return finish_call(machine, current, start, Some(url_value));
     }
@@ -410,11 +412,9 @@ fn step_set_request_method(
         return machine.throw_implicit_exception(ClassId::NullPointerException, pc, owns_monitor);
     }
     let output_opened = heap_object(&machine.objects, receiver)
-        .and_then(ObjectRecord::instance_fields)
-        .and_then(|fields| fields.get(FIELD_OUTPUT_OPENED))
-        .copied()
-        .unwrap_or(Value::Int(0))
-        != Value::Int(0);
+        .and_then(|obj| obj.instance_int(FIELD_OUTPUT_OPENED))
+        .unwrap_or(0)
+        != 0;
     if state != STATE_SETUP || output_opened {
         return machine.throw_implicit_exception(ClassId::IoException, pc, owns_monitor);
     }
@@ -427,12 +427,11 @@ fn step_set_request_method(
         "POST" => METHOD_POST,
         _ => return machine.throw_implicit_exception(ClassId::IoException, pc, owns_monitor),
     };
-    let Some(fields) =
-        heap_object_mut(&mut machine.objects, receiver).and_then(ObjectRecord::instance_fields_mut)
-    else {
+    if !heap_object_mut(&mut machine.objects, receiver)
+        .is_some_and(|obj| obj.set_instance_int(FIELD_REQUEST_METHOD, code))
+    {
         return fail_machine(machine, ExecutionError::InvalidHeapState);
-    };
-    fields[FIELD_REQUEST_METHOD] = Value::Int(code);
+    }
     finish_call(machine, current, start, None)
 }
 
@@ -453,14 +452,18 @@ fn step_set_request_property(
     if key_val == Value::Null {
         return machine.throw_implicit_exception(ClassId::NullPointerException, pc, owns_monitor);
     }
-    let (output_opened, existing_headers_val) =
+    let (output_opened, existing_headers_id) =
         match heap_object(&machine.objects, receiver).and_then(ObjectRecord::instance_fields) {
             Some(fields) => (
-                fields.get(FIELD_OUTPUT_OPENED).copied() != Some(Value::Int(0)),
+                fields
+                    .get(FIELD_OUTPUT_OPENED)
+                    .copied()
+                    .map(decode_int_field)
+                    != Some(0),
                 fields
                     .get(FIELD_REQUEST_HEADERS)
                     .copied()
-                    .unwrap_or(Value::Null),
+                    .and_then(decode_ref_field),
             ),
             None => return fail_machine(machine, ExecutionError::InvalidHeapState),
         };
@@ -478,27 +481,23 @@ fn step_set_request_property(
         };
         Some(v)
     };
-    let raw = match existing_headers_val {
-        Value::Object(arr_id) => machine.byte_array(arr_id),
-        _ => None,
-    };
+    let raw = existing_headers_id.and_then(|arr_id| machine.byte_array(arr_id));
     let Some(updated) = update_request_property(raw, &key, value.as_deref()) else {
         return machine.throw_implicit_exception(ClassId::IoException, pc, owns_monitor);
     };
     let stored = if updated.is_empty() {
-        Value::Null
+        None
     } else {
         match machine.install_byte_array(updated) {
-            Ok(id) => Value::Object(id),
+            Ok(id) => Some(id),
             Err(reason) => return fail_machine(machine, reason),
         }
     };
-    let Some(fields) =
-        heap_object_mut(&mut machine.objects, receiver).and_then(ObjectRecord::instance_fields_mut)
-    else {
+    if !heap_object_mut(&mut machine.objects, receiver)
+        .is_some_and(|obj| obj.set_instance_ref(FIELD_REQUEST_HEADERS, stored))
+    {
         return fail_machine(machine, ExecutionError::InvalidHeapState);
-    };
-    fields[FIELD_REQUEST_HEADERS] = stored;
+    }
     finish_call(machine, current, start, None)
 }
 
@@ -513,10 +512,7 @@ pub(super) fn header_field_from_slot(
     slot: usize,
     name: &str,
 ) -> Option<String> {
-    let fields = heap_object(&machine.objects, receiver)?.instance_fields()?;
-    let Value::Object(arr_id) = *fields.get(slot)? else {
-        return None;
-    };
+    let arr_id = heap_object(&machine.objects, receiver)?.instance_object(slot)?;
     let raw = machine.byte_array(arr_id)?;
     find_header_last(raw, name)
 }
@@ -526,10 +522,8 @@ pub(super) fn header_entry_at(
     receiver: ObjectId,
     index: usize,
 ) -> Option<(String, String)> {
-    let fields = heap_object(&machine.objects, receiver)?.instance_fields()?;
-    let Value::Object(arr_id) = *fields.get(FIELD_RESPONSE_HEADERS)? else {
-        return None;
-    };
+    let arr_id =
+        heap_object(&machine.objects, receiver)?.instance_object(FIELD_RESPONSE_HEADERS)?;
     let raw = machine.byte_array(arr_id)?;
     header_at(raw, index)
 }

@@ -8,8 +8,9 @@ use crate::profile::vm::MidpClass;
 use kilox_host::{HttpRequest, HttpTransportError};
 
 use crate::profile::vm::{
-    heap_object, heap_object_mut, ClassId, ExecutionError, IntMachine, ObjectId, ObjectRecord,
-    SessionServiceHandler, Step, Value,
+    decode_int_field, decode_ref_field, decode_ref_value, encode_int_field, encode_ref_field,
+    encode_ref_value, heap_object, heap_object_mut, ClassId, ExecutionError, IntMachine, ObjectId,
+    ObjectRecord, SessionServiceHandler, Step, Value,
 };
 use kilox_vm::execution::cldc::strings::StringFault;
 
@@ -85,39 +86,54 @@ fn build_http_request(machine: &IntMachine, id: ObjectId) -> Result<HttpRequest,
     let fields = heap_object(&machine.objects, id)
         .and_then(ObjectRecord::instance_fields)
         .ok_or(ExecutionError::InvalidHeapState)?;
-    let url_value = *fields
-        .get(FIELD_URL)
-        .ok_or(ExecutionError::InvalidHeapState)?;
+    let url_value = decode_ref_value(
+        *fields
+            .get(FIELD_URL)
+            .ok_or(ExecutionError::InvalidHeapState)?,
+    );
     let url_units = machine
         .string_value(url_value)
         .map_err(|_| ExecutionError::InvalidHeapState)?
         .as_units();
     let url = String::from_utf16(url_units).map_err(|_| ExecutionError::InvalidHeapState)?;
     let parsed = parse_http_url(&url).map_err(|_| ExecutionError::InvalidHeapState)?;
-    let method_code = match fields.get(FIELD_REQUEST_METHOD) {
-        Some(Value::Int(code)) => *code,
-        _ => METHOD_GET,
-    };
-    let req_headers = match fields.get(FIELD_REQUEST_HEADERS) {
-        Some(Value::Object(arr_id)) => {
+    let method_code = fields
+        .get(FIELD_REQUEST_METHOD)
+        .copied()
+        .map(decode_int_field)
+        .unwrap_or(METHOD_GET);
+    let req_headers = match fields
+        .get(FIELD_REQUEST_HEADERS)
+        .copied()
+        .and_then(decode_ref_field)
+    {
+        Some(arr_id) => {
             let raw = machine
-                .byte_array(*arr_id)
+                .byte_array(arr_id)
                 .ok_or(ExecutionError::InvalidHeapState)?;
             decode_headers(raw).ok_or(ExecutionError::InvalidHeapState)?
         }
-        _ => Vec::new(),
+        None => Vec::new(),
     };
-    let req_body_len = match fields.get(FIELD_REQUEST_BODY_LEN) {
-        Some(Value::Int(len)) if *len >= 0 => *len as usize,
+    let req_body_len = match fields
+        .get(FIELD_REQUEST_BODY_LEN)
+        .copied()
+        .map(decode_int_field)
+    {
+        Some(len) if len >= 0 => len as usize,
         _ => 0,
     };
     let mut req_body = Vec::new();
     if req_body_len > 0 {
-        let Some(Value::Object(arr_id)) = fields.get(FIELD_REQUEST_BODY) else {
+        let Some(arr_id) = fields
+            .get(FIELD_REQUEST_BODY)
+            .copied()
+            .and_then(decode_ref_field)
+        else {
             return Err(ExecutionError::InvalidHeapState.into());
         };
         let raw = machine
-            .byte_array(*arr_id)
+            .byte_array(arr_id)
             .ok_or(ExecutionError::InvalidHeapState)?;
         if req_body_len > raw.len() {
             return Err(ExecutionError::InvalidHeapState.into());
@@ -206,11 +222,13 @@ fn install_http_response(
     let fields = heap_object_mut(&mut machine.objects, id)
         .and_then(ObjectRecord::instance_fields_mut)
         .ok_or(ExecutionError::InvalidHeapState)?;
-    fields[FIELD_RESPONSE_CODE] = Value::Int(response.status_code.map_or(-1, i32::from));
-    fields[FIELD_RESPONSE_MESSAGE] = response_message;
-    fields[FIELD_BODY] = Value::Object(body_id);
-    fields[FIELD_RESPONSE_HEADERS] = headers_value;
-    fields[FIELD_STATE] = Value::Int(STATE_CONNECTED);
+    fields[FIELD_RESPONSE_CODE] = encode_int_field(response.status_code.map_or(-1, i32::from));
+    fields[FIELD_RESPONSE_MESSAGE] =
+        encode_ref_value(response_message).ok_or(ExecutionError::InvalidHeapState)?;
+    fields[FIELD_BODY] = encode_ref_field(Some(body_id));
+    fields[FIELD_RESPONSE_HEADERS] =
+        encode_ref_value(headers_value).ok_or(ExecutionError::InvalidHeapState)?;
+    fields[FIELD_STATE] = encode_int_field(STATE_CONNECTED);
     Ok(())
 }
 
@@ -238,19 +256,17 @@ pub(super) fn step_connected_call(
             finish_string(machine, site, found.as_deref())
         }
         Call::GetResponseCode => {
-            let value = heap_object(&machine.objects, receiver)
-                .and_then(ObjectRecord::instance_fields)
-                .and_then(|fields| fields.get(FIELD_RESPONSE_CODE))
-                .copied()
-                .unwrap_or(Value::Int(-1));
-            finish_call(machine, current, start, Some(value))
+            let code = heap_object(&machine.objects, receiver)
+                .and_then(|obj| obj.instance_int(FIELD_RESPONSE_CODE))
+                .unwrap_or(-1);
+            finish_call(machine, current, start, Some(Value::Int(code)))
         }
         Call::GetResponseMessage => {
             let value = heap_object(&machine.objects, receiver)
                 .and_then(ObjectRecord::instance_fields)
                 .and_then(|fields| fields.get(FIELD_RESPONSE_MESSAGE))
                 .copied()
-                .unwrap_or(Value::Null);
+                .map_or(Value::Null, decode_ref_value);
             finish_call(machine, current, start, Some(value))
         }
         Call::GetHeaderFieldName
@@ -281,9 +297,8 @@ fn step_get_length(
         Some(len) => len,
         None => {
             let is_head = heap_object(&machine.objects, receiver)
-                .and_then(ObjectRecord::instance_fields)
-                .and_then(|f| f.get(FIELD_REQUEST_METHOD))
-                == Some(&Value::Int(METHOD_HEAD));
+                .and_then(|obj| obj.instance_int(FIELD_REQUEST_METHOD))
+                == Some(METHOD_HEAD);
             if is_head {
                 -1
             } else {
@@ -396,10 +411,15 @@ fn open_input_stream(
     else {
         return fail_machine(machine, ExecutionError::InvalidHeapState);
     };
-    if fields.get(FIELD_INPUT_OPENED) != Some(&Value::Int(0)) {
+    if fields
+        .get(FIELD_INPUT_OPENED)
+        .copied()
+        .map(decode_int_field)
+        != Some(0)
+    {
         return machine.throw_implicit_exception(ClassId::IoException, pc, owns_monitor);
     }
-    let Some(Value::Object(body_id)) = fields.get(FIELD_BODY).copied() else {
+    let Some(body_id) = fields.get(FIELD_BODY).copied().and_then(decode_ref_field) else {
         return fail_machine(machine, ExecutionError::InvalidHeapState);
     };
     if machine.byte_array(body_id).is_none() {
@@ -416,10 +436,10 @@ fn open_input_stream(
         let Some(stream_fields) = stream.instance_fields_mut() else {
             return fail_machine(machine, ExecutionError::InvalidHeapState);
         };
-        stream_fields[0] = Value::Object(body_id);
-        stream_fields[1] = Value::Int(0);
-        stream_fields[2] = Value::Int(0);
-        stream_fields[3] = Value::Int(0);
+        stream_fields[0] = encode_ref_field(Some(body_id));
+        stream_fields[1] = 0;
+        stream_fields[2] = 0;
+        stream_fields[3] = 0;
         stream.construction_complete = true;
     }
     let result = if wrap_data {
@@ -443,7 +463,7 @@ fn open_input_stream(
         if data_fields.len() != 1 {
             return fail_machine(machine, ExecutionError::InvalidHeapState);
         }
-        data_fields[0] = Value::Object(stream_id);
+        data_fields[0] = encode_ref_field(Some(stream_id));
         data.construction_complete = true;
         Value::Object(data_id)
     } else {
@@ -454,6 +474,6 @@ fn open_input_stream(
     else {
         return fail_machine(machine, ExecutionError::InvalidHeapState);
     };
-    connection_fields[FIELD_INPUT_OPENED] = Value::Int(1);
+    connection_fields[FIELD_INPUT_OPENED] = encode_int_field(1);
     finish_call(machine, current, start, Some(result))
 }

@@ -23,6 +23,7 @@ pub struct ClassInfo {
     pub profile_backed_fields: bool,
     pub instance_field_count: usize,
     pub instance_layout: Vec<usize>,
+    pub ref_slots: Box<[u16]>,
     pub declared_fields: Vec<usize>,
     pub methods: Vec<MethodDeclaration>,
 }
@@ -40,6 +41,7 @@ impl ClassInfo {
             profile_backed_fields: false,
             instance_field_count: 0,
             instance_layout: Vec::new(),
+            ref_slots: Box::default(),
             declared_fields: Vec::new(),
             methods: Vec::new(),
         }

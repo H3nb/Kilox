@@ -175,6 +175,7 @@ impl super::ClassEnvironment {
                 profile_backed_fields: false,
                 instance_field_count: 0,
                 instance_layout: Vec::new(),
+                ref_slots: Box::default(),
                 declared_fields: Vec::new(),
                 methods: if id == ClassId::Runnable {
                     vec![MethodDeclaration {
@@ -225,6 +226,7 @@ impl super::ClassEnvironment {
             profile_backed_fields: false,
             instance_field_count: 0,
             instance_layout: Vec::new(),
+            ref_slots: Box::default(),
             declared_fields: Vec::new(),
             methods: [
                 (b"hasMoreElements".as_slice(), b"()Z".as_slice()),
@@ -257,6 +259,7 @@ impl super::ClassEnvironment {
             profile_backed_fields: false,
             instance_field_count: 0,
             instance_layout: Vec::new(),
+            ref_slots: Box::default(),
             declared_fields: Vec::new(),
             methods: Vec::new(),
         };

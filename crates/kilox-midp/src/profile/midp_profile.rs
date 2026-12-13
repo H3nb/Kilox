@@ -19,7 +19,7 @@ use crate::profile::natives::Renderer3dSlot;
 use crate::profile::vm::{
     gc::AllocationNeed, heap::ObjectHeap, ClassEnvironment, ClassId, ExecutionError, IntFrame,
     IntMachine, MarkRoot, ObjectBody, ObjectId, ProfileCallDispatcher, ProfileCallId,
-    SessionServiceHandler, Value, VmProfile,
+    SessionServiceHandler, VmProfile,
 };
 
 #[derive(Debug, Default)]
@@ -62,7 +62,7 @@ impl VmProfile for MidpProfileState {
         &mut self,
         id: ObjectId,
         class: ClassId,
-        fields: Vec<Value>,
+        fields: Box<[u64]>,
         environment: &ClassEnvironment,
     ) -> ObjectBody {
         let body = crate::profile::midp_ui::ui::displayable::init_object_body(
@@ -183,12 +183,12 @@ impl VmProfile for MidpProfileState {
         self.arena.memory_bytes(tag, slot)
     }
 
-    fn handle_instance_fields(&self, tag: u16, slot: u32) -> Option<&[Value]> {
+    fn handle_instance_fields(&self, tag: u16, slot: u32) -> Option<&[u64]> {
         (tag == TAG_FORM).then_some(())?;
         Some(&self.arena.form(slot)?.fields)
     }
 
-    fn handle_instance_fields_mut(&mut self, tag: u16, slot: u32) -> Option<&mut [Value]> {
+    fn handle_instance_fields_mut(&mut self, tag: u16, slot: u32) -> Option<&mut [u64]> {
         (tag == TAG_FORM).then_some(())?;
         Some(&mut self.arena.form_mut(slot)?.fields)
     }
@@ -267,9 +267,9 @@ impl VmProfile for MidpProfileState {
     fn encode_snapshot(
         &self,
         enc: &mut crate::snapshot::Encoder<'_>,
-        section: crate::profile::vm::ProfileSnapshotSection,
+        ctx: &crate::profile::vm::SnapshotEncodeContext<'_>,
     ) -> Result<(), crate::snapshot::SnapshotError> {
-        snapshot::encode(self, enc, section)
+        snapshot::encode(self, enc, ctx)
     }
 
     fn stage_snapshot(

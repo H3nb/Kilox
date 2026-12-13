@@ -7,9 +7,9 @@ use std::collections::VecDeque;
 use super::heap::ObjectHeap;
 use super::hot_calls::ObjIdxCache;
 use super::{
-    byte_input, byte_io, distinct_objects_mut, is_array_class, store_runtime_local, CallKind,
-    ClassEnvironment, ClassId, ExecutionError, FieldProgram, IntMachine, MethodProgram,
-    MonitorRecord, ObjectBody, ObjectId, ObjectRecord, Value, ValueType,
+    byte_input, byte_io, decode_int_field, distinct_objects_mut, is_array_class,
+    store_runtime_local, CallKind, ClassEnvironment, ClassId, ExecutionError, FieldProgram,
+    IntMachine, MethodProgram, MonitorRecord, ObjectBody, ObjectId, ObjectRecord, Value, ValueType,
 };
 
 #[inline(always)]
@@ -377,8 +377,8 @@ pub(super) fn try_put_field_ref_fast(
     let ValueType::Reference(expected) = field.value_type else {
         return false;
     };
-    match value {
-        Value::Null => {}
+    let encoded = match value {
+        Value::Null => 0u64,
         Value::Object(val_id) => {
             let Some(val_idx) = obj_cache.lookup(objects, val_id) else {
                 return false;
@@ -390,16 +390,20 @@ pub(super) fn try_put_field_ref_fast(
             {
                 return false;
             }
+            val_id.0
         }
         _ => return false,
-    }
+    };
     let Some(fields) = objects[obj_idx].instance_fields_mut() else {
         return false;
     };
     let cell = &mut fields[field.slot];
     let previous = *cell;
-    *cell = value;
-    if check_incomplete && is_incomplete(objects, previous) {
+    *cell = encoded;
+    if check_incomplete
+        && previous != 0
+        && is_incomplete(objects, Value::Object(ObjectId(previous)))
+    {
         *incomplete_clean = false;
     }
     true
@@ -558,10 +562,10 @@ pub(super) fn try_boxed_int_value(
     if obj.class != ClassId::BoxedInteger || !obj.construction_complete {
         return None;
     }
-    let [Value::Int(v)] = obj.instance_fields()? else {
+    let [raw] = obj.instance_fields()? else {
         return None;
     };
-    Some(*v)
+    Some(decode_int_field(*raw))
 }
 
 /// Returns whether `callee` itself is eligible for hot virtual/special dispatch
@@ -675,7 +679,7 @@ mod tests {
             heap.push(ObjectRecord {
                 id: ObjectId(i as u64),
                 class: ClassId::Object,
-                body: ObjectBody::Instance(Vec::new()),
+                body: ObjectBody::Instance(Box::default()),
                 construction_complete: true,
                 throwable_trace: None,
             });

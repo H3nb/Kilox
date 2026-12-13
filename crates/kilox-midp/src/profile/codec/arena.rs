@@ -16,7 +16,8 @@ use super::media::{read_player, write_player};
 use crate::graphics::image::RasterImage;
 use crate::profile::midp_ui::{font::FontSpec, form::FormState, form_items};
 use crate::profile::vm::{
-    DisplayProfile, GraphicsProfile, GraphicsTarget, MidpObjectArena, ObjectId, RecordStoreProfile,
+    decode_field_value, encode_field_value, ClassId, DisplayProfile, GraphicsProfile,
+    GraphicsTarget, IntProgram, MidpObjectArena, ObjectId, RecordStoreProfile,
 };
 use crate::snapshot::{Decoder, Encoder, SnapshotError};
 use kilox_vm::execution::snapshot::objects::{
@@ -27,6 +28,8 @@ use kilox_vm::execution::snapshot::objects::{
 pub(crate) fn write_profile_arena(
     enc: &mut Encoder<'_>,
     arena: &MidpObjectArena,
+    form_classes: &BTreeMap<u32, ClassId>,
+    program: &IntProgram,
 ) -> Result<(), SnapshotError> {
     let images = arena.images();
     enc.write_usize(images.len())?;
@@ -53,13 +56,29 @@ pub(crate) fn write_profile_arena(
     }
     let forms = arena.forms();
     enc.write_usize(forms.len())?;
-    for entry in forms {
+    for (slot_idx, entry) in forms.iter().enumerate() {
         match entry {
             Some(form) => {
+                let class = form_classes
+                    .get(&(slot_idx as u32))
+                    .copied()
+                    .ok_or(SnapshotError::InvalidState)?;
+                let layout = program
+                    .class_environment
+                    .class(class)
+                    .map(|info| info.instance_layout.as_slice())
+                    .ok_or(SnapshotError::InvalidState)?;
+                if form.fields.len() != layout.len() {
+                    return Err(SnapshotError::InvalidState);
+                }
                 enc.write_bool(true)?;
                 enc.write_usize(form.fields.len())?;
-                for &value in &form.fields {
-                    write_value(enc, value)?;
+                for (&raw, &field_id) in form.fields.iter().zip(layout.iter()) {
+                    let field = program
+                        .fields
+                        .get(field_id)
+                        .ok_or(SnapshotError::InvalidState)?;
+                    write_value(enc, decode_field_value(field.value_type, raw))?;
                 }
                 write_opt_object_id(enc, form.title)?;
                 write_object_id_vec(enc, &form.items)?;
@@ -160,7 +179,8 @@ pub(crate) fn write_profile_arena(
 pub(crate) fn read_profile_arena(
     dec: &mut Decoder<'_>,
     max_slots: usize,
-    form_fields: &BTreeMap<u32, usize>,
+    form_classes: &BTreeMap<u32, ClassId>,
+    program: &IntProgram,
 ) -> Result<MidpObjectArena, SnapshotError> {
     // Only occupied slots are placed, so older snapshots with trailing holes
     // restore to the same canonical slab lengths as newly swept heaps.
@@ -198,10 +218,16 @@ pub(crate) fn read_profile_arena(
     let form_len = dec.read_usize(max_slots)?;
     for slot in 0..form_len {
         if dec.read_bool()? {
-            let expected = form_fields
+            let class = form_classes
                 .get(&(slot as u32))
                 .copied()
                 .ok_or(SnapshotError::InvalidState)?;
+            let layout = program
+                .class_environment
+                .class(class)
+                .map(|info| info.instance_layout.as_slice())
+                .ok_or(SnapshotError::InvalidState)?;
+            let expected = layout.len();
             let len = dec.read_usize(expected)?;
             if len != expected {
                 return Err(SnapshotError::InvalidState);
@@ -210,9 +236,17 @@ pub(crate) fn read_profile_arena(
             fields
                 .try_reserve_exact(len)
                 .map_err(|_| SnapshotError::AllocationFailed)?;
-            for _ in 0..len {
-                fields.push(read_value(dec)?);
+            for &field_id in layout {
+                let field = program
+                    .fields
+                    .get(field_id)
+                    .ok_or(SnapshotError::InvalidState)?;
+                let value = read_value(dec)?;
+                let encoded = encode_field_value(field.value_type, value)
+                    .ok_or(SnapshotError::InvalidState)?;
+                fields.push(encoded);
             }
+            let fields = fields.into_boxed_slice();
             let title = read_opt_object_id(dec)?;
             let items = read_object_id_vec(dec, MAX_UI_COLLECTION)?;
             let listener = read_opt_object_id(dec)?;

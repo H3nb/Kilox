@@ -108,6 +108,7 @@ fn exception_handler_transfer_uses_instruction_entry_locals() {
         profile_backed_fields: false,
         instance_field_count: 0,
         instance_layout: Vec::new(),
+        ref_slots: Box::default(),
         declared_fields: Vec::new(),
         methods: Vec::new(),
     });

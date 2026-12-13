@@ -7,7 +7,8 @@
 
 use super::{
     byte_io, class_init, protected_field_receiver, uses_implicit_monitor, ArrayKind, ClassId,
-    Comparison, FastReturnKind, IntProgram, MethodProgram, Op, ReturnType, ValueType,
+    Comparison, FastReturnKind, FieldStorageKind, IntProgram, MethodProgram, Op, ReturnType,
+    ValueType,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,6 +19,7 @@ pub enum LeafPattern {
     GetField {
         slot: u16,
         owner_class: u16,
+        kind: FieldStorageKind,
         sync: bool,
     },
     /// Synchronized bounds-checked reference array load (`Vector.elementAt(I)`, 12 steps).
@@ -136,9 +138,11 @@ pub(super) fn detect_leaf_pattern(
             if let Some((slot, owner_class)) =
                 fast_user_field_slot(program, method.owner, fid, sym_owner, None)
             {
+                let kind = FieldStorageKind::from_value_type(program.fields[fid].value_type);
                 return LeafPattern::GetField {
                     slot,
                     owner_class,
+                    kind,
                     sync,
                 };
             }

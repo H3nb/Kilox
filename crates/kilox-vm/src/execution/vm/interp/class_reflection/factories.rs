@@ -209,6 +209,7 @@ pub fn register_classes(environment: &mut ClassEnvironment) -> Result<(), Prepar
             profile_backed_fields: false,
             instance_field_count: 0,
             instance_layout: Vec::new(),
+            ref_slots: Box::default(),
             declared_fields: Vec::new(),
             methods,
         });
@@ -275,10 +276,11 @@ pub fn represented_class(environment: &ClassEnvironment, object: &ObjectRecord) 
     if object.class != ClassId::Class || !object.construction_complete {
         return None;
     }
-    let [Value::Int(tag)] = object.instance_fields()? else {
+    let [raw] = object.instance_fields()? else {
         return None;
     };
-    let id = class_from_tag(usize::try_from(*tag).ok()?, environment)?;
+    let tag = decode_int_field(*raw);
+    let id = class_from_tag(usize::try_from(tag).ok()?, environment)?;
     environment.class(id).map(|_| id)
 }
 

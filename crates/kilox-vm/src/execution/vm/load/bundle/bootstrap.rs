@@ -262,6 +262,7 @@ pub fn prepare_bundle_program_inner(
         };
         compile_queued_methods(&mut state)?;
     }
+    refresh_ref_slots(&mut environment, &fields)?;
     CallSiteProgram::finalize_monomorphic_targets(&mut call_sites, &environment);
     let mut methods = methods
         .into_iter()

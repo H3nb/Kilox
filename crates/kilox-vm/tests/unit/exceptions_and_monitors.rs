@@ -257,7 +257,7 @@ fn class_cast_fault_points_to_cast_and_preserves_state_on_allocation_failure() {
         class: ClassId::Object,
         construction_complete: true,
         throwable_trace: None,
-        body: ObjectBody::Instance(Vec::new()),
+        body: ObjectBody::Instance(Box::default()),
     }));
     exhausted.objects = heap::ObjectHeap::from_vec(objects);
     exhausted.next_object_id = MAX_OBJECTS as u64 + 1;
@@ -289,14 +289,14 @@ fn class_cast_fault_points_to_cast_and_preserves_state_on_allocation_failure() {
 fn owned_monitor_machine(roots: &[(&[u8], &[u8])], reentry_count: u32) -> SchedulerMachine {
     let program = IntProgram::prepare_scheduler_program_from_bytes(MONITOR_PROOF, roots).unwrap();
     let mut machine = SchedulerMachine::new(program).unwrap();
-    let fields = machine
+    let field_count = machine
         .engine
         .program
         .fields
         .iter()
         .filter(|field| !field.is_static)
-        .map(|field| default_value(field.value_type))
-        .collect();
+        .count();
+    let fields = vec![0u64; field_count].into_boxed_slice();
     machine.engine.objects.push(ObjectRecord {
         id: ObjectId(1),
         class: ClassId::User(0),

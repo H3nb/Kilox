@@ -47,6 +47,7 @@ pub fn register(environment: &mut ClassEnvironment, classes: &[ClassFile<'_>]) {
             profile_backed_fields: false,
             instance_field_count: 0,
             instance_layout: Vec::new(),
+            ref_slots: Box::default(),
             declared_fields: Vec::new(),
             methods: [
                 (b"<init>".as_slice(), constructor, constructor_flags),
@@ -106,6 +107,7 @@ pub(super) fn install_field(
             .ok_or(prepare_invariant(0, "registered reference class"))?;
         class.instance_field_count = 1;
         class.instance_layout.push(id);
+        class.ref_slots = Box::from([0u16]);
     }
     Ok(())
 }

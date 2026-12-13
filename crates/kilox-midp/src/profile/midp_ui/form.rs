@@ -49,7 +49,7 @@ pub(crate) fn storage_class(environment: &ClassEnvironment, class: ClassId) -> O
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct FormState {
-    pub fields: Vec<Value>,
+    pub fields: Box<[u64]>,
     pub title: Option<ObjectId>,
     pub items: Vec<ObjectId>,
     pub listener: Option<ObjectId>,
@@ -103,58 +103,36 @@ fn is_item_object(environment: &ClassEnvironment, objects: &[ObjectRecord], id: 
 }
 
 pub(super) fn item_owner(objects: &[ObjectRecord], id: ObjectId) -> Option<ObjectId> {
-    match heap_object(objects, id)?.body {
-        ObjectBody::Instance(ref fields) => match fields.first().copied() {
-            Some(Value::Object(owner)) => Some(owner),
-            _ => None,
-        },
-        _ => None,
-    }
+    heap_object(objects, id)?.instance_object(0)
 }
 
 fn set_item_owner(objects: &mut [ObjectRecord], id: ObjectId, owner: Option<ObjectId>) {
-    if let Some(ObjectBody::Instance(fields)) = heap_object_mut(objects, id).map(|r| &mut r.body) {
-        if let Some(slot) = fields.first_mut() {
-            *slot = owner.map_or(Value::Null, Value::Object);
-        }
+    if let Some(record) = heap_object_mut(objects, id) {
+        record.set_instance_ref(0, owner);
     }
 }
 
 pub(super) fn item_label(objects: &[ObjectRecord], id: ObjectId) -> Option<ObjectId> {
-    match heap_object(objects, id)?.body {
-        ObjectBody::Instance(ref fields) => match fields.get(1).copied() {
-            Some(Value::Object(label)) => Some(label),
-            _ => None,
-        },
-        _ => None,
-    }
+    heap_object(objects, id)?.instance_object(1)
 }
 
 fn set_item_label(objects: &mut [ObjectRecord], id: ObjectId, label: Option<ObjectId>) {
-    if let Some(ObjectBody::Instance(fields)) = heap_object_mut(objects, id).map(|r| &mut r.body) {
-        if let Some(slot) = fields.get_mut(1) {
-            *slot = label.map_or(Value::Null, Value::Object);
-        }
+    if let Some(record) = heap_object_mut(objects, id) {
+        record.set_instance_ref(1, label);
     }
 }
 
 const VALID_ITEM_LAYOUT_MASK: i32 = 0x7F33;
 
 fn item_layout(objects: &[ObjectRecord], id: ObjectId) -> i32 {
-    match heap_object(objects, id).map(|obj| &obj.body) {
-        Some(ObjectBody::Instance(fields)) => match fields.get(2).copied() {
-            Some(Value::Int(layout)) => layout,
-            _ => 0,
-        },
-        _ => 0,
-    }
+    heap_object(objects, id)
+        .and_then(|obj| obj.instance_int(2))
+        .unwrap_or(0)
 }
 
 fn set_item_layout(objects: &mut [ObjectRecord], id: ObjectId, layout: i32) {
-    if let Some(ObjectBody::Instance(fields)) = heap_object_mut(objects, id).map(|r| &mut r.body) {
-        if let Some(slot) = fields.get_mut(2) {
-            *slot = Value::Int(layout);
-        }
+    if let Some(record) = heap_object_mut(objects, id) {
+        record.set_instance_int(2, layout);
     }
 }
 
@@ -561,10 +539,8 @@ impl FormDispatchExt for IntMachine {
         let id = self.allocate_object(item_class)?;
         let record =
             heap_object_mut(&mut self.objects, id).ok_or(ExecutionError::InvalidHeapState)?;
-        if let (Some(slot), ObjectBody::Instance(fields)) = (field_slot, &mut record.body) {
-            if let Some(cell) = fields.get_mut(slot) {
-                *cell = Value::Object(value);
-            }
+        if let Some(slot) = field_slot {
+            record.set_instance_ref(slot, Some(value));
         }
         record.construction_complete = true;
         Ok(id)

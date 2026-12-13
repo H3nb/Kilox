@@ -13,7 +13,7 @@ use super::hot_helpers::{
 };
 use super::hot_ops::{self, FastReturnKind, HotOp, NO_INIT_CLASS};
 use super::{
-    class_reflection, compare_floating, double_result, float_result, monitors,
+    class_reflection, compare_floating, decode_field_kind, double_result, float_result, monitors,
     uses_implicit_monitor, ClassId, IntFrame, IntMachine, ObjectBody, ObjectRecord, Value,
     MAX_FRAMES,
 };
@@ -1218,24 +1218,32 @@ impl IntMachine {
                             break;
                         }
                     }
-                    HotOp::GetFieldFast { slot, owner_class } => {
+                    HotOp::GetFieldFast {
+                        slot,
+                        owner_class,
+                        kind,
+                    } => {
                         let Value::Object(id) = stack[sp - 1] else {
                             break;
                         };
                         let Some(obj_idx) = oc.lookup(objects, id) else {
                             break;
                         };
-                        let obj_class = objects[obj_idx].class;
-                        let expected = ClassId::User(owner_class);
+                        let (obj_class, expected) =
+                            (objects[obj_idx].class, ClassId::User(owner_class));
                         if obj_class != expected && !class_env.is_assignable(obj_class, expected) {
                             break;
                         }
                         let fields = hot_operand!(objects[obj_idx].instance_fields());
-                        stack[sp - 1] = fields[slot as usize];
+                        stack[sp - 1] = decode_field_kind(kind, fields[slot as usize]);
                         pos += 1;
                         remaining -= 1;
                     }
-                    HotOp::ThisGetFieldFast { slot, owner_class } => {
+                    HotOp::ThisGetFieldFast {
+                        slot,
+                        owner_class,
+                        kind,
+                    } => {
                         if remaining < 2 {
                             break;
                         }
@@ -1245,13 +1253,13 @@ impl IntMachine {
                         let Some(obj_idx) = oc.lookup(objects, id) else {
                             break;
                         };
-                        let obj_class = objects[obj_idx].class;
-                        let expected = ClassId::User(owner_class);
+                        let (obj_class, expected) =
+                            (objects[obj_idx].class, ClassId::User(owner_class));
                         if obj_class != expected && !class_env.is_assignable(obj_class, expected) {
                             break;
                         }
                         let fields = hot_operand!(objects[obj_idx].instance_fields());
-                        stack[sp] = fields[slot as usize];
+                        stack[sp] = decode_field_kind(kind, fields[slot as usize]);
                         sp += 1;
                         pos += 2;
                         remaining -= 2;
@@ -1267,13 +1275,14 @@ impl IntMachine {
                         let Some(obj_idx) = oc.lookup(objects, id) else {
                             break;
                         };
-                        let obj_class = objects[obj_idx].class;
-                        let expected = ClassId::User(owner_class);
+                        let (obj_class, expected) =
+                            (objects[obj_idx].class, ClassId::User(owner_class));
                         if obj_class != expected && !class_env.is_assignable(obj_class, expected) {
                             break;
                         }
+                        let raw = hot_operand!(narrow.apply_raw(stack[sp - 1]));
                         let fields = hot_operand!(objects[obj_idx].instance_fields_mut());
-                        fields[slot as usize] = narrow.apply(stack[sp - 1]);
+                        fields[slot as usize] = raw;
                         sp -= 2;
                         pos += 1;
                         remaining -= 1;

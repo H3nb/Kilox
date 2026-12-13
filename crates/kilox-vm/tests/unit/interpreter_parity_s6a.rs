@@ -427,6 +427,7 @@ fn reusable_bitset_gc_scratch_handles_multiple_cycles_weak_refs_and_incomplete_o
         profile_backed_fields: false,
         instance_field_count: 1,
         instance_layout: vec![0],
+        ref_slots: Box::from([0u16]),
         declared_fields: if id == ClassId::Reference {
             vec![0]
         } else {
@@ -488,7 +489,7 @@ fn reusable_bitset_gc_scratch_handles_multiple_cycles_weak_refs_and_incomplete_o
     for (weak_id, referent) in [(live_weak, strong_target), (dead_weak, dead_target)] {
         let rec = heap_object_mut(&mut vm.objects, weak_id).unwrap();
         rec.construction_complete = true;
-        rec.instance_fields_mut().unwrap()[0] = Value::Object(referent);
+        rec.set_instance_ref(0, Some(referent));
     }
     let live_incomplete = vm.allocate_object(ClassId::User(0)).unwrap();
     let orphan_incomplete = vm.allocate_object(ClassId::User(0)).unwrap();
@@ -510,18 +511,12 @@ fn reusable_bitset_gc_scratch_handles_multiple_cycles_weak_refs_and_incomplete_o
     assert!(heap_object(&vm.objects, orphan_incomplete).is_none());
     assert!(heap_object(&vm.objects, live_incomplete).is_some());
     assert_eq!(
-        heap_object(&vm.objects, live_weak)
-            .unwrap()
-            .instance_fields()
-            .unwrap()[0],
-        Value::Object(strong_target)
+        heap_object(&vm.objects, live_weak).unwrap().instance_ref(0),
+        Some(Some(strong_target))
     );
     assert_eq!(
-        heap_object(&vm.objects, dead_weak)
-            .unwrap()
-            .instance_fields()
-            .unwrap()[0],
-        Value::Null
+        heap_object(&vm.objects, dead_weak).unwrap().instance_ref(0),
+        Some(None)
     );
     let caps1 = vm.gc_scratch.capacities();
     assert!(caps1.0 >= 2 && caps1.1 >= 76 && caps1.2 >= 1);
@@ -549,11 +544,8 @@ fn reusable_bitset_gc_scratch_handles_multiple_cycles_weak_refs_and_incomplete_o
     assert!(heap_object(&vm.objects, strong_target).is_none());
     assert!(heap_object(&vm.objects, orphan2).is_none());
     assert_eq!(
-        heap_object(&vm.objects, live_weak)
-            .unwrap()
-            .instance_fields()
-            .unwrap()[0],
-        Value::Null
+        heap_object(&vm.objects, live_weak).unwrap().instance_ref(0),
+        Some(None)
     );
     assert_eq!(
         vm.gc_scratch.capacities(),

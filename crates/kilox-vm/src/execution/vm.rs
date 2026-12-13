@@ -177,17 +177,21 @@ pub use profile::NoProfile;
 pub use profile::ProfileFactory;
 pub use profile::{
     ApplicationCallStage, DeferredBundleMethods, MarkRoot, ProfileBootstrap, ProfileCallDispatcher,
-    ProfileEventPump, ProfileSnapshotPrepare, ProfileSnapshotSection, SnapshotStageContext,
-    StagedProfileSnapshot, VmProfile,
+    ProfileEventPump, ProfileSnapshotPrepare, ProfileSnapshotSection, SnapshotEncodeContext,
+    SnapshotStageContext, StagedProfileSnapshot, VmProfile,
 };
 pub use profile_call::{
     ProfileCallId, ProfileCallSignature, ProfileCallSpec, ProfileMethodConstraint,
 };
 pub use program_inspection::program_references_class as vm_program_references_class;
 pub use state::{
-    distinct_objects_mut, heap_object, heap_object_mut, object_index, profile_handle,
-    GraphicsTarget, HostBindingState, MachineOutcome, MonitorRecord, ObjectBody, ObjectRecord,
-    SchedulerBlock, SchedulerContext, SchedulerInstructionContext,
+    decode_double_field, decode_field_kind, decode_field_value, decode_float_field,
+    decode_int_field, decode_long_field, decode_ref_field, decode_ref_value, distinct_objects_mut,
+    encode_double_field, encode_field_value, encode_float_field, encode_int_field,
+    encode_long_field, encode_ref_field, encode_ref_value, heap_object, heap_object_mut,
+    object_index, profile_handle, FieldStorageKind, GraphicsTarget, HostBindingState,
+    MachineOutcome, MonitorRecord, ObjectBody, ObjectRecord, SchedulerBlock, SchedulerContext,
+    SchedulerInstructionContext,
 };
 pub use types::{next_host_object_scope, BundleMode};
 pub use verify::{bootstrap_super_constructor, ensure_runtime_exception_constructor};

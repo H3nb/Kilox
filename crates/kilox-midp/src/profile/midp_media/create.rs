@@ -301,16 +301,41 @@ impl MediaCreationExt for IntMachine {
             return Ok(None);
         };
         let id = self.allocate_object(class_id)?;
+        let mut encoded = Vec::new();
+        encoded
+            .try_reserve_exact(fields.len())
+            .map_err(|_| ExecutionError::AllocationFailed)?;
+        {
+            let layout = self
+                .program
+                .class_environment
+                .class(class_id)
+                .map(|info| info.instance_layout.as_slice())
+                .ok_or(ExecutionError::InvalidHeapState)?;
+            if layout.len() != fields.len() {
+                return Err(ExecutionError::InvalidHeapState.into());
+            }
+            for (&field_id, value) in layout.iter().zip(fields.iter().copied()) {
+                let field = self
+                    .program
+                    .fields
+                    .get(field_id)
+                    .ok_or(ExecutionError::InvalidHeapState)?;
+                let raw = crate::profile::vm::encode_field_value(field.value_type, value)
+                    .ok_or(ExecutionError::InvalidHeapState)?;
+                encoded.push(raw);
+            }
+        }
         let Some(record) = heap_object_mut(&mut self.objects, id) else {
             return Err(ExecutionError::InvalidHeapState.into());
         };
         let ObjectBody::Instance(ref mut slots) = record.body else {
             return Err(ExecutionError::InvalidHeapState.into());
         };
-        if slots.len() != fields.len() {
+        if slots.len() != encoded.len() {
             return Err(ExecutionError::InvalidHeapState.into());
         }
-        slots.copy_from_slice(&fields);
+        slots.copy_from_slice(&encoded);
         record.construction_complete = true;
         self.advance_incomplete_scan_after_complete(id);
         Ok(Some(id))

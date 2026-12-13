@@ -48,7 +48,7 @@ impl IntMachine {
             .instance_fields_mut()
             .and_then(|fields| fields.first_mut())
             .ok_or(ExecutionError::InvalidHeapState)?;
-        *tag = Value::Int(i32::from(class_tag(class)));
+        *tag = encode_int_field(i32::from(class_tag(class)));
         object.construction_complete = true;
         Ok(id)
     }

@@ -37,6 +37,7 @@ pub fn register(environment: &mut ClassEnvironment) {
         profile_backed_fields: false,
         instance_field_count: 0,
         instance_layout: Vec::new(),
+        ref_slots: Box::default(),
         declared_fields: Vec::new(),
         methods: [
             (b"<init>".as_slice(), b"()V".as_slice(), PROTECTED),
@@ -96,6 +97,7 @@ pub fn install_lock(
         .ok_or(prepare_invariant(0, "Writer class"))?;
     class.declared_fields.push(id);
     class.instance_layout.push(id);
+    class.ref_slots = Box::from([0u16]);
     class.instance_field_count = 1;
     Ok(())
 }

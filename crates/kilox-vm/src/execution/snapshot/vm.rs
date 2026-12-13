@@ -12,7 +12,7 @@ use super::objects::{write_class_id, write_heap, write_opt_object_id, write_valu
 use crate::execution::vm::{
     class_init, CallSiteIc, ExecutionError, HostBindingState, IntFrame, MachineOutcome,
     MonitorRecord, ObjectId, ProfileSnapshotSection, SchedulerBlock, SchedulerContext,
-    SchedulerFailure, SchedulerMachine, StagedProfileSnapshot, Value,
+    SchedulerFailure, SchedulerMachine, SnapshotEncodeContext, StagedProfileSnapshot, Value,
 };
 use crate::snapshot::{
     Decoder, Encoder, SnapshotError, SNAPSHOT_SCHEMA_VERSION, VM_SNAPSHOT_MAGIC,
@@ -148,10 +148,15 @@ impl SchedulerMachine {
 
         let engine = &self.engine;
         enc.write_u64(engine.next_object_id)?;
-        write_heap(enc, &engine.objects)?;
-        engine
-            .profile
-            .encode_snapshot(enc, ProfileSnapshotSection::Heap)?;
+        write_heap(enc, &engine.objects, &engine.program)?;
+        engine.profile.encode_snapshot(
+            enc,
+            &SnapshotEncodeContext {
+                section: ProfileSnapshotSection::Heap,
+                records: &engine.objects,
+                program: &engine.program,
+            },
+        )?;
 
         write_frames(enc, &engine.frames)?;
         enc.write_usize(engine.literal_string_ids.len())?;
@@ -175,9 +180,14 @@ impl SchedulerMachine {
         enc.write_u64(engine.next_request_sequence)?;
         enc.write_bool(matches!(engine.host_binding, HostBindingState::Retired))?;
 
-        engine
-            .profile
-            .encode_snapshot(enc, ProfileSnapshotSection::Runtime)?;
+        engine.profile.encode_snapshot(
+            enc,
+            &SnapshotEncodeContext {
+                section: ProfileSnapshotSection::Runtime,
+                records: &engine.objects,
+                program: &engine.program,
+            },
+        )?;
         enc.write_u64(engine.gc_collections)?;
         enc.write_u64(engine.gc_reclaimed_objects)?;
 

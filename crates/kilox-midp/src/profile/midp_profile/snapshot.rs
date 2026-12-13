@@ -8,8 +8,8 @@ use crate::profile::codec::{
 use crate::profile::extensions::*;
 use crate::profile::vm::{
     heap::ObjectHeap, profile_handle, ObjectBody, ObjectId, ProfileSnapshotSection,
-    SchedulerMachine, SnapshotStageContext, StagedProfileSnapshot, TAG_DISPLAY, TAG_FONT, TAG_FORM,
-    TAG_GRAPHICS, TAG_IMAGE, TAG_PLAYER, TAG_RECORD_STORE,
+    SchedulerMachine, SnapshotEncodeContext, SnapshotStageContext, StagedProfileSnapshot,
+    TAG_DISPLAY, TAG_FONT, TAG_FORM, TAG_GRAPHICS, TAG_IMAGE, TAG_PLAYER, TAG_RECORD_STORE,
 };
 use crate::snapshot::{Decoder, Encoder, SnapshotError};
 use kilox_host::audio::MAX_DECODED_AUDIO_BYTES;
@@ -44,10 +44,22 @@ pub(super) fn prepare(machine: &mut SchedulerMachine) -> Result<(), SnapshotErro
 pub(super) fn encode(
     state: &MidpProfileState,
     enc: &mut Encoder<'_>,
-    section: ProfileSnapshotSection,
+    ctx: &SnapshotEncodeContext<'_>,
 ) -> Result<(), SnapshotError> {
-    match section {
-        ProfileSnapshotSection::Heap => write_profile_arena(enc, &state.arena),
+    match ctx.section {
+        ProfileSnapshotSection::Heap => {
+            let mut form_classes = std::collections::BTreeMap::new();
+            for record in ctx.records {
+                if let ObjectBody::ProfileHandle {
+                    tag: TAG_FORM,
+                    slot,
+                } = record.body
+                {
+                    form_classes.entry(slot).or_insert(record.class);
+                }
+            }
+            write_profile_arena(enc, &state.arena, &form_classes, ctx.program)
+        }
         ProfileSnapshotSection::Runtime => {
             enc.write_bool(state.ui.is_some())?;
             if let Some(ui) = state.ui.as_ref() {
@@ -111,23 +123,20 @@ fn stage_heap(
     let records = ctx.records;
     let limits = ctx.limits;
     let program = ctx.program;
-    let mut form_fields = std::collections::BTreeMap::new();
+    let mut form_classes = std::collections::BTreeMap::new();
     for record in records {
         if let ObjectBody::ProfileHandle {
             tag: TAG_FORM,
             slot,
         } = record.body
         {
-            let count = program
-                .class_environment
-                .class(record.class)
-                .ok_or(SnapshotError::InvalidState)?
-                .instance_layout
-                .len();
-            form_fields.entry(slot).or_insert(count);
+            if program.class_environment.class(record.class).is_none() {
+                return Err(SnapshotError::InvalidState);
+            }
+            form_classes.entry(slot).or_insert(record.class);
         }
     }
-    let arena = read_profile_arena(dec, limits.object_records, &form_fields)?;
+    let arena = read_profile_arena(dec, limits.object_records, &form_classes, program)?;
     // Every profile handle must reference exactly one occupied arena slot,
     // and every occupied slot must be referenced exactly once.
     let mut referenced: std::collections::BTreeSet<(u16, u32)> = std::collections::BTreeSet::new();

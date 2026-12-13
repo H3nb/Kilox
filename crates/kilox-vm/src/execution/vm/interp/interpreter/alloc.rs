@@ -510,18 +510,13 @@ impl IntMachine {
             next_user_slots =
                 next_user_slots.and_then(|used| used.checked_add(info.instance_layout.len()));
         }
+        let field_count = info.instance_layout.len();
         let mut fields = Vec::new();
         fields
-            .try_reserve_exact(info.instance_layout.len())
+            .try_reserve_exact(field_count)
             .map_err(|_| ExecutionError::AllocationFailed)?;
-        for field_id in &info.instance_layout {
-            let field = self
-                .program
-                .fields
-                .get(*field_id)
-                .ok_or(ExecutionError::UnsupportedClassOperation)?;
-            fields.push(default_value(field.value_type));
-        }
+        fields.resize(field_count, 0u64);
+        let fields = fields.into_boxed_slice();
         let id = self.available_object_id()?;
         self.objects
             .try_reserve(1)

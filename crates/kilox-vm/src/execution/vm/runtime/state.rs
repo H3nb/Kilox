@@ -10,9 +10,13 @@ mod scheduler;
 mod value;
 
 pub use object::{
-    distinct_objects_mut, heap_object, heap_object_mut, object_index, profile_handle,
-    resolve_instance_target, user_instance_field_slots, uses_implicit_monitor, GraphicsTarget,
-    MonitorRecord, ObjectBody, ObjectRecord,
+    decode_double_field, decode_field_kind, decode_field_value, decode_float_field,
+    decode_int_field, decode_long_field, decode_ref_field, decode_ref_value, distinct_objects_mut,
+    encode_double_field, encode_field_value, encode_float_field, encode_int_field,
+    encode_long_field, encode_ref_field, encode_ref_value, heap_object, heap_object_mut,
+    object_index, profile_handle, resolve_instance_target, user_instance_field_slots,
+    uses_implicit_monitor, FieldStorageKind, GraphicsTarget, MonitorRecord, ObjectBody,
+    ObjectRecord,
 };
 pub use scheduler::{
     SchedulerActivationError, SchedulerFailure, SchedulerHostPrecondition, SchedulerMachine,

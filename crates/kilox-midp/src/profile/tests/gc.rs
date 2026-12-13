@@ -185,14 +185,14 @@ fn http_call_preflight_covers_component_and_response_strings() {
 }
 
 fn append_monitor_object(machine: &mut SchedulerMachine, class: ClassId) -> ObjectId {
-    let fields = machine
+    let field_count = machine
         .engine
         .program
         .fields
         .iter()
         .filter(|field| !field.is_static)
-        .map(|field| default_value(field.value_type))
-        .collect();
+        .count();
+    let fields = vec![0u64; field_count].into_boxed_slice();
     let id = machine.engine.available_object_id().unwrap();
     machine.engine.objects.push(ObjectRecord {
         id,
@@ -448,7 +448,7 @@ fn owned_graphics_and_display_edges_mark_their_heap_targets() {
             class: environment.midp_id(MidpClass::Midlet),
             construction_complete: true,
             throwable_trace: None,
-            body: ObjectBody::Instance(Vec::new()),
+            body: ObjectBody::Instance(Box::default()),
         },
         ObjectRecord {
             id: display,
@@ -485,7 +485,7 @@ fn owned_graphics_and_display_edges_mark_their_heap_targets() {
             class: environment.midp_id(MidpClass::Canvas),
             construction_complete: true,
             throwable_trace: None,
-            body: ObjectBody::Instance(Vec::new()),
+            body: ObjectBody::Instance(Box::default()),
         },
         ObjectRecord {
             id: screen_graphics,
@@ -502,7 +502,7 @@ fn owned_graphics_and_display_edges_mark_their_heap_targets() {
             class: ClassId::Object,
             construction_complete: true,
             throwable_trace: None,
-            body: ObjectBody::Instance(Vec::new()),
+            body: ObjectBody::Instance(Box::default()),
         },
     ];
     let objects = heap::ObjectHeap::from_vec(objects);
@@ -536,7 +536,7 @@ fn canvas_commands_and_listener_are_heap_edges() {
         class,
         construction_complete: true,
         throwable_trace: None,
-        body: ObjectBody::Instance(Vec::new()),
+        body: ObjectBody::Instance(Box::default()),
     })
     .collect::<Vec<_>>();
     let mut ui = ui::UiState::new(Surface::new(1, 1, 0xff00_0000).unwrap());

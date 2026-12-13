@@ -239,8 +239,7 @@ fn large_reflective_allocation_pressure_collects_reclaimable_fields() {
             .unwrap();
     let mirror = machine.engine.allocate_object(ClassId::Class).unwrap();
     let mirror_record = machine.engine.objects.last_mut().unwrap();
-    mirror_record.instance_fields_mut().unwrap()[0] =
-        Value::Int(i32::from(class_reflection::class_tag(target_id)));
+    mirror_record.set_instance_int(0, i32::from(class_reflection::class_tag(target_id)));
     mirror_record.construction_complete = true;
     let frame = machine.contexts[0].frames.last_mut().unwrap();
     frame.stack.push(Value::Object(mirror));
@@ -288,7 +287,7 @@ fn logical_identity_survives_removal_of_earlier_storage_records() {
         class: ClassId::Object,
         construction_complete: true,
         throwable_trace: None,
-        body: ObjectBody::Instance(Vec::new()),
+        body: ObjectBody::Instance(Box::default()),
     };
     let mut objects = vec![record(1), record(70000), record(u64::MAX - 1)];
     let retained = ObjectId(70000);
@@ -559,7 +558,7 @@ fn zero_divisor_allocation_limit_preserves_the_faulting_transition() {
                 class: ClassId::Object,
                 construction_complete: true,
                 throwable_trace: None,
-                body: ObjectBody::Instance(Vec::new()),
+                body: ObjectBody::Instance(Box::default()),
             })
             .collect();
         vm.next_object_id = MAX_OBJECTS as u64 + 1;

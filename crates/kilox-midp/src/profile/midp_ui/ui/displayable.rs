@@ -175,13 +175,7 @@ pub(crate) fn get_title(
         program.class_environment.midp_id(MidpClass::Displayable),
         DISPLAYABLE_TITLE_FIELD,
     )?;
-    match heap_object(objects, receiver)?
-        .instance_fields()?
-        .get(slot)?
-    {
-        Value::Object(id) => Some(*id),
-        _ => None,
-    }
+    heap_object(objects, receiver)?.instance_object(slot)
 }
 
 pub(super) fn set_title(
@@ -203,12 +197,8 @@ pub(super) fn set_title(
     ) else {
         return;
     };
-    if let Some(fields) =
-        heap_object_mut(objects, receiver).and_then(ObjectRecord::instance_fields_mut)
-    {
-        if let Some(cell) = fields.get_mut(slot) {
-            *cell = title.map_or(Value::Null, Value::Object);
-        }
+    if let Some(record) = heap_object_mut(objects, receiver) {
+        record.set_instance_ref(slot, title);
     }
 }
 
@@ -226,17 +216,20 @@ pub(super) fn get_ticker(
         return Value::Null;
     };
     let fields = match heap_object(objects, receiver).map(|object| &object.body) {
-        Some(ObjectBody::Instance(values)) => values.as_slice(),
+        Some(ObjectBody::Instance(values)) => values.as_ref(),
         Some(ObjectBody::ProfileHandle {
             tag: TAG_FORM,
             slot: form_slot,
         }) => match arena.form(*form_slot) {
-            Some(form) => form.fields.as_slice(),
+            Some(form) => form.fields.as_ref(),
             None => return Value::Null,
         },
         _ => return Value::Null,
     };
-    fields.get(slot).copied().unwrap_or(Value::Null)
+    fields
+        .get(slot)
+        .copied()
+        .map_or(Value::Null, crate::profile::vm::decode_ref_value)
 }
 
 pub(super) fn set_ticker(
@@ -261,10 +254,13 @@ pub(super) fn set_ticker(
         Some(ObjectBody::Instance(_)) => None,
         _ => return,
     };
+    let Some(encoded) = crate::profile::vm::encode_ref_value(ticker) else {
+        return;
+    };
     if let Some(form_slot) = form_slot {
         if let Some(form) = arena.form_mut(form_slot) {
             if let Some(cell) = form.fields.get_mut(slot) {
-                *cell = ticker;
+                *cell = encoded;
             }
         }
         return;
@@ -273,7 +269,7 @@ pub(super) fn set_ticker(
         heap_object_mut(objects, receiver).and_then(ObjectRecord::instance_fields_mut)
     {
         if let Some(cell) = fields.get_mut(slot) {
-            *cell = ticker;
+            *cell = encoded;
         }
     }
 }
@@ -325,22 +321,16 @@ pub(super) fn text_box_info<'a>(
     {
         return None;
     }
-    let fields = object.instance_fields()?;
+    object.instance_fields()?;
     let text_slot = instance_field_slot(program, object.class, b"text", b"Ljava/lang/String;")?;
     let max_slot = instance_field_slot(program, object.class, b"maxSize", b"I")?;
     let constraints_slot = instance_field_slot(program, object.class, b"constraints", b"I")?;
-    let text_id = match fields.get(text_slot).copied() {
-        Some(Value::Object(sid)) => Some(sid),
-        _ => None,
-    };
-    let max_size = match fields.get(max_slot).copied() {
-        Some(Value::Int(v)) if v > 0 => v as usize,
+    let text_id = object.instance_object(text_slot);
+    let max_size = match object.instance_int(max_slot) {
+        Some(v) if v > 0 => v as usize,
         _ => return None,
     };
-    let constraints = match fields.get(constraints_slot).copied() {
-        Some(Value::Int(v)) => v,
-        _ => 0,
-    };
+    let constraints = object.instance_int(constraints_slot).unwrap_or(0);
     let title = form::string(objects, get_title(program, objects, arena, id));
     Some(TextBoxInfo {
         text_slot,
@@ -407,13 +397,7 @@ pub(super) fn write_text_box_string(
     let Some(slot) = text_box_info(program, objects, arena, id).map(|info| info.text_slot) else {
         return false;
     };
-    if let Some(fields) = heap_object_mut(objects, id).and_then(ObjectRecord::instance_fields_mut) {
-        if let Some(cell) = fields.get_mut(slot) {
-            *cell = Value::Object(value);
-            return true;
-        }
-    }
-    false
+    heap_object_mut(objects, id).is_some_and(|record| record.set_instance_ref(slot, Some(value)))
 }
 
 pub(super) fn screen_paint_key(
@@ -427,15 +411,7 @@ pub(super) fn screen_paint_key(
     let receiver_class = heap_object(objects, id).map(|object| object.class);
     let text_id = receiver_class
         .and_then(|class| instance_field_slot(program, class, b"text", b"Ljava/lang/String;"))
-        .and_then(|slot| {
-            heap_object(objects, id)
-                .and_then(ObjectRecord::instance_fields)
-                .and_then(|vals| vals.get(slot))
-                .and_then(|v| match v {
-                    Value::Object(sid) => Some(*sid),
-                    _ => None,
-                })
-        });
+        .and_then(|slot| heap_object(objects, id)?.instance_object(slot));
     let constraints = text_box_info(program, objects, arena, id).map_or(0, |info| info.constraints);
     (title_id, text_id, constraints, scroll)
 }
@@ -524,7 +500,7 @@ pub(crate) fn union(a: Option<Rect>, b: Option<Rect>) -> Option<Rect> {
 pub(crate) fn init_object_body(
     environment: &ClassEnvironment,
     class: ClassId,
-    fields: Vec<Value>,
+    fields: Box<[u64]>,
     arena: &mut MidpObjectArena,
 ) -> ObjectBody {
     match form::storage_class(environment, class).unwrap_or(class) {

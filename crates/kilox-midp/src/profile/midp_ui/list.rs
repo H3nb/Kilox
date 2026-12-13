@@ -8,7 +8,7 @@ use crate::graphics::image::RasterImage;
 use crate::profile::extensions::*;
 use crate::profile::vm::{
     heap_object, heap_object_mut, ClassEnvironment, ClassId, ExecutionError, IntProgram,
-    MidpObjectArena, ObjectBody, ObjectId, ObjectRecord, Value,
+    MidpObjectArena, ObjectBody, ObjectId, ObjectRecord,
 };
 use crate::surface::Surface;
 
@@ -73,23 +73,20 @@ pub(super) fn view<'a>(
         return None;
     }
     let object = heap_object(objects, id)?;
-    let fields = object.instance_fields()?;
+    object.instance_fields()?;
     let choices = choice::view(program, objects, id)?;
     let implicit_slot = instance_field_slot(program, object.class, b"implicit", b"Z")?;
-    let implicit = matches!(fields.get(implicit_slot).copied(), Some(Value::Int(v)) if v != 0);
+    let implicit = object.instance_int(implicit_slot).is_some_and(|v| v != 0);
     let select_slot = instance_field_slot(
         program,
         object.class,
         b"selectCommand",
         b"Ljavax/microedition/lcdui/Command;",
     )?;
-    let select = match fields.get(select_slot).copied() {
-        Some(Value::Object(cmd)) => Some(cmd),
-        _ => None,
-    };
+    let select = object.instance_object(select_slot);
     let focus_slot = instance_field_slot(program, object.class, b"focus", b"I")?;
-    let focus = match fields.get(focus_slot).copied() {
-        Some(Value::Int(v)) if v >= 0 => (v as usize).min(choices.len().saturating_sub(1)),
+    let focus = match object.instance_int(focus_slot) {
+        Some(v) if v >= 0 => (v as usize).min(choices.len().saturating_sub(1)),
         _ => 0,
     };
     let title = form::string(objects, displayable::get_title(program, objects, arena, id));
@@ -114,15 +111,9 @@ pub(super) fn set_focus(
     let Some(slot) = instance_field_slot(program, class, b"focus", b"I") else {
         return false;
     };
-    let Some(fields) = heap_object_mut(objects, id).and_then(ObjectRecord::instance_fields_mut)
-    else {
-        return false;
-    };
-    let Some(cell) = fields.get_mut(slot) else {
-        return false;
-    };
-    *cell = Value::Int(i32::try_from(focus).unwrap_or(i32::MAX));
-    true
+    heap_object_mut(objects, id).is_some_and(|record| {
+        record.set_instance_int(slot, i32::try_from(focus).unwrap_or(i32::MAX))
+    })
 }
 
 pub(super) fn move_focus(

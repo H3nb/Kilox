@@ -5,8 +5,9 @@
 use crate::profile::extensions::*;
 use crate::profile::native_api::{self, AllocationNeed, NativeFault, NativeId};
 use crate::profile::vm::{
-    heap_object, heap_object_mut, ClassId, ExecutionError, IntFrame, IntMachine, MidpClass,
-    ObjectBody, ObjectId, ObjectRecord, SessionServiceHandler, Step, Value,
+    decode_int_field, decode_ref_field, encode_int_field, encode_ref_field, heap_object,
+    heap_object_mut, ClassId, ExecutionError, IntFrame, IntMachine, MidpClass, ObjectBody,
+    ObjectId, ObjectRecord, SessionServiceHandler, Step, Value,
 };
 
 use super::connected::ensure_connected_fault;
@@ -36,17 +37,20 @@ pub(super) fn open_output_stream(
     let (mode, state, method, output_opened) =
         match heap_object(&machine.objects, receiver).and_then(ObjectRecord::instance_fields) {
             Some(fields) => match (
-                fields.get(FIELD_MODE),
-                fields.get(FIELD_REQUEST_METHOD),
-                fields.get(FIELD_OUTPUT_OPENED),
+                fields.get(FIELD_MODE).copied().map(decode_int_field),
+                fields
+                    .get(FIELD_REQUEST_METHOD)
+                    .copied()
+                    .map(decode_int_field),
+                fields
+                    .get(FIELD_OUTPUT_OPENED)
+                    .copied()
+                    .map(decode_int_field),
                 connection_state(machine, receiver),
             ) {
-                (
-                    Some(Value::Int(mode)),
-                    Some(Value::Int(method)),
-                    Some(Value::Int(output_opened)),
-                    Ok(state),
-                ) => (*mode, state, *method, *output_opened),
+                (Some(mode), Some(method), Some(output_opened), Ok(state)) => {
+                    (mode, state, method, output_opened)
+                }
                 _ => return fail_machine(machine, ExecutionError::InvalidHeapState),
             },
             None => return fail_machine(machine, ExecutionError::InvalidHeapState),
@@ -75,8 +79,8 @@ pub(super) fn open_output_stream(
         let Some(stream_fields) = stream.instance_fields_mut() else {
             return fail_machine(machine, ExecutionError::InvalidHeapState);
         };
-        stream_fields[owner_slot] = Value::Object(receiver);
-        stream_fields[closed_slot] = Value::Int(0);
+        stream_fields[owner_slot] = encode_ref_field(Some(receiver));
+        stream_fields[closed_slot] = 0;
         stream.construction_complete = true;
     }
     let result = if wrap_data {
@@ -100,7 +104,7 @@ pub(super) fn open_output_stream(
         if data_fields.len() != 1 {
             return fail_machine(machine, ExecutionError::InvalidHeapState);
         }
-        data_fields[0] = Value::Object(stream_id);
+        data_fields[0] = encode_ref_field(Some(stream_id));
         data.construction_complete = true;
         Value::Object(data_id)
     } else {
@@ -111,7 +115,7 @@ pub(super) fn open_output_stream(
     else {
         return fail_machine(machine, ExecutionError::InvalidHeapState);
     };
-    connection_fields[FIELD_OUTPUT_OPENED] = Value::Int(1);
+    connection_fields[FIELD_OUTPUT_OPENED] = encode_int_field(1);
     finish_call(machine, current, start, Some(result))
 }
 
@@ -217,10 +221,8 @@ pub(crate) fn invoke_native(
         }
         NativeId::HttpOutputClose => {
             let state = connection_state(machine, conn_id)?;
-            if let Some(fields) = heap_object_mut(&mut machine.objects, conn_id)
-                .and_then(ObjectRecord::instance_fields_mut)
-            {
-                fields[FIELD_OUTPUT_OPENED] = Value::Int(2);
+            if let Some(record) = heap_object_mut(&mut machine.objects, conn_id) {
+                record.set_instance_int(FIELD_OUTPUT_OPENED, 2);
             }
             if state == STATE_SETUP {
                 ensure_connected_fault(machine, conn_id, services)?;
@@ -271,13 +273,21 @@ pub(crate) fn native_allocation_need(
 
 fn body_growth_need(machine: &IntMachine, conn_id: ObjectId, add: usize) -> Option<usize> {
     let fields = heap_object(&machine.objects, conn_id)?.instance_fields()?;
-    let current_len = match fields.get(FIELD_REQUEST_BODY_LEN) {
-        Some(Value::Int(n)) if *n >= 0 => *n as usize,
+    let current_len = match fields
+        .get(FIELD_REQUEST_BODY_LEN)
+        .copied()
+        .map(decode_int_field)
+    {
+        Some(n) if n >= 0 => n as usize,
         _ => 0,
     };
-    let current_cap = match fields.get(FIELD_REQUEST_BODY) {
-        Some(Value::Object(id)) => machine.byte_array(*id).map_or(0, <[i8]>::len),
-        _ => 0,
+    let current_cap = match fields
+        .get(FIELD_REQUEST_BODY)
+        .copied()
+        .and_then(decode_ref_field)
+    {
+        Some(id) => machine.byte_array(id).map_or(0, <[i8]>::len),
+        None => 0,
     };
     let needed = current_len.checked_add(add)?;
     if needed <= current_cap || needed > MAX_REQUEST_BODY_BYTES {
@@ -303,13 +313,19 @@ fn append_body_bytes(
     if state != STATE_SETUP {
         return Err(NativeFault::Guest(ClassId::IoException));
     }
-    let (body_val, current_len) =
+    let (body_id, current_len) =
         match heap_object(&machine.objects, conn_id).and_then(ObjectRecord::instance_fields) {
             Some(fields) => match (
-                fields.get(FIELD_REQUEST_BODY),
-                fields.get(FIELD_REQUEST_BODY_LEN),
+                fields
+                    .get(FIELD_REQUEST_BODY)
+                    .copied()
+                    .map(decode_ref_field),
+                fields
+                    .get(FIELD_REQUEST_BODY_LEN)
+                    .copied()
+                    .map(decode_int_field),
             ) {
-                (Some(&body_val), Some(Value::Int(len))) if *len >= 0 => (body_val, *len as usize),
+                (Some(body_id), Some(len)) if len >= 0 => (body_id, len as usize),
                 _ => return Err(ExecutionError::InvalidHeapState.into()),
             },
             None => return Err(ExecutionError::InvalidHeapState.into()),
@@ -319,7 +335,7 @@ fn append_body_bytes(
         .filter(|&len| len <= MAX_REQUEST_BODY_BYTES)
         .ok_or(NativeFault::Guest(ClassId::IoException))?;
 
-    if let Value::Object(buf_id) = body_val {
+    if let Some(buf_id) = body_id {
         let current_cap = machine
             .byte_array(buf_id)
             .ok_or(ExecutionError::InvalidHeapState)?
@@ -336,24 +352,24 @@ fn append_body_bytes(
             let fields = heap_object_mut(&mut machine.objects, conn_id)
                 .and_then(ObjectRecord::instance_fields_mut)
                 .ok_or(ExecutionError::InvalidHeapState)?;
-            fields[FIELD_REQUEST_BODY_LEN] = Value::Int(new_len as i32);
+            fields[FIELD_REQUEST_BODY_LEN] = encode_int_field(new_len as i32);
             return Ok(());
         }
     }
 
-    let current_cap = match body_val {
-        Value::Object(buf_id) => machine
+    let current_cap = match body_id {
+        Some(buf_id) => machine
             .byte_array(buf_id)
             .ok_or(ExecutionError::InvalidHeapState)?
             .len(),
-        _ => 0,
+        None => 0,
     };
     let next_cap = next_body_capacity(current_cap, new_len);
     let mut grown = Vec::new();
     grown
         .try_reserve_exact(next_cap)
         .map_err(|_| ExecutionError::AllocationFailed)?;
-    if let Value::Object(buf_id) = body_val {
+    if let Some(buf_id) = body_id {
         let existing = machine
             .byte_array(buf_id)
             .ok_or(ExecutionError::InvalidHeapState)?;
@@ -365,7 +381,7 @@ fn append_body_bytes(
     let fields = heap_object_mut(&mut machine.objects, conn_id)
         .and_then(ObjectRecord::instance_fields_mut)
         .ok_or(ExecutionError::InvalidHeapState)?;
-    fields[FIELD_REQUEST_BODY] = Value::Object(new_buf_id);
-    fields[FIELD_REQUEST_BODY_LEN] = Value::Int(new_len as i32);
+    fields[FIELD_REQUEST_BODY] = encode_ref_field(Some(new_buf_id));
+    fields[FIELD_REQUEST_BODY_LEN] = encode_int_field(new_len as i32);
     Ok(())
 }

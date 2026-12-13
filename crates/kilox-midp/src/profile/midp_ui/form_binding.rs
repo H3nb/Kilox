@@ -245,6 +245,7 @@ pub(crate) fn register_classes(environment: &mut ClassEnvironment, item_state_li
                 profile_backed_fields: id == MidpClass::Form,
                 instance_field_count: 0,
                 instance_layout: Vec::new(),
+                ref_slots: Box::default(),
                 declared_fields: Vec::new(),
                 methods: Vec::new(),
             },

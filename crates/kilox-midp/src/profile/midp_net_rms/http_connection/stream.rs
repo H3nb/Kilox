@@ -4,8 +4,8 @@
 use crate::profile::extensions::*;
 use crate::profile::vm::MidpClass;
 use crate::profile::vm::{
-    gc, heap_object, heap_object_mut, ClassId, ExecutionError, IntFrame, IntMachine, ObjectBody,
-    ObjectId, ObjectRecord, Step, Value,
+    decode_int_field, decode_ref_field, gc, heap_object, heap_object_mut, ClassId, ExecutionError,
+    IntFrame, IntMachine, ObjectBody, ObjectId, ObjectRecord, Step, Value,
 };
 use kilox_vm::class_library::string::JavaString;
 use kilox_vm::execution::cldc::strings::StringFault;
@@ -19,10 +19,7 @@ use super::binding::Call;
 use super::step::{connection_state, fail_machine};
 
 pub(super) fn byte_array_length(machine: &IntMachine, receiver: ObjectId) -> Option<usize> {
-    let fields = heap_object(&machine.objects, receiver)?.instance_fields()?;
-    let Value::Object(body) = *fields.get(FIELD_BODY)? else {
-        return None;
-    };
+    let body = heap_object(&machine.objects, receiver)?.instance_object(FIELD_BODY)?;
     machine.byte_array(body).map(<[i8]>::len)
 }
 
@@ -36,11 +33,9 @@ pub(super) fn step_input_stream(
     owns_monitor: bool,
 ) -> Step {
     let closed = heap_object(&machine.objects, receiver)
-        .and_then(ObjectRecord::instance_fields)
-        .and_then(|fields| fields.get(3))
-        .copied()
-        .unwrap_or(Value::Int(1))
-        == Value::Int(1);
+        .and_then(|obj| obj.instance_int(3))
+        .unwrap_or(1)
+        == 1;
     if matches!(
         call,
         Call::StreamRead
@@ -55,9 +50,11 @@ pub(super) fn step_input_stream(
     let (body_id, position, mark) = match heap_object(&machine.objects, receiver)
         .and_then(ObjectRecord::instance_fields)
         .and_then(|fields| match fields {
-            [Value::Object(body), Value::Int(position), Value::Int(mark), Value::Int(_)] => {
-                Some((*body, *position, *mark))
-            }
+            [body, position, mark, _] => Some((
+                decode_ref_field(*body)?,
+                decode_int_field(*position),
+                decode_int_field(*mark),
+            )),
             _ => None,
         }) {
         Some(state) => state,
@@ -146,13 +143,11 @@ pub(super) fn step_input_stream(
             Value::Long(skipped as i64)
         }
         Call::StreamMark => {
-            let Some(field) = heap_object_mut(&mut machine.objects, receiver)
-                .and_then(ObjectRecord::instance_fields_mut)
-                .and_then(|fields| fields.get_mut(2))
-            else {
+            if !heap_object_mut(&mut machine.objects, receiver)
+                .is_some_and(|obj| obj.set_instance_int(2, position as i32))
+            {
                 return fail_machine(machine, ExecutionError::InvalidHeapState);
-            };
-            *field = Value::Int(position as i32);
+            }
             return finish_call(machine, current, start, None);
         }
         Call::StreamMarkSupported => Value::Int(1),
@@ -161,25 +156,20 @@ pub(super) fn step_input_stream(
             Value::Int(0)
         }
         Call::StreamClose => {
-            let Some(field) = heap_object_mut(&mut machine.objects, receiver)
-                .and_then(ObjectRecord::instance_fields_mut)
-                .and_then(|fields| fields.get_mut(3))
-            else {
+            if !heap_object_mut(&mut machine.objects, receiver)
+                .is_some_and(|obj| obj.set_instance_int(3, 1))
+            {
                 return fail_machine(machine, ExecutionError::InvalidHeapState);
-            };
-            *field = Value::Int(1);
+            }
             return finish_call(machine, current, start, None);
         }
         _ => return fail_machine(machine, ExecutionError::UnsupportedClassOperation),
     };
-    if new_position != position {
-        let Some(field) = heap_object_mut(&mut machine.objects, receiver)
-            .and_then(ObjectRecord::instance_fields_mut)
-            .and_then(|fields| fields.get_mut(1))
-        else {
-            return fail_machine(machine, ExecutionError::InvalidHeapState);
-        };
-        *field = Value::Int(new_position as i32);
+    if new_position != position
+        && !heap_object_mut(&mut machine.objects, receiver)
+            .is_some_and(|obj| obj.set_instance_int(1, new_position as i32))
+    {
+        return fail_machine(machine, ExecutionError::InvalidHeapState);
     }
     finish_call(machine, current, start, Some(result))
 }

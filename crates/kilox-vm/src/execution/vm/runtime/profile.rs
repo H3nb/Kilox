@@ -4,7 +4,7 @@
 use std::any::{Any, TypeId};
 use std::fmt::{self, Debug};
 
-use super::{ClassEnvironment, ClassId, IntProgram, ObjectBody, ObjectId, Value};
+use super::{ClassEnvironment, ClassId, IntProgram, ObjectBody, ObjectId};
 
 use super::gc::AllocationNeed;
 use super::heap::ObjectHeap;
@@ -32,6 +32,12 @@ use crate::snapshot::{Decoder, Encoder, SnapshotError};
 pub enum ProfileSnapshotSection {
     Heap,
     Runtime,
+}
+
+pub struct SnapshotEncodeContext<'a> {
+    pub section: ProfileSnapshotSection,
+    pub records: &'a [ObjectRecord],
+    pub program: &'a IntProgram,
 }
 
 pub struct SnapshotStageContext<'a> {
@@ -78,7 +84,7 @@ pub trait VmProfile: Send + Any + Debug {
         &mut self,
         _id: ObjectId,
         _class: ClassId,
-        fields: Vec<Value>,
+        fields: Box<[u64]>,
         _environment: &ClassEnvironment,
     ) -> ObjectBody {
         ObjectBody::Instance(fields)
@@ -109,11 +115,11 @@ pub trait VmProfile: Send + Any + Debug {
         0
     }
 
-    fn handle_instance_fields(&self, _tag: u16, _slot: u32) -> Option<&[Value]> {
+    fn handle_instance_fields(&self, _tag: u16, _slot: u32) -> Option<&[u64]> {
         None
     }
 
-    fn handle_instance_fields_mut(&mut self, _tag: u16, _slot: u32) -> Option<&mut [Value]> {
+    fn handle_instance_fields_mut(&mut self, _tag: u16, _slot: u32) -> Option<&mut [u64]> {
         None
     }
 
@@ -151,9 +157,9 @@ pub trait VmProfile: Send + Any + Debug {
     fn encode_snapshot(
         &self,
         enc: &mut Encoder<'_>,
-        section: ProfileSnapshotSection,
+        ctx: &SnapshotEncodeContext<'_>,
     ) -> Result<(), SnapshotError> {
-        crate::execution::snapshot::write_empty_profile(enc, section)
+        crate::execution::snapshot::write_empty_profile(enc, ctx.section)
     }
 
     fn stage_snapshot(

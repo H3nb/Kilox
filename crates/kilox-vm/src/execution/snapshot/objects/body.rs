@@ -9,17 +9,35 @@ use crate::archive::MAX_ENTRY_BYTES;
 use crate::class_library::string::JavaString;
 use crate::execution::cldc::{package_input, strings};
 use crate::execution::vm::{
-    ArrayKind, ClassId, ExecutionError, MidletHeapLimits, ObjectBody, ObjectId,
+    decode_field_value, encode_field_value, ArrayKind, ClassId, ExecutionError, FieldProgram,
+    IntProgram, MidletHeapLimits, ObjectBody, ObjectId,
 };
 use crate::snapshot::{Decoder, Encoder, SnapshotError};
 
-pub fn write_object_body(enc: &mut Encoder<'_>, body: &ObjectBody) -> Result<(), SnapshotError> {
+pub fn write_object_body(
+    enc: &mut Encoder<'_>,
+    class: ClassId,
+    body: &ObjectBody,
+    program: &IntProgram,
+) -> Result<(), SnapshotError> {
     match body {
         ObjectBody::Instance(fields) => {
+            let layout = program
+                .class_environment
+                .class(class)
+                .map(|info| info.instance_layout.as_slice())
+                .ok_or(SnapshotError::InvalidState)?;
+            if fields.len() != layout.len() {
+                return Err(SnapshotError::InvalidState);
+            }
             enc.write_u8(0)?;
             enc.write_usize(fields.len())?;
-            for &value in fields {
-                write_value(enc, value)?;
+            for (&raw, &field_id) in fields.iter().zip(layout.iter()) {
+                let field = program
+                    .fields
+                    .get(field_id)
+                    .ok_or(SnapshotError::InvalidState)?;
+                write_value(enc, decode_field_value(field.value_type, raw))?;
             }
         }
         ObjectBody::PackageInput(state) => {
@@ -158,7 +176,8 @@ pub fn write_object_body(enc: &mut Encoder<'_>, body: &ObjectBody) -> Result<(),
 pub fn read_object_body<'a, F>(
     dec: &mut Decoder<'_>,
     _class: ClassId,
-    expected_fields: usize,
+    instance_layout: &[usize],
+    program_fields: &[FieldProgram],
     limits: MidletHeapLimits,
     resource_cache: &mut BTreeMap<String, Arc<Vec<u8>>>,
     read_resource: &mut F,
@@ -168,6 +187,7 @@ where
 {
     match dec.read_u8()? {
         0 => {
+            let expected_fields = instance_layout.len();
             let len = dec.read_usize(expected_fields)?;
             if len != expected_fields {
                 return Err(SnapshotError::InvalidState);
@@ -176,10 +196,16 @@ where
             fields
                 .try_reserve_exact(len)
                 .map_err(|_| SnapshotError::AllocationFailed)?;
-            for _ in 0..len {
-                fields.push(read_value(dec)?);
+            for &field_id in instance_layout {
+                let field = program_fields
+                    .get(field_id)
+                    .ok_or(SnapshotError::InvalidState)?;
+                let value = read_value(dec)?;
+                let encoded = encode_field_value(field.value_type, value)
+                    .ok_or(SnapshotError::InvalidState)?;
+                fields.push(encoded);
             }
-            Ok(ObjectBody::Instance(fields))
+            Ok(ObjectBody::Instance(fields.into_boxed_slice()))
         }
         1 => {
             let path = dec.read_string(MAX_RESOURCE_PATH_BYTES)?;

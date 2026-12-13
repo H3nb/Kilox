@@ -486,10 +486,9 @@ fn standard_sink_wraps_beyond_cap_without_array_limit_error() {
     else {
         unreachable!("standard out PrintStream");
     };
-    let Value::Object(sink_id) = heap_object(&machine.engine.objects, stream_id)
+    let Some(sink_id) = heap_object(&machine.engine.objects, stream_id)
         .unwrap()
-        .instance_fields()
-        .unwrap()[0]
+        .instance_object(0)
     else {
         unreachable!("standard output sink");
     };

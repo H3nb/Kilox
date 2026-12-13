@@ -29,7 +29,11 @@ const MAX_RESOURCE_PATH_BYTES: usize = 4_096;
 const MAX_THROWABLE_TRACE_FRAMES: usize = MAX_FRAMES + 16;
 pub const MAX_UI_COLLECTION: usize = 4_096;
 
-pub fn write_heap(enc: &mut Encoder<'_>, objects: &heap::ObjectHeap) -> Result<(), SnapshotError> {
+pub fn write_heap(
+    enc: &mut Encoder<'_>,
+    objects: &heap::ObjectHeap,
+    program: &IntProgram,
+) -> Result<(), SnapshotError> {
     enc.write_usize(objects.len())?;
     for record in objects.iter() {
         enc.write_var_u64(record.id.0)?;
@@ -45,7 +49,7 @@ pub fn write_heap(enc: &mut Encoder<'_>, objects: &heap::ObjectHeap) -> Result<(
                 }
             }
         }
-        write_object_body(enc, &record.body)?;
+        write_object_body(enc, record.class, &record.body, program)?;
     }
     Ok(())
 }
@@ -118,7 +122,8 @@ where
         let body = read_object_body(
             dec,
             class,
-            info.instance_layout.len(),
+            &info.instance_layout,
+            &program.fields,
             limits,
             &mut resource_cache,
             &mut read_resource,

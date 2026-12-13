@@ -17,7 +17,9 @@ mod rewrite_virtual;
 
 use super::*;
 
-pub use instance_layout::{inherit_bootstrap_fields, rebuild_instance_layouts};
+pub use instance_layout::{
+    compute_ref_slots, inherit_bootstrap_fields, rebuild_instance_layouts, refresh_ref_slots,
+};
 
 pub fn build_class_environment(
     profile: ProfileFactory,

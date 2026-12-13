@@ -7,8 +7,8 @@
 
 use super::{
     boxed_integral, byte_io, class_init, hot_helpers, protected_field_receiver,
-    uses_implicit_monitor, ArrayKind, CallKind, ClassId, Comparison, IntProgram, MethodProgram, Op,
-    ReturnType, StringCall, Value, ValueType,
+    uses_implicit_monitor, ArrayKind, CallKind, ClassId, Comparison, FieldStorageKind, IntProgram,
+    MethodProgram, Op, ReturnType, StringCall, Value, ValueType,
 };
 
 pub(super) const NO_INIT_CLASS: u16 = u16::MAX;
@@ -43,6 +43,21 @@ impl StoreNarrow {
             (Self::Char, Value::Int(raw)) => Value::Int(i32::from(raw as u16)),
             (Self::Short, Value::Int(raw)) => Value::Int(i32::from(raw as i16)),
             (_, v) => v,
+        }
+    }
+
+    #[inline(always)]
+    pub(super) fn apply_raw(self, value: Value) -> Option<u64> {
+        match (self, value) {
+            (Self::Identity, Value::Int(raw)) => Some(raw as u32 as u64),
+            (Self::Identity, Value::Float(bits)) => Some(u64::from(bits)),
+            (Self::Identity, Value::Long(raw)) => Some(raw as u64),
+            (Self::Identity, Value::Double(bits)) => Some(bits),
+            (Self::Bool, Value::Int(raw)) => Some((raw & 1) as u32 as u64),
+            (Self::Byte, Value::Int(raw)) => Some(i32::from(raw as i8) as u32 as u64),
+            (Self::Char, Value::Int(raw)) => Some(i32::from(raw as u16) as u32 as u64),
+            (Self::Short, Value::Int(raw)) => Some(i32::from(raw as i16) as u32 as u64),
+            _ => None,
         }
     }
 }
@@ -194,10 +209,12 @@ pub enum HotOp {
     GetFieldFast {
         slot: u16,
         owner_class: u16,
+        kind: FieldStorageKind,
     },
     ThisGetFieldFast {
         slot: u16,
         owner_class: u16,
+        kind: FieldStorageKind,
     },
     PutFieldPrimFast {
         slot: u16,

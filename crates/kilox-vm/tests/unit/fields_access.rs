@@ -245,10 +245,7 @@ fn boolean_fields_normalize_writes() {
     }
     assert_eq!(source.frame_pc(0), Some(32));
     assert_eq!(source.static_fields[0], Value::Int(0));
-    assert_eq!(
-        source.objects[0].instance_fields().unwrap()[0],
-        Value::Int(1)
-    );
+    assert_eq!(source.objects[0].instance_int(0), Some(1));
     assert_eq!(source.run(100), Some(22));
 }
 
@@ -324,10 +321,7 @@ fn narrow_scalar_fields_store_canonical_jvm_values() {
         let mut vm = IntMachine::new(program);
         assert_eq!(vm.run(100), Some(expected * 2));
         assert_eq!(vm.static_fields[0], Value::Int(expected));
-        assert_eq!(
-            vm.objects[0].instance_fields().unwrap()[0],
-            Value::Int(expected)
-        );
+        assert_eq!(vm.objects[0].instance_int(0), Some(expected));
     }
 }
 

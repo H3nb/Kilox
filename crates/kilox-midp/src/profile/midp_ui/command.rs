@@ -115,6 +115,7 @@ pub(crate) fn register_classes(environment: &mut ClassEnvironment) {
         profile_backed_fields: false,
         instance_field_count: 0,
         instance_layout: Vec::new(),
+        ref_slots: Box::default(),
         declared_fields: Vec::new(),
         methods: Vec::new(),
     };
@@ -149,6 +150,7 @@ pub(crate) fn register_classes(environment: &mut ClassEnvironment) {
             profile_backed_fields: false,
             instance_field_count: 0,
             instance_layout: Vec::new(),
+            ref_slots: Box::default(),
             declared_fields: Vec::new(),
             methods: vec![MethodDeclaration {
                 name: ACTION.0.to_vec(),
@@ -279,6 +281,7 @@ pub(crate) fn ensure_fields(
         .ok_or_else(|| error(pc, PrepareErrorKind::InvalidClassReference))?;
     class.instance_field_count = specifications.len();
     class.instance_layout = ids.clone();
+    class.ref_slots = Box::from([SHORT_LABEL_SLOT as u16, LONG_LABEL_SLOT as u16]);
     class.declared_fields = ids;
     Ok(())
 }
@@ -461,21 +464,14 @@ pub(super) fn command_data<'a>(
         return None;
     }
     let fields = object.instance_fields()?;
-    let Value::Object(short_id) = *fields.get(SHORT_LABEL_SLOT)? else {
-        return None;
-    };
+    let short_id = crate::profile::vm::decode_ref_field(*fields.get(SHORT_LABEL_SLOT)?)?;
     let short_label = string_units(objects, short_id)?;
-    let long_label = match *fields.get(LONG_LABEL_SLOT)? {
-        Value::Null => None,
-        Value::Object(long_id) => Some(string_units(objects, long_id)?),
-        _ => return None,
+    let long_label = match crate::profile::vm::decode_ref_field(*fields.get(LONG_LABEL_SLOT)?) {
+        None => None,
+        Some(long_id) => Some(string_units(objects, long_id)?),
     };
-    let Value::Int(command_type) = *fields.get(COMMAND_TYPE_SLOT)? else {
-        return None;
-    };
-    let Value::Int(priority) = *fields.get(PRIORITY_SLOT)? else {
-        return None;
-    };
+    let command_type = crate::profile::vm::decode_int_field(*fields.get(COMMAND_TYPE_SLOT)?);
+    let priority = crate::profile::vm::decode_int_field(*fields.get(PRIORITY_SLOT)?);
     (1..=8).contains(&command_type).then_some(CommandData {
         short_label,
         long_label,
@@ -568,10 +564,12 @@ impl CommandDispatchExt for IntMachine {
         if fields.len() < 4 {
             return Err(ExecutionError::InvalidHeapState.into());
         }
-        fields[SHORT_LABEL_SLOT] = short_label;
-        fields[LONG_LABEL_SLOT] = long_label;
-        fields[COMMAND_TYPE_SLOT] = Value::Int(command_type);
-        fields[PRIORITY_SLOT] = Value::Int(priority);
+        fields[SHORT_LABEL_SLOT] = crate::profile::vm::encode_ref_value(short_label)
+            .ok_or(ExecutionError::InvalidConstructorState)?;
+        fields[LONG_LABEL_SLOT] = crate::profile::vm::encode_ref_value(long_label)
+            .ok_or(ExecutionError::InvalidConstructorState)?;
+        fields[COMMAND_TYPE_SLOT] = crate::profile::vm::encode_int_field(command_type);
+        fields[PRIORITY_SLOT] = crate::profile::vm::encode_int_field(priority);
         Ok(())
     }
     fn call_command(
@@ -602,23 +600,34 @@ impl CommandDispatchExt for IntMachine {
         // from its own constructor. Only initialize_command sets this final,
         // non-null base field, after validating all constructor arguments.
         if !object.construction_complete
-            && !matches!(fields.get(SHORT_LABEL_SLOT), Some(Value::Object(_)))
+            && !fields
+                .get(SHORT_LABEL_SLOT)
+                .copied()
+                .is_some_and(|raw| raw != 0)
         {
             return Err(ExecutionError::UnsupportedClassOperation.into());
         }
         let value = match call {
-            CommandCall::Type => *fields
-                .get(COMMAND_TYPE_SLOT)
-                .ok_or(ExecutionError::InvalidHeapState)?,
-            CommandCall::Label => *fields
-                .get(SHORT_LABEL_SLOT)
-                .ok_or(ExecutionError::InvalidHeapState)?,
-            CommandCall::LongLabel => *fields
-                .get(LONG_LABEL_SLOT)
-                .ok_or(ExecutionError::InvalidHeapState)?,
-            CommandCall::Priority => *fields
-                .get(PRIORITY_SLOT)
-                .ok_or(ExecutionError::InvalidHeapState)?,
+            CommandCall::Type => Value::Int(crate::profile::vm::decode_int_field(
+                *fields
+                    .get(COMMAND_TYPE_SLOT)
+                    .ok_or(ExecutionError::InvalidHeapState)?,
+            )),
+            CommandCall::Label => crate::profile::vm::decode_ref_value(
+                *fields
+                    .get(SHORT_LABEL_SLOT)
+                    .ok_or(ExecutionError::InvalidHeapState)?,
+            ),
+            CommandCall::LongLabel => crate::profile::vm::decode_ref_value(
+                *fields
+                    .get(LONG_LABEL_SLOT)
+                    .ok_or(ExecutionError::InvalidHeapState)?,
+            ),
+            CommandCall::Priority => Value::Int(crate::profile::vm::decode_int_field(
+                *fields
+                    .get(PRIORITY_SLOT)
+                    .ok_or(ExecutionError::InvalidHeapState)?,
+            )),
         };
         if !matches!(call.result(), ValueType::Int) && value != Value::Null {
             let Value::Object(id) = value else {

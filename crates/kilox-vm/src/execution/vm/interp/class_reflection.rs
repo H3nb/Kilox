@@ -150,7 +150,9 @@ mod tests {
             class: ClassId::Class,
             construction_complete: true,
             throwable_trace: None,
-            body: ObjectBody::Instance(vec![Value::Int(i32::from(class_tag(ClassId::Runnable)))]),
+            body: ObjectBody::Instance(Box::from([encode_int_field(i32::from(class_tag(
+                ClassId::Runnable,
+            )))])),
         };
         assert_eq!(
             represented_class(&environment, &mirror),
@@ -164,7 +166,7 @@ mod tests {
             ),
             Some(mirror.id)
         );
-        mirror.instance_fields_mut().unwrap()[0] = Value::Int(i32::MAX);
+        mirror.set_instance_int(0, i32::MAX);
         assert_eq!(represented_class(&environment, &mirror), None);
     }
 }

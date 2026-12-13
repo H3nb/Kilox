@@ -160,39 +160,42 @@ impl<'a> Marker<'a> {
         let objects = self.objects;
         let profile = self.profile;
         while let Some(index) = self.scratch.pending.pop() {
-            profile.trace_object_roots(
-                objects[index].id,
-                profile_handle(&objects[index].body),
-                &mut |id| self.object(id),
-            )?;
-            if let Some(fields) = objects[index].instance_fields() {
-                for (slot, value) in fields.iter().enumerate() {
-                    if Some(slot) == self.referent_slot
-                        && reference::is_weak_reference(self.environment, objects[index].class)
-                    {
+            let object = &objects[index];
+            let class_id = object.class;
+            profile.trace_object_roots(object.id, profile_handle(&object.body), &mut |id| {
+                self.object(id)
+            })?;
+            let instance_fields: Option<&[u64]> = match &object.body {
+                ObjectBody::Instance(fields) => Some(fields),
+                ObjectBody::ProfileHandle { tag, slot } => {
+                    profile.handle_instance_fields(*tag, *slot)
+                }
+                _ => None,
+            };
+            if let Some(fields) = instance_fields {
+                let ref_slots = self
+                    .environment
+                    .class(class_id)
+                    .map(|info| info.ref_slots.as_ref())
+                    .unwrap_or(&[]);
+                let skip_referent = self
+                    .referent_slot
+                    .filter(|_| reference::is_weak_reference(self.environment, class_id));
+                for &slot in ref_slots {
+                    let slot = usize::from(slot);
+                    if Some(slot) == skip_referent {
                         continue;
                     }
-                    self.value(*value)?;
-                }
-            }
-            match &objects[index].body {
-                ObjectBody::ReferenceArray(values) => {
-                    for id in values.iter().copied().filter(|id| id.0 != 0) {
-                        self.object(id)?;
+                    let raw = *fields.get(slot).ok_or(ExecutionError::InvalidHeapState)?;
+                    if raw != 0 {
+                        self.object(ObjectId(raw))?;
                     }
                 }
-                ObjectBody::ProfileHandle { .. } => {}
-                ObjectBody::Instance(_)
-                | ObjectBody::PackageInput(_)
-                | ObjectBody::String { .. }
-                | ObjectBody::IntArray(_)
-                | ObjectBody::ByteArray(_)
-                | ObjectBody::BooleanArray(_)
-                | ObjectBody::CharArray(_)
-                | ObjectBody::ShortArray(_)
-                | ObjectBody::LongArray(_)
-                | ObjectBody::FloatArray(_)
-                | ObjectBody::DoubleArray(_) => {}
+            }
+            if let ObjectBody::ReferenceArray(values) = &object.body {
+                for id in values.iter().copied().filter(|id| id.0 != 0) {
+                    self.object(id)?;
+                }
             }
         }
         if let Some(referent_slot) = self.referent_slot {
@@ -202,14 +205,14 @@ impl<'a> Marker<'a> {
                 {
                     continue;
                 }
-                let value = object
+                let raw = object
                     .instance_fields()
                     .and_then(|fields| fields.get(referent_slot))
                     .copied()
                     .ok_or(ExecutionError::InvalidHeapState)?;
-                if let Value::Object(referent) = value {
-                    let referent_index =
-                        object_index(objects, referent).ok_or(ExecutionError::InvalidHeapState)?;
+                if raw != 0 {
+                    let referent_index = object_index(objects, ObjectId(raw))
+                        .ok_or(ExecutionError::InvalidHeapState)?;
                     if !self.scratch.is_marked(referent_index) {
                         self.scratch
                             .weak_refs
@@ -217,8 +220,6 @@ impl<'a> Marker<'a> {
                             .map_err(|_| ExecutionError::AllocationFailed)?;
                         self.scratch.weak_refs.push((index, referent_slot));
                     }
-                } else if value != Value::Null {
-                    return Err(ExecutionError::InvalidHeapState);
                 }
             }
         }
@@ -358,7 +359,7 @@ impl IntMachine {
                 .and_then(ObjectRecord::instance_fields_mut)
                 .and_then(|fields| fields.get_mut(referent_slot))
             {
-                *referent = Value::Null;
+                *referent = 0;
             }
         }
         let mut index = 0;

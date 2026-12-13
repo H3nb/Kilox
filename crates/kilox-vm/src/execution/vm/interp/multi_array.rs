@@ -196,6 +196,7 @@ pub(super) fn reference_array_info(id: ClassId, component: &ClassInfo) -> ClassI
         profile_backed_fields: false,
         instance_field_count: 0,
         instance_layout: Vec::new(),
+        ref_slots: Box::default(),
         declared_fields: Vec::new(),
         methods: Vec::new(),
     }

@@ -104,16 +104,14 @@ fn read_fields(
     let fields = object.instance_fields()?;
     let read_obj = |name: &[u8], desc: &[u8]| -> Option<ObjectId> {
         let slot = instance_field_slot(program, object.class, name, desc)?;
-        match fields.get(slot).copied() {
-            Some(Value::Object(oid)) => Some(oid),
-            _ => None,
-        }
+        fields
+            .get(slot)
+            .copied()
+            .and_then(crate::profile::vm::decode_ref_field)
     };
     let timeout = instance_field_slot(program, object.class, b"timeout", b"I")
-        .and_then(|slot| match fields.get(slot).copied() {
-            Some(Value::Int(t)) => Some(t),
-            _ => None,
-        })
+        .and_then(|slot| fields.get(slot).copied())
+        .map(crate::profile::vm::decode_int_field)
         .unwrap_or(DEFAULT_TIMEOUT);
     Some(AlertFields {
         title: displayable::get_title(program, objects, arena, id),

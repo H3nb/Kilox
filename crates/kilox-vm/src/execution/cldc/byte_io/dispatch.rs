@@ -4,7 +4,8 @@ use super::standard_streams;
 use super::{closed_slot, integer, stream_slots, IoCall, IoFault};
 use crate::class_library::byte_array_output::{self as buffer, BufferError, BufferWrite};
 use crate::execution::vm::{
-    gc, heap_object, heap_object_mut, ArrayKind, ClassId, ExecutionError, IntFrame, IntMachine,
+    decode_int_field, decode_ref_field, decode_ref_value, encode_int_field, encode_ref_field, gc,
+    heap_object, heap_object_mut, ArrayKind, ClassId, ExecutionError, IntFrame, IntMachine,
     IntProgram, MachineOutcome, ObjectBody, ObjectId, ObjectRecord, Op, Step, Value,
 };
 
@@ -22,10 +23,8 @@ impl IntMachine {
         let fields = object
             .instance_fields()
             .ok_or(ExecutionError::InvalidHeapState)?;
-        let Value::Int(count) = fields[count] else {
-            return Err(ExecutionError::InvalidHeapState.into());
-        };
-        Ok((fields[buf], count))
+        let count = decode_int_field(fields[count]);
+        Ok((decode_ref_value(fields[buf]), count))
     }
 
     pub fn commit_stream(
@@ -39,9 +38,9 @@ impl IntMachine {
             .and_then(ObjectRecord::instance_fields_mut)
             .ok_or(ExecutionError::InvalidHeapState)?;
         if let Some(buffer) = buffer {
-            fields[buf_slot] = Value::Object(buffer);
+            fields[buf_slot] = encode_ref_field(Some(buffer));
         }
-        fields[count_slot] = Value::Int(count);
+        fields[count_slot] = encode_int_field(count);
         Ok(())
     }
 
@@ -109,10 +108,12 @@ impl IntMachine {
                 .get_mut(slot)
                 .ok_or(ExecutionError::InvalidHeapState)?;
             if call == IoCall::Close {
-                *closed = Value::Int(1);
+                *closed = encode_int_field(1);
                 return Ok(None);
             }
-            if matches!(call, IoCall::WriteByte | IoCall::WriteRange) && *closed == Value::Int(1) {
+            if matches!(call, IoCall::WriteByte | IoCall::WriteRange)
+                && decode_int_field(*closed) == 1
+            {
                 return Err(IoFault::Guest(ClassId::IoException));
             }
         } else if call == IoCall::Close {
@@ -317,22 +318,23 @@ pub fn allocation_need(
     let Ok((buf_slot, count_slot)) = stream_slots(program) else {
         return gc::AllocationNeed::Object;
     };
-    let (Some(Value::Object(buf)), Some(Value::Int(count))) =
-        (fields.get(buf_slot), fields.get(count_slot))
-    else {
+    let (Some(buf), Some(count)) = (
+        fields.get(buf_slot).copied().and_then(decode_ref_field),
+        fields.get(count_slot).copied().map(decode_int_field),
+    ) else {
         return gc::AllocationNeed::Object;
     };
-    let Some(object) = heap_object(objects, *buf) else {
+    let Some(object) = heap_object(objects, buf) else {
         return gc::AllocationNeed::Object;
     };
     let Some(size) = object.array_len() else {
         return gc::AllocationNeed::Object;
     };
-    if *count < 0 || *count as usize > size {
+    if count < 0 || count as usize > size {
         return gc::AllocationNeed::Object;
     }
     let needed = match call {
-        IoCall::WriteByte => buffer::required_buffer_length(size, *count, 1)
+        IoCall::WriteByte => buffer::required_buffer_length(size, count, 1)
             .ok()
             .filter(|n| *n != size)
             .unwrap_or(0),
@@ -342,7 +344,7 @@ pub fn allocation_need(
             .copied()
             .map(integer)
             .filter(|n| *n >= 0)
-            .and_then(|n| buffer::required_buffer_length(size, *count, n as usize).ok())
+            .and_then(|n| buffer::required_buffer_length(size, count, n as usize).ok())
             .filter(|n| *n != size)
             .unwrap_or(0),
         _ => return gc::AllocationNeed::Object,

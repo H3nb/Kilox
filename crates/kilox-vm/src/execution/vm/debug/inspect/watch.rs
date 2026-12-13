@@ -35,9 +35,10 @@ impl IntMachine {
                 };
                 let &raw = slots.get(slot).ok_or(InspectError::IndexOutOfBounds)?;
                 if let Some(field) = self.instance_field_program(record.class, slot) {
-                    Ok(self.inspect_field_value(field, raw))
+                    let value = decode_field_value(field.value_type, raw);
+                    Ok(self.inspect_field_value(field, value))
                 } else {
-                    Ok(self.inspect_untyped_value(raw))
+                    Ok(InspectedValue::Primitive(PrimitiveValue::Long(raw as i64)))
                 }
             }
             WatchAddress::ArrayElement { object_id, index } => {
@@ -92,6 +93,8 @@ impl IntMachine {
                     .instance_field_program(class, slot)
                     .ok_or(InspectError::IndexOutOfBounds)?;
                 let vm_value = primitive_to_field_value(field, value)?;
+                let encoded = encode_field_value(field.value_type, vm_value)
+                    .ok_or(InspectError::TypeMismatch)?;
                 let record = self
                     .objects
                     .get_mut(idx)
@@ -100,7 +103,7 @@ impl IntMachine {
                     return Err(InspectError::NotAnInstance);
                 };
                 let target = slots.get_mut(slot).ok_or(InspectError::IndexOutOfBounds)?;
-                *target = vm_value;
+                *target = encoded;
                 Ok(())
             }
             WatchAddress::ArrayElement { object_id, index } => {
@@ -254,7 +257,12 @@ impl IntMachine {
                         let Some(field) = self.program.fields.get(field_idx) else {
                             continue;
                         };
-                        if let Some(prim) = decode_primitive_field(field.descriptor.as_slice(), raw)
+                        if matches!(field.value_type, ValueType::Reference(_)) {
+                            continue;
+                        }
+                        let decoded = decode_field_value(field.value_type, raw);
+                        if let Some(prim) =
+                            decode_primitive_field(field.descriptor.as_slice(), decoded)
                         {
                             if predicate(prim) {
                                 hits.push(PrimitiveScanHit {

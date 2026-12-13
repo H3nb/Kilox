@@ -6,10 +6,10 @@ use crate::class_library::integral;
 use crate::classfile::{ClassFile, Constant};
 use crate::execution::vm::prepare_invariant;
 use crate::execution::vm::{
-    bootstrap_super_constructor, error, heap_object, BundleMethodQueue, ClassEnvironment, ClassId,
-    ClassInfo, ExecutionError, FieldConstantValue, FieldProgram, Instruction, IntMachine,
-    MethodDeclaration, ObjectBody, ObjectId, ObjectRecord, Op, PrepareError, PrepareErrorKind,
-    Value, ValueType,
+    bootstrap_super_constructor, decode_int_field, decode_long_field, encode_field_value, error,
+    heap_object, BundleMethodQueue, ClassEnvironment, ClassId, ClassInfo, ExecutionError,
+    FieldConstantValue, FieldProgram, Instruction, IntMachine, MethodDeclaration, ObjectBody,
+    ObjectId, ObjectRecord, Op, PrepareError, PrepareErrorKind, Value, ValueType,
 };
 
 const ACC_PUBLIC: u16 = 0x0001;
@@ -113,6 +113,7 @@ impl Kind {
             profile_backed_fields: false,
             instance_field_count: 0,
             instance_layout: Vec::new(),
+            ref_slots: Box::default(),
             declared_fields: Vec::new(),
             methods: vec![MethodDeclaration {
                 name: b"<init>".to_vec(),
@@ -396,9 +397,9 @@ fn boxed_value(objects: &[ObjectRecord], kind: Kind, value: Value) -> Option<i64
         return None;
     }
     match (kind, object.instance_fields()?) {
-        (Kind::Byte, [Value::Int(value)]) => Some(i64::from(*value as i8)),
-        (Kind::Int, [Value::Int(value)]) => Some(i64::from(*value)),
-        (Kind::Long, [Value::Long(value)]) => Some(*value),
+        (Kind::Byte, [raw]) => Some(i64::from(decode_int_field(*raw) as i8)),
+        (Kind::Int, [raw]) => Some(i64::from(decode_int_field(*raw))),
+        (Kind::Long, [raw]) => Some(decode_long_field(*raw)),
         _ => None,
     }
 }
@@ -418,10 +419,12 @@ impl IntMachine {
             .objects
             .last_mut()
             .ok_or(ExecutionError::InternalInvariant("new integral wrapper"))?;
+        let encoded = encode_field_value(kind.value_type(), value)
+            .ok_or(ExecutionError::InternalInvariant("integral wrapper value"))?;
         let ObjectBody::Instance(fields) = &mut object.body else {
             unreachable!("integral wrapper instance");
         };
-        fields[0] = value;
+        fields[0] = encoded;
         object.construction_complete = true;
         Ok(id)
     }

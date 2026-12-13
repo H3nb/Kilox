@@ -430,6 +430,7 @@ fn finalize_reference_environment(
             .filter_map(|(field_id, field)| (!field.is_static).then_some(field_id))
             .collect();
         guest.instance_field_count = guest.instance_layout.len();
+        guest.ref_slots = compute_ref_slots(&guest.instance_layout, fields)?;
         for (member_index, member) in class.methods.iter().enumerate() {
             let (Some(name), Some(descriptor)) = (
                 class.utf8_bytes(member.name_index),

@@ -124,9 +124,10 @@ impl IntMachine {
                     .class(record.class)
                     .map(|info| info.instance_layout.as_slice())
                     .unwrap_or(&[]);
-                for (slot, &raw_value) in slots.iter().enumerate() {
+                for (slot, &raw_bits) in slots.iter().enumerate() {
                     if let Some(&field_idx) = layout.get(slot) {
                         if let Some(field) = self.program.fields.get(field_idx) {
+                            let raw_value = decode_field_value(field.value_type, raw_bits);
                             fields.push(InspectedField {
                                 slot,
                                 owner_class: class_name_string(self, field.owner),
@@ -142,7 +143,7 @@ impl IntMachine {
                         owner_class: class_name.clone(),
                         name: format!("slot_{slot}"),
                         descriptor: "?".to_owned(),
-                        value: self.inspect_untyped_value(raw_value),
+                        value: InspectedValue::Primitive(PrimitiveValue::Long(raw_bits as i64)),
                     });
                 }
             }

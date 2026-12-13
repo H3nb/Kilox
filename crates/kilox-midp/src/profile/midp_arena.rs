@@ -16,7 +16,7 @@ use crate::profile::midp_media::{player_references, Player};
 use crate::profile::midp_ui::font::FontSpec;
 use crate::profile::midp_ui::form::FormState;
 use crate::profile::vm::{
-    heap_object, ExecutionError, GraphicsTarget, IntMachine, ObjectBody, ObjectId, Value,
+    heap_object, ExecutionError, GraphicsTarget, IntMachine, ObjectBody, ObjectId,
 };
 use crate::snapshot::SnapshotError;
 
@@ -393,13 +393,9 @@ impl MidpObjectArena {
                 }
             }
             TAG_FORM => {
+                // Guest instance fields on Form subclasses are traced via `class.ref_slots`
+                // in `kilox-vm::gc::mark` through `handle_instance_fields`.
                 if let Some(form) = self.form(slot) {
-                    for value in &form.fields {
-                        match value {
-                            Value::Object(id) | Value::UninitializedObject(id) => mark(*id)?,
-                            _ => {}
-                        }
-                    }
                     for id in form.object_edges() {
                         mark(id)?;
                     }

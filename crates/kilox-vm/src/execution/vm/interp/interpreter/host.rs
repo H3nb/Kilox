@@ -234,7 +234,7 @@ impl IntMachine {
             .and_then(|class| class.instance_layout.first())
             .map(|&id| &self.program.fields[id]);
         match field {
-            Some(field) => object.instance_fields()?.get(field.slot).copied(),
+            Some(field) => object.instance_value(field.slot, field.value_type),
             None => Some(Value::Null),
         }
     }
@@ -297,7 +297,8 @@ impl IntMachine {
             }
             current = info.superclass;
         };
-        self.profile_instance_fields(id)?.get(field.slot).copied()
+        let raw = *self.profile_instance_fields(id)?.get(field.slot)?;
+        Some(decode_field_value(field.value_type, raw))
     }
 
     pub fn instance_field_for_class(
@@ -324,7 +325,10 @@ impl IntMachine {
         )?;
         let field = &self.program.fields[field_id];
         (!field.is_static)
-            .then(|| self.profile_instance_fields(id)?.get(field.slot).copied())
+            .then(|| {
+                let raw = *self.profile_instance_fields(id)?.get(field.slot)?;
+                Some(decode_field_value(field.value_type, raw))
+            })
             .flatten()
     }
 

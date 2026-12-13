@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::super::*;
-use super::hot_fallback::is_incomplete_value;
 
 impl IntMachine {
     pub(super) fn try_step_object_and_array_op(
@@ -75,19 +74,25 @@ impl IntMachine {
                     return Err(ExecutionError::UnsupportedClassOperation);
                 }
                 let slot = field.slot;
+                let value_type = field.value_type;
                 let normalized = field.normalize_store_value(value);
-                let previous = {
+                let encoded = encode_field_value(value_type, normalized)
+                    .ok_or(ExecutionError::UnsupportedClassOperation)?;
+                let previous_raw = {
                     let Some(fields) = self.profile_instance_fields_mut(receiver_id) else {
                         return Err(ExecutionError::UnsupportedClassOperation);
                     };
                     let cell = &mut fields[slot];
                     let previous = *cell;
-                    *cell = normalized;
+                    *cell = encoded;
                     previous
                 };
                 if self.incomplete_clean
                     && self.incomplete_scan_from < self.next_object_id
-                    && is_incomplete_value(&self.objects, previous)
+                    && matches!(value_type, ValueType::Reference(_))
+                    && previous_raw != 0
+                    && heap_object(&self.objects, ObjectId(previous_raw))
+                        .is_some_and(|object| !object.construction_complete)
                 {
                     self.incomplete_clean = false;
                 }
@@ -96,14 +101,15 @@ impl IntMachine {
                 frame.position += 1;
             } else {
                 let slot = field.slot;
-                let Some(value) = self
+                let value_type = field.value_type;
+                let Some(raw) = self
                     .profile_instance_fields(receiver_id)
                     .map(|fields| fields[slot])
                 else {
                     return Err(ExecutionError::UnsupportedClassOperation);
                 };
                 let frame = &mut self.frames[current];
-                frame.stack[receiver_index] = value;
+                frame.stack[receiver_index] = decode_field_value(value_type, raw);
                 frame.position += 1;
             }
             return Ok(Some(Step::Advanced { next_pc: self.pc() }));

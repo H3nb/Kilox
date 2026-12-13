@@ -3,8 +3,9 @@
 
 use crate::classfile::{ClassFile, Constant};
 use crate::execution::vm::{
-    heap_object, heap_object_mut, select_class_implementation, ClassEnvironment, ClassId,
-    ExecutionError, FieldProgram, IntProgram, ObjectId, ObjectRecord, Value,
+    encode_int_field, encode_ref_value, heap_object, heap_object_mut, select_class_implementation,
+    ClassEnvironment, ClassId, ExecutionError, FieldProgram, IntProgram, ObjectId, ObjectRecord,
+    Value,
 };
 
 mod binding;
@@ -57,15 +58,9 @@ pub fn thread_name(
 ) -> Result<Option<ObjectId>, ExecutionError> {
     let slot = name_slot(&program.class_environment, &program.fields)
         .ok_or(ExecutionError::InvalidHeapState)?;
-    let value = *heap_object(objects, id)
-        .and_then(ObjectRecord::instance_fields)
-        .and_then(|fields| fields.get(slot))
-        .ok_or(ExecutionError::InvalidHeapState)?;
-    match value {
-        Value::Null => Ok(None),
-        Value::Object(string_id) => Ok(Some(string_id)),
-        _ => Err(ExecutionError::InvalidHeapState),
-    }
+    heap_object(objects, id)
+        .and_then(|object| object.instance_ref(slot))
+        .ok_or(ExecutionError::InvalidHeapState)
 }
 
 pub fn set_thread_name(
@@ -76,11 +71,11 @@ pub fn set_thread_name(
 ) -> Result<(), ExecutionError> {
     let slot = name_slot(&program.class_environment, &program.fields)
         .ok_or(ExecutionError::InvalidHeapState)?;
-    let current = heap_object_mut(objects, id)
-        .and_then(ObjectRecord::instance_fields_mut)
-        .and_then(|fields| fields.get_mut(slot))
-        .ok_or(ExecutionError::InvalidHeapState)?;
-    *current = Value::Object(name_id);
+    let ok = heap_object_mut(objects, id)
+        .is_some_and(|object| object.set_instance_ref(slot, Some(name_id)));
+    if !ok {
+        return Err(ExecutionError::InvalidHeapState);
+    }
     Ok(())
 }
 
@@ -95,9 +90,7 @@ pub fn valid_priority(value: i32) -> bool {
 pub fn priority(program: &IntProgram, objects: &[ObjectRecord], id: ObjectId) -> Option<i32> {
     let object = heap_object(objects, id)?;
     let slot = priority_slot(&program.class_environment, &program.fields)?;
-    let Value::Int(value) = *object.instance_fields()?.get(slot)? else {
-        return None;
-    };
+    let value = object.instance_int(slot)?;
     valid_priority(value).then_some(value)
 }
 
@@ -109,11 +102,11 @@ pub fn set_priority(
 ) -> Result<(), ExecutionError> {
     let slot = priority_slot(&program.class_environment, &program.fields)
         .ok_or(ExecutionError::InvalidHeapState)?;
-    let current = heap_object_mut(objects, id)
-        .and_then(ObjectRecord::instance_fields_mut)
-        .and_then(|fields| fields.get_mut(slot))
-        .ok_or(ExecutionError::InvalidHeapState)?;
-    *current = Value::Int(value);
+    let ok =
+        heap_object_mut(objects, id).is_some_and(|object| object.set_instance_int(slot, value));
+    if !ok {
+        return Err(ExecutionError::InvalidHeapState);
+    }
     Ok(())
 }
 
@@ -174,9 +167,7 @@ pub fn state(program: &IntProgram, objects: &[ObjectRecord], id: ObjectId) -> Op
         return None;
     }
     let field = thread_state_field(program)?;
-    let Value::Int(state) = *object.instance_fields()?.get(field.slot)? else {
-        return None;
-    };
+    let state = object.instance_int(field.slot)?;
     matches!(state, NEW | ALIVE | TERMINATED).then_some(state)
 }
 
@@ -198,13 +189,9 @@ pub fn set_state(
     {
         return Err(ExecutionError::InvalidHeapState);
     }
-    let fields = object
-        .instance_fields_mut()
-        .ok_or(ExecutionError::InvalidHeapState)?;
-    let value = fields
-        .get_mut(field.slot)
-        .ok_or(ExecutionError::InvalidHeapState)?;
-    *value = Value::Int(state);
+    if !object.set_instance_int(field.slot, state) {
+        return Err(ExecutionError::InvalidHeapState);
+    }
     Ok(())
 }
 
@@ -251,36 +238,38 @@ pub fn initialize(
     {
         return Err(ExecutionError::InvalidConstructorState);
     }
+    let encoded_target = if matches!(
+        constructor,
+        ThreadConstructor::Default | ThreadConstructor::Named
+    ) {
+        0
+    } else {
+        encode_ref_value(target).ok_or(ExecutionError::InvalidConstructorState)?
+    };
+    let encoded_name = if matches!(
+        constructor,
+        ThreadConstructor::Named | ThreadConstructor::RunnableNamed
+    ) {
+        encode_ref_value(name).ok_or(ExecutionError::InvalidConstructorState)?
+    } else {
+        0
+    };
     let fields = object
         .instance_fields_mut()
         .ok_or(ExecutionError::InvalidHeapState)?;
     let target_value = fields
         .get_mut(target_field.slot)
         .ok_or(ExecutionError::InvalidHeapState)?;
-    *target_value = if matches!(
-        constructor,
-        ThreadConstructor::Default | ThreadConstructor::Named
-    ) {
-        Value::Null
-    } else {
-        target
-    };
+    *target_value = encoded_target;
     let state = fields
         .get_mut(state_field.slot)
         .ok_or(ExecutionError::InvalidHeapState)?;
-    *state = Value::Int(NEW);
+    *state = encode_int_field(NEW);
     if let Some(slot) = priority_slot(&program.class_environment, &program.fields) {
-        fields[slot] = Value::Int(creator_priority);
+        fields[slot] = encode_int_field(creator_priority);
     }
     if let Some(slot) = name_slot(&program.class_environment, &program.fields) {
-        fields[slot] = if matches!(
-            constructor,
-            ThreadConstructor::Named | ThreadConstructor::RunnableNamed
-        ) {
-            name
-        } else {
-            Value::Null
-        };
+        fields[slot] = encoded_name;
     }
     Ok(())
 }

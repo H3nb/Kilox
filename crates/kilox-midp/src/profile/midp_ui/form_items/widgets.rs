@@ -2,7 +2,7 @@
 use super::super::form;
 use crate::profile::vm::{
     heap_object, heap_object_mut, ClassEnvironment, ClassId, ExecutionError, IntMachine,
-    IntProgram, MidpObjectArena, ObjectBody, ObjectId, ObjectRecord, Value,
+    IntProgram, MidpObjectArena, ObjectBody, ObjectId, ObjectRecord,
 };
 use crate::surface::Surface;
 
@@ -79,7 +79,7 @@ fn is_instance_of<'a>(
     objects: &'a [ObjectRecord],
     id: ObjectId,
     class_name: &[u8],
-) -> Option<(ClassId, &'a [Value])> {
+) -> Option<(ClassId, &'a [u64])> {
     let base = environment.id_for_name(class_name)?;
     let object = heap_object(objects, id)?;
     if !object.construction_complete || !environment.is_class_assignable(object.class, base) {
@@ -98,16 +98,12 @@ pub(crate) fn gauge_info(
     let interactive_slot = instance_field_slot(program, class, b"interactive", b"Z")?;
     let max_slot = instance_field_slot(program, class, b"maxValue", b"I")?;
     let value_slot = instance_field_slot(program, class, b"value", b"I")?;
-    let interactive =
-        matches!(fields.get(interactive_slot).copied(), Some(Value::Int(v)) if v != 0);
-    let max_value = match fields.get(max_slot).copied() {
-        Some(Value::Int(v)) => v,
-        _ => return None,
-    };
-    let value = match fields.get(value_slot).copied() {
-        Some(Value::Int(v)) => v,
-        _ => return None,
-    };
+    let interactive = fields
+        .get(interactive_slot)
+        .copied()
+        .is_some_and(|raw| crate::profile::vm::decode_int_field(raw) != 0);
+    let max_value = crate::profile::vm::decode_int_field(*fields.get(max_slot)?);
+    let value = crate::profile::vm::decode_int_field(*fields.get(value_slot)?);
     Some(GaugeInfo {
         interactive,
         max_value,
@@ -131,9 +127,11 @@ pub(crate) fn write_gauge_value(
     if clamped == info.value {
         return Some(false);
     }
-    let fields = heap_object_mut(objects, id).and_then(ObjectRecord::instance_fields_mut)?;
-    let slot = fields.get_mut(info.value_slot)?;
-    *slot = Value::Int(clamped);
+    if !heap_object_mut(objects, id)
+        .is_some_and(|record| record.set_instance_int(info.value_slot, clamped))
+    {
+        return None;
+    }
     if let Some(owner) = form::item_owner(objects, id) {
         if let Some(form) = form::get_mut(objects, arena, owner) {
             form.dirty = true;
@@ -175,18 +173,18 @@ pub(crate) fn date_field_info(
     let mode_slot = instance_field_slot(program, class, b"mode", b"I")?;
     let date_slot = instance_field_slot(program, class, b"date", b"Ljava/util/Date;")?;
     let tz_slot = instance_field_slot(program, class, b"timeZone", b"Ljava/util/TimeZone;")?;
-    let mode = match fields.get(mode_slot).copied() {
-        Some(Value::Int(v)) => v,
-        _ => return None,
-    };
-    let millis = match fields.get(date_slot).copied() {
-        Some(Value::Object(date_id)) => read_date_millis(program, objects, date_id),
-        _ => None,
-    };
-    let raw_offset_ms = match fields.get(tz_slot).copied() {
-        Some(Value::Object(tz_id)) => read_timezone_offset(program, objects, tz_id).unwrap_or(0),
-        _ => 0,
-    };
+    let mode = crate::profile::vm::decode_int_field(*fields.get(mode_slot)?);
+    let millis = fields
+        .get(date_slot)
+        .copied()
+        .and_then(crate::profile::vm::decode_ref_field)
+        .and_then(|date_id| read_date_millis(program, objects, date_id));
+    let raw_offset_ms = fields
+        .get(tz_slot)
+        .copied()
+        .and_then(crate::profile::vm::decode_ref_field)
+        .and_then(|tz_id| read_timezone_offset(program, objects, tz_id))
+        .unwrap_or(0);
     Some(DateFieldInfo {
         mode,
         millis,
@@ -198,10 +196,10 @@ pub(crate) fn date_field_info(
 fn read_date_millis(program: &IntProgram, objects: &[ObjectRecord], id: ObjectId) -> Option<i64> {
     let (class, fields) = is_instance_of(&program.class_environment, objects, id, DATE_NAME)?;
     let slot = instance_field_slot(program, class, b"time", b"J")?;
-    match fields.get(slot).copied() {
-        Some(Value::Long(ms)) => Some(ms),
-        _ => None,
-    }
+    fields
+        .get(slot)
+        .copied()
+        .map(crate::profile::vm::decode_long_field)
 }
 
 fn read_timezone_offset(
@@ -216,10 +214,10 @@ fn read_timezone_offset(
         FIXED_TIME_ZONE_NAME,
     )?;
     let slot = instance_field_slot(program, class, b"rawOffset", b"I")?;
-    match fields.get(slot).copied() {
-        Some(Value::Int(offset)) => Some(offset),
-        _ => None,
-    }
+    fields
+        .get(slot)
+        .copied()
+        .map(crate::profile::vm::decode_int_field)
 }
 
 pub(crate) fn allocate_date_object(
@@ -243,9 +241,9 @@ pub(crate) fn allocate_date_object(
     fields
         .try_reserve_exact(field_count)
         .map_err(|_| ExecutionError::AllocationFailed)?;
-    fields.resize(field_count, Value::Int(0));
+    fields.resize(field_count, 0u64);
     if let Some(slot) = fields.get_mut(time_slot) {
-        *slot = Value::Long(millis);
+        *slot = crate::profile::vm::encode_long_field(millis);
     } else {
         return Err(ExecutionError::InvalidHeapState);
     }
@@ -259,7 +257,7 @@ pub(crate) fn allocate_date_object(
         class: date_class,
         construction_complete: true,
         throwable_trace: None,
-        body: ObjectBody::Instance(fields),
+        body: ObjectBody::Instance(fields.into_boxed_slice()),
     });
     machine.consume_object_id(id)?;
     machine.user_instance_field_slots_total = None;
@@ -279,14 +277,11 @@ pub(crate) fn write_date_field_object(
     let Some(info) = date_field_info(program, objects, id) else {
         return false;
     };
-    let Some(fields) = heap_object_mut(objects, id).and_then(ObjectRecord::instance_fields_mut)
-    else {
+    if !heap_object_mut(objects, id)
+        .is_some_and(|record| record.set_instance_ref(info.date_slot, date_obj))
+    {
         return false;
-    };
-    let Some(slot) = fields.get_mut(info.date_slot) else {
-        return false;
-    };
-    *slot = date_obj.map_or(Value::Null, Value::Object);
+    }
     if let Some(owner) = form::item_owner(objects, id) {
         if let Some(form) = form::get_mut(objects, arena, owner) {
             form.dirty = true;
@@ -351,20 +346,22 @@ pub(crate) fn image_item_content<'a>(
         b"Ljavax/microedition/lcdui/Image;",
     )?;
     let alt_slot = instance_field_slot(program, class, b"altText", b"Ljava/lang/String;")?;
-    let surface = match fields.get(img_slot).copied() {
-        Some(Value::Object(img_id)) => {
+    let surface = fields
+        .get(img_slot)
+        .copied()
+        .and_then(crate::profile::vm::decode_ref_field)
+        .and_then(|img_id| {
             let object = heap_object(objects, img_id)?;
             let (tag, slot) = crate::profile::vm::profile_handle(&object.body)?;
             (tag == crate::profile::vm::TAG_IMAGE)
                 .then(|| arena.image(slot).map(|img| img.surface()))
                 .flatten()
-        }
-        _ => None,
-    };
-    let alt = match fields.get(alt_slot).copied() {
-        Some(Value::Object(str_id)) => form::string(objects, Some(str_id)),
-        _ => None,
-    };
+        });
+    let alt = fields
+        .get(alt_slot)
+        .copied()
+        .and_then(crate::profile::vm::decode_ref_field)
+        .and_then(|str_id| form::string(objects, Some(str_id)));
     Some((surface, alt))
 }
 
@@ -375,8 +372,12 @@ pub(crate) fn spacer_height(
 ) -> Option<u32> {
     let (class, fields) = is_instance_of(&program.class_environment, objects, id, SPACER_NAME)?;
     let height_slot = instance_field_slot(program, class, b"minHeight", b"I")?;
-    match fields.get(height_slot).copied() {
-        Some(Value::Int(h)) if h >= 0 => Some(h as u32),
+    match fields
+        .get(height_slot)
+        .copied()
+        .map(crate::profile::vm::decode_int_field)
+    {
+        Some(h) if h >= 0 => Some(h as u32),
         _ => Some(0),
     }
 }
@@ -392,16 +393,30 @@ pub(crate) fn custom_item_info(
     let h_slot = instance_field_slot(program, class, b"_kiloxH", b"I")?;
     let measured_slot = instance_field_slot(program, class, b"_kiloxMeasured", b"Z")?;
     let dirty_slot = instance_field_slot(program, class, b"_kiloxDirty", b"Z")?;
-    let width = match fields.get(w_slot).copied() {
-        Some(Value::Int(w)) if w > 0 => w as u32,
+    let width = match fields
+        .get(w_slot)
+        .copied()
+        .map(crate::profile::vm::decode_int_field)
+    {
+        Some(w) if w > 0 => w as u32,
         _ => 0,
     };
-    let height = match fields.get(h_slot).copied() {
-        Some(Value::Int(h)) if h > 0 => h as u32,
+    let height = match fields
+        .get(h_slot)
+        .copied()
+        .map(crate::profile::vm::decode_int_field)
+    {
+        Some(h) if h > 0 => h as u32,
         _ => 0,
     };
-    let measured = matches!(fields.get(measured_slot).copied(), Some(Value::Int(v)) if v != 0);
-    let dirty = matches!(fields.get(dirty_slot).copied(), Some(Value::Int(v)) if v != 0);
+    let measured = fields
+        .get(measured_slot)
+        .copied()
+        .is_some_and(|raw| crate::profile::vm::decode_int_field(raw) != 0);
+    let dirty = fields
+        .get(dirty_slot)
+        .copied()
+        .is_some_and(|raw| crate::profile::vm::decode_int_field(raw) != 0);
     Some(CustomItemInfo {
         width,
         height,
@@ -420,10 +435,8 @@ pub(crate) fn set_custom_item_dirty(
     let Some(info) = custom_item_info(program, objects, id) else {
         return;
     };
-    if let Some(fields) = heap_object_mut(objects, id).and_then(ObjectRecord::instance_fields_mut) {
-        if let Some(slot) = fields.get_mut(info.dirty_slot) {
-            *slot = Value::Int(i32::from(dirty));
-        }
+    if let Some(record) = heap_object_mut(objects, id) {
+        record.set_instance_int(info.dirty_slot, i32::from(dirty));
     }
 }
 
@@ -435,10 +448,10 @@ pub(crate) fn string_item_text<'a>(
     let (class, fields) =
         is_instance_of(&program.class_environment, objects, id, STRING_ITEM_NAME)?;
     let slot = instance_field_slot(program, class, b"text", b"Ljava/lang/String;")?;
-    let text_id = match fields.get(slot).copied() {
-        Some(Value::Object(str_id)) => Some(str_id),
-        _ => None,
-    };
+    let text_id = fields
+        .get(slot)
+        .copied()
+        .and_then(crate::profile::vm::decode_ref_field);
     Some(form::string(objects, text_id))
 }
 
@@ -451,18 +464,19 @@ pub(crate) fn text_field_info<'a>(
     let text_slot = instance_field_slot(program, class, b"text", b"Ljava/lang/String;")?;
     let max_slot = instance_field_slot(program, class, b"maxSize", b"I")?;
     let constraints_slot = instance_field_slot(program, class, b"constraints", b"I")?;
-    let text_id = match fields.get(text_slot).copied() {
-        Some(Value::Object(str_id)) => Some(str_id),
-        _ => None,
-    };
-    let max_size = match fields.get(max_slot).copied() {
-        Some(Value::Int(v)) if v > 0 => v as usize,
+    let text_id = fields
+        .get(text_slot)
+        .copied()
+        .and_then(crate::profile::vm::decode_ref_field);
+    let max_size = match fields
+        .get(max_slot)
+        .copied()
+        .map(crate::profile::vm::decode_int_field)
+    {
+        Some(v) if v > 0 => v as usize,
         _ => return None,
     };
-    let constraints = match fields.get(constraints_slot).copied() {
-        Some(Value::Int(v)) => v,
-        _ => return None,
-    };
+    let constraints = crate::profile::vm::decode_int_field(*fields.get(constraints_slot)?);
     Some(TextFieldInfo {
         text: form::string(objects, text_id),
         max_size,
@@ -481,14 +495,11 @@ pub(crate) fn write_text_field_string(
     let Some(slot) = text_field_info(program, objects, id).map(|info| info.text_slot) else {
         return false;
     };
-    let Some(fields) = heap_object_mut(objects, id).and_then(ObjectRecord::instance_fields_mut)
-    else {
+    if !heap_object_mut(objects, id)
+        .is_some_and(|record| record.set_instance_ref(slot, Some(text_id)))
+    {
         return false;
-    };
-    let Some(cell) = fields.get_mut(slot) else {
-        return false;
-    };
-    *cell = Value::Object(text_id);
+    }
     if let Some(owner) = form::item_owner(objects, id) {
         if let Some(form) = form::get_mut(objects, arena, owner) {
             form.dirty = true;

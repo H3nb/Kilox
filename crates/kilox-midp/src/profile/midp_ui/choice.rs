@@ -8,7 +8,7 @@ use crate::graphics::image::RasterImage;
 use crate::profile::extensions::*;
 use crate::profile::vm::{
     heap_object, heap_object_mut, profile_handle, ClassEnvironment, ClassId, IntMachine,
-    IntProgram, MidpObjectArena, ObjectBody, ObjectId, ObjectRecord, Value, TAG_IMAGE,
+    IntProgram, MidpObjectArena, ObjectBody, ObjectId, ObjectRecord, TAG_IMAGE,
 };
 
 pub(super) const CHOICE_GROUP_NAME: &[u8] = b"javax/microedition/lcdui/ChoiceGroup";
@@ -118,23 +118,23 @@ fn instance_field_slot(
 fn object_field(
     program: &IntProgram,
     class: ClassId,
-    fields: &[Value],
+    fields: &[u64],
     name: &[u8],
     descriptor: &[u8],
 ) -> Option<ObjectId> {
     let slot = instance_field_slot(program, class, name, descriptor)?;
-    match fields.get(slot).copied() {
-        Some(Value::Object(id)) => Some(id),
-        _ => None,
-    }
+    fields
+        .get(slot)
+        .copied()
+        .and_then(crate::profile::vm::decode_ref_field)
 }
 
-fn int_field(program: &IntProgram, class: ClassId, fields: &[Value], name: &[u8]) -> Option<i32> {
+fn int_field(program: &IntProgram, class: ClassId, fields: &[u64], name: &[u8]) -> Option<i32> {
     let slot = instance_field_slot(program, class, name, b"I")?;
-    match fields.get(slot).copied() {
-        Some(Value::Int(v)) => Some(v),
-        _ => None,
-    }
+    fields
+        .get(slot)
+        .copied()
+        .map(crate::profile::vm::decode_int_field)
 }
 
 fn reference_array(objects: &[ObjectRecord], id: ObjectId) -> Option<&[ObjectId]> {

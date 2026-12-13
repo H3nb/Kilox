@@ -13,10 +13,10 @@ pub fn heap_memory(machine: &IntMachine) -> (i64, i64) {
         slots.saturating_add(
             machine
                 .profile_instance_fields(object.id)
-                .map_or(0, <[Value]>::len),
+                .map_or(0, <[u64]>::len),
         )
     });
-    let value_bytes = std::mem::size_of::<Value>();
+    let value_bytes = std::mem::size_of::<u64>();
     let record_bytes = std::mem::size_of::<ObjectRecord>();
     let (audio_capacity, audio_used) = machine.profile.audio_memory(&machine.objects);
     let quotas = [

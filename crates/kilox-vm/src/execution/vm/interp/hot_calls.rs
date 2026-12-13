@@ -9,9 +9,9 @@ use super::heap::ObjectHeap;
 use super::hot_helpers::{self, HotMonitorContext};
 use super::hot_ops::{self, HotMethod, LeafPattern, NO_INIT_CLASS};
 use super::{
-    distinct_objects_mut, monitors, runtime_value_assignable, uses_implicit_monitor, CallKind,
-    CallSiteIc, CallSiteProgram, ClassId, IntFrame, IntMachine, IntProgram, ObjectBody, ObjectId,
-    Value,
+    decode_field_kind, decode_int_field, decode_ref_field, distinct_objects_mut, encode_int_field,
+    monitors, runtime_value_assignable, uses_implicit_monitor, CallKind, CallSiteIc,
+    CallSiteProgram, ClassId, IntFrame, IntMachine, IntProgram, ObjectBody, ObjectId, Value,
 };
 
 /// 2-slot register-held MRU cache for `ObjectId -> ObjectHeap` index lookups.
@@ -148,15 +148,11 @@ fn exec_sync_ref_array_at(
         return None;
     }
     let fields = objects[obj_idx].instance_fields()?;
-    let Value::Int(count) = *fields.get(count_slot as usize)? else {
-        return None;
-    };
+    let count = decode_int_field(*fields.get(count_slot as usize)?);
     if index >= count {
         return None;
     }
-    let Value::Object(arr_id) = *fields.get(array_slot as usize)? else {
-        return None;
-    };
+    let arr_id = decode_ref_field(*fields.get(array_slot as usize)?)?;
     let arr_idx = obj_cache.lookup(objects, arr_id)?;
     let ObjectBody::ReferenceArray(elems) = &objects[arr_idx].body else {
         return None;
@@ -180,18 +176,12 @@ fn exec_sync_byte_stream_read(
 ) -> Option<Value> {
     let (buf_id, pos) = {
         let fields = objects[obj_idx].instance_fields()?;
-        let Value::Int(pos) = *fields.get(pos_slot as usize)? else {
-            return None;
-        };
-        let Value::Int(count) = *fields.get(count_slot as usize)? else {
-            return None;
-        };
+        let pos = decode_int_field(*fields.get(pos_slot as usize)?);
+        let count = decode_int_field(*fields.get(count_slot as usize)?);
         if pos < 0 || pos >= count {
             return None;
         }
-        let Value::Object(buf_id) = *fields.get(buf_slot as usize)? else {
-            return None;
-        };
+        let buf_id = decode_ref_field(*fields.get(buf_slot as usize)?)?;
         (buf_id, pos)
     };
     let arr_idx = obj_cache.lookup(objects, buf_id)?;
@@ -205,7 +195,7 @@ fn exec_sync_byte_stream_read(
         *bytes.get(pos as usize)?
     };
     let fields = objects[obj_idx].instance_fields_mut()?;
-    fields[pos_slot as usize] = Value::Int(pos + 1);
+    fields[pos_slot as usize] = encode_int_field(pos + 1);
     Some(Value::Int(i32::from(byte as u8)))
 }
 
@@ -222,13 +212,18 @@ fn exec_sync_char_buf_append(
         let Some(fields) = objects[obj_idx].instance_fields() else {
             return false;
         };
-        let Some(&Value::Int(len)) = fields.get(len_slot as usize) else {
+        let Some(&raw_len) = fields.get(len_slot as usize) else {
             return false;
         };
+        let len = decode_int_field(raw_len);
         if len < 0 {
             return false;
         }
-        let Some(&Value::Object(arr_id)) = fields.get(chars_slot as usize) else {
+        let Some(arr_id) = fields
+            .get(chars_slot as usize)
+            .copied()
+            .and_then(decode_ref_field)
+        else {
             return false;
         };
         (arr_id, len)
@@ -249,7 +244,7 @@ fn exec_sync_char_buf_append(
         return false;
     };
     *slot = ch as u16;
-    fields[len_slot as usize] = Value::Int(len + 1);
+    fields[len_slot as usize] = encode_int_field(len + 1);
     true
 }
 
@@ -267,19 +262,24 @@ fn exec_sync_byte_buf_write(
         let Some(fields) = objects[obj_idx].instance_fields() else {
             return false;
         };
-        let Some(&Value::Int(closed)) = fields.get(closed_slot as usize) else {
+        let Some(&raw_closed) = fields.get(closed_slot as usize) else {
             return false;
         };
-        if closed != 0 {
+        if decode_int_field(raw_closed) != 0 {
             return false;
         }
-        let Some(&Value::Int(count)) = fields.get(count_slot as usize) else {
+        let Some(&raw_count) = fields.get(count_slot as usize) else {
             return false;
         };
+        let count = decode_int_field(raw_count);
         if count < 0 {
             return false;
         }
-        let Some(&Value::Object(arr_id)) = fields.get(buf_slot as usize) else {
+        let Some(arr_id) = fields
+            .get(buf_slot as usize)
+            .copied()
+            .and_then(decode_ref_field)
+        else {
             return false;
         };
         (arr_id, count)
@@ -300,7 +300,7 @@ fn exec_sync_byte_buf_write(
         return false;
     };
     *slot = value as i8;
-    fields[count_slot as usize] = Value::Int(count + 1);
+    fields[count_slot as usize] = encode_int_field(count + 1);
     true
 }
 
@@ -365,6 +365,7 @@ pub(super) fn try_inline_leaf_call(
         LeafPattern::GetField {
             slot,
             owner_class,
+            kind,
             sync,
         } => {
             if remaining < 4 || !receiver_matches_owner(program, receiver_class, owner_class) {
@@ -373,8 +374,8 @@ pub(super) fn try_inline_leaf_call(
             if sync && !leaf_monitor_ok(objects, obj_idx, monitor_ctx) {
                 return None;
             }
-            let val = *objects[obj_idx].instance_fields()?.get(slot as usize)?;
-            stack[start] = val;
+            let raw = *objects[obj_idx].instance_fields()?.get(slot as usize)?;
+            stack[start] = decode_field_kind(kind, raw);
             *sp = start + 1;
             Some(4)
         }
