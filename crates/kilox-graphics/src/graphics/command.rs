@@ -82,6 +82,7 @@ impl GraphicsState {
             transform,
             top_left: Point { x, y },
             clip: self.physical_clip(),
+            cache_key: None,
         }))
     }
 }

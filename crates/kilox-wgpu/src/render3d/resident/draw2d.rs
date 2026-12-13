@@ -17,11 +17,15 @@ use super::{
 };
 
 mod blit;
+mod quads;
 mod shapes;
+mod sprite_cache;
 
-use blit::{transform_code, Blit, Image};
+use blit::{prepare_blit, submit_image, Blit, Image};
+use quads::Quads;
+use shapes::shape_command;
 pub(super) use shapes::Bounds;
-use shapes::{command_words, shape_command};
+use sprite_cache::SpriteCache;
 
 pub(super) enum SubmitOutcome {
     Drawn,
@@ -32,7 +36,9 @@ pub(super) enum SubmitOutcome {
 #[derive(Default)]
 pub(super) struct Draw2d {
     pub(super) fills: Fills,
+    quads: Quads,
     blit: Blit,
+    sprites: SpriteCache,
     text: Option<Text>,
 }
 
@@ -79,40 +85,9 @@ impl<'a> Prepared<'a> {
                 source,
                 transform,
                 top_left,
+                cache_key,
                 ..
-            } => {
-                let Some(transform) = transform_code(transform) else {
-                    return Ok(None);
-                };
-                if source.origin.x < 0
-                    || source.origin.y < 0
-                    || i64::from(source.origin.x) + i64::from(source.width)
-                        > i64::from(image.dimensions().0)
-                    || i64::from(source.origin.y) + i64::from(source.height)
-                        > i64::from(image.dimensions().1)
-                {
-                    return Err(RenderError3d::TargetMismatch);
-                }
-                let (width, height) = if transform % 2 == 0 {
-                    (source.width, source.height)
-                } else {
-                    (source.height, source.width)
-                };
-                let bounds = Bounds::from_size(
-                    (i64::from(top_left.x), i64::from(top_left.y)),
-                    i64::from(width),
-                    i64::from(height),
-                );
-                Some(bounds.clip(area).map_or(Self::Empty, |area| {
-                    Self::Image(Image {
-                        area,
-                        image,
-                        source,
-                        transform,
-                        origin: top_left,
-                    })
-                }))
-            }
+            } => return prepare_blit(area, image, source, transform, top_left, cache_key),
             DrawCommand2d::DrawText {
                 units,
                 font,
@@ -139,13 +114,63 @@ impl Draw2d {
     pub(super) fn attachment_bytes(&self) -> u64 {
         self.blit.texture.as_ref().map_or(0, |texture| {
             u64::from(texture.width()) * u64::from(texture.height()) * 4
-        }) + self.text.as_ref().map_or(0, Text::attachment_bytes)
+        }) + self.sprites.attachment_bytes()
+            + self.text.as_ref().map_or(0, Text::attachment_bytes)
+    }
+
+    pub(super) fn has_pending_batches(&self) -> bool {
+        !self.fills.is_empty() || self.quads.has_pending()
+    }
+
+    pub(super) fn discard_pending_batches(&mut self) {
+        self.fills.discard();
+        self.quads.discard_pending();
+    }
+
+    pub(super) fn flush_quads_into(
+        &mut self,
+        gpu: &Gpu,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &Attachments,
+    ) -> Result<bool, RenderError3d> {
+        self.quads.flush_into(gpu, encoder, target)
+    }
+
+    #[cfg(test)]
+    pub(super) fn sprite_cache_uploads(&self) -> u64 {
+        self.sprites.uploads()
+    }
+
+    #[cfg(test)]
+    pub(super) fn sprite_cache_len(&self) -> usize {
+        self.sprites.len()
+    }
+
+    #[cfg(test)]
+    pub(super) fn quad_passes_recorded(&self) -> u64 {
+        self.quads.passes_recorded()
+    }
+
+    pub(super) fn retain_sprites(&mut self, live: &mut dyn FnMut(u64) -> bool) {
+        self.sprites.retain(live);
+    }
+
+    pub(super) fn remove_sprite(&mut self, owner: u64) {
+        self.sprites.remove(owner);
+    }
+
+    pub(super) fn invalidate(&mut self) {
+        self.fills.discard();
+        self.quads.invalidate();
+        self.sprites.clear();
+        self.blit.reset_shelf();
     }
 
     pub(super) fn upload_pending(&mut self, gpu: &Gpu) {
         if let Some(text) = &mut self.text {
             text.upload_pending(gpu);
         }
+        self.quads.upload_pending(gpu);
         self.blit.reset_shelf();
     }
 
@@ -160,6 +185,9 @@ impl Draw2d {
     ) -> Result<SubmitOutcome, RenderError3d> {
         if let Prepared::Shape { area, params } = command {
             if params[1] == 4 && params[2] >> 24 == 255 {
+                if self.quads.has_pending() {
+                    self.quads.flush_into(gpu, encoder, working)?;
+                }
                 if *fills_used && self.fills.is_empty() {
                     return Ok(SubmitOutcome::NeedsFlush);
                 }
@@ -174,6 +202,9 @@ impl Draw2d {
             if self.fills.flush_into(gpu, encoder, working)? {
                 *fills_used = true;
             }
+        }
+        if !matches!(command, Prepared::Image(_)) && self.quads.has_pending() {
+            self.quads.flush_into(gpu, encoder, working)?;
         }
         match command {
             Prepared::Empty => {}
@@ -194,38 +225,16 @@ impl Draw2d {
                 )?;
             }
             Prepared::Image(image) => {
-                let max = gpu.device.limits().max_texture_dimension_2d;
-                if image.source.width > max || image.source.height > max {
-                    return Ok(SubmitOutcome::Fallback);
-                }
-                if composite.needs_flush() {
-                    return Ok(SubmitOutcome::NeedsFlush);
-                }
-                let Some((ox, oy, translucent)) = self.blit.try_upload(gpu, image)? else {
-                    return Ok(SubmitOutcome::NeedsFlush);
-                };
-                let mut params = command_words(
-                    12,
-                    image.transform,
-                    0,
-                    [
-                        image.origin.x as f32,
-                        image.origin.y as f32,
-                        image.source.width as f32,
-                        image.source.height as f32,
-                    ],
-                    [ox as f32, oy as f32, 0.0, 0.0],
-                );
-                params[0] = working.size.scale;
-                composite.command(
+                return submit_image(
                     gpu,
                     encoder,
                     working,
-                    image.area,
-                    self.blit.texture.as_ref(),
-                    translucent,
-                    params,
-                )?;
+                    composite,
+                    &mut self.blit,
+                    &mut self.sprites,
+                    &mut self.quads,
+                    image,
+                );
             }
             Prepared::Text {
                 area,
@@ -276,61 +285,17 @@ impl Draw2d {
         top_left: Point,
         clip: Rect,
     ) -> Result<SubmitOutcome, RenderError3d> {
-        let Some(code) = transform_code(transform) else {
-            return Ok(SubmitOutcome::Fallback);
-        };
-        if source_rect.origin.x < 0
-            || source_rect.origin.y < 0
-            || i64::from(source_rect.origin.x) + i64::from(source_rect.width)
-                > i64::from(source_logical.0)
-            || i64::from(source_rect.origin.y) + i64::from(source_rect.height)
-                > i64::from(source_logical.1)
-        {
-            return Err(RenderError3d::TargetMismatch);
-        }
-        let Some(clip_area) = geometry::area(
-            dest.size.logical,
+        blit::blit_hd(
+            gpu,
+            encoder,
+            dest,
+            composite,
+            source_tex,
+            source_logical,
+            source_rect,
+            transform,
+            top_left,
             clip,
-            Viewport3d::full(dest.size.logical.0, dest.size.logical.1),
-            None,
-        ) else {
-            return Ok(SubmitOutcome::Drawn);
-        };
-        let (dw, dh) = if code % 2 == 0 {
-            (source_rect.width, source_rect.height)
-        } else {
-            (source_rect.height, source_rect.width)
-        };
-        let Some(area) = Bounds::from_size(
-            (i64::from(top_left.x), i64::from(top_left.y)),
-            i64::from(dw),
-            i64::from(dh),
         )
-        .clip(clip_area) else {
-            return Ok(SubmitOutcome::Drawn);
-        };
-        if composite.needs_flush() {
-            return Ok(SubmitOutcome::NeedsFlush);
-        }
-        let mut params = command_words(
-            13,
-            code,
-            0,
-            [
-                top_left.x as f32,
-                top_left.y as f32,
-                source_rect.width as f32,
-                source_rect.height as f32,
-            ],
-            [
-                source_rect.origin.x as f32,
-                source_rect.origin.y as f32,
-                0.0,
-                0.0,
-            ],
-        );
-        params[0] = dest.size.scale;
-        composite.command(gpu, encoder, dest, area, Some(source_tex), true, params)?;
-        Ok(SubmitOutcome::Drawn)
     }
 }

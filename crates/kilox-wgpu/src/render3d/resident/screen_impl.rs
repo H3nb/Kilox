@@ -35,9 +35,9 @@ impl ResidentScreen for WgpuRenderer3d {
         if self
             .resident
             .as_ref()
-            .is_some_and(|screen| screen.fills_owner.is_some())
+            .is_some_and(|screen| screen.batch_owner.is_some())
         {
-            self.flush_fills_only()?;
+            self.flush_2d_batches()?;
         }
         self.ensure_screen(cpu)?;
         self.run_batched(|gpu, screen| {
@@ -76,9 +76,9 @@ impl ResidentScreen for WgpuRenderer3d {
         if self
             .resident
             .as_ref()
-            .is_some_and(|screen| screen.fills_owner != Some(owner))
+            .is_some_and(|screen| screen.batch_owner != Some(owner))
         {
-            self.flush_fills_only()?;
+            self.flush_2d_batches()?;
         }
         {
             let screen = self
@@ -117,8 +117,8 @@ impl ResidentScreen for WgpuRenderer3d {
         })?;
         if drawn {
             if let Some(screen) = &mut self.resident {
-                if !screen.draw2d.fills.is_empty() {
-                    screen.fills_owner = Some(owner);
+                if screen.draw2d.has_pending_batches() {
+                    screen.batch_owner = Some(owner);
                 }
             }
         }
@@ -183,7 +183,7 @@ impl ResidentScreen for WgpuRenderer3d {
             return Ok(true);
         };
         self.flush_resident_3d_draws()?;
-        self.flush_fills_only()?;
+        self.flush_2d_batches()?;
         let has_matching = self
             .resident
             .as_ref()
@@ -232,11 +232,12 @@ impl ResidentScreen for WgpuRenderer3d {
 
     fn invalidate_offscreen(&mut self, owner: u64) {
         if let Some(screen) = &mut self.resident {
-            if screen.fills_owner == Some(owner) {
-                screen.draw2d.fills.discard();
-                screen.fills_owner = None;
+            if screen.batch_owner == Some(owner) {
+                screen.draw2d.discard_pending_batches();
+                screen.batch_owner = None;
             }
             screen.offscreen.remove(owner);
+            screen.draw2d.remove_sprite(owner);
         }
     }
 
@@ -244,6 +245,7 @@ impl ResidentScreen for WgpuRenderer3d {
         let _ = self.submit_batch();
         if let Some(screen) = &mut self.resident {
             screen.offscreen.retain(live);
+            screen.draw2d.retain_sprites(live);
         }
     }
 
@@ -331,7 +333,7 @@ impl ResidentScreen for WgpuRenderer3d {
         };
         self.ensure_screen(cpu)?;
         self.flush_resident_3d_draws()?;
-        self.flush_fills_only()?;
+        self.flush_2d_batches()?;
         if self
             .resident
             .as_ref()
@@ -361,7 +363,7 @@ impl ResidentScreen for WgpuRenderer3d {
     fn publish(&mut self, cpu: &Surface) -> Result<(), RenderError3d> {
         self.ensure_screen(cpu)?;
         self.flush_resident_3d_draws()?;
-        self.flush_fills_only()?;
+        self.flush_2d_batches()?;
         {
             let screen = self
                 .resident
@@ -481,14 +483,14 @@ impl ResidentScreen for WgpuRenderer3d {
     fn invalidate_color(&mut self) {
         let _ = self.flush_resident_3d_draws();
         if let Some(screen) = &mut self.resident {
-            if screen.fills_owner.is_none() {
-                screen.draw2d.fills.discard();
+            if screen.batch_owner.is_none() {
+                screen.draw2d.discard_pending_batches();
             }
         }
         if self
             .resident
             .as_ref()
-            .is_some_and(|screen| screen.encoder.is_some())
+            .is_some_and(|screen| screen.encoder.is_some() || screen.draw2d.has_pending_batches())
         {
             let _ = self.submit_batch();
         }

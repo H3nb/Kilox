@@ -102,6 +102,8 @@ pub enum DrawCommand2d<'a> {
         /// Top-left of the transformed region before destination clipping.
         top_left: Point,
         clip: Rect,
+        /// Optional `(owner_id, revision)` identity for static GPU sprite caching.
+        cache_key: Option<(u64, u64)>,
     },
     DrawText {
         units: &'a [u16],

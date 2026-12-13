@@ -22,6 +22,8 @@ mod hd_tests;
 #[cfg(test)]
 mod resident_2d_tests;
 #[cfg(test)]
+mod resident_sprite_tests;
+#[cfg(test)]
 mod resident_tests;
 #[cfg(test)]
 mod tests;

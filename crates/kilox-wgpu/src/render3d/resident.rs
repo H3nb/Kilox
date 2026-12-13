@@ -58,7 +58,7 @@ impl WgpuRenderer3d {
             composite,
             draw2d: Draw2d::default(),
             offscreen: OffscreenPool::default(),
-            fills_owner: None,
+            batch_owner: None,
             fills_used: false,
             encoder: None,
             mipmaps,
@@ -88,8 +88,8 @@ impl WgpuRenderer3d {
                 .seeded;
         if needs_recreate {
             if let Some(screen) = &mut self.resident {
-                if screen.fills_owner.is_none() {
-                    screen.draw2d.fills.discard();
+                if screen.batch_owner.is_none() {
+                    screen.draw2d.discard_pending_batches();
                 }
             }
         }
@@ -128,11 +128,11 @@ impl WgpuRenderer3d {
         Ok(())
     }
 
-    fn flush_fills_into_encoder(gpu: &Gpu, screen: &mut Screen) -> Result<(), RenderError3d> {
-        if screen.draw2d.fills.is_empty() {
+    fn flush_2d_batches_into_encoder(gpu: &Gpu, screen: &mut Screen) -> Result<(), RenderError3d> {
+        if !screen.draw2d.has_pending_batches() {
             return Ok(());
         }
-        let target = match screen.fills_owner {
+        let target = match screen.batch_owner {
             Some(owner) => screen.offscreen.get(owner),
             None => screen.working.as_ref(),
         };
@@ -141,14 +141,15 @@ impl WgpuRenderer3d {
             if screen.draw2d.fills.flush_into(gpu, encoder, target)? {
                 screen.fills_used = true;
             }
+            screen.draw2d.flush_quads_into(gpu, encoder, target)?;
         } else {
-            screen.draw2d.fills.discard();
+            screen.draw2d.discard_pending_batches();
         }
-        screen.fills_owner = None;
+        screen.batch_owner = None;
         Ok(())
     }
 
-    fn flush_fills_only(&mut self) -> Result<(), RenderError3d> {
+    fn flush_2d_batches(&mut self) -> Result<(), RenderError3d> {
         let needs_submit = self
             .resident
             .as_ref()
@@ -157,12 +158,12 @@ impl WgpuRenderer3d {
             self.submit_batch()?;
         }
         if let Some(screen) = &mut self.resident {
-            Self::flush_fills_into_encoder(&self.gpu, screen)?;
+            Self::flush_2d_batches_into_encoder(&self.gpu, screen)?;
         }
         Ok(())
     }
 
-    fn submit_batch(&mut self) -> Result<(), RenderError3d> {
+    pub(super) fn submit_batch(&mut self) -> Result<(), RenderError3d> {
         self.flush_pending_draws()?;
         let Some(screen) = &mut self.resident else {
             return Ok(());
@@ -178,7 +179,7 @@ impl WgpuRenderer3d {
             }
             screen.fills_used = false;
         }
-        Self::flush_fills_into_encoder(&self.gpu, screen)?;
+        Self::flush_2d_batches_into_encoder(&self.gpu, screen)?;
         screen.composite.upload_pending(&self.gpu);
         screen.draw2d.upload_pending(&self.gpu);
         if let Some(encoder) = screen.encoder.take() {
@@ -253,7 +254,7 @@ impl WgpuRenderer3d {
             return Ok(false);
         }
         self.flush_resident_3d_draws()?;
-        self.flush_fills_only()?;
+        self.flush_2d_batches()?;
         if self
             .resident
             .as_ref()
@@ -302,7 +303,7 @@ impl WgpuRenderer3d {
             return Ok(false);
         }
         self.flush_resident_3d_draws()?;
-        self.flush_fills_only()?;
+        self.flush_2d_batches()?;
         {
             let screen = self
                 .resident

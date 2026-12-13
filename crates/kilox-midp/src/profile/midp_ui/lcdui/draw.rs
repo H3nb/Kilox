@@ -54,6 +54,15 @@ pub(super) fn shape(call: LcduiCall, arguments: &[Value]) -> Result<Shape2d, Exe
     })
 }
 
+pub(super) fn cached_image_blit<'a>(
+    call: LcduiCall,
+    owner: u64,
+    image: &'a RasterImage,
+    arguments: &[Value],
+) -> Result<SurfaceBlit<'a>, NativeFault> {
+    Ok(image_blit(call, image, arguments)?.with_cache_key(Some((owner, image.version()))))
+}
+
 pub(super) fn image_blit<'a>(
     call: LcduiCall,
     image: &'a RasterImage,
@@ -78,6 +87,7 @@ pub(super) fn image_blit<'a>(
                 y: int(arguments[7]),
             },
             anchor: ImageAnchor::try_from(int(arguments[8])).map_err(graphics_error)?,
+            cache_key: None,
         }),
         _ => Err(ExecutionError::UnsupportedClassOperation.into()),
     }

@@ -158,7 +158,8 @@ pub fn with_image_blit(
             ui.draw_screen_blit(
                 profile.renderer_3d.as_deref_mut(),
                 state,
-                SurfaceBlit::image(source.surface(), transform, origin, anchor),
+                SurfaceBlit::image(source.surface(), transform, origin, anchor)
+                    .with_cache_key(Some((source_id.0, source.version()))),
             )?;
         }
         GraphicsTarget::Image(target_id) => {

@@ -16,6 +16,7 @@ pub(crate) struct SurfaceBlit<'a> {
     pub transform: ImageTransform,
     pub destination: Point,
     pub anchor: ImageAnchor,
+    pub cache_key: Option<(u64, u64)>,
 }
 
 impl<'a> SurfaceBlit<'a> {
@@ -37,7 +38,13 @@ impl<'a> SurfaceBlit<'a> {
                 width: width as i32,
                 height: height as i32,
             },
+            cache_key: None,
         }
+    }
+
+    pub fn with_cache_key(mut self, cache_key: Option<(u64, u64)>) -> Self {
+        self.cache_key = cache_key;
+        self
     }
 
     pub fn draw(&self, graphics: &mut Graphics<'_>) -> Result<(), NativeFault> {
@@ -111,7 +118,7 @@ impl UiState {
             renderer,
             state,
             |state| {
-                state
+                let mut command = state
                     .region_command(
                         blit.image,
                         blit.region,
@@ -119,7 +126,11 @@ impl UiState {
                         blit.destination,
                         blit.anchor,
                     )
-                    .map_err(graphics_error)
+                    .map_err(graphics_error)?;
+                if let Some(DrawCommand2d::BlitSurface { cache_key, .. }) = &mut command {
+                    *cache_key = blit.cache_key;
+                }
+                Ok(command)
             },
             |mut graphics| blit.draw(&mut graphics),
         )

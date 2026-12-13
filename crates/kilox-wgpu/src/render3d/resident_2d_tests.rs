@@ -52,6 +52,7 @@ fn hd_blit_rotates_mirrors_and_blends_exactly_inside_scissor() {
                 transform: ImageTransform2d::MirrorRotate90,
                 top_left: Point { x: 3, y: 2 },
                 clip: rect(3, 3, 4, 4),
+                cache_key: None,
             }
         )
         .unwrap());
@@ -565,6 +566,7 @@ fn batched_mixed_2d_shapes_blits_and_outlined_text_preserve_order_across_frames(
                     transform: ImageTransform2d::Identity,
                     top_left: Point { x: 10, y: 10 },
                     clip: full,
+                    cache_key: None,
                 },
             )
             .unwrap());
@@ -577,6 +579,7 @@ fn batched_mixed_2d_shapes_blits_and_outlined_text_preserve_order_across_frames(
                     transform: ImageTransform2d::Identity,
                     top_left: Point { x: 30, y: 10 },
                     clip: full,
+                    cache_key: None,
                 },
             )
             .unwrap());

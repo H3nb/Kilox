@@ -169,8 +169,13 @@ impl ResidentScreen for MockScreen {
                 top_left,
                 clip,
                 transform,
+                cache_key,
             } => {
                 assert_eq!(image.dimensions(), (2, 2));
+                assert!(
+                    cache_key.is_some(),
+                    "MIDP CPU Image blits must provide a static-image cache key"
+                );
                 self.record(Event::Blit(source, top_left, clip, transform));
                 Ok(false)
             }

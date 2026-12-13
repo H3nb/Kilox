@@ -671,7 +671,9 @@ impl LcduiDispatchExt for IntMachine {
                         else {
                             unreachable!("validated Graphics")
                         };
-                        let image = draw::image_blit(call, source_image, &arguments[1..])?;
+                        let id = self.objects[source].id.0;
+                        let image =
+                            draw::cached_image_blit(call, id, source_image, &arguments[1..])?;
                         let ui = profile
                             .ui
                             .as_mut()

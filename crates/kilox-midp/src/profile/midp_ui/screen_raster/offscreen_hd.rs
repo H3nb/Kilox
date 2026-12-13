@@ -281,7 +281,7 @@ impl HdImageExt for IntMachine {
         if !dst_img.is_mutable() {
             return Ok(false);
         }
-        let Some(cmd) = state
+        let Some(mut cmd) = state
             .region_command(src_img.surface(), region, transform, destination, anchor)
             .map_err(graphics_error)?
         else {
@@ -310,6 +310,9 @@ impl HdImageExt for IntMachine {
                 )
                 .map_err(ExecutionError::from)?
         } else {
+            if let DrawCommand2d::BlitSurface { cache_key, .. } = &mut cmd {
+                *cache_key = Some((source_id.0, src_img.version()));
+            }
             screen
                 .submit_offscreen_2d(target_id.0, dst_img.surface(), &cmd)
                 .map_err(ExecutionError::from)?

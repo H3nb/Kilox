@@ -369,6 +369,12 @@ impl Renderer3d for WgpuRenderer3d {
     fn retain_textures(&mut self, live: &mut dyn FnMut(u64) -> bool) {
         let _ = self.flush_pending_draws();
         self.textures.retain(live);
+        if self.resident.is_some() {
+            let _ = self.submit_batch();
+            if let Some(screen) = &mut self.resident {
+                screen.retain_sprites(live);
+            }
+        }
     }
 
     fn draw(

@@ -113,7 +113,7 @@ impl WgpuRenderer3d {
             .resident
             .as_ref()
             .ok_or(RenderError3d::BackendFailure)
-            .map(|screen| screen.encoder.is_some() || !screen.draw2d.fills.is_empty())?;
+            .map(|screen| screen.encoder.is_some() || screen.draw2d.has_pending_batches())?;
         if has_pending_2d {
             self.submit_batch()?;
         }

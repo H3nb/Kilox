@@ -59,7 +59,7 @@ pub(in crate::render3d) struct Screen {
     pub(super) composite: Composite,
     pub(super) draw2d: Draw2d,
     pub(super) offscreen: OffscreenPool,
-    pub(super) fills_owner: Option<u64>,
+    pub(super) batch_owner: Option<u64>,
     pub(super) fills_used: bool,
     pub(super) encoder: Option<wgpu::CommandEncoder>,
     pub(super) mipmaps: MipmapGenerator,
@@ -67,8 +67,8 @@ pub(in crate::render3d) struct Screen {
 
 impl Screen {
     pub fn invalidate(&mut self) {
-        self.draw2d.fills.discard();
-        self.fills_owner = None;
+        self.draw2d.invalidate();
+        self.batch_owner = None;
         self.fills_used = false;
         self.encoder = None;
         self.offscreen.clear();
@@ -79,6 +79,25 @@ impl Screen {
         if let Ok(mut frame) = self.frame.0.lock() {
             *frame = None;
         }
+    }
+
+    pub(in crate::render3d) fn retain_sprites(&mut self, live: &mut dyn FnMut(u64) -> bool) {
+        self.draw2d.retain_sprites(live);
+    }
+
+    #[cfg(test)]
+    pub(in crate::render3d) fn sprite_cache_uploads(&self) -> u64 {
+        self.draw2d.sprite_cache_uploads()
+    }
+
+    #[cfg(test)]
+    pub(in crate::render3d) fn sprite_cache_len(&self) -> usize {
+        self.draw2d.sprite_cache_len()
+    }
+
+    #[cfg(test)]
+    pub(in crate::render3d) fn quad_passes_recorded(&self) -> u64 {
+        self.draw2d.quad_passes_recorded()
     }
 }
 
