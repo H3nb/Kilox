@@ -221,6 +221,7 @@ pub(super) fn resolve(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<Na
 pub(super) fn list_allocation_need(
     id: NativeId,
     machine: &IntMachine,
+    stack: &kilox_vm::execution::ThreadStack,
     frame: &IntFrame,
     services: Option<&dyn SessionServiceHandler>,
 ) -> AllocationNeed {
@@ -232,7 +233,7 @@ pub(super) fn list_allocation_need(
     };
     let count = match id {
         NativeId::VfsListRoots => vfs.roots().len(),
-        NativeId::VfsList => local_string_read(machine, frame, 0)
+        NativeId::VfsList => local_string_read(machine, stack, frame, 0)
             .and_then(|url| VfsPath::parse_file_url(&url).ok())
             .and_then(|path| vfs.list(&path).ok())
             .map_or(0, |entries| entries.len()),
@@ -250,8 +251,13 @@ pub(super) fn string_allocation_need() -> AllocationNeed {
     AllocationNeed::String(MAX_VFS_URL_BYTES * 2)
 }
 
-fn local_string_read(machine: &IntMachine, frame: &IntFrame, slot: usize) -> Option<String> {
-    let val = native_api::frame_local(frame, slot)?;
+fn local_string_read(
+    machine: &IntMachine,
+    stack: &kilox_vm::execution::ThreadStack,
+    frame: &IntFrame,
+    slot: usize,
+) -> Option<String> {
+    let val = native_api::frame_local(stack, frame, slot)?;
     let text = native_api::string_units(machine, val).ok()?;
     Some(String::from_utf16_lossy(text))
 }

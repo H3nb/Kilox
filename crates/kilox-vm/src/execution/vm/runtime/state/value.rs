@@ -68,106 +68,40 @@ impl Value {
 // Rust's niche optimization packs `Option<Value>` into the same 16 bytes as `Value`.
 const _: () = assert!(std::mem::size_of::<Option<Value>>() == std::mem::size_of::<Value>());
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IntFrame {
     pub method: usize,
     pub position: usize,
     pub call_site_pc: Option<usize>,
     pub invocation_receiver: Option<ObjectId>,
     pub constructor_super_initialized: bool,
-    pub stack: Vec<Value>,
-    pub locals: Vec<Option<Value>>,
+    pub base_slot: usize,
+    pub stack_base: usize,
+    pub sp: usize,
 }
 
 impl IntFrame {
-    pub fn new_with_scratch(
-        method: usize,
-        program: &MethodProgram,
-        receiver: Option<Value>,
-        arguments: &[Value],
-        call_site_pc: Option<usize>,
-        scratch: Option<(Vec<Value>, Vec<Option<Value>>)>,
-    ) -> Self {
-        let invocation_receiver = receiver.map(|receiver| match receiver {
-            Value::Object(id) | Value::UninitializedObject(id) => id,
-            Value::Int(_) | Value::Long(_) | Value::Float(_) | Value::Double(_) | Value::Null => {
-                unreachable!("validated instance receiver")
-            }
-        });
-        let constructor_super_initialized = program.constructor && program.owner == ClassId::Object;
-        let (mut stack, mut locals) = scratch.unwrap_or_default();
-        stack.clear();
-        locals.clear();
-        locals.resize(program.max_locals, None);
-        let mut next = 0;
-        if let Some(receiver) = receiver {
-            locals[0] = Some(receiver);
-            next = 1;
-        }
-        for (parameter, value) in program.parameters.iter().zip(arguments.iter().copied()) {
-            locals[next] = Some(value);
-            if parameter.local_slots() == 2 {
-                locals[next + 1] = None;
-            }
-            next += parameter.local_slots();
-        }
-        Self {
-            method,
-            position: 0,
-            call_site_pc,
-            invocation_receiver,
-            constructor_super_initialized,
-            stack,
-            locals,
-        }
-    }
-
-    pub fn new(
-        method: usize,
-        program: &MethodProgram,
-        receiver: Option<Value>,
-        arguments: &[Value],
-        call_site_pc: Option<usize>,
-    ) -> Self {
-        Self::new_with_scratch(method, program, receiver, arguments, call_site_pc, None)
-    }
-
     pub fn method_id(&self) -> usize {
         self.method
     }
 
+    /// Immutable receiver identity for this instance activation, even if guest
+    /// code overwrites local slot zero after entry.
     pub fn invocation_receiver(&self) -> Option<ObjectId> {
         self.invocation_receiver
     }
 
-    /// Immutable receiver identity for this instance activation, even if guest
-    /// code overwrites local slot zero after entry.
-    pub fn operand_stack(&self) -> &[Value] {
-        &self.stack
+    /// Number of local variable slots allocated to this frame.
+    #[inline(always)]
+    pub fn local_slots(&self) -> usize {
+        self.stack_base.saturating_sub(self.base_slot)
     }
-    pub fn locals(&self) -> &[Option<Value>] {
-        &self.locals
-    }
-}
 
-pub fn invalidate_runtime_local_word(locals: &mut [Option<Value>], index: usize) {
-    if index > 0 && locals[index - 1].is_some_and(Value::is_wide) {
-        locals[index - 1] = None;
-    }
-    if locals[index].is_some_and(Value::is_wide) && index + 1 < locals.len() {
-        locals[index + 1] = None;
-    }
-    locals[index] = None;
-}
-
-pub fn store_runtime_local(locals: &mut [Option<Value>], index: usize, value: Value, width: usize) {
-    invalidate_runtime_local_word(locals, index);
-    if width == 2 {
-        invalidate_runtime_local_word(locals, index + 1);
-        locals[index] = Some(value);
-        locals[index + 1] = None;
-    } else {
-        locals[index] = Some(value);
+    /// Number of physical operand-stack slots currently live in this frame
+    /// (counting `Long`/`Double` as 2 slots).
+    #[inline(always)]
+    pub fn stack_words(&self) -> usize {
+        self.sp.saturating_sub(self.stack_base)
     }
 }
 
@@ -273,23 +207,6 @@ pub fn reference_identity(value: Value) -> Option<ObjectId> {
         | Value::Float(_)
         | Value::Double(_) => {
             unreachable!("verified reference comparison operands")
-        }
-    }
-}
-
-pub fn promote_reference(stack: &mut [Value], id: ObjectId) {
-    for value in stack {
-        if *value == Value::UninitializedObject(id) {
-            *value = Value::Object(id);
-        }
-    }
-}
-
-pub fn promote_frame_reference(frame: &mut IntFrame, id: ObjectId) {
-    promote_reference(&mut frame.stack, id);
-    for local in frame.locals.iter_mut().flatten() {
-        if *local == Value::UninitializedObject(id) {
-            *local = Value::Object(id);
         }
     }
 }

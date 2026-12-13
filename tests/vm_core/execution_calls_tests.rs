@@ -41,8 +41,8 @@ fn original_nested_invocations_select_descriptors_and_preserve_callers() {
     assert_eq!(vm.frames().len(), 1);
     assert_eq!(vm.step(), Step::Advanced { next_pc: 0 }); // invokestatic adjust(I)I
     assert_eq!(vm.frames().len(), 2);
-    assert_eq!(vm.frames()[0].operand_stack(), &[]); // caller argument transferred
-    assert_eq!(vm.frames()[1].locals(), &[Some(Value::Int(4))]);
+    assert_eq!(vm.frame_operand_stack(0).unwrap(), &[]); // caller argument transferred
+    assert_eq!(vm.frame_locals(1).unwrap(), &[Some(Value::Int(4))]);
     assert_eq!(vm.frame_pc(0), Some(4)); // caller resumes after the 3-byte invoke
     assert_eq!(vm.run(1), None);
     assert_eq!(vm.frames().len(), 2);
@@ -115,13 +115,13 @@ fn original_guest_state_graph_executes_and_is_inspectable_before_finish() {
     );
     assert_eq!(vm.frame_pc(3), Some(0)); // host stops before finish's first opcode
 
-    let Value::Object(parent) = vm.frames()[3].locals()[0].unwrap() else {
+    let Value::Object(parent) = vm.frame_local(3, 0).unwrap() else {
         panic!("finish parent is a guest object")
     };
-    let Value::Object(child) = vm.frames()[3].locals()[1].unwrap() else {
+    let Value::Object(child) = vm.frame_local(3, 1).unwrap() else {
         panic!("finish child is a guest object")
     };
-    let Value::Object(alias) = vm.frames()[3].locals()[2].unwrap() else {
+    let Value::Object(alias) = vm.frame_local(3, 2).unwrap() else {
         panic!("finish alias is a guest object")
     };
     assert_ne!(parent, child);
@@ -180,12 +180,12 @@ fn suspended_static_call_keeps_the_caller_prefix_and_local_slots() {
     assert_eq!(machine.frame_method_signature(1), signature);
     assert_eq!(machine.frame_pc(1), Some(2));
     assert_eq!(machine.frame_pc(0), Some(33));
-    assert_eq!(machine.frames()[0].operand_stack(), &[Value::Int(5)]);
+    assert_eq!(machine.frame_operand_stack(0).unwrap(), &[Value::Int(5)]);
     assert_eq!(
-        machine.frames()[0].locals(),
+        machine.frame_locals(0).unwrap(),
         &[Some(Value::Int(2)), Some(Value::Int(99))]
     );
-    assert_eq!(machine.frames()[1].locals(), &[Some(Value::Int(3))]);
+    assert_eq!(machine.frame_locals(1).unwrap(), &[Some(Value::Int(3))]);
     assert_eq!(machine.run(100), Some(13));
     assert_eq!(prepare(b"altEntry").run(10), Some(2));
 }
@@ -405,9 +405,9 @@ fn guest_allocation_defaults_then_runs_the_guest_and_object_constructors() {
     );
     assert_eq!(vm.step(), Step::Advanced { next_pc: 4 }); // Object constructor returns
     assert_eq!(vm.frames().len(), 3);
-    assert_eq!(vm.frames()[2].locals()[0], Some(Value::Object(id)));
+    assert_eq!(vm.frame_local(2, 0), Some(Value::Object(id)));
     assert_eq!(
-        vm.frames()[1].operand_stack(),
+        vm.frame_operand_stack(1).unwrap(),
         &[Value::UninitializedObject(id)]
     );
 

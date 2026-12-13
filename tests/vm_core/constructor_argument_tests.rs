@@ -24,10 +24,9 @@ fn constructor_arguments_preserve_wide_locals_references_and_this_delegation() {
         }
         assert!(matches!(vm.step(), Step::Advanced { .. }));
     }
-    let [Value::Object(failure)] = vm.operand_stack() else {
+    let [Value::Object(failure)] = vm.operand_stack()[..] else {
         panic!("constructor did not return its completed exception");
     };
-    let failure = *failure;
     assert_eq!(
         vm.object_class_name(failure),
         Some(b"ConstructorFailure".as_slice())
@@ -60,10 +59,9 @@ fn inner_this_constructor_return_does_not_complete_the_outer_allocation() {
         }
         assert!(matches!(vm.step(), Step::Advanced { .. }));
     }
-    let [Value::UninitializedObject(id)] = vm.frames()[0].operand_stack() else {
+    let [Value::UninitializedObject(id)] = vm.frame_operand_stack(0).unwrap()[..] else {
         panic!("outer allocation alias was completed before its constructor returned");
     };
-    let id = *id;
     assert_eq!(vm.instance_field(id, b"value", b"I"), Some(Value::Int(7)));
     assert!(matches!(vm.step(), Step::Advanced { .. }));
     assert_eq!(vm.operand_stack(), [Value::Object(id)]);
@@ -85,8 +83,15 @@ fn completed_constructor_graph_keeps_the_outer_throwable_trace() {
         let mut saw_completed_instance = false;
         for _ in 0..5_000 {
             let detached = source.fork_detached();
-            saw_completed_instance |= source.frames().iter().flat_map(|frame|
-                frame.locals().iter().flatten().chain(frame.operand_stack()).copied())
+            saw_completed_instance |= (0..source.frames().len())
+                .flat_map(|depth| {
+                    source
+                        .frame_locals(depth)
+                        .unwrap()
+                        .into_iter()
+                        .flatten()
+                        .chain(source.frame_operand_stack(depth).unwrap())
+                })
                 .any(|value| matches!(value, Value::Object(id) if source.object_class_name(id) == Some(retained_class)));
             let mut detached = detached;
             assert_eq!(detached.run(5_000), Some(42));

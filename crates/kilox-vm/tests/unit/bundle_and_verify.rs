@@ -491,9 +491,9 @@ fn verifier_join_and_suspended_caller_keep_their_distinct_local_states() {
         assert!(matches!(machine.step(), Step::Advanced { .. }));
     }
     assert_eq!(machine.frame_pc(0), Some(33));
-    assert_eq!(machine.frames()[0].operand_stack(), &[Value::Int(5)]);
-    assert_eq!(machine.frames()[0].locals()[1], Some(Value::Int(99)));
-    assert_eq!(machine.frames()[1].locals(), &[Some(Value::Int(3))]);
+    assert_eq!(machine.frame_operand_stack(0).unwrap(), &[Value::Int(5)]);
+    assert_eq!(machine.frame_locals(0).unwrap()[1], Some(Value::Int(99)));
+    assert_eq!(machine.frame_locals(1).unwrap(), &[Some(Value::Int(3))]);
     assert_eq!(machine.run(100), Some(13));
 }
 

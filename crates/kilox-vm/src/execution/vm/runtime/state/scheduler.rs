@@ -158,17 +158,35 @@ pub enum SchedulerActivationError {
     ContextStillActive,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct SchedulerContext {
     pub id: u64,
     pub root_method: usize,
     pub guest_thread: Option<ObjectId>,
     pub implicit_thread: Option<ObjectId>,
     pub frames: Vec<IntFrame>,
+    pub thread_stack: ThreadStack,
     pub blocked: Option<SchedulerBlock>,
     pub terminal: Option<SchedulerTerminalOutcome>,
     pub pending_sync_entry: bool,
 }
+
+impl PartialEq for SchedulerContext {
+    fn eq(&self, other: &Self) -> bool {
+        let live_len = live_stack_len(&self.frames);
+        self.id == other.id
+            && self.root_method == other.root_method
+            && self.guest_thread == other.guest_thread
+            && self.implicit_thread == other.implicit_thread
+            && self.frames == other.frames
+            && self.thread_stack.active_eq(&other.thread_stack, live_len)
+            && self.blocked == other.blocked
+            && self.terminal == other.terminal
+            && self.pending_sync_entry == other.pending_sync_entry
+    }
+}
+
+impl Eq for SchedulerContext {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SchedulerBlock {

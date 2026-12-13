@@ -47,16 +47,13 @@ impl StoreNarrow {
     }
 
     #[inline(always)]
-    pub(super) fn apply_raw(self, value: Value) -> Option<u64> {
-        match (self, value) {
-            (Self::Identity, Value::Int(raw)) => Some(raw as u32 as u64),
-            (Self::Identity, Value::Float(bits)) => Some(u64::from(bits)),
-            (Self::Identity, Value::Long(raw)) => Some(raw as u64),
-            (Self::Identity, Value::Double(bits)) => Some(bits),
-            (Self::Bool, Value::Int(raw)) => Some((raw & 1) as u32 as u64),
-            (Self::Byte, Value::Int(raw)) => Some(i32::from(raw as i8) as u32 as u64),
-            (Self::Char, Value::Int(raw)) => Some(i32::from(raw as u16) as u32 as u64),
-            (Self::Short, Value::Int(raw)) => Some(i32::from(raw as i16) as u32 as u64),
+    pub(super) fn apply_slot(self, raw: u64, tag: u8) -> Option<u64> {
+        match (self, tag) {
+            (Self::Identity, 1 | 2 | 4 | 5) => Some(raw),
+            (Self::Bool, 1) => Some(((raw as i32) & 1) as u32 as u64),
+            (Self::Byte, 1) => Some(i32::from(raw as i8) as u32 as u64),
+            (Self::Char, 1) => Some(i32::from(raw as u16) as u32 as u64),
+            (Self::Short, 1) => Some(i32::from(raw as i16) as u32 as u64),
             _ => None,
         }
     }
@@ -228,8 +225,8 @@ pub enum HotOp {
     InstanceOf(ClassId),
     BoxedIntValue,
     StringLiteralCached(u32),
-    CallStaticFast(u32),
-    CallVirtualFast(u32),
+    CallStaticFast(u32, u16),
+    CallVirtualFast(u32, u16),
     MonitorEnter,
     MonitorExit,
     StringLength,

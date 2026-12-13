@@ -11,131 +11,135 @@ impl IntMachine {
         let objects = &self.objects;
         let incomplete_clean = &mut self.incomplete_clean;
         let frame = &mut self.frames[current];
+        let stack = &mut self.thread_stack;
+        let max_stack = self.program.methods[frame.method].max_stack;
         let mut next_position = frame.position + 1;
         match instruction.op {
             Op::ArrayLength | Op::ArrayLoad(_) => {
-                match array_access::read(objects, &mut frame.stack, op) {
+                match array_access::read(objects, stack, frame, op) {
                     Ok(()) => {}
                     Err(NativeFault::Guest(_)) => return Ok(false),
                     Err(NativeFault::Host(error)) => return Err(error),
                 }
             }
             Op::ArrayStore(kind) if kind != ArrayKind::Reference => {
-                match array_access::store_primitive(&mut self.objects, &mut frame.stack, kind) {
+                match array_access::store_primitive(&mut self.objects, stack, frame, kind) {
                     Ok(()) => {}
                     Err(NativeFault::Guest(_)) => return Ok(false),
                     Err(NativeFault::Host(error)) => return Err(error),
                 }
             }
             Op::Math(call) => {
-                let start = frame.stack.len() - call.arity();
-                let value = call.evaluate(&frame.stack[start..]);
-                frame.stack.truncate(start);
-                frame.stack.push(value);
+                let count = call.arity();
+                let mut args = [Value::Null; 2];
+                let start = stack.peek_logical_args(frame, count, &mut args)?;
+                let value = call.evaluate(&args[..count]);
+                frame.sp = start;
+                stack.push_value(frame, value)?;
             }
             Op::IntToByte | Op::IntToChar | Op::IntToShort | Op::Negate => {
-                let Some(Value::Int(value)) = frame.stack.last_mut() else {
+                let Value::Int(value) = stack.pop_value(frame)? else {
                     unreachable!("verified integer unary operand")
                 };
-                *value = match instruction.op {
-                    Op::IntToByte => i32::from(*value as i8),
-                    Op::IntToChar => i32::from(*value as u16),
-                    Op::IntToShort => i32::from(*value as i16),
+                let value = match instruction.op {
+                    Op::IntToByte => i32::from(value as i8),
+                    Op::IntToChar => i32::from(value as u16),
+                    Op::IntToShort => i32::from(value as i16),
                     Op::Negate => value.wrapping_neg(),
                     _ => unreachable!("integer unary instruction"),
                 };
+                stack.push_value(frame, Value::Int(value))?;
             }
             Op::Nop => {}
-            Op::Push(value) => frame.stack.push(Value::Int(value)),
-            Op::PushLong(value) => frame.stack.push(Value::Long(value)),
-            Op::PushFloat(bits) => frame.stack.push(Value::Float(bits)),
-            Op::PushDouble(bits) => frame.stack.push(Value::Double(bits)),
+            Op::Push(value) => stack.push_value(frame, Value::Int(value))?,
+            Op::PushLong(value) => stack.push_value(frame, Value::Long(value))?,
+            Op::PushFloat(bits) => stack.push_value(frame, Value::Float(bits))?,
+            Op::PushDouble(bits) => stack.push_value(frame, Value::Double(bits))?,
             Op::WideConstant(_) | Op::LoadConstant(_) => {
                 unreachable!("constant pool operand was resolved at prepare")
             }
             Op::LoadInt(local) | Op::LoadFloat(local) | Op::LoadReference(local) => {
-                frame.stack.push(
-                    frame.locals[local]
-                        .ok_or(ExecutionError::InternalInvariant("validated local read"))?,
-                )
+                let value = stack
+                    .local(frame, local)
+                    .ok_or(ExecutionError::InternalInvariant("validated local read"))?;
+                stack.push_value(frame, value)?;
             }
             Op::LoadLong(local) | Op::LoadDouble(local) => {
-                let value = frame.locals[local]
+                let value = stack
+                    .local(frame, local)
                     .ok_or(ExecutionError::InternalInvariant("verified wide local"))?;
                 debug_assert!(matches!(
                     (instruction.op, value),
                     (Op::LoadLong(_), Value::Long(_)) | (Op::LoadDouble(_), Value::Double(_))
                 ));
-                debug_assert_eq!(frame.locals[local + 1], None);
-                frame.stack.push(value);
+                debug_assert_eq!(
+                    stack.tags.get(frame.base_slot + local + 1).copied(),
+                    Some(SlotTag::WideTail as u8)
+                );
+                stack.push_value(frame, value)?;
             }
             Op::StoreInt(local) | Op::StoreFloat(local) | Op::StoreReference(local) => {
                 if check_incomplete
-                    && frame.locals[local].is_some_and(|v| is_incomplete_value(objects, v))
+                    && stack
+                        .local(frame, local)
+                        .is_some_and(|v| is_incomplete_value(objects, v))
                 {
                     *incomplete_clean = false;
                 }
-                let value = frame
-                    .stack
-                    .pop()
-                    .ok_or(ExecutionError::InternalInvariant("validated store"))?;
-                store_runtime_local(&mut frame.locals, local, value, 1);
+                let value = stack.pop_value(frame)?;
+                stack.store_local(frame, local, value)?;
             }
             Op::StoreLong(local) | Op::StoreDouble(local) => {
                 if check_incomplete
-                    && (frame.locals[local].is_some_and(|v| is_incomplete_value(objects, v))
-                        || frame.locals[local + 1].is_some_and(|v| is_incomplete_value(objects, v)))
+                    && (stack
+                        .local(frame, local)
+                        .is_some_and(|v| is_incomplete_value(objects, v))
+                        || stack
+                            .local(frame, local + 1)
+                            .is_some_and(|v| is_incomplete_value(objects, v)))
                 {
                     *incomplete_clean = false;
                 }
-                let value = frame
-                    .stack
-                    .pop()
-                    .ok_or(ExecutionError::InternalInvariant("verified wide store"))?;
+                let value = stack.pop_value(frame)?;
                 debug_assert!(matches!(
                     (instruction.op, value),
                     (Op::StoreLong(_), Value::Long(_)) | (Op::StoreDouble(_), Value::Double(_))
                 ));
-                store_runtime_local(&mut frame.locals, local, value, 2);
+                stack.store_local(frame, local, value)?;
             }
-            Op::PushNull => frame.stack.push(Value::Null),
+            Op::PushNull => stack.push_value(frame, Value::Null)?,
             Op::Pop
             | Op::Pop2
             | Op::Duplicate
             | Op::Duplicate2
             | Op::DuplicateUnder { .. }
             | Op::Swap => {
-                if check_incomplete
-                    && ((instruction.op == Op::Pop
-                        && frame
-                            .stack
-                            .last()
-                            .is_some_and(|&v| is_incomplete_value(objects, v)))
+                if check_incomplete {
+                    let dropped_incomplete = (instruction.op == Op::Pop
+                        && frame.sp > frame.stack_base
+                        && stack
+                            .read_slot(frame.sp - 1)
+                            .is_some_and(|v| is_incomplete_value(objects, v)))
                         || (instruction.op == Op::Pop2
-                            && (frame
-                                .stack
-                                .last()
-                                .is_some_and(|&v| is_incomplete_value(objects, v))
-                                || (frame.stack.last().is_some_and(|v| !v.is_wide())
-                                    && frame
-                                        .stack
-                                        .len()
-                                        .checked_sub(2)
-                                        .and_then(|index| frame.stack.get(index))
-                                        .is_some_and(|&v| is_incomplete_value(objects, v))))))
-                {
-                    *incomplete_clean = false;
+                            && frame.sp >= frame.stack_base + 2
+                            && (stack
+                                .read_slot(frame.sp - 1)
+                                .is_some_and(|v| is_incomplete_value(objects, v))
+                                || stack
+                                    .read_slot(frame.sp - 2)
+                                    .is_some_and(|v| is_incomplete_value(objects, v))));
+                    if dropped_incomplete {
+                        *incomplete_clean = false;
+                    }
                 }
-                apply_stack_operation(instruction.op, &mut frame.stack, |value| value.is_wide())
-                    .map_err(|_| {
-                        ExecutionError::InternalInvariant("verified stack operand layout")
-                    })?;
+                stack.apply_stack_op(frame, instruction.op, max_stack)?;
             }
             Op::Increment(local, amount) => {
-                let Some(Value::Int(value)) = frame.locals[local] else {
+                let Some(Value::Int(value)) = stack.local(frame, local) else {
                     unreachable!("validated integer local")
                 };
-                frame.locals[local] = Some(Value::Int(value.wrapping_add(amount)));
+                let abs = frame.base_slot + local;
+                stack.vals[abs] = encode_int_field(value.wrapping_add(amount));
             }
             Op::Add
             | Op::Subtract
@@ -149,14 +153,14 @@ impl IntMachine {
             | Op::ShiftRight
             | Op::UnsignedShiftRight => {
                 if matches!(instruction.op, Op::Divide | Op::Remainder)
-                    && frame.stack.last() == Some(&Value::Int(0))
+                    && stack.peek_top(frame) == Some(Value::Int(0))
                 {
                     return Ok(false);
                 }
-                let Some(Value::Int(rhs)) = frame.stack.pop() else {
+                let Value::Int(rhs) = stack.pop_value(frame)? else {
                     unreachable!("validated RHS")
                 };
-                let Some(Value::Int(lhs)) = frame.stack.pop() else {
+                let Value::Int(lhs) = stack.pop_value(frame)? else {
                     unreachable!("validated LHS")
                 };
                 let value = match instruction.op {
@@ -175,7 +179,7 @@ impl IntMachine {
                     Op::UnsignedShiftRight => ((lhs as u32) >> (rhs as u32 & 31)) as i32,
                     _ => unreachable!("integer arithmetic instruction"),
                 };
-                frame.stack.push(Value::Int(value));
+                stack.push_value(frame, Value::Int(value))?;
             }
             Op::AddFloat
             | Op::SubtractFloat
@@ -183,10 +187,10 @@ impl IntMachine {
             | Op::DivideFloat
             | Op::RemainderFloat
             | Op::CompareFloat { .. } => {
-                let Some(Value::Float(rhs)) = frame.stack.pop() else {
+                let Value::Float(rhs) = stack.pop_value(frame)? else {
                     unreachable!("verified float RHS")
                 };
-                let Some(Value::Float(lhs)) = frame.stack.pop() else {
+                let Value::Float(lhs) = stack.pop_value(frame)? else {
                     unreachable!("verified float LHS")
                 };
                 let (lhs, rhs) = (f32::from_bits(lhs), f32::from_bits(rhs));
@@ -199,7 +203,7 @@ impl IntMachine {
                     Op::CompareFloat { nan_result } => compare_floating(lhs, rhs, nan_result),
                     _ => unreachable!("binary float instruction"),
                 };
-                frame.stack.push(value);
+                stack.push_value(frame, value)?;
             }
             Op::NegateFloat
             | Op::IntToFloat
@@ -213,13 +217,8 @@ impl IntMachine {
             | Op::DoubleToInt
             | Op::DoubleToLong
             | Op::DoubleToFloat => {
-                let input = frame
-                    .stack
-                    .last_mut()
-                    .ok_or(ExecutionError::InternalInvariant(
-                        "verified conversion operand",
-                    ))?;
-                *input = match (instruction.op, *input) {
+                let input = stack.pop_value(frame)?;
+                let output = match (instruction.op, input) {
                     (Op::NegateFloat, Value::Float(bits)) => Value::Float(bits ^ 0x8000_0000),
                     (Op::IntToFloat, Value::Int(value)) => Value::Float((value as f32).to_bits()),
                     (Op::LongToFloat, Value::Long(value)) => Value::Float((value as f32).to_bits()),
@@ -250,6 +249,7 @@ impl IntMachine {
                     }
                     _ => unreachable!("verified floating-point unary instruction"),
                 };
+                stack.push_value(frame, output)?;
             }
             Op::AddDouble
             | Op::SubtractDouble
@@ -257,15 +257,15 @@ impl IntMachine {
             | Op::DivideDouble
             | Op::RemainderDouble
             | Op::CompareDouble { .. } => {
-                let Some(Value::Double(rhs)) = frame.stack.pop() else {
+                let Value::Double(rhs) = stack.pop_value(frame)? else {
                     unreachable!("verified double RHS")
                 };
-                let Some(Value::Double(lhs)) = frame.stack.pop() else {
+                let Value::Double(lhs) = stack.pop_value(frame)? else {
                     unreachable!("verified double LHS")
                 };
                 let lhs = f64::from_bits(lhs);
                 let rhs = f64::from_bits(rhs);
-                frame.stack.push(match instruction.op {
+                let value = match instruction.op {
                     Op::AddDouble => double_result(lhs + rhs),
                     Op::SubtractDouble => double_result(lhs - rhs),
                     Op::MultiplyDouble => double_result(lhs * rhs),
@@ -273,7 +273,8 @@ impl IntMachine {
                     Op::RemainderDouble => double_result(lhs % rhs),
                     Op::CompareDouble { nan_result } => compare_floating(lhs, rhs, nan_result),
                     _ => unreachable!("verified double binary instruction"),
-                });
+                };
+                stack.push_value(frame, value)?;
             }
             Op::AddLong
             | Op::SubtractLong
@@ -284,14 +285,14 @@ impl IntMachine {
             | Op::OrLong
             | Op::XorLong => {
                 if matches!(instruction.op, Op::DivideLong | Op::RemainderLong)
-                    && frame.stack.last() == Some(&Value::Long(0))
+                    && stack.peek_top(frame) == Some(Value::Long(0))
                 {
                     return Ok(false);
                 }
-                let Some(Value::Long(rhs)) = frame.stack.pop() else {
+                let Value::Long(rhs) = stack.pop_value(frame)? else {
                     unreachable!("validated long RHS")
                 };
-                let Some(Value::Long(lhs)) = frame.stack.pop() else {
+                let Value::Long(lhs) = stack.pop_value(frame)? else {
                     unreachable!("validated long LHS")
                 };
                 let value = match instruction.op {
@@ -305,13 +306,13 @@ impl IntMachine {
                     Op::XorLong => lhs ^ rhs,
                     _ => unreachable!("long arithmetic instruction"),
                 };
-                frame.stack.push(Value::Long(value));
+                stack.push_value(frame, Value::Long(value))?;
             }
             Op::ShiftLeftLong | Op::ShiftRightLong | Op::UnsignedShiftRightLong => {
-                let Some(Value::Int(distance)) = frame.stack.pop() else {
+                let Value::Int(distance) = stack.pop_value(frame)? else {
                     unreachable!("validated long shift distance")
                 };
-                let Some(Value::Long(value)) = frame.stack.pop() else {
+                let Value::Long(value) = stack.pop_value(frame)? else {
                     unreachable!("validated long shift value")
                 };
                 let distance = distance as u32 & 63;
@@ -321,41 +322,44 @@ impl IntMachine {
                     Op::UnsignedShiftRightLong => ((value as u64) >> distance) as i64,
                     _ => unreachable!("long shift instruction"),
                 };
-                frame.stack.push(Value::Long(result));
+                stack.push_value(frame, Value::Long(result))?;
             }
             Op::NegateLong => {
-                let Some(Value::Long(value)) = frame.stack.pop() else {
+                let Value::Long(value) = stack.pop_value(frame)? else {
                     unreachable!("validated long negation")
                 };
-                frame.stack.push(Value::Long(value.wrapping_neg()));
+                stack.push_value(frame, Value::Long(value.wrapping_neg()))?;
             }
             Op::IntToLong => {
-                let Some(Value::Int(value)) = frame.stack.pop() else {
+                let Value::Int(value) = stack.pop_value(frame)? else {
                     unreachable!("validated i2l")
                 };
-                frame.stack.push(Value::Long(i64::from(value)));
+                stack.push_value(frame, Value::Long(i64::from(value)))?;
             }
             Op::LongToInt => {
-                let Some(Value::Long(value)) = frame.stack.pop() else {
+                let Value::Long(value) = stack.pop_value(frame)? else {
                     unreachable!("validated l2i")
                 };
-                frame.stack.push(Value::Int(value as i32));
+                stack.push_value(frame, Value::Int(value as i32))?;
             }
             Op::CompareLong => {
-                let Some(Value::Long(rhs)) = frame.stack.pop() else {
+                let Value::Long(rhs) = stack.pop_value(frame)? else {
                     unreachable!("validated lcmp RHS")
                 };
-                let Some(Value::Long(lhs)) = frame.stack.pop() else {
+                let Value::Long(lhs) = stack.pop_value(frame)? else {
                     unreachable!("validated lcmp LHS")
                 };
-                frame.stack.push(Value::Int(match lhs.cmp(&rhs) {
-                    std::cmp::Ordering::Less => -1,
-                    std::cmp::Ordering::Equal => 0,
-                    std::cmp::Ordering::Greater => 1,
-                }));
+                stack.push_value(
+                    frame,
+                    Value::Int(match lhs.cmp(&rhs) {
+                        std::cmp::Ordering::Less => -1,
+                        std::cmp::Ordering::Equal => 0,
+                        std::cmp::Ordering::Greater => 1,
+                    }),
+                )?;
             }
             Op::ZeroBranch(condition, target) => {
-                let Some(Value::Int(value)) = frame.stack.pop() else {
+                let Value::Int(value) = stack.pop_value(frame)? else {
                     unreachable!("validated unary integer branch")
                 };
                 if condition.test(value, 0) {
@@ -363,10 +367,10 @@ impl IntMachine {
                 }
             }
             Op::CompareBranch(condition, target) => {
-                let Some(Value::Int(rhs)) = frame.stack.pop() else {
+                let Value::Int(rhs) = stack.pop_value(frame)? else {
                     unreachable!("validated RHS")
                 };
-                let Some(Value::Int(lhs)) = frame.stack.pop() else {
+                let Value::Int(lhs) = stack.pop_value(frame)? else {
                     unreachable!("validated LHS")
                 };
                 if condition.test(lhs, rhs) {
@@ -374,14 +378,8 @@ impl IntMachine {
                 }
             }
             Op::ReferenceCompareBranch(condition, target) => {
-                let rhs = frame
-                    .stack
-                    .pop()
-                    .ok_or(ExecutionError::InternalInvariant("validated reference RHS"))?;
-                let lhs = frame
-                    .stack
-                    .pop()
-                    .ok_or(ExecutionError::InternalInvariant("validated reference LHS"))?;
+                let rhs = stack.pop_value(frame)?;
+                let lhs = stack.pop_value(frame)?;
                 let same_reference = reference_identity(lhs) == reference_identity(rhs);
                 let take_branch = match condition {
                     Comparison::Equal => same_reference,
@@ -393,10 +391,7 @@ impl IntMachine {
                 }
             }
             Op::NullBranch(branch_if_null, target) => {
-                let value = frame
-                    .stack
-                    .pop()
-                    .ok_or(ExecutionError::InternalInvariant("validated reference"))?;
+                let value = stack.pop_value(frame)?;
                 if matches!(value, Value::Null) == branch_if_null {
                     next_position = target;
                 }
@@ -406,13 +401,12 @@ impl IntMachine {
                 if self.program.profile_static_text(field).is_some() {
                     return Ok(false);
                 }
-                frame.stack.push(self.static_fields[field.slot]);
+                stack.push_value(frame, self.static_fields[field.slot])?;
             }
             Op::PutStatic(field_id) => {
                 let field = &self.program.fields[field_id];
-                let value = *frame
-                    .stack
-                    .last()
+                let value = stack
+                    .peek_top(frame)
                     .ok_or(ExecutionError::InternalInvariant("verified field value"))?;
                 if !runtime_value_assignable(
                     value,
@@ -422,10 +416,7 @@ impl IntMachine {
                 ) {
                     return Ok(false);
                 }
-                let value = frame
-                    .stack
-                    .pop()
-                    .ok_or(ExecutionError::InternalInvariant("verified field value"))?;
+                let value = stack.pop_value(frame)?;
                 if check_incomplete && is_incomplete_value(objects, self.static_fields[field.slot])
                 {
                     *incomplete_clean = false;
@@ -434,7 +425,7 @@ impl IntMachine {
             }
             Op::Goto(target) => next_position = target,
             Op::Switch(id) => {
-                let Some(Value::Int(key)) = frame.stack.pop() else {
+                let Value::Int(key) = stack.pop_value(frame)? else {
                     unreachable!("verified switch key")
                 };
                 next_position = self.program.methods[frame.method].switches[id].destination(key);
@@ -443,9 +434,7 @@ impl IntMachine {
                 return Ok(false);
             }
         }
-        debug_assert!(
-            runtime_stack_words(&frame.stack) <= self.program.methods[frame.method].max_stack
-        );
+        debug_assert!(frame.stack_words() <= max_stack);
         frame.position = next_position;
         Ok(true)
     }

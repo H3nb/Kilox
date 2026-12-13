@@ -16,18 +16,12 @@ pub(crate) use crate::profile::natives::NativeId;
 pub use crate::profile::render_target::Info as RenderTarget;
 pub(crate) use crate::profile::vm::gc::AllocationNeed;
 pub(crate) use crate::profile::vm::ArrayKind;
-use crate::profile::vm::{heap_object, IntFrame, TraceCategory};
+use crate::profile::vm::{heap_object, IntFrame, ThreadStack, TraceCategory};
 pub(crate) use crate::profile::vm::{ClassId, NativeFault};
 use kilox_host::Point;
 
 pub fn local(machine: &IntMachine, frame: usize, slot: usize) -> Option<Value> {
-    machine
-        .frames
-        .get(frame)?
-        .locals
-        .get(slot)
-        .copied()
-        .flatten()
+    machine.frame_local(frame, slot)
 }
 
 pub fn named_class(machine: &IntMachine, name: &[u8]) -> Option<ClassId> {
@@ -174,16 +168,17 @@ pub fn install_byte_array(
     machine.install_byte_array(bytes)
 }
 
-pub fn frame_local(frame: &IntFrame, slot: usize) -> Option<Value> {
-    frame.locals.get(slot).copied().flatten()
+pub fn frame_local(stack: &ThreadStack, frame: &IntFrame, slot: usize) -> Option<Value> {
+    stack.local(frame, slot)
 }
 
 pub fn tracing_graphics(machine: &IntMachine) -> bool {
     machine.trace_enabled(TraceCategory::Graphics3d)
 }
 
-pub fn frame_locals(machine: &IntMachine, frame: usize) -> Option<&[Option<Value>]> {
-    Some(&machine.frames.get(frame)?.locals)
+#[allow(dead_code)]
+pub fn frame_locals(machine: &IntMachine, frame: usize) -> Option<Vec<Option<Value>>> {
+    machine.frame_locals(frame)
 }
 
 pub fn image_pixel_limit(machine: &IntMachine) -> usize {

@@ -379,14 +379,18 @@ pub fn resource_path(
     (len <= crate::archive::MAX_NAME_BYTES).then(|| segments.join("/"))
 }
 
-pub fn allocation_need(machine: &IntMachine, frame: &IntFrame, call: ClassCall) -> AllocationNeed {
+pub fn allocation_need(
+    machine: &IntMachine,
+    stack: &ThreadStack,
+    frame: &IntFrame,
+    call: ClassCall,
+) -> AllocationNeed {
     let environment = &machine.program.class_environment;
     match call {
         ClassCall::GetName | ClassCall::ToString => {
-            let bytes = frame
-                .stack
-                .last()
-                .and_then(|value| machine.mirror_type(*value).ok())
+            let bytes = stack
+                .peek_top(frame)
+                .and_then(|value| machine.mirror_type(value).ok())
                 .and_then(|id| environment.class(id))
                 .map_or(0, |info| (info.name.len() + 10) * 2);
             AllocationNeed::String(bytes)
@@ -400,7 +404,7 @@ pub fn allocation_need(machine: &IntMachine, frame: &IntFrame, call: ClassCall) 
             else {
                 return AllocationNeed::Object;
             };
-            let Some(receiver) = frame.stack.last().copied() else {
+            let Some(receiver) = stack.peek_top(frame) else {
                 return AllocationNeed::Object;
             };
             let Ok(class) = machine.mirror_type(receiver) else {

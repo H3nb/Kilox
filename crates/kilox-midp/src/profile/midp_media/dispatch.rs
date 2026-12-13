@@ -490,10 +490,11 @@ impl MediaDispatchExt for IntMachine {
         owns_monitor: bool,
         services: Option<&dyn SessionServiceHandler>,
     ) -> Step {
-        let stack = &self.frames[current].stack;
-        let start = stack.len() - call.operands().len();
         let mut arguments = [Value::Null; 4];
-        arguments[..call.operands().len()].copy_from_slice(&stack[start..]);
+        let start = match self.frame_stack_args(current, call.operands().len(), &mut arguments) {
+            Ok(start) => start,
+            Err(reason) => return self.fail_step(reason),
+        };
         let outcome = self.call_media(call, arguments, services);
         if self.trace_enabled(TraceCategory::Media)
             && matches!(
@@ -536,10 +537,9 @@ impl MediaDispatchExt for IntMachine {
         }
         match outcome {
             Ok(result) => {
-                let frame = &mut self.frames[current];
-                frame.stack.truncate(start);
-                frame.stack.extend(result);
-                frame.position += 1;
+                if let Err(reason) = self.finish_stack_call(current, start, result) {
+                    return self.fail_step(reason);
+                }
                 Step::Advanced { next_pc: self.pc() }
             }
             Err(StringFault::Guest(class)) => {

@@ -23,10 +23,11 @@ fn single(entry: &[u8]) -> IntMachine {
 fn reach_suspended_long_call(vm: &mut IntMachine) {
     for _ in 0..256 {
         if vm.frames().len() == 2
-            && vm.frames()[0]
-                .operand_stack()
+            && vm
+                .frame_operand_stack(0)
+                .unwrap()
                 .contains(&Value::Long(0x1122_3344_5566_7788))
-            && vm.frames()[1].locals().get(2) == Some(&Some(Value::Long(7)))
+            && vm.frame_local(1, 2) == Some(Value::Long(7))
         {
             return;
         }
@@ -149,10 +150,13 @@ fn long_locals_fields_and_suspended_caller_prefix_survive_a_detached_fork() {
     let mut source = single(b"checkpointRoot");
     reach_suspended_long_call(&mut source);
     assert_eq!(
-        source.frames()[0].operand_stack(),
+        source.frame_operand_stack(0).unwrap(),
         &[Value::Long(0x1122_3344_5566_7788)]
     );
-    assert!(source.frames()[1].locals().contains(&Some(Value::Long(7))));
+    assert!(source
+        .frame_locals(1)
+        .unwrap()
+        .contains(&Some(Value::Long(7))));
     assert_eq!(
         source.static_field(b"staticValue", b"J"),
         Some(Value::Long(7))
@@ -193,12 +197,9 @@ fn wait_for_long_scheduler_witness(vm: &mut SchedulerMachine) {
             && vm.static_field(b"publicationReady", b"I") == Some(Value::Int(1))
             && vm.static_field(b"publicationValue", b"J")
                 == Some(Value::Long(0x1122_3344_5566_7788))
-            && vm
-                .thread_frames(2)
-                .unwrap()
-                .iter()
-                .flat_map(|frame| frame.locals())
-                .any(|value| *value == Some(Value::Long(0x1122_3344_5566_7788)))
+            && (0..vm.thread_frames(2).unwrap().len())
+                .flat_map(|depth| vm.thread_frame_locals(2, depth).unwrap())
+                .any(|value| value == Some(Value::Long(0x1122_3344_5566_7788)))
         {
             return;
         }

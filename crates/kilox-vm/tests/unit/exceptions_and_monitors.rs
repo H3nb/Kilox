@@ -188,7 +188,7 @@ fn uncaught_helper_exception_unwinds_the_constructor_and_its_caller() {
     assert_eq!(vm.frames.last().unwrap().method, 3);
     assert_eq!(vm.pc(), 3);
     assert_eq!(
-        vm.frames[0].stack,
+        vm.frame_operand_stack(0).unwrap(),
         [Value::UninitializedObject(ObjectId(1))]
     );
     assert!(!vm.objects[0].construction_complete);
@@ -262,8 +262,15 @@ fn class_cast_fault_points_to_cast_and_preserves_state_on_allocation_failure() {
     exhausted.objects = heap::ObjectHeap::from_vec(objects);
     exhausted.next_object_id = MAX_OBJECTS as u64 + 1;
     // Local slots root IDs 2..64 while the cast array remains on the operand stack.
-    for (index, local) in exhausted.frames[0].locals.iter_mut().enumerate() {
-        *local = Some(Value::Object(ObjectId(index as u64 + 2)));
+    for index in 0..exhausted.frames[0].local_slots() {
+        exhausted
+            .thread_stack
+            .store_local(
+                &exhausted.frames[0],
+                index,
+                Value::Object(ObjectId(index as u64 + 2)),
+            )
+            .unwrap();
     }
     assert_eq!(array_id, ObjectId(1));
     assert_eq!(exhausted.object_count(), MAX_OBJECTS);
@@ -321,9 +328,14 @@ fn set_selected_frame_at_op(machine: &mut SchedulerMachine, op: Op, stack: Vec<V
         .iter()
         .position(|instruction| instruction.op == op)
         .expect("fixture method contains requested instruction");
-    let frame = &mut machine.contexts[0].frames[0];
-    frame.position = position;
-    frame.stack = stack;
+    let ctx = &mut machine.contexts[0];
+    ctx.frames[0].position = position;
+    ctx.frames[0].sp = ctx.frames[0].stack_base;
+    for value in stack {
+        ctx.thread_stack
+            .push_value(&mut ctx.frames[0], value)
+            .unwrap();
+    }
     method_id
 }
 

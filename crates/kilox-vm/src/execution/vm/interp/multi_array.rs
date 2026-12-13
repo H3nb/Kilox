@@ -286,8 +286,9 @@ impl IntMachine {
         class: ClassId,
         dimensions: usize,
     ) -> Result<Option<ObjectId>, ExecutionError> {
-        let stack = &self.frames[frame].stack;
-        let counts = &stack[stack.len() - dimensions..];
+        let mut counts_buf = [Value::Null; 255];
+        self.frame_stack_args(frame, dimensions, &mut counts_buf)?;
+        let counts = &counts_buf[..dimensions];
         let environment = &self.program.class_environment;
         let Some((object_count, bytes)) = plan(environment, class, counts, self.heap_limits)?
         else {
@@ -387,9 +388,14 @@ mod tests {
             ([16, 131_072], ExecutionError::ArrayLimitExceeded),
         ] {
             let operands = counts.map(Value::Int);
-            vm.frames[0].stack = operands.to_vec();
+            vm.frames[0].sp = vm.frames[0].stack_base;
+            for operand in operands {
+                vm.thread_stack
+                    .push_value(&mut vm.frames[0], operand)
+                    .unwrap();
+            }
             assert_eq!(vm.allocate_multi_array(0, target, 2), Err(error));
-            assert_eq!(vm.frames[0].stack, operands);
+            assert_eq!(vm.operand_stack(), operands);
             assert!(vm.objects.is_empty());
             assert_eq!(vm.next_object_id, 1);
         }

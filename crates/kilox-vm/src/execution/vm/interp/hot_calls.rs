@@ -9,9 +9,10 @@ use super::heap::ObjectHeap;
 use super::hot_helpers::{self, HotMonitorContext};
 use super::hot_ops::{self, HotMethod, LeafPattern, NO_INIT_CLASS};
 use super::{
-    decode_field_kind, decode_int_field, decode_ref_field, distinct_objects_mut, encode_int_field,
-    monitors, runtime_value_assignable, uses_implicit_monitor, CallKind, CallSiteIc,
-    CallSiteProgram, ClassId, IntFrame, IntMachine, IntProgram, ObjectBody, ObjectId, Value,
+    decode_int_field, decode_ref_field, distinct_objects_mut, encode_int_field, encode_slot_value,
+    monitors, runtime_value_assignable, uses_implicit_monitor, write_field_slot, CallKind,
+    CallSiteIc, CallSiteProgram, ClassId, IntFrame, IntMachine, IntProgram, ObjectBody, ObjectId,
+    SlotTag, Value, ValueType,
 };
 
 /// 2-slot register-held MRU cache for `ObjectId -> ObjectHeap` index lookups.
@@ -317,18 +318,21 @@ pub(super) fn try_inline_leaf_call(
     user_class_initialized: &[bool],
     objects: &mut ObjectHeap,
     obj_cache: &mut ObjIdxCache,
-    stack: &mut [Value],
+    vals: &mut [u64],
+    tags: &mut [u8],
+    local_end: usize,
     sp: &mut usize,
     site_id: usize,
+    arg_slots: usize,
     remaining: usize,
     monitor_ctx: Option<&HotMonitorContext<'_>>,
 ) -> Option<usize> {
     let site = program.call_sites.get(site_id)?;
-    let arg_count = site.parameters.len();
-    let start = (*sp).checked_sub(arg_count + 1)?;
-    let Value::Object(receiver_id) = stack[start] else {
+    let start = (*sp).checked_sub(arg_slots).filter(|&s| s >= local_end)?;
+    if tags[start] != SlotTag::Object as u8 {
         return None;
-    };
+    }
+    let receiver_id = ObjectId(vals[start]);
     let obj_idx = obj_cache.lookup(objects, receiver_id)?;
     if !objects[obj_idx].construction_complete {
         return None;
@@ -348,18 +352,31 @@ pub(super) fn try_inline_leaf_call(
         LeafPattern::None => None,
         LeafPattern::PackageInput => {
             let callee = &program.methods[target];
-            let args = &stack[start + 1..*sp];
-            if callee_hot.has_ref_params
-                && args.iter().zip(&callee.parameters).any(|(&v, &expected)| {
-                    !runtime_value_assignable(v, expected, &program.class_environment, objects)
-                })
-            {
-                return None;
+            let val = hot_helpers::try_package_input_call(
+                objects,
+                obj_cache,
+                obj_idx,
+                callee,
+                vals,
+                tags,
+                start + 1,
+                *sp,
+            )?;
+            let (raw, tag) = encode_slot_value(val);
+            if val.is_wide() {
+                if start + 1 >= vals.len() {
+                    return None;
+                }
+                vals[start] = raw;
+                tags[start] = tag as u8;
+                vals[start + 1] = 0;
+                tags[start + 1] = SlotTag::WideTail as u8;
+                *sp = start + 2;
+            } else {
+                vals[start] = raw;
+                tags[start] = tag as u8;
+                *sp = start + 1;
             }
-            let val =
-                hot_helpers::try_package_input_call(objects, obj_cache, obj_idx, callee, args)?;
-            stack[start] = val;
-            *sp = start + 1;
             Some(1)
         }
         LeafPattern::GetField {
@@ -374,9 +391,16 @@ pub(super) fn try_inline_leaf_call(
             if sync && !leaf_monitor_ok(objects, obj_idx, monitor_ctx) {
                 return None;
             }
+            let is_wide = matches!(
+                kind,
+                super::FieldStorageKind::Long | super::FieldStorageKind::Double
+            );
+            if is_wide && start + 1 >= vals.len() {
+                return None;
+            }
             let raw = *objects[obj_idx].instance_fields()?.get(slot as usize)?;
-            stack[start] = decode_field_kind(kind, raw);
-            *sp = start + 1;
+            let width = write_field_slot(vals, tags, start, kind, raw);
+            *sp = start + width;
             Some(4)
         }
         LeafPattern::SyncRefArrayAt {
@@ -387,15 +411,16 @@ pub(super) fn try_inline_leaf_call(
             if remaining < 12
                 || !receiver_matches_owner(program, receiver_class, owner_class)
                 || !leaf_monitor_ok(objects, obj_idx, monitor_ctx)
+                || tags[start + 1] != SlotTag::Int as u8
             {
                 return None;
             }
-            let Value::Int(index) = stack[start + 1] else {
-                return None;
-            };
+            let index = decode_int_field(vals[start + 1]);
             let elem =
                 exec_sync_ref_array_at(objects, obj_cache, obj_idx, count_slot, array_slot, index)?;
-            stack[start] = elem;
+            let (raw, tag) = encode_slot_value(elem);
+            vals[start] = raw;
+            tags[start] = tag as u8;
             *sp = start + 1;
             Some(12)
         }
@@ -414,7 +439,9 @@ pub(super) fn try_inline_leaf_call(
             let val = exec_sync_byte_stream_read(
                 objects, obj_cache, obj_idx, buf_slot, pos_slot, count_slot,
             )?;
-            stack[start] = val;
+            let (raw, tag) = encode_slot_value(val);
+            vals[start] = raw;
+            tags[start] = tag as u8;
             *sp = start + 1;
             Some(20)
         }
@@ -426,16 +453,15 @@ pub(super) fn try_inline_leaf_call(
             if remaining < 21
                 || !receiver_matches_owner(program, receiver_class, owner_class)
                 || !leaf_monitor_ok(objects, obj_idx, monitor_ctx)
+                || tags[start + 1] != SlotTag::Int as u8
             {
                 return None;
             }
-            let Value::Int(ch) = stack[start + 1] else {
-                return None;
-            };
+            let ch = decode_int_field(vals[start + 1]);
             if !exec_sync_char_buf_append(objects, obj_cache, obj_idx, chars_slot, len_slot, ch) {
                 return None;
             }
-            // Receiver `this` is already at `stack[start]`.
+            // Receiver `this` is already at `(vals[start], tags[start])`.
             *sp = start + 1;
             Some(21)
         }
@@ -448,12 +474,11 @@ pub(super) fn try_inline_leaf_call(
             if remaining < 23
                 || !receiver_matches_owner(program, receiver_class, owner_class)
                 || !leaf_monitor_ok(objects, obj_idx, monitor_ctx)
+                || tags[start + 1] != SlotTag::Int as u8
             {
                 return None;
             }
-            let Value::Int(val) = stack[start + 1] else {
-                return None;
-            };
+            let val = decode_int_field(vals[start + 1]);
             if !exec_sync_byte_buf_write(
                 objects,
                 obj_cache,
@@ -479,31 +504,11 @@ impl IntMachine {
         method_id: usize,
         pos: usize,
         target: usize,
-        sp: usize,
-        keep_presized: bool,
-    ) -> Option<usize> {
-        if self.frames.try_reserve(1).is_err() {
-            return None;
-        }
+        arg_slots: usize,
+    ) -> bool {
         let call_pc = self.program.methods[method_id].instructions[pos].pc;
-        let callee = &self.program.methods[target];
-        let arg_count = callee.parameters.len();
-        let arg_start = sp - arg_count;
-        let scratch = self.frame_scratch.pop();
-        let new_frame = IntFrame::new_with_scratch(
-            target,
-            callee,
-            None,
-            &self.frames[current].stack[arg_start..sp],
-            Some(call_pc),
-            scratch,
-        );
-        if !keep_presized {
-            self.frames[current].stack.truncate(arg_start);
-        }
-        self.frames[current].position = pos + 1;
-        self.frames.push(new_frame);
-        Some(arg_start)
+        self.push_zero_copy_frame(current, target, arg_slots, None, Some(call_pc))
+            .is_ok()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -514,90 +519,118 @@ impl IntMachine {
         method_id: usize,
         pos: usize,
         site_id: usize,
-        sp: usize,
-        keep_presized: bool,
+        arg_slots: usize,
         obj_cache: &mut ObjIdxCache,
         monitor_ctx: Option<&mut HotMonitorContext<'_>>,
         sync_frame_count: &mut usize,
-    ) -> Option<usize> {
-        if self.frames.try_reserve(1).is_err() {
-            return None;
-        }
+    ) -> bool {
         let site = &self.program.call_sites[site_id];
-        let arg_count = site.parameters.len();
-        let start = sp - (arg_count + 1);
-        let receiver = self.frames[current].stack[start];
-        let Value::Object(receiver_id) = receiver else {
-            return None;
+        let caller = self.frames[current];
+        let Some(start) = caller
+            .sp
+            .checked_sub(arg_slots)
+            .filter(|&s| s >= caller.stack_base)
+        else {
+            return false;
         };
-        let obj_idx = obj_cache.lookup(&self.objects, receiver_id)?;
+        if self.thread_stack.tags[start] != SlotTag::Object as u8 {
+            return false;
+        }
+        let receiver_id = ObjectId(self.thread_stack.vals[start]);
+        let Some(obj_idx) = obj_cache.lookup(&self.objects, receiver_id) else {
+            return false;
+        };
         let receiver_class = self.objects[obj_idx].class;
-        let target = resolve_hot_call_target(
+        let Some(target) = resolve_hot_call_target(
             &self.program,
             &mut self.call_site_ic,
             site_id,
             site,
             receiver_class,
-        )?;
+        ) else {
+            return false;
+        };
         let callee_hot = hot_ops::get_or_compile(&self.hot_methods, &self.program, target);
         if !callee_hot.fast_virtual_callable {
-            return None;
+            return false;
         }
         let callee = &self.program.methods[target];
-        let args = &self.frames[current].stack[start + 1..sp];
-        if callee_hot.has_ref_params
-            && args.iter().zip(&callee.parameters).any(|(&v, &expected)| {
-                !runtime_value_assignable(
-                    v,
-                    expected,
-                    &self.program.class_environment,
-                    &self.objects,
-                )
-            })
-        {
-            return None;
+        if callee_hot.has_ref_params {
+            let mut cursor = start + 1;
+            for &expected in &callee.parameters {
+                let width = expected.local_slots();
+                if matches!(expected, ValueType::Reference(_)) {
+                    let Some(v) = self.thread_stack.read_slot(cursor) else {
+                        return false;
+                    };
+                    if !runtime_value_assignable(
+                        v,
+                        expected,
+                        &self.program.class_environment,
+                        &self.objects,
+                    ) {
+                        return false;
+                    }
+                }
+                cursor += width;
+            }
         }
         if callee.owner == ClassId::PackageInputStream {
-            let val = hot_helpers::try_package_input_call(
+            let Some(val) = hot_helpers::try_package_input_call(
                 &mut self.objects,
                 obj_cache,
                 obj_idx,
                 callee,
-                args,
-            )?;
-            self.frames[current].stack[start] = val;
-            if !keep_presized {
-                self.frames[current].stack.truncate(start + 1);
-            }
-            self.frames[current].position = pos + 1;
-            return Some(start + 1);
+                &self.thread_stack.vals,
+                &self.thread_stack.tags,
+                start + 1,
+                caller.sp,
+            ) else {
+                return false;
+            };
+            return self.finish_stack_call(current, start, Some(val)).is_ok();
+        }
+        let Some(stack_base) = start
+            .checked_add(callee.max_locals)
+            .filter(|_| callee.max_locals >= arg_slots)
+        else {
+            return false;
+        };
+        let Some(required_len) = stack_base.checked_add(callee.max_stack) else {
+            return false;
+        };
+        if self.frames.try_reserve(1).is_err()
+            || self.thread_stack.ensure_len(required_len).is_err()
+        {
+            return false;
         }
         let is_sync = uses_implicit_monitor(callee);
         if is_sync {
-            let ctx = monitor_ctx?;
+            let Some(ctx) = monitor_ctx else {
+                return false;
+            };
             if !hot_helpers::try_acquire_uncontended(&self.objects, obj_idx, ctx) {
-                return None;
+                return false;
             }
         }
         let call_pc = self.program.methods[method_id].instructions[pos].pc;
-        let scratch = self.frame_scratch.pop();
-        let new_frame = IntFrame::new_with_scratch(
-            target,
-            callee,
-            Some(receiver),
-            args,
-            Some(call_pc),
-            scratch,
-        );
-        if !keep_presized {
-            self.frames[current].stack.truncate(start);
-        }
+        self.thread_stack.clear_range(start + arg_slots, stack_base);
+        self.frames[current].sp = start;
         self.frames[current].position = pos + 1;
-        self.frames.push(new_frame);
+        self.frames.push(IntFrame {
+            method: target,
+            position: 0,
+            call_site_pc: Some(call_pc),
+            invocation_receiver: Some(receiver_id),
+            constructor_super_initialized: false,
+            base_slot: start,
+            stack_base,
+            sp: stack_base,
+        });
         if is_sync {
             *sync_frame_count += 1;
         }
-        Some(start)
+        true
     }
 
     #[inline(always)]
@@ -605,7 +638,6 @@ impl IntMachine {
         &mut self,
         current: usize,
         has_value: bool,
-        caller_presized_sp: Option<&mut usize>,
         obj_cache: &mut ObjIdxCache,
         monitor_ctx: Option<&mut HotMonitorContext<'_>>,
         sync_frame_count: &mut usize,
@@ -632,10 +664,18 @@ impl IntMachine {
         {
             return false;
         }
-        let ret_val = has_value
-            .then(|| self.frames[current].stack.pop())
-            .flatten();
-        if let Err(reason) = self.finish_hot_return(ret_val, caller_presized_sp) {
+        let ret_val = if has_value {
+            match self.thread_stack.pop_value(&mut self.frames[current]) {
+                Ok(v) => Some(v),
+                Err(reason) => {
+                    self.fail_step(reason);
+                    return false;
+                }
+            }
+        } else {
+            None
+        };
+        if let Err(reason) = self.finish_hot_return(ret_val) {
             self.fail_step(reason);
             return false;
         }

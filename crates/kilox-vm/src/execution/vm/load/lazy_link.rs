@@ -186,12 +186,14 @@ impl IntMachine {
         owns_monitor: bool,
     ) -> Step {
         if op == Op::InstanceOfMissing {
-            let Some(slot) = self.frames[current].stack.last_mut() else {
+            let mut args = [Value::Null; 1];
+            let Ok(start) = self.frame_stack_args(current, 1, &mut args) else {
                 self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
                 return Step::Failed(ExecutionError::UnsupportedClassOperation);
             };
-            *slot = Value::Int(0);
-            self.frames[current].position += 1;
+            if let Err(reason) = self.finish_stack_call(current, start, Some(Value::Int(0))) {
+                return self.fail_step(reason);
+            }
             return Step::Advanced { next_pc: self.pc() };
         }
         let (target, is_checkcast) = match op {
@@ -202,7 +204,7 @@ impl IntMachine {
                 return Step::Failed(ExecutionError::UnsupportedClassOperation);
             }
         };
-        let Some(&value) = self.frames[current].stack.last() else {
+        let Some(value) = self.frame_stack_peek(current) else {
             self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
             return Step::Failed(ExecutionError::UnsupportedClassOperation);
         };
@@ -227,10 +229,15 @@ impl IntMachine {
                     owns_monitor,
                 );
             }
-        } else if let Some(slot) = self.frames[current].stack.last_mut() {
-            *slot = Value::Int(i32::from(is_instance));
+            self.frames[current].position += 1;
+        } else {
+            let start = self.frames[current].sp - 1;
+            if let Err(reason) =
+                self.finish_stack_call(current, start, Some(Value::Int(i32::from(is_instance))))
+            {
+                return self.fail_step(reason);
+            }
         }
-        self.frames[current].position += 1;
         Step::Advanced { next_pc: self.pc() }
     }
 }

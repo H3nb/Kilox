@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::{
-    heap_object, heap_object_mut, ArrayKind, ClassId, ExecutionError, NativeFault, ObjectBody, Op,
-    Value,
+    heap_object, heap_object_mut, ArrayKind, ClassId, ExecutionError, IntFrame, NativeFault,
+    ObjectBody, Op, ThreadStack, Value,
 };
 
 #[inline]
 pub(super) fn read(
     objects: &super::heap::ObjectHeap,
-    stack: &mut Vec<Value>,
+    stack: &mut ThreadStack,
+    frame: &mut IntFrame,
     op: Op,
 ) -> Result<(), NativeFault> {
     let operands = if matches!(op, Op::ArrayLength) { 1 } else { 2 };
-    let start = stack.len() - operands;
-    let reference = match stack[start] {
+    let mut args = [Value::Null; 2];
+    let start = stack.peek_logical_args(frame, operands, &mut args)?;
+    let reference = match args[0] {
         Value::Object(id) => id,
         Value::Null => return Err(NativeFault::Guest(ClassId::NullPointerException)),
         _ => unreachable!("verified array reference"),
@@ -28,7 +30,7 @@ pub(super) fn read(
                 as i32,
         ),
         Op::ArrayLoad(kind) => {
-            let Value::Int(index) = stack[start + 1] else {
+            let Value::Int(index) = args[1] else {
                 unreachable!("verified array index");
             };
             let index = index as usize;
@@ -72,31 +74,33 @@ pub(super) fn read(
         }
         _ => unreachable!("array read instruction"),
     };
-    stack.truncate(start + 1);
-    stack[start] = value;
+    frame.sp = start;
+    stack.push_value(frame, value)?;
     Ok(())
 }
 
 #[inline]
 pub(super) fn store_primitive(
     objects: &mut super::heap::ObjectHeap,
-    stack: &mut Vec<Value>,
+    stack: &ThreadStack,
+    frame: &mut IntFrame,
     kind: ArrayKind,
 ) -> Result<(), NativeFault> {
-    let start = stack.len() - 3;
-    let id = match stack[start] {
+    let mut args = [Value::Null; 3];
+    let start = stack.peek_logical_args(frame, 3, &mut args)?;
+    let id = match args[0] {
         Value::Object(id) => id,
         Value::Null => return Err(NativeFault::Guest(ClassId::NullPointerException)),
         _ => unreachable!("verified array reference"),
     };
-    let Value::Int(index) = stack[start + 1] else {
+    let Value::Int(index) = args[1] else {
         unreachable!("verified array index");
     };
     let index = index as usize;
     let body = &mut heap_object_mut(objects, id)
         .ok_or(ExecutionError::InternalInvariant("live array"))?
         .body;
-    let stored = match (kind, body, stack[start + 2]) {
+    let stored = match (kind, body, args[2]) {
         (ArrayKind::Int, ObjectBody::IntArray(values), Value::Int(value)) => {
             set_element(values, index, value)
         }
@@ -124,7 +128,7 @@ pub(super) fn store_primitive(
         _ => unreachable!("verified primitive array store"),
     };
     stored.ok_or(NativeFault::Guest(ClassId::ArrayIndexOutOfBoundsException))?;
-    stack.truncate(start);
+    frame.sp = start;
     Ok(())
 }
 

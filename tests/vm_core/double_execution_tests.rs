@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use kilox::{
-    execution::{IntFrame, SchedulerStep, Value},
+    execution::{SchedulerStep, Value},
     session::{MidletRuntime, MidletState},
     surface::Surface,
 };
@@ -44,22 +44,25 @@ fn assert_phase_one(vm: &MidletRuntime) {
     );
 }
 
-fn combine_frame(vm: &MidletRuntime) -> Option<&IntFrame> {
+fn combine_frame(vm: &MidletRuntime) -> Option<(u64, usize)> {
     let scheduler = vm.session().scheduler();
     let thread = scheduler.thread_id_at(0)?;
-    let frames = scheduler.thread_frames(thread)?;
-    let frame = frames.last()?;
-    let call = scheduler.thread_frame_method_signature(thread, frames.len() - 1);
-    (call == Some(COMBINE)).then_some(frame)
+    let depth = scheduler.thread_frames(thread)?.len().checked_sub(1)?;
+    let call = scheduler.thread_frame_method_signature(thread, depth);
+    (call == Some(COMBINE)).then_some((thread, depth))
 }
 
 fn assert_combine_frame(vm: &MidletRuntime) {
-    let frame = combine_frame(vm).expect("nested double call");
+    let (thread, depth) = combine_frame(vm).expect("nested double call");
+    let scheduler = vm.session().scheduler();
     assert_eq!(
-        &frame.locals()[..4],
+        &scheduler.thread_frame_locals(thread, depth).unwrap()[..4],
         &[Some(double(8.75)), None, Some(double(6.5)), None]
     );
-    assert_eq!(frame.operand_stack(), &[double(8.75), double(6.5)]);
+    assert_eq!(
+        scheduler.thread_frame_operand_stack(thread, depth).unwrap(),
+        &[double(8.75), double(6.5)]
+    );
     assert_phase_one(vm);
 }
 
@@ -87,7 +90,12 @@ fn doubles_in_fields_and_live_frames_preserve_operands() {
     assert_phase_one(&vm);
     begin_second_start(&mut vm);
     for _ in 0..2_000 {
-        if combine_frame(&vm).is_some_and(|frame| frame.operand_stack().len() == 2) {
+        if combine_frame(&vm).is_some_and(|(thread, depth)| {
+            vm.session()
+                .scheduler()
+                .thread_frame_operand_stack(thread, depth)
+                .is_some_and(|stack| stack.len() == 2)
+        }) {
             break;
         }
         assert!(!matches!(vm.step().unwrap(), SchedulerStep::Complete));

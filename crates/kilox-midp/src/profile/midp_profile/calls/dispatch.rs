@@ -153,11 +153,13 @@ impl ProfileCallDispatchExt for IntMachine {
             ));
         }
         if let MidpCall::MidletNotify(notification, owner) = operation {
-            let Some(receiver) = self.frames[current].stack.last().copied() else {
+            let mut args = [Value::Null; 1];
+            let Ok(start) = self.frame_stack_args(current, 1, &mut args) else {
                 let reason = ExecutionError::InvalidHeapState;
                 self.outcome = MachineOutcome::Failed(reason);
                 return Some(Step::Failed(reason));
             };
+            let receiver = args[0];
             if receiver == Value::Null {
                 return Some(self.throw_implicit_exception(
                     ClassId::NullPointerException,
@@ -193,18 +195,19 @@ impl ProfileCallDispatchExt for IntMachine {
                 self.outcome = MachineOutcome::Failed(error);
                 return Some(Step::Failed(error));
             }
-            self.frames[current].stack.pop();
-            self.frames[current].position += 1;
+            if let Err(reason) = self.finish_stack_call(current, start, None) {
+                return Some(self.fail_step(reason));
+            }
             return Some(Step::Advanced { next_pc: self.pc() });
         }
         if let MidpCall::MidletAppProperty(owner) = operation {
-            let Some(start) = self.frames[current].stack.len().checked_sub(2) else {
+            let mut args = [Value::Null; 2];
+            let Ok(start) = self.frame_stack_args(current, 2, &mut args) else {
                 let reason = ExecutionError::InvalidHeapState;
                 self.outcome = MachineOutcome::Failed(reason);
                 return Some(Step::Failed(reason));
             };
-            let receiver = self.frames[current].stack[start];
-            let key = self.frames[current].stack[start + 1];
+            let [receiver, key] = args;
             if receiver == Value::Null {
                 return Some(self.throw_implicit_exception(
                     ClassId::NullPointerException,
@@ -310,20 +313,19 @@ impl ProfileCallDispatchExt for IntMachine {
                     format!("MIDlet.getAppProperty(\"{key_text}\") -> {val_text}"),
                 );
             }
-            let frame = &mut self.frames[current];
-            frame.stack.truncate(start);
-            frame.stack.push(value);
-            frame.position += 1;
+            if let Err(reason) = self.finish_stack_call(current, start, Some(value)) {
+                return Some(self.fail_step(reason));
+            }
             return Some(Step::Advanced { next_pc: self.pc() });
         }
         if let MidpCall::MidletPlatformRequest(owner) = operation {
-            let Some(start) = self.frames[current].stack.len().checked_sub(2) else {
+            let mut args = [Value::Null; 2];
+            let Ok(start) = self.frame_stack_args(current, 2, &mut args) else {
                 let reason = ExecutionError::InvalidHeapState;
                 self.outcome = MachineOutcome::Failed(reason);
                 return Some(Step::Failed(reason));
             };
-            let receiver = self.frames[current].stack[start];
-            let url = self.frames[current].stack[start + 1];
+            let [receiver, url] = args;
             if receiver == Value::Null {
                 return Some(self.throw_implicit_exception(
                     ClassId::NullPointerException,
@@ -386,12 +388,12 @@ impl ProfileCallDispatchExt for IntMachine {
                     return Some(Step::Failed(reason));
                 }
             };
-            let frame = &mut self.frames[current];
-            frame.stack.truncate(start);
-            frame.stack.push(Value::Int(i32::from(
+            let result = Value::Int(i32::from(
                 disposition == kilox_host::PlatformRequestDisposition::AfterMidletExit,
-            )));
-            frame.position += 1;
+            ));
+            if let Err(reason) = self.finish_stack_call(current, start, Some(result)) {
+                return Some(self.fail_step(reason));
+            }
             return Some(Step::Advanced { next_pc: self.pc() });
         }
         None
@@ -428,9 +430,11 @@ impl LcduiStepExt for IntMachine {
         services: Option<&dyn SessionServiceHandler>,
     ) -> Step {
         let count = call.parameters().len() + usize::from(!call.is_static());
-        let start = self.frames[current].stack.len() - count;
         let mut arguments = [Value::Null; 64];
-        arguments[..count].copy_from_slice(&self.frames[current].stack[start..]);
+        let start = match self.frame_stack_args(current, count, &mut arguments) {
+            Ok(start) => start,
+            Err(reason) => return self.fail_step(reason),
+        };
         if call == LcduiCall::Ui(ui::UiCall::ServiceRepaints) {
             match self.service_repaints_pending(&arguments[..count], context_id) {
                 Ok(Some(canvas)) => {
@@ -447,9 +451,9 @@ impl LcduiStepExt for IntMachine {
                         self.outcome = MachineOutcome::Failed(reason);
                         return Step::Failed(reason);
                     }
-                    let frame = &mut self.frames[current];
-                    frame.stack.truncate(start);
-                    frame.position += 1;
+                    if let Err(reason) = self.finish_stack_call(current, start, None) {
+                        return self.fail_step(reason);
+                    }
                     return Step::Advanced { next_pc: self.pc() };
                 }
                 Ok(None) => {}
@@ -489,12 +493,9 @@ impl LcduiStepExt for IntMachine {
                 return Step::Failed(reason);
             }
         };
-        let frame = &mut self.frames[current];
-        frame.stack.truncate(start);
-        if let Some(result) = result {
-            frame.stack.push(result);
+        if let Err(reason) = self.finish_stack_call(current, start, result) {
+            return self.fail_step(reason);
         }
-        frame.position += 1;
         Step::Advanced { next_pc: self.pc() }
     }
     fn step_command(
@@ -504,15 +505,16 @@ impl LcduiStepExt for IntMachine {
         pc: usize,
         owns_monitor: bool,
     ) -> Step {
-        let count = 1;
-        let start = self.frames[current].stack.len() - count;
-        let arguments = [self.frames[current].stack[start]];
+        let mut arguments = [Value::Null; 1];
+        let start = match self.frame_stack_args(current, 1, &mut arguments) {
+            Ok(start) => start,
+            Err(reason) => return self.fail_step(reason),
+        };
         match self.call_command(call, &arguments) {
             Ok(Some(value)) => {
-                let frame = &mut self.frames[current];
-                frame.stack.truncate(start);
-                frame.stack.push(value);
-                frame.position += 1;
+                if let Err(reason) = self.finish_stack_call(current, start, Some(value)) {
+                    return self.fail_step(reason);
+                }
                 Step::Advanced { next_pc: self.pc() }
             }
             Ok(None) => {

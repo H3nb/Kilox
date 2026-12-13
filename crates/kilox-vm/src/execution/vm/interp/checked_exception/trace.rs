@@ -95,13 +95,15 @@ pub(super) fn trace_frame_text(
 
 pub fn trace_frame_allocation_need(
     machine: &IntMachine,
+    stack: &ThreadStack,
     frame: &IntFrame,
 ) -> Option<gc::AllocationNeed> {
-    let start = frame.stack.len().checked_sub(2)?;
-    let Value::Object(id) = frame.stack[start] else {
+    let mut args = [Value::Null; 2];
+    stack.peek_logical_args_opt(frame, 2, &mut args)?;
+    let Value::Object(id) = args[0] else {
         return Some(gc::AllocationNeed::Object);
     };
-    let Value::Int(index) = frame.stack[start + 1] else {
+    let Value::Int(index) = args[1] else {
         return Some(gc::AllocationNeed::Object);
     };
     let (class_name, method_name, pc) = trace_frame_parts(
@@ -118,7 +120,12 @@ pub fn trace_frame_allocation_need(
 pub fn step_trace(machine: &mut IntMachine, current: usize, op: Op) -> Step {
     match op {
         Op::ThrowableTraceLength => {
-            let Some(Value::Object(id)) = machine.frames[current].stack.last().copied() else {
+            let mut args = [Value::Null; 1];
+            let Ok(start) = machine.frame_stack_args(current, 1, &mut args) else {
+                machine.outcome = MachineOutcome::Failed(ExecutionError::InvalidHeapState);
+                return Step::Failed(ExecutionError::InvalidHeapState);
+            };
+            let Value::Object(id) = args[0] else {
                 machine.outcome = MachineOutcome::Failed(ExecutionError::InvalidHeapState);
                 return Step::Failed(ExecutionError::InvalidHeapState);
             };
@@ -137,22 +144,22 @@ pub fn step_trace(machine: &mut IntMachine, current: usize, op: Op) -> Step {
                 machine.outcome = MachineOutcome::Failed(ExecutionError::InvalidHeapState);
                 return Step::Failed(ExecutionError::InvalidHeapState);
             };
-            let frame = &mut machine.frames[current];
-            frame.stack.pop();
-            frame.stack.push(Value::Int(trace_length));
-            frame.position += 1;
+            if let Err(reason) =
+                machine.finish_stack_call(current, start, Some(Value::Int(trace_length)))
+            {
+                return machine.fail_step(reason);
+            }
             Step::Advanced {
                 next_pc: machine.pc(),
             }
         }
         Op::ThrowableTraceFrame => {
-            let Some(start) = machine.frames[current].stack.len().checked_sub(2) else {
+            let mut args = [Value::Null; 2];
+            let Ok(start) = machine.frame_stack_args(current, 2, &mut args) else {
                 machine.outcome = MachineOutcome::Failed(ExecutionError::InvalidHeapState);
                 return Step::Failed(ExecutionError::InvalidHeapState);
             };
-            let receiver = machine.frames[current].stack[start];
-            let index = machine.frames[current].stack[start + 1];
-            let (Value::Object(id), Value::Int(index)) = (receiver, index) else {
+            let (Value::Object(id), Value::Int(index)) = (args[0], args[1]) else {
                 machine.outcome = MachineOutcome::Failed(ExecutionError::InvalidHeapState);
                 return Step::Failed(ExecutionError::InvalidHeapState);
             };
@@ -177,10 +184,9 @@ pub fn step_trace(machine: &mut IntMachine, current: usize, op: Op) -> Step {
                     return machine.throw_implicit_exception(class, machine.pc(), false)
                 }
             };
-            let frame = &mut machine.frames[current];
-            frame.stack.truncate(start);
-            frame.stack.push(value);
-            frame.position += 1;
+            if let Err(reason) = machine.finish_stack_call(current, start, Some(value)) {
+                return machine.fail_step(reason);
+            }
             Step::Advanced {
                 next_pc: machine.pc(),
             }

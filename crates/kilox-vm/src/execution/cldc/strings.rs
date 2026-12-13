@@ -4,7 +4,7 @@
 use crate::class_library::string::{JavaString, StringError};
 use crate::execution::vm::{
     gc, heap_object, ClassId, ExecutionError, IntFrame, IntMachine, IntProgram, ObjectBody,
-    ObjectRecord, Op, Value,
+    ObjectRecord, Op, ThreadStack, Value,
 };
 #[cfg(test)]
 use crate::execution::vm::{Instruction, PrepareErrorKind};
@@ -55,6 +55,7 @@ fn integer(value: Value) -> i32 {
 
 pub fn allocation_need(
     program: &IntProgram,
+    stack: &ThreadStack,
     frame: &IntFrame,
     objects: &[ObjectRecord],
 ) -> gc::AllocationNeed {
@@ -73,19 +74,26 @@ pub fn allocation_need(
             StringConstructor::Copy
             | StringConstructor::Chars
             | StringConstructor::Bytes
-            | StringConstructor::BytesCharset => frame.locals[1].and_then(units).unwrap_or(0),
+            | StringConstructor::BytesCharset => stack.local(frame, 1).and_then(units).unwrap_or(0),
             // The synchronized snapshot has already allocated its payload.
             StringConstructor::Buffer => return gc::AllocationNeed::String(0),
             StringConstructor::CharsRange
             | StringConstructor::BytesRange
-            | StringConstructor::BytesRangeCharset => match frame.locals[3] {
+            | StringConstructor::BytesRangeCharset => match stack.local(frame, 3) {
                 Some(Value::Int(n)) => usize::try_from(n).unwrap_or(0),
                 _ => 0,
             },
         },
         Op::StringCall(call) => {
-            let start = frame.stack.len() - call.argument_count();
-            let args = &frame.stack[start..];
+            let count = call.argument_count();
+            let mut args = [Value::Null; 6];
+            if stack
+                .peek_logical_args_opt(frame, count, &mut args)
+                .is_none()
+            {
+                return gc::AllocationNeed::Object;
+            }
+            let args = &args[..count];
             let length = units(args[0]).unwrap_or(0);
             match call {
                 StringCall::ToCharArray => return gc::AllocationNeed::Array(length * 2),

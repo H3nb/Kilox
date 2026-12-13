@@ -7,7 +7,7 @@ use super::vm::{ClassEnvironment, ValueType};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ProfileNativeId(pub u16);
 use super::vm::gc::AllocationNeed;
-use super::vm::{IntFrame, IntMachine, NativeFault, SessionServiceHandler, Value};
+use super::vm::{IntFrame, IntMachine, NativeFault, SessionServiceHandler, ThreadStack, Value};
 pub type NativeDispatch = fn(
     ProfileNativeId,
     &mut IntMachine,
@@ -18,6 +18,7 @@ pub type NativeDispatch = fn(
 pub type NativeBudget = fn(
     ProfileNativeId,
     &IntMachine,
+    &ThreadStack,
     &IntFrame,
     Option<&dyn SessionServiceHandler>,
 ) -> Option<AllocationNeed>;

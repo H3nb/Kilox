@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::super::*;
-use super::hot_fallback::is_incomplete_value;
 
 impl IntMachine {
     pub fn finish_exited_frame(&mut self, returning: IntFrame) {
@@ -20,29 +19,30 @@ impl IntMachine {
             // A normal constructor return either completes this receiver or
             // returns it to the still-live delegating constructor.
             let constructor_receiver = returning.invocation_receiver.filter(|_| method.constructor);
-            let may_be_orphaned = |&value: &Value| match value {
-                Value::Object(id) | Value::UninitializedObject(id)
-                    if Some(id) == constructor_receiver =>
-                {
-                    false
+            let start = returning.base_slot;
+            let end = returning
+                .sp
+                .min(self.thread_stack.tags.len())
+                .min(self.thread_stack.vals.len());
+            let mut orphaned = false;
+            for i in start..end {
+                let tag = self.thread_stack.tags[i];
+                if !SlotTag::is_object_ref(tag) {
+                    continue;
                 }
-                _ => is_incomplete_value(&self.objects, value),
-            };
-            self.incomplete_clean = !returning
-                .stack
-                .iter()
-                .chain(returning.locals.iter().flatten())
-                .any(may_be_orphaned);
-        }
-        if self.frame_scratch.len() < 64
-            && returning.stack.capacity() <= 256
-            && returning.locals.capacity() <= 512
-        {
-            let mut stack = returning.stack;
-            let mut locals = returning.locals;
-            stack.clear();
-            locals.clear();
-            self.frame_scratch.push((stack, locals));
+                let id = ObjectId(self.thread_stack.vals[i]);
+                if Some(id) == constructor_receiver {
+                    continue;
+                }
+                if tag == SlotTag::UninitializedObject as u8
+                    || heap_object(&self.objects, id)
+                        .is_some_and(|object| !object.construction_complete)
+                {
+                    orphaned = true;
+                    break;
+                }
+            }
+            self.incomplete_clean = !orphaned;
         }
     }
 
@@ -286,8 +286,10 @@ impl IntMachine {
                 return self
                     .fail_step(ExecutionError::InternalInvariant("handler frame is absent"));
             };
-            frame.stack.clear();
-            frame.stack.push(Value::Object(id));
+            frame.sp = frame.stack_base;
+            if let Err(error) = self.thread_stack.push_value(frame, Value::Object(id)) {
+                return self.fail_step(error);
+            }
             frame.position = handler_index;
             self.incomplete_clean = false;
             Step::Advanced { next_pc: self.pc() }
@@ -311,7 +313,7 @@ impl IntMachine {
             return false;
         };
         reader::generated_skip(method)
-            && frame.locals.get(reader::SKIP_LOCK_LOCAL).copied().flatten()
+            && self.thread_stack.local(frame, reader::SKIP_LOCK_LOCAL)
                 == Some(Value::Object(object_id))
             && self.frames.iter().any(|frame| {
                 frame.invocation_receiver == Some(object_id)
@@ -393,7 +395,7 @@ impl IntMachine {
         instruction: Instruction,
         context: &mut SchedulerInstructionContext<'_, '_>,
     ) -> Step {
-        let Some(value) = self.frames[frame_index].stack.last().copied() else {
+        let Some(value) = self.frame_stack_peek(frame_index) else {
             unreachable!("verified monitor operand")
         };
         if value == Value::Null {
@@ -465,7 +467,7 @@ impl IntMachine {
         }
 
         let frame = &mut self.frames[frame_index];
-        frame.stack.pop();
+        frame.sp -= 1;
         frame.position += 1;
         Step::Advanced { next_pc: self.pc() }
     }

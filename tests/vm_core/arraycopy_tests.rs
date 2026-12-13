@@ -95,7 +95,7 @@ fn wide_virtual_and_interface_calls_preserve_argument_order_and_long_slots() {
     advance_until(&mut source, |vm| {
         vm.frame_method_signature(vm.frames().len() - 1)
             .is_some_and(|(name, _)| name == b"mix")
-            && vm.frames()[0].operand_stack() == [Value::Int(28)]
+            && vm.frame_operand_stack(0).as_deref() == Some([Value::Int(28)].as_slice())
     });
     let mut target = source.fork_detached();
     assert_eq!(target.run(1_000), Some(56));

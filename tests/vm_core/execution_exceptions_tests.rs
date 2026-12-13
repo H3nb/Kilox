@@ -106,13 +106,13 @@ fn exception_handler_keeps_object_identity_and_creation_trace_across_call_frames
         assert!(matches!(vm.step(), Step::Advanced { .. }));
     }
     assert_eq!(vm.frame_pc(0), Some(9));
-    let Value::Object(thrown) = vm.frames()[0].locals()[0].unwrap() else {
+    let Value::Object(thrown) = vm.frame_local(0, 0).unwrap() else {
         panic!("expected Throwable local before its first throw");
     };
     let creation_trace = vm.throwable_trace(thrown).unwrap().to_vec();
     assert_eq!(vm.step(), Step::Advanced { next_pc: 10 });
     assert_eq!(vm.operand_stack(), &[Value::Object(thrown)]);
-    assert_eq!(vm.frames()[0].locals()[0], Some(Value::Object(thrown)));
+    assert_eq!(vm.frame_local(0, 0), Some(Value::Object(thrown)));
     assert_eq!(vm.throwable_trace(thrown), Some(creation_trace.as_slice()));
 
     for _ in 0..100 {
@@ -127,12 +127,12 @@ fn exception_handler_keeps_object_identity_and_creation_trace_across_call_frames
     assert_eq!(vm.frame_pc(0), Some(22));
     assert_eq!(vm.frame_pc(1), Some(0));
     assert_eq!(vm.step(), Step::Advanced { next_pc: 1 });
-    assert_eq!(vm.frames()[1].locals()[0], Some(Value::Object(thrown)));
+    assert_eq!(vm.frame_local(1, 0), Some(Value::Object(thrown)));
     assert_eq!(vm.step(), Step::Advanced { next_pc: 24 });
     assert_eq!(vm.frames().len(), 1);
     assert_eq!(vm.frame_pc(0), Some(24));
     assert_eq!(vm.operand_stack(), &[Value::Object(thrown)]);
-    assert_eq!(vm.frames()[0].locals()[0], Some(Value::Object(thrown)));
+    assert_eq!(vm.frame_local(0, 0), Some(Value::Object(thrown)));
     assert_eq!(vm.throwable_trace(thrown), Some(creation_trace.as_slice()));
 
     assert_eq!(vm.run(100), Some(0));
@@ -332,11 +332,11 @@ fn null_athrow_dispatches_a_guest_npe_to_the_existing_handler() {
     let object_count_before = vm.object_count();
 
     assert_eq!(vm.step(), Step::Advanced { next_pc: 10 });
-    let [Value::Object(exception)] = vm.operand_stack() else {
+    let [Value::Object(exception)] = vm.operand_stack()[..] else {
         panic!("the matching handler receives the synthesized NPE");
     };
     assert_eq!(
-        vm.exception_class_name(*exception),
+        vm.exception_class_name(exception),
         Some("java.lang.NullPointerException")
     );
     assert_eq!(vm.object_count(), object_count_before + 1);
@@ -366,7 +366,7 @@ fn uncaught_throw_retains_the_same_completed_throwable_identity() {
         assert!(matches!(vm.step(), Step::Advanced { .. }));
     }
     assert_eq!(vm.frame_pc(0), Some(19));
-    let Value::Object(id) = vm.frames()[0].locals()[0].unwrap() else {
+    let Value::Object(id) = vm.frame_local(0, 0).unwrap() else {
         panic!("expected the allocated Throwable identity")
     };
     let trace = vm.throwable_trace(id).unwrap().to_vec();

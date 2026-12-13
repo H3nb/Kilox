@@ -237,18 +237,19 @@ impl IntMachine {
                     self.outcome = MachineOutcome::Failed(ExecutionError::CallDepthExceeded);
                     return Some(Step::Failed(ExecutionError::CallDepthExceeded));
                 }
-                if self.frames.try_reserve(1).is_err() {
-                    self.outcome = MachineOutcome::Failed(ExecutionError::AllocationFailed);
-                    return Some(Step::Failed(ExecutionError::AllocationFailed));
-                }
                 let method = self.program.class_environment.initializers[&class];
-                self.frames.push(IntFrame::new(
+                if let Err(reason) = push_explicit_frame_into(
+                    &mut self.frames,
+                    &mut self.thread_stack,
                     method,
                     &self.program.methods[method],
                     None,
                     &[],
                     Some(pc),
-                ));
+                ) {
+                    self.outcome = MachineOutcome::Failed(reason);
+                    return Some(Step::Failed(reason));
+                }
                 let Some(status) = self.class_initialization.get_mut(&class) else {
                     return Some(self.fail_step(ExecutionError::InternalInvariant(
                         "prepared initializer has no state",

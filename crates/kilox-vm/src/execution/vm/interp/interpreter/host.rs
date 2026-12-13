@@ -46,13 +46,149 @@ impl IntMachine {
                     .map_or(0, |method| method.code_len)
             })
     }
-    pub fn operand_stack(&self) -> &[Value] {
+    pub fn operand_stack(&self) -> Vec<Value> {
         self.frames
             .last()
-            .map_or(&[], |frame| frame.operand_stack())
+            .and_then(|frame| self.thread_stack.decode_frame_stack(frame).ok())
+            .unwrap_or_default()
     }
-    pub fn locals(&self) -> &[Option<Value>] {
-        self.frames.last().map_or(&[], |frame| frame.locals())
+    pub fn locals(&self) -> Vec<Option<Value>> {
+        self.frames
+            .last()
+            .and_then(|frame| self.thread_stack.decode_frame_locals(frame).ok())
+            .unwrap_or_default()
+    }
+    pub fn frame_operand_stack(&self, depth: usize) -> Option<Vec<Value>> {
+        let frame = self.frames.get(depth)?;
+        self.thread_stack.decode_frame_stack(frame).ok()
+    }
+    pub fn frame_locals(&self, depth: usize) -> Option<Vec<Option<Value>>> {
+        let frame = self.frames.get(depth)?;
+        self.thread_stack.decode_frame_locals(frame).ok()
+    }
+    #[inline(always)]
+    pub fn frame_local(&self, frame_index: usize, slot: usize) -> Option<Value> {
+        let frame = self.frames.get(frame_index)?;
+        self.thread_stack.local(frame, slot)
+    }
+    #[inline(always)]
+    pub fn frame_stack_peek(&self, frame_index: usize) -> Option<Value> {
+        let frame = self.frames.get(frame_index)?;
+        self.thread_stack.peek_top(frame)
+    }
+    #[inline]
+    pub fn frame_stack_args(
+        &self,
+        frame_index: usize,
+        count: usize,
+        out: &mut [Value],
+    ) -> Result<usize, ExecutionError> {
+        let frame = self
+            .frames
+            .get(frame_index)
+            .ok_or(ExecutionError::InvalidHeapState)?;
+        self.thread_stack.peek_logical_args(frame, count, out)
+    }
+    #[inline]
+    pub fn finish_stack_call(
+        &mut self,
+        frame_index: usize,
+        start: usize,
+        result: Option<Value>,
+    ) -> Result<(), ExecutionError> {
+        let frame = self
+            .frames
+            .get_mut(frame_index)
+            .ok_or(ExecutionError::InvalidHeapState)?;
+        frame.sp = start;
+        if let Some(value) = result {
+            self.thread_stack.push_value(frame, value)?;
+        }
+        frame.position += 1;
+        Ok(())
+    }
+    /// Push a zero-copy callee frame overlapping the caller's top `arg_slots`
+    /// operand slots on `self.thread_stack`. Reserves all storage before mutating
+    /// any caller state.
+    #[inline]
+    pub fn push_zero_copy_frame(
+        &mut self,
+        caller_index: usize,
+        target: usize,
+        arg_slots: usize,
+        invocation_receiver: Option<ObjectId>,
+        call_site_pc: Option<usize>,
+    ) -> Result<(), ExecutionError> {
+        let callee = self
+            .program
+            .methods
+            .get(target)
+            .ok_or(ExecutionError::InternalInvariant("missing callee method"))?;
+        if callee.max_locals < arg_slots {
+            return Err(ExecutionError::InternalInvariant(
+                "callee max_locals smaller than argument slots",
+            ));
+        }
+        let caller = self
+            .frames
+            .get(caller_index)
+            .ok_or(ExecutionError::InternalInvariant("missing caller frame"))?;
+        let base_slot = caller
+            .sp
+            .checked_sub(arg_slots)
+            .filter(|&b| b >= caller.stack_base)
+            .ok_or(ExecutionError::InternalInvariant(
+                "validated invocation stack",
+            ))?;
+        let stack_base = base_slot
+            .checked_add(callee.max_locals)
+            .ok_or(ExecutionError::AllocationFailed)?;
+        let required_len = stack_base
+            .checked_add(callee.max_stack)
+            .ok_or(ExecutionError::AllocationFailed)?;
+        self.frames
+            .try_reserve(1)
+            .map_err(|_| ExecutionError::AllocationFailed)?;
+        self.thread_stack.ensure_len(required_len)?;
+        self.thread_stack
+            .clear_range(base_slot + arg_slots, stack_base);
+        let constructor_super_initialized = callee.constructor && callee.owner == ClassId::Object;
+        self.frames[caller_index].sp = base_slot;
+        self.frames[caller_index].position += 1;
+        self.frames.push(IntFrame {
+            method: target,
+            position: 0,
+            call_site_pc,
+            invocation_receiver,
+            constructor_super_initialized,
+            base_slot,
+            stack_base,
+            sp: stack_base,
+        });
+        Ok(())
+    }
+    /// Push a frame initialized from explicit arguments on top of the active stack.
+    pub fn push_explicit_frame(
+        &mut self,
+        target: usize,
+        receiver: Option<Value>,
+        arguments: &[Value],
+        call_site_pc: Option<usize>,
+    ) -> Result<(), ExecutionError> {
+        let callee = self
+            .program
+            .methods
+            .get(target)
+            .ok_or(ExecutionError::InternalInvariant("missing callee method"))?;
+        push_explicit_frame_into(
+            &mut self.frames,
+            &mut self.thread_stack,
+            target,
+            callee,
+            receiver,
+            arguments,
+            call_site_pc,
+        )
     }
     pub fn result(&self) -> Option<i32> {
         match self.outcome {
@@ -158,7 +294,13 @@ impl IntMachine {
             .pending_host_call
             .ok_or(HostEventError::NoPendingRequest)?;
         self.validate_host_token(token, pending)?;
-        push_host_result(self.frames.last_mut(), &self.program, pending, result)?;
+        push_host_result(
+            &mut self.thread_stack,
+            self.frames.last_mut(),
+            &self.program,
+            pending,
+            result,
+        )?;
         self.pending_host_call = None;
         self.outcome = MachineOutcome::Running;
         Ok(())
@@ -376,7 +518,7 @@ impl IntMachine {
         }
 
         let frame = &self.frames[frame_index];
-        let Some(Value::Int(argument)) = frame.stack.last().copied() else {
+        let Some(Value::Int(argument)) = self.thread_stack.peek_top(frame) else {
             unreachable!("verified native argument")
         };
         let Some(continuation) = self.program.methods[frame.method]
@@ -397,7 +539,7 @@ impl IntMachine {
         };
 
         let frame = &mut self.frames[frame_index];
-        frame.stack.pop();
+        frame.sp -= 1;
         frame.position += 1;
         self.next_request_sequence += 1;
         self.pending_host_call = Some(pending);
@@ -412,6 +554,7 @@ impl IntMachine {
 }
 
 pub fn push_host_result(
+    thread_stack: &mut ThreadStack,
     frame: Option<&mut IntFrame>,
     program: &IntProgram,
     pending: PendingHostCall,
@@ -422,14 +565,12 @@ pub fn push_host_result(
     }
     let frame = frame.ok_or(HostEventError::NoPendingRequest)?;
     if frame.method != pending.caller_method
-        || runtime_stack_words(&frame.stack) >= program.methods[frame.method].max_stack
+        || frame.stack_words() >= program.methods[frame.method].max_stack
     {
         return Err(HostEventError::NoPendingRequest);
     }
-    frame
-        .stack
-        .try_reserve(1)
+    thread_stack
+        .push_value(frame, Value::Int(result))
         .map_err(|_| HostEventError::AllocationFailed)?;
-    frame.stack.push(Value::Int(result));
     Ok(())
 }

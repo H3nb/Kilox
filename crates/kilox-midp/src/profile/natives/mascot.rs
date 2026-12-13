@@ -413,9 +413,10 @@ fn upload(
 pub(super) fn allocation_need(
     id: NativeId,
     machine: &IntMachine,
+    stack: &kilox_vm::execution::ThreadStack,
     frame: &IntFrame,
 ) -> Option<AllocationNeed> {
-    let data = match native_api::frame_local(frame, 0) {
+    let data = match native_api::frame_local(stack, frame, 0) {
         Some(Value::Object(id)) => machine.byte_array(id),
         _ => None,
     };

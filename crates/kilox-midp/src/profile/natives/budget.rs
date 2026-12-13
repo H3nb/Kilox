@@ -2,26 +2,26 @@
 //! Pre-flight allocation policy for the MIDP native registry.
 
 use super::{mascot, platform, socket, vfs, NativeId};
-use crate::profile::vm::{gc::AllocationNeed, IntFrame, IntMachine, SessionServiceHandler, Value};
+use crate::profile::vm::{
+    gc::AllocationNeed, IntFrame, IntMachine, SessionServiceHandler, ThreadStack, Value,
+};
 
 pub(super) fn allocation_need(
     id: NativeId,
     machine: &IntMachine,
+    stack: &ThreadStack,
     frame: &IntFrame,
     services: Option<&dyn SessionServiceHandler>,
 ) -> Option<AllocationNeed> {
     match id {
         NativeId::M3gZlibInflate => {
-            let expected = match frame.locals.get(3).copied().flatten() {
+            let expected = match stack.local(frame, 3) {
                 Some(Value::Int(length)) => usize::try_from(length).ok(),
                 _ => None,
             };
             Some(expected.map_or(AllocationNeed::Object, AllocationNeed::Array))
         }
-        NativeId::NokiaCreateImage => match (
-            frame.locals.first().copied().flatten(),
-            frame.locals.get(1).copied().flatten(),
-        ) {
+        NativeId::NokiaCreateImage => match (stack.local(frame, 0), stack.local(frame, 1)) {
             (Some(Value::Int(width)), Some(Value::Int(height))) if width > 0 && height > 0 => {
                 Some(AllocationNeed::Image(
                     (width as usize)
@@ -49,13 +49,13 @@ pub(super) fn allocation_need(
         | NativeId::HttpOutputFlush
         | NativeId::HttpOutputClose
         | NativeId::SocketGetAddress
-        | NativeId::SocketGetLocalAddress => delegated_need(id, machine, frame, services),
+        | NativeId::SocketGetLocalAddress => delegated_need(id, machine, stack, frame, services),
         NativeId::MediaToneSetSequence => Some(AllocationNeed::Audio(16_000 * 8 * 2)),
         NativeId::MediaMetaDataValue => Some(AllocationNeed::String(
             kilox_host::audio::MAX_METADATA_VALUE_BYTES * 2,
         )),
         NativeId::NokiaSoundCreateFreq => {
-            let ms = match frame.locals.get(1).copied().flatten() {
+            let ms = match stack.local(frame, 1) {
                 Some(Value::Long(duration)) if duration > 0 => duration.min(4_000) as usize,
                 _ => 0,
             };
@@ -63,7 +63,7 @@ pub(super) fn allocation_need(
             Some(AllocationNeed::Audio(samples.saturating_mul(2)))
         }
         NativeId::NokiaSoundCreateData => {
-            let bytes = match frame.locals.first().copied().flatten() {
+            let bytes = match stack.local(frame, 0) {
                 Some(Value::Object(id)) => machine
                     .byte_array(id)
                     .map_or(0, |data| data.len().saturating_mul(4)),
@@ -154,13 +154,14 @@ pub(super) fn allocation_need(
 fn delegated_need(
     id: NativeId,
     machine: &IntMachine,
+    stack: &ThreadStack,
     frame: &IntFrame,
     services: Option<&dyn SessionServiceHandler>,
 ) -> Option<AllocationNeed> {
     match id {
-        NativeId::VfsListRoots | NativeId::VfsList => {
-            Some(vfs::list_allocation_need(id, machine, frame, services))
-        }
+        NativeId::VfsListRoots | NativeId::VfsList => Some(vfs::list_allocation_need(
+            id, machine, stack, frame, services,
+        )),
         NativeId::VfsOpenCheck
         | NativeId::VfsRename
         | NativeId::VfsSetFileConnection
@@ -170,13 +171,13 @@ fn delegated_need(
         | NativeId::HttpOutputFlush
         | NativeId::HttpOutputClose => {
             crate::profile::midp_net_rms::http_connection::output::native_allocation_need(
-                id, machine, frame,
+                id, machine, stack, frame,
             )
         }
         NativeId::SocketGetAddress | NativeId::SocketGetLocalAddress => {
             Some(socket::address_allocation_need())
         }
-        _ => mascot::allocation_need(id, machine, frame)
-            .or_else(|| platform::allocation_need(id, machine, frame, services)),
+        _ => mascot::allocation_need(id, machine, stack, frame)
+            .or_else(|| platform::allocation_need(id, machine, stack, frame, services)),
     }
 }

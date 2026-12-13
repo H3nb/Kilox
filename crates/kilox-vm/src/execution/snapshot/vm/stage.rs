@@ -43,7 +43,7 @@ impl SchedulerMachine {
             read_resource,
         )?;
 
-        let frames = read_frames(dec, program)?;
+        let (frames, thread_stack) = read_frames(dec, program)?;
 
         let expected_literals = self.engine.literal_string_ids.len();
         let literal_count = dec.read_usize(expected_literals)?;
@@ -174,7 +174,7 @@ impl SchedulerMachine {
             }
             let guest_thread = read_opt_object_id(dec)?;
             let implicit_thread = read_opt_object_id(dec)?;
-            let ctx_frames = read_frames(dec, program)?;
+            let (ctx_frames, ctx_thread_stack) = read_frames(dec, program)?;
             let blocked = read_scheduler_block(dec)?;
             if matches!(blocked, Some(SchedulerBlock::ClassInitialization(_))) {
                 has_class_init_waiters = true;
@@ -187,6 +187,7 @@ impl SchedulerMachine {
                 guest_thread,
                 implicit_thread,
                 frames: ctx_frames,
+                thread_stack: ctx_thread_stack,
                 blocked,
                 terminal,
                 pending_sync_entry,
@@ -289,6 +290,7 @@ impl SchedulerMachine {
 
         Ok(StagedSchedulerSnapshot {
             frames,
+            thread_stack,
             heap,
             literal_string_ids,
             out_of_memory,

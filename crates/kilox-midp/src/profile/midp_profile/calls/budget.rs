@@ -12,6 +12,7 @@ use crate::profile::vm::*;
 pub(crate) fn allocation_need(
     id: ProfileCallId,
     machine: &IntMachine,
+    stack: &ThreadStack,
     frame: &IntFrame,
     services: Option<&dyn SessionServiceHandler>,
 ) -> Option<AllocationNeed> {
@@ -22,11 +23,11 @@ pub(crate) fn allocation_need(
         .profile_call(id)?
         .operation::<MidpCall>()?
     {
-        MidpCall::HttpCall(call) => http_connection::allocation_need(machine, frame, call),
+        MidpCall::HttpCall(call) => http_connection::allocation_need(machine, stack, frame, call),
         MidpCall::MidletAppProperty(_) => {
-            let start = frame.stack.len().checked_sub(2)?;
-            let receiver = frame.stack[start];
-            let key = frame.stack[start + 1];
+            let mut args = [Value::Null; 2];
+            stack.peek_logical_args_opt(frame, 2, &mut args)?;
+            let [receiver, key] = args;
             if receiver == Value::Null || key == Value::Null {
                 return Some(AllocationNeed::Object);
             }
@@ -38,12 +39,15 @@ pub(crate) fn allocation_need(
                 .map(|value| AllocationNeed::String(value.encode_utf16().count() * 2))
         }
         MidpCall::MidletPlatformRequest(_) => Some(AllocationNeed::Object),
-        MidpCall::Media(call) => Some(media::allocation_need(call, frame, services, machine)),
+        MidpCall::Media(call) => Some(media::allocation_need(
+            call, stack, frame, services, machine,
+        )),
         MidpCall::RmsCall(rms_binding::RmsCall::ListRecordStores) => {
             rms::native::store_names_allocation(services.and_then(rms::session_records))
         }
         MidpCall::RmsCall(rms_binding::RmsCall::GetName) => {
             Some(rms::native::store_name_allocation(
+                stack,
                 frame,
                 objects,
                 machine.profile.arena(),
@@ -51,6 +55,7 @@ pub(crate) fn allocation_need(
             ))
         }
         MidpCall::RmsCall(rms_binding::RmsCall::GetRecord) => rms::record_read_allocation(
+            stack,
             frame,
             objects,
             machine.profile.arena(),
@@ -64,38 +69,42 @@ pub(crate) fn allocation_need(
         MidpCall::GameCanvas(_) => Some(AllocationNeed::Object),
         MidpCall::Form(_) => Some(AllocationNeed::Object),
         MidpCall::Lcdui(call) => {
+            let mut args_buf = [Value::Null; 16];
             if let LcduiCall::StreamImage(stream_call) = call {
                 let count = call.parameters().len();
-                let args = frame.stack.get(frame.stack.len().checked_sub(count)?..)?;
-                return image_stream::allocation_need(stream_call, args, objects);
+                stack.peek_logical_args_opt(frame, count, &mut args_buf)?;
+                return image_stream::allocation_need(stream_call, &args_buf[..count], objects);
             }
             if call == LcduiCall::CreateEncodedImage {
                 let count = call.parameters().len();
-                let args = frame.stack.get(frame.stack.len().checked_sub(count)?..)?;
-                return Some(lcdui::encoded_image_allocation(args, objects));
+                stack.peek_logical_args_opt(frame, count, &mut args_buf)?;
+                return Some(lcdui::encoded_image_allocation(&args_buf[..count], objects));
             }
             if call == LcduiCall::CreateNamedImage {
                 let count = call.parameters().len();
-                let args = frame.stack.get(frame.stack.len().checked_sub(count)?..)?;
+                stack.peek_logical_args_opt(frame, count, &mut args_buf)?;
                 let caller = program.methods.get(frame.method)?.owner;
                 return Some(lcdui::named_image_allocation(
-                    machine, caller, args, services,
+                    machine,
+                    caller,
+                    &args_buf[..count],
+                    services,
                 ));
             }
             if call == LcduiCall::CreateImageCopy {
                 let count = call.parameters().len();
-                let args = frame.stack.get(frame.stack.len().checked_sub(count)?..)?;
+                stack.peek_logical_args_opt(frame, count, &mut args_buf)?;
                 return Some(lcdui::copy_image_allocation(
-                    args,
+                    &args_buf[..count],
                     objects,
                     machine.profile.arena(),
                 ));
             }
             if call == LcduiCall::CreateImageRegion {
                 let count = call.parameters().len();
-                let args = frame.stack.get(frame.stack.len().checked_sub(count)?..)?;
+                stack.peek_logical_args_opt(frame, count, &mut args_buf)?;
                 return Some(lcdui::region_image_allocation(
-                    args,
+                    &args_buf[..count],
                     objects,
                     machine.profile.arena(),
                     program.class_environment.midp_id(MidpClass::Image),
@@ -106,9 +115,11 @@ pub(crate) fn allocation_need(
             }
             if matches!(call, LcduiCall::CreateImage | LcduiCall::CreateRgbImage) {
                 let count = call.parameters().len();
-                let args = frame.stack.get(frame.stack.len().checked_sub(count)?..)?;
+                stack.peek_logical_args_opt(frame, count, &mut args_buf)?;
                 let first = usize::from(call == LcduiCall::CreateRgbImage);
-                if let (Value::Int(width), Value::Int(height)) = (args[first], args[first + 1]) {
+                if let (Value::Int(width), Value::Int(height)) =
+                    (args_buf[first], args_buf[first + 1])
+                {
                     if width > 0 && height > 0 {
                         return Some(AllocationNeed::Image(
                             (width as usize)

@@ -143,14 +143,23 @@ impl<'a> Marker<'a> {
         }
     }
 
-    pub fn frames(&mut self, frames: &[IntFrame]) -> Result<(), ExecutionError> {
+    pub fn frames(
+        &mut self,
+        frames: &[IntFrame],
+        stack: &ThreadStack,
+    ) -> Result<(), ExecutionError> {
         for frame in frames {
             if let Some(id) = frame.invocation_receiver {
                 self.object(id)?;
             }
-            // Even verifier-unusable locals can contain saved references.
-            for value in frame.locals.iter().flatten().chain(&frame.stack) {
-                self.value(*value)?;
+        }
+        let live_len = live_stack_len(frames);
+        if stack.tags.len() < live_len || stack.vals.len() < live_len {
+            return Err(ExecutionError::InvalidHeapState);
+        }
+        for (i, &tag) in stack.tags[..live_len].iter().enumerate() {
+            if SlotTag::is_object_ref(tag) {
+                self.object(ObjectId(stack.vals[i]))?;
             }
         }
         Ok(())
@@ -268,7 +277,7 @@ impl IntMachine {
                 marker.object(object.id)?;
             }
         }
-        marker.frames(&self.frames)?;
+        marker.frames(&self.frames, &self.thread_stack)?;
         for value in &self.static_fields {
             marker.value(*value)?;
         }
@@ -279,7 +288,7 @@ impl IntMachine {
             marker.object(id)?;
         }
         for context in contexts {
-            marker.frames(&context.frames)?;
+            marker.frames(&context.frames, &context.thread_stack)?;
             if let Some(id) = context.guest_thread {
                 marker.object(id)?;
             }

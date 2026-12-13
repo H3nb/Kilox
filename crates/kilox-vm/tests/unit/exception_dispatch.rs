@@ -45,7 +45,7 @@ fn throwable_constructor_chain_separates_super_return_from_object_completion() {
     let throwable_constructor = &program.methods[vm.frames[2].method];
     assert_eq!(throwable_constructor.owner, ClassId::Throwable);
     assert!(throwable_constructor.constructor);
-    assert_eq!(vm.frames[2].locals[0], Some(Value::UninitializedObject(id)));
+    assert_eq!(vm.frame_local(2, 0), Some(Value::UninitializedObject(id)));
     assert_eq!(
         heap_object(&vm.objects, id)
             .unwrap()
@@ -58,7 +58,7 @@ fn throwable_constructor_chain_separates_super_return_from_object_completion() {
 
     assert_eq!(vm.step(), Step::Advanced { next_pc: 1 }); // Throwable aload_0
     assert_eq!(
-        vm.frames[2].operand_stack(),
+        vm.frame_operand_stack(2).unwrap(),
         &[Value::UninitializedObject(id)]
     );
     assert_eq!(vm.step(), Step::Advanced { next_pc: 0 }); // Object.<init> enters
@@ -66,13 +66,13 @@ fn throwable_constructor_chain_separates_super_return_from_object_completion() {
     let object_constructor = &program.methods[vm.frames[3].method];
     assert_eq!(object_constructor.owner, ClassId::Object);
     assert!(object_constructor.constructor);
-    assert_eq!(vm.frames[3].locals[0], Some(Value::UninitializedObject(id)));
+    assert_eq!(vm.frame_local(3, 0), Some(Value::UninitializedObject(id)));
 
     assert_eq!(vm.step(), Step::Advanced { next_pc: 4 }); // Object super returns
     assert_eq!(vm.frames.len(), 3);
-    assert_eq!(vm.frames[2].locals[0], Some(Value::Object(id)));
+    assert_eq!(vm.frame_local(2, 0), Some(Value::Object(id)));
     assert_eq!(
-        vm.frames[1].operand_stack(),
+        vm.frame_operand_stack(1).unwrap(),
         &[Value::UninitializedObject(id)]
     );
     assert!(!heap_object(&vm.objects, id).unwrap().construction_complete);
@@ -282,11 +282,11 @@ fn exception_dispatch_clears_the_entire_operand_stack() {
         assert!(matches!(vm.step(), Step::Advanced { .. }));
     }
     assert_eq!(vm.frame_pc(0), Some(7));
-    let Value::Object(id) = vm.frames()[0].locals()[0].unwrap() else {
+    let Value::Object(id) = vm.frame_local(0, 0).unwrap() else {
         panic!("expected initialized Throwable in local 0")
     };
     assert_eq!(vm.operand_stack(), &[Value::Object(id)]);
-    assert_eq!(vm.frames()[0].locals()[1], None);
+    assert_eq!(vm.frame_local(0, 1), None);
     assert_eq!(vm.run(10), Some(0));
     assert_eq!(vm.frames().len(), 0);
 }

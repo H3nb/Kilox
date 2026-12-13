@@ -15,7 +15,7 @@ use crate::profile::natives::NativeId;
 use crate::profile::vm::NativeFault;
 use crate::profile::vm::{
     gc, heap_object_mut, ArrayKind, ClassId, ExecutionError, IntFrame, IntMachine, ObjectBody,
-    ObjectId, ObjectRecord, SessionServiceHandler, Value,
+    ObjectId, ObjectRecord, SessionServiceHandler, ThreadStack, Value,
 };
 use kilox_host::audio::AudioFormat;
 use kilox_vm::class_library::string::JavaString;
@@ -400,11 +400,12 @@ impl MediaControlsExt for IntMachine {
 }
 
 pub(crate) fn metadata_keys_allocation(
+    stack: &ThreadStack,
     frame: &IntFrame,
     objects: &[ObjectRecord],
     arena: &crate::profile::vm::MidpObjectArena,
 ) -> gc::AllocationNeed {
-    let Some(Value::Object(player_id)) = frame.locals.first().copied().flatten() else {
+    let Some(Value::Object(player_id)) = stack.local(frame, 0) else {
         return gc::AllocationNeed::Object;
     };
     let Some(state) = get(objects, arena, player_id) else {
@@ -451,12 +452,7 @@ fn local_native_int(
     frame_index: usize,
     slot: usize,
 ) -> Result<i32, NativeFault> {
-    match machine.frames[frame_index]
-        .locals
-        .get(slot)
-        .copied()
-        .flatten()
-    {
+    match machine.frame_local(frame_index, slot) {
         Some(Value::Int(v)) => Ok(v),
         _ => Err(ExecutionError::InvalidHeapState.into()),
     }
@@ -468,12 +464,7 @@ pub(crate) fn invoke_control_native(
     frame_index: usize,
     services: Option<&dyn SessionServiceHandler>,
 ) -> Result<Option<Value>, NativeFault> {
-    let Some(Value::Object(player_id)) = machine.frames[frame_index]
-        .locals
-        .first()
-        .copied()
-        .flatten()
-    else {
+    let Some(Value::Object(player_id)) = machine.frame_local(frame_index, 0) else {
         return Err(NativeFault::Guest(ClassId::IllegalStateException));
     };
     let now = services.map(SessionServiceHandler::now_nanos);
@@ -544,9 +535,7 @@ pub(crate) fn invoke_control_native(
             Ok(None)
         }
         NativeId::MediaMidiLongEvent => {
-            let Some(Value::Object(arr_id)) =
-                machine.frames[frame_index].locals.get(1).copied().flatten()
-            else {
+            let Some(Value::Object(arr_id)) = machine.frame_local(frame_index, 1) else {
                 return Err(NativeFault::Guest(ClassId::IllegalArgumentException));
             };
             let offset = local_native_int(machine, frame_index, 2)?;
@@ -578,9 +567,7 @@ pub(crate) fn invoke_control_native(
             Ok(None)
         }
         NativeId::MediaSetStopTime => {
-            let Some(Value::Long(stop_time)) =
-                machine.frames[frame_index].locals.get(1).copied().flatten()
-            else {
+            let Some(Value::Long(stop_time)) = machine.frame_local(frame_index, 1) else {
                 return Err(ExecutionError::InvalidHeapState.into());
             };
             machine
@@ -599,12 +586,7 @@ pub(crate) fn invoke_control_native(
             Ok(Some(keys))
         }
         NativeId::MediaMetaDataValue => {
-            let key_val = machine.frames[frame_index]
-                .locals
-                .get(1)
-                .copied()
-                .flatten()
-                .unwrap_or(Value::Null);
+            let key_val = machine.frame_local(frame_index, 1).unwrap_or(Value::Null);
             let value = machine
                 .media_metadata_value(player_id, key_val)
                 .map_err(map_fault)?;

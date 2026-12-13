@@ -1,22 +1,184 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Register-hoisted hot execution loop over compact 8-byte `HotOp` streams.
 //!
-//! Uses a register-held stack pointer (`sp`) over a pre-sized `Value` slice,
-//! O(1) class-init checks, a 2-slot object index cache, and safe peephole
-//! superinstructions. Control returns to the scheduler whenever a slow,
-//! trapping, allocating, or synchronization instruction is reached.
+//! Uses a register-held stack pointer (`sp`) over unified SoA `ThreadStack`
+//! `(vals, tags)` slices, O(1) class-init checks, a 2-slot object index cache,
+//! and safe peephole superinstructions. Control returns to the scheduler
+//! whenever a slow, trapping, allocating, or synchronization instruction is
+//! reached.
 
 use super::hot_calls::{self, ObjIdxCache};
 use super::hot_helpers::{
-    self, hot_operand, is_incomplete, read_byte_array_elem, read_int_array_elem, store_wide_fast,
-    store_word_fast, HotMonitorContext,
+    self, hot_operand, is_incomplete, is_incomplete_slot, read_byte_array_elem,
+    read_int_array_elem, store_wide_fast, store_word_fast, HotMonitorContext,
 };
 use super::hot_ops::{self, FastReturnKind, HotOp, NO_INIT_CLASS};
 use super::{
-    class_reflection, compare_floating, decode_field_kind, double_result, float_result, monitors,
-    uses_implicit_monitor, ClassId, IntFrame, IntMachine, ObjectBody, ObjectRecord, Value,
-    MAX_FRAMES,
+    class_reflection, compare_floating, decode_double_field, decode_float_field, decode_int_field,
+    decode_long_field, decode_slot_value, double_result, encode_float_field, encode_int_field,
+    encode_long_field, encode_slot_value, float_result, monitors, uses_implicit_monitor,
+    write_field_slot, ClassId, IntFrame, IntMachine, ObjectBody, ObjectId, ObjectRecord, SlotTag,
+    Value, MAX_FRAMES,
 };
+
+const TAG_INT: u8 = SlotTag::Int as u8;
+const TAG_LONG: u8 = SlotTag::Long as u8;
+const TAG_WIDE_TAIL: u8 = SlotTag::WideTail as u8;
+const TAG_FLOAT: u8 = SlotTag::Float as u8;
+const TAG_DOUBLE: u8 = SlotTag::Double as u8;
+const TAG_NULL: u8 = SlotTag::Null as u8;
+const TAG_OBJ: u8 = SlotTag::Object as u8;
+
+#[inline(always)]
+fn push_wide_raw(vals: &mut [u64], tags: &mut [u8], sp: &mut usize, raw: u64, tag: u8) {
+    let dst = *sp;
+    vals[dst] = raw;
+    tags[dst] = tag;
+    vals[dst + 1] = 0;
+    tags[dst + 1] = TAG_WIDE_TAIL;
+    *sp = dst + 2;
+}
+
+#[inline(always)]
+fn push_value_raw(vals: &mut [u64], tags: &mut [u8], sp: &mut usize, val: Value) {
+    let dst = *sp;
+    let (raw, tag) = encode_slot_value(val);
+    vals[dst] = raw;
+    tags[dst] = tag as u8;
+    if val.is_wide() {
+        vals[dst + 1] = 0;
+        tags[dst + 1] = TAG_WIDE_TAIL;
+        *sp = dst + 2;
+    } else {
+        *sp = dst + 1;
+    }
+}
+
+macro_rules! int_binop {
+    ($vals:ident, $sp:ident, $pos:ident, $rem:ident, |$a:ident, $b:ident| $body:expr) => {{
+        $sp -= 1;
+        let ($a, $b) = (
+            decode_int_field($vals[$sp - 1]),
+            decode_int_field($vals[$sp]),
+        );
+        $vals[$sp - 1] = encode_int_field($body);
+        $pos += 1;
+        $rem -= 1;
+    }};
+}
+
+macro_rules! long_binop {
+    ($vals:ident, $sp:ident, $pos:ident, $rem:ident, |$a:ident, $b:ident| $body:expr) => {{
+        $sp -= 2;
+        let ($a, $b) = (
+            decode_long_field($vals[$sp - 2]),
+            decode_long_field($vals[$sp]),
+        );
+        $vals[$sp - 2] = encode_long_field($body);
+        $pos += 1;
+        $rem -= 1;
+    }};
+}
+
+macro_rules! float_binop {
+    ($vals:ident, $sp:ident, $pos:ident, $rem:ident, |$a:ident, $b:ident| $body:expr) => {{
+        $sp -= 1;
+        let $a = f32::from_bits(decode_float_field($vals[$sp - 1]));
+        let $b = f32::from_bits(decode_float_field($vals[$sp]));
+        $vals[$sp - 1] = encode_slot_value(float_result($body)).0;
+        $pos += 1;
+        $rem -= 1;
+    }};
+}
+
+macro_rules! double_binop {
+    ($vals:ident, $sp:ident, $pos:ident, $rem:ident, |$a:ident, $b:ident| $body:expr) => {{
+        $sp -= 2;
+        let $a = f64::from_bits(decode_double_field($vals[$sp - 2]));
+        let $b = f64::from_bits(decode_double_field($vals[$sp]));
+        $vals[$sp - 2] = encode_slot_value(double_result($body)).0;
+        $pos += 1;
+        $rem -= 1;
+    }};
+}
+
+macro_rules! zero_br {
+    ($vals:ident, $sp:ident, $pos:ident, $rem:ident, $target:expr, $op:tt) => {{
+        $sp -= 1;
+        $pos = if decode_int_field($vals[$sp]) $op 0 {
+            $target as usize
+        } else {
+            $pos + 1
+        };
+        $rem -= 1;
+    }};
+}
+
+macro_rules! cmp_br {
+    ($vals:ident, $sp:ident, $pos:ident, $rem:ident, $target:expr, $op:tt) => {{
+        $sp -= 2;
+        let (a, b) = (decode_int_field($vals[$sp]), decode_int_field($vals[$sp + 1]));
+        $pos = if a $op b { $target as usize } else { $pos + 1 };
+        $rem -= 1;
+    }};
+}
+
+macro_rules! load_int_cmp_br {
+    ($vals:ident, $sp:ident, $pos:ident, $rem:ident, $a:expr, $target:expr, $op:tt) => {{
+        if $rem < 2 {
+            break;
+        }
+        $sp -= 1;
+        let (lhs, rhs) = (
+            decode_int_field($vals[$sp]),
+            decode_int_field($vals[$a as usize]),
+        );
+        $pos = if lhs $op rhs { $target as usize } else { $pos + 2 };
+        $rem -= 2;
+    }};
+}
+
+macro_rules! load_int_alu {
+    ($vals:ident, $sp:ident, $pos:ident, $rem:ident, $a:expr, |$lhs:ident, $rhs:ident| $body:expr) => {{
+        if $rem < 2 {
+            break;
+        }
+        let ($lhs, $rhs) = (
+            decode_int_field($vals[$sp - 1]),
+            decode_int_field($vals[$a as usize]),
+        );
+        $vals[$sp - 1] = encode_int_field($body);
+        $pos += 2;
+        $rem -= 2;
+    }};
+}
+
+macro_rules! load_long_alu {
+    ($vals:ident, $sp:ident, $pos:ident, $rem:ident, $a:expr, |$lhs:ident, $rhs:ident| $body:expr) => {{
+        if $rem < 2 {
+            break;
+        }
+        let ($lhs, $rhs) = (
+            decode_long_field($vals[$sp - 2]),
+            decode_long_field($vals[$a as usize]),
+        );
+        $vals[$sp - 2] = encode_long_field($body);
+        $pos += 2;
+        $rem -= 2;
+    }};
+}
+
+macro_rules! push_int_alu {
+    ($vals:ident, $sp:ident, $pos:ident, $rem:ident, |$lhs:ident| $body:expr) => {{
+        if $rem < 2 {
+            break;
+        }
+        let $lhs = decode_int_field($vals[$sp - 1]);
+        $vals[$sp - 1] = encode_int_field($body);
+        $pos += 2;
+        $rem -= 2;
+    }};
+}
 
 impl IntMachine {
     /// Returns true if the current top frame's next instruction can enter `run_hot_burst`.
@@ -64,39 +226,25 @@ impl IntMachine {
         // because hot ops never allocate or compact `self.objects`.
         let mut obj_cache = ObjIdxCache::new();
 
-        const PRESIZE_CAP: usize = 64;
-        let mut saved_sp = [0usize; PRESIZE_CAP];
-        let mut base_depth = self.frames.len() - 1;
-        let mut saved_count = 0usize;
-
         'method_loop: while remaining > 0 && self.incomplete_clean {
             let current = self.frames.len() - 1;
             let method_id = self.frames[current].method;
             let mut pos = self.frames[current].position;
+            let base = self.frames[current].base_slot;
+            let stack_base = self.frames[current].stack_base;
             let max_stack = self.program.methods[method_id].max_stack;
-
-            // Pre-size the operand stack to `max_stack` once so pushes/pops use a
-            // register `sp` over `&mut [Value]` with zero Vec capacity checks.
-            let mut sp = if saved_count > 0 && current == base_depth + saved_count - 1 {
-                saved_count -= 1;
-                saved_sp[saved_count]
-            } else {
-                if saved_count == 0 {
-                    base_depth = current;
-                }
-                let len = self.frames[current].stack.len();
-                if len > max_stack {
-                    break 'method_loop;
-                }
-                if len < max_stack {
-                    let extra = max_stack - len;
-                    if self.frames[current].stack.try_reserve(extra).is_err() {
-                        break 'method_loop;
-                    }
-                    self.frames[current].stack.resize(max_stack, Value::Int(0));
-                }
-                len
+            let Some(stack_end) = stack_base.checked_add(max_stack) else {
+                break 'method_loop;
             };
+            let abs_sp = self.frames[current].sp;
+            if abs_sp < stack_base
+                || abs_sp > stack_end
+                || self.thread_stack.ensure_len(stack_end).is_err()
+            {
+                break 'method_loop;
+            }
+            let local_end = stack_base - base;
+            let mut sp = abs_sp - base;
 
             let program = &self.program;
             let class_env = &program.class_environment;
@@ -118,8 +266,9 @@ impl IntMachine {
             let invocation_receiver = frame.invocation_receiver;
             let objects = &mut self.objects;
             let incomplete_clean = &mut self.incomplete_clean;
-            let stack = frame.stack.as_mut_slice();
-            let locals = frame.locals.as_mut_slice();
+            let (all_vals, all_tags) = self.thread_stack.slices_mut();
+            let vals = &mut all_vals[base..stack_end];
+            let tags = &mut all_tags[base..stack_end];
 
             let mut frame_action = FrameAction::Done;
 
@@ -132,52 +281,89 @@ impl IntMachine {
                         remaining -= 1;
                     }
                     HotOp::PushInt(v) => {
-                        stack[sp] = Value::Int(v);
+                        vals[sp] = encode_int_field(v);
+                        tags[sp] = TAG_INT;
                         sp += 1;
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::PushFloat(bits) => {
-                        stack[sp] = Value::Float(bits);
+                        vals[sp] = encode_float_field(bits);
+                        tags[sp] = TAG_FLOAT;
                         sp += 1;
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::PushLongIdx(idx) => {
-                        stack[sp] = Value::Long(wide_consts[idx as usize] as i64);
-                        sp += 1;
+                        push_wide_raw(vals, tags, &mut sp, wide_consts[idx as usize], TAG_LONG);
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::PushDoubleIdx(idx) => {
-                        stack[sp] = Value::Double(wide_consts[idx as usize]);
-                        sp += 1;
+                        push_wide_raw(vals, tags, &mut sp, wide_consts[idx as usize], TAG_DOUBLE);
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::PushNull => {
-                        stack[sp] = Value::Null;
+                        vals[sp] = 0;
+                        tags[sp] = TAG_NULL;
                         sp += 1;
                         pos += 1;
                         remaining -= 1;
                     }
-                    HotOp::LoadInt(l)
-                    | HotOp::LoadFloat(l)
-                    | HotOp::LoadRef(l)
-                    | HotOp::LoadLong(l)
-                    | HotOp::LoadDouble(l) => {
-                        stack[sp] = hot_operand!(locals[l as usize]);
+                    HotOp::LoadInt(l) => {
+                        let idx = l as usize;
+                        if tags[idx] != TAG_INT {
+                            break;
+                        }
+                        vals[sp] = vals[idx];
+                        tags[sp] = TAG_INT;
                         sp += 1;
+                        pos += 1;
+                        remaining -= 1;
+                    }
+                    HotOp::LoadFloat(l) => {
+                        let idx = l as usize;
+                        if tags[idx] != TAG_FLOAT {
+                            break;
+                        }
+                        vals[sp] = vals[idx];
+                        tags[sp] = TAG_FLOAT;
+                        sp += 1;
+                        pos += 1;
+                        remaining -= 1;
+                    }
+                    HotOp::LoadRef(l) => {
+                        let idx = l as usize;
+                        let t = tags[idx];
+                        if t < TAG_NULL {
+                            break;
+                        }
+                        vals[sp] = vals[idx];
+                        tags[sp] = t;
+                        sp += 1;
+                        pos += 1;
+                        remaining -= 1;
+                    }
+                    HotOp::LoadLong(l) | HotOp::LoadDouble(l) => {
+                        let idx = l as usize;
+                        let t = tags[idx];
+                        if !SlotTag::is_wide_head(t) || tags[idx + 1] != TAG_WIDE_TAIL {
+                            break;
+                        }
+                        push_wide_raw(vals, tags, &mut sp, vals[idx], t);
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::StoreInt(l) | HotOp::StoreFloat(l) | HotOp::StoreRef(l) => {
                         sp -= 1;
-                        let v = stack[sp];
                         store_word_fast(
-                            locals,
+                            vals,
+                            tags,
+                            local_end,
                             l as usize,
-                            v,
+                            vals[sp],
+                            tags[sp],
                             check_incomplete,
                             objects,
                             incomplete_clean,
@@ -189,12 +375,17 @@ impl IntMachine {
                         }
                     }
                     HotOp::StoreLong(l) | HotOp::StoreDouble(l) => {
-                        sp -= 1;
-                        let v = stack[sp];
+                        if tags[sp - 1] != TAG_WIDE_TAIL || !SlotTag::is_wide_head(tags[sp - 2]) {
+                            break;
+                        }
+                        sp -= 2;
                         store_wide_fast(
-                            locals,
+                            vals,
+                            tags,
+                            local_end,
                             l as usize,
-                            v,
+                            vals[sp],
+                            tags[sp],
                             check_incomplete,
                             objects,
                             incomplete_clean,
@@ -206,16 +397,19 @@ impl IntMachine {
                         }
                     }
                     HotOp::Inc(l, delta) => {
-                        let Some(Value::Int(v)) = &mut locals[l as usize] else {
-                            unreachable!("validated integer local");
-                        };
-                        *v = v.wrapping_add(i32::from(delta));
+                        let idx = l as usize;
+                        if tags[idx] != TAG_INT {
+                            break;
+                        }
+                        vals[idx] = encode_int_field(
+                            decode_int_field(vals[idx]).wrapping_add(i32::from(delta)),
+                        );
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::Pop => {
                         sp -= 1;
-                        if check_incomplete && is_incomplete(objects, stack[sp]) {
+                        if check_incomplete && is_incomplete_slot(objects, vals[sp], tags[sp]) {
                             *incomplete_clean = false;
                         }
                         pos += 1;
@@ -225,16 +419,15 @@ impl IntMachine {
                         }
                     }
                     HotOp::Pop2 => {
-                        sp -= 1;
-                        let top = stack[sp];
-                        if check_incomplete && is_incomplete(objects, top) {
-                            *incomplete_clean = false;
+                        if tags[sp - 2] == TAG_WIDE_TAIL {
+                            break;
                         }
-                        if !top.is_wide() {
-                            sp -= 1;
-                            if check_incomplete && is_incomplete(objects, stack[sp]) {
-                                *incomplete_clean = false;
-                            }
+                        sp -= 2;
+                        if check_incomplete
+                            && (is_incomplete_slot(objects, vals[sp], tags[sp])
+                                || is_incomplete_slot(objects, vals[sp + 1], tags[sp + 1]))
+                        {
+                            *incomplete_clean = false;
                         }
                         pos += 1;
                         remaining -= 1;
@@ -243,482 +436,323 @@ impl IntMachine {
                         }
                     }
                     HotOp::Dup => {
-                        stack[sp] = stack[sp - 1];
+                        vals[sp] = vals[sp - 1];
+                        tags[sp] = tags[sp - 1];
                         sp += 1;
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::Dup2 => {
-                        let top = stack[sp - 1];
-                        if top.is_wide() {
-                            stack[sp] = top;
-                            sp += 1;
-                        } else {
-                            stack[sp] = stack[sp - 2];
-                            stack[sp + 1] = top;
-                            sp += 2;
+                        if tags[sp - 2] == TAG_WIDE_TAIL {
+                            break;
                         }
+                        vals[sp] = vals[sp - 2];
+                        tags[sp] = tags[sp - 2];
+                        vals[sp + 1] = vals[sp - 1];
+                        tags[sp + 1] = tags[sp - 1];
+                        sp += 2;
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::DupX1 => {
-                        let a = stack[sp - 1];
-                        let b = stack[sp - 2];
-                        if a.is_wide() || b.is_wide() {
+                        let (ta, tb) = (tags[sp - 1], tags[sp - 2]);
+                        if ta == TAG_WIDE_TAIL
+                            || tb == TAG_WIDE_TAIL
+                            || SlotTag::is_wide_head(ta)
+                            || SlotTag::is_wide_head(tb)
+                        {
                             break;
                         }
-                        stack[sp - 2] = a;
-                        stack[sp - 1] = b;
-                        stack[sp] = a;
+                        let (va, vb) = (vals[sp - 1], vals[sp - 2]);
+                        vals[sp - 2] = va;
+                        tags[sp - 2] = ta;
+                        vals[sp - 1] = vb;
+                        tags[sp - 1] = tb;
+                        vals[sp] = va;
+                        tags[sp] = ta;
                         sp += 1;
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::Swap => {
-                        stack.swap(sp - 2, sp - 1);
+                        vals.swap(sp - 2, sp - 1);
+                        tags.swap(sp - 2, sp - 1);
                         pos += 1;
                         remaining -= 1;
                     }
 
                     // 32-bit integer arithmetic
-                    HotOp::AddI => {
-                        sp -= 1;
-                        if let (Value::Int(a), Value::Int(b)) = (stack[sp - 1], stack[sp]) {
-                            stack[sp - 1] = Value::Int(a.wrapping_add(b));
-                        }
-                        pos += 1;
-                        remaining -= 1;
-                    }
-                    HotOp::SubI => {
-                        sp -= 1;
-                        if let (Value::Int(a), Value::Int(b)) = (stack[sp - 1], stack[sp]) {
-                            stack[sp - 1] = Value::Int(a.wrapping_sub(b));
-                        }
-                        pos += 1;
-                        remaining -= 1;
-                    }
-                    HotOp::MulI => {
-                        sp -= 1;
-                        if let (Value::Int(a), Value::Int(b)) = (stack[sp - 1], stack[sp]) {
-                            stack[sp - 1] = Value::Int(a.wrapping_mul(b));
-                        }
-                        pos += 1;
-                        remaining -= 1;
-                    }
+                    HotOp::AddI => int_binop!(vals, sp, pos, remaining, |a, b| a.wrapping_add(b)),
+                    HotOp::SubI => int_binop!(vals, sp, pos, remaining, |a, b| a.wrapping_sub(b)),
+                    HotOp::MulI => int_binop!(vals, sp, pos, remaining, |a, b| a.wrapping_mul(b)),
                     HotOp::DivI => {
-                        if let (Value::Int(a), Value::Int(b)) = (stack[sp - 2], stack[sp - 1]) {
-                            if b == 0 {
-                                break;
-                            }
-                            sp -= 1;
-                            stack[sp - 1] = Value::Int(a.wrapping_div(b));
+                        let b = decode_int_field(vals[sp - 1]);
+                        if b == 0 {
+                            break;
                         }
+                        sp -= 1;
+                        vals[sp - 1] =
+                            encode_int_field(decode_int_field(vals[sp - 1]).wrapping_div(b));
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::RemI => {
-                        if let (Value::Int(a), Value::Int(b)) = (stack[sp - 2], stack[sp - 1]) {
-                            if b == 0 {
-                                break;
-                            }
-                            sp -= 1;
-                            stack[sp - 1] = Value::Int(a.wrapping_rem(b));
+                        let b = decode_int_field(vals[sp - 1]);
+                        if b == 0 {
+                            break;
                         }
+                        sp -= 1;
+                        vals[sp - 1] =
+                            encode_int_field(decode_int_field(vals[sp - 1]).wrapping_rem(b));
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::NegI => {
-                        if let Value::Int(v) = &mut stack[sp - 1] {
-                            *v = v.wrapping_neg();
-                        }
+                        vals[sp - 1] =
+                            encode_int_field(decode_int_field(vals[sp - 1]).wrapping_neg());
                         pos += 1;
                         remaining -= 1;
                     }
-                    HotOp::AndI => {
-                        sp -= 1;
-                        if let (Value::Int(a), Value::Int(b)) = (stack[sp - 1], stack[sp]) {
-                            stack[sp - 1] = Value::Int(a & b);
-                        }
-                        pos += 1;
-                        remaining -= 1;
-                    }
-                    HotOp::OrI => {
-                        sp -= 1;
-                        if let (Value::Int(a), Value::Int(b)) = (stack[sp - 1], stack[sp]) {
-                            stack[sp - 1] = Value::Int(a | b);
-                        }
-                        pos += 1;
-                        remaining -= 1;
-                    }
-                    HotOp::XorI => {
-                        sp -= 1;
-                        if let (Value::Int(a), Value::Int(b)) = (stack[sp - 1], stack[sp]) {
-                            stack[sp - 1] = Value::Int(a ^ b);
-                        }
-                        pos += 1;
-                        remaining -= 1;
-                    }
+                    HotOp::AndI => int_binop!(vals, sp, pos, remaining, |a, b| a & b),
+                    HotOp::OrI => int_binop!(vals, sp, pos, remaining, |a, b| a | b),
+                    HotOp::XorI => int_binop!(vals, sp, pos, remaining, |a, b| a ^ b),
                     HotOp::ShlI => {
-                        sp -= 1;
-                        if let (Value::Int(a), Value::Int(b)) = (stack[sp - 1], stack[sp]) {
-                            stack[sp - 1] = Value::Int(a << (b as u32 & 31));
-                        }
-                        pos += 1;
-                        remaining -= 1;
+                        int_binop!(vals, sp, pos, remaining, |a, b| a << (b as u32 & 31))
                     }
                     HotOp::ShrI => {
-                        sp -= 1;
-                        if let (Value::Int(a), Value::Int(b)) = (stack[sp - 1], stack[sp]) {
-                            stack[sp - 1] = Value::Int(a >> (b as u32 & 31));
-                        }
-                        pos += 1;
-                        remaining -= 1;
+                        int_binop!(vals, sp, pos, remaining, |a, b| a >> (b as u32 & 31))
                     }
                     HotOp::UshrI => {
-                        sp -= 1;
-                        if let (Value::Int(a), Value::Int(b)) = (stack[sp - 1], stack[sp]) {
-                            stack[sp - 1] = Value::Int(((a as u32) >> (b as u32 & 31)) as i32);
-                        }
-                        pos += 1;
-                        remaining -= 1;
+                        int_binop!(
+                            vals,
+                            sp,
+                            pos,
+                            remaining,
+                            |a, b| ((a as u32) >> (b as u32 & 31)) as i32
+                        )
                     }
                     HotOp::I2B => {
-                        if let Value::Int(v) = &mut stack[sp - 1] {
-                            *v = i32::from(*v as i8);
-                        }
+                        vals[sp - 1] =
+                            encode_int_field(i32::from(decode_int_field(vals[sp - 1]) as i8));
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::I2C => {
-                        if let Value::Int(v) = &mut stack[sp - 1] {
-                            *v = i32::from(*v as u16);
-                        }
+                        vals[sp - 1] =
+                            encode_int_field(i32::from(decode_int_field(vals[sp - 1]) as u16));
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::I2S => {
-                        if let Value::Int(v) = &mut stack[sp - 1] {
-                            *v = i32::from(*v as i16);
-                        }
+                        vals[sp - 1] =
+                            encode_int_field(i32::from(decode_int_field(vals[sp - 1]) as i16));
                         pos += 1;
                         remaining -= 1;
                     }
 
-                    // 64-bit integer arithmetic & conversions
-                    HotOp::AddL => {
-                        sp -= 1;
-                        if let (Value::Long(a), Value::Long(b)) = (stack[sp - 1], stack[sp]) {
-                            stack[sp - 1] = Value::Long(a.wrapping_add(b));
-                        }
-                        pos += 1;
-                        remaining -= 1;
-                    }
-                    HotOp::SubL => {
-                        sp -= 1;
-                        if let (Value::Long(a), Value::Long(b)) = (stack[sp - 1], stack[sp]) {
-                            stack[sp - 1] = Value::Long(a.wrapping_sub(b));
-                        }
-                        pos += 1;
-                        remaining -= 1;
-                    }
-                    HotOp::MulL => {
-                        sp -= 1;
-                        if let (Value::Long(a), Value::Long(b)) = (stack[sp - 1], stack[sp]) {
-                            stack[sp - 1] = Value::Long(a.wrapping_mul(b));
-                        }
-                        pos += 1;
-                        remaining -= 1;
-                    }
+                    // 64-bit integer arithmetic & conversions (2-slot wide operands)
+                    HotOp::AddL => long_binop!(vals, sp, pos, remaining, |a, b| a.wrapping_add(b)),
+                    HotOp::SubL => long_binop!(vals, sp, pos, remaining, |a, b| a.wrapping_sub(b)),
+                    HotOp::MulL => long_binop!(vals, sp, pos, remaining, |a, b| a.wrapping_mul(b)),
                     HotOp::DivL => {
-                        if let (Value::Long(a), Value::Long(b)) = (stack[sp - 2], stack[sp - 1]) {
-                            if b == 0 {
-                                break;
-                            }
-                            sp -= 1;
-                            stack[sp - 1] = Value::Long(a.wrapping_div(b));
+                        let b = decode_long_field(vals[sp - 2]);
+                        if b == 0 {
+                            break;
                         }
+                        sp -= 2;
+                        vals[sp - 2] =
+                            encode_long_field(decode_long_field(vals[sp - 2]).wrapping_div(b));
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::RemL => {
-                        if let (Value::Long(a), Value::Long(b)) = (stack[sp - 2], stack[sp - 1]) {
-                            if b == 0 {
-                                break;
-                            }
-                            sp -= 1;
-                            stack[sp - 1] = Value::Long(a.wrapping_rem(b));
+                        let b = decode_long_field(vals[sp - 2]);
+                        if b == 0 {
+                            break;
                         }
+                        sp -= 2;
+                        vals[sp - 2] =
+                            encode_long_field(decode_long_field(vals[sp - 2]).wrapping_rem(b));
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::NegL => {
-                        if let Value::Long(v) = &mut stack[sp - 1] {
-                            *v = v.wrapping_neg();
-                        }
+                        vals[sp - 2] =
+                            encode_long_field(decode_long_field(vals[sp - 2]).wrapping_neg());
                         pos += 1;
                         remaining -= 1;
                     }
-                    HotOp::AndL => {
-                        sp -= 1;
-                        if let (Value::Long(a), Value::Long(b)) = (stack[sp - 1], stack[sp]) {
-                            stack[sp - 1] = Value::Long(a & b);
-                        }
-                        pos += 1;
-                        remaining -= 1;
-                    }
-                    HotOp::OrL => {
-                        sp -= 1;
-                        if let (Value::Long(a), Value::Long(b)) = (stack[sp - 1], stack[sp]) {
-                            stack[sp - 1] = Value::Long(a | b);
-                        }
-                        pos += 1;
-                        remaining -= 1;
-                    }
-                    HotOp::XorL => {
-                        sp -= 1;
-                        if let (Value::Long(a), Value::Long(b)) = (stack[sp - 1], stack[sp]) {
-                            stack[sp - 1] = Value::Long(a ^ b);
-                        }
-                        pos += 1;
-                        remaining -= 1;
-                    }
+                    HotOp::AndL => long_binop!(vals, sp, pos, remaining, |a, b| a & b),
+                    HotOp::OrL => long_binop!(vals, sp, pos, remaining, |a, b| a | b),
+                    HotOp::XorL => long_binop!(vals, sp, pos, remaining, |a, b| a ^ b),
                     HotOp::ShlL => {
                         sp -= 1;
-                        if let (Value::Long(a), Value::Int(b)) = (stack[sp - 1], stack[sp]) {
-                            stack[sp - 1] = Value::Long(a << (b as u32 & 63));
-                        }
+                        let (a, b) = (decode_long_field(vals[sp - 2]), decode_int_field(vals[sp]));
+                        vals[sp - 2] = encode_long_field(a << (b as u32 & 63));
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::ShrL => {
                         sp -= 1;
-                        if let (Value::Long(a), Value::Int(b)) = (stack[sp - 1], stack[sp]) {
-                            stack[sp - 1] = Value::Long(a >> (b as u32 & 63));
-                        }
+                        let (a, b) = (decode_long_field(vals[sp - 2]), decode_int_field(vals[sp]));
+                        vals[sp - 2] = encode_long_field(a >> (b as u32 & 63));
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::UshrL => {
                         sp -= 1;
-                        if let (Value::Long(a), Value::Int(b)) = (stack[sp - 1], stack[sp]) {
-                            stack[sp - 1] = Value::Long(((a as u64) >> (b as u32 & 63)) as i64);
-                        }
+                        let (a, b) = (decode_long_field(vals[sp - 2]), decode_int_field(vals[sp]));
+                        vals[sp - 2] = encode_long_field(((a as u64) >> (b as u32 & 63)) as i64);
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::I2L => {
-                        if let Value::Int(v) = stack[sp - 1] {
-                            stack[sp - 1] = Value::Long(i64::from(v));
-                        }
+                        let raw = encode_long_field(i64::from(decode_int_field(vals[sp - 1])));
+                        sp -= 1;
+                        push_wide_raw(vals, tags, &mut sp, raw, TAG_LONG);
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::L2I => {
-                        if let Value::Long(v) = stack[sp - 1] {
-                            stack[sp - 1] = Value::Int(v as i32);
-                        }
+                        sp -= 1;
+                        vals[sp - 1] = encode_int_field(decode_long_field(vals[sp - 1]) as i32);
+                        tags[sp - 1] = TAG_INT;
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::CmpL => {
-                        sp -= 1;
-                        if let (Value::Long(a), Value::Long(b)) = (stack[sp - 1], stack[sp]) {
-                            stack[sp - 1] = Value::Int(match a.cmp(&b) {
-                                std::cmp::Ordering::Less => -1,
-                                std::cmp::Ordering::Equal => 0,
-                                std::cmp::Ordering::Greater => 1,
-                            });
-                        }
+                        let (a, b) = (
+                            decode_long_field(vals[sp - 4]),
+                            decode_long_field(vals[sp - 2]),
+                        );
+                        sp -= 3;
+                        vals[sp - 1] = encode_int_field(match a.cmp(&b) {
+                            std::cmp::Ordering::Less => -1,
+                            std::cmp::Ordering::Equal => 0,
+                            std::cmp::Ordering::Greater => 1,
+                        });
+                        tags[sp - 1] = TAG_INT;
                         pos += 1;
                         remaining -= 1;
                     }
 
                     // Float & Double arithmetic
-                    HotOp::AddF => {
-                        sp -= 1;
-                        if let (Value::Float(a), Value::Float(b)) = (stack[sp - 1], stack[sp]) {
-                            stack[sp - 1] = float_result(f32::from_bits(a) + f32::from_bits(b));
-                        }
-                        pos += 1;
-                        remaining -= 1;
-                    }
-                    HotOp::SubF => {
-                        sp -= 1;
-                        if let (Value::Float(a), Value::Float(b)) = (stack[sp - 1], stack[sp]) {
-                            stack[sp - 1] = float_result(f32::from_bits(a) - f32::from_bits(b));
-                        }
-                        pos += 1;
-                        remaining -= 1;
-                    }
-                    HotOp::MulF => {
-                        sp -= 1;
-                        if let (Value::Float(a), Value::Float(b)) = (stack[sp - 1], stack[sp]) {
-                            stack[sp - 1] = float_result(f32::from_bits(a) * f32::from_bits(b));
-                        }
-                        pos += 1;
-                        remaining -= 1;
-                    }
-                    HotOp::DivF => {
-                        sp -= 1;
-                        if let (Value::Float(a), Value::Float(b)) = (stack[sp - 1], stack[sp]) {
-                            stack[sp - 1] = float_result(f32::from_bits(a) / f32::from_bits(b));
-                        }
-                        pos += 1;
-                        remaining -= 1;
-                    }
-                    HotOp::RemF => {
-                        sp -= 1;
-                        if let (Value::Float(a), Value::Float(b)) = (stack[sp - 1], stack[sp]) {
-                            stack[sp - 1] = float_result(f32::from_bits(a) % f32::from_bits(b));
-                        }
-                        pos += 1;
-                        remaining -= 1;
-                    }
+                    HotOp::AddF => float_binop!(vals, sp, pos, remaining, |a, b| a + b),
+                    HotOp::SubF => float_binop!(vals, sp, pos, remaining, |a, b| a - b),
+                    HotOp::MulF => float_binop!(vals, sp, pos, remaining, |a, b| a * b),
+                    HotOp::DivF => float_binop!(vals, sp, pos, remaining, |a, b| a / b),
+                    HotOp::RemF => float_binop!(vals, sp, pos, remaining, |a, b| a % b),
                     HotOp::NegF => {
-                        if let Value::Float(bits) = &mut stack[sp - 1] {
-                            *bits ^= 0x8000_0000;
-                        }
+                        vals[sp - 1] =
+                            encode_float_field(decode_float_field(vals[sp - 1]) ^ 0x8000_0000);
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::I2F => {
-                        if let Value::Int(v) = stack[sp - 1] {
-                            stack[sp - 1] = Value::Float((v as f32).to_bits());
-                        }
+                        vals[sp - 1] =
+                            encode_float_field((decode_int_field(vals[sp - 1]) as f32).to_bits());
+                        tags[sp - 1] = TAG_FLOAT;
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::L2F => {
-                        if let Value::Long(v) = stack[sp - 1] {
-                            stack[sp - 1] = Value::Float((v as f32).to_bits());
-                        }
+                        sp -= 1;
+                        vals[sp - 1] =
+                            encode_float_field((decode_long_field(vals[sp - 1]) as f32).to_bits());
+                        tags[sp - 1] = TAG_FLOAT;
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::F2I => {
-                        if let Value::Float(bits) = stack[sp - 1] {
-                            stack[sp - 1] = Value::Int(f32::from_bits(bits) as i32);
-                        }
+                        vals[sp - 1] = encode_int_field(f32::from_bits(decode_float_field(
+                            vals[sp - 1],
+                        )) as i32);
+                        tags[sp - 1] = TAG_INT;
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::F2L => {
-                        if let Value::Float(bits) = stack[sp - 1] {
-                            stack[sp - 1] = Value::Long(f32::from_bits(bits) as i64);
-                        }
+                        let raw = encode_long_field(
+                            f32::from_bits(decode_float_field(vals[sp - 1])) as i64,
+                        );
+                        sp -= 1;
+                        push_wide_raw(vals, tags, &mut sp, raw, TAG_LONG);
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::CmpF(nan_res) => {
                         sp -= 1;
-                        if let (Value::Float(a), Value::Float(b)) = (stack[sp - 1], stack[sp]) {
-                            stack[sp - 1] = compare_floating(
-                                f32::from_bits(a),
-                                f32::from_bits(b),
-                                i32::from(nan_res),
-                            );
-                        }
+                        let a = f32::from_bits(decode_float_field(vals[sp - 1]));
+                        let b = f32::from_bits(decode_float_field(vals[sp]));
+                        vals[sp - 1] =
+                            encode_slot_value(compare_floating(a, b, i32::from(nan_res))).0;
+                        tags[sp - 1] = TAG_INT;
                         pos += 1;
                         remaining -= 1;
                     }
-                    HotOp::AddD => {
-                        sp -= 1;
-                        if let (Value::Double(a), Value::Double(b)) = (stack[sp - 1], stack[sp]) {
-                            stack[sp - 1] = double_result(f64::from_bits(a) + f64::from_bits(b));
-                        }
-                        pos += 1;
-                        remaining -= 1;
-                    }
-                    HotOp::SubD => {
-                        sp -= 1;
-                        if let (Value::Double(a), Value::Double(b)) = (stack[sp - 1], stack[sp]) {
-                            stack[sp - 1] = double_result(f64::from_bits(a) - f64::from_bits(b));
-                        }
-                        pos += 1;
-                        remaining -= 1;
-                    }
-                    HotOp::MulD => {
-                        sp -= 1;
-                        if let (Value::Double(a), Value::Double(b)) = (stack[sp - 1], stack[sp]) {
-                            stack[sp - 1] = double_result(f64::from_bits(a) * f64::from_bits(b));
-                        }
-                        pos += 1;
-                        remaining -= 1;
-                    }
-                    HotOp::DivD => {
-                        sp -= 1;
-                        if let (Value::Double(a), Value::Double(b)) = (stack[sp - 1], stack[sp]) {
-                            stack[sp - 1] = double_result(f64::from_bits(a) / f64::from_bits(b));
-                        }
-                        pos += 1;
-                        remaining -= 1;
-                    }
-                    HotOp::RemD => {
-                        sp -= 1;
-                        if let (Value::Double(a), Value::Double(b)) = (stack[sp - 1], stack[sp]) {
-                            stack[sp - 1] = double_result(f64::from_bits(a) % f64::from_bits(b));
-                        }
-                        pos += 1;
-                        remaining -= 1;
-                    }
+                    HotOp::AddD => double_binop!(vals, sp, pos, remaining, |a, b| a + b),
+                    HotOp::SubD => double_binop!(vals, sp, pos, remaining, |a, b| a - b),
+                    HotOp::MulD => double_binop!(vals, sp, pos, remaining, |a, b| a * b),
+                    HotOp::DivD => double_binop!(vals, sp, pos, remaining, |a, b| a / b),
+                    HotOp::RemD => double_binop!(vals, sp, pos, remaining, |a, b| a % b),
                     HotOp::NegD => {
-                        if let Value::Double(bits) = &mut stack[sp - 1] {
-                            *bits ^= 1 << 63;
-                        }
+                        vals[sp - 2] ^= 1u64 << 63;
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::I2D => {
-                        if let Value::Int(v) = stack[sp - 1] {
-                            stack[sp - 1] = Value::Double(f64::from(v).to_bits());
-                        }
+                        let raw = f64::from(decode_int_field(vals[sp - 1])).to_bits();
+                        sp -= 1;
+                        push_wide_raw(vals, tags, &mut sp, raw, TAG_DOUBLE);
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::L2D => {
-                        if let Value::Long(v) = stack[sp - 1] {
-                            stack[sp - 1] = Value::Double((v as f64).to_bits());
-                        }
+                        vals[sp - 2] = (decode_long_field(vals[sp - 2]) as f64).to_bits();
+                        tags[sp - 2] = TAG_DOUBLE;
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::F2D => {
-                        if let Value::Float(bits) = stack[sp - 1] {
-                            stack[sp - 1] = double_result(f64::from(f32::from_bits(bits)));
-                        }
+                        let a = f32::from_bits(decode_float_field(vals[sp - 1]));
+                        let raw = encode_slot_value(double_result(f64::from(a))).0;
+                        sp -= 1;
+                        push_wide_raw(vals, tags, &mut sp, raw, TAG_DOUBLE);
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::D2I => {
-                        if let Value::Double(bits) = stack[sp - 1] {
-                            stack[sp - 1] = Value::Int(f64::from_bits(bits) as i32);
-                        }
+                        sp -= 1;
+                        vals[sp - 1] = encode_int_field(f64::from_bits(decode_double_field(
+                            vals[sp - 1],
+                        )) as i32);
+                        tags[sp - 1] = TAG_INT;
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::D2L => {
-                        if let Value::Double(bits) = stack[sp - 1] {
-                            stack[sp - 1] = Value::Long(f64::from_bits(bits) as i64);
-                        }
+                        vals[sp - 2] = encode_long_field(f64::from_bits(decode_double_field(
+                            vals[sp - 2],
+                        )) as i64);
+                        tags[sp - 2] = TAG_LONG;
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::D2F => {
-                        if let Value::Double(bits) = stack[sp - 1] {
-                            stack[sp - 1] = float_result(f64::from_bits(bits) as f32);
-                        }
+                        sp -= 1;
+                        let a = f64::from_bits(decode_double_field(vals[sp - 1]));
+                        vals[sp - 1] = encode_slot_value(float_result(a as f32)).0;
+                        tags[sp - 1] = TAG_FLOAT;
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::CmpD(nan_res) => {
-                        sp -= 1;
-                        if let (Value::Double(a), Value::Double(b)) = (stack[sp - 1], stack[sp]) {
-                            stack[sp - 1] = compare_floating(
-                                f64::from_bits(a),
-                                f64::from_bits(b),
-                                i32::from(nan_res),
-                            );
-                        }
+                        let a = f64::from_bits(decode_double_field(vals[sp - 4]));
+                        let b = f64::from_bits(decode_double_field(vals[sp - 2]));
+                        sp -= 3;
+                        vals[sp - 1] =
+                            encode_slot_value(compare_floating(a, b, i32::from(nan_res))).0;
+                        tags[sp - 1] = TAG_INT;
                         pos += 1;
                         remaining -= 1;
                     }
@@ -728,123 +762,33 @@ impl IntMachine {
                         pos = target as usize;
                         remaining -= 1;
                     }
-                    HotOp::ZeroBrEq(target) => {
-                        sp -= 1;
-                        let Value::Int(v) = stack[sp] else {
-                            unreachable!("verified branch operand")
-                        };
-                        pos = if v == 0 { target as usize } else { pos + 1 };
-                        remaining -= 1;
-                    }
-                    HotOp::ZeroBrNe(target) => {
-                        sp -= 1;
-                        let Value::Int(v) = stack[sp] else {
-                            unreachable!("verified branch operand")
-                        };
-                        pos = if v != 0 { target as usize } else { pos + 1 };
-                        remaining -= 1;
-                    }
-                    HotOp::ZeroBrLt(target) => {
-                        sp -= 1;
-                        let Value::Int(v) = stack[sp] else {
-                            unreachable!("verified branch operand")
-                        };
-                        pos = if v < 0 { target as usize } else { pos + 1 };
-                        remaining -= 1;
-                    }
-                    HotOp::ZeroBrGe(target) => {
-                        sp -= 1;
-                        let Value::Int(v) = stack[sp] else {
-                            unreachable!("verified branch operand")
-                        };
-                        pos = if v >= 0 { target as usize } else { pos + 1 };
-                        remaining -= 1;
-                    }
-                    HotOp::ZeroBrGt(target) => {
-                        sp -= 1;
-                        let Value::Int(v) = stack[sp] else {
-                            unreachable!("verified branch operand")
-                        };
-                        pos = if v > 0 { target as usize } else { pos + 1 };
-                        remaining -= 1;
-                    }
-                    HotOp::ZeroBrLe(target) => {
-                        sp -= 1;
-                        let Value::Int(v) = stack[sp] else {
-                            unreachable!("verified branch operand")
-                        };
-                        pos = if v <= 0 { target as usize } else { pos + 1 };
-                        remaining -= 1;
-                    }
-                    HotOp::CmpBrEq(target) => {
-                        sp -= 2;
-                        let (Value::Int(a), Value::Int(b)) = (stack[sp], stack[sp + 1]) else {
-                            unreachable!("verified compare branch")
-                        };
-                        pos = if a == b { target as usize } else { pos + 1 };
-                        remaining -= 1;
-                    }
-                    HotOp::CmpBrNe(target) => {
-                        sp -= 2;
-                        let (Value::Int(a), Value::Int(b)) = (stack[sp], stack[sp + 1]) else {
-                            unreachable!("verified compare branch")
-                        };
-                        pos = if a != b { target as usize } else { pos + 1 };
-                        remaining -= 1;
-                    }
-                    HotOp::CmpBrLt(target) => {
-                        sp -= 2;
-                        let (Value::Int(a), Value::Int(b)) = (stack[sp], stack[sp + 1]) else {
-                            unreachable!("verified compare branch")
-                        };
-                        pos = if a < b { target as usize } else { pos + 1 };
-                        remaining -= 1;
-                    }
-                    HotOp::CmpBrGe(target) => {
-                        sp -= 2;
-                        let (Value::Int(a), Value::Int(b)) = (stack[sp], stack[sp + 1]) else {
-                            unreachable!("verified compare branch")
-                        };
-                        pos = if a >= b { target as usize } else { pos + 1 };
-                        remaining -= 1;
-                    }
-                    HotOp::CmpBrGt(target) => {
-                        sp -= 2;
-                        let (Value::Int(a), Value::Int(b)) = (stack[sp], stack[sp + 1]) else {
-                            unreachable!("verified compare branch")
-                        };
-                        pos = if a > b { target as usize } else { pos + 1 };
-                        remaining -= 1;
-                    }
-                    HotOp::CmpBrLe(target) => {
-                        sp -= 2;
-                        let (Value::Int(a), Value::Int(b)) = (stack[sp], stack[sp + 1]) else {
-                            unreachable!("verified compare branch")
-                        };
-                        pos = if a <= b { target as usize } else { pos + 1 };
-                        remaining -= 1;
-                    }
+                    HotOp::ZeroBrEq(t) => zero_br!(vals, sp, pos, remaining, t, ==),
+                    HotOp::ZeroBrNe(t) => zero_br!(vals, sp, pos, remaining, t, !=),
+                    HotOp::ZeroBrLt(t) => zero_br!(vals, sp, pos, remaining, t, <),
+                    HotOp::ZeroBrGe(t) => zero_br!(vals, sp, pos, remaining, t, >=),
+                    HotOp::ZeroBrGt(t) => zero_br!(vals, sp, pos, remaining, t, >),
+                    HotOp::ZeroBrLe(t) => zero_br!(vals, sp, pos, remaining, t, <=),
+                    HotOp::CmpBrEq(t) => cmp_br!(vals, sp, pos, remaining, t, ==),
+                    HotOp::CmpBrNe(t) => cmp_br!(vals, sp, pos, remaining, t, !=),
+                    HotOp::CmpBrLt(t) => cmp_br!(vals, sp, pos, remaining, t, <),
+                    HotOp::CmpBrGe(t) => cmp_br!(vals, sp, pos, remaining, t, >=),
+                    HotOp::CmpBrGt(t) => cmp_br!(vals, sp, pos, remaining, t, >),
+                    HotOp::CmpBrLe(t) => cmp_br!(vals, sp, pos, remaining, t, <=),
                     HotOp::RefCmpBrEq(target) => {
                         sp -= 2;
-                        pos = if stack[sp] == stack[sp + 1] {
-                            target as usize
-                        } else {
-                            pos + 1
-                        };
+                        let eq = tags[sp] == tags[sp + 1] && vals[sp] == vals[sp + 1];
+                        pos = if eq { target as usize } else { pos + 1 };
                         remaining -= 1;
                     }
                     HotOp::RefCmpBrNe(target) => {
                         sp -= 2;
-                        pos = if stack[sp] != stack[sp + 1] {
-                            target as usize
-                        } else {
-                            pos + 1
-                        };
+                        let ne = tags[sp] != tags[sp + 1] || vals[sp] != vals[sp + 1];
+                        pos = if ne { target as usize } else { pos + 1 };
                         remaining -= 1;
                     }
                     HotOp::NullBr(target) => {
                         sp -= 1;
-                        pos = if stack[sp] == Value::Null {
+                        pos = if tags[sp] == TAG_NULL {
                             target as usize
                         } else {
                             pos + 1
@@ -853,7 +797,7 @@ impl IntMachine {
                     }
                     HotOp::NonNullBr(target) => {
                         sp -= 1;
-                        pos = if stack[sp] != Value::Null {
+                        pos = if tags[sp] != TAG_NULL {
                             target as usize
                         } else {
                             pos + 1
@@ -862,66 +806,69 @@ impl IntMachine {
                     }
                     HotOp::Switch(id) => {
                         sp -= 1;
-                        let Value::Int(key) = stack[sp] else {
-                            unreachable!("verified switch key")
-                        };
-                        pos = switches[id as usize].destination(key);
+                        pos = switches[id as usize].destination(decode_int_field(vals[sp]));
                         remaining -= 1;
                     }
 
                     // Arrays (O(1) heap lookup + specialized kind arms)
                     HotOp::ArrayLen => {
-                        let Value::Object(id) = stack[sp - 1] else {
+                        if tags[sp - 1] != TAG_OBJ {
                             break;
-                        };
-                        let Some(idx) = oc.lookup(objects, id) else {
+                        }
+                        let Some(idx) = oc.lookup(objects, ObjectId(vals[sp - 1])) else {
                             break;
                         };
                         let length = hot_operand!(objects[idx].array_len());
-                        let len = length as i32;
-                        stack[sp - 1] = Value::Int(len);
+                        vals[sp - 1] = encode_int_field(length as i32);
+                        tags[sp - 1] = TAG_INT;
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::ALoadByte => {
-                        let Value::Int(index) = stack[sp - 1] else {
+                        if tags[sp - 2] != TAG_OBJ || tags[sp - 1] != TAG_INT {
                             break;
-                        };
+                        }
+                        let index = decode_int_field(vals[sp - 1]);
                         let Some(v) =
-                            read_byte_array_elem(objects, oc, stack[sp - 2], index, false)
+                            read_byte_array_elem(objects, oc, ObjectId(vals[sp - 2]), index, false)
                         else {
                             break;
                         };
                         sp -= 1;
-                        stack[sp - 1] = Value::Int(v);
+                        vals[sp - 1] = encode_int_field(v);
+                        tags[sp - 1] = TAG_INT;
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::ALoadUByte => {
-                        if remaining < 3 {
+                        if remaining < 3 || tags[sp - 2] != TAG_OBJ || tags[sp - 1] != TAG_INT {
                             break;
                         }
-                        let Value::Int(index) = stack[sp - 1] else {
-                            break;
-                        };
-                        let Some(v) = read_byte_array_elem(objects, oc, stack[sp - 2], index, true)
+                        let index = decode_int_field(vals[sp - 1]);
+                        let Some(v) =
+                            read_byte_array_elem(objects, oc, ObjectId(vals[sp - 2]), index, true)
                         else {
                             break;
                         };
                         sp -= 1;
-                        stack[sp - 1] = Value::Int(v);
+                        vals[sp - 1] = encode_int_field(v);
+                        tags[sp - 1] = TAG_INT;
                         pos += 3;
                         remaining -= 3;
                     }
                     HotOp::ALoadInt => {
-                        let Value::Int(index) = stack[sp - 1] else {
+                        if tags[sp - 2] != TAG_OBJ || tags[sp - 1] != TAG_INT {
                             break;
-                        };
-                        let Some(v) = read_int_array_elem(objects, oc, stack[sp - 2], index) else {
+                        }
+                        let index = decode_int_field(vals[sp - 1]);
+                        let Some(v) =
+                            read_int_array_elem(objects, oc, ObjectId(vals[sp - 2]), index)
+                        else {
                             break;
                         };
                         sp -= 1;
-                        stack[sp - 1] = Value::Int(v);
+                        vals[sp - 1] = encode_int_field(v);
+                        tags[sp - 1] = TAG_INT;
                         pos += 1;
                         remaining -= 1;
                     }
@@ -930,10 +877,11 @@ impl IntMachine {
                     | HotOp::ALoadLong
                     | HotOp::ALoadFloat
                     | HotOp::ALoadDouble => {
-                        let (Value::Object(id), Value::Int(index)) = (stack[sp - 2], stack[sp - 1])
-                        else {
+                        if tags[sp - 2] != TAG_OBJ || tags[sp - 1] != TAG_INT {
                             break;
-                        };
+                        }
+                        let id = ObjectId(vals[sp - 2]);
+                        let index = decode_int_field(vals[sp - 1]);
                         let Some(obj_idx) = oc.lookup(objects, id) else {
                             break;
                         };
@@ -956,19 +904,19 @@ impl IntMachine {
                             _ => unreachable!("verified typed array"),
                         };
                         let Some(v) = val else { break };
-                        sp -= 1;
-                        stack[sp - 1] = v;
+                        sp -= 2;
+                        push_value_raw(vals, tags, &mut sp, v);
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::ALoadRef => {
-                        let (Value::Object(id), Value::Int(index)) = (stack[sp - 2], stack[sp - 1])
-                        else {
+                        if tags[sp - 2] != TAG_OBJ || tags[sp - 1] != TAG_INT {
+                            break;
+                        }
+                        let Some(obj_idx) = oc.lookup(objects, ObjectId(vals[sp - 2])) else {
                             break;
                         };
-                        let Some(obj_idx) = oc.lookup(objects, id) else {
-                            break;
-                        };
+                        let index = decode_int_field(vals[sp - 1]);
                         let ObjectBody::ReferenceArray(a) = &objects[obj_idx].body else {
                             unreachable!("verified ref array")
                         };
@@ -976,40 +924,32 @@ impl IntMachine {
                             break;
                         };
                         sp -= 1;
-                        stack[sp - 1] = if elem.0 == 0 {
-                            Value::Null
-                        } else {
-                            Value::Object(elem)
-                        };
+                        vals[sp - 1] = elem.0;
+                        tags[sp - 1] = if elem.0 == 0 { TAG_NULL } else { TAG_OBJ };
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::AStoreByte => {
-                        let (Value::Object(id), Value::Int(index), Value::Int(v)) =
-                            (stack[sp - 3], stack[sp - 2], stack[sp - 1])
-                        else {
+                        if tags[sp - 3] != TAG_OBJ
+                            || tags[sp - 2] != TAG_INT
+                            || tags[sp - 1] != TAG_INT
+                        {
+                            break;
+                        }
+                        let Some(obj_idx) = oc.lookup(objects, ObjectId(vals[sp - 3])) else {
                             break;
                         };
-                        let Some(obj_idx) = oc.lookup(objects, id) else {
-                            break;
-                        };
+                        let index = decode_int_field(vals[sp - 2]) as usize;
+                        let v = decode_int_field(vals[sp - 1]);
                         let ok = match &mut objects[obj_idx].body {
-                            ObjectBody::ByteArray(a) => {
-                                if let Some(slot) = a.get_mut(index as usize) {
-                                    *slot = v as i8;
-                                    true
-                                } else {
-                                    false
-                                }
-                            }
-                            ObjectBody::BooleanArray(a) => {
-                                if let Some(slot) = a.get_mut(index as usize) {
-                                    *slot = (v & 1) != 0;
-                                    true
-                                } else {
-                                    false
-                                }
-                            }
+                            ObjectBody::ByteArray(a) => a.get_mut(index).is_some_and(|s| {
+                                *s = v as i8;
+                                true
+                            }),
+                            ObjectBody::BooleanArray(a) => a.get_mut(index).is_some_and(|s| {
+                                *s = (v & 1) != 0;
+                                true
+                            }),
                             _ => unreachable!("verified byte array"),
                         };
                         if !ok {
@@ -1020,136 +960,136 @@ impl IntMachine {
                         remaining -= 1;
                     }
                     HotOp::AStoreInt => {
-                        let (Value::Object(id), Value::Int(index), Value::Int(v)) =
-                            (stack[sp - 3], stack[sp - 2], stack[sp - 1])
-                        else {
+                        if tags[sp - 3] != TAG_OBJ
+                            || tags[sp - 2] != TAG_INT
+                            || tags[sp - 1] != TAG_INT
+                        {
                             break;
-                        };
-                        let Some(obj_idx) = oc.lookup(objects, id) else {
+                        }
+                        let Some(obj_idx) = oc.lookup(objects, ObjectId(vals[sp - 3])) else {
                             break;
                         };
                         let ObjectBody::IntArray(a) = &mut objects[obj_idx].body else {
                             unreachable!("verified int array")
                         };
-                        let Some(slot) = a.get_mut(index as usize) else {
+                        let Some(slot) = a.get_mut(decode_int_field(vals[sp - 2]) as usize) else {
                             break;
                         };
-                        *slot = v;
+                        *slot = decode_int_field(vals[sp - 1]);
                         sp -= 3;
                         pos += 1;
                         remaining -= 1;
                     }
-                    HotOp::AStoreShort => {
-                        let (Value::Object(id), Value::Int(index), Value::Int(v)) =
-                            (stack[sp - 3], stack[sp - 2], stack[sp - 1])
-                        else {
+                    HotOp::AStoreShort | HotOp::AStoreChar => {
+                        if tags[sp - 3] != TAG_OBJ
+                            || tags[sp - 2] != TAG_INT
+                            || tags[sp - 1] != TAG_INT
+                        {
+                            break;
+                        }
+                        let Some(obj_idx) = oc.lookup(objects, ObjectId(vals[sp - 3])) else {
                             break;
                         };
-                        let Some(obj_idx) = oc.lookup(objects, id) else {
+                        let index = decode_int_field(vals[sp - 2]) as usize;
+                        let v = decode_int_field(vals[sp - 1]);
+                        let ok = match &mut objects[obj_idx].body {
+                            ObjectBody::ShortArray(a) => a.get_mut(index).is_some_and(|s| {
+                                *s = v as i16;
+                                true
+                            }),
+                            ObjectBody::CharArray(a) => a.get_mut(index).is_some_and(|s| {
+                                *s = v as u16;
+                                true
+                            }),
+                            _ => unreachable!("verified narrow int array"),
+                        };
+                        if !ok {
                             break;
-                        };
-                        let ObjectBody::ShortArray(a) = &mut objects[obj_idx].body else {
-                            unreachable!("verified short array")
-                        };
-                        let Some(slot) = a.get_mut(index as usize) else {
-                            break;
-                        };
-                        *slot = v as i16;
-                        sp -= 3;
-                        pos += 1;
-                        remaining -= 1;
-                    }
-                    HotOp::AStoreChar => {
-                        let (Value::Object(id), Value::Int(index), Value::Int(v)) =
-                            (stack[sp - 3], stack[sp - 2], stack[sp - 1])
-                        else {
-                            break;
-                        };
-                        let Some(obj_idx) = oc.lookup(objects, id) else {
-                            break;
-                        };
-                        let ObjectBody::CharArray(a) = &mut objects[obj_idx].body else {
-                            unreachable!("verified char array")
-                        };
-                        let Some(slot) = a.get_mut(index as usize) else {
-                            break;
-                        };
-                        *slot = v as u16;
-                        sp -= 3;
-                        pos += 1;
-                        remaining -= 1;
-                    }
-                    HotOp::AStoreLong => {
-                        let (Value::Object(id), Value::Int(index), Value::Long(v)) =
-                            (stack[sp - 3], stack[sp - 2], stack[sp - 1])
-                        else {
-                            break;
-                        };
-                        let Some(obj_idx) = oc.lookup(objects, id) else {
-                            break;
-                        };
-                        let ObjectBody::LongArray(a) = &mut objects[obj_idx].body else {
-                            unreachable!("verified long array")
-                        };
-                        let Some(slot) = a.get_mut(index as usize) else {
-                            break;
-                        };
-                        *slot = v;
+                        }
                         sp -= 3;
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::AStoreFloat => {
-                        let (Value::Object(id), Value::Int(index), Value::Float(v)) =
-                            (stack[sp - 3], stack[sp - 2], stack[sp - 1])
-                        else {
+                        if tags[sp - 3] != TAG_OBJ
+                            || tags[sp - 2] != TAG_INT
+                            || tags[sp - 1] != TAG_FLOAT
+                        {
+                            break;
+                        }
+                        let Some(obj_idx) = oc.lookup(objects, ObjectId(vals[sp - 3])) else {
                             break;
                         };
-                        let Some(obj_idx) = oc.lookup(objects, id) else {
-                            break;
-                        };
+                        let index = decode_int_field(vals[sp - 2]) as usize;
                         let ObjectBody::FloatArray(a) = &mut objects[obj_idx].body else {
                             unreachable!("verified float array")
                         };
-                        let Some(slot) = a.get_mut(index as usize) else {
+                        let Some(slot) = a.get_mut(index) else {
                             break;
                         };
-                        *slot = v;
+                        *slot = decode_float_field(vals[sp - 1]);
                         sp -= 3;
+                        pos += 1;
+                        remaining -= 1;
+                    }
+                    HotOp::AStoreLong => {
+                        if tags[sp - 4] != TAG_OBJ
+                            || tags[sp - 3] != TAG_INT
+                            || tags[sp - 2] != TAG_LONG
+                            || tags[sp - 1] != TAG_WIDE_TAIL
+                        {
+                            break;
+                        }
+                        let Some(obj_idx) = oc.lookup(objects, ObjectId(vals[sp - 4])) else {
+                            break;
+                        };
+                        let index = decode_int_field(vals[sp - 3]) as usize;
+                        let ObjectBody::LongArray(a) = &mut objects[obj_idx].body else {
+                            unreachable!("verified long array")
+                        };
+                        let Some(slot) = a.get_mut(index) else {
+                            break;
+                        };
+                        *slot = decode_long_field(vals[sp - 2]);
+                        sp -= 4;
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::AStoreDouble => {
-                        let (Value::Object(id), Value::Int(index), Value::Double(v)) =
-                            (stack[sp - 3], stack[sp - 2], stack[sp - 1])
-                        else {
+                        if tags[sp - 4] != TAG_OBJ
+                            || tags[sp - 3] != TAG_INT
+                            || tags[sp - 2] != TAG_DOUBLE
+                            || tags[sp - 1] != TAG_WIDE_TAIL
+                        {
+                            break;
+                        }
+                        let Some(obj_idx) = oc.lookup(objects, ObjectId(vals[sp - 4])) else {
                             break;
                         };
-                        let Some(obj_idx) = oc.lookup(objects, id) else {
-                            break;
-                        };
+                        let index = decode_int_field(vals[sp - 3]) as usize;
                         let ObjectBody::DoubleArray(a) = &mut objects[obj_idx].body else {
                             unreachable!("verified double array")
                         };
-                        let Some(slot) = a.get_mut(index as usize) else {
+                        let Some(slot) = a.get_mut(index) else {
                             break;
                         };
-                        *slot = v;
-                        sp -= 3;
+                        *slot = decode_double_field(vals[sp - 2]);
+                        sp -= 4;
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::AStoreRef => {
-                        let Value::Int(index) = stack[sp - 2] else {
+                        if tags[sp - 3] != TAG_OBJ || tags[sp - 2] != TAG_INT {
                             break;
-                        };
+                        }
                         if !hot_helpers::try_astore_ref_fast(
                             objects,
                             oc,
                             class_env,
-                            stack[sp - 3],
-                            index,
-                            stack[sp - 1],
+                            ObjectId(vals[sp - 3]),
+                            decode_int_field(vals[sp - 2]),
+                            vals[sp - 1],
+                            tags[sp - 1],
                             check_incomplete,
                             incomplete_clean,
                         ) {
@@ -1163,19 +1103,22 @@ impl IntMachine {
                         }
                     }
                     HotOp::ArrayCopyFast => {
-                        let (Value::Int(src_off), Value::Int(dst_off), Value::Int(len)) =
-                            (stack[sp - 4], stack[sp - 2], stack[sp - 1])
-                        else {
+                        if tags[sp - 5] != TAG_OBJ
+                            || tags[sp - 4] != TAG_INT
+                            || tags[sp - 3] != TAG_OBJ
+                            || tags[sp - 2] != TAG_INT
+                            || tags[sp - 1] != TAG_INT
+                        {
                             break;
-                        };
+                        }
                         if !hot_helpers::try_array_copy_fast(
                             objects,
                             oc,
-                            stack[sp - 5],
-                            src_off,
-                            stack[sp - 3],
-                            dst_off,
-                            len,
+                            ObjectId(vals[sp - 5]),
+                            decode_int_field(vals[sp - 4]),
+                            ObjectId(vals[sp - 3]),
+                            decode_int_field(vals[sp - 2]),
+                            decode_int_field(vals[sp - 1]),
                         ) {
                             break;
                         }
@@ -1191,8 +1134,7 @@ impl IntMachine {
                         {
                             break;
                         }
-                        stack[sp] = static_fields[slot as usize];
-                        sp += 1;
+                        push_value_raw(vals, tags, &mut sp, static_fields[slot as usize]);
                         pos += 1;
                         remaining -= 1;
                     }
@@ -1206,9 +1148,20 @@ impl IntMachine {
                         {
                             break;
                         }
-                        sp -= 1;
+                        let head = if tags[sp - 1] == TAG_WIDE_TAIL {
+                            if !SlotTag::is_wide_head(tags[sp - 2]) {
+                                break;
+                            }
+                            sp - 2
+                        } else {
+                            sp - 1
+                        };
+                        let Some(val) = decode_slot_value(vals[head], tags[head]) else {
+                            break;
+                        };
+                        sp = head;
                         let prev = static_fields[slot as usize];
-                        static_fields[slot as usize] = narrow.apply(stack[sp]);
+                        static_fields[slot as usize] = narrow.apply(val);
                         if check_incomplete && is_incomplete(objects, prev) {
                             *incomplete_clean = false;
                         }
@@ -1223,10 +1176,10 @@ impl IntMachine {
                         owner_class,
                         kind,
                     } => {
-                        let Value::Object(id) = stack[sp - 1] else {
+                        if tags[sp - 1] != TAG_OBJ {
                             break;
-                        };
-                        let Some(obj_idx) = oc.lookup(objects, id) else {
+                        }
+                        let Some(obj_idx) = oc.lookup(objects, ObjectId(vals[sp - 1])) else {
                             break;
                         };
                         let (obj_class, expected) =
@@ -1235,7 +1188,9 @@ impl IntMachine {
                             break;
                         }
                         let fields = hot_operand!(objects[obj_idx].instance_fields());
-                        stack[sp - 1] = decode_field_kind(kind, fields[slot as usize]);
+                        let width =
+                            write_field_slot(vals, tags, sp - 1, kind, fields[slot as usize]);
+                        sp = sp - 1 + width;
                         pos += 1;
                         remaining -= 1;
                     }
@@ -1244,13 +1199,10 @@ impl IntMachine {
                         owner_class,
                         kind,
                     } => {
-                        if remaining < 2 {
+                        if remaining < 2 || tags[0] != TAG_OBJ {
                             break;
                         }
-                        let Some(Value::Object(id)) = locals[0] else {
-                            break;
-                        };
-                        let Some(obj_idx) = oc.lookup(objects, id) else {
+                        let Some(obj_idx) = oc.lookup(objects, ObjectId(vals[0])) else {
                             break;
                         };
                         let (obj_class, expected) =
@@ -1259,8 +1211,7 @@ impl IntMachine {
                             break;
                         }
                         let fields = hot_operand!(objects[obj_idx].instance_fields());
-                        stack[sp] = decode_field_kind(kind, fields[slot as usize]);
-                        sp += 1;
+                        sp += write_field_slot(vals, tags, sp, kind, fields[slot as usize]);
                         pos += 2;
                         remaining -= 2;
                     }
@@ -1269,10 +1220,18 @@ impl IntMachine {
                         owner_class,
                         narrow,
                     } => {
-                        let Value::Object(id) = stack[sp - 2] else {
-                            break;
+                        let is_wide = tags[sp - 1] == TAG_WIDE_TAIL;
+                        let (recv_idx, val_idx, pop_slots) = if is_wide {
+                            (sp - 3, sp - 2, 3)
+                        } else {
+                            (sp - 2, sp - 1, 2)
                         };
-                        let Some(obj_idx) = oc.lookup(objects, id) else {
+                        if tags[recv_idx] != TAG_OBJ
+                            || (is_wide && !SlotTag::is_wide_head(tags[val_idx]))
+                        {
+                            break;
+                        }
+                        let Some(obj_idx) = oc.lookup(objects, ObjectId(vals[recv_idx])) else {
                             break;
                         };
                         let (obj_class, expected) =
@@ -1280,21 +1239,25 @@ impl IntMachine {
                         if obj_class != expected && !class_env.is_assignable(obj_class, expected) {
                             break;
                         }
-                        let raw = hot_operand!(narrow.apply_raw(stack[sp - 1]));
+                        let raw = hot_operand!(narrow.apply_slot(vals[val_idx], tags[val_idx]));
                         let fields = hot_operand!(objects[obj_idx].instance_fields_mut());
                         fields[slot as usize] = raw;
-                        sp -= 2;
+                        sp -= pop_slots;
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::PutFieldRefFast(field_id) => {
+                        if tags[sp - 2] != TAG_OBJ {
+                            break;
+                        }
                         if !hot_helpers::try_put_field_ref_fast(
                             objects,
                             oc,
                             class_env,
                             &fields[field_id as usize],
-                            stack[sp - 2],
-                            stack[sp - 1],
+                            ObjectId(vals[sp - 2]),
+                            vals[sp - 1],
+                            tags[sp - 1],
                             check_incomplete,
                             incomplete_clean,
                         ) {
@@ -1310,10 +1273,11 @@ impl IntMachine {
 
                     // Type checks, boxed primitives, monitors, calls, strings & returns
                     HotOp::CheckCast(target) => {
-                        match stack[sp - 1] {
-                            Value::Null => {}
-                            Value::Object(id) => {
-                                let Some(obj_idx) = oc.lookup(objects, id) else {
+                        match tags[sp - 1] {
+                            TAG_NULL => {}
+                            TAG_OBJ => {
+                                let Some(obj_idx) = oc.lookup(objects, ObjectId(vals[sp - 1]))
+                                else {
                                     break;
                                 };
                                 let obj_class = objects[obj_idx].class;
@@ -1329,10 +1293,11 @@ impl IntMachine {
                         remaining -= 1;
                     }
                     HotOp::InstanceOf(target) => {
-                        let is_instance = match stack[sp - 1] {
-                            Value::Null => false,
-                            Value::Object(id) => {
-                                let Some(obj_idx) = oc.lookup(objects, id) else {
+                        let is_instance = match tags[sp - 1] {
+                            TAG_NULL => false,
+                            TAG_OBJ => {
+                                let Some(obj_idx) = oc.lookup(objects, ObjectId(vals[sp - 1]))
+                                else {
                                     break;
                                 };
                                 let obj_class = objects[obj_idx].class;
@@ -1340,16 +1305,22 @@ impl IntMachine {
                             }
                             _ => break,
                         };
-                        stack[sp - 1] = Value::Int(i32::from(is_instance));
+                        vals[sp - 1] = encode_int_field(i32::from(is_instance));
+                        tags[sp - 1] = TAG_INT;
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::BoxedIntValue => {
-                        let Some(v) = hot_helpers::try_boxed_int_value(objects, oc, stack[sp - 1])
+                        if tags[sp - 1] != TAG_OBJ {
+                            break;
+                        }
+                        let Some(v) =
+                            hot_helpers::try_boxed_int_value(objects, oc, ObjectId(vals[sp - 1]))
                         else {
                             break;
                         };
-                        stack[sp - 1] = Value::Int(v);
+                        vals[sp - 1] = encode_int_field(v);
+                        tags[sp - 1] = TAG_INT;
                         pos += 1;
                         remaining -= 1;
                     }
@@ -1360,8 +1331,7 @@ impl IntMachine {
                         else {
                             break;
                         };
-                        stack[sp] = Value::Long(millis);
-                        sp += 1;
+                        push_wide_raw(vals, tags, &mut sp, encode_long_field(millis), TAG_LONG);
                         pos += 1;
                         remaining -= 1;
                     }
@@ -1373,7 +1343,8 @@ impl IntMachine {
                         ) else {
                             break;
                         };
-                        stack[sp] = Value::Object(id);
+                        vals[sp] = id.0;
+                        tags[sp] = TAG_OBJ;
                         sp += 1;
                         pos += 1;
                         remaining -= 1;
@@ -1382,10 +1353,10 @@ impl IntMachine {
                         let Some(ctx) = monitor_ctx.as_deref_mut() else {
                             break;
                         };
-                        let Value::Object(id) = stack[sp - 1] else {
+                        if tags[sp - 1] != TAG_OBJ {
                             break;
-                        };
-                        let Some(obj_idx) = oc.lookup(objects, id) else {
+                        }
+                        let Some(obj_idx) = oc.lookup(objects, ObjectId(vals[sp - 1])) else {
                             break;
                         };
                         if !hot_helpers::try_acquire_uncontended(objects, obj_idx, ctx) {
@@ -1399,9 +1370,10 @@ impl IntMachine {
                         let Some(ctx) = monitor_ctx.as_deref_mut() else {
                             break;
                         };
-                        let Value::Object(id) = stack[sp - 1] else {
+                        if tags[sp - 1] != TAG_OBJ {
                             break;
-                        };
+                        }
+                        let id = ObjectId(vals[sp - 1]);
                         let Some(obj_idx) = oc.lookup(objects, id) else {
                             break;
                         };
@@ -1436,10 +1408,10 @@ impl IntMachine {
                         remaining -= 1;
                     }
                     HotOp::StringLength => {
-                        let Value::Object(id) = stack[sp - 1] else {
+                        if tags[sp - 1] != TAG_OBJ {
                             break;
-                        };
-                        let Some(obj_idx) = oc.lookup(objects, id) else {
+                        }
+                        let Some(obj_idx) = oc.lookup(objects, ObjectId(vals[sp - 1])) else {
                             break;
                         };
                         let ObjectRecord {
@@ -1451,18 +1423,19 @@ impl IntMachine {
                         else {
                             break;
                         };
-                        stack[sp - 1] = Value::Int(value.as_units().len() as i32);
+                        vals[sp - 1] = encode_int_field(value.as_units().len() as i32);
+                        tags[sp - 1] = TAG_INT;
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::StringCharAt => {
-                        let (Value::Object(id), Value::Int(index)) = (stack[sp - 2], stack[sp - 1])
-                        else {
+                        if tags[sp - 2] != TAG_OBJ || tags[sp - 1] != TAG_INT {
+                            break;
+                        }
+                        let Some(obj_idx) = oc.lookup(objects, ObjectId(vals[sp - 2])) else {
                             break;
                         };
-                        let Some(obj_idx) = oc.lookup(objects, id) else {
-                            break;
-                        };
+                        let index = decode_int_field(vals[sp - 1]);
                         let ObjectRecord {
                             class: ClassId::String,
                             construction_complete: true,
@@ -1476,20 +1449,36 @@ impl IntMachine {
                             break;
                         };
                         sp -= 1;
-                        stack[sp - 1] = Value::Int(i32::from(ch));
+                        vals[sp - 1] = encode_int_field(i32::from(ch));
+                        tags[sp - 1] = TAG_INT;
                         pos += 1;
                         remaining -= 1;
                     }
                     HotOp::StringGetChars => {
-                        if !hot_helpers::try_string_get_chars_fast(objects, oc, &stack[sp - 5..sp])
+                        if tags[sp - 5] != TAG_OBJ
+                            || tags[sp - 4] != TAG_INT
+                            || tags[sp - 3] != TAG_INT
+                            || tags[sp - 2] != TAG_OBJ
+                            || tags[sp - 1] != TAG_INT
                         {
+                            break;
+                        }
+                        if !hot_helpers::try_string_get_chars_fast(
+                            objects,
+                            oc,
+                            ObjectId(vals[sp - 5]),
+                            decode_int_field(vals[sp - 4]),
+                            decode_int_field(vals[sp - 3]),
+                            ObjectId(vals[sp - 2]),
+                            decode_int_field(vals[sp - 1]),
+                        ) {
                             break;
                         }
                         sp -= 5;
                         pos += 1;
                         remaining -= 1;
                     }
-                    HotOp::CallStaticFast(target) => {
+                    HotOp::CallStaticFast(target, arg_slots) => {
                         let callee_hot =
                             hot_ops::get_or_compile(hot_methods, program, target as usize);
                         if callee_hot.owner_class != NO_INIT_CLASS
@@ -1500,10 +1489,10 @@ impl IntMachine {
                         if current + 1 + reserved_frames >= MAX_FRAMES {
                             break;
                         }
-                        frame_action = FrameAction::CallStatic(target as usize);
+                        frame_action = FrameAction::CallStatic(target as usize, arg_slots as usize);
                         break;
                     }
-                    HotOp::CallVirtualFast(site_id) => {
+                    HotOp::CallVirtualFast(site_id, arg_slots) => {
                         if current + 1 + reserved_frames >= MAX_FRAMES {
                             break;
                         }
@@ -1514,9 +1503,12 @@ impl IntMachine {
                             user_class_initialized,
                             objects,
                             oc,
-                            stack,
+                            vals,
+                            tags,
+                            local_end,
                             &mut sp,
                             site_id as usize,
+                            arg_slots as usize,
                             remaining,
                             monitor_ctx.as_deref(),
                         ) {
@@ -1524,22 +1516,52 @@ impl IntMachine {
                             remaining -= steps;
                             continue;
                         }
-                        frame_action = FrameAction::CallVirtual(site_id as usize);
+                        frame_action =
+                            FrameAction::CallVirtual(site_id as usize, arg_slots as usize);
                         break;
                     }
-                    HotOp::ReturnInt
-                    | HotOp::ReturnLong
-                    | HotOp::ReturnFloat
-                    | HotOp::ReturnDouble
-                    | HotOp::ReturnRef => {
+                    HotOp::ReturnInt | HotOp::ReturnFloat | HotOp::ReturnRef => {
                         if current == 0 {
                             break;
                         }
                         match return_kind {
                             FastReturnKind::None => break,
                             FastReturnKind::Plain => {
+                                let Some(val) = decode_slot_value(vals[sp - 1], tags[sp - 1])
+                                else {
+                                    break;
+                                };
                                 sp -= 1;
-                                frame_action = FrameAction::Return(Some(stack[sp]));
+                                frame_action = FrameAction::Return(Some(val));
+                                break;
+                            }
+                            FastReturnKind::SyncInstance => {
+                                if !has_monitor_ctx {
+                                    break;
+                                }
+                                frame_action = FrameAction::ReturnSync { has_value: true };
+                                break;
+                            }
+                        }
+                    }
+                    HotOp::ReturnLong | HotOp::ReturnDouble => {
+                        if current == 0 {
+                            break;
+                        }
+                        match return_kind {
+                            FastReturnKind::None => break,
+                            FastReturnKind::Plain => {
+                                if tags[sp - 1] != TAG_WIDE_TAIL
+                                    || !SlotTag::is_wide_head(tags[sp - 2])
+                                {
+                                    break;
+                                }
+                                let Some(val) = decode_slot_value(vals[sp - 2], tags[sp - 2])
+                                else {
+                                    break;
+                                };
+                                sp -= 2;
+                                frame_action = FrameAction::Return(Some(val));
                                 break;
                             }
                             FastReturnKind::SyncInstance => {
@@ -1573,21 +1595,28 @@ impl IntMachine {
 
                     // Universal 2-instruction peephole superinstructions
                     HotOp::LoadIntLoadInt(a, b) => {
-                        if remaining < 2 {
+                        if remaining < 2
+                            || tags[a as usize] != TAG_INT
+                            || tags[b as usize] != TAG_INT
+                        {
                             break;
                         }
-                        stack[sp] = hot_operand!(locals[a as usize]);
-                        stack[sp + 1] = hot_operand!(locals[b as usize]);
+                        vals[sp] = vals[a as usize];
+                        tags[sp] = TAG_INT;
+                        vals[sp + 1] = vals[b as usize];
+                        tags[sp + 1] = TAG_INT;
                         sp += 2;
                         pos += 2;
                         remaining -= 2;
                     }
                     HotOp::LoadIntPush(a, k) => {
-                        if remaining < 2 {
+                        if remaining < 2 || tags[a as usize] != TAG_INT {
                             break;
                         }
-                        stack[sp] = hot_operand!(locals[a as usize]);
-                        stack[sp + 1] = Value::Int(i32::from(k));
+                        vals[sp] = vals[a as usize];
+                        tags[sp] = TAG_INT;
+                        vals[sp + 1] = encode_int_field(i32::from(k));
+                        tags[sp + 1] = TAG_INT;
                         sp += 2;
                         pos += 2;
                         remaining -= 2;
@@ -1596,8 +1625,15 @@ impl IntMachine {
                         if remaining < 2 {
                             break;
                         }
-                        stack[sp] = hot_operand!(locals[a as usize]);
-                        stack[sp + 1] = hot_operand!(locals[b as usize]);
+                        let (ia, ib) = (a as usize, b as usize);
+                        let ta = tags[ia];
+                        if ta < TAG_NULL || tags[ib] != TAG_INT {
+                            break;
+                        }
+                        vals[sp] = vals[ia];
+                        tags[sp] = ta;
+                        vals[sp + 1] = vals[ib];
+                        tags[sp + 1] = TAG_INT;
                         sp += 2;
                         pos += 2;
                         remaining -= 2;
@@ -1606,21 +1642,31 @@ impl IntMachine {
                         if remaining < 2 {
                             break;
                         }
-                        stack[sp] = hot_operand!(locals[a as usize]);
-                        stack[sp + 1] = hot_operand!(locals[b as usize]);
-                        sp += 2;
+                        let (ia, ib) = (a as usize, b as usize);
+                        if tags[ia] != TAG_LONG
+                            || tags[ia + 1] != TAG_WIDE_TAIL
+                            || tags[ib] != TAG_LONG
+                            || tags[ib + 1] != TAG_WIDE_TAIL
+                        {
+                            break;
+                        }
+                        push_wide_raw(vals, tags, &mut sp, vals[ia], TAG_LONG);
+                        push_wide_raw(vals, tags, &mut sp, vals[ib], TAG_LONG);
                         pos += 2;
                         remaining -= 2;
                     }
                     HotOp::LoadLongStoreLong(a, b) => {
-                        if remaining < 2 {
+                        let ia = a as usize;
+                        if remaining < 2 || tags[ia] != TAG_LONG || tags[ia + 1] != TAG_WIDE_TAIL {
                             break;
                         }
-                        let v = hot_operand!(locals[a as usize]);
                         store_wide_fast(
-                            locals,
+                            vals,
+                            tags,
+                            local_end,
                             b as usize,
-                            v,
+                            vals[ia],
+                            TAG_LONG,
                             check_incomplete,
                             objects,
                             incomplete_clean,
@@ -1632,69 +1678,19 @@ impl IntMachine {
                         }
                     }
                     HotOp::LoadLongAdd(a) => {
-                        if remaining < 2 {
-                            break;
-                        }
-                        let Some(Value::Long(rhs)) = locals[a as usize] else {
-                            unreachable!("validated local long")
-                        };
-                        if let Value::Long(lhs) = &mut stack[sp - 1] {
-                            *lhs = lhs.wrapping_add(rhs);
-                        }
-                        pos += 2;
-                        remaining -= 2;
+                        load_long_alu!(vals, sp, pos, remaining, a, |l, r| l.wrapping_add(r))
                     }
                     HotOp::LoadLongSub(a) => {
-                        if remaining < 2 {
-                            break;
-                        }
-                        let Some(Value::Long(rhs)) = locals[a as usize] else {
-                            unreachable!("validated local long")
-                        };
-                        if let Value::Long(lhs) = &mut stack[sp - 1] {
-                            *lhs = lhs.wrapping_sub(rhs);
-                        }
-                        pos += 2;
-                        remaining -= 2;
+                        load_long_alu!(vals, sp, pos, remaining, a, |l, r| l.wrapping_sub(r))
                     }
                     HotOp::LoadLongAnd(a) => {
-                        if remaining < 2 {
-                            break;
-                        }
-                        let Some(Value::Long(rhs)) = locals[a as usize] else {
-                            unreachable!("validated local long")
-                        };
-                        if let Value::Long(lhs) = &mut stack[sp - 1] {
-                            *lhs &= rhs;
-                        }
-                        pos += 2;
-                        remaining -= 2;
+                        load_long_alu!(vals, sp, pos, remaining, a, |l, r| l & r)
                     }
                     HotOp::LoadLongOr(a) => {
-                        if remaining < 2 {
-                            break;
-                        }
-                        let Some(Value::Long(rhs)) = locals[a as usize] else {
-                            unreachable!("validated local long")
-                        };
-                        if let Value::Long(lhs) = &mut stack[sp - 1] {
-                            *lhs |= rhs;
-                        }
-                        pos += 2;
-                        remaining -= 2;
+                        load_long_alu!(vals, sp, pos, remaining, a, |l, r| l | r)
                     }
                     HotOp::LoadLongXor(a) => {
-                        if remaining < 2 {
-                            break;
-                        }
-                        let Some(Value::Long(rhs)) = locals[a as usize] else {
-                            unreachable!("validated local long")
-                        };
-                        if let Value::Long(lhs) = &mut stack[sp - 1] {
-                            *lhs ^= rhs;
-                        }
-                        pos += 2;
-                        remaining -= 2;
+                        load_long_alu!(vals, sp, pos, remaining, a, |l, r| l ^ r)
                     }
                     HotOp::GetStaticLoadInt {
                         slot,
@@ -1704,12 +1700,14 @@ impl IntMachine {
                         if remaining < 2
                             || (owner_class != NO_INIT_CLASS
                                 && !user_class_initialized[owner_class as usize])
+                            || tags[local as usize] != TAG_INT
                         {
                             break;
                         }
-                        stack[sp] = static_fields[slot as usize];
-                        stack[sp + 1] = hot_operand!(locals[local as usize]);
-                        sp += 2;
+                        push_value_raw(vals, tags, &mut sp, static_fields[slot as usize]);
+                        vals[sp] = vals[local as usize];
+                        tags[sp] = TAG_INT;
+                        sp += 1;
                         pos += 2;
                         remaining -= 2;
                     }
@@ -1724,21 +1722,24 @@ impl IntMachine {
                         {
                             break;
                         }
-                        stack[sp] = static_fields[slot as usize];
-                        stack[sp + 1] = Value::Int(i32::from(imm));
-                        sp += 2;
+                        push_value_raw(vals, tags, &mut sp, static_fields[slot as usize]);
+                        vals[sp] = encode_int_field(i32::from(imm));
+                        tags[sp] = TAG_INT;
+                        sp += 1;
                         pos += 2;
                         remaining -= 2;
                     }
                     HotOp::LoadIntStoreInt(a, b) => {
-                        if remaining < 2 {
+                        if remaining < 2 || tags[a as usize] != TAG_INT {
                             break;
                         }
-                        let v = hot_operand!(locals[a as usize]);
                         store_word_fast(
-                            locals,
+                            vals,
+                            tags,
+                            local_end,
                             b as usize,
-                            v,
+                            vals[a as usize],
+                            TAG_INT,
                             check_incomplete,
                             objects,
                             incomplete_clean,
@@ -1754,9 +1755,12 @@ impl IntMachine {
                             break;
                         }
                         store_word_fast(
-                            locals,
+                            vals,
+                            tags,
+                            local_end,
                             a as usize,
-                            Value::Int(i32::from(k)),
+                            encode_int_field(i32::from(k)),
+                            TAG_INT,
                             check_incomplete,
                             objects,
                             incomplete_clean,
@@ -1768,157 +1772,45 @@ impl IntMachine {
                         }
                     }
                     HotOp::LoadIntAdd(a) => {
-                        if remaining < 2 {
-                            break;
-                        }
-                        let Some(Value::Int(rhs)) = locals[a as usize] else {
-                            unreachable!("validated local int")
-                        };
-                        if let Value::Int(lhs) = &mut stack[sp - 1] {
-                            *lhs = lhs.wrapping_add(rhs);
-                        }
-                        pos += 2;
-                        remaining -= 2;
+                        load_int_alu!(vals, sp, pos, remaining, a, |l, r| l.wrapping_add(r))
                     }
                     HotOp::LoadIntSub(a) => {
-                        if remaining < 2 {
-                            break;
-                        }
-                        let Some(Value::Int(rhs)) = locals[a as usize] else {
-                            unreachable!("validated local int")
-                        };
-                        if let Value::Int(lhs) = &mut stack[sp - 1] {
-                            *lhs = lhs.wrapping_sub(rhs);
-                        }
-                        pos += 2;
-                        remaining -= 2;
+                        load_int_alu!(vals, sp, pos, remaining, a, |l, r| l.wrapping_sub(r))
                     }
                     HotOp::LoadIntAnd(a) => {
-                        if remaining < 2 {
-                            break;
-                        }
-                        let Some(Value::Int(rhs)) = locals[a as usize] else {
-                            unreachable!("validated local int")
-                        };
-                        if let Value::Int(lhs) = &mut stack[sp - 1] {
-                            *lhs &= rhs;
-                        }
-                        pos += 2;
-                        remaining -= 2;
+                        load_int_alu!(vals, sp, pos, remaining, a, |l, r| l & r)
                     }
                     HotOp::LoadIntOr(a) => {
-                        if remaining < 2 {
-                            break;
-                        }
-                        let Some(Value::Int(rhs)) = locals[a as usize] else {
-                            unreachable!("validated local int")
-                        };
-                        if let Value::Int(lhs) = &mut stack[sp - 1] {
-                            *lhs |= rhs;
-                        }
-                        pos += 2;
-                        remaining -= 2;
+                        load_int_alu!(vals, sp, pos, remaining, a, |l, r| l | r)
                     }
                     HotOp::LoadIntXor(a) => {
-                        if remaining < 2 {
-                            break;
-                        }
-                        let Some(Value::Int(rhs)) = locals[a as usize] else {
-                            unreachable!("validated local int")
-                        };
-                        if let Value::Int(lhs) = &mut stack[sp - 1] {
-                            *lhs ^= rhs;
-                        }
-                        pos += 2;
-                        remaining -= 2;
+                        load_int_alu!(vals, sp, pos, remaining, a, |l, r| l ^ r)
                     }
                     HotOp::PushAdd(k) => {
-                        if remaining < 2 {
-                            break;
-                        }
-                        if let Value::Int(lhs) = &mut stack[sp - 1] {
-                            *lhs = lhs.wrapping_add(k);
-                        }
-                        pos += 2;
-                        remaining -= 2;
+                        push_int_alu!(vals, sp, pos, remaining, |l| l.wrapping_add(k))
                     }
                     HotOp::PushSub(k) => {
-                        if remaining < 2 {
-                            break;
-                        }
-                        if let Value::Int(lhs) = &mut stack[sp - 1] {
-                            *lhs = lhs.wrapping_sub(k);
-                        }
-                        pos += 2;
-                        remaining -= 2;
+                        push_int_alu!(vals, sp, pos, remaining, |l| l.wrapping_sub(k))
                     }
-                    HotOp::PushAnd(k) => {
-                        if remaining < 2 {
-                            break;
-                        }
-                        if let Value::Int(lhs) = &mut stack[sp - 1] {
-                            *lhs &= k;
-                        }
-                        pos += 2;
-                        remaining -= 2;
+                    HotOp::PushAnd(k) => push_int_alu!(vals, sp, pos, remaining, |l| l & k),
+                    HotOp::PushOr(k) => push_int_alu!(vals, sp, pos, remaining, |l| l | k),
+                    HotOp::PushXor(k) => push_int_alu!(vals, sp, pos, remaining, |l| l ^ k),
+                    HotOp::PushShl(s) => {
+                        push_int_alu!(vals, sp, pos, remaining, |l| l << u32::from(s))
                     }
-                    HotOp::PushOr(k) => {
-                        if remaining < 2 {
-                            break;
-                        }
-                        if let Value::Int(lhs) = &mut stack[sp - 1] {
-                            *lhs |= k;
-                        }
-                        pos += 2;
-                        remaining -= 2;
+                    HotOp::PushShr(s) => {
+                        push_int_alu!(vals, sp, pos, remaining, |l| l >> u32::from(s))
                     }
-                    HotOp::PushXor(k) => {
-                        if remaining < 2 {
-                            break;
-                        }
-                        if let Value::Int(lhs) = &mut stack[sp - 1] {
-                            *lhs ^= k;
-                        }
-                        pos += 2;
-                        remaining -= 2;
-                    }
-                    HotOp::PushShl(shift) => {
-                        if remaining < 2 {
-                            break;
-                        }
-                        if let Value::Int(lhs) = &mut stack[sp - 1] {
-                            *lhs <<= u32::from(shift);
-                        }
-                        pos += 2;
-                        remaining -= 2;
-                    }
-                    HotOp::PushShr(shift) => {
-                        if remaining < 2 {
-                            break;
-                        }
-                        if let Value::Int(lhs) = &mut stack[sp - 1] {
-                            *lhs >>= u32::from(shift);
-                        }
-                        pos += 2;
-                        remaining -= 2;
-                    }
-                    HotOp::PushUshr(shift) => {
-                        if remaining < 2 {
-                            break;
-                        }
-                        if let Value::Int(lhs) = &mut stack[sp - 1] {
-                            *lhs = ((*lhs as u32) >> u32::from(shift)) as i32;
-                        }
-                        pos += 2;
-                        remaining -= 2;
+                    HotOp::PushUshr(s) => {
+                        push_int_alu!(vals, sp, pos, remaining, |l| ((l as u32) >> u32::from(s))
+                            as i32)
                     }
                     HotOp::PushShlL(shift) => {
                         if remaining < 2 {
                             break;
                         }
-                        if let Value::Long(lhs) = &mut stack[sp - 1] {
-                            *lhs <<= u32::from(shift);
-                        }
+                        vals[sp - 2] =
+                            encode_long_field(decode_long_field(vals[sp - 2]) << u32::from(shift));
                         pos += 2;
                         remaining -= 2;
                     }
@@ -1926,9 +1818,8 @@ impl IntMachine {
                         if remaining < 2 {
                             break;
                         }
-                        if let Value::Long(lhs) = &mut stack[sp - 1] {
-                            *lhs >>= u32::from(shift);
-                        }
+                        vals[sp - 2] =
+                            encode_long_field(decode_long_field(vals[sp - 2]) >> u32::from(shift));
                         pos += 2;
                         remaining -= 2;
                     }
@@ -1936,9 +1827,8 @@ impl IntMachine {
                         if remaining < 2 {
                             break;
                         }
-                        if let Value::Long(lhs) = &mut stack[sp - 1] {
-                            *lhs = ((*lhs as u64) >> u32::from(shift)) as i64;
-                        }
+                        let lhs = decode_long_field(vals[sp - 2]);
+                        vals[sp - 2] = encode_long_field(((lhs as u64) >> u32::from(shift)) as i64);
                         pos += 2;
                         remaining -= 2;
                     }
@@ -1947,13 +1837,15 @@ impl IntMachine {
                             break;
                         }
                         sp -= 2;
-                        let (Value::Int(lhs), Value::Int(rhs)) = (stack[sp], stack[sp + 1]) else {
-                            unreachable!("validated int add")
-                        };
+                        let sum =
+                            decode_int_field(vals[sp]).wrapping_add(decode_int_field(vals[sp + 1]));
                         store_word_fast(
-                            locals,
+                            vals,
+                            tags,
+                            local_end,
                             a as usize,
-                            Value::Int(lhs.wrapping_add(rhs)),
+                            encode_int_field(sum),
+                            TAG_INT,
                             check_incomplete,
                             objects,
                             incomplete_clean,
@@ -1969,13 +1861,15 @@ impl IntMachine {
                             break;
                         }
                         sp -= 2;
-                        let (Value::Int(lhs), Value::Int(rhs)) = (stack[sp], stack[sp + 1]) else {
-                            unreachable!("validated int sub")
-                        };
+                        let diff =
+                            decode_int_field(vals[sp]).wrapping_sub(decode_int_field(vals[sp + 1]));
                         store_word_fast(
-                            locals,
+                            vals,
+                            tags,
+                            local_end,
                             a as usize,
-                            Value::Int(lhs.wrapping_sub(rhs)),
+                            encode_int_field(diff),
+                            TAG_INT,
                             check_incomplete,
                             objects,
                             incomplete_clean,
@@ -1990,11 +1884,8 @@ impl IntMachine {
                         if remaining < 2 {
                             break;
                         }
-                        let Some(Value::Int(v)) = locals[a as usize] else {
-                            unreachable!("validated local int")
-                        };
-                        stack[sp] = Value::Long(i64::from(v));
-                        sp += 1;
+                        let raw = encode_long_field(i64::from(decode_int_field(vals[a as usize])));
+                        push_wide_raw(vals, tags, &mut sp, raw, TAG_LONG);
                         pos += 2;
                         remaining -= 2;
                     }
@@ -2002,77 +1893,35 @@ impl IntMachine {
                         if remaining < 2 {
                             break;
                         }
-                        let Some(Value::Int(v)) = locals[a as usize] else {
-                            unreachable!("validated local int")
+                        pos = if decode_int_field(vals[a as usize]) == 0 {
+                            target as usize
+                        } else {
+                            pos + 2
                         };
-                        pos = if v == 0 { target as usize } else { pos + 2 };
                         remaining -= 2;
                     }
                     HotOp::LoadIntZeroBrNe(a, target) => {
                         if remaining < 2 {
                             break;
                         }
-                        let Some(Value::Int(v)) = locals[a as usize] else {
-                            unreachable!("validated local int")
+                        pos = if decode_int_field(vals[a as usize]) != 0 {
+                            target as usize
+                        } else {
+                            pos + 2
                         };
-                        pos = if v != 0 { target as usize } else { pos + 2 };
                         remaining -= 2;
                     }
-                    HotOp::LoadIntCmpBrLt(a, target) => {
-                        if remaining < 2 {
-                            break;
-                        }
-                        sp -= 1;
-                        let Value::Int(lhs) = stack[sp] else {
-                            unreachable!("validated int cmp")
-                        };
-                        let Some(Value::Int(rhs)) = locals[a as usize] else {
-                            unreachable!("validated local int")
-                        };
-                        pos = if lhs < rhs { target as usize } else { pos + 2 };
-                        remaining -= 2;
+                    HotOp::LoadIntCmpBrLt(a, t) => {
+                        load_int_cmp_br!(vals, sp, pos, remaining, a, t, <)
                     }
-                    HotOp::LoadIntCmpBrGe(a, target) => {
-                        if remaining < 2 {
-                            break;
-                        }
-                        sp -= 1;
-                        let Value::Int(lhs) = stack[sp] else {
-                            unreachable!("validated int cmp")
-                        };
-                        let Some(Value::Int(rhs)) = locals[a as usize] else {
-                            unreachable!("validated local int")
-                        };
-                        pos = if lhs >= rhs { target as usize } else { pos + 2 };
-                        remaining -= 2;
+                    HotOp::LoadIntCmpBrGe(a, t) => {
+                        load_int_cmp_br!(vals, sp, pos, remaining, a, t, >=)
                     }
-                    HotOp::LoadIntCmpBrEq(a, target) => {
-                        if remaining < 2 {
-                            break;
-                        }
-                        sp -= 1;
-                        let Value::Int(lhs) = stack[sp] else {
-                            unreachable!("validated int cmp")
-                        };
-                        let Some(Value::Int(rhs)) = locals[a as usize] else {
-                            unreachable!("validated local int")
-                        };
-                        pos = if lhs == rhs { target as usize } else { pos + 2 };
-                        remaining -= 2;
+                    HotOp::LoadIntCmpBrEq(a, t) => {
+                        load_int_cmp_br!(vals, sp, pos, remaining, a, t, ==)
                     }
-                    HotOp::LoadIntCmpBrNe(a, target) => {
-                        if remaining < 2 {
-                            break;
-                        }
-                        sp -= 1;
-                        let Value::Int(lhs) = stack[sp] else {
-                            unreachable!("validated int cmp")
-                        };
-                        let Some(Value::Int(rhs)) = locals[a as usize] else {
-                            unreachable!("validated local int")
-                        };
-                        pos = if lhs != rhs { target as usize } else { pos + 2 };
-                        remaining -= 2;
+                    HotOp::LoadIntCmpBrNe(a, t) => {
+                        load_int_cmp_br!(vals, sp, pos, remaining, a, t, !=)
                     }
                     HotOp::IncGoto {
                         local,
@@ -2082,60 +1931,74 @@ impl IntMachine {
                         if remaining < 2 {
                             break;
                         }
-                        let Some(Value::Int(v)) = &mut locals[local as usize] else {
-                            unreachable!("validated local int")
-                        };
-                        *v = v.wrapping_add(i32::from(delta));
+                        let idx = local as usize;
+                        vals[idx] = encode_int_field(
+                            decode_int_field(vals[idx]).wrapping_add(i32::from(delta)),
+                        );
                         pos = target as usize;
                         remaining -= 2;
                     }
                     HotOp::LoadRefLoadIntALoadByte(arr, idx) => {
-                        if remaining < 3 {
+                        if remaining < 3
+                            || tags[arr as usize] != TAG_OBJ
+                            || tags[idx as usize] != TAG_INT
+                        {
                             break;
                         }
-                        let (Some(arr_v), Some(Value::Int(index))) =
-                            (locals[arr as usize], locals[idx as usize])
-                        else {
+                        let Some(v) = read_byte_array_elem(
+                            objects,
+                            oc,
+                            ObjectId(vals[arr as usize]),
+                            decode_int_field(vals[idx as usize]),
+                            false,
+                        ) else {
                             break;
                         };
-                        let Some(v) = read_byte_array_elem(objects, oc, arr_v, index, false) else {
-                            break;
-                        };
-                        stack[sp] = Value::Int(v);
+                        vals[sp] = encode_int_field(v);
+                        tags[sp] = TAG_INT;
                         sp += 1;
                         pos += 3;
                         remaining -= 3;
                     }
                     HotOp::LoadRefLoadIntALoadUByte(arr, idx) => {
-                        if remaining < 5 {
+                        if remaining < 5
+                            || tags[arr as usize] != TAG_OBJ
+                            || tags[idx as usize] != TAG_INT
+                        {
                             break;
                         }
-                        let (Some(arr_v), Some(Value::Int(index))) =
-                            (locals[arr as usize], locals[idx as usize])
-                        else {
+                        let Some(v) = read_byte_array_elem(
+                            objects,
+                            oc,
+                            ObjectId(vals[arr as usize]),
+                            decode_int_field(vals[idx as usize]),
+                            true,
+                        ) else {
                             break;
                         };
-                        let Some(v) = read_byte_array_elem(objects, oc, arr_v, index, true) else {
-                            break;
-                        };
-                        stack[sp] = Value::Int(v);
+                        vals[sp] = encode_int_field(v);
+                        tags[sp] = TAG_INT;
                         sp += 1;
                         pos += 5;
                         remaining -= 5;
                     }
                     HotOp::LoadRefLoadIntALoadInt(arr, idx) => {
-                        if remaining < 3 {
+                        if remaining < 3
+                            || tags[arr as usize] != TAG_OBJ
+                            || tags[idx as usize] != TAG_INT
+                        {
                             break;
                         }
-                        let (Some(arr_v), Some(Value::Int(index))) =
-                            (locals[arr as usize], locals[idx as usize])
-                        else {
+                        let Some(v) = read_int_array_elem(
+                            objects,
+                            oc,
+                            ObjectId(vals[arr as usize]),
+                            decode_int_field(vals[idx as usize]),
+                        ) else {
                             break;
                         };
-                        let Some(v) = read_int_array_elem(objects, oc, arr_v, index) else {
-                            break;
-                        };
-                        stack[sp] = Value::Int(v);
+                        vals[sp] = encode_int_field(v);
+                        tags[sp] = TAG_INT;
                         sp += 1;
                         pos += 3;
                         remaining -= 3;
@@ -2148,22 +2011,24 @@ impl IntMachine {
                         if remaining < 3
                             || (owner_class != NO_INIT_CLASS
                                 && !user_class_initialized[owner_class as usize])
+                            || tags[local as usize] != TAG_INT
                         {
                             break;
                         }
-                        let Some(Value::Int(index)) = locals[local as usize] else {
+                        let Value::Object(arr_id) = static_fields[slot as usize] else {
                             break;
                         };
                         let Some(v) = read_byte_array_elem(
                             objects,
                             oc,
-                            static_fields[slot as usize],
-                            index,
+                            arr_id,
+                            decode_int_field(vals[local as usize]),
                             false,
                         ) else {
                             break;
                         };
-                        stack[sp] = Value::Int(v);
+                        vals[sp] = encode_int_field(v);
+                        tags[sp] = TAG_INT;
                         sp += 1;
                         pos += 3;
                         remaining -= 3;
@@ -2176,22 +2041,24 @@ impl IntMachine {
                         if remaining < 5
                             || (owner_class != NO_INIT_CLASS
                                 && !user_class_initialized[owner_class as usize])
+                            || tags[local as usize] != TAG_INT
                         {
                             break;
                         }
-                        let Some(Value::Int(index)) = locals[local as usize] else {
+                        let Value::Object(arr_id) = static_fields[slot as usize] else {
                             break;
                         };
                         let Some(v) = read_byte_array_elem(
                             objects,
                             oc,
-                            static_fields[slot as usize],
-                            index,
+                            arr_id,
+                            decode_int_field(vals[local as usize]),
                             true,
                         ) else {
                             break;
                         };
-                        stack[sp] = Value::Int(v);
+                        vals[sp] = encode_int_field(v);
+                        tags[sp] = TAG_INT;
                         sp += 1;
                         pos += 5;
                         remaining -= 5;
@@ -2200,66 +2067,42 @@ impl IntMachine {
             }
 
             frame.position = pos;
+            frame.sp = base + sp;
 
             match frame_action {
-                FrameAction::Done => {
-                    frame.stack.truncate(sp);
-                    break 'method_loop;
-                }
-                FrameAction::CallStatic(target) => {
-                    let keep = current == base_depth + saved_count && saved_count < PRESIZE_CAP;
-                    let Some(caller_sp) =
-                        self.execute_hot_call_static(current, method_id, pos, target, sp, keep)
-                    else {
-                        self.frames[current].stack.truncate(sp);
+                FrameAction::Done => break 'method_loop,
+                FrameAction::CallStatic(target, arg_slots) => {
+                    if !self.execute_hot_call_static(current, method_id, pos, target, arg_slots) {
                         break 'method_loop;
-                    };
-                    if keep {
-                        saved_sp[saved_count] = caller_sp;
-                        saved_count += 1;
                     }
                     remaining -= 1;
                 }
-                FrameAction::CallVirtual(site_id) => {
-                    let keep = current == base_depth + saved_count && saved_count < PRESIZE_CAP;
-                    let Some(caller_sp) = self.execute_hot_call_virtual(
+                FrameAction::CallVirtual(site_id, arg_slots) => {
+                    if !self.execute_hot_call_virtual(
                         current,
                         method_id,
                         pos,
                         site_id,
-                        sp,
-                        keep,
+                        arg_slots,
                         &mut obj_cache,
                         monitor_ctx.as_deref_mut(),
                         &mut sync_frame_count,
-                    ) else {
-                        self.frames[current].stack.truncate(sp);
+                    ) {
                         break 'method_loop;
-                    };
-                    if keep {
-                        saved_sp[saved_count] = caller_sp;
-                        saved_count += 1;
                     }
                     remaining -= 1;
                 }
                 FrameAction::Return(ret_val) => {
-                    frame.stack.truncate(sp);
-                    let caller_sp = (saved_count > 0 && current == base_depth + saved_count)
-                        .then(|| &mut saved_sp[saved_count - 1]);
-                    if let Err(reason) = self.finish_hot_return(ret_val, caller_sp) {
+                    if let Err(reason) = self.finish_hot_return(ret_val) {
                         self.fail_step(reason);
                         break 'method_loop;
                     }
                     remaining -= 1;
                 }
                 FrameAction::ReturnSync { has_value } => {
-                    frame.stack.truncate(sp);
-                    let caller_sp = (saved_count > 0 && current == base_depth + saved_count)
-                        .then(|| &mut saved_sp[saved_count - 1]);
                     if !self.execute_hot_return_sync(
                         current,
                         has_value,
-                        caller_sp,
                         &mut obj_cache,
                         monitor_ctx.as_deref_mut(),
                         &mut sync_frame_count,
@@ -2271,18 +2114,14 @@ impl IntMachine {
             }
         }
 
-        for (offset, &len) in saved_sp[..saved_count].iter().enumerate() {
-            self.frames[base_depth + offset].stack.truncate(len);
-        }
-
         max_steps - remaining
     }
 }
 
 enum FrameAction {
     Done,
-    CallStatic(usize),
-    CallVirtual(usize),
+    CallStatic(usize, usize),
+    CallVirtual(usize, usize),
     Return(Option<Value>),
     ReturnSync { has_value: bool },
 }

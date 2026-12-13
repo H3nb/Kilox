@@ -69,12 +69,10 @@ pub(in crate::profile::natives) fn device_start_vibra(
     frame_index: usize,
     services: Option<&dyn SessionServiceHandler>,
 ) -> Result<Option<Value>, NativeFault> {
-    let locals =
-        native_api::frame_locals(machine, frame_index).ok_or(ExecutionError::InvalidHeapState)?;
-    let Some(Value::Int(freq)) = locals.first().copied().flatten() else {
+    let Some(Value::Int(freq)) = native_api::local(machine, frame_index, 0) else {
         return Err(ExecutionError::InvalidHeapState.into());
     };
-    let Some(Value::Long(duration)) = locals.get(1).copied().flatten() else {
+    let Some(Value::Long(duration)) = native_api::local(machine, frame_index, 1) else {
         return Err(ExecutionError::InvalidHeapState.into());
     };
     if !(0..=100).contains(&freq) || duration < 0 {

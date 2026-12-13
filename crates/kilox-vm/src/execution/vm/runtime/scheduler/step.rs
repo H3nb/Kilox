@@ -22,8 +22,10 @@ impl SchedulerMachine {
         let need = self
             .selected
             .and_then(|id| self.context(id))
-            .and_then(|context| context.frames.last())
-            .and_then(|frame| gc::allocation_need(&self.engine, frame, services));
+            .and_then(|context| {
+                let frame = context.frames.last()?;
+                gc::allocation_need(&self.engine, &context.thread_stack, frame, services)
+            });
         let pressure = need.is_some_and(|need| gc::under_pressure(&self.engine, need))
             || services.is_some()
                 && gc::under_pressure(&self.engine, gc::AllocationNeed::Object)
@@ -209,7 +211,14 @@ impl SchedulerMachine {
         let owns_monitor = self.owns_explicit_monitor(thread_id, &context.frames);
         let current_thread = context.guest_thread.or(context.implicit_thread);
 
-        self.engine.frames = std::mem::take(&mut self.contexts[context_index].frames);
+        std::mem::swap(
+            &mut self.engine.frames,
+            &mut self.contexts[context_index].frames,
+        );
+        std::mem::swap(
+            &mut self.engine.thread_stack,
+            &mut self.contexts[context_index].thread_stack,
+        );
         debug_assert_eq!(self.engine.outcome, MachineOutcome::Running);
         self.engine.exited_method_monitors.clear();
         use java_thread::ThreadCall::{
@@ -252,7 +261,14 @@ impl SchedulerMachine {
             .engine
             .release_exited_monitors(thread_id, &mut self.monitors)
             .map_or_else(Step::Failed, |()| result);
-        self.contexts[context_index].frames = std::mem::take(&mut self.engine.frames);
+        std::mem::swap(
+            &mut self.engine.frames,
+            &mut self.contexts[context_index].frames,
+        );
+        std::mem::swap(
+            &mut self.engine.thread_stack,
+            &mut self.contexts[context_index].thread_stack,
+        );
         if let Some(block) = explicit_block {
             self.contexts[context_index].blocked = Some(block);
         }
@@ -327,7 +343,14 @@ impl SchedulerMachine {
         } else {
             remaining_budget.min(usize::from(self.remaining_quantum))
         };
-        self.engine.frames = std::mem::take(&mut self.contexts[context_index].frames);
+        std::mem::swap(
+            &mut self.engine.frames,
+            &mut self.contexts[context_index].frames,
+        );
+        std::mem::swap(
+            &mut self.engine.thread_stack,
+            &mut self.contexts[context_index].thread_stack,
+        );
         let mut monitor_ctx = hot_helpers::HotMonitorContext {
             thread_id,
             monitors: &mut self.monitors,
@@ -338,7 +361,14 @@ impl SchedulerMachine {
         let ran = self
             .engine
             .run_hot_burst(burst_limit, reserved_frames, Some(&mut monitor_ctx));
-        self.contexts[context_index].frames = std::mem::take(&mut self.engine.frames);
+        std::mem::swap(
+            &mut self.engine.frames,
+            &mut self.contexts[context_index].frames,
+        );
+        std::mem::swap(
+            &mut self.engine.thread_stack,
+            &mut self.contexts[context_index].thread_stack,
+        );
         if let MachineOutcome::Failed(reason) = self.engine.outcome {
             self.fail_scheduler_step(thread_id, self.engine.program.entry, 0, reason);
         }

@@ -115,8 +115,8 @@ pub(super) const BINDINGS: NativeBindings = NativeBindings {
             _ => platform::invoke(id, machine, frame, feedback),
         }
     },
-    budget: |index, machine, frame, services| {
+    budget: |index, machine, stack, frame, services| {
         NativeId::from_index(index)
-            .and_then(|id| budget::allocation_need(id, machine, frame, services))
+            .and_then(|id| budget::allocation_need(id, machine, stack, frame, services))
     },
 };

@@ -384,7 +384,7 @@ fn growth_object_exhaustion_keeps_old_bytes_fields_and_identity() {
         if method.name == b"bufferFor"
             && method.instructions[frame.position].op == Op::NewArray(ArrayKind::Byte)
         {
-            assert_eq!(frame.stack.last(), Some(&Value::Int(2)));
+            assert_eq!(vm.operand_stack().last(), Some(&Value::Int(2)));
             while vm.objects.len() < MAX_OBJECTS {
                 vm.allocate_array(ClassId::ByteArray, 0).unwrap();
             }

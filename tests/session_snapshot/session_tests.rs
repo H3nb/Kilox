@@ -296,7 +296,10 @@ fn key_callback_mutates_the_guest_receiver() {
         frames[0].invocation_receiver().map(|id| id.logical_id()),
         Some(receiver.logical_id())
     );
-    assert_eq!(frames[0].locals()[1], Some(Value::Int(-12)));
+    assert_eq!(
+        target.scheduler().thread_frame_locals(3, 0).unwrap()[1],
+        Some(Value::Int(-12))
+    );
     assert_eq!(target.run(20_000), SchedulerRunStop::Complete);
     assert_eq!(
         target.scheduler().thread_terminal_outcome(3),

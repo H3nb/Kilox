@@ -521,25 +521,31 @@ impl CommandDispatchExt for IntMachine {
         current: usize,
         constructor: CommandConstructor,
     ) -> Result<(), CommandFault> {
-        let frame = &self.frames[current];
-        let receiver = frame
+        let receiver = self.frames[current]
             .invocation_receiver
             .ok_or(ExecutionError::InvalidConstructorState)?;
-        let (short_label, long_label, command_type, priority) = match (
-            constructor,
-            frame.locals.get(1..),
-        ) {
-            (
-                CommandConstructor::ShortLabel,
-                Some([Some(short), Some(Value::Int(kind)), Some(Value::Int(priority)), ..]),
-            ) => (*short, Value::Null, *kind, *priority),
-            (
-                CommandConstructor::LongLabel,
-                Some(
-                    [Some(short), Some(long), Some(Value::Int(kind)), Some(Value::Int(priority)), ..],
-                ),
-            ) => (*short, *long, *kind, *priority),
-            _ => return Err(ExecutionError::InvalidConstructorState.into()),
+        let (short_label, long_label, command_type, priority) = match constructor {
+            CommandConstructor::ShortLabel => match (
+                self.frame_local(current, 1),
+                self.frame_local(current, 2),
+                self.frame_local(current, 3),
+            ) {
+                (Some(short), Some(Value::Int(kind)), Some(Value::Int(priority))) => {
+                    (short, Value::Null, kind, priority)
+                }
+                _ => return Err(ExecutionError::InvalidConstructorState.into()),
+            },
+            CommandConstructor::LongLabel => match (
+                self.frame_local(current, 1),
+                self.frame_local(current, 2),
+                self.frame_local(current, 3),
+                self.frame_local(current, 4),
+            ) {
+                (Some(short), Some(long), Some(Value::Int(kind)), Some(Value::Int(priority))) => {
+                    (short, long, kind, priority)
+                }
+                _ => return Err(ExecutionError::InvalidConstructorState.into()),
+            },
         };
         if short_label == Value::Null {
             return Err(CommandFault::Guest(ClassId::NullPointerException));

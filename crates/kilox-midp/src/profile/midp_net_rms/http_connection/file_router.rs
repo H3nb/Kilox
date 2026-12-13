@@ -6,10 +6,10 @@ use super as http_connection;
 #[allow(unused_imports)]
 use crate::profile::extensions::*;
 use crate::profile::vm::{
-    enqueue_bundle_method, error, BundleMethodQueue, IntMachine, MachineOutcome, MidpCall, Op,
-    PrepareError, PrepareErrorKind, Step, MAX_FRAMES,
+    enqueue_bundle_method, error, parameter_local_slots, BundleMethodQueue, IntMachine,
+    MachineOutcome, MidpCall, Op, PrepareError, PrepareErrorKind, Step, MAX_FRAMES,
 };
-use crate::profile::{ExecutionError, IntFrame};
+use crate::profile::ExecutionError;
 
 pub(crate) const KILOX_CONNECTOR_NAME: &[u8] = b"javax/microedition/io/KiloxConnector";
 pub(crate) const KILOX_HTTP_OUTPUT_STREAM_NAME: &[u8] =
@@ -88,7 +88,6 @@ pub(crate) fn try_dispatch_classlib_connector(
     machine: &mut IntMachine,
     call: http_connection::Call,
     current: usize,
-    start: usize,
     pc: usize,
     url: &str,
 ) -> Option<Step> {
@@ -148,18 +147,11 @@ pub(crate) fn try_dispatch_classlib_connector(
         machine.outcome = MachineOutcome::Failed(ExecutionError::CallDepthExceeded);
         return Some(Step::Failed(ExecutionError::CallDepthExceeded));
     }
-    let scratch = machine.frame_scratch.pop();
-    let callee_frame = IntFrame::new_with_scratch(
-        target,
-        &machine.program.methods[target],
-        None,
-        &machine.frames[current].stack[start..],
-        Some(pc),
-        scratch,
-    );
-    machine.frames[current].position += 1;
-    machine.frames[current].stack.truncate(start);
-    machine.frames.push(callee_frame);
+    let arg_slots = parameter_local_slots(&machine.program.methods[target].parameters, false);
+    if let Err(reason) = machine.push_zero_copy_frame(current, target, arg_slots, None, Some(pc)) {
+        machine.outcome = MachineOutcome::Failed(reason);
+        return Some(Step::Failed(reason));
+    }
     Some(Step::Advanced {
         next_pc: machine.pc(),
     })

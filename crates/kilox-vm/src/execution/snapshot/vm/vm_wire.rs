@@ -4,15 +4,16 @@ use kilox_host::RenderError3d;
 
 use super::super::objects::{read_opt_object_id, read_value, write_opt_object_id, write_value};
 use crate::execution::vm::{
-    class_init, ExecutionError, HostTerminalOutcome, IntFrame, IntProgram, MachineOutcome,
-    ObjectId, SchedulerActivationError, SchedulerBlock, SchedulerFailure, SchedulerTerminalOutcome,
-    MAX_FRAMES, MAX_MIDLET_CODE,
+    class_init, live_stack_len, ExecutionError, HostTerminalOutcome, IntFrame, IntProgram,
+    MachineOutcome, ObjectId, SchedulerActivationError, SchedulerBlock, SchedulerFailure,
+    SchedulerTerminalOutcome, SlotTag, ThreadStack, MAX_FRAMES, MAX_MIDLET_CODE,
 };
 use crate::snapshot::{Decoder, Encoder, SnapshotError};
 
 pub(super) fn write_frames(
     enc: &mut Encoder<'_>,
     frames: &[IntFrame],
+    stack: &ThreadStack,
 ) -> Result<(), SnapshotError> {
     enc.write_usize(frames.len())?;
     for frame in frames {
@@ -27,12 +28,18 @@ pub(super) fn write_frames(
         }
         write_opt_object_id(enc, frame.invocation_receiver)?;
         enc.write_bool(frame.constructor_super_initialized)?;
-        enc.write_usize(frame.stack.len())?;
-        for &value in &frame.stack {
+        let logical_stack = stack
+            .decode_frame_stack(frame)
+            .map_err(|_| SnapshotError::InvalidState)?;
+        enc.write_usize(logical_stack.len())?;
+        for value in logical_stack {
             write_value(enc, value)?;
         }
-        enc.write_usize(frame.locals.len())?;
-        for &slot in &frame.locals {
+        let locals = stack
+            .decode_frame_locals(frame)
+            .map_err(|_| SnapshotError::InvalidState)?;
+        enc.write_usize(locals.len())?;
+        for slot in locals {
             match slot {
                 None => enc.write_bool(false)?,
                 Some(value) => {
@@ -48,12 +55,14 @@ pub(super) fn write_frames(
 pub(super) fn read_frames(
     dec: &mut Decoder<'_>,
     program: &IntProgram,
-) -> Result<Vec<IntFrame>, SnapshotError> {
+) -> Result<(Vec<IntFrame>, ThreadStack), SnapshotError> {
     let count = dec.read_usize(MAX_FRAMES)?;
     let mut frames = Vec::new();
     frames
         .try_reserve_exact(count)
         .map_err(|_| SnapshotError::AllocationFailed)?;
+    let mut thread_stack = ThreadStack::new();
+    let mut max_required_len = 0usize;
     for _ in 0..count {
         let method = dec.read_usize(program.methods.len())?;
         let Some(method_program) = program.methods.get(method) else {
@@ -72,40 +81,70 @@ pub(super) fn read_frames(
         let invocation_receiver = read_opt_object_id(dec)?;
         let constructor_super_initialized = dec.read_bool()?;
         let stack_len = dec.read_usize(method_program.max_stack)?;
-        let mut stack = Vec::new();
-        stack
+        let mut logical_stack = Vec::new();
+        logical_stack
             .try_reserve_exact(stack_len)
             .map_err(|_| SnapshotError::AllocationFailed)?;
+        let mut stack_words = 0usize;
         for _ in 0..stack_len {
-            stack.push(read_value(dec)?);
+            let value = read_value(dec)?;
+            stack_words = stack_words
+                .checked_add(1 + usize::from(value.is_wide()))
+                .filter(|&w| w <= method_program.max_stack)
+                .ok_or(SnapshotError::InvalidState)?;
+            logical_stack.push(value);
         }
         let locals_len = dec.read_usize(method_program.max_locals)?;
         if locals_len != method_program.max_locals {
             return Err(SnapshotError::InvalidState);
         }
-        let mut locals = Vec::new();
-        locals
-            .try_reserve_exact(locals_len)
+        let base_slot = live_stack_len(&frames);
+        let stack_base = base_slot
+            .checked_add(locals_len)
+            .ok_or(SnapshotError::AllocationFailed)?;
+        let frame_required = stack_base
+            .checked_add(method_program.max_stack)
+            .ok_or(SnapshotError::AllocationFailed)?;
+        max_required_len = max_required_len.max(frame_required);
+        thread_stack
+            .ensure_len(max_required_len)
             .map_err(|_| SnapshotError::AllocationFailed)?;
-        for _ in 0..locals_len {
-            let slot = if dec.read_bool()? {
-                Some(read_value(dec)?)
-            } else {
-                None
-            };
-            locals.push(slot);
+        thread_stack.clear_range(base_slot, stack_base);
+        for local_idx in 0..locals_len {
+            let abs = base_slot + local_idx;
+            if dec.read_bool()? {
+                if thread_stack.tags[abs] == SlotTag::WideTail as u8 {
+                    return Err(SnapshotError::InvalidState);
+                }
+                let value = read_value(dec)?;
+                if value.is_wide() && local_idx + 1 >= locals_len {
+                    return Err(SnapshotError::InvalidState);
+                }
+                thread_stack
+                    .write_slot(abs, value)
+                    .map_err(|_| SnapshotError::AllocationFailed)?;
+            }
         }
+        let mut sp = stack_base;
+        for value in logical_stack {
+            let width = thread_stack
+                .write_slot(sp, value)
+                .map_err(|_| SnapshotError::AllocationFailed)?;
+            sp += width;
+        }
+        debug_assert_eq!(sp - stack_base, stack_words);
         frames.push(IntFrame {
             method,
             position,
             call_site_pc,
             invocation_receiver,
             constructor_super_initialized,
-            stack,
-            locals,
+            base_slot,
+            stack_base,
+            sp,
         });
     }
-    Ok(frames)
+    Ok((frames, thread_stack))
 }
 
 pub(super) fn write_class_init_status(

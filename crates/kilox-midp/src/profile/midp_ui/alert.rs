@@ -21,7 +21,7 @@ use crate::profile::vm::MidpClass;
 use crate::profile::vm::{
     gc, heap_object, profile_handle, ClassEnvironment, ClassId, ExecutionError, IntFrame,
     IntMachine, IntProgram, MidpObjectArena, NativeFault, ObjectBody, ObjectId, ObjectRecord,
-    SessionServiceHandler, Value, TAG_IMAGE,
+    SessionServiceHandler, ThreadStack, Value, TAG_IMAGE,
 };
 use crate::surface::{Point, Surface};
 
@@ -321,12 +321,13 @@ pub(super) fn paint(
 }
 
 pub(crate) fn snapshot_image_allocation(
+    stack: &ThreadStack,
     frame: &IntFrame,
     objects: &[ObjectRecord],
     arena: &MidpObjectArena,
     image_class: ClassId,
 ) -> gc::AllocationNeed {
-    let Some(Value::Object(id)) = frame.locals.first().copied().flatten() else {
+    let Some(Value::Object(id)) = stack.local(frame, 0) else {
         return gc::AllocationNeed::Object;
     };
     let Some(img) = image(objects, arena, id, image_class).filter(|img| img.is_mutable()) else {
@@ -348,13 +349,12 @@ pub(crate) fn invoke_native(
     frame_index: usize,
     services: Option<&dyn SessionServiceHandler>,
 ) -> Result<Option<Value>, NativeFault> {
-    let frame = machine
-        .frames
-        .get(frame_index)
-        .ok_or(ExecutionError::InvalidHeapState)?;
-    let arg0 = frame.locals.first().copied().flatten();
-    let arg1 = frame.locals.get(1).copied().flatten();
-    let arg2 = frame.locals.get(2).copied().flatten();
+    if frame_index >= machine.frames.len() {
+        return Err(ExecutionError::InvalidHeapState.into());
+    }
+    let arg0 = machine.frame_local(frame_index, 0);
+    let arg1 = machine.frame_local(frame_index, 1);
+    let arg2 = machine.frame_local(frame_index, 2);
     match id {
         natives::NativeId::LcduiScreenNotifyDirty => {
             let Some(Value::Object(screen_id)) = arg0 else {

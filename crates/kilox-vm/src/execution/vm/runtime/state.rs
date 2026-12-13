@@ -6,6 +6,8 @@ use super::*;
 mod object;
 #[path = "state/scheduler.rs"]
 mod scheduler;
+#[path = "state/thread_stack.rs"]
+mod thread_stack;
 #[path = "state/value.rs"]
 mod value;
 
@@ -23,10 +25,11 @@ pub use scheduler::{
     SchedulerRunStop, SchedulerStep, SchedulerTerminalOutcome, SchedulerThreadState,
 };
 pub use scheduler::{SchedulerBlock, SchedulerContext, SchedulerInstructionContext};
-pub use value::{
-    default_value, promote_frame_reference, reference_identity, runtime_value_assignable,
-    store_runtime_local, MachineOutcome,
+pub use thread_stack::{
+    decode_slot_value, encode_slot_value, invalidate_local_word, live_stack_len,
+    push_explicit_frame_into, write_field_slot, SlotTag, ThreadStack, MAX_THREAD_STACK_SLOTS,
 };
+pub use value::{default_value, reference_identity, runtime_value_assignable, MachineOutcome};
 pub use value::{ExecutionError, HostObjectHandle, IntFrame, ObjectId, ThrowableTraceFrame, Value};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PendingHostCall {
@@ -126,7 +129,7 @@ pub struct IntMachine {
     pub incomplete_cleanup_always: bool,
     pub call_site_flags: Vec<u8>,
     pub frames: Vec<IntFrame>,
-    pub frame_scratch: Vec<(Vec<Value>, Vec<Option<Value>>)>,
+    pub thread_stack: ThreadStack,
     pub has_synchronized_methods: bool,
     pub exited_method_monitors: Vec<ObjectId>,
     pub objects: super::heap::ObjectHeap,
@@ -162,8 +165,10 @@ pub struct IntMachine {
 
 impl PartialEq for IntMachine {
     fn eq(&self, other: &Self) -> bool {
+        let live_len = live_stack_len(&self.frames);
         self.program == other.program
             && self.frames == other.frames
+            && self.thread_stack.active_eq(&other.thread_stack, live_len)
             && self.objects == other.objects
             && self.heap_limits == other.heap_limits
             && self.next_object_id == other.next_object_id

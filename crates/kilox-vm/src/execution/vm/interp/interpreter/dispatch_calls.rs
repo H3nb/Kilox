@@ -44,18 +44,29 @@ impl IntMachine {
                 return Err(ExecutionError::CallDepthExceeded);
             }
             let callee = &self.program.methods[target];
-            let receiver_count = usize::from(callee.constructor);
-            let argument_count = callee.parameters.len();
-            let needed = receiver_count + argument_count;
-            let start = self.frames[current].stack.len().checked_sub(needed).ok_or(
-                ExecutionError::InternalInvariant("validated invocation stack"),
-            )?;
+            let arg_slots = parameter_local_slots(&callee.parameters, callee.constructor);
+            if callee.max_locals < arg_slots {
+                return Err(ExecutionError::InternalInvariant(
+                    "callee max_locals smaller than argument slots",
+                ));
+            }
+            let start = self.frames[current]
+                .sp
+                .checked_sub(arg_slots)
+                .filter(|&s| s >= self.frames[current].stack_base)
+                .ok_or(ExecutionError::InternalInvariant(
+                    "validated invocation stack",
+                ))?;
             let receiver = if callee.constructor {
-                Some(self.frames[current].stack[start])
+                Some(
+                    self.thread_stack
+                        .read_slot(start)
+                        .ok_or(ExecutionError::UnsupportedClassOperation)?,
+                )
             } else {
                 None
             };
-            if let Some(Value::UninitializedObject(id)) = receiver {
+            let invocation_receiver = if let Some(Value::UninitializedObject(id)) = receiver {
                 let valid_receiver = heap_object(&self.objects, id).is_some_and(|object| {
                     !object.construction_complete
                         && self
@@ -66,29 +77,43 @@ impl IntMachine {
                 if !valid_receiver {
                     return Err(ExecutionError::UnsupportedClassOperation);
                 }
+                Some(id)
             } else if receiver.is_some() {
                 return Err(ExecutionError::UnsupportedClassOperation);
+            } else {
+                None
+            };
+            let mut arg_cursor = start + usize::from(callee.constructor);
+            for &expected in &callee.parameters {
+                let Some(value) = self.thread_stack.read_slot(arg_cursor) else {
+                    return Err(ExecutionError::UnsupportedClassOperation);
+                };
+                if !runtime_value_assignable(
+                    value,
+                    expected,
+                    &self.program.class_environment,
+                    &self.objects,
+                ) {
+                    return Err(ExecutionError::UnsupportedClassOperation);
+                }
+                let width = expected.local_slots();
+                if width == 2
+                    && self.thread_stack.tags.get(arg_cursor + 1).copied()
+                        != Some(SlotTag::WideTail as u8)
+                {
+                    return Err(ExecutionError::UnsupportedClassOperation);
+                }
+                arg_cursor += width;
             }
-            let arguments_start = start + receiver_count;
-            if self.frames[current].stack[arguments_start..]
-                .iter()
-                .zip(&callee.parameters)
-                .any(|(value, expected)| {
-                    !runtime_value_assignable(
-                        *value,
-                        *expected,
-                        &self.program.class_environment,
-                        &self.objects,
-                    )
-                })
-            {
-                return Err(ExecutionError::UnsupportedClassOperation);
-            }
+            debug_assert_eq!(arg_cursor, self.frames[current].sp);
             let need_trace =
                 callee.constructor && self.program.class_environment.is_throwable(callee.owner);
             let callee_owner = callee.owner;
+            let callee_max_locals = callee.max_locals;
+            let callee_max_stack = callee.max_stack;
+            let callee_sync = uses_implicit_monitor(callee);
             let trace_capture = if need_trace {
-                let Some(Value::UninitializedObject(id)) = receiver else {
+                let Some(id) = invocation_receiver else {
                     unreachable!("verified exception constructor receiver")
                 };
                 let object = heap_object(&self.objects, id).ok_or(
@@ -103,11 +128,17 @@ impl IntMachine {
             } else {
                 None
             };
-            if uses_implicit_monitor(callee) {
+            let required_len = start
+                .checked_add(callee_max_locals)
+                .and_then(|s| s.checked_add(callee_max_stack))
+                .ok_or(ExecutionError::AllocationFailed)?;
+            if self.frames.try_reserve(1).is_err()
+                || self.thread_stack.ensure_len(required_len).is_err()
+            {
+                return Ok(Some(Step::Failed(ExecutionError::AllocationFailed)));
+            }
+            if callee_sync {
                 if let Some(context) = scheduler {
-                    if self.frames.try_reserve(1).is_err() {
-                        return Ok(Some(Step::Failed(ExecutionError::AllocationFailed)));
-                    }
                     match self.enter_static_monitor(current, callee_owner, context) {
                         Ok(Some(id)) => return Ok(Some(Step::MonitorBlocked(id))),
                         Ok(None) => {}
@@ -115,25 +146,19 @@ impl IntMachine {
                     }
                 }
             }
-            let scratch = self.frame_scratch.pop();
-            let callee_frame = IntFrame::new_with_scratch(
-                target,
-                &self.program.methods[target],
-                receiver,
-                &self.frames[current].stack[arguments_start..],
-                Some(instruction.pc),
-                scratch,
-            );
-            // No caller state changes until the depth/argument/frame preflight
-            // and callee frame construction have succeeded.
+            // No caller state changes until depth/argument/reserve/monitor preflights succeed.
             if let Some((id, trace)) = trace_capture {
                 heap_object_mut(&mut self.objects, id)
                     .ok_or(ExecutionError::InternalInvariant("live object"))?
                     .throwable_trace = Some(trace.into_boxed_slice());
             }
-            self.frames[current].position += 1;
-            self.frames[current].stack.truncate(start);
-            self.frames.push(callee_frame);
+            self.push_zero_copy_frame(
+                current,
+                target,
+                arg_slots,
+                invocation_receiver,
+                Some(instruction.pc),
+            )?;
             return Ok(Some(Step::Advanced { next_pc: self.pc() }));
         }
 
@@ -146,7 +171,7 @@ impl IntMachine {
                 return Err(ExecutionError::SessionServiceUnavailable);
             };
             let frame = &mut self.frames[current];
-            frame.stack.push(Value::Long(millis));
+            self.thread_stack.push_value(frame, Value::Long(millis))?;
             frame.position += 1;
             return Ok(Some(Step::Advanced { next_pc: self.pc() }));
         }
@@ -181,7 +206,7 @@ impl IntMachine {
                 Ok(result) => {
                     let frame = &mut self.frames[current];
                     if let Some(value) = result {
-                        frame.stack.push(value);
+                        self.thread_stack.push_value(frame, value)?;
                     }
                     frame.position += 1;
                     return Ok(Some(Step::Advanced { next_pc: self.pc() }));
@@ -212,10 +237,11 @@ impl IntMachine {
                     instruction.pc,
                 )));
             }
-            let frame = &mut self.frames[current];
-            let start = frame.stack.len() - service.argument_count();
+            let count = service.argument_count();
+            let mut raw_args = [Value::Null; 3];
+            let start = self.frame_stack_args(current, count, &mut raw_args)?;
             let mut arguments = [0; 3];
-            for (argument, value) in arguments.iter_mut().zip(&frame.stack[start..]) {
+            for (argument, value) in arguments.iter_mut().zip(&raw_args[..count]) {
                 let Value::Int(value) = value else {
                     unreachable!("validated session service argument");
                 };
@@ -235,23 +261,28 @@ impl IntMachine {
                     return Err(reason);
                 }
             };
-            frame.stack.truncate(start);
-            frame.stack.push(Value::Int(value));
-            frame.position += 1;
+            self.finish_stack_call(current, start, Some(Value::Int(value)))?;
             return Ok(Some(
                 blocked.unwrap_or_else(|| Step::Advanced { next_pc: self.pc() }),
             ));
         }
         if let Op::CallInstance(site_id) = instruction.op {
-            let (start, receiver, receiver_id, target) = {
+            let (start, arg_slots, receiver_id, target) = {
                 let Some(site) = self.program.call_sites.get(site_id) else {
                     return Err(ExecutionError::UnsupportedClassOperation);
                 };
-                let needed = site.parameters.len() + 1;
-                let start = self.frames[current].stack.len().checked_sub(needed).ok_or(
-                    ExecutionError::InternalInvariant("verified instance call stack"),
-                )?;
-                let receiver = self.frames[current].stack[start];
+                let arg_slots = parameter_local_slots(&site.parameters, true);
+                let start = self.frames[current]
+                    .sp
+                    .checked_sub(arg_slots)
+                    .filter(|&s| s >= self.frames[current].stack_base)
+                    .ok_or(ExecutionError::InternalInvariant(
+                        "verified instance call stack",
+                    ))?;
+                let receiver = self
+                    .thread_stack
+                    .read_slot(start)
+                    .ok_or(ExecutionError::UnsupportedClassOperation)?;
                 let Value::Object(receiver_id) = receiver else {
                     if receiver == Value::Null {
                         return Ok(Some(self.throw_implicit_exception(
@@ -284,27 +315,39 @@ impl IntMachine {
                     return Err(ExecutionError::UnsupportedClassOperation);
                 };
                 let callee = &self.program.methods[target];
-                let arguments = &self.frames[current].stack[start + 1..];
                 if callee.is_static
                     || callee.constructor
                     || callee.name != site.name
                     || callee.descriptor != site.descriptor
-                    || arguments.len() != callee.parameters.len()
-                    || arguments
-                        .iter()
-                        .zip(&callee.parameters)
-                        .any(|(value, expected)| {
-                            !runtime_value_assignable(
-                                *value,
-                                *expected,
-                                &self.program.class_environment,
-                                &self.objects,
-                            )
-                        })
+                    || callee.parameters.len() != site.parameters.len()
+                    || parameter_local_slots(&callee.parameters, true) != arg_slots
                 {
                     return Err(ExecutionError::UnsupportedClassOperation);
                 }
-                (start, receiver, receiver_id, target)
+                let mut arg_cursor = start + 1;
+                for &expected in &callee.parameters {
+                    let Some(value) = self.thread_stack.read_slot(arg_cursor) else {
+                        return Err(ExecutionError::UnsupportedClassOperation);
+                    };
+                    if !runtime_value_assignable(
+                        value,
+                        expected,
+                        &self.program.class_environment,
+                        &self.objects,
+                    ) {
+                        return Err(ExecutionError::UnsupportedClassOperation);
+                    }
+                    let width = expected.local_slots();
+                    if width == 2
+                        && self.thread_stack.tags.get(arg_cursor + 1).copied()
+                            != Some(SlotTag::WideTail as u8)
+                    {
+                        return Err(ExecutionError::UnsupportedClassOperation);
+                    }
+                    arg_cursor += width;
+                }
+                debug_assert_eq!(arg_cursor, self.frames[current].sp);
+                (start, arg_slots, receiver_id, target)
             };
             if let Some(id) = self
                 .program
@@ -334,9 +377,20 @@ impl IntMachine {
             if self.frames.len().saturating_add(reserved_frames) >= MAX_FRAMES {
                 return Err(ExecutionError::CallDepthExceeded);
             }
+            let callee = &self.program.methods[target];
+            if callee.max_locals < arg_slots {
+                return Err(ExecutionError::InternalInvariant(
+                    "callee max_locals smaller than argument slots",
+                ));
+            }
+            let required_len = start
+                .checked_add(callee.max_locals)
+                .and_then(|s| s.checked_add(callee.max_stack))
+                .ok_or(ExecutionError::AllocationFailed)?;
             if self.frames.try_reserve(1).is_err() {
                 return Err(ExecutionError::AllocationFailed);
             }
+            self.thread_stack.ensure_len(required_len)?;
             if uses_implicit_monitor(&self.program.methods[target]) {
                 if let Some(context) = scheduler {
                     match self.acquire_monitor(current, receiver_id, context) {
@@ -348,18 +402,13 @@ impl IntMachine {
                     }
                 }
             }
-            let scratch = self.frame_scratch.pop();
-            let callee_frame = IntFrame::new_with_scratch(
+            self.push_zero_copy_frame(
+                current,
                 target,
-                &self.program.methods[target],
-                Some(receiver),
-                &self.frames[current].stack[start + 1..],
+                arg_slots,
+                Some(receiver_id),
                 Some(instruction.pc),
-                scratch,
-            );
-            self.frames[current].position += 1;
-            self.frames[current].stack.truncate(start);
-            self.frames.push(callee_frame);
+            )?;
             return Ok(Some(Step::Advanced { next_pc: self.pc() }));
         }
         Ok(None)

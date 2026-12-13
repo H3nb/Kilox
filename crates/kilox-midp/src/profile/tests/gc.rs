@@ -68,7 +68,7 @@ fn http_registration_preserves_byte_array_output_growth_preflight() {
         let instruction = &machine.program.methods[frame.method].instructions[frame.position];
         let method = &machine.program.methods[frame.method];
         if method.name == b"bufferFor" && instruction.op == Op::NewArray(ArrayKind::Byte) {
-            let Some(Value::Object(receiver)) = frame.locals[0] else {
+            let Some(Value::Object(receiver)) = machine.thread_stack.local(frame, 0) else {
                 panic!("write receiver");
             };
             let count = machine.instance_field_for_class(
@@ -88,7 +88,7 @@ fn http_registration_preserves_byte_array_output_growth_preflight() {
                 matches!(buffer, Some(Value::Object(id)) if machine.byte_array(id) == Some([7].as_slice()))
             );
             assert!(matches!(
-                allocation_need(&machine, frame, None),
+                allocation_need(&machine, &machine.thread_stack, frame, None),
                 Some(AllocationNeed::Array(2))
             ));
             return;
@@ -133,7 +133,12 @@ fn http_call_preflight_covers_component_and_response_strings() {
         if let Op::CallInstance(site_id) = &instruction.op {
             let site = &machine.engine.program.call_sites[*site_id];
             if site.name == b"getHost" {
-                let need = allocation_need(&machine.engine, frame, None);
+                let need = allocation_need(
+                    &machine.engine,
+                    &machine.contexts[0].thread_stack,
+                    frame,
+                    None,
+                );
                 assert!(
                     matches!(need, Some(AllocationNeed::String(bytes)) if bytes >= 2 * "example.test".len())
                 );
@@ -141,7 +146,13 @@ fn http_call_preflight_covers_component_and_response_strings() {
             }
             if site.name == b"getResponseCode" {
                 assert!(checked_component, "URL component preflight was not reached");
-                let need = allocation_need(&machine.engine, frame, None).unwrap();
+                let need = allocation_need(
+                    &machine.engine,
+                    &machine.contexts[0].thread_stack,
+                    frame,
+                    None,
+                )
+                .unwrap();
                 assert!(matches!(
                     need,
                     AllocationNeed::ArrayStringBatch {
@@ -255,8 +266,18 @@ fn suspended_context_root_and_monitor_slots_survive_compaction() {
     let method = &machine.engine.program.methods[owner_method];
     assert!(method.is_static);
     assert_eq!(method.parameters, [ValueType::Reference(monitor_class)]);
-    let mut locals = vec![None; method.max_locals];
-    locals[0] = Some(Value::Object(frame_root));
+    let mut frames = Vec::new();
+    let mut thread_stack = ThreadStack::new();
+    push_explicit_frame_into(
+        &mut frames,
+        &mut thread_stack,
+        owner_method,
+        method,
+        None,
+        &[Value::Object(frame_root)],
+        None,
+    )
+    .unwrap();
     let context_id = machine.next_thread_id;
     machine.next_thread_id += 1;
     machine.next_timer_sequence = 2;
@@ -265,15 +286,8 @@ fn suspended_context_root_and_monitor_slots_survive_compaction() {
         root_method: owner_method,
         guest_thread: None,
         implicit_thread: None,
-        frames: vec![IntFrame {
-            method: owner_method,
-            position: 0,
-            call_site_pc: None,
-            invocation_receiver: None,
-            constructor_super_initialized: false,
-            stack: Vec::new(),
-            locals,
-        }],
+        frames,
+        thread_stack,
         blocked: Some(SchedulerBlock::Timer {
             deadline: 10,
             sequence: 1,
@@ -290,12 +304,13 @@ fn suspended_context_root_and_monitor_slots_survive_compaction() {
         }
     }
     for context in &mut machine.contexts {
-        for frame in &mut context.frames {
-            for value in frame.locals.iter_mut().flatten().chain(&mut frame.stack) {
-                if *value == Value::Object(lock) {
-                    *value = Value::Null;
-                }
+        let live = live_stack_len(&context.frames);
+        for i in 0..live {
+            if context.thread_stack.read_slot(i) == Some(Value::Object(lock)) {
+                context.thread_stack.write_slot(i, Value::Null).unwrap();
             }
+        }
+        for frame in &mut context.frames {
             if frame.invocation_receiver == Some(lock) {
                 frame.invocation_receiver = None;
             }
@@ -344,7 +359,7 @@ fn suspended_context_root_and_monitor_slots_survive_compaction() {
     assert_eq!(machine.monitors[0].as_ref().unwrap().owner_thread, Some(1));
     assert!(machine.monitors[1].is_none());
     assert_eq!(
-        machine.context(context_id).unwrap().frames[0].locals[0],
+        machine.thread_frame_locals(context_id, 0).unwrap()[0],
         Some(Value::Object(frame_root))
     );
     assert_eq!(

@@ -58,30 +58,39 @@ pub fn incomplete_cleanup(engine: &mut IntMachine, contexts: &[SchedulerContext]
     // orphaned. Avoid traversing the entire heap to rediscover that root.
     let needs_cleanup = eager
         && incomplete
-            .filter(|object| !frame_roots_object(&engine.frames, object.id))
+            .filter(|object| !frame_roots_object(&engine.frames, &engine.thread_stack, object.id))
             .any(|object| {
-                !contexts
-                    .iter()
-                    .any(|context| frame_roots_object(&context.frames, object.id))
+                !contexts.iter().any(|context| {
+                    frame_roots_object(&context.frames, &context.thread_stack, object.id)
+                })
             });
     engine.incomplete_clean = !needs_cleanup;
     needs_cleanup
 }
 
-pub(super) fn frame_roots_object(frames: &[IntFrame], id: ObjectId) -> bool {
-    frames.iter().rev().any(|frame| {
-        frame.invocation_receiver == Some(id)
-            || frame
-                .locals
-                .iter()
-                .flatten()
-                .chain(&frame.stack)
-                .any(|value| matches!(*value, Value::Object(object) | Value::UninitializedObject(object) if object == id))
-    })
+pub(super) fn frame_roots_object(frames: &[IntFrame], stack: &ThreadStack, id: ObjectId) -> bool {
+    if frames
+        .iter()
+        .rev()
+        .any(|frame| frame.invocation_receiver == Some(id))
+    {
+        return true;
+    }
+    let live_len = live_stack_len(frames)
+        .min(stack.tags.len())
+        .min(stack.vals.len());
+    let raw = id.0;
+    for i in (0..live_len).rev() {
+        if SlotTag::is_object_ref(stack.tags[i]) && stack.vals[i] == raw {
+            return true;
+        }
+    }
+    false
 }
 
 pub fn allocation_need(
     machine: &IntMachine,
+    stack: &ThreadStack,
     frame: &IntFrame,
     services: Option<&dyn SessionServiceHandler>,
 ) -> Option<AllocationNeed> {
@@ -113,7 +122,7 @@ pub fn allocation_need(
 
         Op::ProfileCall(id) => machine
             .profile
-            .allocation_need(id, machine, frame, services),
+            .allocation_need(id, machine, stack, frame, services),
         Op::LinkageError | Op::DeferredTrap(_) => Some(AllocationNeed::Object),
         Op::GetStatic(field) => program
             .profile_static_text(&program.fields[field])
@@ -123,12 +132,16 @@ pub fn allocation_need(
             if flags != 0 {
                 if let Some(site) = program.call_sites.get(site_id) {
                     if flags & CALL_SITE_MAY_PROFILE != 0 {
-                        let Some(start) = frame.stack.len().checked_sub(site.parameters.len() + 1)
+                        let arg_slots = parameter_local_slots(&site.parameters, true);
+                        let Some(start) = frame
+                            .sp
+                            .checked_sub(arg_slots)
+                            .filter(|&s| s >= frame.stack_base)
                         else {
                             return Some(AllocationNeed::Object);
                         };
-                        let target = match frame.stack.get(start) {
-                            Some(Value::Object(id)) => heap_object(objects, *id)
+                        let target = match stack.read_slot(start) {
+                            Some(Value::Object(id)) => heap_object(objects, id)
                                 .and_then(|object| site.target_for(object.class)),
                             _ => None,
                         };
@@ -138,22 +151,24 @@ pub fn allocation_need(
                         {
                             return machine
                                 .profile
-                                .allocation_need(call, machine, frame, services);
+                                .allocation_need(call, machine, stack, frame, services);
                         }
                     }
                     if flags & CALL_SITE_MAY_BYTE_IO != 0 {
-                        return Some(byte_io::allocation_need(program, frame, objects));
+                        return Some(byte_io::allocation_need(program, stack, frame, objects));
                     }
                 }
             }
             Some(AllocationNeed::Object)
         }
         Op::ByteIo(_) if machine.uses_byte_io => {
-            Some(byte_io::allocation_need(program, frame, objects))
+            Some(byte_io::allocation_need(program, stack, frame, objects))
         }
         Op::ByteIo(IoCall::Input(_)) => Some(AllocationNeed::Object),
 
-        Op::ThrowableTraceFrame => checked_exception::trace_frame_allocation_need(machine, frame),
+        Op::ThrowableTraceFrame => {
+            checked_exception::trace_frame_allocation_need(machine, stack, frame)
+        }
         Op::StringLiteral(index) => {
             if machine
                 .literal_string_ids
@@ -174,17 +189,19 @@ pub fn allocation_need(
         }
         Op::StringInit(StringConstructor::Buffer) => None,
         Op::StringCall(_) | Op::StringInit(_) => Some(super::super::strings::allocation_need(
-            program, frame, objects,
+            program, stack, frame, objects,
         )),
         Op::DoubleText(DoubleTextCall::ParseDouble) => Some(AllocationNeed::Object),
         Op::DoubleText(DoubleTextCall::ToString) => {
             // Covers a shortest binary64 spelling, including its sign and exponent.
             Some(AllocationNeed::String(32 * 2))
         }
-        Op::NativeCall(id) => natives::gc_budget::allocation_need(id, machine, frame, services),
+        Op::NativeCall(id) => {
+            natives::gc_budget::allocation_need(id, machine, stack, frame, services)
+        }
         Op::FloatText(_) => Some(AllocationNeed::String(32 * 2)),
         Op::SystemCall(SystemCall::GetProperty) => {
-            system::property_allocation_need(machine, *frame.stack.last()?, services)
+            system::property_allocation_need(machine, stack.peek_top(frame)?, services)
         }
         Op::BoxedIntegral(call) => {
             if call.result() == ValueType::Reference(ClassId::String) {
@@ -198,14 +215,18 @@ pub fn allocation_need(
             }
         }
 
-        Op::ClassCall(call) => Some(class_reflection::allocation_need(machine, frame, call)),
+        Op::ClassCall(call) => Some(class_reflection::allocation_need(
+            machine, stack, frame, call,
+        )),
 
         Op::NewMultiArray { class, dimensions } => {
-            let start = frame.stack.len().checked_sub(usize::from(dimensions))?;
+            let dims = usize::from(dimensions);
+            let mut counts = [Value::Null; 255];
+            stack.peek_logical_args_opt(frame, dims, &mut counts)?;
             match multi_array::plan(
                 &program.class_environment,
                 class,
-                &frame.stack[start..],
+                &counts[..dims],
                 machine.heap_limits,
             )
             .ok()?
@@ -220,14 +241,14 @@ pub fn allocation_need(
             } else {
                 ArrayKind::Reference
             };
-            let Some(Value::Int(length)) = frame.stack.last() else {
+            let Some(Value::Int(length)) = stack.peek_top(frame) else {
                 return None;
             };
-            if *length <= 0 {
+            if length <= 0 {
                 return Some(AllocationNeed::Object);
             }
             Some(AllocationNeed::Array(
-                (*length as usize).saturating_mul(kind.element_bytes()),
+                (length as usize).saturating_mul(kind.element_bytes()),
             ))
         }
 
@@ -262,7 +283,7 @@ pub fn allocation_need(
         | Op::CheckCast(_) => Some(AllocationNeed::Object),
         Op::JavaThread(java_thread::ThreadCall::GetName) => Some(AllocationNeed::String(12)),
         Op::JavaThread(java_thread::ThreadCall::ToString) => {
-            let receiver = frame.stack.last().copied().unwrap_or(Value::Null);
+            let receiver = stack.peek_top(frame).unwrap_or(Value::Null);
             Some(AllocationNeed::String(
                 java_thread::description_byte_budget(program, &machine.objects, receiver),
             ))

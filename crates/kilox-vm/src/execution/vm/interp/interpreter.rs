@@ -23,7 +23,7 @@ pub use host::push_host_result;
 pub use hot_fallback::{compare_floating, double_result, float_result};
 
 impl IntMachine {
-    pub(super) fn fail_step(&mut self, reason: ExecutionError) -> Step {
+    pub fn fail_step(&mut self, reason: ExecutionError) -> Step {
         self.outcome = MachineOutcome::Failed(reason);
         Step::Failed(reason)
     }
@@ -52,7 +52,7 @@ impl IntMachine {
         let pressure = self
             .frames
             .last()
-            .and_then(|frame| gc::allocation_need(self, frame, None))
+            .and_then(|frame| gc::allocation_need(self, &self.thread_stack, frame, None))
             .is_some_and(|need| gc::under_pressure(self, need));
         if self.outcome == MachineOutcome::Running
             && (pressure || (!self.incomplete_clean && gc::incomplete_cleanup(self, &[])))

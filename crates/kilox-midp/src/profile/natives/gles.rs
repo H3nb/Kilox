@@ -18,12 +18,15 @@ pub(super) fn invoke(
     machine: &mut IntMachine,
     frame: usize,
 ) -> Result<Option<Value>, NativeFault> {
-    let locals =
-        native_api::frame_locals(machine, frame).ok_or(ExecutionError::InvalidHeapState)?;
+    let local_count = machine
+        .frames
+        .get(frame)
+        .ok_or(ExecutionError::InvalidHeapState)?
+        .local_slots();
     // These native entry points use static, single-slot arguments.
     let mut args = [Value::Null; 13];
-    for (arg, local) in args.iter_mut().zip(locals) {
-        *arg = local.ok_or(ExecutionError::InvalidHeapState)?;
+    for (slot, arg) in args.iter_mut().take(local_count).enumerate() {
+        *arg = native_api::local(machine, frame, slot).ok_or(ExecutionError::InvalidHeapState)?;
     }
     let result = match id {
         NativeId::GlesMaxPixels => native_api::array_limit(machine, ArrayKind::Float)

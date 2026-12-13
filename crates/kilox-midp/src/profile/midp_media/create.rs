@@ -7,7 +7,7 @@ use kilox_host::audio::{AudioFormat, MAX_DECODED_AUDIO_BYTES, MAX_ENCODED_AUDIO_
 
 use crate::profile::vm::{
     gc, heap_object_mut, ArrayKind, ClassId, ExecutionError, IntFrame, IntMachine, ObjectBody,
-    ObjectId, ObjectRecord, SessionServiceHandler, Value,
+    ObjectId, ObjectRecord, SessionServiceHandler, ThreadStack, Value,
 };
 use kilox_vm::class_library::string::JavaString;
 use kilox_vm::execution::cldc::byte_io::integer;
@@ -465,37 +465,34 @@ impl MediaCreationExt for IntMachine {
 
 pub(crate) fn allocation_need(
     call: Call,
+    stack: &ThreadStack,
     frame: &IntFrame,
     services: Option<&dyn SessionServiceHandler>,
     machine: &IntMachine,
 ) -> gc::AllocationNeed {
     match call {
         Call::GrowStreamBuffer => {
-            let bytes = match frame.stack.last() {
-                Some(Value::Object(id)) => machine.byte_array(*id).map_or(0, <[i8]>::len),
+            let bytes = match stack.peek_top(frame) {
+                Some(Value::Object(id)) => machine.byte_array(id).map_or(0, <[i8]>::len),
                 _ => 0,
             };
             gc::AllocationNeed::Array(stream::capacity_after_growth(bytes))
         }
         Call::CreateStream => {
-            let len = frame.stack.last().copied().map_or(0, integer).max(0) as usize;
+            let len = stack.peek_top(frame).map_or(0, integer).max(0) as usize;
             gc::AllocationNeed::Audio(len.saturating_mul(2))
         }
         Call::PlayTone => {
-            let duration = frame
-                .stack
-                .len()
-                .checked_sub(2)
-                .and_then(|idx| frame.stack.get(idx))
-                .copied()
-                .map_or(0, integer);
+            let mut args = [Value::Null; 2];
+            let duration = stack
+                .peek_logical_args_opt(frame, 2, &mut args)
+                .map_or(0, |_| integer(args[0]));
             gc::AllocationNeed::Audio(tone::tone_sample_count(duration).saturating_mul(2))
         }
         Call::CreateLocator => {
-            let size = frame
-                .stack
-                .last()
-                .and_then(|value| match machine.parse_locator(*value).ok()? {
+            let size = stack
+                .peek_top(frame)
+                .and_then(|value| match machine.parse_locator(value).ok()? {
                     ParsedLocator::Resource(path) => services?.resource_size(&path),
                     ParsedLocator::ToneDevice => Some(16),
                     ParsedLocator::MidiDevice => Some(0),

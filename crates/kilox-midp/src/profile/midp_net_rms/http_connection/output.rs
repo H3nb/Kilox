@@ -7,7 +7,7 @@ use crate::profile::native_api::{self, AllocationNeed, NativeFault, NativeId};
 use crate::profile::vm::{
     decode_int_field, decode_ref_field, encode_int_field, encode_ref_field, heap_object,
     heap_object_mut, ClassId, ExecutionError, IntFrame, IntMachine, MidpClass, ObjectBody,
-    ObjectId, ObjectRecord, SessionServiceHandler, Step, Value,
+    ObjectId, ObjectRecord, SessionServiceHandler, Step, ThreadStack, Value,
 };
 
 use super::connected::ensure_connected_fault;
@@ -33,6 +33,7 @@ pub(super) fn open_output_stream(
         start,
         pc,
         owns_monitor,
+        ..
     } = site;
     let (mode, state, method, output_opened) =
         match heap_object(&machine.objects, receiver).and_then(ObjectRecord::instance_fields) {
@@ -236,9 +237,10 @@ pub(crate) fn invoke_native(
 pub(crate) fn native_allocation_need(
     id: NativeId,
     machine: &IntMachine,
+    stack: &ThreadStack,
     frame: &IntFrame,
 ) -> Option<AllocationNeed> {
-    let conn_id = match native_api::frame_local(frame, 0)? {
+    let conn_id = match native_api::frame_local(stack, frame, 0)? {
         Value::Object(id) => id,
         _ => return Some(AllocationNeed::Object),
     };
@@ -248,7 +250,7 @@ pub(crate) fn native_allocation_need(
             Some(need.map_or(AllocationNeed::Object, AllocationNeed::Array))
         }
         NativeId::HttpOutputWriteBytes => {
-            let len = match native_api::frame_local(frame, 3) {
+            let len = match native_api::frame_local(stack, frame, 3) {
                 Some(Value::Int(n)) if n > 0 => (n as usize).min(MAX_REQUEST_BODY_BYTES),
                 _ => 0,
             };

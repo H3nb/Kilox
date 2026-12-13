@@ -7,11 +7,12 @@
 
 use super::NativeId;
 use crate::execution::vm::gc::AllocationNeed;
-use crate::execution::vm::{IntFrame, IntMachine, SessionServiceHandler};
+use crate::execution::vm::{IntFrame, IntMachine, SessionServiceHandler, ThreadStack};
 
 pub(in crate::execution) fn allocation_need(
     id: NativeId,
     machine: &IntMachine,
+    stack: &ThreadStack,
     frame: &IntFrame,
     services: Option<&dyn SessionServiceHandler>,
 ) -> Option<AllocationNeed> {
@@ -30,6 +31,6 @@ pub(in crate::execution) fn allocation_need(
             .class_environment
             .profile_factory
             .native_bindings()
-            .and_then(|bindings| (bindings.budget)(index, machine, frame, services)),
+            .and_then(|bindings| (bindings.budget)(index, machine, stack, frame, services)),
     }
 }

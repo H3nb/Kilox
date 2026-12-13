@@ -333,15 +333,16 @@ impl FormDispatchExt for IntMachine {
             .parameters
             .len()
             + 1;
-        let base = self.frames[current].stack.len() - len;
         let mut arguments = [Value::Null; 5];
-        arguments[..len].copy_from_slice(&self.frames[current].stack[base..]);
+        let base = match self.frame_stack_args(current, len, &mut arguments) {
+            Ok(base) => base,
+            Err(reason) => return self.fail_step(reason),
+        };
         match self.call_form(call, &arguments[..len]) {
             Ok(result) => {
-                let frame = &mut self.frames[current];
-                frame.stack.truncate(base);
-                frame.stack.extend(result);
-                frame.position += 1;
+                if let Err(reason) = self.finish_stack_call(current, base, result) {
+                    return self.fail_step(reason);
+                }
                 Step::Advanced { next_pc: self.pc() }
             }
             Err(NativeFault::Guest(class)) => {

@@ -12,7 +12,7 @@ fn machine() -> IntMachine {
 
 fn after_long_array_permutation(vm: &IntMachine) -> bool {
     matches!(
-        vm.operand_stack(),
+        vm.operand_stack()[..],
         [
             ..,
             Value::Long(15),

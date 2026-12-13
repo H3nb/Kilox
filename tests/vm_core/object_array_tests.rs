@@ -258,7 +258,7 @@ fn object_array_defaults_and_reference_load_store() {
 
     assert_eq!(machine.step(), Step::Advanced { next_pc: 1 });
     assert_eq!(machine.step(), Step::Advanced { next_pc: 4 });
-    assert!(matches!(machine.operand_stack(), [Value::Object(_)]));
+    assert!(matches!(machine.operand_stack()[..], [Value::Object(_)]));
     assert_eq!(machine.run(100), Some(1));
 
     let mut null_default = prepare(&replace_evaluate_code(

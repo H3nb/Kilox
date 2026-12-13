@@ -7,50 +7,86 @@ use std::collections::VecDeque;
 use super::heap::ObjectHeap;
 use super::hot_calls::ObjIdxCache;
 use super::{
-    byte_input, byte_io, decode_int_field, distinct_objects_mut, is_array_class,
-    store_runtime_local, CallKind, ClassEnvironment, ClassId, ExecutionError, FieldProgram,
-    IntMachine, MethodProgram, MonitorRecord, ObjectBody, ObjectId, ObjectRecord, Value, ValueType,
+    byte_input, byte_io, decode_int_field, distinct_objects_mut, invalidate_local_word,
+    is_array_class, CallKind, ClassEnvironment, ClassId, ExecutionError, FieldProgram, IntMachine,
+    MethodProgram, MonitorRecord, ObjectBody, ObjectId, ObjectRecord, SlotTag, Value, ValueType,
 };
 
+#[allow(clippy::too_many_arguments)]
 #[inline(always)]
 pub(super) fn store_word_fast(
-    locals: &mut [Option<Value>],
+    vals: &mut [u64],
+    tags: &mut [u8],
+    local_end: usize,
     index: usize,
-    value: Value,
+    raw: u64,
+    tag: u8,
     check_incomplete: bool,
     objects: &[ObjectRecord],
     incomplete_clean: &mut bool,
 ) {
-    let prev = locals[index];
-    match prev {
-        Some(Value::Int(_) | Value::Float(_) | Value::Null) => {
-            locals[index] = Some(value);
-        }
-        _ => {
-            if check_incomplete && prev.is_some_and(|v| is_incomplete(objects, v)) {
-                *incomplete_clean = false;
-            }
-            store_runtime_local(locals, index, value, 1);
-        }
+    let prev_tag = tags[index];
+    if prev_tag > SlotTag::Int as u8
+        && prev_tag != SlotTag::Float as u8
+        && prev_tag != SlotTag::Null as u8
+        && (check_incomplete || prev_tag != SlotTag::Object as u8)
+    {
+        store_word_slow(
+            vals,
+            tags,
+            local_end,
+            index,
+            check_incomplete,
+            objects,
+            incomplete_clean,
+        );
     }
+    vals[index] = raw;
+    tags[index] = tag;
 }
 
+#[cold]
+#[inline(never)]
+fn store_word_slow(
+    vals: &[u64],
+    tags: &mut [u8],
+    local_end: usize,
+    index: usize,
+    check_incomplete: bool,
+    objects: &[ObjectRecord],
+    incomplete_clean: &mut bool,
+) {
+    if check_incomplete && is_incomplete_slot(objects, vals[index], tags[index]) {
+        *incomplete_clean = false;
+    }
+    invalidate_local_word(tags, 0, local_end, index);
+}
+
+#[allow(clippy::too_many_arguments)]
 #[inline(always)]
 pub(super) fn store_wide_fast(
-    locals: &mut [Option<Value>],
+    vals: &mut [u64],
+    tags: &mut [u8],
+    local_end: usize,
     index: usize,
-    value: Value,
+    raw: u64,
+    tag: u8,
     check_incomplete: bool,
     objects: &[ObjectRecord],
     incomplete_clean: &mut bool,
 ) {
     if check_incomplete
-        && (locals[index].is_some_and(|v| is_incomplete(objects, v))
-            || locals[index + 1].is_some_and(|v| is_incomplete(objects, v)))
+        && (is_incomplete_slot(objects, vals[index], tags[index])
+            || is_incomplete_slot(objects, vals[index + 1], tags[index + 1]))
     {
         *incomplete_clean = false;
     }
-    store_runtime_local(locals, index, value, 2);
+    invalidate_local_word(tags, 0, local_end, index);
+    invalidate_local_word(tags, 0, local_end, index + 1);
+    vals[index] = raw;
+    tags[index] = tag;
+    vals[index + 1] = 0;
+    tags[index + 1] = SlotTag::WideTail as u8;
 }
 
 // Let the interpreter report an invariant fault at the original instruction.
@@ -67,11 +103,7 @@ pub(super) use hot_operand;
 
 impl IntMachine {
     #[inline]
-    pub(super) fn finish_hot_return(
-        &mut self,
-        value: Option<Value>,
-        caller_presized_sp: Option<&mut usize>,
-    ) -> Result<(), ExecutionError> {
+    pub(super) fn finish_hot_return(&mut self, value: Option<Value>) -> Result<(), ExecutionError> {
         let returning = self.frames.pop().ok_or(ExecutionError::InternalInvariant(
             "hot return has no active frame",
         ))?;
@@ -83,12 +115,7 @@ impl IntMachine {
                 .ok_or(ExecutionError::InternalInvariant(
                     "hot return has no caller frame",
                 ))?;
-            if let Some(sp) = caller_presized_sp {
-                caller.stack[*sp] = value;
-                *sp += 1;
-            } else {
-                caller.stack.push(value);
-            }
+            self.thread_stack.push_value(caller, value)?;
         }
         Ok(())
     }
@@ -118,6 +145,18 @@ pub(super) fn is_incomplete(objects: &[ObjectRecord], value: Value) -> bool {
 }
 
 #[inline(always)]
+pub(super) fn is_incomplete_slot(objects: &[ObjectRecord], raw: u64, tag: u8) -> bool {
+    if tag == SlotTag::UninitializedObject as u8 {
+        true
+    } else if tag == SlotTag::Object as u8 {
+        super::heap_object(objects, ObjectId(raw))
+            .is_some_and(|object| !object.construction_complete)
+    } else {
+        false
+    }
+}
+
+#[inline(always)]
 fn monitor_ready_fast(object: &ObjectRecord) -> bool {
     object.construction_complete || matches!(object.class, ClassId::User(_))
 }
@@ -126,13 +165,10 @@ fn monitor_ready_fast(object: &ObjectRecord) -> bool {
 pub(super) fn read_byte_array_elem(
     objects: &ObjectHeap,
     obj_cache: &mut ObjIdxCache,
-    array_val: Value,
+    id: ObjectId,
     index: i32,
     unsigned: bool,
 ) -> Option<i32> {
-    let Value::Object(id) = array_val else {
-        return None;
-    };
     let obj_idx = obj_cache.lookup(objects, id)?;
     match &objects[obj_idx].body {
         ObjectBody::ByteArray(a) => a.get(index as usize).map(|&b| {
@@ -151,12 +187,9 @@ pub(super) fn read_byte_array_elem(
 pub(super) fn read_int_array_elem(
     objects: &ObjectHeap,
     obj_cache: &mut ObjIdxCache,
-    array_val: Value,
+    id: ObjectId,
     index: i32,
 ) -> Option<i32> {
-    let Value::Object(id) = array_val else {
-        return None;
-    };
     let obj_idx = obj_cache.lookup(objects, id)?;
     let ObjectBody::IntArray(a) = &objects[obj_idx].body else {
         return None;
@@ -295,15 +328,13 @@ pub(super) fn try_astore_ref_fast(
     objects: &mut ObjectHeap,
     obj_cache: &mut ObjIdxCache,
     class_env: &ClassEnvironment,
-    array_val: Value,
+    arr_id: ObjectId,
     index: i32,
-    reference: Value,
+    ref_raw: u64,
+    ref_tag: u8,
     check_incomplete: bool,
     incomplete_clean: &mut bool,
 ) -> bool {
-    let Value::Object(arr_id) = array_val else {
-        return false;
-    };
     let Some(arr_idx) = obj_cache.lookup(objects, arr_id) else {
         return false;
     };
@@ -315,24 +346,25 @@ pub(super) fn try_astore_ref_fast(
     if idx >= arr_len {
         return false;
     }
-    let store_id = match reference {
-        Value::Null => ObjectId(0),
-        Value::Object(val_id) => {
-            let Some(val_idx) = obj_cache.lookup(objects, val_id) else {
+    let store_id = if ref_tag == SlotTag::Null as u8 {
+        ObjectId(0)
+    } else if ref_tag == SlotTag::Object as u8 {
+        let val_id = ObjectId(ref_raw);
+        let Some(val_idx) = obj_cache.lookup(objects, val_id) else {
+            return false;
+        };
+        if arr_class != ClassId::ObjectArray {
+            let Some(component) = class_env.reference_component(arr_class) else {
                 return false;
             };
-            if arr_class != ClassId::ObjectArray {
-                let Some(component) = class_env.reference_component(arr_class) else {
-                    return false;
-                };
-                let val_class = objects[val_idx].class;
-                if val_class != component && !class_env.is_assignable(val_class, component) {
-                    return false;
-                }
+            let val_class = objects[val_idx].class;
+            if val_class != component && !class_env.is_assignable(val_class, component) {
+                return false;
             }
-            val_id
         }
-        _ => return false,
+        val_id
+    } else {
+        return false;
     };
     let ObjectBody::ReferenceArray(values) = &mut objects[arr_idx].body else {
         return false;
@@ -359,14 +391,12 @@ pub(super) fn try_put_field_ref_fast(
     obj_cache: &mut ObjIdxCache,
     class_env: &ClassEnvironment,
     field: &FieldProgram,
-    receiver: Value,
-    value: Value,
+    recv_id: ObjectId,
+    val_raw: u64,
+    val_tag: u8,
     check_incomplete: bool,
     incomplete_clean: &mut bool,
 ) -> bool {
-    let Value::Object(recv_id) = receiver else {
-        return false;
-    };
     let Some(obj_idx) = obj_cache.lookup(objects, recv_id) else {
         return false;
     };
@@ -377,22 +407,23 @@ pub(super) fn try_put_field_ref_fast(
     let ValueType::Reference(expected) = field.value_type else {
         return false;
     };
-    let encoded = match value {
-        Value::Null => 0u64,
-        Value::Object(val_id) => {
-            let Some(val_idx) = obj_cache.lookup(objects, val_id) else {
-                return false;
-            };
-            let val_class = objects[val_idx].class;
-            if val_class != expected
-                && expected != ClassId::Object
-                && !class_env.is_assignable(val_class, expected)
-            {
-                return false;
-            }
-            val_id.0
+    let encoded = if val_tag == SlotTag::Null as u8 {
+        0u64
+    } else if val_tag == SlotTag::Object as u8 {
+        let val_id = ObjectId(val_raw);
+        let Some(val_idx) = obj_cache.lookup(objects, val_id) else {
+            return false;
+        };
+        let val_class = objects[val_idx].class;
+        if val_class != expected
+            && expected != ClassId::Object
+            && !class_env.is_assignable(val_class, expected)
+        {
+            return false;
         }
-        _ => return false,
+        val_raw
+    } else {
+        return false;
     };
     let Some(fields) = objects[obj_idx].instance_fields_mut() else {
         return false;
@@ -402,7 +433,7 @@ pub(super) fn try_put_field_ref_fast(
     *cell = encoded;
     if check_incomplete
         && previous != 0
-        && is_incomplete(objects, Value::Object(ObjectId(previous)))
+        && is_incomplete_slot(objects, previous, SlotTag::Object as u8)
     {
         *incomplete_clean = false;
     }
@@ -412,22 +443,20 @@ pub(super) fn try_put_field_ref_fast(
 /// Fast-path `System.arraycopy` for same-class arrays (all primitive arrays and
 /// exact-type reference arrays). Returns `false` without mutating any state on
 /// any exception condition or cross-type reference array copy.
+#[allow(clippy::too_many_arguments)]
 #[inline]
 pub(super) fn try_array_copy_fast(
     objects: &mut ObjectHeap,
     obj_cache: &mut ObjIdxCache,
-    source: Value,
+    src_id: ObjectId,
     source_offset: i32,
-    destination: Value,
+    dst_id: ObjectId,
     destination_offset: i32,
     length: i32,
 ) -> bool {
     if source_offset < 0 || destination_offset < 0 || length < 0 {
         return false;
     }
-    let (Value::Object(src_id), Value::Object(dst_id)) = (source, destination) else {
-        return false;
-    };
     let Some(src_idx) = obj_cache.lookup(objects, src_id) else {
         return false;
     };
@@ -453,68 +482,51 @@ pub(super) fn try_array_copy_fast(
     let Some(dst_end) = dst_off.checked_add(len).filter(|&end| end <= dst_len) else {
         return false;
     };
-    if src_idx == dst_idx {
-        match &mut objects[src_idx].body {
-            ObjectBody::ByteArray(v) => v.copy_within(src_off..src_end, dst_off),
-            ObjectBody::CharArray(v) => v.copy_within(src_off..src_end, dst_off),
-            ObjectBody::IntArray(v) => v.copy_within(src_off..src_end, dst_off),
-            ObjectBody::ShortArray(v) => v.copy_within(src_off..src_end, dst_off),
-            ObjectBody::BooleanArray(v) => v.copy_within(src_off..src_end, dst_off),
-            ObjectBody::LongArray(v) => v.copy_within(src_off..src_end, dst_off),
-            ObjectBody::FloatArray(v) => v.copy_within(src_off..src_end, dst_off),
-            ObjectBody::DoubleArray(v) => v.copy_within(src_off..src_end, dst_off),
-            ObjectBody::ReferenceArray(v) => v.copy_within(src_off..src_end, dst_off),
-            _ => return false,
-        }
-    } else {
-        let (src_obj, dst_obj) = distinct_objects_mut(objects, src_idx, dst_idx);
-        match (&src_obj.body, &mut dst_obj.body) {
-            (ObjectBody::ByteArray(from), ObjectBody::ByteArray(to)) => {
-                to[dst_off..dst_end].copy_from_slice(&from[src_off..src_end]);
+    macro_rules! copy_arr {
+        ($($var:ident),+ $(,)?) => {
+            if src_idx == dst_idx {
+                match &mut objects[src_idx].body {
+                    $(ObjectBody::$var(v) => v.copy_within(src_off..src_end, dst_off),)+
+                    _ => return false,
+                }
+            } else {
+                let (src_obj, dst_obj) = distinct_objects_mut(objects, src_idx, dst_idx);
+                match (&src_obj.body, &mut dst_obj.body) {
+                    $((ObjectBody::$var(from), ObjectBody::$var(to)) => {
+                        to[dst_off..dst_end].copy_from_slice(&from[src_off..src_end]);
+                    })+
+                    _ => return false,
+                }
             }
-            (ObjectBody::CharArray(from), ObjectBody::CharArray(to)) => {
-                to[dst_off..dst_end].copy_from_slice(&from[src_off..src_end]);
-            }
-            (ObjectBody::IntArray(from), ObjectBody::IntArray(to)) => {
-                to[dst_off..dst_end].copy_from_slice(&from[src_off..src_end]);
-            }
-            (ObjectBody::ShortArray(from), ObjectBody::ShortArray(to)) => {
-                to[dst_off..dst_end].copy_from_slice(&from[src_off..src_end]);
-            }
-            (ObjectBody::BooleanArray(from), ObjectBody::BooleanArray(to)) => {
-                to[dst_off..dst_end].copy_from_slice(&from[src_off..src_end]);
-            }
-            (ObjectBody::LongArray(from), ObjectBody::LongArray(to)) => {
-                to[dst_off..dst_end].copy_from_slice(&from[src_off..src_end]);
-            }
-            (ObjectBody::FloatArray(from), ObjectBody::FloatArray(to)) => {
-                to[dst_off..dst_end].copy_from_slice(&from[src_off..src_end]);
-            }
-            (ObjectBody::DoubleArray(from), ObjectBody::DoubleArray(to)) => {
-                to[dst_off..dst_end].copy_from_slice(&from[src_off..src_end]);
-            }
-            (ObjectBody::ReferenceArray(from), ObjectBody::ReferenceArray(to)) => {
-                to[dst_off..dst_end].copy_from_slice(&from[src_off..src_end]);
-            }
-            _ => return false,
-        }
+        };
     }
+    copy_arr!(
+        ByteArray,
+        CharArray,
+        IntArray,
+        ShortArray,
+        BooleanArray,
+        LongArray,
+        FloatArray,
+        DoubleArray,
+        ReferenceArray
+    );
     true
 }
 
 /// Fast-path `String.getChars(int, int, char[], int)`. Returns `false` without
 /// mutating any state on null, invalid range, or out-of-bounds.
+#[allow(clippy::too_many_arguments)]
 #[inline]
 pub(super) fn try_string_get_chars_fast(
     objects: &mut ObjectHeap,
     obj_cache: &mut ObjIdxCache,
-    args: &[Value],
+    src_id: ObjectId,
+    src_begin: i32,
+    src_end: i32,
+    dst_id: ObjectId,
+    dst_begin: i32,
 ) -> bool {
-    let [Value::Object(src_id), Value::Int(src_begin), Value::Int(src_end), Value::Object(dst_id), Value::Int(dst_begin)] =
-        *args
-    else {
-        return false;
-    };
     let Some(src_idx) = obj_cache.lookup(objects, src_id) else {
         return false;
     };
@@ -553,11 +565,8 @@ pub(super) fn try_cached_string_literal(
 pub(super) fn try_boxed_int_value(
     objects: &ObjectHeap,
     obj_cache: &mut ObjIdxCache,
-    value: Value,
+    id: ObjectId,
 ) -> Option<i32> {
-    let Value::Object(id) = value else {
-        return None;
-    };
     let obj = objects.get(obj_cache.lookup(objects, id)?)?;
     if obj.class != ClassId::BoxedInteger || !obj.construction_complete {
         return None;
@@ -612,13 +621,17 @@ pub(super) fn call_virtual_target_signature_ok(
 /// in-place without leaving `run_hot_burst`. Returns `None` without mutating any
 /// state on error/closed stream/out-of-bounds so the slow interpreter throws exact
 /// guest exceptions.
+#[allow(clippy::too_many_arguments)]
 #[inline]
 pub(super) fn try_package_input_call(
     objects: &mut ObjectHeap,
     obj_cache: &mut ObjIdxCache,
     obj_idx: usize,
     callee: &MethodProgram,
-    args: &[Value],
+    vals: &[u64],
+    tags: &[u8],
+    arg_start: usize,
+    arg_end: usize,
 ) -> Option<Value> {
     let call = match (callee.name.as_slice(), callee.descriptor.as_slice()) {
         (b"read", b"()I") => byte_input::Call::Read,
@@ -641,18 +654,29 @@ pub(super) fn try_package_input_call(
             state.available_fast().map(Value::Int)
         }
         byte_input::Call::Skip => {
-            let [Value::Long(requested)] = *args else {
+            if arg_end != arg_start + 2
+                || tags[arg_start] != SlotTag::Long as u8
+                || tags[arg_start + 1] != SlotTag::WideTail as u8
+            {
                 return None;
-            };
+            }
+            let requested = super::decode_long_field(vals[arg_start]);
             let ObjectBody::PackageInput(state) = &mut objects[obj_idx].body else {
                 return None;
             };
             state.skip_fast(requested).map(Value::Long)
         }
         byte_input::Call::ReadRange => {
-            let [Value::Object(dst_id), Value::Int(off), Value::Int(len)] = *args else {
+            if arg_end != arg_start + 3
+                || tags[arg_start] != SlotTag::Object as u8
+                || tags[arg_start + 1] != SlotTag::Int as u8
+                || tags[arg_start + 2] != SlotTag::Int as u8
+            {
                 return None;
-            };
+            }
+            let dst_id = ObjectId(vals[arg_start]);
+            let off = decode_int_field(vals[arg_start + 1]);
+            let len = decode_int_field(vals[arg_start + 2]);
             let dst_idx = obj_cache.lookup(objects, dst_id)?;
             if dst_idx == obj_idx {
                 return None;

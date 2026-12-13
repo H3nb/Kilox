@@ -494,11 +494,14 @@ fn reusable_bitset_gc_scratch_handles_multiple_cycles_weak_refs_and_incomplete_o
     let live_incomplete = vm.allocate_object(ClassId::User(0)).unwrap();
     let orphan_incomplete = vm.allocate_object(ClassId::User(0)).unwrap();
 
-    let stack = &mut vm.frames[0].stack;
-    stack.push(Value::Object(strong_target));
-    stack.push(Value::Object(live_weak));
-    stack.push(Value::Object(dead_weak));
-    stack.push(Value::UninitializedObject(live_incomplete));
+    for val in [
+        Value::Object(strong_target),
+        Value::Object(live_weak),
+        Value::Object(dead_weak),
+        Value::UninitializedObject(live_incomplete),
+    ] {
+        vm.thread_stack.push_value(&mut vm.frames[0], val).unwrap();
+    }
 
     let plan1 = vm.plan_collection(&[], &[]).unwrap();
     assert!(plan1.reclaims_incomplete);
@@ -533,7 +536,14 @@ fn reusable_bitset_gc_scratch_handles_multiple_cycles_weak_refs_and_incomplete_o
         vm.allocate_array(ClassId::IntArray, 1).unwrap();
     }
     let orphan2 = vm.allocate_object(ClassId::User(0)).unwrap();
-    vm.frames[0].stack.remove(0);
+    vm.frames[0].sp = vm.frames[0].stack_base;
+    for val in [
+        Value::Object(live_weak),
+        Value::Object(dead_weak),
+        Value::UninitializedObject(live_incomplete),
+    ] {
+        vm.thread_stack.push_value(&mut vm.frames[0], val).unwrap();
+    }
 
     let plan2 = vm.plan_collection(&[], &[]).unwrap();
     assert!(plan2.reclaims_incomplete);

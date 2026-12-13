@@ -12,7 +12,8 @@ use super::objects::{write_class_id, write_heap, write_opt_object_id, write_valu
 use crate::execution::vm::{
     class_init, CallSiteIc, ExecutionError, HostBindingState, IntFrame, MachineOutcome,
     MonitorRecord, ObjectId, ProfileSnapshotSection, SchedulerBlock, SchedulerContext,
-    SchedulerFailure, SchedulerMachine, SnapshotEncodeContext, StagedProfileSnapshot, Value,
+    SchedulerFailure, SchedulerMachine, SnapshotEncodeContext, StagedProfileSnapshot, ThreadStack,
+    Value,
 };
 use crate::snapshot::{
     Decoder, Encoder, SnapshotError, SNAPSHOT_SCHEMA_VERSION, VM_SNAPSHOT_MAGIC,
@@ -34,6 +35,7 @@ use self::vm_wire::{
 /// (such as durable RMS persistence) succeed.
 pub struct StagedSchedulerSnapshot {
     frames: Vec<IntFrame>,
+    thread_stack: ThreadStack,
     heap: RestoredHeap,
     literal_string_ids: Vec<Option<ObjectId>>,
     out_of_memory: Option<ObjectId>,
@@ -158,7 +160,7 @@ impl SchedulerMachine {
             },
         )?;
 
-        write_frames(enc, &engine.frames)?;
+        write_frames(enc, &engine.frames, &engine.thread_stack)?;
         enc.write_usize(engine.literal_string_ids.len())?;
         for &id in &engine.literal_string_ids {
             write_opt_object_id(enc, id)?;
@@ -198,7 +200,7 @@ impl SchedulerMachine {
             enc.write_usize(context.root_method)?;
             write_opt_object_id(enc, context.guest_thread)?;
             write_opt_object_id(enc, context.implicit_thread)?;
-            write_frames(enc, &context.frames)?;
+            write_frames(enc, &context.frames, &context.thread_stack)?;
             write_scheduler_block(enc, context.blocked)?;
             write_terminal_outcome(enc, context.terminal)?;
             enc.write_bool(context.pending_sync_entry)?;
@@ -260,7 +262,7 @@ impl SchedulerMachine {
     pub fn commit_staged_snapshot(&mut self, staged: StagedSchedulerSnapshot) {
         let engine = &mut self.engine;
         engine.frames = staged.frames;
-        engine.frame_scratch.clear();
+        engine.thread_stack = staged.thread_stack;
         engine.call_site_ic.fill(CallSiteIc::EMPTY);
         engine.gc_scratch.clear();
         engine.exited_method_monitors.clear();

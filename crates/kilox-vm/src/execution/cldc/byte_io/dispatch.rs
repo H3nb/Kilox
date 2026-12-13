@@ -5,8 +5,9 @@ use super::{closed_slot, integer, stream_slots, IoCall, IoFault};
 use crate::class_library::byte_array_output::{self as buffer, BufferError, BufferWrite};
 use crate::execution::vm::{
     decode_int_field, decode_ref_field, decode_ref_value, encode_int_field, encode_ref_field, gc,
-    heap_object, heap_object_mut, ArrayKind, ClassId, ExecutionError, IntFrame, IntMachine,
-    IntProgram, MachineOutcome, ObjectBody, ObjectId, ObjectRecord, Op, Step, Value,
+    heap_object, heap_object_mut, parameter_local_slots, ArrayKind, ClassId, ExecutionError,
+    IntFrame, IntMachine, IntProgram, MachineOutcome, ObjectBody, ObjectId, ObjectRecord, Op, Step,
+    ThreadStack, Value,
 };
 
 impl IntMachine {
@@ -253,17 +254,16 @@ impl IntMachine {
         owns_monitor: bool,
     ) -> Step {
         let count = call.parameters().len() + 1;
-        let start = self.frames[current].stack.len() - count;
         let mut args = [Value::Null; 4];
-        args[..count].copy_from_slice(&self.frames[current].stack[start..]);
+        let start = match self.frame_stack_args(current, count, &mut args) {
+            Ok(start) => start,
+            Err(reason) => return self.fail_step(reason),
+        };
         match self.call_byte_io(call, &args[..count]) {
             Ok(value) => {
-                let frame = &mut self.frames[current];
-                frame.stack.truncate(start);
-                if let Some(value) = value {
-                    frame.stack.push(value);
+                if let Err(reason) = self.finish_stack_call(current, start, value) {
+                    return self.fail_step(reason);
                 }
-                frame.position += 1;
                 Step::Advanced { next_pc: self.pc() }
             }
             Err(IoFault::Guest(class)) => self.throw_implicit_exception(class, pc, owns_monitor),
@@ -277,6 +277,7 @@ impl IntMachine {
 
 pub fn allocation_need(
     program: &IntProgram,
+    stack: &ThreadStack,
     frame: &IntFrame,
     objects: &[ObjectRecord],
 ) -> gc::AllocationNeed {
@@ -285,11 +286,18 @@ pub fn allocation_need(
         Op::ByteIo(call) => call,
         Op::CallInstance(site) => {
             let site = &program.call_sites[site];
-            let start = frame.stack.len().saturating_sub(site.parameters.len() + 1);
-            let Some(Value::Object(id)) = frame.stack.get(start) else {
+            let arg_slots = parameter_local_slots(&site.parameters, true);
+            let Some(start) = frame
+                .sp
+                .checked_sub(arg_slots)
+                .filter(|&s| s >= frame.stack_base)
+            else {
                 return gc::AllocationNeed::Object;
             };
-            let Some(object) = heap_object(objects, *id) else {
+            let Some(Value::Object(id)) = stack.read_slot(start) else {
+                return gc::AllocationNeed::Object;
+            };
+            let Some(object) = heap_object(objects, id) else {
                 return gc::AllocationNeed::Object;
             };
             let Some(target) = site.target_for(object.class) else {
@@ -305,14 +313,18 @@ pub fn allocation_need(
     if matches!(call, IoCall::Input(_) | IoCall::PackageInput(_)) {
         return gc::AllocationNeed::Object;
     }
-    let start = frame
-        .stack
-        .len()
-        .saturating_sub(call.parameters().len() + 1);
-    let Some(Value::Object(id)) = frame.stack.get(start) else {
+    let count = call.parameters().len() + 1;
+    let mut args = [Value::Null; 4];
+    if stack
+        .peek_logical_args_opt(frame, count, &mut args)
+        .is_none()
+    {
+        return gc::AllocationNeed::Object;
+    }
+    let Value::Object(id) = args[0] else {
         return gc::AllocationNeed::Object;
     };
-    let Some(fields) = heap_object(objects, *id).and_then(ObjectRecord::instance_fields) else {
+    let Some(fields) = heap_object(objects, id).and_then(ObjectRecord::instance_fields) else {
         return gc::AllocationNeed::Object;
     };
     let Ok((buf_slot, count_slot)) = stream_slots(program) else {
@@ -338,11 +350,7 @@ pub fn allocation_need(
             .ok()
             .filter(|n| *n != size)
             .unwrap_or(0),
-        IoCall::WriteRange => frame
-            .stack
-            .get(start + 3)
-            .copied()
-            .map(integer)
+        IoCall::WriteRange => Some(integer(args[3]))
             .filter(|n| *n >= 0)
             .and_then(|n| buffer::required_buffer_length(size, count, n as usize).ok())
             .filter(|n| *n != size)

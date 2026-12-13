@@ -287,8 +287,12 @@ fn ref_slots_gc_mark_ignores_primitive_bits_matching_object_ids_and_clears_weak_
     }
 
     // Root only `holder` and `sub_weak_obj`.
-    vm.frames[0].stack.push(Value::Object(holder));
-    vm.frames[0].stack.push(Value::Object(sub_weak_obj));
+    vm.thread_stack
+        .push_value(&mut vm.frames[0], Value::Object(holder))
+        .unwrap();
+    vm.thread_stack
+        .push_value(&mut vm.frames[0], Value::Object(sub_weak_obj))
+        .unwrap();
 
     let plan = vm.plan_collection(&[], &[]).unwrap();
     assert_eq!(
@@ -380,7 +384,10 @@ fn compact_instance_snapshot_round_trip_and_type_validation() {
         slots[4] = encode_ref_field(Some(arr));
         slots[5] = encode_ref_field(None);
     }
-    machine.contexts[0].frames[0].stack.push(Value::Object(obj));
+    let ctx = &mut machine.contexts[0];
+    ctx.thread_stack
+        .push_value(&mut ctx.frames[0], Value::Object(obj))
+        .unwrap();
 
     let wire = machine.save_snapshot().unwrap();
 
@@ -557,7 +564,9 @@ fn compact_instance_hot_and_slow_parity_across_all_field_types() {
             .construction_complete = true;
         vm.incomplete_clean = true;
         vm.incomplete_scan_from = vm.next_object_id;
-        vm.frames[0].locals[0] = Some(Value::Object(obj));
+        vm.thread_stack
+            .store_local(&vm.frames[0], 0, Value::Object(obj))
+            .unwrap();
     }
 
     let mut hot_steps = 0usize;
@@ -574,6 +583,8 @@ fn compact_instance_hot_and_slow_parity_across_all_field_types() {
             assert_eq!(fast.step(), slow.step());
         }
         assert_eq!(fast.frames, slow.frames);
+        assert_eq!(fast.operand_stack(), slow.operand_stack());
+        assert_eq!(fast.locals(), slow.locals());
         assert_eq!(fast.objects, slow.objects);
     }
     assert!(

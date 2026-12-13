@@ -274,22 +274,24 @@ impl SchedulerMachine {
             .checked_add(1)
             .ok_or(SchedulerActivationError::IdExhausted)?;
         let mut frames = Vec::new();
-        frames
-            .try_reserve_exact(1)
-            .map_err(|_| SchedulerActivationError::AllocationFailed)?;
-        frames.push(IntFrame::new(
+        let mut thread_stack = ThreadStack::new();
+        push_explicit_frame_into(
+            &mut frames,
+            &mut thread_stack,
             root_method,
             &self.engine.program.methods[root_method],
             receiver,
             arguments,
             None,
-        ));
+        )
+        .map_err(|_| SchedulerActivationError::AllocationFailed)?;
         Ok(SchedulerContext {
             id: self.next_thread_id,
             root_method,
             guest_thread: None,
             implicit_thread: None,
             frames,
+            thread_stack,
             blocked: None,
             terminal: None,
             pending_sync_entry: uses_implicit_monitor(method),

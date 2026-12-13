@@ -14,9 +14,21 @@ impl IntMachine {
             instruction.op
         {
             let is_put = matches!(instruction.op, Op::PutField(..));
-            let receiver_offset = 1 + usize::from(is_put);
-            let receiver_index = self.frames[current].stack.len() - receiver_offset;
-            let receiver_value = self.frames[current].stack[receiver_index];
+            let field = &self.program.fields[field_id];
+            let val_slots = if is_put {
+                field.value_type.local_slots()
+            } else {
+                0
+            };
+            let receiver_index = self.frames[current]
+                .sp
+                .checked_sub(1 + val_slots)
+                .filter(|&s| s >= self.frames[current].stack_base)
+                .ok_or(ExecutionError::InternalInvariant("verified field receiver"))?;
+            let receiver_value = self
+                .thread_stack
+                .read_slot(receiver_index)
+                .ok_or(ExecutionError::UnsupportedClassOperation)?;
             if receiver_value == Value::Null {
                 return Ok(Some(self.throw_implicit_exception(
                     ClassId::NullPointerException,
@@ -24,7 +36,6 @@ impl IntMachine {
                     owns_monitor,
                 )));
             }
-            let field = &self.program.fields[field_id];
             let (receiver_id, allow_uninitialized_this) = match receiver_value {
                 Value::Object(id) => (id, false),
                 Value::UninitializedObject(id)
@@ -61,9 +72,8 @@ impl IntMachine {
                 return Err(ExecutionError::UnsupportedClassOperation);
             }
             if is_put {
-                let value = *self.frames[current]
-                    .stack
-                    .last()
+                let value = self
+                    .frame_stack_peek(current)
                     .ok_or(ExecutionError::InternalInvariant("verified field value"))?;
                 if !runtime_value_assignable(
                     value,
@@ -96,9 +106,7 @@ impl IntMachine {
                 {
                     self.incomplete_clean = false;
                 }
-                let frame = &mut self.frames[current];
-                frame.stack.truncate(receiver_index);
-                frame.position += 1;
+                self.finish_stack_call(current, receiver_index, None)?;
             } else {
                 let slot = field.slot;
                 let value_type = field.value_type;
@@ -108,17 +116,18 @@ impl IntMachine {
                 else {
                     return Err(ExecutionError::UnsupportedClassOperation);
                 };
-                let frame = &mut self.frames[current];
-                frame.stack[receiver_index] = decode_field_value(value_type, raw);
-                frame.position += 1;
+                self.finish_stack_call(
+                    current,
+                    receiver_index,
+                    Some(decode_field_value(value_type, raw)),
+                )?;
             }
             return Ok(Some(Step::Advanced { next_pc: self.pc() }));
         }
         if let Op::PutStatic(field_id) = instruction.op {
             let field = &self.program.fields[field_id];
-            let value = *self.frames[current]
-                .stack
-                .last()
+            let value = self
+                .frame_stack_peek(current)
                 .ok_or(ExecutionError::InternalInvariant("verified static value"))?;
             if !runtime_value_assignable(
                 value,
@@ -130,8 +139,8 @@ impl IntMachine {
             }
         }
         if instruction.op == Op::ArrayCopy {
-            let start = self.frames[current].stack.len() - 5;
-            let operands = &self.frames[current].stack[start..];
+            let mut operands = [Value::Null; 5];
+            let start = self.frame_stack_args(current, 5, &mut operands)?;
             let (Value::Int(source_offset), Value::Int(destination_offset), Value::Int(length)) =
                 (operands[1], operands[3], operands[4])
             else {
@@ -154,15 +163,13 @@ impl IntMachine {
                 }
                 Err(NativeFault::Host(error)) => return Err(error),
             }
-            let frame = &mut self.frames[current];
-            frame.stack.truncate(start);
-            frame.position += 1;
+            self.finish_stack_call(current, start, None)?;
             return Ok(Some(Step::Advanced { next_pc: self.pc() }));
         }
         let zero_divisor = match instruction.op {
-            Op::Divide | Op::Remainder => self.frames[current].stack.last() == Some(&Value::Int(0)),
+            Op::Divide | Op::Remainder => self.frame_stack_peek(current) == Some(Value::Int(0)),
             Op::DivideLong | Op::RemainderLong => {
-                self.frames[current].stack.last() == Some(&Value::Long(0))
+                self.frame_stack_peek(current) == Some(Value::Long(0))
             }
             _ => false,
         };
@@ -188,10 +195,8 @@ impl IntMachine {
             let dimensions = usize::from(dimensions);
             match self.allocate_multi_array(current, class, dimensions) {
                 Ok(Some(id)) => {
-                    let frame = &mut self.frames[current];
-                    frame.stack.truncate(frame.stack.len() - dimensions);
-                    frame.stack.push(Value::Object(id));
-                    frame.position += 1;
+                    let start = self.frames[current].sp - dimensions;
+                    self.finish_stack_call(current, start, Some(Value::Object(id)))?;
                     return Ok(Some(Step::Advanced { next_pc: self.pc() }));
                 }
                 Ok(None) => {
@@ -212,7 +217,7 @@ impl IntMachine {
             _ => None,
         };
         if let Some(class) = array_to_allocate {
-            let Some(Value::Int(length)) = self.frames[current].stack.last().copied() else {
+            let Some(Value::Int(length)) = self.frame_stack_peek(current) else {
                 unreachable!("verified array size")
             };
             if length < 0 {
@@ -228,18 +233,17 @@ impl IntMachine {
                     return Err(reason);
                 }
             };
-            let frame = &mut self.frames[current];
-            *frame
-                .stack
-                .last_mut()
-                .ok_or(ExecutionError::InternalInvariant("verified array size"))? =
-                Value::Object(id);
-            frame.position += 1;
+            let start = self.frames[current]
+                .sp
+                .checked_sub(1)
+                .filter(|&s| s >= self.frames[current].stack_base)
+                .ok_or(ExecutionError::InternalInvariant("verified array size"))?;
+            self.finish_stack_call(current, start, Some(Value::Object(id)))?;
             return Ok(Some(Step::Advanced { next_pc: self.pc() }));
         }
         if matches!(instruction.op, Op::ArrayLength | Op::ArrayLoad(_)) {
             let frame = &mut self.frames[current];
-            match array_access::read(&self.objects, &mut frame.stack, instruction.op) {
+            match array_access::read(&self.objects, &mut self.thread_stack, frame, instruction.op) {
                 Ok(()) => {}
                 Err(NativeFault::Guest(class)) => {
                     return Ok(Some(self.throw_implicit_exception(
@@ -256,7 +260,12 @@ impl IntMachine {
         if let Op::ArrayStore(kind) = instruction.op {
             if kind != ArrayKind::Reference {
                 let frame = &mut self.frames[current];
-                match array_access::store_primitive(&mut self.objects, &mut frame.stack, kind) {
+                match array_access::store_primitive(
+                    &mut self.objects,
+                    &self.thread_stack,
+                    frame,
+                    kind,
+                ) {
                     Ok(()) => {}
                     Err(NativeFault::Guest(class)) => {
                         return Ok(Some(self.throw_implicit_exception(
@@ -270,8 +279,9 @@ impl IntMachine {
                 frame.position += 1;
                 return Ok(Some(Step::Advanced { next_pc: self.pc() }));
             }
-            let start = self.frames[current].stack.len() - 3;
-            let id = match self.frames[current].stack[start] {
+            let mut operands = [Value::Null; 3];
+            let start = self.frame_stack_args(current, 3, &mut operands)?;
+            let id = match operands[0] {
                 Value::Object(id) => id,
                 Value::Null => {
                     return Ok(Some(self.throw_implicit_exception(
@@ -288,7 +298,7 @@ impl IntMachine {
             let length = object
                 .array_len()
                 .ok_or(ExecutionError::InternalInvariant("verified array body"))?;
-            let Value::Int(index) = self.frames[current].stack[start + 1] else {
+            let Value::Int(index) = operands[1] else {
                 unreachable!("verified array index");
             };
             let index = index as usize;
@@ -299,7 +309,7 @@ impl IntMachine {
                     owns_monitor,
                 )));
             }
-            let reference = self.frames[current].stack[start + 2];
+            let reference = operands[2];
             let component = self
                 .program
                 .class_environment
@@ -337,9 +347,7 @@ impl IntMachine {
             {
                 self.incomplete_clean = false;
             }
-            let frame = &mut self.frames[current];
-            frame.stack.truncate(start);
-            frame.position += 1;
+            self.finish_stack_call(current, start, None)?;
             return Ok(Some(Step::Advanced { next_pc: self.pc() }));
         }
 
@@ -352,12 +360,11 @@ impl IntMachine {
                 }
             };
             let frame = &mut self.frames[current];
-            frame.stack.push(Value::UninitializedObject(id));
+            self.thread_stack
+                .push_value(frame, Value::UninitializedObject(id))?;
             frame.position += 1;
             self.incomplete_clean = was_clean;
-            debug_assert!(
-                runtime_stack_words(&frame.stack) <= self.program.methods[frame.method].max_stack
-            );
+            debug_assert!(frame.stack_words() <= self.program.methods[frame.method].max_stack);
             return Ok(Some(Step::Advanced { next_pc: self.pc() }));
         }
 
@@ -377,8 +384,9 @@ impl IntMachine {
                         return Err(reason);
                     }
                 };
-                self.frames[current].stack.push(value);
-                self.frames[current].position += 1;
+                let frame = &mut self.frames[current];
+                self.thread_stack.push_value(frame, value)?;
+                frame.position += 1;
                 return Ok(Some(Step::Advanced { next_pc: self.pc() }));
             }
         }

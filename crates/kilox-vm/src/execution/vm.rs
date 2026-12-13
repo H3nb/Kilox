@@ -137,7 +137,8 @@ pub use program_inspection::supported_standard_classes;
 pub use state::{
     ExecutionError, HostObjectHandle, IntFrame, IntMachine, ObjectId, SchedulerActivationError,
     SchedulerFailure, SchedulerHostPrecondition, SchedulerMachine, SchedulerRunStop, SchedulerStep,
-    SchedulerTerminalOutcome, SchedulerThreadState, Step, ThrowableTraceFrame, Value,
+    SchedulerTerminalOutcome, SchedulerThreadState, SlotTag, Step, ThreadStack,
+    ThrowableTraceFrame, Value,
 };
 pub use trace::{TraceCategory, TraceEvent, TraceMask, DEFAULT_TRACE_CAPACITY};
 pub use types::{
@@ -186,12 +187,13 @@ pub use profile_call::{
 pub use program_inspection::program_references_class as vm_program_references_class;
 pub use state::{
     decode_double_field, decode_field_kind, decode_field_value, decode_float_field,
-    decode_int_field, decode_long_field, decode_ref_field, decode_ref_value, distinct_objects_mut,
-    encode_double_field, encode_field_value, encode_float_field, encode_int_field,
-    encode_long_field, encode_ref_field, encode_ref_value, heap_object, heap_object_mut,
-    object_index, profile_handle, FieldStorageKind, GraphicsTarget, HostBindingState,
-    MachineOutcome, MonitorRecord, ObjectBody, ObjectRecord, SchedulerBlock, SchedulerContext,
-    SchedulerInstructionContext,
+    decode_int_field, decode_long_field, decode_ref_field, decode_ref_value, decode_slot_value,
+    distinct_objects_mut, encode_double_field, encode_field_value, encode_float_field,
+    encode_int_field, encode_long_field, encode_ref_field, encode_ref_value, encode_slot_value,
+    heap_object, heap_object_mut, live_stack_len, object_index, profile_handle,
+    push_explicit_frame_into, FieldStorageKind, GraphicsTarget, HostBindingState, MachineOutcome,
+    MonitorRecord, ObjectBody, ObjectRecord, SchedulerBlock, SchedulerContext,
+    SchedulerInstructionContext, MAX_THREAD_STACK_SLOTS,
 };
 pub use types::{next_host_object_scope, BundleMode};
 pub use verify::{bootstrap_super_constructor, ensure_runtime_exception_constructor};

@@ -75,20 +75,21 @@ impl IntMachine {
         current: usize,
         constructor: StringConstructor,
     ) -> Result<(), StringFault> {
-        let frame = &self.frames[current];
-        let receiver = frame
+        let receiver = self.frames[current]
             .invocation_receiver
             .ok_or(ExecutionError::InvalidConstructorState)?;
         let value = match constructor {
             StringConstructor::Empty => JavaString::empty(),
             StringConstructor::Copy => {
-                let source = frame.locals[1].ok_or(ExecutionError::InvalidConstructorState)?;
+                let source = self
+                    .frame_local(current, 1)
+                    .ok_or(ExecutionError::InvalidConstructorState)?;
                 let units = self.string_value(source)?.as_units();
                 self.string_budget(units.len() * 2)?;
                 JavaString::from_units(units)?
             }
             StringConstructor::Buffer => {
-                let Some(Value::Object(id)) = frame.locals[1] else {
+                let Some(Value::Object(id)) = self.frame_local(current, 1) else {
                     return Err(ExecutionError::InvalidConstructorState.into());
                 };
                 let object = heap_object_mut(&mut self.objects, id)
@@ -106,13 +107,14 @@ impl IntMachine {
                 std::mem::replace(value, JavaString::empty())
             }
             StringConstructor::Chars | StringConstructor::CharsRange => {
-                let arg =
-                    frame.locals[1].ok_or(ExecutionError::InternalInvariant("char[] argument"))?;
+                let arg = self
+                    .frame_local(current, 1)
+                    .ok_or(ExecutionError::InternalInvariant("char[] argument"))?;
                 let range = if constructor == StringConstructor::CharsRange {
-                    let Some(Value::Int(offset)) = frame.locals.get(2).copied().flatten() else {
+                    let Some(Value::Int(offset)) = self.frame_local(current, 2) else {
                         return Err(ExecutionError::InvalidConstructorState.into());
                     };
-                    let Some(Value::Int(count)) = frame.locals.get(3).copied().flatten() else {
+                    let Some(Value::Int(count)) = self.frame_local(current, 3) else {
                         return Err(ExecutionError::InvalidConstructorState.into());
                     };
                     Some((offset, count))
@@ -125,8 +127,9 @@ impl IntMachine {
             | StringConstructor::BytesRange
             | StringConstructor::BytesCharset
             | StringConstructor::BytesRangeCharset => {
-                let arg =
-                    frame.locals[1].ok_or(ExecutionError::InternalInvariant("byte[] argument"))?;
+                let arg = self
+                    .frame_local(current, 1)
+                    .ok_or(ExecutionError::InternalInvariant("byte[] argument"))?;
                 if arg == Value::Null {
                     return Err(StringFault::Guest(ClassId::NullPointerException));
                 }
@@ -135,10 +138,12 @@ impl IntMachine {
                 };
                 let charset_arg = match constructor {
                     StringConstructor::BytesCharset => Some(
-                        frame.locals[2].ok_or(ExecutionError::InternalInvariant("encoding arg"))?,
+                        self.frame_local(current, 2)
+                            .ok_or(ExecutionError::InternalInvariant("encoding arg"))?,
                     ),
                     StringConstructor::BytesRangeCharset => Some(
-                        frame.locals[4].ok_or(ExecutionError::InternalInvariant("encoding arg"))?,
+                        self.frame_local(current, 4)
+                            .ok_or(ExecutionError::InternalInvariant("encoding arg"))?,
                     ),
                     _ => None,
                 };
@@ -162,10 +167,10 @@ impl IntMachine {
                     constructor,
                     StringConstructor::BytesRange | StringConstructor::BytesRangeCharset
                 ) {
-                    let Some(Value::Int(offset)) = frame.locals.get(2).copied().flatten() else {
+                    let Some(Value::Int(offset)) = self.frame_local(current, 2) else {
                         return Err(ExecutionError::InvalidConstructorState.into());
                     };
-                    let Some(Value::Int(count)) = frame.locals.get(3).copied().flatten() else {
+                    let Some(Value::Int(count)) = self.frame_local(current, 3) else {
                         return Err(ExecutionError::InvalidConstructorState.into());
                     };
                     let offset =

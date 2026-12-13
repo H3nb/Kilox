@@ -95,11 +95,8 @@ fn two_integer_callback_arguments_survive_timer_in_both_slot_modes() {
             assert_eq!(field(&source, b"first", b"I"), Value::Int(37));
             assert_eq!(field(&source, b"second", b"I"), Value::Int(-9));
             assert_eq!(field(&source, b"total", b"I"), Value::Int(0));
-            let frames = source.scheduler().thread_frames(context).unwrap();
-            assert_eq!(
-                &frames[0].locals()[1..3],
-                &[Some(Value::Int(37)), Some(Value::Int(-9))]
-            );
+            let locals = source.scheduler().thread_frame_locals(context, 0).unwrap();
+            assert_eq!(&locals[1..3], &[Some(Value::Int(37)), Some(Value::Int(-9))]);
             source
         };
         let mut source = pending();
@@ -140,7 +137,7 @@ fn inherited_graphics_callbacks_keep_reference_and_drawing_state() {
             };
             assert_eq!(received.logical_id(), graphics.logical_id());
             let Some(Value::Object(frame_graphics)) =
-                source.scheduler().thread_frames(context).unwrap()[0].locals()[1]
+                source.scheduler().thread_frame_locals(context, 0).unwrap()[1]
             else {
                 panic!("callback frame lost Graphics");
             };

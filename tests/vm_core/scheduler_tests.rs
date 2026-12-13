@@ -326,9 +326,12 @@ fn scheduler_preserves_suspended_helpers_and_caller_prefix() {
             vm.thread_frame_method_signature(1, 1),
             Some((&b"descend"[..], &b"(I)I"[..]))
         );
-        assert_eq!(frames[0].operand_stack(), &[Value::Int(5)]);
-        assert!(frames[1].operand_stack().is_empty());
-        assert!(frames[2].operand_stack().is_empty());
+        assert_eq!(
+            vm.thread_frame_operand_stack(1, 0).unwrap(),
+            &[Value::Int(5)]
+        );
+        assert!(vm.thread_frame_operand_stack(1, 1).unwrap().is_empty());
+        assert!(vm.thread_frame_operand_stack(1, 2).unwrap().is_empty());
         vm
     };
     let mut vm = pending();

@@ -110,17 +110,27 @@ impl SchedulerMachine {
         depth: usize,
         local_index: usize,
     ) -> Option<HostObjectHandle> {
-        let value = self
-            .context(thread_id)?
-            .frames
-            .get(depth)?
-            .locals
-            .get(local_index)
-            .copied()??;
+        let context = self.context(thread_id)?;
+        let frame = context.frames.get(depth)?;
+        let value = context.thread_stack.local(frame, local_index)?;
         let Value::Object(id) = value else {
             return None;
         };
         Some(self.engine.host_handle(id))
+    }
+
+    /// Decodes the logical operand stack of one frame belonging to `thread_id`.
+    pub fn thread_frame_operand_stack(&self, thread_id: u64, depth: usize) -> Option<Vec<Value>> {
+        let context = self.context(thread_id)?;
+        let frame = context.frames.get(depth)?;
+        context.thread_stack.decode_frame_stack(frame).ok()
+    }
+
+    /// Decodes the local variable slots of one frame belonging to `thread_id`.
+    pub fn thread_frame_locals(&self, thread_id: u64, depth: usize) -> Option<Vec<Option<Value>>> {
+        let context = self.context(thread_id)?;
+        let frame = context.frames.get(depth)?;
+        context.thread_stack.decode_frame_locals(frame).ok()
     }
 
     pub fn thread_terminal_outcome(&self, thread_id: u64) -> Option<SchedulerTerminalOutcome> {

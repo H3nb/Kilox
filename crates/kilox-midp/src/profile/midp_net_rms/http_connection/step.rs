@@ -30,6 +30,7 @@ pub(super) struct CallSite {
     pub(super) start: usize,
     pub(super) pc: usize,
     pub(super) owns_monitor: bool,
+    pub(super) args: [Value; 4],
 }
 
 pub(crate) fn step(
@@ -40,19 +41,25 @@ pub(crate) fn step(
     owns_monitor: bool,
     services: Option<&mut dyn SessionServiceHandler>,
 ) -> Step {
-    let parameter_count = call.parameters().len();
-    let start = match machine.frames[current]
-        .stack
-        .len()
-        .checked_sub(parameter_count + usize::from(!call.is_static()))
-    {
-        Some(start) => start,
-        None => return fail_machine(machine, ExecutionError::InvalidHeapState),
+    let count = call.parameters().len() + usize::from(!call.is_static());
+    let mut args = [Value::Null; 4];
+    let start = match machine.frame_stack_args(current, count, &mut args) {
+        Ok(start) => start,
+        Err(_) => return fail_machine(machine, ExecutionError::InvalidHeapState),
     };
     if call.is_static() {
-        return step_open(machine, call, current, start, pc, owns_monitor, services);
+        return step_open(
+            machine,
+            call,
+            current,
+            start,
+            &args[..count],
+            pc,
+            owns_monitor,
+            services,
+        );
     }
-    let receiver = match machine.frames[current].stack[start] {
+    let receiver = match args[0] {
         Value::Object(id) => id,
         Value::Null => {
             return machine.throw_implicit_exception(
@@ -67,7 +74,16 @@ pub(crate) fn step(
         .map(|object| object.class)
         .unwrap_or(machine.midp_id(MidpClass::HttpConnectionImpl));
     if class == machine.midp_id(MidpClass::HttpInputStream) {
-        return step_input_stream(machine, call, current, start, receiver, pc, owns_monitor);
+        return step_input_stream(
+            machine,
+            call,
+            current,
+            start,
+            &args[..count],
+            receiver,
+            pc,
+            owns_monitor,
+        );
     }
     if class != machine.midp_id(MidpClass::HttpConnectionImpl) {
         return fail_machine(machine, ExecutionError::UnsupportedClassOperation);
@@ -80,6 +96,7 @@ pub(crate) fn step(
             start,
             pc,
             owns_monitor,
+            args,
         },
         receiver,
         services,
@@ -91,16 +108,18 @@ pub(super) fn fail_machine(machine: &mut IntMachine, reason: ExecutionError) -> 
     Step::Failed(reason)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn step_open(
     machine: &mut IntMachine,
     call: Call,
     current: usize,
     start: usize,
+    args: &[Value],
     pc: usize,
     owns_monitor: bool,
     services: Option<&mut dyn SessionServiceHandler>,
 ) -> Step {
-    let url_value = machine.frames[current].stack[start];
+    let url_value = args[0];
     let Value::Object(url_id) = url_value else {
         return machine.throw_implicit_exception(ClassId::NullPointerException, pc, owns_monitor);
     };
@@ -112,7 +131,7 @@ fn step_open(
         );
     };
     if let Some(step) =
-        super::file_router::try_dispatch_classlib_connector(machine, call, current, start, pc, &url)
+        super::file_router::try_dispatch_classlib_connector(machine, call, current, pc, &url)
     {
         return step;
     }
@@ -128,7 +147,7 @@ fn step_open(
         | Call::ConnectorOpenOutputStream
         | Call::ConnectorOpenDataOutputStream => 3,
         Call::ConnectorOpenInputStream | Call::ConnectorOpenDataInputStream => 1,
-        Call::OpenMode | Call::OpenModeTimeout => match machine.frames[current].stack[start + 1] {
+        Call::OpenMode | Call::OpenModeTimeout => match args[1] {
             Value::Int(mode) => mode,
             _ => return fail_machine(machine, ExecutionError::InvalidHeapState),
         },
@@ -164,6 +183,7 @@ fn step_open(
         start,
         pc,
         owns_monitor,
+        args: [Value::Null; 4],
     };
     if matches!(
         call,
@@ -287,6 +307,7 @@ fn step_connection(
         start,
         pc,
         owns_monitor,
+        ..
     } = site;
     let state = match connection_state(machine, receiver) {
         Ok(state) => state,
@@ -343,6 +364,7 @@ fn step_metadata_getter(
         start,
         pc,
         owns_monitor,
+        ..
     } = site;
     let Some(fields) =
         heap_object(&machine.objects, receiver).and_then(ObjectRecord::instance_fields)
@@ -358,7 +380,7 @@ fn step_metadata_getter(
         return finish_string(machine, site, Some(method_name(method_code)));
     }
     if call == Call::GetRequestProperty {
-        let key_val = machine.frames[current].stack[start + 1];
+        let key_val = site.args[1];
         if key_val == Value::Null {
             return finish_call(machine, current, start, Some(Value::Null));
         }
@@ -406,8 +428,9 @@ fn step_set_request_method(
         start,
         pc,
         owns_monitor,
+        ..
     } = site;
-    let requested = machine.frames[current].stack[start + 1];
+    let requested = site.args[1];
     if requested == Value::Null {
         return machine.throw_implicit_exception(ClassId::NullPointerException, pc, owns_monitor);
     }
@@ -446,9 +469,10 @@ fn step_set_request_property(
         start,
         pc,
         owns_monitor,
+        ..
     } = site;
-    let key_val = machine.frames[current].stack[start + 1];
-    let val_val = machine.frames[current].stack[start + 2];
+    let key_val = site.args[1];
+    let val_val = site.args[2];
     if key_val == Value::Null {
         return machine.throw_implicit_exception(ClassId::NullPointerException, pc, owns_monitor);
     }
@@ -534,6 +558,7 @@ pub(super) fn finish_string(machine: &mut IntMachine, site: CallSite, text: Opti
         start,
         pc,
         owns_monitor,
+        ..
     } = site;
     let Some(text) = text else {
         return finish_call(machine, current, start, Some(Value::Null));

@@ -171,8 +171,11 @@ fn jvm_argument_slot_boundary_executes_with_a_deep_operand_stack() {
                 let scheduler = vm.session().scheduler();
                 depth = scheduler
                     .thread_ids()
-                    .filter_map(|id| scheduler.thread_frames(id)?.last())
-                    .map(|frame| frame.operand_stack().len())
+                    .filter_map(|id| {
+                        let last = scheduler.thread_frames(id)?.len().checked_sub(1)?;
+                        scheduler.thread_frame_operand_stack(id, last)
+                    })
+                    .map(|stack| stack.len())
                     .max()
                     .unwrap_or(0);
                 if depth > 100 {

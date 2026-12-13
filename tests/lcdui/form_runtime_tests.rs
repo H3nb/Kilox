@@ -37,15 +37,18 @@ fn start_until_append_has_run(vm: &mut MidletRuntime) {
         let Some(frames) = scheduler.thread_frames(thread_id) else {
             continue;
         };
-        let Some(frame) = frames.last() else {
+        let Some(depth) = frames.len().checked_sub(1) else {
             continue;
         };
-        if scheduler.thread_frame_method_signature(thread_id, frames.len() - 1)
+        if scheduler.thread_frame_method_signature(thread_id, depth)
             == Some((
                 b"append".as_slice(),
                 b"(Ljavax/microedition/lcdui/Item;)I".as_slice(),
             ))
-            && frame.operand_stack() == [Value::Int(1)]
+            && scheduler
+                .thread_frame_operand_stack(thread_id, depth)
+                .as_deref()
+                == Some([Value::Int(1)].as_slice())
         {
             return;
         }

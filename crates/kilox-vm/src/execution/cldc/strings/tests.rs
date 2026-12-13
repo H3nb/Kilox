@@ -134,11 +134,10 @@ fn incomplete_cleanup_keeps_live_uninitialized_aliases_and_reclaims_only_orphans
     let mut vm = machine(true);
     let live = vm.allocate_object(ClassId::String).unwrap();
     let orphan = vm.allocate_object(ClassId::String).unwrap();
-    vm.frames
-        .last_mut()
-        .unwrap()
-        .stack
-        .push(Value::UninitializedObject(live));
+    let top = vm.frames.len() - 1;
+    vm.thread_stack
+        .push_value(&mut vm.frames[top], Value::UninitializedObject(live))
+        .unwrap();
     assert!(gc::incomplete_cleanup(&mut vm, &[]));
     let pc = vm.pc();
     assert_eq!(vm.step(), Step::GarbageCollected { objects: 1 });
@@ -150,7 +149,7 @@ fn incomplete_cleanup_keeps_live_uninitialized_aliases_and_reclaims_only_orphans
             .construction_complete
     );
     assert_eq!(
-        vm.frames.last().unwrap().stack.last(),
+        vm.operand_stack().last(),
         Some(&Value::UninitializedObject(live))
     );
 }

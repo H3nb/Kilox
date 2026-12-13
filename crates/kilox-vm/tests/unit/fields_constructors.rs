@@ -23,7 +23,7 @@ fn object_constructor_runs_as_a_frame_and_promotes_the_same_aliases() {
     let constructor = &program.methods[vm.frames[1].method];
     assert_eq!(constructor.owner, ClassId::Object);
     assert!(constructor.constructor);
-    assert_eq!(vm.frames[1].locals[0], Some(Value::UninitializedObject(id)));
+    assert_eq!(vm.frame_local(1, 0), Some(Value::UninitializedObject(id)));
     assert_eq!(vm.step(), Step::Advanced { next_pc: 7 }); // Object.<init> return
     assert_eq!(vm.frames.len(), 1);
     assert!(heap_object(&vm.objects, id).unwrap().construction_complete);
@@ -37,7 +37,7 @@ fn object_constructor_runs_as_a_frame_and_promotes_the_same_aliases() {
     assert_eq!(echo.owner, ClassId::User(0));
     assert_eq!(echo.parameters, [ValueType::Reference(ClassId::Object)]);
     assert_eq!(echo.return_type, ReturnType::Reference(ClassId::Object));
-    assert_eq!(vm.frames[1].locals[0], Some(Value::Object(id)));
+    assert_eq!(vm.frame_local(1, 0), Some(Value::Object(id)));
     assert_eq!(vm.step(), Step::Advanced { next_pc: 1 }); // aload_0
     assert_eq!(vm.operand_stack(), &[Value::Object(id)]);
     assert_eq!(vm.step(), Step::Advanced { next_pc: 12 }); // areturn to evaluate

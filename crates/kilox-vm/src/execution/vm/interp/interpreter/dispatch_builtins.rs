@@ -108,6 +108,7 @@ impl IntMachine {
             instruction.op,
             Op::StringLiteral(_) | Op::StringCall(_) | Op::StringInit(_)
         ) {
+            let mut string_call_start = self.frames[current].sp;
             let result: Result<Option<Value>, StringFault> = match instruction.op {
                 Op::StringLiteral(index) => {
                     let cached = self
@@ -143,10 +144,14 @@ impl IntMachine {
                 }
                 Op::StringCall(call) => {
                     let count = call.argument_count();
-                    let stack = &self.frames[current].stack;
                     let mut args = [Value::Null; 6];
-                    args[..count].copy_from_slice(&stack[stack.len() - count..]);
-                    self.call_string(call, &args[..count])
+                    match self.frame_stack_args(current, count, &mut args) {
+                        Ok(start) => {
+                            string_call_start = start;
+                            self.call_string(call, &args[..count])
+                        }
+                        Err(reason) => Err(StringFault::Host(reason)),
+                    }
                 }
                 Op::StringInit(ctor) => self.initialize_string(current, ctor).map(|()| None),
                 _ => unreachable!(),
@@ -165,16 +170,9 @@ impl IntMachine {
                     return Some(Step::Failed(reason));
                 }
             };
-            let frame = &mut self.frames[current];
-            if let Op::StringCall(call) = instruction.op {
-                frame
-                    .stack
-                    .truncate(frame.stack.len() - call.argument_count());
+            if let Err(reason) = self.finish_stack_call(current, string_call_start, result) {
+                return Some(self.fail_step(reason));
             }
-            if let Some(value) = result {
-                frame.stack.push(value);
-            }
-            frame.position += 1;
             return Some(Step::Advanced { next_pc: self.pc() });
         }
         if matches!(
@@ -185,14 +183,15 @@ impl IntMachine {
                 | Op::BoxedIntegral(_)
                 | Op::SystemCall(_)
         ) {
-            let stack = &self.frames[current].stack;
             let count = match instruction.op {
                 Op::BoxedIntegral(call) => call.arguments().len(),
                 _ => 1,
             };
-            let start = stack.len() - count;
             let mut arguments = [Value::Null; 2];
-            arguments[..count].copy_from_slice(&stack[start..]);
+            let start = match self.frame_stack_args(current, count, &mut arguments) {
+                Ok(start) => start,
+                Err(reason) => return Some(self.fail_step(reason)),
+            };
             let result = match instruction.op {
                 Op::DoubleText(call) => self.call_double_text(call, arguments[0]).map(Some),
                 Op::FloatText(_) => self.call_float_text(arguments[0]).map(Some),
@@ -226,12 +225,9 @@ impl IntMachine {
                     return Some(Step::Failed(reason));
                 }
             };
-            let frame = &mut self.frames[current];
-            frame.stack.truncate(start);
-            if let Some(value) = value {
-                frame.stack.push(value);
+            if let Err(reason) = self.finish_stack_call(current, start, value) {
+                return Some(self.fail_step(reason));
             }
-            frame.position += 1;
             return Some(Step::Advanced { next_pc: self.pc() });
         }
 
@@ -248,7 +244,7 @@ impl IntMachine {
                 constructor,
                 ThreadConstructor::Runnable | ThreadConstructor::RunnableNamed
             ) {
-                match self.frames[current].locals.get(1).copied().flatten() {
+                match self.frame_local(current, 1) {
                     Some(target) => target,
                     None => {
                         self.outcome =
@@ -260,18 +256,10 @@ impl IntMachine {
                 Value::Null
             };
             let name = match constructor {
-                ThreadConstructor::Named => self.frames[current]
-                    .locals
-                    .get(1)
-                    .copied()
-                    .flatten()
-                    .unwrap_or(Value::Null),
-                ThreadConstructor::RunnableNamed => self.frames[current]
-                    .locals
-                    .get(2)
-                    .copied()
-                    .flatten()
-                    .unwrap_or(Value::Null),
+                ThreadConstructor::Named => self.frame_local(current, 1).unwrap_or(Value::Null),
+                ThreadConstructor::RunnableNamed => {
+                    self.frame_local(current, 2).unwrap_or(Value::Null)
+                }
                 ThreadConstructor::Default | ThreadConstructor::Runnable => Value::Null,
             };
             let creator_priority = scheduler
@@ -302,14 +290,17 @@ impl IntMachine {
             use java_thread::ThreadCall::{
                 GetName, GetPriority, IsAlive, SetName, SetPriority, ToString,
             };
-            let frame = &self.frames[current];
-            let start =
-                frame.stack.len() - call.parameters().len() - usize::from(!call.is_static());
+            let count = call.parameters().len() + usize::from(!call.is_static());
+            let mut args = [Value::Null; 2];
+            let start = match self.frame_stack_args(current, count, &mut args) {
+                Ok(start) => start,
+                Err(reason) => return Some(self.fail_step(reason)),
+            };
             let result: Result<Option<Value>, ExecutionError> = match call {
-                IsAlive => java_thread::is_alive(&self.program, &self.objects, frame.stack[start])
+                IsAlive => java_thread::is_alive(&self.program, &self.objects, args[0])
                     .map(|alive| Some(Value::Int(alive))),
                 GetPriority => {
-                    let Value::Object(id) = frame.stack[start] else {
+                    let Value::Object(id) = args[0] else {
                         unreachable!("verified Thread receiver");
                     };
                     java_thread::priority(&self.program, &self.objects, id)
@@ -317,7 +308,7 @@ impl IntMachine {
                         .ok_or(ExecutionError::InvalidHeapState)
                 }
                 SetPriority => {
-                    let [Value::Object(id), Value::Int(value)] = frame.stack[start..] else {
+                    let [Value::Object(id), Value::Int(value)] = args else {
                         unreachable!("verified Thread receiver and priority");
                     };
                     if !java_thread::valid_priority(value) {
@@ -331,7 +322,7 @@ impl IntMachine {
                         .map(|()| None)
                 }
                 GetName => {
-                    let Value::Object(id) = frame.stack[start] else {
+                    let Value::Object(id) = args[0] else {
                         unreachable!("verified Thread receiver");
                     };
                     match java_thread::thread_name(&self.program, &self.objects, id) {
@@ -378,7 +369,7 @@ impl IntMachine {
                     }
                 }
                 SetName => {
-                    let [Value::Object(id), value] = frame.stack[start..] else {
+                    let [Value::Object(id), value] = args else {
                         unreachable!("verified Thread receiver and name");
                     };
                     let Value::Object(name_id) = value else {
@@ -392,7 +383,7 @@ impl IntMachine {
                         .map(|()| None)
                 }
                 ToString => {
-                    let Value::Object(id) = frame.stack[start] else {
+                    let Value::Object(id) = args[0] else {
                         unreachable!("verified Thread receiver");
                     };
                     let priority = java_thread::priority(&self.program, &self.objects, id)
@@ -420,13 +411,10 @@ impl IntMachine {
                 }),
             };
             return Some(match result {
-                Ok(result) => {
-                    let frame = &mut self.frames[current];
-                    frame.stack.truncate(start);
-                    frame.stack.extend(result);
-                    frame.position += 1;
-                    Step::Advanced { next_pc: self.pc() }
-                }
+                Ok(result) => match self.finish_stack_call(current, start, result) {
+                    Ok(()) => Step::Advanced { next_pc: self.pc() },
+                    Err(reason) => self.fail_step(reason),
+                },
                 Err(reason) => {
                     self.outcome = MachineOutcome::Failed(reason);
                     Step::Failed(reason)

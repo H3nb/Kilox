@@ -541,7 +541,11 @@ fn lower_op(
                     .is_some_and(|callee| hot_helpers::method_is_fast_virtual(program, callee))
             });
             if signatures_ok && any_fast {
-                u32::try_from(site_id).map_or(HotOp::Fallback, HotOp::CallVirtualFast)
+                let arg_slots = super::super::parameter_local_slots(&site.parameters, true);
+                match (u32::try_from(site_id), u16::try_from(arg_slots)) {
+                    (Ok(id), Ok(slots)) => HotOp::CallVirtualFast(id, slots),
+                    _ => HotOp::Fallback,
+                }
             } else {
                 HotOp::Fallback
             }
@@ -553,7 +557,11 @@ fn lower_op(
                 && !uses_implicit_monitor(callee)
                 && program.direct_profile_call(callee).is_none()
             {
-                u32::try_from(target).map_or(HotOp::Fallback, HotOp::CallStaticFast)
+                let arg_slots = super::super::parameter_local_slots(&callee.parameters, false);
+                match (u32::try_from(target), u16::try_from(arg_slots)) {
+                    (Ok(id), Ok(slots)) => HotOp::CallStaticFast(id, slots),
+                    _ => HotOp::Fallback,
+                }
             } else {
                 HotOp::Fallback
             }

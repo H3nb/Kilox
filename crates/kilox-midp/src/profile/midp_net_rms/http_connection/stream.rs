@@ -5,7 +5,7 @@ use crate::profile::extensions::*;
 use crate::profile::vm::MidpClass;
 use crate::profile::vm::{
     decode_int_field, decode_ref_field, gc, heap_object, heap_object_mut, ClassId, ExecutionError,
-    IntFrame, IntMachine, ObjectBody, ObjectId, ObjectRecord, Step, Value,
+    IntFrame, IntMachine, ObjectBody, ObjectId, ObjectRecord, Step, ThreadStack, Value,
 };
 use kilox_vm::class_library::string::JavaString;
 use kilox_vm::execution::cldc::strings::StringFault;
@@ -23,11 +23,13 @@ pub(super) fn byte_array_length(machine: &IntMachine, receiver: ObjectId) -> Opt
     machine.byte_array(body).map(<[i8]>::len)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn step_input_stream(
     machine: &mut IntMachine,
     call: Call,
     current: usize,
     start: usize,
+    args: &[Value],
     receiver: ObjectId,
     pc: usize,
     owns_monitor: bool,
@@ -80,9 +82,7 @@ pub(super) fn step_input_stream(
             }
         }
         Call::StreamReadRange => {
-            let [array, Value::Int(offset), Value::Int(count)] =
-                machine.frames[current].stack[start + 1..]
-            else {
+            let [_, array, Value::Int(offset), Value::Int(count)] = *args else {
                 return fail_machine(machine, ExecutionError::InvalidHeapState);
             };
             if array == Value::Null {
@@ -135,7 +135,7 @@ pub(super) fn step_input_stream(
         }
         Call::StreamAvailable => Value::Int((len - position) as i32),
         Call::StreamSkip => {
-            let Value::Long(count) = machine.frames[current].stack[start + 1] else {
+            let Value::Long(count) = args[1] else {
                 return fail_machine(machine, ExecutionError::InvalidHeapState);
             };
             let skipped = count.max(0).min((len - position) as i64) as usize;
@@ -180,12 +180,9 @@ pub(super) fn finish_call(
     start: usize,
     result: Option<Value>,
 ) -> Step {
-    let frame = &mut machine.frames[current];
-    frame.stack.truncate(start);
-    if let Some(result) = result {
-        frame.stack.push(result);
+    if let Err(reason) = machine.finish_stack_call(current, start, result) {
+        return fail_machine(machine, reason);
     }
-    frame.position += 1;
     Step::Advanced {
         next_pc: machine.pc(),
     }
@@ -207,6 +204,7 @@ pub(super) fn allocate_http_string(
 
 pub(crate) fn allocation_need(
     machine: &IntMachine,
+    stack: &ThreadStack,
     frame: &IntFrame,
     call: Call,
 ) -> Option<gc::AllocationNeed> {
@@ -240,8 +238,9 @@ pub(crate) fn allocation_need(
     if call.is_static() {
         return Some(gc::AllocationNeed::ObjectFields(CONNECTION_FIELDS.len()));
     }
-    let start = frame.stack.len().checked_sub(call.parameters().len() + 1)?;
-    let Value::Object(id) = frame.stack[start] else {
+    let mut args = [Value::Null; 4];
+    stack.peek_logical_args_opt(frame, call.parameters().len() + 1, &mut args)?;
+    let Value::Object(id) = args[0] else {
         return Some(gc::AllocationNeed::Object);
     };
     let object = heap_object(&machine.objects, id)?;

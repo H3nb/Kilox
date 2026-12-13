@@ -106,8 +106,8 @@ fn array_fault_continues_from_forks_before_fault_and_after_catch() {
         let at_array_load = before_fault.frame_method_signature(depth)
             == Some((b"readOutOfBounds".as_slice(), b"([I)I".as_slice()))
             && matches!(
-                before_fault.frames()[depth].operand_stack(),
-                [Value::Object(id), Value::Int(2)] if *id == saved_array(&before_fault, b"savedInts", b"[I")
+                before_fault.frame_operand_stack(depth).unwrap()[..],
+                [Value::Object(id), Value::Int(2)] if id == saved_array(&before_fault, b"savedInts", b"[I")
             );
         if at_array_load {
             return Some(saved_array(&before_fault, b"savedInts", b"[I"));
@@ -125,7 +125,7 @@ fn array_fault_continues_from_forks_before_fault_and_after_catch() {
             let depth = after_catch.frames().len() - 1;
             let in_caught_continuation = after_catch.frame_method_signature(depth)
                 == Some((b"afterCaughtFault".as_slice(), b"([I)I".as_slice()))
-                && after_catch.frames()[depth].operand_stack().is_empty();
+                && after_catch.frame_operand_stack(depth).unwrap().is_empty();
             if in_caught_continuation {
                 assert_eq!(
                     after_catch.object_count(),
@@ -174,16 +174,14 @@ fn assert_array_limit_is_atomic(entry: &[u8], expected_objects: usize, requested
         let depth = machine.frames().len().checked_sub(1).expect("live frame");
         let at_requested_allocation = machine.frame_method_signature(depth)
             == Some((b"newInts".as_slice(), b"(I)[I".as_slice()))
-            && machine.frames()[depth].operand_stack() == [Value::Int(requested)]
+            && machine.frame_operand_stack(depth).unwrap() == [Value::Int(requested)]
             && machine.object_count() == expected_objects;
         if at_requested_allocation {
             let pcs: Vec<_> = (0..machine.frames().len())
                 .map(|frame| machine.frame_pc(frame))
                 .collect();
-            let stacks: Vec<_> = machine
-                .frames()
-                .iter()
-                .map(|frame| frame.operand_stack().to_vec())
+            let stacks: Vec<_> = (0..machine.frames().len())
+                .map(|depth| machine.frame_operand_stack(depth).unwrap())
                 .collect();
             let saved = machine.static_field(b"savedInts", b"[I");
             let saved_contents = match saved {
@@ -210,10 +208,8 @@ fn assert_array_limit_is_atomic(entry: &[u8], expected_objects: usize, requested
                 pcs
             );
             assert_eq!(
-                machine
-                    .frames()
-                    .iter()
-                    .map(|frame| frame.operand_stack().to_vec())
+                (0..machine.frames().len())
+                    .map(|depth| machine.frame_operand_stack(depth).unwrap())
                     .collect::<Vec<_>>(),
                 stacks
             );

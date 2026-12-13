@@ -82,8 +82,8 @@ pub use lookup::{
 pub use program::IntProgram;
 #[allow(unused_imports)]
 pub use program::{
-    apply_stack_operation, branch_target, error, operand, parameter_local_slots,
-    runtime_stack_words, stack_group_start, verification_stack_words, CallKind, CallSiteProgram,
-    ExceptionHandlerProgram, FieldConstantValue, FieldProgram, FrameShape, Instruction,
-    MethodProgram, OpcodeAdmission, ReferenceMethodShape, ReturnType, ValueType, VerificationValue,
+    apply_stack_operation, branch_target, error, operand, parameter_local_slots, stack_group_start,
+    verification_stack_words, CallKind, CallSiteProgram, ExceptionHandlerProgram,
+    FieldConstantValue, FieldProgram, FrameShape, Instruction, MethodProgram, OpcodeAdmission,
+    ReferenceMethodShape, ReturnType, ValueType, VerificationValue,
 };

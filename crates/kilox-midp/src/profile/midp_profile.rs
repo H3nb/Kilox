@@ -19,7 +19,7 @@ use crate::profile::natives::Renderer3dSlot;
 use crate::profile::vm::{
     gc::AllocationNeed, heap::ObjectHeap, ClassEnvironment, ClassId, ExecutionError, IntFrame,
     IntMachine, MarkRoot, ObjectBody, ObjectId, ProfileCallDispatcher, ProfileCallId,
-    SessionServiceHandler, VmProfile,
+    SessionServiceHandler, ThreadStack, VmProfile,
 };
 
 #[derive(Debug, Default)]
@@ -250,10 +250,11 @@ impl VmProfile for MidpProfileState {
         &self,
         id: ProfileCallId,
         machine: &IntMachine,
+        stack: &ThreadStack,
         frame: &IntFrame,
         services: Option<&dyn SessionServiceHandler>,
     ) -> Option<AllocationNeed> {
-        calls::allocation_need(id, machine, frame, services)
+        calls::allocation_need(id, machine, stack, frame, services)
     }
 
     fn invoke_call(&self) -> Option<ProfileCallDispatcher> {

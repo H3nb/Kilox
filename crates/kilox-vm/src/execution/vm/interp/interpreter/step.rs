@@ -44,7 +44,7 @@ impl IntMachine {
                     if usize::from(index)
                         >= environment.guest_offset + environment.guest_class_count);
                 if classlib || reader::generated_skip(method) {
-                    let Some(value) = self.frames[current].stack.last().copied() else {
+                    let Some(value) = self.frame_stack_peek(current) else {
                         self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
                         return Step::Failed(ExecutionError::InvalidMonitorState);
                     };
@@ -66,7 +66,7 @@ impl IntMachine {
                         return Step::Failed(ExecutionError::InvalidMonitorState);
                     }
                     let frame = &mut self.frames[current];
-                    frame.stack.pop();
+                    frame.sp -= 1;
                     frame.position += 1;
                     return Step::Advanced { next_pc: self.pc() };
                 }
@@ -196,10 +196,8 @@ impl IntMachine {
             )));
         }
         if instruction.op == Op::Throw {
-            match self.frames[current]
-                .stack
-                .last()
-                .copied()
+            match self
+                .frame_stack_peek(current)
                 .ok_or(ExecutionError::InternalInvariant("verified athrow operand"))?
             {
                 Value::Null => {
@@ -220,13 +218,11 @@ impl IntMachine {
             let ReturnType::Reference(expected) = method.return_type else {
                 return Err(ExecutionError::UnsupportedClassOperation);
             };
-            let value =
-                *self.frames[current]
-                    .stack
-                    .last()
-                    .ok_or(ExecutionError::InternalInvariant(
-                        "verified reference return",
-                    ))?;
+            let value = self
+                .frame_stack_peek(current)
+                .ok_or(ExecutionError::InternalInvariant(
+                    "verified reference return",
+                ))?;
             if !runtime_value_assignable(
                 value,
                 ValueType::Reference(expected),
@@ -247,17 +243,14 @@ impl IntMachine {
             if self.frames.len() == 1 && owns_monitor {
                 return Err(ExecutionError::UnsupportedMonitorTermination);
             }
-            let value = self.frames[current]
-                .stack
-                .pop()
-                .ok_or(ExecutionError::InternalInvariant("validated return value"))?;
+            let value = self.thread_stack.pop_value(&mut self.frames[current])?;
             let returning = self
                 .frames
                 .pop()
                 .ok_or(ExecutionError::InternalInvariant("returned frame"))?;
             self.finish_exited_frame(returning);
             if let Some(caller) = self.frames.last_mut() {
-                caller.stack.push(value);
+                self.thread_stack.push_value(caller, value)?;
                 return Ok(Some(Step::Advanced { next_pc: self.pc() }));
             }
             let Value::Int(value) = value else {
@@ -319,7 +312,8 @@ impl IntMachine {
                                 "superconstructor caller exists",
                             ))?;
                     caller.constructor_super_initialized = true;
-                    promote_frame_reference(caller, id);
+                    let (start, end) = (caller.base_slot, caller.sp);
+                    self.thread_stack.promote_reference_range(start, end, id);
                 } else {
                     let object = heap_object_mut(&mut self.objects, id).ok_or(
                         ExecutionError::InternalInvariant("constructor receiver exists in heap"),
@@ -328,9 +322,8 @@ impl IntMachine {
                     debug_assert!(!object.construction_complete);
                     object.construction_complete = true;
                     self.advance_incomplete_scan_after_complete(id);
-                    for frame in &mut self.frames {
-                        promote_frame_reference(frame, id);
-                    }
+                    let live_len = live_stack_len(&self.frames);
+                    self.thread_stack.promote_reference_range(0, live_len, id);
                 }
             }
             return Ok(Some(Step::Advanced { next_pc: self.pc() }));

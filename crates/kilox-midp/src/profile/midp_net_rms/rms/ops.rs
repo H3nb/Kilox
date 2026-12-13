@@ -2,10 +2,9 @@
 use super::super::rms_binding::{RmsCall, EVENTS_CLASS_NAME};
 use crate::profile::vm::MidpClass;
 use crate::profile::vm::{
-    heap_object, heap_object_mut, ArrayKind, ClassId, ExecutionError, IntFrame, IntMachine,
-    MachineOutcome, ObjectBody, ObjectId, ObjectRecord, RecordStoreProfile,
-    SchedulerInstructionContext, SessionServiceHandler, Step, TraceCategory, Value, MAX_FRAMES,
-    TAG_RECORD_STORE,
+    heap_object, heap_object_mut, ArrayKind, ClassId, ExecutionError, IntMachine, MachineOutcome,
+    ObjectBody, ObjectId, ObjectRecord, RecordStoreProfile, SchedulerInstructionContext,
+    SessionServiceHandler, Step, TraceCategory, Value, MAX_FRAMES, TAG_RECORD_STORE,
 };
 use crate::records::RecordError;
 use kilox_vm::class_library::string::JavaString;
@@ -63,9 +62,11 @@ impl RecordStoreDispatchExt for IntMachine {
         mut scheduler: Option<&mut SchedulerInstructionContext<'_, '_>>,
     ) -> Step {
         let count = call.parameters().len() + usize::from(!call.is_static());
-        let start = self.frames[current].stack.len() - count;
         let mut args = [Value::Null; 5];
-        args[..count].copy_from_slice(&self.frames[current].stack[start..]);
+        let start = match self.frame_stack_args(current, count, &mut args) {
+            Ok(start) => start,
+            Err(reason) => return self.fail_step(reason),
+        };
         let result = scheduler
             .as_mut()
             .and_then(|context| context.session_services.take())
@@ -111,10 +112,9 @@ impl RecordStoreDispatchExt for IntMachine {
         }
         match result {
             Ok(value) => {
-                let frame = &mut self.frames[current];
-                frame.stack.truncate(start);
-                frame.stack.extend(value);
-                frame.position += 1;
+                if let Err(reason) = self.finish_stack_call(current, start, value) {
+                    return self.fail_step(reason);
+                }
                 let changed = match call {
                     RmsCall::AddRecord => match (args[0], value) {
                         (Value::Object(store), Some(Value::Int(record_id))) => {
@@ -553,9 +553,8 @@ impl RecordStoreDispatchExt for IntMachine {
             self.outcome = MachineOutcome::Failed(ExecutionError::CallDepthExceeded);
             return Step::Failed(ExecutionError::CallDepthExceeded);
         }
-        let frame = IntFrame::new(
+        if let Err(reason) = self.push_explicit_frame(
             dispatch_method,
-            &self.program.methods[dispatch_method],
             None,
             &[
                 Value::Object(store),
@@ -563,8 +562,9 @@ impl RecordStoreDispatchExt for IntMachine {
                 Value::Int(event),
             ],
             Some(pc),
-        );
-        self.frames.push(frame);
+        ) {
+            return self.fail_step(reason);
+        }
         Step::Advanced { next_pc: self.pc() }
     }
 }

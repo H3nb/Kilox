@@ -49,7 +49,7 @@ fn when_contender_is_blocked() -> SchedulerMachine {
                     Some((&b"contender"[..], &b"()I"[..]))
                 );
                 assert_eq!(vm.thread_frame_pc(2, 0), Some(pc));
-                let stack = vm.thread_frames(2).unwrap()[0].operand_stack();
+                let stack = vm.thread_frame_operand_stack(2, 0).unwrap();
                 assert_eq!(stack.len(), 1);
                 assert!(matches!(stack[0], Value::Object(_)));
                 return vm;

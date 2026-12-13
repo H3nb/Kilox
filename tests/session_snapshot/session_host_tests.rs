@@ -206,7 +206,10 @@ fn two_pending_host_calls_resume_independently() {
         Some(SchedulerTerminalOutcome::Returned(40))
     );
     assert_eq!(
-        session.scheduler().thread_frames(1).unwrap()[0].operand_stack(),
+        session
+            .scheduler()
+            .thread_frame_operand_stack(1, 0)
+            .unwrap(),
         &[Value::Long(0x100000010)]
     );
     let old: Vec<_> = session.scheduler().pending_host_requests().collect();
@@ -427,7 +430,7 @@ fn host_termination_preserves_a_held_monitor_and_unfinished_construction() {
         source
     };
     let source = locked(1, 2);
-    let lock_id = match source.scheduler().thread_frames(1).unwrap()[0].locals()[0] {
+    let lock_id = match source.scheduler().thread_frame_locals(1, 0).unwrap()[0] {
         Some(Value::Object(id)) => id,
         _ => panic!("missing lock"),
     };

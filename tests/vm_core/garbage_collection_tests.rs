@@ -51,7 +51,9 @@ fn allocation_pressure_reclaims_garbage_without_executing_the_pending_instructio
                     assert_eq!(fork.run(20_000), Some(42));
                     restored_after_collection = true;
                 }
-                for value in vm.frames().iter().flat_map(|frame| frame.operand_stack()) {
+                for value in
+                    (0..vm.frames().len()).flat_map(|depth| vm.frame_operand_stack(depth).unwrap())
+                {
                     if let Value::Object(id) | Value::UninitializedObject(id) = value {
                         highest_id = highest_id.max(id.logical_id());
                     }

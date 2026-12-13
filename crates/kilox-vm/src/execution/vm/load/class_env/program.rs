@@ -283,13 +283,6 @@ pub fn verification_stack_words(stack: &[VerificationValue]) -> usize {
         .sum()
 }
 
-pub fn runtime_stack_words(stack: &[Value]) -> usize {
-    stack
-        .iter()
-        .map(|value| usize::from(value.is_wide()) + 1)
-        .sum()
-}
-
 pub fn stack_group_start<T>(
     stack: &[T],
     mut words: u8,

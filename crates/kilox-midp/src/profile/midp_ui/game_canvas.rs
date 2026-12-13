@@ -139,11 +139,10 @@ pub(crate) trait GameCanvasDispatchExt {
 
 impl GameCanvasDispatchExt for IntMachine {
     fn initialize_game_canvas(&mut self, frame: usize) -> Result<(), ExecutionError> {
-        let frame = &self.frames[frame];
-        let id = frame
+        let id = self.frames[frame]
             .invocation_receiver
             .ok_or(ExecutionError::InvalidConstructorState)?;
-        let suppress = frame.locals[1] != Some(Value::Int(0));
+        let suppress = self.frame_local(frame, 1) != Some(Value::Int(0));
         let ui = self
             .profile
             .ui()
@@ -187,15 +186,16 @@ impl GameCanvasDispatchExt for IntMachine {
         context_id: Option<u64>,
     ) -> Step {
         let count = call.parameters().len() + 1;
-        let start = self.frames[frame].stack.len() - count;
         let mut args = [Value::Null; 5];
-        args[..count].copy_from_slice(&self.frames[frame].stack[start..]);
+        let start = match self.frame_stack_args(frame, count, &mut args) {
+            Ok(start) => start,
+            Err(reason) => return self.fail_step(reason),
+        };
         match self.call_game_canvas(call, &args[..count], context_id) {
             Ok(value) => {
-                let frame = &mut self.frames[frame];
-                frame.stack.truncate(start);
-                frame.stack.extend(value);
-                frame.position += 1;
+                if let Err(reason) = self.finish_stack_call(frame, start, value) {
+                    return self.fail_step(reason);
+                }
                 Step::Advanced { next_pc: self.pc() }
             }
             Err(NativeFault::Guest(class)) => {

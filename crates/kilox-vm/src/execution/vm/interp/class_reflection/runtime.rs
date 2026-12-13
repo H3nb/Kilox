@@ -130,11 +130,10 @@ impl IntMachine {
         owns_monitor: bool,
         reserved_frames: usize,
     ) -> Step {
-        let caller = &self.frames[current];
-        let Some(&receiver) = caller.stack.last() else {
+        let Some(receiver) = self.frame_stack_peek(current) else {
             return self.fail_step(ExecutionError::InternalInvariant("missing Class receiver"));
         };
-        let owner = self.program.methods[caller.method].owner;
+        let owner = self.program.methods[self.frames[current].method].owner;
         let target = match self
             .mirror_type(receiver)
             .and_then(|class| factory_target(&self.program.class_environment, class, owner))
@@ -152,17 +151,9 @@ impl IntMachine {
             self.outcome = MachineOutcome::Failed(ExecutionError::CallDepthExceeded);
             return Step::Failed(ExecutionError::CallDepthExceeded);
         }
-        let factory = IntFrame::new(
-            target,
-            &self.program.methods[target],
-            None,
-            &[receiver],
-            Some(pc),
-        );
-        let caller = &mut self.frames[current];
-        caller.stack.pop();
-        caller.position += 1;
-        self.frames.push(factory);
+        if let Err(reason) = self.push_zero_copy_frame(current, target, 1, None, Some(pc)) {
+            return self.fail_step(reason);
+        }
         Step::Advanced { next_pc: self.pc() }
     }
 
@@ -174,11 +165,13 @@ impl IntMachine {
         owns_monitor: bool,
         services: Option<&dyn SessionServiceHandler>,
     ) -> Step {
-        let stack = &self.frames[current].stack;
-        let start = stack.len() - call.parameters().len();
-        let first = stack.get(start).copied().unwrap_or(Value::Null);
-        let second = stack.get(start + 1).copied().unwrap_or(Value::Null);
-        let result = self.class_call(call, first, second, services);
+        let count = call.parameters().len();
+        let mut args = [Value::Null; 2];
+        let start = match self.frame_stack_args(current, count, &mut args) {
+            Ok(start) => start,
+            Err(reason) => return self.fail_step(reason),
+        };
+        let result = self.class_call(call, args[0], args[1], services);
         self.complete_class_call(current, start, pc, owns_monitor, result)
     }
 
@@ -190,10 +183,14 @@ impl IntMachine {
         thread: u64,
         reserved_frames: usize,
     ) -> Step {
-        let stack = &self.frames[current].stack;
-        let start = stack.len() - 1;
+        let mut args = [Value::Null; 1];
+        let start = match self.frame_stack_args(current, 1, &mut args) {
+            Ok(start) => start,
+            Err(reason) => return self.fail_step(reason),
+        };
+        let name_val = args[0];
         let target = self
-            .string_value(stack[start])
+            .string_value(name_val)
             .and_then(|name| resolve_name(&self.program.class_environment, name));
         if let Ok(class) = target {
             if self.class_initialization.contains_key(&class) {
@@ -210,7 +207,6 @@ impl IntMachine {
         }
         let result = target.and_then(|class| self.class_mirror(class));
         if self.trace_enabled(TraceCategory::Reflection) {
-            let name_val = self.frames[current].stack[start];
             let name_text = self
                 .trace_value_string_preview(name_val)
                 .unwrap_or_else(|| "null".to_owned());
@@ -239,10 +235,9 @@ impl IntMachine {
     ) -> Step {
         match result {
             Ok(value) => {
-                let frame = &mut self.frames[current];
-                frame.stack.truncate(start);
-                frame.stack.push(value);
-                frame.position += 1;
+                if let Err(reason) = self.finish_stack_call(current, start, Some(value)) {
+                    return self.fail_step(reason);
+                }
                 Step::Advanced { next_pc: self.pc() }
             }
             Err(StringFault::Guest(class)) => {

@@ -241,14 +241,23 @@ fn large_reflective_allocation_pressure_collects_reclaimable_fields() {
     let mirror_record = machine.engine.objects.last_mut().unwrap();
     mirror_record.set_instance_int(0, i32::from(class_reflection::class_tag(target_id)));
     mirror_record.construction_complete = true;
-    let frame = machine.contexts[0].frames.last_mut().unwrap();
-    frame.stack.push(Value::Object(mirror));
+    let ctx = &mut machine.contexts[0];
+    let top = ctx.frames.len() - 1;
+    ctx.thread_stack
+        .push_value(&mut ctx.frames[top], Value::Object(mirror))
+        .unwrap();
     for _ in 0..(LARGE_MIDLET_HEAP_USER_INSTANCE_FIELD_SLOTS / field_count) {
         machine.engine.allocate_object(target_id).unwrap();
     }
 
     let frame = machine.contexts[0].frames.last().unwrap();
-    let need = gc::allocation_need(&machine.engine, frame, None).unwrap();
+    let need = gc::allocation_need(
+        &machine.engine,
+        &machine.contexts[0].thread_stack,
+        frame,
+        None,
+    )
+    .unwrap();
     assert!(matches!(need, gc::AllocationNeed::ObjectFields(n) if n == field_count));
     assert!(gc::under_pressure(&machine.engine, need));
     assert_eq!(
@@ -264,19 +273,39 @@ fn large_reflective_allocation_pressure_collects_reclaimable_fields() {
         Some(0)
     );
 
-    let frame = machine.contexts[0].frames.last_mut().unwrap();
-    frame.stack.clear();
-    frame.stack.push(Value::Null);
-    let need = gc::allocation_need(&machine.engine, frame, None).unwrap();
+    let ctx = &mut machine.contexts[0];
+    let top = ctx.frames.len() - 1;
+    ctx.frames[top].sp = ctx.frames[top].stack_base;
+    ctx.thread_stack
+        .push_value(&mut ctx.frames[top], Value::Null)
+        .unwrap();
+    let need = gc::allocation_need(
+        &machine.engine,
+        &machine.contexts[0].thread_stack,
+        machine.contexts[0].frames.last().unwrap(),
+        None,
+    )
+    .unwrap();
     assert!(matches!(need, gc::AllocationNeed::Object));
-    frame.stack[0] = Value::Object(mirror);
+    let ctx = &mut machine.contexts[0];
+    let top = ctx.frames.len() - 1;
+    ctx.frames[top].sp = ctx.frames[top].stack_base;
+    ctx.thread_stack
+        .push_value(&mut ctx.frames[top], Value::Object(mirror))
+        .unwrap();
     machine
         .engine
         .program
         .class_environment
         .reflection_factories
         .remove(&target_id);
-    let need = gc::allocation_need(&machine.engine, frame, None).unwrap();
+    let need = gc::allocation_need(
+        &machine.engine,
+        &machine.contexts[0].thread_stack,
+        machine.contexts[0].frames.last().unwrap(),
+        None,
+    )
+    .unwrap();
     assert!(matches!(need, gc::AllocationNeed::Object));
 }
 
@@ -519,7 +548,7 @@ fn guest_object_limit_failure_leaves_the_failing_new_transition_atomic() {
     let frames_before = vm.frames().to_vec();
     let objects_before = vm.objects.clone();
     assert_eq!(
-        &vm.frames()[0].locals()[..MAX_OBJECTS],
+        &vm.frame_locals(0).unwrap()[..MAX_OBJECTS],
         &(0..MAX_OBJECTS)
             .map(|index| Some(Value::Object(ObjectId(index as u64 + 1))))
             .collect::<Vec<_>>(),
@@ -562,8 +591,14 @@ fn zero_divisor_allocation_limit_preserves_the_faulting_transition() {
             })
             .collect();
         vm.next_object_id = MAX_OBJECTS as u64 + 1;
-        for (index, local) in vm.frames[0].locals.iter_mut().enumerate() {
-            *local = Some(Value::Object(ObjectId(index as u64 + 1)));
+        for index in 0..vm.frames[0].local_slots() {
+            vm.thread_stack
+                .store_local(
+                    &vm.frames[0],
+                    index,
+                    Value::Object(ObjectId(index as u64 + 1)),
+                )
+                .unwrap();
         }
         let frames = vm.frames.clone();
         let objects = vm.objects.clone();

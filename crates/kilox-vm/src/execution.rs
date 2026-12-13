@@ -28,6 +28,9 @@ mod interpreter_parity_s6a;
 #[path = "../tests/unit/interpreter_parity_s6b.rs"]
 mod interpreter_parity_s6b;
 #[cfg(test)]
+#[path = "../tests/unit/interpreter_parity_s6c.rs"]
+mod interpreter_parity_s6c;
+#[cfg(test)]
 #[path = "../tests/unit/execution.rs"]
 mod tests;
 
@@ -46,8 +49,8 @@ pub use vm::{
     PrepareErrorKind, PrimitiveScanHit, PrimitiveScanQuery, PrimitiveValue, ReferenceProgramError,
     SchedulerActivationError, SchedulerFailure, SchedulerHostPrecondition, SchedulerMachine,
     SchedulerRunStop, SchedulerStep, SchedulerTerminalOutcome, SchedulerThreadState,
-    SessionCallOutcome, SessionService, SessionServiceHandler, StaticFieldEntry, Step,
-    ThrowableTraceFrame, TraceCategory, TraceEvent, TraceMask, Value, WatchAddress,
+    SessionCallOutcome, SessionService, SessionServiceHandler, SlotTag, StaticFieldEntry, Step,
+    ThreadStack, ThrowableTraceFrame, TraceCategory, TraceEvent, TraceMask, Value, WatchAddress,
     DEFAULT_TRACE_CAPACITY,
 };
 

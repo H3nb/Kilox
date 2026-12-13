@@ -26,7 +26,7 @@ impl IntMachine {
             incomplete_cleanup_always: self.incomplete_cleanup_always,
             call_site_flags: self.call_site_flags.clone(),
             frames: self.frames.clone(),
-            frame_scratch: Vec::new(),
+            thread_stack: self.thread_stack.clone(),
             has_synchronized_methods: self.has_synchronized_methods,
             exited_method_monitors: Vec::new(),
             objects: self.objects.clone(),
@@ -90,26 +90,27 @@ impl IntMachine {
     }
 
     pub(super) fn create(program: IntProgram, arguments: &[Value]) -> Self {
-        let frame = program.methods.get(program.entry).and_then(|entry| {
+        let valid_entry = program.methods.get(program.entry).is_some_and(|entry| {
             let parameters_match = matches!(
                 (entry.parameters.as_slice(), arguments),
                 ([], []) | ([ValueType::Int], [Value::Int(_)])
             );
-            (program.entries.as_slice() == [program.entry]
+            program.entries.as_slice() == [program.entry]
                 && entry.is_static
                 && entry.return_type == ReturnType::Int
                 && entry.max_locals >= arguments.len()
                 && !entry.instructions.is_empty()
-                && parameters_match)
-                .then(|| IntFrame::new(program.entry, entry, None, arguments, None))
+                && parameters_match
         });
+        let entry_id = program.entry;
         let mut machine = Self::without_frames(program);
-        let Some(frame) = frame else {
+        if !valid_entry {
             machine.outcome = MachineOutcome::Failed(ExecutionError::InvalidEntryPoint);
             return machine;
-        };
-        machine.frames.push(frame);
-        if let Err(reason) = standard_streams::install_standard(&mut machine)
+        }
+        if let Err(reason) = machine
+            .push_explicit_frame(entry_id, None, arguments, None)
+            .and_then(|()| standard_streams::install_standard(&mut machine))
             .and_then(|()| machine.reserve_out_of_memory())
         {
             machine.outcome = MachineOutcome::Failed(reason);
@@ -205,7 +206,7 @@ impl IntMachine {
             incomplete_cleanup_always,
             call_site_flags,
             frames: Vec::new(),
-            frame_scratch: Vec::new(),
+            thread_stack: ThreadStack::new(),
             has_synchronized_methods,
             exited_method_monitors: Vec::new(),
             objects: super::heap::ObjectHeap::new(),

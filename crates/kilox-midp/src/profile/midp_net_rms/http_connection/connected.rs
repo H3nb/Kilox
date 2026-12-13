@@ -315,10 +315,15 @@ fn step_header_query(
     site: CallSite,
     receiver: ObjectId,
 ) -> Step {
-    let CallSite { current, start, .. } = site;
+    let CallSite {
+        current,
+        start,
+        args,
+        ..
+    } = site;
     match call {
         Call::GetHeaderFieldName => {
-            let key_val = machine.frames[current].stack[start + 1];
+            let key_val = args[1];
             let found = (key_val != Value::Null)
                 .then(|| read_guest_string(machine, key_val))
                 .flatten()
@@ -328,7 +333,7 @@ fn step_header_query(
             finish_string(machine, site, found.as_deref())
         }
         Call::GetHeaderFieldIndex | Call::GetHeaderFieldKey => {
-            let Value::Int(index) = machine.frames[current].stack[start + 1] else {
+            let Value::Int(index) = args[1] else {
                 return fail_machine(machine, ExecutionError::InvalidHeapState);
             };
             let pair = usize::try_from(index)
@@ -344,8 +349,8 @@ fn step_header_query(
             finish_string(machine, site, text)
         }
         Call::GetHeaderFieldInt => {
-            let key_val = machine.frames[current].stack[start + 1];
-            let default_value = machine.frames[current].stack[start + 2];
+            let key_val = args[1];
+            let default_value = args[2];
             let parsed = (key_val != Value::Null)
                 .then(|| read_guest_string(machine, key_val))
                 .flatten()
@@ -362,8 +367,8 @@ fn step_header_query(
             )
         }
         Call::GetHeaderFieldDate => {
-            let key_val = machine.frames[current].stack[start + 1];
-            let default_value = machine.frames[current].stack[start + 2];
+            let key_val = args[1];
+            let default_value = args[2];
             let parsed = (key_val != Value::Null)
                 .then(|| read_guest_string(machine, key_val))
                 .flatten()
@@ -405,6 +410,7 @@ fn open_input_stream(
         start,
         pc,
         owns_monitor,
+        ..
     } = site;
     let Some(fields) =
         heap_object(&machine.objects, receiver).and_then(ObjectRecord::instance_fields)

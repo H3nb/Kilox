@@ -33,8 +33,10 @@ fn check_continuation(vm: &mut IntMachine) {
 }
 
 fn check_scheduler(scheduler: &mut SchedulerMachine) {
-    let frames = scheduler.thread_frames(1).unwrap();
-    assert_eq!(frames[0].locals()[300], Some(Value::Int(32_809)));
+    assert_eq!(
+        scheduler.thread_frame_locals(1, 0).unwrap()[300],
+        Some(Value::Int(32_809))
+    );
     assert_eq!(scheduler.run(16), SchedulerRunStop::Complete);
     assert_eq!(
         scheduler.thread_state(1),
@@ -60,8 +62,7 @@ fn high_index_and_signed_wide_increment_keep_expected_values() {
 
     let mut scheduler = open_scheduler();
     for _ in 0..8 {
-        let frames = scheduler.thread_frames(1).unwrap();
-        if frames[0].locals()[300] == Some(Value::Int(32_809)) {
+        if scheduler.thread_frame_locals(1, 0).unwrap()[300] == Some(Value::Int(32_809)) {
             break;
         }
         assert!(matches!(

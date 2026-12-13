@@ -319,7 +319,9 @@ fn scheduler_roots_are_qualified_by_owner_and_share_one_bundle() {
             let left = &frames[1];
             assert_eq!(
                 left.invocation_receiver(),
-                left.locals()
+                machine
+                    .thread_frame_locals(1, 1)
+                    .unwrap()
                     .first()
                     .copied()
                     .flatten()

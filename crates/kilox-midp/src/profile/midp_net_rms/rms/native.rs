@@ -5,7 +5,8 @@ use crate::profile::vm::MidpClass;
 use crate::profile::vm::NativeFault;
 use crate::profile::vm::{
     gc, heap_object, profile_handle, ArrayKind, ClassId, ExecutionError, IntFrame, IntMachine,
-    MidpObjectArena, ObjectBody, ObjectRecord, SchedulerMachine, SessionServiceHandler, Value,
+    MidpObjectArena, ObjectBody, ObjectRecord, SchedulerMachine, SessionServiceHandler,
+    ThreadStack, Value,
 };
 use crate::records::SessionRecords;
 
@@ -17,15 +18,14 @@ pub(crate) fn invoke_native(
     frame_index: usize,
     services: Option<&dyn SessionServiceHandler>,
 ) -> Result<Option<Value>, NativeFault> {
-    let locals = &machine.frames[frame_index].locals;
-    let store_id = match locals.first().copied().flatten() {
+    let store_id = match machine.frame_local(frame_index, 0) {
         Some(Value::Object(id)) => id,
         Some(Value::Null) => return Err(NativeFault::Guest(ClassId::NullPointerException)),
         _ => return Err(ExecutionError::InvalidHeapState.into()),
     };
     match id {
         natives::NativeId::RmsStoreVersion => {
-            let require_open = match locals.get(1).copied().flatten() {
+            let require_open = match machine.frame_local(frame_index, 1) {
                 Some(Value::Int(flag)) => flag != 0,
                 _ => return Err(ExecutionError::InvalidHeapState.into()),
             };
@@ -122,12 +122,13 @@ fn store_for<'a>(
 }
 
 pub(crate) fn record_ids_allocation(
+    stack: &ThreadStack,
     frame: &IntFrame,
     objects: &[ObjectRecord],
     arena: &MidpObjectArena,
     records: Option<&SessionRecords>,
 ) -> gc::AllocationNeed {
-    let count = match frame.locals.first().copied().flatten() {
+    let count = match stack.local(frame, 0) {
         Some(Value::Object(id)) => match store_for(arena, objects, id) {
             Some(store) if store.opens != 0 => {
                 records.and_then(|records| records.record_count(&store.name).ok())
@@ -145,11 +146,12 @@ pub(crate) fn record_ids_allocation(
 }
 
 pub(crate) fn store_listeners_allocation(
+    stack: &ThreadStack,
     frame: &IntFrame,
     objects: &[ObjectRecord],
     arena: &MidpObjectArena,
 ) -> gc::AllocationNeed {
-    let count = match frame.locals.first().copied().flatten() {
+    let count = match stack.local(frame, 0) {
         Some(Value::Object(id)) => match store_for(arena, objects, id) {
             Some(store) if !store.listeners.is_empty() => Some(store.listeners.len()),
             _ => None,
@@ -186,15 +188,16 @@ pub(crate) fn store_names_allocation(
 }
 
 pub(crate) fn store_name_allocation(
+    stack: &ThreadStack,
     frame: &IntFrame,
     objects: &[ObjectRecord],
     arena: &MidpObjectArena,
     records: Option<&SessionRecords>,
 ) -> gc::AllocationNeed {
-    let Some(Value::Object(id)) = frame.stack.last() else {
+    let Some(Value::Object(id)) = stack.peek_top(frame) else {
         return gc::AllocationNeed::Object;
     };
-    let Some(store) = store_for(arena, objects, *id) else {
+    let Some(store) = store_for(arena, objects, id) else {
         return gc::AllocationNeed::Object;
     };
     if store.opens == 0 || !records.is_some_and(|r| r.store_names().any(|n| n == store.name)) {
@@ -204,16 +207,21 @@ pub(crate) fn store_name_allocation(
 }
 
 pub(crate) fn record_read_allocation(
+    stack: &ThreadStack,
     frame: &IntFrame,
     objects: &[ObjectRecord],
     arena: &MidpObjectArena,
     records: Option<&SessionRecords>,
 ) -> Option<gc::AllocationNeed> {
-    let data = match frame.stack.as_slice() {
-        [.., Value::Object(receiver), Value::Int(id)] if *id > 0 => {
-            match store_for(arena, objects, *receiver) {
+    let mut args = [Value::Null; 2];
+    let data = match stack
+        .peek_logical_args_opt(frame, 2, &mut args)
+        .map(|_| args)
+    {
+        Some([Value::Object(receiver), Value::Int(id)]) if id > 0 => {
+            match store_for(arena, objects, receiver) {
                 Some(store) if store.opens != 0 => {
-                    records.and_then(|records| records.get(&store.name, *id as u32))
+                    records.and_then(|records| records.get(&store.name, id as u32))
                 }
                 _ => None,
             }

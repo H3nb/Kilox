@@ -103,13 +103,18 @@ impl SchedulerMachine {
             .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
         monitors.resize_with(engine.heap_limits.object_records, || None);
         for (index, root_method) in engine.program.entries.iter().copied().enumerate() {
-            let frames = vec![IntFrame::new(
+            let mut frames = Vec::new();
+            let mut thread_stack = ThreadStack::new();
+            push_explicit_frame_into(
+                &mut frames,
+                &mut thread_stack,
                 root_method,
                 &engine.program.methods[root_method],
                 receiver,
                 &[],
                 None,
-            )];
+            )
+            .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
             let id = u64::try_from(index + 1)
                 .map_err(|_| error(0, PrepareErrorKind::UnsupportedMethod("thread ID limit")))?;
             contexts.push(SchedulerContext {
@@ -118,6 +123,7 @@ impl SchedulerMachine {
                 guest_thread: None,
                 implicit_thread: None,
                 frames,
+                thread_stack,
                 blocked: None,
                 terminal: None,
                 pending_sync_entry: false,
@@ -197,6 +203,7 @@ impl SchedulerMachine {
         let (index, pending) = self.host_request_context(token)?;
         let context = &mut self.contexts[index];
         push_host_result(
+            &mut context.thread_stack,
             context.frames.last_mut(),
             &self.engine.program,
             pending,
@@ -242,15 +249,18 @@ impl SchedulerMachine {
         if self.owns_monitor(context.id) {
             return Err(HostEventError::ActiveMonitor);
         }
-        if context.frames.iter().any(|frame| {
-            self.engine.program.methods[frame.method].constructor
-                || frame
-                    .locals
-                    .iter()
-                    .flatten()
-                    .chain(&frame.stack)
-                    .any(|value| matches!(value, Value::UninitializedObject(_)))
-        }) {
+        let live_len = live_stack_len(&context.frames);
+        let has_uninitialized_ref = context
+            .thread_stack
+            .tags
+            .get(..live_len)
+            .is_some_and(|tags| tags.contains(&(SlotTag::UninitializedObject as u8)));
+        if has_uninitialized_ref
+            || context
+                .frames
+                .iter()
+                .any(|frame| self.engine.program.methods[frame.method].constructor)
+        {
             return Err(HostEventError::UnfinishedConstruction);
         }
         class_init::fail_frames(

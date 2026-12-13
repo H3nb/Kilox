@@ -10,7 +10,7 @@ use super::gc::AllocationNeed;
 use super::heap::ObjectHeap;
 use super::{
     ExecutionError, HeapObjectKind, Instruction, IntFrame, IntMachine, ProfileCallId,
-    SchedulerInstructionContext, SessionServiceHandler, Step,
+    SchedulerInstructionContext, SessionServiceHandler, Step, ThreadStack,
 };
 
 pub type MarkRoot<'a> = dyn FnMut(ObjectId) -> Result<(), ExecutionError> + 'a;
@@ -139,6 +139,7 @@ pub trait VmProfile: Send + Any + Debug {
         &self,
         _id: ProfileCallId,
         _machine: &IntMachine,
+        _stack: &ThreadStack,
         _frame: &IntFrame,
         _services: Option<&dyn SessionServiceHandler>,
     ) -> Option<AllocationNeed> {

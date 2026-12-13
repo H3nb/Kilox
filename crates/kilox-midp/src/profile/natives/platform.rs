@@ -18,12 +18,7 @@ pub(super) fn invoke(
 ) -> Result<Option<Value>, NativeFault> {
     match id {
         NativeId::MidletCheckPermission => {
-            let permission = machine.frames[frame_index]
-                .locals
-                .get(1)
-                .copied()
-                .flatten()
-                .unwrap_or(Value::Null);
+            let permission = machine.frame_local(frame_index, 1).unwrap_or(Value::Null);
             if permission == Value::Null {
                 return Ok(Some(Value::Int(0)));
             }
@@ -62,10 +57,7 @@ pub(super) fn invoke(
             rms::invoke_native(id, machine, frame_index, services)
         }
         NativeId::LcduiItemNotifyDirty => {
-            let arg = machine
-                .frames
-                .get(frame_index)
-                .and_then(|frame| frame.locals.first().copied().flatten());
+            let arg = machine.frame_local(frame_index, 0);
             form_items::notify_item_dirty(machine, arg);
             Ok(None)
         }
@@ -88,11 +80,10 @@ fn invoke_tone_set_sequence(
     machine: &mut IntMachine,
     frame_index: usize,
 ) -> Result<Option<Value>, NativeFault> {
-    let locals = &machine.frames[frame_index].locals;
-    let Some(Value::Object(player_id)) = locals.first().copied().flatten() else {
+    let Some(Value::Object(player_id)) = machine.frame_local(frame_index, 0) else {
         return Err(NativeFault::Guest(ClassId::IllegalStateException));
     };
-    let Some(Value::Object(seq_id)) = locals.get(1).copied().flatten() else {
+    let Some(Value::Object(seq_id)) = machine.frame_local(frame_index, 1) else {
         return Err(NativeFault::Guest(ClassId::IllegalArgumentException));
     };
     let sequence = machine
@@ -109,11 +100,10 @@ fn invoke_nokia_sound_freq(
     machine: &mut IntMachine,
     frame_index: usize,
 ) -> Result<Option<Value>, NativeFault> {
-    let locals = &machine.frames[frame_index].locals;
-    let Some(Value::Int(freq)) = locals.first().copied().flatten() else {
+    let Some(Value::Int(freq)) = machine.frame_local(frame_index, 0) else {
         return Err(ExecutionError::InvalidHeapState.into());
     };
-    let Some(Value::Long(duration)) = locals.get(1).copied().flatten() else {
+    let Some(Value::Long(duration)) = machine.frame_local(frame_index, 1) else {
         return Err(ExecutionError::InvalidHeapState.into());
     };
     let player = machine
@@ -127,11 +117,10 @@ fn invoke_nokia_sound_data(
     frame_index: usize,
     services: Option<&dyn SessionServiceHandler>,
 ) -> Result<Option<Value>, NativeFault> {
-    let locals = &machine.frames[frame_index].locals;
-    let Some(Value::Object(data_id)) = locals.first().copied().flatten() else {
+    let Some(Value::Object(data_id)) = machine.frame_local(frame_index, 0) else {
         return Err(NativeFault::Guest(ClassId::NullPointerException));
     };
-    let Some(Value::Int(format_type)) = locals.get(1).copied().flatten() else {
+    let Some(Value::Int(format_type)) = machine.frame_local(frame_index, 1) else {
         return Err(ExecutionError::InvalidHeapState.into());
     };
     let player = machine
@@ -143,28 +132,33 @@ fn invoke_nokia_sound_data(
 pub(super) fn allocation_need(
     id: NativeId,
     machine: &IntMachine,
+    stack: &kilox_vm::execution::ThreadStack,
     frame: &kilox_vm::execution::IntFrame,
     services: Option<&dyn SessionServiceHandler>,
 ) -> Option<crate::profile::vm::gc::AllocationNeed> {
     let objects = &machine.objects;
     match id {
         NativeId::MediaMetaDataKeys => Some(media::metadata_keys_allocation(
+            stack,
             frame,
             objects,
             machine.profile.arena(),
         )),
         NativeId::RmsRecordIds => Some(rms::record_ids_allocation(
+            stack,
             frame,
             objects,
             machine.profile.arena(),
             services.and_then(rms::session_records),
         )),
         NativeId::RmsStoreListeners => Some(rms::store_listeners_allocation(
+            stack,
             frame,
             objects,
             machine.profile.arena(),
         )),
         NativeId::LcduiSnapshotImage => Some(alert::snapshot_image_allocation(
+            stack,
             frame,
             objects,
             machine.profile.arena(),

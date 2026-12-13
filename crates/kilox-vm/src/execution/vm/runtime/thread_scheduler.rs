@@ -11,26 +11,29 @@ impl SchedulerMachine {
         owns_monitor: bool,
         now_nanos: Option<u64>,
     ) -> (Step, bool, Option<SchedulerBlock>) {
-        let Some(frame) = self.engine.frames.last() else {
+        let Some(current) = self.engine.frames.len().checked_sub(1) else {
             return (
                 Step::Failed(ExecutionError::InternalInvariant("selected thread frame")),
                 false,
                 None,
             );
         };
-        let stack = &frame.stack;
         let pop_count = 1 + call.parameters().len();
-        let base = stack.len() - pop_count;
-        let receiver = stack[base];
+        let mut args = [Value::Null; 3];
+        let base = match self.engine.frame_stack_args(current, pop_count, &mut args) {
+            Ok(base) => base,
+            Err(error) => return (Step::Failed(error), false, None),
+        };
+        let receiver = args[0];
         let (millis, nanos) = match call {
             ObjectMonitorCall::WaitTimeout => {
-                let Value::Long(m) = stack[base + 1] else {
+                let Value::Long(m) = args[1] else {
                     unreachable!("verified wait(J) argument");
                 };
                 (m, 0)
             }
             ObjectMonitorCall::WaitTimeoutNanos => {
-                let (Value::Long(m), Value::Int(n)) = (stack[base + 1], stack[base + 2]) else {
+                let (Value::Long(m), Value::Int(n)) = (args[1], args[2]) else {
                     unreachable!("verified wait(JI) arguments");
                 };
                 (m, n)
@@ -92,15 +95,9 @@ impl SchedulerMachine {
             );
         }
 
-        let Some(frame) = self.engine.frames.last_mut() else {
-            return (
-                Step::Failed(ExecutionError::InternalInvariant("selected thread frame")),
-                false,
-                None,
-            );
-        };
-        frame.stack.truncate(base);
-        frame.position += 1;
+        if let Err(error) = self.engine.finish_stack_call(current, base, None) {
+            return (Step::Failed(error), false, None);
+        }
 
         match call {
             ObjectMonitorCall::Notify => {
@@ -212,19 +209,28 @@ impl SchedulerMachine {
         owns_monitor: bool,
         now_nanos: Option<u64>,
     ) -> (Step, bool, Option<SchedulerBlock>) {
-        let Some(frame) = self.engine.frames.last() else {
+        let Some(current) = self.engine.frames.len().checked_sub(1) else {
             return (
                 Step::Failed(ExecutionError::InternalInvariant("selected thread frame")),
                 false,
                 None,
             );
         };
-        let operand = frame.stack.last().copied();
+        let pop_count = match call {
+            ThreadCall::CurrentThread | ThreadCall::ActiveCount | ThreadCall::Yield => 0,
+            ThreadCall::JoinTimeout => 2,
+            _ => 1,
+        };
+        let mut args = [Value::Null; 2];
+        let base = match self.engine.frame_stack_args(current, pop_count, &mut args) {
+            Ok(base) => base,
+            Err(error) => return (Step::Failed(error), false, None),
+        };
+        let operand = (pop_count > 0).then(|| args[pop_count - 1]);
         let mut result = None;
         let mut pushed_value = None;
         let mut yielded = false;
         let mut explicit_block = None;
-        let mut pop_count = 1usize;
         match call {
             ThreadCall::Start => {
                 let receiver = match operand {
@@ -261,7 +267,6 @@ impl SchedulerMachine {
                 }
             }
             ThreadCall::CurrentThread => {
-                pop_count = 0;
                 let Some(thread_id) = self.selected else {
                     return (
                         Step::Failed(ExecutionError::InternalInvariant(
@@ -280,7 +285,6 @@ impl SchedulerMachine {
                 }
             }
             ThreadCall::ActiveCount => {
-                pop_count = 0;
                 let live = self
                     .contexts
                     .iter()
@@ -289,25 +293,10 @@ impl SchedulerMachine {
                 pushed_value = Some(Value::Int(live as i32));
             }
             ThreadCall::Yield => {
-                pop_count = 0;
                 yielded = true;
             }
             ThreadCall::Join | ThreadCall::JoinTimeout => {
-                let Some(frame) = self.engine.frames.last() else {
-                    return (
-                        Step::Failed(ExecutionError::InternalInvariant("selected thread frame")),
-                        false,
-                        None,
-                    );
-                };
-                let stack = &frame.stack;
-                pop_count = if call == ThreadCall::JoinTimeout {
-                    2
-                } else {
-                    1
-                };
-                let base = stack.len() - pop_count;
-                let receiver = match stack[base] {
+                let receiver = match args[0] {
                     Value::Object(id) => id,
                     Value::Null => {
                         return (
@@ -323,7 +312,7 @@ impl SchedulerMachine {
                     _ => unreachable!("verified Thread receiver"),
                 };
                 let millis = if call == ThreadCall::JoinTimeout {
-                    let Value::Long(m) = stack[base + 1] else {
+                    let Value::Long(m) = args[1] else {
                         unreachable!("verified Thread.join(J) argument");
                     };
                     if m < 0 {
@@ -407,7 +396,6 @@ impl SchedulerMachine {
                 }
             }
             ThreadCall::Interrupt => {
-                pop_count = 1;
                 if operand == Some(Value::Null) {
                     return (
                         self.engine.throw_implicit_exception(
@@ -429,19 +417,9 @@ impl SchedulerMachine {
                 unreachable!("Thread object operation uses the interpreter")
             }
         }
-        let Some(frame) = self.engine.frames.last_mut() else {
-            return (
-                Step::Failed(ExecutionError::InternalInvariant("selected thread frame")),
-                false,
-                None,
-            );
-        };
-        let new_len = frame.stack.len() - pop_count;
-        frame.stack.truncate(new_len);
-        if let Some(value) = pushed_value {
-            frame.stack.push(value);
+        if let Err(error) = self.engine.finish_stack_call(current, base, pushed_value) {
+            return (Step::Failed(error), false, None);
         }
-        frame.position += 1;
         (
             result.unwrap_or_else(|| Step::Advanced {
                 next_pc: self.engine.pc(),
