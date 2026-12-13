@@ -10,4 +10,6 @@ public class RecordStore {
     public native int addRecord(byte[] data, int offset, int length) throws RecordStoreException;
     public native byte[] getRecord(int id) throws RecordStoreException;
     public native void closeRecordStore() throws RecordStoreException;
+    public static native String[] listRecordStores();
+    public native String getName() throws RecordStoreNotOpenException;
 }

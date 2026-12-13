@@ -39,6 +39,17 @@ pub(crate) fn allocation_need(
         }
         MidpCall::MidletPlatformRequest(_) => Some(AllocationNeed::Object),
         MidpCall::Media(call) => Some(media::allocation_need(call, frame, services, machine)),
+        MidpCall::RmsCall(rms_binding::RmsCall::ListRecordStores) => {
+            rms::native::store_names_allocation(services.and_then(rms::session_records))
+        }
+        MidpCall::RmsCall(rms_binding::RmsCall::GetName) => {
+            Some(rms::native::store_name_allocation(
+                frame,
+                objects,
+                machine.profile.arena(),
+                services.and_then(rms::session_records),
+            ))
+        }
         MidpCall::RmsCall(rms_binding::RmsCall::GetRecord) => rms::record_read_allocation(
             frame,
             objects,

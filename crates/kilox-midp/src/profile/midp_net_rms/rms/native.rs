@@ -164,6 +164,45 @@ pub(crate) fn store_listeners_allocation(
     }
 }
 
+fn name_bytes(name: &str) -> usize {
+    name.encode_utf16().count().saturating_mul(2)
+}
+
+pub(crate) fn store_names_allocation(
+    records: Option<&SessionRecords>,
+) -> Option<gc::AllocationNeed> {
+    let mut count = 0usize;
+    let mut string_bytes = 0usize;
+    for name in records?.store_names() {
+        count = count.saturating_add(1);
+        string_bytes = string_bytes.saturating_add(name_bytes(name));
+    }
+    // An empty list returns null without allocating an array.
+    (count != 0).then_some(gc::AllocationNeed::ArrayStringBatch {
+        objects: count.saturating_add(1),
+        array_bytes: count.saturating_mul(ArrayKind::Reference.element_bytes()),
+        string_bytes,
+    })
+}
+
+pub(crate) fn store_name_allocation(
+    frame: &IntFrame,
+    objects: &[ObjectRecord],
+    arena: &MidpObjectArena,
+    records: Option<&SessionRecords>,
+) -> gc::AllocationNeed {
+    let Some(Value::Object(id)) = frame.stack.last() else {
+        return gc::AllocationNeed::Object;
+    };
+    let Some(store) = store_for(arena, objects, *id) else {
+        return gc::AllocationNeed::Object;
+    };
+    if store.opens == 0 || !records.is_some_and(|r| r.store_names().any(|n| n == store.name)) {
+        return gc::AllocationNeed::Object;
+    }
+    gc::AllocationNeed::String(name_bytes(&store.name))
+}
+
 pub(crate) fn record_read_allocation(
     frame: &IntFrame,
     objects: &[ObjectRecord],
@@ -199,5 +238,29 @@ impl RecordStoreExt for SchedulerMachine {
             matches!(profile_handle(&object.body), Some((TAG_RECORD_STORE, slot))
                 if arena.record_store(slot).is_some_and(|store| store.opens != 0))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gc_store_name_budget_counts_utf16_units_and_array_references() {
+        let mut records = SessionRecords::default();
+        assert!(store_names_allocation(Some(&records)).is_none());
+        records.create_store("名").unwrap();
+        records.create_store("🌐").unwrap();
+        let Some(gc::AllocationNeed::ArrayStringBatch {
+            objects,
+            array_bytes,
+            string_bytes,
+        }) = store_names_allocation(Some(&records))
+        else {
+            panic!("expected one array and two strings");
+        };
+        assert_eq!(objects, 3);
+        assert_eq!(array_bytes, 2 * ArrayKind::Reference.element_bytes());
+        assert_eq!(string_bytes, 6);
     }
 }

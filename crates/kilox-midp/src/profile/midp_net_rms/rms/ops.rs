@@ -2,9 +2,10 @@
 use super::super::rms_binding::{RmsCall, EVENTS_CLASS_NAME};
 use crate::profile::vm::MidpClass;
 use crate::profile::vm::{
-    heap_object, heap_object_mut, ClassId, ExecutionError, IntFrame, IntMachine, MachineOutcome,
-    ObjectBody, ObjectId, ObjectRecord, RecordStoreProfile, SchedulerInstructionContext,
-    SessionServiceHandler, Step, TraceCategory, Value, MAX_FRAMES, TAG_RECORD_STORE,
+    heap_object, heap_object_mut, ArrayKind, ClassId, ExecutionError, IntFrame, IntMachine,
+    MachineOutcome, ObjectBody, ObjectId, ObjectRecord, RecordStoreProfile,
+    SchedulerInstructionContext, SessionServiceHandler, Step, TraceCategory, Value, MAX_FRAMES,
+    TAG_RECORD_STORE,
 };
 use crate::records::RecordError;
 use kilox_vm::class_library::string::JavaString;
@@ -223,11 +224,9 @@ impl RecordStoreDispatchExt for IntMachine {
                 return Ok(None);
             }
             RmsCall::ListRecordStores => {
-                let names: Vec<String> = records(services)?
-                    .store_names()
-                    .map(str::to_owned)
-                    .collect();
-                if names.is_empty() {
+                let stores = records(services)?;
+                let count = stores.store_names().count();
+                if count == 0 {
                     return Ok(Some(Value::Null));
                 }
                 let array_class = self
@@ -237,9 +236,9 @@ impl RecordStoreDispatchExt for IntMachine {
                     .ok_or(ExecutionError::UnsupportedClassOperation)?;
                 let mut elements = Vec::new();
                 elements
-                    .try_reserve_exact(names.len())
+                    .try_reserve_exact(count)
                     .map_err(|_| ExecutionError::AllocationFailed)?;
-                for store_name in names {
+                for store_name in stores.store_names() {
                     let units: Vec<u16> = store_name.encode_utf16().collect();
                     let java_str = JavaString::from_owned_units(units)
                         .map_err(|_| ExecutionError::AllocationFailed)?;
@@ -251,12 +250,7 @@ impl RecordStoreDispatchExt for IntMachine {
                         })?;
                     elements.push(id);
                 }
-                if self.objects.len() >= self.heap_limits.object_records {
-                    return Err(ExecutionError::ObjectLimitExceeded.into());
-                }
-                self.objects
-                    .try_reserve(1)
-                    .map_err(|_| ExecutionError::AllocationFailed)?;
+                self.array_allocation_budget(ArrayKind::Reference, count)?;
                 let array_id = self.available_object_id()?;
                 self.push_non_user_object(ObjectRecord {
                     id: array_id,

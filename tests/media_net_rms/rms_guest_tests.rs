@@ -2,7 +2,9 @@
 
 use kilox::{
     execution::{SchedulerRunStop, SchedulerTerminalOutcome, Value},
-    session::{HeadlessSession, KeyInput, MidletRuntime, MidletState, RecordSlot, TimedInput},
+    session::{
+        HeadlessSession, KeyInput, MidletLimits, MidletRuntime, MidletState, RecordSlot, TimedInput,
+    },
     surface::Surface,
 };
 use std::{
@@ -109,6 +111,63 @@ fn rms_shared_open_reads_manifest_for_static_session_roots() {
         Some(SchedulerTerminalOutcome::Returned(1))
     );
     run_second_root(&mut vm, 42);
+}
+
+fn names_probe(limits: MidletLimits) -> MidletRuntime {
+    let jar = probe_jar(&[(
+        "RmsNamesProbe.class",
+        include_bytes!("../fixtures/compiled/RmsNamesProbe.class"),
+    )]);
+    let mut vm = MidletRuntime::new_with_limits(
+        &jar,
+        b"RmsNamesProbe",
+        Surface::new(1, 1, 0).unwrap(),
+        limits,
+    )
+    .unwrap();
+    vm.run(8_000).unwrap();
+    vm.request_start().unwrap();
+    vm.run(30_000).unwrap();
+    assert_eq!(vm.state(), Some(MidletState::Active));
+    vm
+}
+
+#[test]
+fn rms_gc_lists_all_names_after_dead_arrays_but_respects_live_objects() {
+    let mut limits = MidletLimits::frontend_defaults();
+    limits.heap.object_records = 90;
+    let mut vm = names_probe(limits);
+    assert_eq!(
+        vm.session()
+            .scheduler()
+            .static_field_for_class(b"RmsNamesProbe", b"result", b"I"),
+        Some(Value::Int(8))
+    );
+    vm.request_pause().unwrap();
+    vm.run(30_000).unwrap();
+    assert_eq!(vm.state(), Some(MidletState::Paused));
+    assert_eq!(
+        vm.session()
+            .scheduler()
+            .static_field_for_class(b"RmsNamesProbe", b"liveLimit", b"I"),
+        Some(Value::Int(1))
+    );
+}
+
+#[test]
+fn rms_gc_list_respects_reference_array_byte_limit() {
+    let mut limits = MidletLimits::frontend_defaults();
+    // The expected and returned arrays each need eight 8-byte references.
+    for (bytes, expected) in [(127, 777), (128, 8)] {
+        limits.heap.array_bytes = bytes;
+        let vm = names_probe(limits);
+        assert_eq!(
+            vm.session()
+                .scheduler()
+                .static_field_for_class(b"RmsNamesProbe", b"result", b"I"),
+            Some(Value::Int(expected))
+        );
+    }
 }
 
 fn session() -> HeadlessSession {
