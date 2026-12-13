@@ -370,11 +370,16 @@ impl ActivePlayer {
         self.watch_manager
             .apply_frozen_values(self.session.runtime_mut());
         let start = std::time::Instant::now();
-        match self.session.step_single_frame_budgeted(
-            self.fps,
-            self.step_budget,
-            Duration::from_millis(25),
-        ) {
+        let result = if self.replayer.is_some() || self.recorder.is_some() {
+            self.step_replay_frame()
+        } else {
+            self.session.step_single_frame_budgeted(
+                self.fps,
+                self.step_budget,
+                Duration::from_millis(25),
+            )
+        };
+        match result {
             Ok(steps) => {
                 self.last_frame_steps = steps;
                 self.last_frame_vm_ms = start.elapsed().as_secs_f32() * 1000.0;

@@ -10,9 +10,7 @@ use winit::keyboard::KeyCode;
 use crate::diagnostics::ConsoleChannel;
 use crate::gpu_window::input::map_key as map_winit_key;
 use crate::keymap::{key_transition, map_key, softkey_slot};
-use crate::session::{
-    format_runtime_error, surface_frame_hash, MAX_SPEED_MULTIPLIER, MIN_SPEED_MULTIPLIER,
-};
+use crate::session::{format_runtime_error, MAX_SPEED_MULTIPLIER, MIN_SPEED_MULTIPLIER};
 
 use super::app::{ActiveTab, InputMode, KiloxGuiApp};
 use super::library_view::LibraryAction;
@@ -113,15 +111,9 @@ impl GuiController for KiloxGuiApp {
             .apply_frozen_values(player.session.runtime_mut());
 
         let vm_start = Instant::now();
-        let fixed_step_mode = player.replayer.is_some() || player.recorder.is_some();
-        if let Some(rep) = &mut player.replayer {
-            rep.apply_next_tick(&mut player.session);
-        }
-        let step_result = if fixed_step_mode {
+        let step_result = if player.replayer.is_some() || player.recorder.is_some() {
             self.last_vm_tick = now;
-            player
-                .session
-                .step_replay_frame(player.fps, player.step_budget)
+            player.step_replay_frame()
         } else {
             player.session.drive_frame_budgeted(
                 player.step_budget,
@@ -134,32 +126,6 @@ impl GuiController for KiloxGuiApp {
                 player.last_frame_steps = steps;
                 player.last_frame_vm_ms = vm_start.elapsed().as_secs_f32() * 1000.0;
                 player.mark_screen_dirty();
-                if let Some(rec) = &mut player.recorder {
-                    rec.advance_tick();
-                }
-                if let Some(rep) = &player.replayer {
-                    if rep.is_finished() {
-                        let expected = rep.recording().expected_final_frame_hash;
-                        let actual = player
-                            .session
-                            .runtime_mut()
-                            .read_presented_surface()
-                            .ok()
-                            .flatten()
-                            .map(surface_frame_hash);
-                        let msg = match (expected, actual) {
-                            (Some(exp), Some(act)) if exp == act => {
-                                format!("Replay finished — golden hash MATCHED (0x{act:016x})")
-                            }
-                            (Some(exp), Some(act)) => {
-                                format!("Replay finished — hash mismatch (exp 0x{exp:016x}, got 0x{act:016x})")
-                            }
-                            _ => "Replay finished".to_owned(),
-                        };
-                        player.status_toast = Some(msg);
-                        player.replayer = None;
-                    }
-                }
             }
             Err(err) => {
                 let msg = format_runtime_error(

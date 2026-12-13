@@ -65,6 +65,43 @@ pub(super) struct ActivePlayer {
 }
 
 impl ActivePlayer {
+    /// Both continuous play and a paused single step advance the same timeline.
+    pub(super) fn step_replay_frame(&mut self) -> Result<u64, kilox::session::MidletError> {
+        if let Some(rep) = &mut self.replayer {
+            rep.apply_next_tick(&mut self.session);
+        }
+        let steps = self.session.step_replay_frame(self.fps, self.step_budget)?;
+        if let Some(rec) = &mut self.recorder {
+            rec.advance_tick();
+        }
+        if let Some(rep) = &self.replayer {
+            if rep.is_finished() {
+                let expected = rep.recording().expected_final_frame_hash;
+                let actual = self
+                    .session
+                    .runtime_mut()
+                    .read_presented_surface()
+                    .ok()
+                    .flatten()
+                    .map(crate::session::surface_frame_hash);
+                let msg = match (expected, actual) {
+                    (Some(exp), Some(act)) if exp == act => {
+                        format!("Replay finished — golden hash MATCHED (0x{act:016x})")
+                    }
+                    (Some(exp), Some(act)) => {
+                        format!(
+                            "Replay finished — hash mismatch (exp 0x{exp:016x}, got 0x{act:016x})"
+                        )
+                    }
+                    _ => "Replay finished".to_owned(),
+                };
+                self.status_toast = Some(msg);
+                self.replayer = None;
+            }
+        }
+        Ok(steps)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         jar_path: PathBuf,
@@ -341,3 +378,6 @@ impl ActivePlayer {
         action
     }
 }
+
+#[cfg(test)]
+mod tests;

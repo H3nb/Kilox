@@ -152,6 +152,9 @@ impl InputRecorder {
     }
 
     pub fn finish(mut self, expected_final_frame_hash: Option<u64>) -> InputRecording {
+        // A window can close between input delivery and its next simulation tick.
+        let completed = self.0.total_ticks;
+        self.0.events.retain(|event| event.tick < completed);
         self.0.expected_final_frame_hash = expected_final_frame_hash;
         self.0
     }
@@ -262,12 +265,17 @@ mod format_tests {
         recorder.advance_tick();
         recorder.record_pointer(PointerInput::Pressed(Point { x: 10, y: 20 }));
         recorder.record_softkey(0);
-        recorder.advance_tick();
         recorder.record_key(KeyInput::Released(-5));
+        recorder.advance_tick();
+        recorder.record_key(KeyInput::Pressed(49));
 
         let rec = recorder.finish(Some(0x1234_5678));
         assert_eq!(rec.total_ticks, 4);
         assert_eq!(rec.events.len(), 4);
+        assert_eq!(
+            rec.events[3].kind,
+            RecordedEventKind::KeyRelease { code: -5 }
+        );
 
         let path = std::env::temp_dir().join(format!(
             "kilox-replay-roundtrip-{}.krec.json",
