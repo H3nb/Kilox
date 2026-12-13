@@ -186,22 +186,46 @@ impl super::SessionRecords {
         }
     }
 
-    /// Builds a bounded independent copy through the canonical session codec.
+    /// Copy the already validated in-memory stores before a durable mutation.
+    /// Keep the live payloads independent until the host accepts the commit.
     #[doc(hidden)]
     pub fn staged_clone(&self) -> Result<Self, RecordError> {
-        let wire_len = self.wire_len();
-        if wire_len > MAX_WIRE_BYTES {
+        if self.wire_len() > MAX_WIRE_BYTES {
             return Err(RecordError::LimitExceeded);
         }
-        let mut bytes = Vec::new();
-        bytes
-            .try_reserve_exact(wire_len)
+        let mut stores = Vec::new();
+        stores
+            .try_reserve_exact(self.stores.len())
             .map_err(|_| RecordError::AllocationFailed)?;
-        self.encode_into(&mut bytes);
-        if bytes.len() != wire_len {
-            return Err(RecordError::InvalidImage);
+        for store in &self.stores {
+            let mut records = Vec::new();
+            records
+                .try_reserve_exact(store.records.len())
+                .map_err(|_| RecordError::AllocationFailed)?;
+            for record in &store.records {
+                let mut payload = Vec::new();
+                payload
+                    .try_reserve_exact(record.payload.len())
+                    .map_err(|_| RecordError::AllocationFailed)?;
+                payload.extend_from_slice(&record.payload);
+                records.push(Record {
+                    id: record.id,
+                    payload,
+                });
+            }
+            stores.push(Store {
+                name: clone_string(&store.name)?,
+                rms_visible: store.rms_visible,
+                next_record_id: store.next_record_id,
+                version: store.version,
+                records,
+            });
         }
-        Self::decode(&bytes)
+        Ok(Self {
+            stores,
+            record_count: self.record_count,
+            payload_bytes: self.payload_bytes,
+        })
     }
 
     #[doc(hidden)]

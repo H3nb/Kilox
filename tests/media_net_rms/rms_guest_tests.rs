@@ -273,3 +273,81 @@ fn test_directory(test: &str) -> PathBuf {
     fs::create_dir(&directory).unwrap();
     directory
 }
+
+#[test]
+fn rms_staging_preserves_wire_order_versions_and_payload_limits() {
+    use kilox::session::{RecordError, SessionRecords};
+    let mut live = SessionRecords::default();
+    live.put("legacy", 7, b"old").unwrap();
+    let verify = |source: &SessionRecords| {
+        let mut wire = Vec::new();
+        source.encode_into(&mut wire);
+        let copy = source.staged_clone().unwrap();
+        assert_eq!(copy, SessionRecords::decode(&wire).unwrap());
+        let mut actual = Vec::new();
+        copy.encode_into(&mut actual);
+        assert_eq!(actual, wire);
+        copy
+    };
+    verify(&live);
+    live.create_store("empty").unwrap();
+    live.create_store("data").unwrap();
+    for _ in 0..2 {
+        live.add_record("data", &vec![42; 65_536]).unwrap();
+    }
+    let id = live.add_record("data", &[1]).unwrap();
+    let discarded = live.add_record("data", &[]).unwrap();
+    live.delete_record("data", discarded).unwrap();
+    let mut staged = verify(&live);
+    staged.set_record("data", id, &[2]).unwrap();
+    assert_eq!(
+        staged.store_version("data").unwrap(),
+        live.store_version("data").unwrap() + 1
+    );
+    assert_eq!(staged.add_record("data", &[]), Ok(discarded + 1));
+    assert_eq!(live.get("data", id), Some(&[1][..]));
+    assert_eq!(
+        staged.set_record("data", id, &vec![0; 65_537]),
+        Err(RecordError::LimitExceeded)
+    );
+    assert_eq!(staged.get("data", id), Some(&[2][..]));
+    verify(&staged);
+}
+
+#[test]
+fn rms_failed_set_preserves_guest_and_durable_records() {
+    use kilox::host::{RecordStorage, RecordStorageError};
+    use std::sync::{Arc, Mutex};
+    #[derive(Clone, Default)]
+    struct Storage {
+        blob: Arc<Mutex<Option<Vec<u8>>>>,
+        reject: Arc<Mutex<bool>>,
+    }
+    impl RecordStorage for Storage {
+        fn load(&self) -> Result<Option<Vec<u8>>, RecordStorageError> {
+            Ok(self.blob.lock().unwrap().clone())
+        }
+        fn save(&mut self, data: &[u8]) -> Result<(), RecordStorageError> {
+            if *self.reject.lock().unwrap() {
+                return Err(RecordStorageError::Busy);
+            }
+            *self.blob.lock().unwrap() = Some(data.to_vec());
+            Ok(())
+        }
+    }
+    let storage = Storage::default();
+    let mut vm = session();
+    vm.attach_record_storage(Box::new(storage.clone())).unwrap();
+    assert_eq!(vm.run(5_000), SchedulerRunStop::Complete);
+    assert_prepared(&vm);
+    let old = storage.load().unwrap().unwrap();
+    let version = vm.records().store_version(STORE).unwrap();
+    *storage.reject.lock().unwrap() = true;
+    run_second_root(&mut vm, -93);
+    assert_prepared(&vm);
+    assert_eq!(vm.records().store_version(STORE), Ok(version));
+    assert_eq!(storage.load().unwrap().unwrap(), old);
+    let mut restored = session();
+    assert!(restored.load_records_from_storage(&storage).unwrap());
+    assert_eq!(restored.records(), vm.records());
+}
