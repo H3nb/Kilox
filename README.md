@@ -64,6 +64,10 @@ cargo run --release -p kilox-desktop -- tests/fixtures/m3g-hd-screen.jar --rende
 # Single-command triage bundle (static audit, trace, hotspots, contact sheet)
 cargo run --release -p kilox-desktop --no-default-features -- diagnose path/to/game.jar --out-dir triage/
 
+# Record a fixed-step run and fail CI if replay prerequisites, ticks or final frame differ
+cargo run --release -p kilox-desktop --no-default-features -- game.jar --no-save --smoke-ticks 120 --record run.krec.json
+cargo run --release -p kilox-desktop --no-default-features -- game.jar --no-save --smoke-ticks 120 --replay run.krec.json --replay-strict
+
 # Static API coverage scan & parallel headless batch sweep across a local JAR folder
 cargo run --release -p kilox-desktop --no-default-features -- audit path/to/roms -r --out coverage.json
 cargo run --release -p kilox-desktop --no-default-features -- sweep path/to/roms -r -j 8 --ticks 120 --report sweep.json --thumbs thumbs/
@@ -71,6 +75,8 @@ cargo run --release -p kilox-desktop --no-default-features -- sweep path/to/roms
 # Build the Libretro core library (see crates/kilox-libretro/README.md)
 cargo build --locked --release -p kilox-libretro
 ```
+
+Replay v2 seeds the guest clock before construction. Use the same JAR, effective JAD, entry point, device, dimensions, FPS, budget, heap limits, renderer and initial RMS. The recording stores fingerprints only. Use the recorded tick count if the MIDlet exited early. Ordinary playback warns on mismatches and accepts v1 with incomplete initial conditions. Strict playback requires headless mode and a v2 reference hash. The diagnose command accepts --replay and defaults to the recorded ticks, dimensions, FPS and budget.
 
 ### Runtime Options
 

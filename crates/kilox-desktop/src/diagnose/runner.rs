@@ -49,7 +49,7 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
     );
 
     let jar_display = config.jar_path.to_string_lossy();
-    let mut runtime = match open_runtime_detailed(&OpenRuntimeParams {
+    let params = OpenRuntimeParams {
         jar_bytes: &jar_bytes,
         jad_bytes: jad_bytes.as_deref(),
         jar_display_name: &jar_display,
@@ -59,7 +59,8 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
         height: config.height,
         limits: config.limits,
         device_profile: config.device_profile,
-    }) {
+    };
+    let (mut runtime, jad_digest) = match open_runtime_detailed(&params) {
         Ok(rt) => rt,
         Err(detail) => {
             let mut report = DiagnosisReport {
@@ -101,6 +102,20 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
         }
     };
 
+    let clock_ms = InputRecording::clock(config.replay.as_ref());
+    if let Some(rec) = &config.replay {
+        let initial =
+            crate::replay::InitialState::new(&params, jad_digest, clock_ms, config.step_budget);
+        rec.validate(
+            &runtime,
+            &initial,
+            (config.width, config.height),
+            config.fps,
+            config.ticks,
+            false,
+        )?;
+    }
+    let mut replayer = config.replay.clone().map(InputReplayer::new);
     if !config.trace_mask.is_empty() {
         runtime.set_trace_mask(config.trace_mask, DIAGNOSE_TRACE_CAPACITY);
     }
@@ -108,7 +123,7 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
     session.set_trace_console_mirror(false);
     let mut collected_trace: Vec<TraceEvent> = Vec::new();
     let boot_started = Instant::now();
-    if let Err(fault) = session.boot_detailed(config.step_budget) {
+    if let Err(fault) = session.boot_detailed(config.step_budget, clock_ms) {
         session.flush_diagnostics();
         collected_trace.extend(session.runtime_mut().drain_trace_events());
         let trace_dropped = session.runtime().trace_dropped_count();
@@ -172,11 +187,6 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
     let mut runtime_fault: Option<FaultSummary> = None;
     let mut timed_out = false;
     let mut exited_cleanly = false;
-
-    let mut replayer = match &config.replay_path {
-        Some(path) => Some(InputReplayer::new(InputRecording::load(path)?)),
-        None => None,
-    };
 
     for tick in 0..config.ticks {
         if total_started.elapsed() >= timeout {

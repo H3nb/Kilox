@@ -195,8 +195,6 @@ fn cli_command_parses_sweep_subcommand_and_run_console_options() {
             "exceptions,probes",
             "--record",
             "take1.krec.json",
-            "--replay",
-            "golden.krec.json",
             "--dump-png",
             "frame.png",
         ]
@@ -211,8 +209,20 @@ fn cli_command_parses_sweep_subcommand_and_run_console_options() {
                 TraceMask::EXCEPTIONS.union(TraceMask::PROBES)
             );
             assert_eq!(cfg.record_path, Some(PathBuf::from("take1.krec.json")));
-            assert_eq!(cfg.replay_path, Some(PathBuf::from("golden.krec.json")));
             assert_eq!(cfg.dump_png, Some(PathBuf::from("frame.png")));
+            let cfg = RunConfig::parse(
+                [
+                    "demo.jar",
+                    "--smoke-ticks",
+                    "6",
+                    "--replay",
+                    "golden.krec.json",
+                ]
+                .map(str::to_owned),
+            )
+            .expect("replay should parse")
+            .expect("run config");
+            assert_eq!(cfg.replay_path, Some(PathBuf::from("golden.krec.json")));
         }
         other => panic!("expected Run command, got {other:?}"),
     }

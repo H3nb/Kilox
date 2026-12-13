@@ -29,8 +29,11 @@ pub struct OpenRuntimeParams<'a> {
 }
 
 /// Opens and configures a `MidletRuntime` without booting guest bytecode yet.
+#[cfg(test)]
 pub fn open_runtime(params: &OpenRuntimeParams<'_>) -> Result<MidletRuntime, String> {
-    open_runtime_detailed(params).map_err(|detail| detail.message)
+    open_runtime_detailed(params)
+        .map(|(rt, _)| rt)
+        .map_err(|detail| detail.message)
 }
 
 /// Returns true when a paired sibling `.jad` failed descriptor parsing or
@@ -55,7 +58,8 @@ fn should_retry_without_jad(err: &MidletError) -> bool {
 /// signature (for sweep bucketing & AI triage) and the full error message.
 pub fn open_runtime_detailed(
     params: &OpenRuntimeParams<'_>,
-) -> Result<MidletRuntime, LoadErrorDetail> {
+) -> Result<(MidletRuntime, Option<String>), LoadErrorDetail> {
+    let mut effective_jad = params.jad_bytes.filter(|_| params.main_class.is_none());
     let make_surface = || {
         Surface::new(params.width, params.height, 0xff00_0000).map_err(|err| LoadErrorDetail {
             signature: "InvalidDimensions".to_owned(),
@@ -84,6 +88,7 @@ pub fn open_runtime_detailed(
         && params.jad_bytes.is_some()
         && result.as_ref().is_err_and(should_retry_without_jad)
     {
+        effective_jad = None;
         let fallback_surface = make_surface()?;
         result = MidletRuntime::new_from_package_with_limits(
             params.jar_bytes,
@@ -117,7 +122,7 @@ pub fn open_runtime_detailed(
     })?;
     runtime.set_device_profile(params.device_profile);
     runtime.set_aac_playback_supported(true);
-    Ok(runtime)
+    Ok((runtime, effective_jad.map(crate::save::content_digest)))
 }
 
 /// Classifies a package/preparation `MidletError` into a compact, actionable

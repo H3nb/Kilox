@@ -12,9 +12,12 @@ use crate::config::Renderer;
 use crate::diagnostics::ConsoleChannel;
 use crate::keymap::DesktopKey;
 use crate::library::{DesktopPrefs, GameProfileConfig};
+use crate::replay::{InitialState, InputRecorder, InputRecording, InputReplayer};
 use crate::save;
+
 use crate::session::{
-    extract_suite_metadata, open_runtime, read_jar_bounded, DesktopSession, OpenRuntimeParams,
+    extract_suite_metadata, open_runtime_detailed, read_jar_bounded, DesktopSession,
+    OpenRuntimeParams,
 };
 
 use super::dev_panels::DevPanelsState;
@@ -22,6 +25,12 @@ use super::library_view::LibraryViewState;
 use super::player_view::ActivePlayer;
 use super::renderer::GpuHostContext;
 use super::sweep_view::SweepViewState;
+
+pub(super) enum InputMode {
+    Live,
+    Record,
+    Replay(Box<InputRecording>),
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ActiveTab {
@@ -78,6 +87,16 @@ impl KiloxGuiApp {
         jad_path: Option<PathBuf>,
         override_cfg: Option<GameProfileConfig>,
     ) {
+        self.launch_with_inputs(jar_path, jad_path, override_cfg, InputMode::Live)
+    }
+
+    pub(super) fn launch_with_inputs(
+        &mut self,
+        jar_path: PathBuf,
+        jad_path: Option<PathBuf>,
+        override_cfg: Option<GameProfileConfig>,
+        mode: InputMode,
+    ) {
         let game_cfg = override_cfg.unwrap_or_else(|| self.prefs.game_config_for(&jar_path));
         let run_cfg = game_cfg.to_run_config(
             jar_path.clone(),
@@ -114,7 +133,7 @@ impl KiloxGuiApp {
         });
 
         let jar_display = jar_path.to_string_lossy();
-        let mut runtime = match open_runtime(&OpenRuntimeParams {
+        let params = OpenRuntimeParams {
             jar_bytes: &jar_bytes,
             jad_bytes: jad_bytes.as_deref(),
             jar_display_name: &jar_display,
@@ -124,14 +143,16 @@ impl KiloxGuiApp {
             height: run_cfg.height,
             limits: run_cfg.limits,
             device_profile: run_cfg.device_profile,
-        }) {
+        };
+        let (mut runtime, jad_digest) = match open_runtime_detailed(&params) {
             Ok(rt) => rt,
             Err(err) => {
-                self.launch_error = Some(err);
+                self.launch_error = Some(err.message);
                 return;
             }
         };
 
+        let mut gpu_scale = None;
         let mut resident_screen: Option<PublishedScreen> = None;
         let render_backend_label = if run_cfg.renderer_3d == Renderer::Gpu {
             let requested_scale = run_cfg.scale_3d.unwrap_or(1);
@@ -152,6 +173,7 @@ impl KiloxGuiApp {
                     .unwrap_or(1)
                     .max(1);
                 let scale = requested_scale.min(max_scale);
+                gpu_scale = Some(scale);
                 let mut renderer = if scale == 1 {
                     probe
                 } else {
@@ -190,6 +212,7 @@ impl KiloxGuiApp {
                     )
                 }
             } else {
+                gpu_scale = Some(requested_scale);
                 if let Err(err) = crate::gpu_3d::install(&mut runtime, requested_scale) {
                     self.launch_error = Some(err);
                     return;
@@ -199,7 +222,29 @@ impl KiloxGuiApp {
         } else {
             "CPU / Software".to_owned()
         };
-        save::attach_record_slot(&mut runtime, &run_cfg);
+        // Release the previous slot lock before reloading the same suite.
+        self.player = None;
+        let rms = save::attach_record_slot(&mut runtime, &run_cfg);
+        let replay = match &mode {
+            InputMode::Replay(rec) => Some(rec.as_ref()),
+            _ => None,
+        };
+        let clock_ms = InputRecording::clock(replay);
+        let mut initial = InitialState::new(&params, jad_digest, clock_ms, run_cfg.step_budget);
+        initial.rms = rms;
+        initial.gpu_scale = gpu_scale;
+        if let Some(rec) = replay {
+            let _ = rec.validate(
+                &runtime,
+                &initial,
+                (run_cfg.width, run_cfg.height),
+                run_cfg.fps,
+                rec.total_ticks,
+                false,
+            );
+        }
+        let recorder = matches!(mode, InputMode::Record)
+            .then(|| InputRecorder::new(InputRecording::start(&run_cfg, &runtime, initial)));
 
         let mut session = DesktopSession::from_runtime(runtime, false);
         session.diagnostics_mut().push(
@@ -211,7 +256,10 @@ impl KiloxGuiApp {
             ),
         );
 
-        let boot_err = session.boot(run_cfg.step_budget).err();
+        let boot_err = session
+            .boot_detailed(run_cfg.step_budget, clock_ms)
+            .err()
+            .map(|fault| fault.message);
         let audio = match DesktopAudio::start(&run_cfg) {
             Ok(sink) => sink,
             Err(err) => {
@@ -234,6 +282,18 @@ impl KiloxGuiApp {
             audio,
             resident_screen,
         );
+        if let Some(rec) = recorder {
+            active.recorder = Some(rec);
+            active.status_toast = Some("Recording inputs from tick 0...".to_owned());
+        }
+        if let InputMode::Replay(rec) = mode {
+            active.status_toast = Some(format!(
+                "Replaying {} ticks ({} events) from tick 0...",
+                rec.total_ticks,
+                rec.events.len()
+            ));
+            active.replayer = Some(InputReplayer::new(*rec));
+        }
         if let Some(err) = boot_err {
             active.fault_banner = Some(err);
             active.paused = true;

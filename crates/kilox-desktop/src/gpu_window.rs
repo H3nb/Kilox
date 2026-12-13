@@ -17,7 +17,7 @@ use kilox::session::MidletRuntime;
 use winit::event_loop::EventLoop;
 
 use crate::{
-    audio::DesktopAudio, config::RunConfig, replay::InputRecorder, runtime_log::RuntimeLog, save,
+    audio::DesktopAudio, config::RunConfig, replay::InputRecorder, runtime_log::RuntimeLog,
     session::surface_frame_hash,
 };
 
@@ -52,6 +52,8 @@ pub(super) fn run(
     runtime: &mut MidletRuntime,
     config: &RunConfig,
     log: &mut RuntimeLog,
+    clock_ms: i64,
+    recorder: Option<InputRecorder>,
 ) -> Result<(), WindowError> {
     let event_loop = EventLoop::new().map_err(WindowError::EventLoop)?;
     let title_base = config
@@ -60,15 +62,6 @@ pub(super) fn run(
         .and_then(|name| name.to_str())
         .unwrap_or("MIDlet");
     let now = Instant::now();
-    let recorder = config.record_path.as_ref().map(|_| {
-        InputRecorder::new(
-            Some(title_base.to_owned()),
-            Some(save::digest_hex(runtime.package_digest())),
-            config.width,
-            config.height,
-            config.fps,
-        )
-    });
     let mut app = App {
         runtime,
         config,
@@ -89,6 +82,7 @@ pub(super) fn run(
         command_keys: BTreeSet::new(),
         mouse: None,
         pointer: PointerCapture::default(),
+        clock_ms,
         recorder,
     };
     event_loop
@@ -97,8 +91,8 @@ pub(super) fn run(
     if let (Some(path), Some(rec)) = (&config.record_path, app.recorder) {
         let hash = app
             .runtime
-            .session()
-            .presented_surface()
+            .read_presented_surface()
+            .map_err(|e| WindowError::Guest(format!("frame readback failed: {e:?}")))?
             .map(surface_frame_hash);
         let recording = rec.finish(hash);
         recording.save(path).map_err(WindowError::Guest)?;

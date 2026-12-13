@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use super::*;
+use crate::config::RunConfig;
+use crate::runner;
+
+fn config(name: &str, flags: &[&str]) -> RunConfig {
+    let jar = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures")
+        .join(name);
+    RunConfig::parse(
+        std::iter::once(jar.to_string_lossy().into_owned()).chain(
+            [
+                "--no-save",
+                "--smoke-ticks",
+                "6",
+                "--width",
+                "32",
+                "--height",
+                "32",
+            ]
+            .into_iter()
+            .chain(flags.iter().copied())
+            .map(str::to_owned),
+        ),
+    )
+    .unwrap()
+    .unwrap()
+}
+
+#[test]
+fn replay_smoke_saves_even_without_input_and_propagates_write_errors() {
+    let path = std::env::temp_dir().join(format!("kilox-smoke-{}.json", std::process::id()));
+    let mut cfg = config("wall-clock-midlet.jar", &[]);
+    cfg.record_path = Some(path.clone());
+    runner::run(&cfg).unwrap();
+    let rec = InputRecording::load(&path).unwrap();
+    fs::remove_file(&path).unwrap();
+    assert_eq!(rec.total_ticks, 6);
+    assert!(rec.events.is_empty());
+    assert!(rec.expected_final_frame_hash.is_some());
+    cfg.record_path = Some(std::env::temp_dir());
+    assert!(runner::run(&cfg).unwrap_err().contains("write replay"));
+}
+
+#[test]
+fn replay_records_only_completed_ticks_when_guest_exits() {
+    let path = std::env::temp_dir().join(format!("kilox-exit-{}.json", std::process::id()));
+    let mut cfg = config(
+        "midlet-notifications.jar",
+        &["--class", "MidletNotifyFailureProof"],
+    );
+    cfg.record_path = Some(path.clone());
+    runner::run(&cfg).unwrap();
+    let rec = InputRecording::load(&path).unwrap();
+    assert_eq!(rec.total_ticks, 1);
+    cfg.record_path = None;
+    cfg.replay_path = Some(path.clone());
+    cfg.replay_strict = true;
+    InputRecording {
+        total_ticks: 6,
+        ..rec.clone()
+    }
+    .save(&path)
+    .unwrap();
+    assert!(runner::run(&cfg).unwrap_err().contains("tick mismatch"));
+    fs::remove_file(path).unwrap();
+    assert!(rec.total_ticks < 6);
+    assert!(rec.expected_final_frame_hash.is_some());
+}
+
+pub(super) fn example() -> InputRecording {
+    let cfg = config("wall-clock-midlet.jar", &[]);
+    let jar = fs::read(&cfg.jar_path).unwrap();
+    let params = crate::session::OpenRuntimeParams {
+        jar_bytes: &jar,
+        jad_bytes: None,
+        jar_display_name: "test",
+        midlet_number: 1,
+        main_class: None,
+        width: 32,
+        height: 32,
+        limits: cfg.limits,
+        device_profile: cfg.device_profile,
+    };
+    let rt = crate::session::open_runtime(&params).unwrap();
+    InputRecording::start(
+        &cfg,
+        &rt,
+        InitialState::new(&params, None, 12345, cfg.step_budget),
+    )
+}
+
+#[test]
+fn replay_strict_checks_prerequisites_and_final_frame() {
+    let path = std::env::temp_dir().join(format!("kilox-strict-{}.json", std::process::id()));
+    let mut cfg = config("wall-clock-midlet.jar", &[]);
+    cfg.record_path = Some(path.clone());
+    runner::run(&cfg).unwrap();
+    let rec = InputRecording::load(&path).unwrap();
+    assert_eq!(
+        rec.initial.as_ref().unwrap().rms,
+        crate::save::InitialRms::Disabled
+    );
+    cfg.record_path = None;
+    cfg.replay_path = Some(path.clone());
+    cfg.replay_strict = true;
+    runner::run(&cfg).unwrap();
+    for flag in [
+        ["--heap-objects", "1000"],
+        ["--budget", "800"],
+        ["--device", "generic"],
+        ["--width", "64"],
+        ["--fps", "30"],
+    ] {
+        let mut other = config("wall-clock-midlet.jar", &flag);
+        other.replay_path = cfg.replay_path.clone();
+        other.replay_strict = true;
+        assert!(runner::run(&other).unwrap_err().contains("mismatch"));
+    }
+    for (message, mutated) in [
+        (
+            "digest",
+            InputRecording {
+                package_digest: None,
+                ..rec.clone()
+            },
+        ),
+        (
+            "missing expected",
+            InputRecording {
+                expected_final_frame_hash: None,
+                ..rec.clone()
+            },
+        ),
+        (
+            "frame hash mismatch",
+            InputRecording {
+                expected_final_frame_hash: Some(rec.expected_final_frame_hash.unwrap() ^ 1),
+                ..rec.clone()
+            },
+        ),
+        (
+            "v1",
+            InputRecording {
+                schema_version: 1,
+                ..rec.clone()
+            },
+        ),
+        (
+            "missing initial",
+            InputRecording {
+                initial: None,
+                ..rec.clone()
+            },
+        ),
+    ] {
+        mutated.save(&path).unwrap();
+        assert!(runner::run(&cfg).unwrap_err().contains(message));
+    }
+    fs::write(&path, b"{").unwrap();
+    assert!(runner::run(&cfg).unwrap_err().contains("parse replay"));
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn replay_rejects_conflicting_flags() {
+    for args in [
+        vec!["--replay-strict"],
+        vec!["--replay", "x"],
+        vec!["--smoke-ticks", "1", "--record", "a", "--replay", "b"],
+    ] {
+        assert!(RunConfig::parse(std::iter::once("a.jar").chain(args).map(str::to_owned)).is_err());
+    }
+}
+
+#[test]
+fn replay_dispatches_input_only_when_due_in_stable_order() {
+    let cfg = config("wall-clock-midlet.jar", &[]);
+    let jar = fs::read(&cfg.jar_path).unwrap();
+    let rt = crate::session::open_runtime(&crate::session::OpenRuntimeParams {
+        jar_bytes: &jar,
+        jad_bytes: None,
+        jar_display_name: "test",
+        midlet_number: 1,
+        main_class: None,
+        width: 32,
+        height: 32,
+        limits: cfg.limits,
+        device_profile: cfg.device_profile,
+    })
+    .unwrap();
+    let mut session = DesktopSession::from_runtime(rt, false);
+    let mut input = example();
+    input.total_ticks = 3;
+    input.events = vec![
+        RecordedInputEvent {
+            tick: 2,
+            kind: RecordedEventKind::KeyPress { code: 42 },
+        },
+        RecordedInputEvent {
+            tick: 1,
+            kind: RecordedEventKind::KeyPress { code: -5 },
+        },
+        RecordedInputEvent {
+            tick: 1,
+            kind: RecordedEventKind::KeyRelease { code: -5 },
+        },
+    ];
+    let path = std::env::temp_dir().join(format!("kilox-events-{}.json", std::process::id()));
+    input.save(&path).unwrap();
+    let mut player = InputReplayer::new(InputRecording::load(&path).unwrap());
+    fs::remove_file(path).unwrap();
+    assert_eq!(player.apply_tick(0, &mut session), 0);
+    assert_eq!(player.apply_tick(1, &mut session), 2);
+    assert_eq!(
+        session
+            .runtime()
+            .session()
+            .timeline()
+            .ready_input()
+            .unwrap()
+            .key,
+        KeyInput::Pressed(-5)
+    );
+    assert_eq!(player.apply_tick(1, &mut session), 0);
+    assert_eq!(player.apply_tick(2, &mut session), 1);
+}

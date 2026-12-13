@@ -19,7 +19,9 @@ use serde::{Deserialize, Serialize};
 use super::faults::{extract_fault_summary, lifecycle_fault, FaultSummary};
 use super::STARTUP_TICKS_LIMIT;
 
-pub use crate::package_open::{open_runtime, open_runtime_detailed, OpenRuntimeParams};
+#[cfg(test)]
+pub use crate::package_open::open_runtime;
+pub use crate::package_open::{open_runtime_detailed, OpenRuntimeParams};
 
 /// Lightweight suite metadata read from `META-INF/MANIFEST.MF` (with optional JAD).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,14 +93,15 @@ pub fn extract_suite_metadata(jar_bytes: &[u8], limits: ArchiveLimits) -> SuiteM
     }
 }
 
-/// Seeds the guest wall clock from host Unix time and executes the MIDlet
+/// Seeds the guest wall clock and executes the MIDlet
 /// constructor plus initial `startApp()` slice, returning a structured fault
 /// summary on failure.
 pub fn boot_midlet_detailed(
     runtime: &mut MidletRuntime,
     budget: usize,
+    clock_ms: i64,
 ) -> Result<(), FaultSummary> {
-    seed_wall_clock(runtime);
+    runtime.set_wall_clock_millis(clock_ms);
 
     // 1. Run constructor until MIDlet reaches initial Paused state.
     for _ in 0..STARTUP_TICKS_LIMIT {
@@ -163,10 +166,11 @@ pub fn boot_midlet_detailed(
     Ok(())
 }
 
-/// Seeds the guest wall clock from host Unix time and executes the MIDlet
+/// Seeds the guest wall clock and executes the MIDlet
 /// constructor plus initial `startApp()` slice.
+#[cfg(all(feature = "gui", test))]
 pub fn boot_midlet(runtime: &mut MidletRuntime, budget: usize) -> Result<(), String> {
-    boot_midlet_detailed(runtime, budget).map_err(|fault| fault.message)
+    boot_midlet_detailed(runtime, budget, host_clock_ms()).map_err(|fault| fault.message)
 }
 
 pub fn scale_nanos(elapsed_nanos: u64, speed_multiplier: f32) -> u64 {
@@ -277,10 +281,10 @@ pub fn visible_command_labels(runtime: &MidletRuntime) -> Vec<String> {
         .collect()
 }
 
-pub fn seed_wall_clock(runtime: &mut MidletRuntime) {
-    if let Ok(duration) = SystemTime::now().duration_since(UNIX_EPOCH) {
-        if let Ok(millis) = i64::try_from(duration.as_millis()) {
-            runtime.set_wall_clock_millis(millis);
-        }
-    }
+pub fn host_clock_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|duration| i64::try_from(duration.as_millis()).ok())
+        .unwrap_or_default()
 }

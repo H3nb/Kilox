@@ -73,6 +73,7 @@ pub struct RunConfig {
     #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
     pub record_path: Option<PathBuf>,
     pub replay_path: Option<PathBuf>,
+    pub replay_strict: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -191,8 +192,9 @@ pub fn usage() -> &'static str {
        --dump-png <path>    Save the final screen frame as a PNG image\n\
        --console            Stream guest System.out and System.err live to the terminal\n\
        --trace <cats>       Opt-in VM diagnostic trace (all|exceptions|probes|api|lcdui|media|rms|net|3d)\n\
-       --record <path>      Record inputs from software window to a .krec.json replay file\n\
-       --replay <path>      Replay deterministic inputs from a .krec.json file\n\
+       --record <path>      Record window or headless ticks to .krec.json\n\
+       --replay <path>      Replay .krec.json with --smoke-ticks\n\
+       --replay-strict      Fail on incomplete data, input, tick or hash mismatch\n\
        --log <path>         Create a runtime log with periodic guest thread snapshots\n\
        -h, --help           Show this help message\n\
      \n\
@@ -250,6 +252,7 @@ impl RunConfig {
         let mut console = false;
         let mut trace_mask = TraceMask::EMPTY;
         let mut record_path: Option<PathBuf> = None;
+        let mut replay_strict = false;
         let mut replay_path: Option<PathBuf> = None;
 
         while let Some(arg) = iter.next() {
@@ -396,6 +399,7 @@ impl RunConfig {
                     let value = next_value(&mut iter, "--record")?;
                     record_path = Some(PathBuf::from(value));
                 }
+                "--replay-strict" => replay_strict = true,
                 "--replay" => {
                     let value = next_value(&mut iter, "--replay")?;
                     replay_path = Some(PathBuf::from(value));
@@ -454,12 +458,22 @@ impl RunConfig {
             trace_mask,
             record_path,
             replay_path,
+            replay_strict,
         };
         config.validate_window_options()?;
         Ok(Some(config))
     }
 
     fn validate_window_options(&self) -> Result<(), String> {
+        if self.record_path.is_some() && self.replay_path.is_some() {
+            return Err("--record conflicts with --replay".to_owned());
+        }
+        if self.replay_strict && self.replay_path.is_none() {
+            return Err("--replay-strict requires --replay".to_owned());
+        }
+        if self.replay_path.is_some() && self.smoke_ticks.is_none() {
+            return Err("--replay requires --smoke-ticks".to_owned());
+        }
         if self.scale_3d.is_some() && self.renderer_3d != Renderer::Gpu {
             return Err("--3d-scale requires --3d gpu".to_owned());
         }

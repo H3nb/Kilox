@@ -60,6 +60,7 @@ pub(super) struct App<'a> {
     pub(super) command_keys: BTreeSet<i32>,
     pub(super) mouse: Option<PhysicalPosition<f64>>,
     pub(super) pointer: PointerCapture,
+    pub(super) clock_ms: i64,
     pub(super) recorder: Option<InputRecorder>,
 }
 
@@ -98,7 +99,8 @@ impl App<'_> {
             )?;
             if let Some(renderer) = renderer {
                 self.runtime.set_renderer_3d(Box::new(renderer));
-                boot_with_log(self.runtime, config, self.log).map_err(WindowError::Guest)?;
+                boot_with_log(self.runtime, config, self.log, self.clock_ms)
+                    .map_err(WindowError::Guest)?;
             }
 
             self.window = Some((window, surface));
@@ -122,12 +124,21 @@ impl App<'_> {
                     .poll_delivery(self.runtime)
                     .map_err(WindowError::Audio)?;
             }
-            drive_window_frame(
-                self.runtime,
-                self.config.step_budget,
-                &mut self.last_tick,
-                self.frame_interval * 5 / 6,
-            )
+            if self.recorder.is_some() {
+                self.runtime
+                    .drive(
+                        1_000_000_000 / u64::from(self.config.fps),
+                        self.config.step_budget,
+                    )
+                    .map(|_| ())
+            } else {
+                drive_window_frame(
+                    self.runtime,
+                    self.config.step_budget,
+                    &mut self.last_tick,
+                    self.frame_interval * 5 / 6,
+                )
+            }
             .map_err(|err| {
                 WindowError::Guest(format_runtime_error(
                     "MIDlet stopped with fault",
@@ -218,7 +229,12 @@ impl App<'_> {
                     self.recorder.as_mut(),
                 );
             } else if event.repeat && !self.paused && self.held_keys.contains(&key) {
-                dispatch_key_repeat(self.runtime, key, &self.command_keys);
+                dispatch_key_repeat(
+                    self.runtime,
+                    key,
+                    &self.command_keys,
+                    self.recorder.as_mut(),
+                );
             }
         }
         Ok(())

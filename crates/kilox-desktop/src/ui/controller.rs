@@ -10,12 +10,11 @@ use winit::keyboard::KeyCode;
 use crate::diagnostics::ConsoleChannel;
 use crate::gpu_window::input::map_key as map_winit_key;
 use crate::keymap::{key_transition, map_key, softkey_slot};
-use crate::replay::InputReplayer;
 use crate::session::{
     format_runtime_error, surface_frame_hash, MAX_SPEED_MULTIPLIER, MIN_SPEED_MULTIPLIER,
 };
 
-use super::app::{ActiveTab, KiloxGuiApp};
+use super::app::{ActiveTab, InputMode, KiloxGuiApp};
 use super::library_view::LibraryAction;
 use super::player_view::PlayerAction;
 use super::renderer::{GpuHostContext, GuiController};
@@ -122,7 +121,7 @@ impl GuiController for KiloxGuiApp {
             self.last_vm_tick = now;
             player
                 .session
-                .step_single_frame_budgeted(player.fps, player.step_budget, work_budget)
+                .step_replay_frame(player.fps, player.step_budget)
         } else {
             player.session.drive_frame_budgeted(
                 player.step_budget,
@@ -143,9 +142,10 @@ impl GuiController for KiloxGuiApp {
                         let expected = rep.recording().expected_final_frame_hash;
                         let actual = player
                             .session
-                            .runtime()
-                            .session()
-                            .presented_surface()
+                            .runtime_mut()
+                            .read_presented_surface()
+                            .ok()
+                            .flatten()
                             .map(surface_frame_hash);
                         let msg = match (expected, actual) {
                             (Some(exp), Some(act)) if exp == act => {
@@ -332,29 +332,10 @@ impl GuiController for KiloxGuiApp {
                                 self.launch_midlet(jar, jad, Some(new_cfg));
                             }
                         }
-                        Some(PlayerAction::StartRecordingFresh) => {
-                            if let Some(p) = &self.player {
-                                let jar = p.jar_path.clone();
-                                let jad = p.jad_path.clone();
-                                self.launch_midlet(jar, jad, None);
-                                if let Some(fresh) = &mut self.player {
-                                    fresh.start_recording();
-                                }
-                            }
-                        }
-                        Some(PlayerAction::StartReplay(recording)) => {
-                            if let Some(p) = &self.player {
-                                let jar = p.jar_path.clone();
-                                let jad = p.jad_path.clone();
-                                let total = recording.total_ticks;
-                                let evs = recording.events.len();
-                                self.launch_midlet(jar, jad, None);
-                                if let Some(fresh) = &mut self.player {
-                                    fresh.replayer = Some(InputReplayer::new(recording));
-                                    fresh.status_toast = Some(format!(
-                                        "Replaying {total} ticks ({evs} events) from tick 0..."
-                                    ));
-                                }
+                        Some(action @ (PlayerAction::StartRecordingFresh | PlayerAction::StartReplay(_))) => {
+                            if let Some(p)=&self.player {
+                                let mode=if let PlayerAction::StartReplay(rec)=action {InputMode::Replay(rec)}else{InputMode::Record};
+                                self.launch_with_inputs(p.jar_path.clone(),p.jad_path.clone(),None,mode);
                             }
                         }
                         Some(PlayerAction::ToggleMute) => self.toggle_mute(),
@@ -476,7 +457,7 @@ impl GuiController for KiloxGuiApp {
         };
         if repeat {
             if let Some(midp_code) = map_key(key).filter(|c| !self.command_keys.contains(c)) {
-                player.session.enqueue_key(KeyInput::Repeated(midp_code));
+                player.send_key(KeyInput::Repeated(midp_code));
             }
             return;
         }

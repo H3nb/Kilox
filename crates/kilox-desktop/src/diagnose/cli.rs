@@ -30,7 +30,7 @@ pub struct DiagnoseConfig {
     pub device_profile: DeviceProfile,
     pub limits: MidletLimits,
     pub input_macro: InputMacro,
-    pub replay_path: Option<PathBuf>,
+    pub replay: Option<InputRecording>,
     pub frames_at: Vec<u32>,
     pub out_dir: Option<PathBuf>,
     pub json_stdout: bool,
@@ -55,7 +55,7 @@ pub fn diagnose_usage() -> &'static str {
        --timeout-ms <ms>      Wall-clock timeout in ms (default: 20000)\n\
        --device <profile>     k800i | generic | nokia-s40 | nokia-touch | siemens (default: k800i)\n\
        --input <macro>        Scripted input schedule, e.g. '30:fire,60:down,90:soft1'\n\
-       --replay <path>        Deterministic .krec.json input recording to replay\n\
+       --replay <path>        Replay .krec.json using its initial clock and tick count\n\
        --frames-at <list>     Comma-separated ticks to capture (default: 1,30,60,120,180)\n\
        --out-dir <dir>        Write diagnosis.json, frame_NNNN.png, and contact_sheet.png\n\
        --json                 Print full JSON diagnosis to stdout\n\
@@ -76,10 +76,10 @@ where
     let mut main_class: Option<String> = None;
     let mut ticks = DEFAULT_DIAGNOSE_TICKS;
     let mut ticks_explicit = false;
-    let mut fps = DEFAULT_FPS;
-    let mut width = DEFAULT_WIDTH;
-    let mut height = DEFAULT_HEIGHT;
-    let mut step_budget = DEFAULT_STEP_BUDGET;
+    let mut fps = None;
+    let mut width = None;
+    let mut height = None;
+    let mut step_budget = None;
     let mut timeout_ms = DEFAULT_DIAGNOSE_TIMEOUT_MS;
     let mut device_profile = DeviceProfile::SonyEricssonK800i;
     let defaults = MidletLimits::frontend_defaults();
@@ -111,11 +111,37 @@ where
                 ticks = parse_range_u32(&next_value(&mut iter, &arg)?, &arg, 1, 100_000)?;
                 ticks_explicit = true;
             }
-            "--fps" => fps = parse_range_u32(&next_value(&mut iter, &arg)?, &arg, 1, 120)?,
-            "--width" => width = parse_range_u32(&next_value(&mut iter, &arg)?, &arg, 1, 1024)?,
-            "--height" => height = parse_range_u32(&next_value(&mut iter, &arg)?, &arg, 1, 1024)?,
+            "--fps" => {
+                fps = Some(parse_range_u32(
+                    &next_value(&mut iter, &arg)?,
+                    &arg,
+                    1,
+                    120,
+                )?)
+            }
+            "--width" => {
+                width = Some(parse_range_u32(
+                    &next_value(&mut iter, &arg)?,
+                    &arg,
+                    1,
+                    1024,
+                )?)
+            }
+            "--height" => {
+                height = Some(parse_range_u32(
+                    &next_value(&mut iter, &arg)?,
+                    &arg,
+                    1,
+                    1024,
+                )?)
+            }
             "--budget" => {
-                step_budget = parse_range_usize(&next_value(&mut iter, &arg)?, &arg, 100, 65_536)?
+                step_budget = Some(parse_range_usize(
+                    &next_value(&mut iter, &arg)?,
+                    &arg,
+                    100,
+                    65_536,
+                )?)
             }
             "--timeout-ms" => {
                 let raw = next_value(&mut iter, &arg)?;
@@ -184,16 +210,34 @@ where
         }
     }
 
-    if !ticks_explicit {
-        if let Some(path) = &replay_path {
-            if let Ok(rec) = InputRecording::load(path) {
-                if rec.total_ticks > 0 {
-                    ticks = rec.total_ticks;
-                }
+    let replay = replay_path
+        .as_deref()
+        .map(InputRecording::load)
+        .transpose()?;
+    if let Some(rec) = &replay {
+        if !input_macro.steps.is_empty() {
+            return Err("--input conflicts with --replay".to_owned());
+        }
+        if !ticks_explicit {
+            if rec.total_ticks > 100_000 {
+                return Err("replay exceeds diagnose tick limit".to_owned());
             }
+            ticks = rec.total_ticks;
         }
     }
 
+    let defaults = replay.as_ref().filter(|r| r.schema_version > 1);
+    let width = width.unwrap_or_else(|| defaults.map_or(DEFAULT_WIDTH, |r| r.width));
+    let height = height.unwrap_or_else(|| defaults.map_or(DEFAULT_HEIGHT, |r| r.height));
+    let fps = fps.unwrap_or_else(|| defaults.map_or(DEFAULT_FPS, |r| r.fps));
+    let step_budget = step_budget.unwrap_or_else(|| {
+        defaults
+            .and_then(|r| r.initial.as_ref())
+            .map_or(DEFAULT_STEP_BUDGET, |s| s.step_budget)
+    });
+    if width > 1024 || height > 1024 || fps > 120 || !(100..=65_536).contains(&step_budget) {
+        return Err("replay exceeds diagnose configuration limits".to_owned());
+    }
     let frames_at = frames_at.unwrap_or_else(|| {
         let mut defaults: Vec<u32> = [1, 30, 60, 120, ticks]
             .into_iter()
@@ -219,7 +263,7 @@ where
         device_profile,
         limits: MidletLimits { archive, heap },
         input_macro,
-        replay_path,
+        replay,
         frames_at,
         out_dir,
         json_stdout,

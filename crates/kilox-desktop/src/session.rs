@@ -23,13 +23,17 @@ use crate::diagnostics::{capture_telemetry, ConsoleChannel, DiagnosticsHub, Tele
 mod boot;
 mod faults;
 
+#[cfg(all(feature = "gui", test))]
+pub use boot::boot_midlet;
 #[cfg(any(feature = "wgpu", test))]
 pub use boot::drive_runtime_frame_budgeted;
+#[cfg(test)]
+pub use boot::open_runtime;
 #[allow(unused_imports)]
 pub use boot::{
-    boot_midlet, boot_midlet_detailed, enqueue_pointer, extract_suite_metadata, open_runtime,
-    open_runtime_detailed, read_jar_bounded, scale_nanos, seed_wall_clock,
-    try_activate_softkey_command, visible_command_labels, OpenRuntimeParams, SuiteMetadata,
+    boot_midlet_detailed, enqueue_pointer, extract_suite_metadata, host_clock_ms,
+    open_runtime_detailed, read_jar_bounded, scale_nanos, try_activate_softkey_command,
+    visible_command_labels, OpenRuntimeParams, SuiteMetadata,
 };
 pub(crate) use faults::lifecycle_fault;
 pub use faults::{format_runtime_error, FaultSummary};
@@ -119,15 +123,15 @@ impl DesktopSession {
     }
 
     /// Boots the underlying runtime and records initial guest console output.
-    #[cfg(any(feature = "gui", test))]
+    #[cfg(test)]
     pub fn boot(&mut self, step_budget: usize) -> Result<(), String> {
-        self.boot_detailed(step_budget)
+        self.boot_detailed(step_budget, host_clock_ms())
             .map_err(|fault| fault.message)
     }
 
     /// Boots the underlying runtime, returning a structured fault summary on failure.
-    pub fn boot_detailed(&mut self, step_budget: usize) -> Result<(), FaultSummary> {
-        let result = boot_midlet_detailed(&mut self.runtime, step_budget);
+    pub fn boot_detailed(&mut self, step_budget: usize, clock_ms: i64) -> Result<(), FaultSummary> {
+        let result = boot_midlet_detailed(&mut self.runtime, step_budget, clock_ms);
         self.diagnostics
             .poll_runtime(&mut self.runtime, self.mirror_trace_to_console);
         if let Err(fault) = &result {
@@ -166,6 +170,21 @@ impl DesktopSession {
             )
         })?;
         faults::lifecycle_fault(&self.runtime).map_or(Ok(stop), Err)
+    }
+
+    /// Recording and playback share the smoke runner's single fixed slice.
+    #[cfg(feature = "gui")]
+    pub fn step_replay_frame(&mut self, fps: u32, budget: usize) -> Result<u64, MidletError> {
+        let before = self.runtime.session().scheduler().executed_steps();
+        self.runtime
+            .drive(1_000_000_000 / u64::from(fps.max(1)), budget)?;
+        self.poll_diagnostics();
+        Ok(self
+            .runtime
+            .session()
+            .scheduler()
+            .executed_steps()
+            .saturating_sub(before))
     }
 
     /// Drives as many `step_budget` slices as fit inside `work_budget` (or until

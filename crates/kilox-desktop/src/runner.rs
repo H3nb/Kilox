@@ -16,17 +16,16 @@ use crate::config::{Renderer, RunConfig};
 use crate::diagnostics::{ConsoleChannel, DiagnosticsHub};
 #[cfg(feature = "wgpu")]
 use crate::keymap::{key_transition, map_key, softkey_slot, DesktopKey};
-#[cfg(feature = "wgpu")]
-use crate::replay::InputRecorder;
+use crate::replay::{InitialState, InputRecorder};
 use crate::replay::{InputRecording, InputReplayer};
 use crate::runtime_log::RuntimeLog;
 use crate::save;
 #[cfg(feature = "wgpu")]
 use crate::session::try_activate_softkey_command;
 use crate::session::{
-    boot_midlet, count_non_black_pixels, format_runtime_error, open_runtime, read_jar_bounded,
-    surface_frame_hash, visible_command_labels, write_png, write_ppm, DesktopSession,
-    OpenRuntimeParams,
+    boot_midlet_detailed, count_non_black_pixels, format_runtime_error, open_runtime_detailed,
+    read_jar_bounded, surface_frame_hash, visible_command_labels, write_png, write_ppm,
+    DesktopSession, OpenRuntimeParams,
 };
 
 pub fn run(config: &RunConfig) -> Result<(), String> {
@@ -39,6 +38,11 @@ pub fn run(config: &RunConfig) -> Result<(), String> {
 }
 
 fn run_session(config: &RunConfig, log: &mut RuntimeLog) -> Result<(), String> {
+    let replay = config
+        .replay_path
+        .as_deref()
+        .map(InputRecording::load)
+        .transpose()?;
     let jar_bytes = read_jar_bounded(&config.jar_path, config.limits.archive.archive_bytes)?;
     let jad_bytes = match &config.jad_path {
         Some(path) => Some(
@@ -49,7 +53,7 @@ fn run_session(config: &RunConfig, log: &mut RuntimeLog) -> Result<(), String> {
     };
 
     let jar_display = config.jar_path.to_string_lossy();
-    let mut runtime = open_runtime(&OpenRuntimeParams {
+    let params = OpenRuntimeParams {
         jar_bytes: &jar_bytes,
         jad_bytes: jad_bytes.as_deref(),
         jar_display_name: &jar_display,
@@ -59,7 +63,8 @@ fn run_session(config: &RunConfig, log: &mut RuntimeLog) -> Result<(), String> {
         height: config.height,
         limits: config.limits,
         device_profile: config.device_profile,
-    })?;
+    };
+    let (mut runtime, jad_digest) = open_runtime_detailed(&params).map_err(|e| e.message)?;
 
     let shared_gpu = cfg!(feature = "wgpu")
         && config.renderer_3d == Renderer::Gpu
@@ -70,7 +75,25 @@ fn run_session(config: &RunConfig, log: &mut RuntimeLog) -> Result<(), String> {
         #[cfg(not(feature = "wgpu"))]
         return Err("--3d gpu requires a build with --features wgpu".to_owned());
     }
-    save::attach_record_slot(&mut runtime, config);
+    let rms = save::attach_record_slot(&mut runtime, config);
+    let clock_ms = InputRecording::clock(replay.as_ref());
+    let mut initial = InitialState::new(&params, jad_digest, clock_ms, config.step_budget);
+    initial.rms = rms;
+    initial.gpu_scale = (config.renderer_3d == Renderer::Gpu).then(|| config.scale_3d.unwrap_or(1));
+    if let Some(rec) = &replay {
+        rec.validate(
+            &runtime,
+            &initial,
+            (config.width, config.height),
+            config.fps,
+            config.smoke_ticks.unwrap_or_default(),
+            config.replay_strict,
+        )?;
+    }
+    let recorder = config
+        .record_path
+        .as_ref()
+        .map(|_| InputRecorder::new(InputRecording::start(config, &runtime, initial)));
     if !config.trace_mask.is_empty() {
         runtime.set_trace_mask(config.trace_mask, kilox::execution::DEFAULT_TRACE_CAPACITY);
     }
@@ -78,16 +101,24 @@ fn run_session(config: &RunConfig, log: &mut RuntimeLog) -> Result<(), String> {
     let echo_console = config.console || !config.trace_mask.is_empty();
     let mut session = DesktopSession::from_runtime(runtime, echo_console);
     if !shared_gpu {
-        boot_with_log(session.runtime_mut(), config, log)?;
+        boot_with_log(session.runtime_mut(), config, log, clock_ms)?;
         session.poll_diagnostics();
     }
 
     let result = if let Some(ticks) = config.smoke_ticks {
-        run_smoke(&mut session, config, ticks, log)
+        run_smoke(
+            &mut session,
+            config,
+            ticks,
+            log,
+            replay.map(InputReplayer::new),
+            recorder,
+        )
     } else {
         #[cfg(feature = "wgpu")]
-        let window_result = crate::gpu_window::run(session.runtime_mut(), config, log)
-            .map_err(|err| err.to_string());
+        let window_result =
+            crate::gpu_window::run(session.runtime_mut(), config, log, clock_ms, recorder)
+                .map_err(|err| err.to_string());
         #[cfg(not(feature = "wgpu"))]
         let window_result: Result<(), String> = Err(
             "interactive windows require a build with --features wgpu (or pass --smoke-ticks for headless execution)"
@@ -108,8 +139,9 @@ pub(crate) fn boot_with_log(
     runtime: &mut MidletRuntime,
     config: &RunConfig,
     log: &mut RuntimeLog,
+    clock_ms: i64,
 ) -> Result<(), String> {
-    let boot = boot_midlet(runtime, config.step_budget);
+    let boot = boot_midlet_detailed(runtime, config.step_budget, clock_ms).map_err(|f| f.message);
     log.snapshot(runtime, "startup");
     boot
 }
@@ -119,11 +151,10 @@ fn run_smoke(
     config: &RunConfig,
     ticks: u32,
     log: &mut RuntimeLog,
+    mut replayer: Option<InputReplayer>,
+    mut recorder: Option<InputRecorder>,
 ) -> Result<(), String> {
-    let mut replayer = match &config.replay_path {
-        Some(path) => Some(InputReplayer::new(InputRecording::load(path)?)),
-        None => None,
-    };
+    let mut completed = 0;
     let frame_nanos = 1_000_000_000u64 / u64::from(config.fps);
     for tick in 0..ticks {
         if let Some(rep) = &mut replayer {
@@ -135,6 +166,10 @@ fn run_smoke(
                 &err,
                 session.runtime(),
             ));
+        }
+        completed = tick + 1;
+        if let Some(rec) = &mut recorder {
+            rec.advance_tick();
         }
         log.sample(session.runtime());
         if session.runtime().state() == Some(MidletState::Destroyed) {
@@ -151,20 +186,35 @@ fn run_smoke(
     let frame_hash = surface_frame_hash(surface);
     let commands = visible_command_labels(session.runtime());
     println!(
-        "Smoke run complete: ticks={ticks}, state={:?}, screen={w}x{h}, non_black_pixels={non_black}/{}, hash=0x{frame_hash:016x}, commands={commands:?}",
+        "Smoke run complete: ticks={completed}, state={:?}, screen={w}x{h}, non_black_pixels={non_black}/{}, hash=0x{frame_hash:016x}, commands={commands:?}",
         session.runtime().state(),
         surface.pixels().len()
     );
-    if let Some(expected) = replayer
-        .as_ref()
-        .and_then(|r| r.recording().expected_final_frame_hash)
-    {
-        if expected == frame_hash {
-            println!("Replay golden frame hash MATCHED (0x{frame_hash:016x})");
-        } else {
-            eprintln!(
-                "warning: replay frame hash mismatch (expected 0x{expected:016x}, got 0x{frame_hash:016x})"
+    if let (Some(path), Some(rec)) = (&config.record_path, recorder) {
+        rec.finish(Some(frame_hash)).save(path)?;
+    }
+    if let Some(rep) = replayer {
+        let rec = rep.recording();
+        if completed != rec.total_ticks {
+            let message = format!(
+                "replay tick mismatch (expected {}, completed {completed})",
+                rec.total_ticks
             );
+            if config.replay_strict {
+                return Err(message);
+            }
+            eprintln!("warning: {message}");
+        }
+        if let Some(expected) = rec.expected_final_frame_hash {
+            if expected == frame_hash {
+                println!("Replay golden frame hash MATCHED (0x{frame_hash:016x})");
+            } else {
+                let message=format!("replay frame hash mismatch (expected 0x{expected:016x}, got 0x{frame_hash:016x})");
+                if config.replay_strict {
+                    return Err(message);
+                }
+                eprintln!("warning: {message}");
+            }
         }
     }
 
@@ -230,8 +280,12 @@ pub(crate) fn dispatch_key_repeat(
     runtime: &mut MidletRuntime,
     key: DesktopKey,
     command_keys: &BTreeSet<i32>,
+    recorder: Option<&mut InputRecorder>,
 ) {
     if let Some(code) = map_key(key).filter(|code| !command_keys.contains(code)) {
+        if let Some(rec) = recorder {
+            rec.record_key(KeyInput::Repeated(code));
+        }
         let at_nanos = runtime.session().timeline().now_nanos();
         let _ = runtime.enqueue_input(TimedInput {
             at_nanos,

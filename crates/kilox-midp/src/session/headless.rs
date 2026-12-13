@@ -265,7 +265,7 @@ impl HeadlessSession {
         let wall_clock = scheduler
             .uses_current_time_millis()
             .then(|| WallClock::at(0));
-        let package_digest: [u8; 32] = Sha256::digest(archive.bytes()).into();
+        let package_digest = Self::content_digest(archive.bytes());
         Ok(Self {
             archive,
             package_digest,
@@ -416,6 +416,11 @@ impl HeadlessSession {
     /// Releases live MIDI backlog through each synthesizer's delivered sequence.
     pub fn acknowledge_midi_delivery(&mut self, delivered: impl FnMut(HostObjectHandle) -> u64) {
         self.scheduler.acknowledge_midi_delivery(delivered);
+    }
+
+    /// Fingerprints companion inputs such as JAD and initial RMS using the package hash algorithm.
+    pub fn content_digest(bytes: &[u8]) -> [u8; 32] {
+        Sha256::digest(bytes).into()
     }
 
     /// SHA-256 package digest used to bind durable host storage (`RecordSlot`).

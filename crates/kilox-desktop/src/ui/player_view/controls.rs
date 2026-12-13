@@ -143,7 +143,7 @@ impl ActivePlayer {
                 .clicked()
             {
                 if let Some(recording) = self.pick_replay_file() {
-                    action = Some(PlayerAction::StartReplay(recording));
+                    action = Some(PlayerAction::StartReplay(Box::new(recording)));
                 }
             }
 
@@ -433,9 +433,10 @@ impl ActivePlayer {
         };
         let hash = self
             .session
-            .runtime()
-            .session()
-            .presented_surface()
+            .runtime_mut()
+            .read_presented_surface()
+            .ok()
+            .flatten()
             .map(surface_frame_hash);
         let recording = rec.finish(hash);
         let default_name = format!("{}.krec.json", self.title.replace(' ', "_"));

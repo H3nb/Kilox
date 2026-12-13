@@ -15,12 +15,15 @@ use serde::{Deserialize, Serialize};
 use crate::keymap::{KEY_SOFT_LEFT, KEY_SOFT_RIGHT};
 use crate::session::DesktopSession;
 
-pub const REPLAY_SCHEMA_VERSION: u32 = 1;
+mod initial;
+pub use initial::InitialState;
+pub const REPLAY_SCHEMA_VERSION: u32 = 2;
 
 /// Portable, deterministic input recording saved as `.krec.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InputRecording {
     pub schema_version: u32,
+    pub initial: Option<InitialState>,
     pub jar_name: Option<String>,
     pub package_digest: Option<String>,
     pub width: u32,
@@ -44,6 +47,7 @@ pub struct RecordedInputEvent {
 pub enum RecordedEventKind {
     KeyPress { code: i32 },
     KeyRelease { code: i32 },
+    KeyRepeat { code: i32 },
     Softkey { slot: usize },
     PointerPress { x: i32, y: i32 },
     PointerDrag { x: i32, y: i32 },
@@ -57,12 +61,19 @@ impl InputRecording {
             .map_err(|err| format!("failed to read replay '{}': {err}", path.display()))?;
         let mut recording: Self = serde_json::from_str(&text)
             .map_err(|err| format!("failed to parse replay '{}': {err}", path.display()))?;
-        if recording.schema_version != REPLAY_SCHEMA_VERSION {
+        if recording.schema_version == 1 {
+            recording.initial = None;
+        } else if recording.schema_version != REPLAY_SCHEMA_VERSION {
             return Err(format!(
-                "unsupported replay schema_version {} in '{}' (expected {REPLAY_SCHEMA_VERSION})",
+                "unsupported replay schema_version {} in '{}' (expected 1 or {REPLAY_SCHEMA_VERSION})",
                 recording.schema_version,
                 path.display()
             ));
+        } else if recording.initial.is_none() {
+            return Err("missing initial state in replay v2".to_owned());
+        }
+        if recording.width == 0 || recording.height == 0 || recording.fps == 0 {
+            return Err("invalid replay dimensions or FPS".to_owned());
         }
         // Preserve author event order within each tick while ensuring monotonic tick ordering.
         recording.events.sort_by_key(|event| event.tick);
@@ -70,7 +81,6 @@ impl InputRecording {
     }
 
     /// Serializes this recording to pretty-printed JSON on disk.
-    #[cfg(any(feature = "wgpu", test))]
     pub fn save(&self, path: &Path) -> Result<(), String> {
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             fs::create_dir_all(parent).map_err(|err| {
@@ -84,59 +94,39 @@ impl InputRecording {
     }
 }
 
-/// Live frame-indexed input recorder used in interactive GUI and CLI windows.
-#[cfg(any(feature = "wgpu", test))]
-#[derive(Debug, Clone)]
-pub struct InputRecorder {
-    jar_name: Option<String>,
-    package_digest: Option<String>,
-    width: u32,
-    height: u32,
-    fps: u32,
-    current_tick: u32,
-    events: Vec<RecordedInputEvent>,
-}
+/// A recording grows only after each successfully driven tick.
+#[derive(Debug)]
+pub struct InputRecorder(InputRecording);
 
-#[cfg(any(feature = "wgpu", test))]
 impl InputRecorder {
-    pub fn new(
-        jar_name: Option<String>,
-        package_digest: Option<String>,
-        width: u32,
-        height: u32,
-        fps: u32,
-    ) -> Self {
-        Self {
-            jar_name,
-            package_digest,
-            width,
-            height,
-            fps: fps.max(1),
-            current_tick: 0,
-            events: Vec::new(),
-        }
+    pub fn new(recording: InputRecording) -> Self {
+        Self(recording)
     }
-
+    #[cfg(any(feature = "wgpu", test))]
     pub fn record(&mut self, kind: RecordedEventKind) {
-        self.events.push(RecordedInputEvent {
-            tick: self.current_tick,
+        self.0.events.push(RecordedInputEvent {
+            tick: self.0.total_ticks,
             kind,
         });
     }
 
+    #[cfg(any(feature = "wgpu", test))]
     pub fn record_key(&mut self, input: KeyInput) {
         let kind = match input {
             KeyInput::Pressed(code) => RecordedEventKind::KeyPress { code },
+            KeyInput::Repeated(code) => RecordedEventKind::KeyRepeat { code },
             KeyInput::Released(code) => RecordedEventKind::KeyRelease { code },
             _ => return,
         };
         self.record(kind);
     }
 
+    #[cfg(any(feature = "wgpu", test))]
     pub fn record_softkey(&mut self, slot: usize) {
         self.record(RecordedEventKind::Softkey { slot });
     }
 
+    #[cfg(any(feature = "wgpu", test))]
     pub fn record_pointer(&mut self, input: PointerInput) {
         let kind = match input {
             PointerInput::Pressed(Point { x, y }) => RecordedEventKind::PointerPress { x, y },
@@ -148,31 +138,22 @@ impl InputRecorder {
     }
 
     pub fn advance_tick(&mut self) {
-        self.current_tick = self.current_tick.saturating_add(1);
+        self.0.total_ticks = self.0.total_ticks.saturating_add(1);
     }
 
     #[cfg(feature = "gui")]
     pub fn current_tick(&self) -> u32 {
-        self.current_tick
+        self.0.total_ticks
     }
 
     #[cfg(feature = "gui")]
     pub fn event_count(&self) -> usize {
-        self.events.len()
+        self.0.events.len()
     }
 
-    pub fn finish(self, expected_final_frame_hash: Option<u64>) -> InputRecording {
-        InputRecording {
-            schema_version: REPLAY_SCHEMA_VERSION,
-            jar_name: self.jar_name,
-            package_digest: self.package_digest,
-            width: self.width,
-            height: self.height,
-            fps: self.fps,
-            total_ticks: self.current_tick,
-            expected_final_frame_hash,
-            events: self.events,
-        }
+    pub fn finish(mut self, expected_final_frame_hash: Option<u64>) -> InputRecording {
+        self.0.expected_final_frame_hash = expected_final_frame_hash;
+        self.0
     }
 }
 
@@ -240,6 +221,7 @@ fn dispatch_event(kind: &RecordedEventKind, session: &mut DesktopSession) {
         RecordedEventKind::KeyPress { code } => {
             session.enqueue_key(KeyInput::Pressed(code));
         }
+        RecordedEventKind::KeyRepeat { code } => session.enqueue_key(KeyInput::Repeated(code)),
         RecordedEventKind::KeyRelease { code } => {
             session.enqueue_key(KeyInput::Released(code));
         }
@@ -266,18 +248,14 @@ fn dispatch_event(kind: &RecordedEventKind, session: &mut DesktopSession) {
 }
 
 #[cfg(test)]
-mod tests {
+mod tests;
+#[cfg(test)]
+mod format_tests {
     use super::*;
 
     #[test]
     fn recording_roundtrips_through_json_and_preserves_tick_order() {
-        let mut recorder = InputRecorder::new(
-            Some("demo.jar".to_owned()),
-            Some("deadbeef".to_owned()),
-            240,
-            320,
-            60,
-        );
+        let mut recorder = InputRecorder::new(super::tests::example());
         recorder.advance_tick();
         recorder.advance_tick();
         recorder.record_key(KeyInput::Pressed(-5));

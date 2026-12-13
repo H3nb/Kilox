@@ -109,7 +109,8 @@ fn diagnose_replays_krec_json_and_verifies_golden_frame_hash() {
         std::process::id()
     ));
     let recording = InputRecording {
-        schema_version: crate::replay::REPLAY_SCHEMA_VERSION,
+        schema_version: 1,
+        initial: None,
         jar_name: Some("m3g-world.jar".to_owned()),
         package_digest: None,
         width: 240,
@@ -212,4 +213,47 @@ fn start_failure_after_boot_is_a_runtime_fault() {
         .failure_signature
         .unwrap()
         .contains("MidletStartFaultProof.startApp()V@pc="));
+}
+
+#[test]
+fn diagnose_replay_uses_recorded_clock_and_reads_once() {
+    let path =
+        std::env::temp_dir().join(format!("kilox-diagnose-clock-{}.json", std::process::id()));
+    let jar = fixture_path("wall-clock-midlet.jar")
+        .to_string_lossy()
+        .into_owned();
+    let cfg = crate::config::RunConfig::parse(
+        [
+            jar.as_str(),
+            "--record",
+            path.to_str().unwrap(),
+            "--smoke-ticks",
+            "6",
+            "--width",
+            "32",
+            "--height",
+            "32",
+            "--fps",
+            "30",
+            "--budget",
+            "45000",
+        ]
+        .map(str::to_owned),
+    )
+    .unwrap()
+    .unwrap();
+    crate::runner::run(&cfg).unwrap();
+    let cfg = parse_diagnose_config([
+        jar,
+        "--replay".to_owned(),
+        path.to_string_lossy().into_owned(),
+    ])
+    .unwrap()
+    .unwrap();
+    fs::remove_file(path).unwrap();
+    assert_eq!(
+        (cfg.width, cfg.height, cfg.fps, cfg.step_budget),
+        (32, 32, 30, 45000)
+    );
+    assert_eq!(run_diagnose(&cfg).unwrap().replay_hash_match, Some(true));
 }

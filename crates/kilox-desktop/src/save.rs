@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::PathBuf;
 
-use kilox::session::{MidletRuntime, RecordSlot};
+use kilox::session::{HeadlessSession, MidletRuntime, RecordSlot};
 
 use crate::config::RunConfig;
 
@@ -41,9 +41,22 @@ pub(crate) fn digest_hex(digest: &[u8; 32]) -> String {
     hex
 }
 
-pub fn attach_record_slot(runtime: &mut MidletRuntime, config: &RunConfig) {
+pub fn content_digest(bytes: &[u8]) -> String {
+    digest_hex(&HeadlessSession::content_digest(bytes))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InitialRms {
+    Disabled,
+    Empty,
+    Digest(String),
+    Unknown,
+}
+
+pub fn attach_record_slot(runtime: &mut MidletRuntime, config: &RunConfig) -> InitialRms {
     if config.no_save {
-        return;
+        return InitialRms::Disabled;
     }
 
     let dir = match &config.save_dir {
@@ -51,12 +64,12 @@ pub fn attach_record_slot(runtime: &mut MidletRuntime, config: &RunConfig) {
         None if config.smoke_ticks.is_none() => {
             let Some(root) = data_root_dir() else {
                 eprintln!("warning: could not determine user data directory; RMS saves disabled");
-                return;
+                return InitialRms::Unknown;
             };
             root.join("saves")
                 .join(digest_hex(runtime.package_digest()))
         }
-        None => return,
+        None => return InitialRms::Disabled,
     };
 
     if let Err(err) = fs::create_dir_all(&dir) {
@@ -64,7 +77,7 @@ pub fn attach_record_slot(runtime: &mut MidletRuntime, config: &RunConfig) {
             "warning: failed to create save directory '{}': {err}; running without disk RMS",
             dir.display()
         );
-        return;
+        return InitialRms::Unknown;
     }
 
     let slot = match RecordSlot::open(&dir) {
@@ -74,7 +87,7 @@ pub fn attach_record_slot(runtime: &mut MidletRuntime, config: &RunConfig) {
                 "warning: could not lock save slot '{}': {err:?}; running without disk RMS",
                 dir.display()
             );
-            return;
+            return InitialRms::Unknown;
         }
     };
 
@@ -88,12 +101,23 @@ pub fn attach_record_slot(runtime: &mut MidletRuntime, config: &RunConfig) {
                 };
                 eprintln!("Save slot: {} ({status})", dir.display());
             }
+            let records = runtime.session().records();
+            if records == &Default::default() {
+                return InitialRms::Empty;
+            }
+            let mut bytes = Vec::new();
+            if bytes.try_reserve_exact(records.wire_len()).is_err() {
+                return InitialRms::Unknown;
+            }
+            records.encode_into(&mut bytes);
+            InitialRms::Digest(content_digest(&bytes))
         }
         Err(err) => {
             eprintln!(
                 "warning: failed to load save slot '{}': {err:?}; continuing with empty RMS",
                 dir.display()
             );
+            InitialRms::Unknown
         }
     }
 }

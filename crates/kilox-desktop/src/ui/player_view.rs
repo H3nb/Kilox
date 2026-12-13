@@ -27,7 +27,7 @@ pub(super) enum PlayerAction {
     Reload,
     ApplyConfig(GameProfileConfig),
     StartRecordingFresh,
-    StartReplay(InputRecording),
+    StartReplay(Box<InputRecording>),
     ToggleMute,
     CloseSession,
 }
@@ -115,29 +115,6 @@ impl ActivePlayer {
             replayer: None,
             editing_config: None,
         }
-    }
-
-    pub(super) fn start_recording(&mut self) {
-        let (w, h) = self
-            .session
-            .runtime()
-            .session()
-            .presented_surface()
-            .map(|s| s.dimensions())
-            .unwrap_or((self.config.width, self.config.height));
-        let jar_name = self
-            .jar_path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned());
-        self.replayer = None;
-        self.recorder = Some(InputRecorder::new(
-            jar_name,
-            Some(self.digest_hex.clone()),
-            w,
-            h,
-            self.fps,
-        ));
-        self.status_toast = Some("Recording inputs from tick 0...".to_owned());
     }
 
     pub(super) fn send_key(&mut self, event: KeyInput) {

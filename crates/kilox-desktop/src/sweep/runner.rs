@@ -376,7 +376,7 @@ fn run_one_jar(item: &DiscoveredJar, config: &SweepConfig, started: Instant) -> 
         limits: config.limits,
         device_profile: config.device_profile,
     }) {
-        Ok(rt) => rt,
+        Ok((rt, _)) => rt,
         Err(detail) => {
             return make_error_entry(
                 item,
@@ -396,7 +396,7 @@ fn run_one_jar(item: &DiscoveredJar, config: &SweepConfig, started: Instant) -> 
     };
 
     let mut session = DesktopSession::from_runtime(runtime, false);
-    if let Err(fault) = session.boot_detailed(config.step_budget) {
+    if let Err(fault) = session.boot_detailed(config.step_budget, crate::session::host_clock_ms()) {
         session.flush_diagnostics();
         return make_error_entry(
             item,
