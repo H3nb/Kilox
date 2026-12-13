@@ -118,6 +118,23 @@ fn sweep_same_filename_different_bytes_is_not_a_regression() {
             .equivalent,
         1
     );
+    let descriptor = |value| {
+        format!("MIDlet-Name: Android Embedding Probe\nMIDlet-Vendor: Kilox\nMIDlet-Version: 1.0.0\nMIDlet-Jar-URL: same.jar\nMIDlet-Jar-Size: {}\nX-Option: {value}\n",fs::metadata(&jar).unwrap().len())
+    };
+    fs::write(jar.with_extension("jad"), descriptor(1)).unwrap();
+    let paired = run();
+    assert!(paired.entries[0]
+        .package
+        .as_ref()
+        .unwrap()
+        .jad_digest
+        .is_some());
+    fs::write(jar.with_extension("jad"), descriptor(2)).unwrap();
+    assert_eq!(
+        SweepDiff::compare(&paired, &run()).comparison.different,
+        ["same.jar"]
+    );
+    fs::remove_file(jar.with_extension("jad")).unwrap();
     fs::write(&jar, b"broken").unwrap();
     let changed = run();
     assert_eq!(changed.entries[0].status, SweepStatus::LoadError);

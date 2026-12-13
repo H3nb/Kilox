@@ -225,3 +225,44 @@ fn replay_dispatches_input_only_when_due_in_stable_order() {
     assert_eq!(player.apply_tick(1, &mut session), 0);
     assert_eq!(player.apply_tick(2, &mut session), 1);
 }
+
+#[test]
+fn replay_requires_the_same_initial_save_and_rejects_an_unavailable_slot() {
+    use crate::save::InitialRms;
+    use kilox::session::RecordSlot;
+    let dir = std::env::temp_dir().join(format!("kilox-record-rms-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("run.json");
+    let mut cfg = config("android-embedding.jar", &[]);
+    cfg.no_save = false;
+    cfg.save_dir = Some(dir.clone());
+    cfg.record_path = Some(path.clone());
+    let capture = || {
+        runner::run(&cfg).unwrap();
+        InputRecording::load(&path).unwrap().initial.unwrap().rms
+    };
+    assert_eq!(capture(), InitialRms::Empty);
+    let mut second = cfg.clone();
+    second.save_dir = Some(dir.join("second"));
+    second.record_path = None;
+    runner::run(&second).unwrap();
+    assert!(matches!(capture(), InitialRms::Digest(_)));
+    assert!(!fs::read_to_string(&path).unwrap().contains("launches"));
+    let mut replay = second;
+    replay.record_path = None;
+    replay.replay_path = Some(path.clone());
+    replay.replay_strict = true;
+    runner::run(&replay).unwrap();
+
+    assert!(runner::run(&replay)
+        .unwrap_err()
+        .contains("configuration mismatch"));
+    replay.save_dir = cfg.save_dir.clone();
+    let lease = RecordSlot::open(&dir).unwrap();
+    assert_eq!(capture(), InitialRms::Unknown);
+    assert!(runner::run(&replay)
+        .unwrap_err()
+        .contains("unknown initial RMS"));
+    drop(lease);
+    fs::remove_dir_all(dir).unwrap();
+}
