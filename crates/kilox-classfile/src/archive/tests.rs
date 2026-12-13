@@ -252,3 +252,70 @@ fn rejects_non_empty_root_dot_dir_dot_traversal_and_conflicting_duplicates() {
         ArchiveError::DuplicateName
     );
 }
+
+#[test]
+fn tolerates_legacy_non_utf8_non_class_entries_and_rejects_flagged_class_or_unsafe_names() {
+    let manifest = b"Manifest-Version: 1.0\r\n";
+    let base = zip_with_entries(&[("META-INF/MANIFEST.MF", manifest), ("res/abcd.png", b"PNG")]);
+
+    // Tolerated: legacy OEM non-UTF-8 resource name with UTF-8 flag (bit 11) unset.
+    let mut legacy = base.clone();
+    replace_all_bytes(&mut legacy, b"res/abcd.png", b"res/\x8e\x9a\xb1\xc2.png");
+    let archive = PackageArchive::open(&legacy).expect("legacy non-UTF-8 resource accepted");
+    assert_eq!(
+        archive
+            .read("META-INF/MANIFEST.MF")
+            .unwrap()
+            .unwrap()
+            .as_ref(),
+        manifest
+    );
+    assert_eq!(
+        archive.names().collect::<Vec<_>>(),
+        vec!["META-INF/MANIFEST.MF"]
+    );
+
+    // Must still fail: non-UTF-8 name when bit 11 (UTF-8 flag 0x0800) is set.
+    let mut flagged = legacy.clone();
+    // Set bit 11 in both local header (flags at +6) and central header (flags at +8) for entry 2.
+    let name_bytes = b"res/\x8e\x9a\xb1\xc2.png";
+    let local_name = flagged
+        .windows(name_bytes.len())
+        .position(|w| w == name_bytes)
+        .unwrap();
+    let central_name = flagged[local_name + 1..]
+        .windows(name_bytes.len())
+        .position(|w| w == name_bytes)
+        .unwrap()
+        + local_name
+        + 1;
+    let local_hdr = local_name - 30;
+    let central_hdr = central_name - 46;
+    flagged[local_hdr + 7] |= 0x08;
+    flagged[central_hdr + 9] |= 0x08;
+    assert_eq!(
+        PackageArchive::open(&flagged).unwrap_err(),
+        ArchiveError::InvalidName
+    );
+
+    // Must still fail: non-UTF-8 `.class` entry even without bit 11.
+    let mut bad_class = zip_with_entries(&[("pkg/ab.class", b"CLASS")]);
+    replace_all_bytes(&mut bad_class, b"pkg/ab.class", b"pkg/\x80\x81.class");
+    assert_eq!(
+        PackageArchive::open(&bad_class).unwrap_err(),
+        ArchiveError::InvalidName
+    );
+
+    // Must still fail: non-UTF-8 entry with path traversal or backslash.
+    for (placeholder, invalid) in [
+        ("aa/bbcd.png", b"../\x8e\x9a\xb1\xc2.png".as_slice()),
+        ("aa/bbcd.png", b"aa\\\x8e\x9a\xb1\xc2.png".as_slice()),
+    ] {
+        let mut bad = zip_with_entries(&[(placeholder, b"PNG")]);
+        replace_all_bytes(&mut bad, placeholder.as_bytes(), invalid);
+        assert_eq!(
+            PackageArchive::open(&bad).unwrap_err(),
+            ArchiveError::InvalidName
+        );
+    }
+}

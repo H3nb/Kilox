@@ -68,10 +68,11 @@ impl<'a> PackageArchive<'a> {
                 return Err(ArchiveError::UnsupportedFormat);
             }
             let path = header.file_path();
-            let entry_name = entry_name(path.as_bytes())?;
+            let entry_name = entry_name(path.as_bytes(), flags.bits() & UTF8_NAME_FLAG != 0)?;
             let is_directory = match entry_name {
                 EntryName::RootDirectory => true,
                 EntryName::Path(name) => name.ends_with('/'),
+                EntryName::OpaqueLegacy { is_directory } => is_directory,
             };
             let expanded_size = usize::try_from(header.uncompressed_size_hint())
                 .map_err(|_| ArchiveError::LimitExceeded)?;
@@ -293,28 +294,47 @@ fn directory_bounds(bytes: &[u8], eocd: usize) -> Result<(usize, usize), Archive
 enum EntryName<'a> {
     RootDirectory,
     Path(&'a str),
+    /// Non-UTF-8 OEM/legacy non-class entry (ZIP bit 11 unset) whose path is
+    /// still traversal-safe and whose ZIP payload/range bounds are verified.
+    OpaqueLegacy {
+        is_directory: bool,
+    },
 }
 
-fn entry_name(path: &[u8]) -> Result<EntryName<'_>, ArchiveError> {
+fn entry_name(path: &[u8], utf8_flagged: bool) -> Result<EntryName<'_>, ArchiveError> {
     if path.len() > MAX_NAME_BYTES {
         return Err(ArchiveError::LimitExceeded);
     }
-    let raw = std::str::from_utf8(path).map_err(|_| ArchiveError::InvalidName)?;
     // Legacy J2ME JARs packaged with `jar cf out.jar .` often include a `./` root
     // directory marker or a leading `./` prefix on relative paths.
-    if raw == "./" {
+    if path == b"./" {
         return Ok(EntryName::RootDirectory);
     }
-    let name = raw.strip_prefix("./").unwrap_or(raw);
-    let components = name.strip_suffix('/').unwrap_or(name).split('/');
-    if name.contains(['\\', '\0', ':'])
-        || components
-            .into_iter()
-            .any(|part| matches!(part, "" | "." | ".."))
+    let trimmed = path.strip_prefix(b"./").unwrap_or(path);
+    let is_directory = trimmed.ends_with(b"/");
+    let body = trimmed.strip_suffix(b"/").unwrap_or(trimmed);
+    if trimmed.iter().any(|&b| matches!(b, b'\\' | b'\0' | b':'))
+        || body
+            .split(|&b| b == b'/')
+            .any(|part| matches!(part, b"" | b"." | b".."))
     {
         return Err(ArchiveError::InvalidName);
     }
-    Ok(EntryName::Path(name))
+    match std::str::from_utf8(trimmed) {
+        Ok(name) => Ok(EntryName::Path(name)),
+        Err(_) => {
+            // PKWARE APPNOTE §4.4.4: entries with bit 11 clear may use OEM/legacy
+            // encodings (e.g. CP437/GBK) on repacked Windows JARs. Reject if bit 11
+            // claims UTF-8 or if the entry is a `.class` file.
+            let is_class = !is_directory
+                && trimmed.len() >= 6
+                && trimmed[trimmed.len() - 6..].eq_ignore_ascii_case(b".class");
+            if utf8_flagged || is_class {
+                return Err(ArchiveError::InvalidName);
+            }
+            Ok(EntryName::OpaqueLegacy { is_directory })
+        }
+    }
 }
 
 fn read_entry_bytes<'a>(bytes: &'a [u8], entry: &Entry) -> Result<Cow<'a, [u8]>, ArchiveError> {
