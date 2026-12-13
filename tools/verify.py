@@ -377,7 +377,18 @@ def check_cross() -> None:
 
 
 def check_doc() -> None:
-    run_cmd(["cargo", "doc", "--locked", "--workspace", "--no-deps"])
+    encoded = os.environ.get("CARGO_ENCODED_RUSTDOCFLAGS")
+    if encoded is not None:
+        sep = "\x1f"
+        extra = f"-D{sep}rustdoc::broken_intra_doc_links"
+        env_extra = {
+            "CARGO_ENCODED_RUSTDOCFLAGS": f"{encoded}{sep}{extra}" if encoded else extra
+        }
+    else:
+        existing = os.environ.get("RUSTDOCFLAGS", "").strip()
+        flag = "-D rustdoc::broken_intra_doc_links"
+        env_extra = {"RUSTDOCFLAGS": f"{existing} {flag}".strip()}
+    run_cmd(["cargo", "doc", "--locked", "--workspace", "--no-deps"], env_extra=env_extra)
 
 
 def check_tests() -> None:

@@ -189,7 +189,7 @@ impl Default for PrimitiveScanQuery {
     }
 }
 
-/// One candidate match produced by [`IntMachine::scan_primitives`].
+/// One candidate match produced by [`IntMachine::scan_primitives`](crate::execution::IntMachine::scan_primitives).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrimitiveScanHit {
     pub address: WatchAddress,

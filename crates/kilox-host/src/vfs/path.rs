@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{VfsError, MAX_VFS_DEPTH, MAX_VFS_SEGMENT_BYTES, MAX_VFS_URL_BYTES};
 
-/// Validated, sandbox-safe logical path inside a [`VirtualFileSystem`].
+/// Validated, sandbox-safe logical path inside a [`VirtualFileSystem`](crate::vfs::VirtualFileSystem).
 ///
 /// Guarantees:
 /// - `root` is non-empty and free of path separators, control bytes, or traversal tokens.

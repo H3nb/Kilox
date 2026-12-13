@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Core Java ME (CLDC 1.1 / MIDP 2.0-2.1) bytecode verifier, GC, interpreter,
-//! cooperative thread scheduler, and in-memory RMS record store for Kilox.
+//! Core Java ME (CLDC 1.0/1.1) bytecode verifier, GC, interpreter, cooperative
+//! thread scheduler, and pluggable profile integration hooks for Kilox.
+//!
+//! Profile-specific APIs (such as MIDP UI, media, networking, and RMS storage)
+//! live in profile crates such as `kilox-midp`.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
