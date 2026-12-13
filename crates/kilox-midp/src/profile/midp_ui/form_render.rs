@@ -23,8 +23,10 @@ pub(crate) mod gauge;
 pub(crate) mod layout;
 
 use gauge::draw_gauge;
+pub(super) use layout::{
+    best_image_size, map_text_error, side_padding, visible_line_count, WrappedLines,
+};
 use layout::{content_lines, draw_title, measure_units, title_parts, title_row_height};
-pub(super) use layout::{map_text_error, side_padding, visible_line_count, WrappedLines};
 
 const WHITE: u32 = 0xffff_ffff;
 const TITLE_COLOR: u32 = 0xff18_3550;

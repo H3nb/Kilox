@@ -22,6 +22,32 @@ pub(crate) fn side_padding(width: u32) -> u32 {
     (width / 4).min(SIDE_PADDING_LIMIT)
 }
 
+/// Logical preferred image `(width, height)` for `Display.getBestImageWidth/Height`.
+///
+/// `LIST_ELEMENT` (1) and `CHOICE_GROUP_ELEMENT` (2) match `CHOICE_IMAGE_EDGE` used
+/// when rasterizing choice rows; `ALERT` (3) uses the Alert content width and half
+/// the Alert content viewport height so alert text still fits below the image.
+pub(crate) fn best_image_size(
+    screen: &crate::surface::Surface,
+    image_type: i32,
+) -> Option<(i32, i32)> {
+    let (screen_width, screen_height) = screen.dimensions();
+    let text_width = screen_width.saturating_sub(side_padding(screen_width).saturating_mul(2));
+    let viewport_height = screen_height.saturating_sub(title_row_height(BitmapFont::system()));
+    let (width, height) = match image_type {
+        1 | 2 => (
+            CHOICE_IMAGE_EDGE.min(text_width),
+            CHOICE_IMAGE_EDGE.min(viewport_height),
+        ),
+        3 => (text_width, viewport_height / 2),
+        _ => return None,
+    };
+    Some((
+        i32::try_from(width).unwrap_or(i32::MAX),
+        i32::try_from(height).unwrap_or(i32::MAX),
+    ))
+}
+
 pub(crate) fn visible_line_count(viewport_height: u32, line_height: u32, line_step: u32) -> u64 {
     if viewport_height == 0 {
         return 0;

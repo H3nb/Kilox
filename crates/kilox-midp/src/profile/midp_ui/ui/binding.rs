@@ -167,6 +167,8 @@ pub(crate) enum UiCall {
     AddCommand,
     RemoveCommand,
     SetCommandListener,
+    GetBestImageWidth,
+    GetBestImageHeight,
 }
 
 impl UiCall {
@@ -183,7 +185,9 @@ impl UiCall {
             | Self::IsColor
             | Self::NumColors
             | Self::NumAlphaLevels
-            | Self::GetColor => environment.midp_id(MidpClass::Display),
+            | Self::GetColor
+            | Self::GetBestImageWidth
+            | Self::GetBestImageHeight => environment.midp_id(MidpClass::Display),
             Self::Width
             | Self::Height
             | Self::IsShown
@@ -223,6 +227,8 @@ impl UiCall {
             Self::Vibrate
             | Self::FlashBacklight
             | Self::GetColor
+            | Self::GetBestImageWidth
+            | Self::GetBestImageHeight
             | Self::SetFullScreenMode
             | Self::GetGameAction
             | Self::GetKeyCode
@@ -275,6 +281,8 @@ impl UiCall {
             | Self::NumColors
             | Self::NumAlphaLevels
             | Self::GetColor
+            | Self::GetBestImageWidth
+            | Self::GetBestImageHeight
             | Self::Width
             | Self::Height
             | Self::IsShown
@@ -317,6 +325,8 @@ impl UiCall {
             Self::NumColors => (b"numColors", b"()I"),
             Self::NumAlphaLevels => (b"numAlphaLevels", b"()I"),
             Self::GetColor => (b"getColor", b"(I)I"),
+            Self::GetBestImageWidth => (b"getBestImageWidth", b"(I)I"),
+            Self::GetBestImageHeight => (b"getBestImageHeight", b"(I)I"),
             Self::Width => (b"getWidth", b"()I"),
             Self::Height => (b"getHeight", b"()I"),
             Self::IsShown => (b"isShown", b"()Z"),
@@ -413,6 +423,8 @@ const CALLS: &[UiCall] = &[
     UiCall::AddCommand,
     UiCall::RemoveCommand,
     UiCall::SetCommandListener,
+    UiCall::GetBestImageWidth,
+    UiCall::GetBestImageHeight,
 ];
 
 pub(crate) fn register_methods(environment: &mut ClassEnvironment) -> Result<(), PrepareError> {
@@ -450,41 +462,25 @@ pub(crate) fn register_methods(environment: &mut ClassEnvironment) -> Result<(),
     declare(environment, displayable, b"<init>", b"()V", 0)?;
     declare(environment, canvas, b"<init>", b"()V", 4)?;
     for &call in CALLS {
-        if call == UiCall::SetAlert && !has_alerts {
-            continue;
-        }
-        if call == UiCall::SetCurrentItem && !has_items {
-            continue;
-        }
-        if matches!(call, UiCall::GetTicker | UiCall::SetTicker) && !has_ticker {
-            continue;
-        }
-        if !has_commands
-            && matches!(
-                call,
-                UiCall::AddCommand | UiCall::RemoveCommand | UiCall::SetCommandListener
-            )
-        {
+        let skip = (call == UiCall::SetAlert && !has_alerts)
+            || (call == UiCall::SetCurrentItem && !has_items)
+            || (matches!(call, UiCall::GetTicker | UiCall::SetTicker) && !has_ticker)
+            || (!has_commands
+                && matches!(
+                    call,
+                    UiCall::AddCommand | UiCall::RemoveCommand | UiCall::SetCommandListener
+                ));
+        if skip {
             continue;
         }
         let (name, descriptor) = call.signature();
         let owner = call.owner(environment);
-        declare(
-            environment,
-            owner,
-            name,
-            descriptor,
-            if call == UiCall::GetDisplay {
-                9
-            } else if matches!(
-                call,
-                UiCall::Repaint | UiCall::RepaintRegion | UiCall::ServiceRepaints
-            ) {
-                17
-            } else {
-                1
-            },
-        )?;
+        let flags = match call {
+            UiCall::GetDisplay => 9,
+            UiCall::Repaint | UiCall::RepaintRegion | UiCall::ServiceRepaints => 17,
+            _ => 1,
+        };
+        declare(environment, owner, name, descriptor, flags)?;
     }
     for &(name, descriptor) in CALLBACKS.iter().chain(POINTER_CALLBACKS) {
         declare(

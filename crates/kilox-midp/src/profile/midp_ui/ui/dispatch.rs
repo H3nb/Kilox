@@ -501,6 +501,19 @@ impl DisplayDispatchExt for IntMachine {
                 };
                 Ok(Some(Value::Int(color)))
             }
+            UiCall::GetBestImageWidth | UiCall::GetBestImageHeight => {
+                let Value::Int(image_type) = arguments[1] else {
+                    return Err(ExecutionError::UnsupportedClassOperation.into());
+                };
+                let (width, height) = form_render::best_image_size(&ui.screen, image_type)
+                    .ok_or(NativeFault::Guest(ClassId::IllegalArgumentException))?;
+                let dim = if call == UiCall::GetBestImageWidth {
+                    width
+                } else {
+                    height
+                };
+                Ok(Some(Value::Int(dim)))
+            }
             UiCall::HasPointerEvents | UiCall::HasPointerMotionEvents => Ok(Some(Value::Int(
                 i32::from(services.is_none_or(|service| service.pointer_supported())),
             ))),
