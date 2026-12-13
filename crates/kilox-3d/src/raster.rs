@@ -3,6 +3,7 @@
 
 mod fragment;
 mod primitives;
+mod tile;
 mod triangle;
 
 use crate::clip::ClipVertex;
@@ -67,6 +68,123 @@ pub(crate) fn edge_function(ax: f32, ay: f32, bx: f32, by: f32, px: f32, py: f32
 #[inline]
 pub(super) fn is_top_left(ax: f32, ay: f32, bx: f32, by: f32) -> bool {
     (by < ay) || (by == ay && bx > ax)
+}
+
+/// Linear screen-space attribute plane `value(x_rel, y_rel) = origin + dx * x_rel + dy * y_rel`.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Plane {
+    pub origin: f32,
+    pub dx: f32,
+    pub dy: f32,
+}
+
+impl Plane {
+    #[inline]
+    pub fn eval(self, x_rel: f32, y_rel: f32) -> f32 {
+        self.origin + self.dx * x_rel + self.dy * y_rel
+    }
+
+    #[inline]
+    pub fn is_finite(self) -> bool {
+        self.origin.is_finite() && self.dx.is_finite() && self.dy.is_finite()
+    }
+}
+
+/// Canonicalized directed triangle edge for watertight top-left half-space testing.
+///
+/// Anchoring every edge at `min(a, b)` guarantees that shared opposite edges `(a -> b)`
+/// and `(b -> a)` produce bit-for-bit negated values at every pixel and tile corner.
+#[derive(Clone, Copy)]
+pub(super) struct Edge {
+    origin_x: f32,
+    origin_y: f32,
+    pub dx: f32,
+    pub dy: f32,
+    negate: bool,
+    pub top_left: bool,
+    min_dx: f32,
+    min_dy: f32,
+    max_dx: f32,
+    max_dy: f32,
+}
+
+impl Edge {
+    #[inline]
+    pub fn new(ax: f32, ay: f32, bx: f32, by: f32) -> Self {
+        let dx = ay - by;
+        let dy = bx - ax;
+        let (origin_x, origin_y, negate) = if (ax, ay) <= (bx, by) {
+            (ax, ay, false)
+        } else {
+            (bx, by, true)
+        };
+        Self {
+            origin_x,
+            origin_y,
+            dx,
+            dy,
+            negate,
+            top_left: is_top_left(ax, ay, bx, by),
+            min_dx: if dx < 0.0 { 3.0 * dx } else { 0.0 },
+            min_dy: if dy < 0.0 { 3.0 * dy } else { 0.0 },
+            max_dx: if dx > 0.0 { 3.0 * dx } else { 0.0 },
+            max_dy: if dy > 0.0 { 3.0 * dy } else { 0.0 },
+        }
+    }
+
+    #[inline]
+    pub fn eval(self, px: f32, py: f32) -> f32 {
+        if !self.negate {
+            self.dy * (py - self.origin_y) + self.dx * (px - self.origin_x)
+        } else {
+            -((-self.dy) * (py - self.origin_y) + (-self.dx) * (px - self.origin_x))
+        }
+    }
+
+    #[inline]
+    pub fn is_inside(self, e: f32) -> bool {
+        if self.top_left {
+            e >= 0.0
+        } else {
+            e > 0.0
+        }
+    }
+
+    #[inline]
+    pub fn rejects_tile(self, e00: f32) -> bool {
+        !self.is_inside((e00 + self.max_dy) + self.max_dx)
+    }
+
+    #[inline]
+    pub fn accepts_tile(self, e00: f32) -> bool {
+        self.is_inside((e00 + self.min_dy) + self.min_dx)
+    }
+}
+
+#[inline]
+pub(super) fn safe_recip(inv_w: f32) -> f32 {
+    if inv_w > 0.0 && inv_w.is_finite() {
+        1.0 / inv_w
+    } else {
+        1.0
+    }
+}
+
+#[inline]
+pub(super) fn perspective_lod(
+    u: f32,
+    v: f32,
+    w: f32,
+    s: Plane,
+    t: Plane,
+    inv_w: Plane,
+    extent: [f32; 2],
+) -> f32 {
+    let dux = (s.dx - u * inv_w.dx) * extent[0] * w;
+    let dvx = (t.dx - v * inv_w.dx) * extent[1] * w;
+    let duy = (s.dy - u * inv_w.dy) * extent[0] * w;
+    let dvy = (t.dy - v * inv_w.dy) * extent[1] * w;
+    0.5 * (dux * dux + dvx * dvx).max(duy * duy + dvy * dvy).log2()
 }
 
 #[inline]
