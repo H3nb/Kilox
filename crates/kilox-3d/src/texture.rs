@@ -11,8 +11,19 @@ use kilox_host::{
 pub(crate) struct MipLevel {
     pub width: u32,
     pub height: u32,
+    /// `(width - 1, height - 1)` when both dimensions are powers of two.
+    pub pow2_mask: Option<(usize, usize)>,
     /// Row-major packed `[R, G, B, A]` pixels.
     pub rgba: Vec<[u8; 4]>,
+}
+
+#[inline]
+fn pow2_mask(width: u32, height: u32) -> Option<(usize, usize)> {
+    if width.is_power_of_two() && height.is_power_of_two() {
+        Some((width as usize - 1, height as usize - 1))
+    } else {
+        None
+    }
 }
 
 /// Decoded, cache-owned texture stored inside `SoftwareRenderer3d`.
@@ -93,6 +104,7 @@ impl MipLevel {
         Ok(Self {
             width,
             height,
+            pow2_mask: pow2_mask(width, height),
             rgba,
         })
     }
@@ -199,6 +211,7 @@ fn build_mip_chain(levels: &mut Vec<MipLevel>) -> Result<(), RenderError3d> {
         levels.push(MipLevel {
             width: next_w,
             height: next_h,
+            pow2_mask: pow2_mask(next_w, next_h),
             rgba: next,
         });
     }
@@ -227,6 +240,56 @@ fn texel_index(coord: f32, extent: u32, mode: WrapMode) -> usize {
 }
 
 #[inline]
+fn texel_index_pot(coord: f32, extent: u32, mask: usize, mode: WrapMode) -> usize {
+    if !coord.is_finite() {
+        return 0;
+    }
+    match mode {
+        WrapMode::Repeat => {
+            let scaled = coord * extent as f32;
+            if scaled.abs() < 2_147_483_520.0 {
+                (scaled.floor() as i32 as usize) & mask
+            } else {
+                (((coord - coord.floor()) * extent as f32).floor() as i32 as usize) & mask
+            }
+        }
+        WrapMode::Clamp => (coord * extent as f32)
+            .floor()
+            .clamp(0.0, (extent - 1) as f32) as usize,
+    }
+}
+
+#[inline]
+fn linear_axis_pot(coord: f32, extent: u32, mask: usize, mode: WrapMode) -> (usize, usize, f32) {
+    let w = if !coord.is_finite() {
+        0.0
+    } else {
+        match mode {
+            WrapMode::Repeat => coord - coord.floor(),
+            WrapMode::Clamp => coord.clamp(0.0, 1.0),
+        }
+    };
+    let f = w * extent as f32 - 0.5;
+    let i0 = f.floor() as i32;
+    let frac = f - i0 as f32;
+    match mode {
+        WrapMode::Repeat => (
+            (i0 as usize) & mask,
+            (i0.wrapping_add(1) as usize) & mask,
+            frac,
+        ),
+        WrapMode::Clamp => {
+            let max_i = extent as i32 - 1;
+            (
+                i0.clamp(0, max_i) as usize,
+                (i0 + 1).clamp(0, max_i) as usize,
+                frac,
+            )
+        }
+    }
+}
+
+#[inline]
 fn rgba_u8_to_f32(px: [u8; 4]) -> [f32; 4] {
     const INV_255: f32 = 1.0 / 255.0;
     [
@@ -244,30 +307,49 @@ fn sample_nearest(
     wrap_s: WrapMode,
     wrap_t: WrapMode,
 ) -> [f32; 4] {
-    let x = texel_index(u, level.width, wrap_s);
-    let y = texel_index(v, level.height, wrap_t);
+    let (x, y) = if let Some((mask_x, mask_y)) = level.pow2_mask {
+        (
+            texel_index_pot(u, level.width, mask_x, wrap_s),
+            texel_index_pot(v, level.height, mask_y, wrap_t),
+        )
+    } else {
+        (
+            texel_index(u, level.width, wrap_s),
+            texel_index(v, level.height, wrap_t),
+        )
+    };
     rgba_u8_to_f32(level.rgba[y * level.width as usize + x])
 }
 
 fn sample_linear(level: &MipLevel, u: f32, v: f32, wrap_s: WrapMode, wrap_t: WrapMode) -> [f32; 4] {
-    let fx = wrap_coord(u, wrap_s) * level.width as f32 - 0.5;
-    let fy = wrap_coord(v, wrap_t) * level.height as f32 - 0.5;
-    let x0_i = fx.floor() as i64;
-    let y0_i = fy.floor() as i64;
-    let frac_x = fx - x0_i as f32;
-    let frac_y = fy - y0_i as f32;
+    let (x0, x1, frac_x, y0, y1, frac_y) = if let Some((mask_x, mask_y)) = level.pow2_mask {
+        let (x0, x1, frac_x) = linear_axis_pot(u, level.width, mask_x, wrap_s);
+        let (y0, y1, frac_y) = linear_axis_pot(v, level.height, mask_y, wrap_t);
+        (x0, x1, frac_x, y0, y1, frac_y)
+    } else {
+        let fx = wrap_coord(u, wrap_s) * level.width as f32 - 0.5;
+        let fy = wrap_coord(v, wrap_t) * level.height as f32 - 0.5;
+        let x0_i = fx.floor() as i64;
+        let y0_i = fy.floor() as i64;
+        let frac_x = fx - x0_i as f32;
+        let frac_y = fy - y0_i as f32;
 
-    let map_axis = |i: i64, extent: u32, mode: WrapMode| -> usize {
-        match mode {
-            WrapMode::Repeat => i.rem_euclid(i64::from(extent)) as usize,
-            WrapMode::Clamp => i.clamp(0, i64::from(extent) - 1) as usize,
-        }
+        let map_axis = |i: i64, extent: u32, mode: WrapMode| -> usize {
+            match mode {
+                WrapMode::Repeat => i.rem_euclid(i64::from(extent)) as usize,
+                WrapMode::Clamp => i.clamp(0, i64::from(extent) - 1) as usize,
+            }
+        };
+
+        (
+            map_axis(x0_i, level.width, wrap_s),
+            map_axis(x0_i + 1, level.width, wrap_s),
+            frac_x,
+            map_axis(y0_i, level.height, wrap_t),
+            map_axis(y0_i + 1, level.height, wrap_t),
+            frac_y,
+        )
     };
-
-    let x0 = map_axis(x0_i, level.width, wrap_s);
-    let x1 = map_axis(x0_i + 1, level.width, wrap_s);
-    let y0 = map_axis(y0_i, level.height, wrap_t);
-    let y1 = map_axis(y0_i + 1, level.height, wrap_t);
     let stride = level.width as usize;
 
     let c00 = rgba_u8_to_f32(level.rgba[y0 * stride + x0]);
@@ -395,11 +477,13 @@ mod tests {
                 MipLevel {
                     width: 2,
                     height: 1,
+                    pow2_mask: pow2_mask(2, 1),
                     rgba: vec![[255, 0, 0, 255]; 2],
                 },
                 MipLevel {
                     width: 1,
                     height: 1,
+                    pow2_mask: pow2_mask(1, 1),
                     rgba: vec![[0, 0, 255, 255]],
                 },
             ],
@@ -447,5 +531,65 @@ mod tests {
         // RGBA + Replace replaces all 4 channels.
         let rgba_rep = apply_tex_env(frag, tex, TextureFormat3d::Rgba32, TexEnvMode::Replace, env);
         assert_eq!(rgba_rep, tex);
+    }
+
+    #[test]
+    fn pot_wrap_matches_reference_for_negative_large_and_non_finite_uvs() {
+        let rgba: Vec<[u8; 4]> = (0..16u8)
+            .map(|i| [i * 15, 255 - i * 12, i.wrapping_mul(29), 200 + i * 3])
+            .collect();
+        let pot = MipLevel {
+            width: 4,
+            height: 4,
+            pow2_mask: pow2_mask(4, 4),
+            rgba: rgba.clone(),
+        };
+        let reference = MipLevel {
+            width: 4,
+            height: 4,
+            pow2_mask: None,
+            rgba,
+        };
+        let coords = [
+            0.0,
+            -0.0,
+            0.25,
+            0.999,
+            1.0,
+            1.25,
+            -0.01,
+            -0.25,
+            -1.0,
+            -1.25,
+            100.3,
+            -100.7,
+            1e8,
+            -1e8,
+            1e20,
+            -1e20,
+            f32::MAX,
+            -f32::MAX,
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+        ];
+        for wrap_s in [WrapMode::Repeat, WrapMode::Clamp] {
+            for wrap_t in [WrapMode::Repeat, WrapMode::Clamp] {
+                for &u in &coords {
+                    for &v in &coords {
+                        assert_eq!(
+                            sample_nearest(&pot, u, v, wrap_s, wrap_t),
+                            sample_nearest(&reference, u, v, wrap_s, wrap_t),
+                            "nearest mismatch u={u} v={v} wrap=({wrap_s:?},{wrap_t:?})"
+                        );
+                        assert_eq!(
+                            sample_linear(&pot, u, v, wrap_s, wrap_t),
+                            sample_linear(&reference, u, v, wrap_s, wrap_t),
+                            "linear mismatch u={u} v={v} wrap=({wrap_s:?},{wrap_t:?})"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

@@ -4,6 +4,46 @@
 use crate::math::{clamp01, vec3_add, vec3_dot, vec3_length, vec3_normalize, vec3_sub};
 use kilox_host::{LightKind, PipelineState3d, ShadingMode, MAX_LIGHTS};
 
+/// Per-batch precomputed light vectors and spotlight cutoffs.
+pub(crate) struct PreparedLighting {
+    active_lights: usize,
+    directional_dirs: [[f32; 3]; MAX_LIGHTS],
+    spot_dirs: [[f32; 3]; MAX_LIGHTS],
+    spot_cutoffs: [f32; MAX_LIGHTS],
+}
+
+impl PreparedLighting {
+    pub(crate) fn new(state: &PipelineState3d) -> Self {
+        let mut prepared = Self {
+            active_lights: 0,
+            directional_dirs: [[0.0, 0.0, 1.0]; MAX_LIGHTS],
+            spot_dirs: [[0.0, 0.0, -1.0]; MAX_LIGHTS],
+            spot_cutoffs: [0.0; MAX_LIGHTS],
+        };
+        if !state.lighting_enabled {
+            return prepared;
+        }
+        let active_lights = usize::from(state.light_count).min(MAX_LIGHTS);
+        prepared.active_lights = active_lights;
+        for (i, light) in state.lights[..active_lights].iter().enumerate() {
+            if light.kind == LightKind::Directional {
+                prepared.directional_dirs[i] =
+                    vec3_normalize([light.position[0], light.position[1], light.position[2]]);
+            }
+            if light.kind != LightKind::Point && light.spot_cutoff_deg < 180.0 {
+                prepared.spot_dirs[i] = vec3_normalize(light.spot_direction);
+                prepared.spot_cutoffs[i] = light
+                    .spot_cutoff_deg
+                    .clamp(0.0, 90.0)
+                    .to_radians()
+                    .cos()
+                    .max(0.0);
+            }
+        }
+        prepared
+    }
+}
+
 /// Evaluates fixed-function per-vertex lighting in eye space.
 ///
 /// `vertex_color` is normalized `[R, G, B, A]` from the vertex color attribute (or
@@ -11,6 +51,7 @@ use kilox_host::{LightKind, PipelineState3d, ShadingMode, MAX_LIGHTS};
 /// `flip_normal` flips the surface normal for back-facing polygons when `two_sided_lighting` is on.
 pub(crate) fn shade_vertex(
     state: &PipelineState3d,
+    prepared: &PreparedLighting,
     eye_pos: [f32; 3],
     eye_normal: [f32; 3],
     vertex_color: [f32; 4],
@@ -42,15 +83,12 @@ pub(crate) fn shade_vertex(
         low,
     } = state.shading
     {
-        let active_lights = usize::from(state.light_count).min(MAX_LIGHTS);
         let mut intensity = state.global_ambient[0];
-        for light in &state.lights[..active_lights] {
+        for (i, light) in state.lights[..prepared.active_lights].iter().enumerate() {
             match light.kind {
                 LightKind::Ambient => intensity += light.ambient[0],
                 LightKind::Directional => {
-                    let dir =
-                        vec3_normalize([light.position[0], light.position[1], light.position[2]]);
-                    let ndotl = vec3_dot(normal, dir).max(0.0);
+                    let ndotl = vec3_dot(normal, prepared.directional_dirs[i]).max(0.0);
                     intensity += light.diffuse[0] * ndotl;
                 }
                 LightKind::Point | LightKind::Spot => {}
@@ -82,8 +120,7 @@ pub(crate) fn shade_vertex(
         [0.0, 0.0, 1.0]
     };
 
-    let active_lights = usize::from(state.light_count).min(MAX_LIGHTS);
-    for light in &state.lights[..active_lights] {
+    for (i, light) in state.lights[..prepared.active_lights].iter().enumerate() {
         if light.kind == LightKind::Ambient {
             for c in 0..3 {
                 out[c] += mat_ambient[c] * light.ambient[c];
@@ -92,10 +129,7 @@ pub(crate) fn shade_vertex(
         }
 
         let (light_dir, attenuation) = match light.kind {
-            LightKind::Directional => (
-                vec3_normalize([light.position[0], light.position[1], light.position[2]]),
-                1.0f32,
-            ),
+            LightKind::Directional => (prepared.directional_dirs[i], 1.0f32),
             LightKind::Point | LightKind::Spot => {
                 let [x, y, z, w] = light.position;
                 // Positional lights are homogeneous in the GLES API.
@@ -123,15 +157,8 @@ pub(crate) fn shade_vertex(
         };
 
         let attenuation = if light.kind != LightKind::Point && light.spot_cutoff_deg < 180.0 {
-            let spot_dir = vec3_normalize(light.spot_direction);
-            let cos_angle = vec3_dot(light_dir.map(|v| -v), spot_dir);
-            let cutoff = light
-                .spot_cutoff_deg
-                .clamp(0.0, 90.0)
-                .to_radians()
-                .cos()
-                .max(0.0);
-            if cos_angle < cutoff {
+            let cos_angle = vec3_dot(light_dir.map(|v| -v), prepared.spot_dirs[i]);
+            if cos_angle < prepared.spot_cutoffs[i] {
                 continue;
             }
             if light.spot_exponent > 0.0 {

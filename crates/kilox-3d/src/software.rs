@@ -31,6 +31,8 @@ pub struct SoftwareRenderer3d {
     textures: BTreeMap<kilox_host::TextureId, CachedTexture>,
     active: Option<ActivePass>,
     vertex_scratch: Vec<ClipVertex>,
+    reusable_color: Vec<u32>,
+    reusable_depth: Vec<u32>,
 }
 
 impl SoftwareRenderer3d {
@@ -82,20 +84,25 @@ impl Renderer3d for SoftwareRenderer3d {
             return Err(RenderError3d::TargetMismatch);
         }
         let count = count as usize;
-        let mut color = Vec::new();
-        color
-            .try_reserve_exact(count)
-            .map_err(|_| RenderError3d::AllocationFailed)?;
+        let mut color = std::mem::take(&mut self.reusable_color);
+        color.clear();
+        if color.capacity() < count && color.try_reserve_exact(count).is_err() {
+            self.reusable_color = color;
+            return Err(RenderError3d::AllocationFailed);
+        }
         if let Some(src) = initial_color {
             color.extend_from_slice(src.pixels());
         } else {
             color.resize(count, 0xff00_0000);
         }
-        let mut depth = Vec::new();
+        let mut depth = std::mem::take(&mut self.reusable_depth);
+        depth.clear();
         if depth_enabled {
-            depth
-                .try_reserve_exact(count)
-                .map_err(|_| RenderError3d::AllocationFailed)?;
+            if depth.capacity() < count && depth.try_reserve_exact(count).is_err() {
+                self.reusable_color = color;
+                self.reusable_depth = depth;
+                return Err(RenderError3d::AllocationFailed);
+            }
             depth.resize(count, 1.0f32.to_bits());
         }
 
@@ -316,16 +323,63 @@ impl Renderer3d for SoftwareRenderer3d {
         {
             return Err(RenderError3d::TargetMismatch);
         }
+        let Some(mut pass) = self.active.take() else {
+            return Err(RenderError3d::NoActiveTarget);
+        };
         if let Some(dst) = dst_logical {
             dst.pixels_mut().copy_from_slice(&pass.color);
             dst.recompute_alpha_class();
         }
-        self.active = None;
+        pass.color.clear();
+        pass.depth.clear();
+        self.reusable_color = pass.color;
+        self.reusable_depth = pass.depth;
         Ok(())
     }
 
     fn invalidate_caches(&mut self) {
         self.textures.clear();
         self.active = None;
+        self.reusable_color.clear();
+        self.reusable_color.shrink_to_fit();
+        self.reusable_depth.clear();
+        self.reusable_depth.shrink_to_fit();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn active_pass_reuses_color_and_depth_buffers_and_clears_on_invalidate() {
+        let mut renderer = SoftwareRenderer3d::new();
+        let clip = Rect {
+            origin: Point { x: 0, y: 0 },
+            width: 8,
+            height: 8,
+        };
+        let target = RenderTarget3d::Screen {
+            width: 8,
+            height: 8,
+        };
+        renderer.begin_target(target, clip, true, None).unwrap();
+        let color_ptr = renderer.active.as_ref().unwrap().color.as_ptr();
+        let depth_ptr = renderer.active.as_ref().unwrap().depth.as_ptr();
+        renderer.end_target(target, None).unwrap();
+
+        // Depth-disabled pass must preserve the cached depth allocation.
+        renderer.begin_target(target, clip, false, None).unwrap();
+        assert_eq!(renderer.active.as_ref().unwrap().color.as_ptr(), color_ptr);
+        renderer.end_target(target, None).unwrap();
+
+        renderer.begin_target(target, clip, true, None).unwrap();
+        assert_eq!(renderer.active.as_ref().unwrap().color.as_ptr(), color_ptr);
+        assert_eq!(renderer.active.as_ref().unwrap().depth.as_ptr(), depth_ptr);
+        renderer.end_target(target, None).unwrap();
+
+        renderer.invalidate_caches();
+        assert_eq!(renderer.reusable_color.capacity(), 0);
+        assert_eq!(renderer.reusable_depth.capacity(), 0);
     }
 }

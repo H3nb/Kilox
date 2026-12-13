@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::ActivePass;
 use crate::clip::{clip_line, clip_triangle, point_in_frustum, ClipVertex};
-use crate::lighting::shade_vertex;
+use crate::lighting::{shade_vertex, PreparedLighting};
 use crate::math::{mat3_mul_vec3, mat4_mul, mat4_mul_vec4, normal_matrix_from_mat4};
 use crate::raster::{
-    edge_function, rasterize_line, rasterize_point, rasterize_triangle, RasterTarget, ScreenVertex,
+    edge_function, rasterize_line, rasterize_point, rasterize_triangle, BoundTextures,
+    RasterTarget, ScreenVertex,
 };
 use crate::texture::{sphere_map_uv, transform_uv, CachedTexture};
 use kilox_host::{
@@ -43,9 +44,23 @@ pub(super) fn draw_batch(
         return Ok(());
     }
 
+    // Resolve bound textures and precomputed light vectors once per batch.
+    let bound_textures: BoundTextures<'_> = std::array::from_fn(|unit| {
+        let unit_state = state.textures[unit].as_ref()?;
+        let tex = textures
+            .get(&unit_state.texture.id)
+            .filter(|tex| tex.key == unit_state.texture)?;
+        Some((unit_state, tex))
+    });
+    let prepared_lights = PreparedLighting::new(state);
+    let needs_normals = state.lighting_enabled
+        || bound_textures
+            .iter()
+            .any(|slot| slot.is_some_and(|(u, _)| u.tex_gen == TexGenMode::SphereMap));
+
     // Transform and light all vertices in the batch once.
     let mvp = mat4_mul(&state.projection, &state.model_view);
-    let normal_mat = normal_matrix_from_mat4(&state.model_view);
+    let normal_mat = needs_normals.then(|| normal_matrix_from_mat4(&state.model_view));
     vertex_scratch.clear();
     vertex_scratch
         .try_reserve(batch.positions.len())
@@ -69,11 +84,15 @@ pub(super) fn draw_batch(
         };
         let clip = mat4_mul_vec4(&mvp, position);
 
-        let raw_normal = batch
-            .normals
-            .and_then(|n| n.get(i).copied())
-            .unwrap_or([0.0, 0.0, 1.0]);
-        let eye_normal = mat3_mul_vec3(&normal_mat, raw_normal);
+        let eye_normal = if let Some(ref normal_mat) = normal_mat {
+            let raw_normal = batch
+                .normals
+                .and_then(|n| n.get(i).copied())
+                .unwrap_or([0.0, 0.0, 1.0]);
+            mat3_mul_vec3(normal_mat, raw_normal)
+        } else {
+            [0.0, 0.0, 1.0]
+        };
 
         let vcolor = batch
             .colors
@@ -81,16 +100,21 @@ pub(super) fn draw_batch(
             .map(rgba_bytes_to_f32)
             .unwrap_or(default_color);
 
-        let front_color = shade_vertex(state, eye_pos, eye_normal, vcolor, false);
-        let back_color = if state.two_sided_lighting && state.lighting_enabled {
-            shade_vertex(state, eye_pos, eye_normal, vcolor, true)
+        let (front_color, back_color) = if state.lighting_enabled {
+            let front = shade_vertex(state, &prepared_lights, eye_pos, eye_normal, vcolor, false);
+            let back = if state.two_sided_lighting {
+                shade_vertex(state, &prepared_lights, eye_pos, eye_normal, vcolor, true)
+            } else {
+                front
+            };
+            (front, back)
         } else {
-            front_color
+            (vcolor, vcolor)
         };
 
         let mut tex_coords = [[0.0, 0.0, 1.0]; MAX_TEX_UNITS];
         for (unit, dst) in tex_coords.iter_mut().enumerate() {
-            if let Some(ref unit_state) = state.textures[unit] {
+            if let Some((unit_state, _)) = bound_textures[unit] {
                 let uv = match unit_state.tex_gen {
                     TexGenMode::ExplicitUv => match batch.tex_coords[unit] {
                         Some(TextureCoords3d::Projective(coords)) => {
@@ -145,7 +169,7 @@ pub(super) fn draw_batch(
                 let v = vertex_scratch[i0];
                 if point_in_frustum(&v) {
                     let sv = ScreenVertex::from_clip(&v, &state.viewport, false);
-                    rasterize_point(&mut target, state, textures, &sv);
+                    rasterize_point(&mut target, state, &bound_textures, &sv);
                 }
             }
         }
@@ -157,7 +181,7 @@ pub(super) fn draw_batch(
                 emit_line(
                     &mut target,
                     state,
-                    textures,
+                    &bound_textures,
                     vertex_scratch[i0],
                     vertex_scratch[i1],
                 );
@@ -171,7 +195,7 @@ pub(super) fn draw_batch(
                 emit_line(
                     &mut target,
                     state,
-                    textures,
+                    &bound_textures,
                     vertex_scratch[i0],
                     vertex_scratch[i1],
                 );
@@ -187,7 +211,7 @@ pub(super) fn draw_batch(
                     emit_line(
                         &mut target,
                         state,
-                        textures,
+                        &bound_textures,
                         vertex_scratch[i0],
                         vertex_scratch[i1],
                     );
@@ -204,7 +228,7 @@ pub(super) fn draw_batch(
                 emit_triangle(
                     &mut target,
                     state,
-                    textures,
+                    &bound_textures,
                     vertex_scratch[i0],
                     vertex_scratch[i1],
                     vertex_scratch[i2],
@@ -223,7 +247,7 @@ pub(super) fn draw_batch(
                     emit_triangle(
                         &mut target,
                         state,
-                        textures,
+                        &bound_textures,
                         vertex_scratch[i0],
                         vertex_scratch[i1],
                         vertex_scratch[i2],
@@ -232,7 +256,7 @@ pub(super) fn draw_batch(
                     emit_triangle(
                         &mut target,
                         state,
-                        textures,
+                        &bound_textures,
                         vertex_scratch[i1],
                         vertex_scratch[i0],
                         vertex_scratch[i2],
@@ -249,7 +273,7 @@ pub(super) fn draw_batch(
                     emit_triangle(
                         &mut target,
                         state,
-                        textures,
+                        &bound_textures,
                         vertex_scratch[i0],
                         vertex_scratch[i1],
                         vertex_scratch[i2],
@@ -264,7 +288,7 @@ pub(super) fn draw_batch(
 fn emit_line(
     target: &mut RasterTarget<'_>,
     state: &PipelineState3d,
-    textures: &BTreeMap<kilox_host::TextureId, CachedTexture>,
+    bound_textures: &BoundTextures<'_>,
     mut a: ClipVertex,
     b: ClipVertex,
 ) {
@@ -274,14 +298,14 @@ fn emit_line(
     if let Some([ca, cb]) = clip_line(a, b, state.perspective_correction) {
         let sa = ScreenVertex::from_clip(&ca, &state.viewport, false);
         let sb = ScreenVertex::from_clip(&cb, &state.viewport, false);
-        rasterize_line(target, state, textures, &sa, &sb);
+        rasterize_line(target, state, bound_textures, &sa, &sb);
     }
 }
 
 fn emit_triangle(
     target: &mut RasterTarget<'_>,
     state: &PipelineState3d,
-    textures: &BTreeMap<kilox_host::TextureId, CachedTexture>,
+    bound_textures: &BoundTextures<'_>,
     mut v0: ClipVertex,
     mut v1: ClipVertex,
     v2: ClipVertex,
@@ -334,9 +358,9 @@ fn emit_triangle(
         };
 
         if area > 0.0 {
-            rasterize_triangle(target, state, textures, &sa, &sb, &sc, area);
+            rasterize_triangle(target, state, bound_textures, &sa, &sb, &sc, area);
         } else {
-            rasterize_triangle(target, state, textures, &sa, &sc, &sb, -area);
+            rasterize_triangle(target, state, bound_textures, &sa, &sc, &sb, -area);
         }
     }
 }
