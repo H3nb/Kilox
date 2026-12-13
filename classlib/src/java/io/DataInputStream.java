@@ -59,15 +59,52 @@ public class DataInputStream extends InputStream implements DataInput {
         return value;
     }
 
-    public final boolean readBoolean() throws IOException { return readUnsignedByte() != 0; }
-    public final byte readByte() throws IOException { return (byte) readUnsignedByte(); }
-    public final char readChar() throws IOException { return (char) readUnsignedShort(); }
-    public final short readShort() throws IOException { return (short) readUnsignedShort(); }
-    public final int readUnsignedShort() throws IOException {
-        return (readUnsignedByte() << 8) | readUnsignedByte();
+    public final boolean readBoolean() throws IOException {
+        int value = in.read();
+        if (value < 0) throw new EOFException();
+        return value != 0;
     }
+
+    public final byte readByte() throws IOException {
+        int value = in.read();
+        if (value < 0) throw new EOFException();
+        return (byte) value;
+    }
+
+    public final char readChar() throws IOException {
+        int b1 = in.read();
+        if (b1 < 0) throw new EOFException();
+        int b2 = in.read();
+        if (b2 < 0) throw new EOFException();
+        return (char) ((b1 << 8) | b2);
+    }
+
+    public final short readShort() throws IOException {
+        int b1 = in.read();
+        if (b1 < 0) throw new EOFException();
+        int b2 = in.read();
+        if (b2 < 0) throw new EOFException();
+        return (short) ((b1 << 8) | b2);
+    }
+
+    public final int readUnsignedShort() throws IOException {
+        int b1 = in.read();
+        if (b1 < 0) throw new EOFException();
+        int b2 = in.read();
+        if (b2 < 0) throw new EOFException();
+        return (b1 << 8) | b2;
+    }
+
     public final int readInt() throws IOException {
-        return (readUnsignedShort() << 16) | readUnsignedShort();
+        int b1 = in.read();
+        if (b1 < 0) throw new EOFException();
+        int b2 = in.read();
+        if (b2 < 0) throw new EOFException();
+        int b3 = in.read();
+        if (b3 < 0) throw new EOFException();
+        int b4 = in.read();
+        if (b4 < 0) throw new EOFException();
+        return (b1 << 24) | (b2 << 16) | (b3 << 8) | b4;
     }
     public final long readLong() throws IOException {
         return ((long) readInt() << 32) | (readInt() & 0xffffffffL);

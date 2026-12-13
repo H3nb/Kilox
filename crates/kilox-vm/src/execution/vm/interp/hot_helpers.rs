@@ -6,10 +6,51 @@ use std::collections::VecDeque;
 
 use super::heap::ObjectHeap;
 use super::{
-    byte_input, byte_io, distinct_objects_mut, is_array_class, CallKind, ClassEnvironment, ClassId,
-    ExecutionError, FieldProgram, IntMachine, MethodProgram, MonitorRecord, ObjectBody, ObjectId,
-    ObjectRecord, Value, ValueType,
+    byte_input, byte_io, distinct_objects_mut, is_array_class, store_runtime_local, CallKind,
+    ClassEnvironment, ClassId, ExecutionError, FieldProgram, IntMachine, MethodProgram,
+    MonitorRecord, ObjectBody, ObjectId, ObjectRecord, Value, ValueType,
 };
+
+#[inline(always)]
+pub(super) fn store_word_fast(
+    locals: &mut [Option<Value>],
+    index: usize,
+    value: Value,
+    check_incomplete: bool,
+    objects: &[ObjectRecord],
+    incomplete_clean: &mut bool,
+) {
+    let prev = locals[index];
+    match prev {
+        Some(Value::Int(_) | Value::Float(_) | Value::Null) => {
+            locals[index] = Some(value);
+        }
+        _ => {
+            if check_incomplete && prev.is_some_and(|v| is_incomplete(objects, v)) {
+                *incomplete_clean = false;
+            }
+            store_runtime_local(locals, index, value, 1);
+        }
+    }
+}
+
+#[inline(always)]
+pub(super) fn store_wide_fast(
+    locals: &mut [Option<Value>],
+    index: usize,
+    value: Value,
+    check_incomplete: bool,
+    objects: &[ObjectRecord],
+    incomplete_clean: &mut bool,
+) {
+    if check_incomplete
+        && (locals[index].is_some_and(|v| is_incomplete(objects, v))
+            || locals[index + 1].is_some_and(|v| is_incomplete(objects, v)))
+    {
+        *incomplete_clean = false;
+    }
+    store_runtime_local(locals, index, value, 2);
+}
 
 // Let the interpreter report an invariant fault at the original instruction.
 macro_rules! hot_operand {
@@ -25,7 +66,11 @@ pub(super) use hot_operand;
 
 impl IntMachine {
     #[inline]
-    pub(super) fn finish_hot_return(&mut self, value: Option<Value>) -> Result<(), ExecutionError> {
+    pub(super) fn finish_hot_return(
+        &mut self,
+        value: Option<Value>,
+        caller_presized_sp: Option<&mut usize>,
+    ) -> Result<(), ExecutionError> {
         let returning = self.frames.pop().ok_or(ExecutionError::InternalInvariant(
             "hot return has no active frame",
         ))?;
@@ -37,7 +82,12 @@ impl IntMachine {
                 .ok_or(ExecutionError::InternalInvariant(
                     "hot return has no caller frame",
                 ))?;
-            caller.stack.push(value);
+            if let Some(sp) = caller_presized_sp {
+                caller.stack[*sp] = value;
+                *sp += 1;
+            } else {
+                caller.stack.push(value);
+            }
         }
         Ok(())
     }
@@ -71,6 +121,69 @@ fn monitor_ready_fast(object: &ObjectRecord) -> bool {
     object.construction_complete || matches!(object.class, ClassId::User(_))
 }
 
+#[inline(always)]
+pub(super) fn read_byte_array_elem(
+    objects: &ObjectHeap,
+    array_val: Value,
+    index: i32,
+    unsigned: bool,
+) -> Option<i32> {
+    let Value::Object(id) = array_val else {
+        return None;
+    };
+    let obj_idx = objects.index_of(id)?;
+    match &objects[obj_idx].body {
+        ObjectBody::ByteArray(a) => a.get(index as usize).map(|&b| {
+            if unsigned {
+                i32::from(b as u8)
+            } else {
+                i32::from(b)
+            }
+        }),
+        ObjectBody::BooleanArray(a) => a.get(index as usize).map(|&b| i32::from(b)),
+        _ => None,
+    }
+}
+
+#[inline(always)]
+pub(super) fn read_int_array_elem(
+    objects: &ObjectHeap,
+    array_val: Value,
+    index: i32,
+) -> Option<i32> {
+    let Value::Object(id) = array_val else {
+        return None;
+    };
+    let obj_idx = objects.index_of(id)?;
+    let ObjectBody::IntArray(a) = &objects[obj_idx].body else {
+        return None;
+    };
+    a.get(index as usize).copied()
+}
+
+#[inline(always)]
+pub(super) fn can_elide_leaf_monitor(
+    objects: &ObjectHeap,
+    obj_idx: usize,
+    ctx: &HotMonitorContext<'_>,
+) -> bool {
+    let Some(object) = objects.get(obj_idx) else {
+        return false;
+    };
+    if !object.construction_complete {
+        return false;
+    }
+    match ctx.monitors.get(obj_idx) {
+        Some(None) => !ctx.has_wait_reacquire,
+        Some(Some(monitor)) => {
+            monitor.owner_thread == Some(ctx.thread_id)
+                && monitor.reentry_count > 0
+                && monitor.reentry_count < u32::MAX
+        }
+        None => false,
+    }
+}
+
 /// Acquires an uncontended monitor in-place. Returns `false` without mutating
 /// any state if the monitor is contended, not ready, or requires slow-path
 /// error handling.
@@ -101,7 +214,13 @@ pub(super) fn try_acquire_uncontended(
                 reentry_count: 1,
                 entry_queue: VecDeque::new(),
             });
-            if let Err(pos) = ctx.active_monitors.binary_search(&obj_idx) {
+            if ctx
+                .active_monitors
+                .last()
+                .is_none_or(|&last| last < obj_idx)
+            {
+                ctx.active_monitors.push(obj_idx);
+            } else if let Err(pos) = ctx.active_monitors.binary_search(&obj_idx) {
                 ctx.active_monitors.insert(pos, obj_idx);
             }
             true
@@ -157,7 +276,9 @@ pub(super) fn try_release_uncontended(
         return false;
     }
     *slot = None;
-    if let Ok(pos) = ctx.active_monitors.binary_search(&obj_idx) {
+    if ctx.active_monitors.last() == Some(&obj_idx) {
+        ctx.active_monitors.pop();
+    } else if let Ok(pos) = ctx.active_monitors.binary_search(&obj_idx) {
         ctx.active_monitors.remove(pos);
     }
     true
@@ -242,7 +363,8 @@ pub(super) fn try_put_field_ref_fast(
     let Some(obj_idx) = objects.index_of(recv_id) else {
         return false;
     };
-    if objects[obj_idx].class != field.owner {
+    let obj_class = objects[obj_idx].class;
+    if obj_class != field.owner && !class_env.is_assignable(obj_class, field.owner) {
         return false;
     }
     let ValueType::Reference(expected) = field.value_type else {
@@ -426,10 +548,28 @@ pub(super) fn try_boxed_int_value(objects: &ObjectHeap, value: Value) -> Option<
     Some(*v)
 }
 
-/// Returns whether a virtual/interface/special call target is eligible for
-/// `HotOp::CallVirtualFast` (pure bytecode or zero-alloc `PackageInputStream`
-/// read/available fast path).
-pub(super) fn call_virtual_target_fast(
+/// Returns whether `callee` itself is eligible for hot virtual/special dispatch
+/// (pure bytecode or zero-alloc `PackageInputStream` read/skip/available fast path).
+pub(super) fn method_is_fast_virtual(program: &super::IntProgram, callee: &MethodProgram) -> bool {
+    let io_ok = match byte_io::native_call(callee) {
+        None => true,
+        Some(byte_io::IoCall::PackageInput(
+            byte_input::Call::Read
+            | byte_input::Call::ReadRange
+            | byte_input::Call::Available
+            | byte_input::Call::Skip,
+        )) => true,
+        Some(_) => false,
+    };
+    !callee.is_static
+        && !callee.constructor
+        && callee.native_hook.is_none()
+        && program.direct_profile_call(callee).is_none()
+        && io_ok
+}
+
+/// Verifies call-site signature and receiver assignability for a resolved target.
+pub(super) fn call_virtual_target_signature_ok(
     program: &super::IntProgram,
     site: &super::CallSiteProgram,
     cls: ClassId,
@@ -440,27 +580,17 @@ pub(super) fn call_virtual_target_fast(
     };
     let class_ok =
         site.kind == CallKind::Special || program.class_environment.is_assignable(cls, site.owner);
-    let io_ok = match byte_io::native_call(callee) {
-        None => true,
-        Some(byte_io::IoCall::PackageInput(
-            byte_input::Call::Read | byte_input::Call::ReadRange | byte_input::Call::Available,
-        )) => true,
-        Some(_) => false,
-    };
     class_ok
         && !callee.is_static
         && !callee.constructor
-        && callee.native_hook.is_none()
         && callee.name == site.name
         && callee.descriptor == site.descriptor
         && callee.parameters.len() == site.parameters.len()
-        && program.direct_profile_call(callee).is_none()
-        && io_ok
 }
 
-/// Executes `PackageInputStream.{read()I, read([BII)I, available()I}` in-place
-/// without leaving `run_hot_burst`. Returns `None` without mutating any state
-/// on error/closed stream/out-of-bounds so the slow interpreter throws exact
+/// Executes `PackageInputStream.{read()I, read([BII)I, available()I, skip(J)J}`
+/// in-place without leaving `run_hot_burst`. Returns `None` without mutating any
+/// state on error/closed stream/out-of-bounds so the slow interpreter throws exact
 /// guest exceptions.
 #[inline]
 pub(super) fn try_package_input_call(
@@ -473,6 +603,7 @@ pub(super) fn try_package_input_call(
         (b"read", b"()I") => byte_input::Call::Read,
         (b"read", b"([BII)I") => byte_input::Call::ReadRange,
         (b"available", b"()I") => byte_input::Call::Available,
+        (b"skip", b"(J)J") => byte_input::Call::Skip,
         _ => return None,
     };
     match call {
@@ -487,6 +618,15 @@ pub(super) fn try_package_input_call(
                 return None;
             };
             state.available_fast().map(Value::Int)
+        }
+        byte_input::Call::Skip => {
+            let [Value::Long(requested)] = *args else {
+                return None;
+            };
+            let ObjectBody::PackageInput(state) = &mut objects[obj_idx].body else {
+                return None;
+            };
+            state.skip_fast(requested).map(Value::Long)
         }
         byte_input::Call::ReadRange => {
             let [Value::Object(dst_id), Value::Int(off), Value::Int(len)] = *args else {

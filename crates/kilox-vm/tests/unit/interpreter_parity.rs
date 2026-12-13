@@ -409,9 +409,28 @@ fn classlib_hot_ops_lower_synchronized_fields_arrays_and_monitors() {
     assert!(
         baos_hot
             .iter()
+            .any(|m| matches!(m.leaf, hot_ops::LeafPattern::SyncByteBufWrite { .. })),
+        "ByteArrayOutputStream.write(I) must match SyncByteBufWrite leaf pattern"
+    );
+    let baos_size_prog = IntProgram::prepare_class_bundle_from_jar(
+        baos_jar,
+        b"ByteArrayOutputProof",
+        b"rawCountAndReset",
+        b"()I",
+    )
+    .unwrap();
+    assert!(
+        hot_ops::compile_program(&baos_size_prog)
+            .iter()
+            .any(|m| matches!(m.leaf, hot_ops::LeafPattern::GetField { sync: true, .. })),
+        "ByteArrayOutputStream.size() must match synchronized GetField leaf pattern"
+    );
+    assert!(
+        baos_hot
+            .iter()
             .flat_map(|m| m.ops.iter())
-            .any(|op| matches!(op, hot_ops::HotOp::DupX1)),
-        "post-increment field store must lower to HotOp::DupX1"
+            .any(|op| matches!(op, hot_ops::HotOp::ThisGetFieldFast { .. })),
+        "aload_0 + getfield must fuse into HotOp::ThisGetFieldFast"
     );
 
     let sb_jar = include_bytes!("../../../../tests/fixtures/string-buffer-48_0.jar");
@@ -424,6 +443,12 @@ fn classlib_hot_ops_lower_synchronized_fields_arrays_and_monitors() {
     )
     .unwrap();
     let sb_hot = hot_ops::compile_program(&sb_prog);
+    assert!(
+        sb_hot
+            .iter()
+            .any(|m| matches!(m.leaf, hot_ops::LeafPattern::SyncCharBufAppend { .. })),
+        "StringBuffer.append(C) must match SyncCharBufAppend leaf pattern"
+    );
     assert!(
         sb_hot
             .iter()
@@ -454,6 +479,18 @@ fn classlib_hot_ops_lower_synchronized_fields_arrays_and_monitors() {
     )
     .unwrap();
     let vec_hot = hot_ops::compile_program(&vec_prog);
+    assert!(
+        vec_hot
+            .iter()
+            .any(|m| matches!(m.leaf, hot_ops::LeafPattern::GetField { sync: false, .. })),
+        "Vector.size() must match unsynchronized GetField leaf pattern"
+    );
+    assert!(
+        vec_hot
+            .iter()
+            .any(|m| matches!(m.leaf, hot_ops::LeafPattern::SyncRefArrayAt { .. })),
+        "Vector.elementAt(I) must match SyncRefArrayAt leaf pattern"
+    );
     assert!(
         vec_hot
             .iter()

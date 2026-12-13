@@ -52,6 +52,8 @@ pub mod gc;
 pub mod heap;
 #[path = "vm/runtime/heap_limits.rs"]
 mod heap_limits;
+#[path = "vm/interp/hot_calls.rs"]
+mod hot_calls;
 #[path = "vm/interp/hot_helpers.rs"]
 mod hot_helpers;
 #[path = "vm/interp/hot_loop.rs"]

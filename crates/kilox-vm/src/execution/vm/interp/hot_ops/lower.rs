@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std::sync::Arc;
 
+use super::leaf::detect_leaf_pattern;
 use super::peephole::fuse_pair;
 use super::{
     boxed_integral, class_init, hot_helpers, protected_field_receiver, uses_implicit_monitor,
     ArrayKind, CallKind, ClassId, Comparison, IntProgram, MethodProgram, Op, StringCall, ValueType,
 };
-use super::{FastReturnKind, HotMethod, HotOp, NO_INIT_CLASS};
+use super::{FastReturnKind, HotMethod, HotOp, StoreNarrow, NO_INIT_CLASS};
 
 pub fn compile_program(program: &IntProgram) -> Arc<[HotMethod]> {
     let methods: Vec<HotMethod> = program
@@ -22,10 +23,6 @@ fn owner_user_index(class: ClassId) -> u16 {
         ClassId::User(index) if index != NO_INIT_CLASS => index,
         _ => NO_INIT_CLASS,
     }
-}
-
-fn is_identity_store_type(descriptor: &[u8]) -> bool {
-    !matches!(descriptor, b"Z" | b"B" | b"C" | b"S")
 }
 
 fn compile_method(program: &IntProgram, method: &MethodProgram) -> HotMethod {
@@ -74,16 +71,67 @@ fn compile_method(program: &IntProgram, method: &MethodProgram) -> HotMethod {
     // targets and never traps mid-sequence (trapping ops validate before mutating).
     let mut i = 0;
     while i + 1 < ops.len() {
-        if i + 2 < ops.len()
+        // 5-instruction unsigned byte array loads (`arr[idx] & 0xff`).
+        if i + 4 < ops.len()
             && !is_target[i + 1]
             && !is_target[i + 2]
-            && ops[i] == HotOp::ALoadByte
-            && ops[i + 1] == HotOp::PushInt(0xff)
-            && ops[i + 2] == HotOp::AndI
+            && !is_target[i + 3]
+            && !is_target[i + 4]
+            && ops[i + 2] == HotOp::ALoadByte
+            && ops[i + 3] == HotOp::PushInt(0xff)
+            && ops[i + 4] == HotOp::AndI
         {
-            ops[i] = HotOp::ALoadUByte;
-            i += 3;
-            continue;
+            match (ops[i], ops[i + 1]) {
+                (HotOp::LoadRef(arr), HotOp::LoadInt(idx)) => {
+                    ops[i] = HotOp::LoadRefLoadIntALoadUByte(arr, idx);
+                    i += 5;
+                    continue;
+                }
+                (HotOp::GetStaticFast { slot, owner_class }, HotOp::LoadInt(local)) => {
+                    ops[i] = HotOp::GetStaticALoadUByte {
+                        slot,
+                        owner_class,
+                        local,
+                    };
+                    i += 5;
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        // 3-instruction array loads & unsigned byte load.
+        if i + 2 < ops.len() && !is_target[i + 1] && !is_target[i + 2] {
+            match (ops[i], ops[i + 1], ops[i + 2]) {
+                (HotOp::ALoadByte, HotOp::PushInt(0xff), HotOp::AndI) => {
+                    ops[i] = HotOp::ALoadUByte;
+                    i += 3;
+                    continue;
+                }
+                (HotOp::LoadRef(arr), HotOp::LoadInt(idx), HotOp::ALoadByte) => {
+                    ops[i] = HotOp::LoadRefLoadIntALoadByte(arr, idx);
+                    i += 3;
+                    continue;
+                }
+                (HotOp::LoadRef(arr), HotOp::LoadInt(idx), HotOp::ALoadInt) => {
+                    ops[i] = HotOp::LoadRefLoadIntALoadInt(arr, idx);
+                    i += 3;
+                    continue;
+                }
+                (
+                    HotOp::GetStaticFast { slot, owner_class },
+                    HotOp::LoadInt(local),
+                    HotOp::ALoadByte,
+                ) => {
+                    ops[i] = HotOp::GetStaticALoadByte {
+                        slot,
+                        owner_class,
+                        local,
+                    };
+                    i += 3;
+                    continue;
+                }
+                _ => {}
+            }
         }
         if !is_target[i + 1] {
             if let Some(fused) = fuse_pair(ops[i], ops[i + 1]) {
@@ -113,12 +161,21 @@ fn compile_method(program: &IntProgram, method: &MethodProgram) -> HotMethod {
     } else {
         FastReturnKind::None
     };
+    let fast_virtual_callable = hot_helpers::method_is_fast_virtual(program, method);
+    let has_ref_params = method
+        .parameters
+        .iter()
+        .any(|p| matches!(p, ValueType::Reference(_)));
+    let leaf = detect_leaf_pattern(program, method, return_kind);
 
     HotMethod {
         ops: ops.into_boxed_slice(),
         wide_consts: wide_consts.into_boxed_slice(),
         return_kind,
         owner_class,
+        fast_virtual_callable,
+        has_ref_params,
+        leaf,
     }
 }
 
@@ -316,9 +373,7 @@ fn lower_op(
         }
         Op::PutStatic(field_id) => {
             let field = &program.fields[field_id];
-            if !is_identity_store_type(&field.descriptor) {
-                return HotOp::Fallback;
-            }
+            let narrow = StoreNarrow::from_descriptor(&field.descriptor);
             let Ok(slot) = u16::try_from(field.slot) else {
                 return HotOp::Fallback;
             };
@@ -334,7 +389,11 @@ fn lower_op(
             } else {
                 NO_INIT_CLASS
             };
-            HotOp::PutStaticFast { slot, owner_class }
+            HotOp::PutStaticFast {
+                slot,
+                owner_class,
+                narrow,
+            }
         }
         Op::GetField(field_id, symbolic_owner) => {
             let field = &program.fields[field_id];
@@ -386,9 +445,7 @@ fn lower_op(
                 field.value_type,
                 ValueType::Int | ValueType::Long | ValueType::Float | ValueType::Double
             ) {
-                if !is_identity_store_type(&field.descriptor) {
-                    return HotOp::Fallback;
-                }
+                let narrow = StoreNarrow::from_descriptor(&field.descriptor);
                 if !program.class_environment.is_bundle_class(symbolic_owner) {
                     return HotOp::Fallback;
                 }
@@ -397,7 +454,11 @@ fn lower_op(
                 else {
                     return HotOp::Fallback;
                 };
-                return HotOp::PutFieldPrimFast { slot, owner_class };
+                return HotOp::PutFieldPrimFast {
+                    slot,
+                    owner_class,
+                    narrow,
+                };
             }
             if matches!(field.value_type, ValueType::Reference(_))
                 && symbolic_owner == field.owner
@@ -437,10 +498,16 @@ fn lower_op(
             if !kind_ok {
                 return HotOp::Fallback;
             }
-            let all_fast = site.targets.iter().all(|&(cls, target)| {
-                hot_helpers::call_virtual_target_fast(program, site, cls, target)
+            let signatures_ok = site.targets.iter().all(|&(cls, target)| {
+                hot_helpers::call_virtual_target_signature_ok(program, site, cls, target)
             });
-            if all_fast {
+            let any_fast = site.targets.iter().any(|&(_, target)| {
+                program
+                    .methods
+                    .get(target)
+                    .is_some_and(|callee| hot_helpers::method_is_fast_virtual(program, callee))
+            });
+            if signatures_ok && any_fast {
                 u32::try_from(site_id).map_or(HotOp::Fallback, HotOp::CallVirtualFast)
             } else {
                 HotOp::Fallback

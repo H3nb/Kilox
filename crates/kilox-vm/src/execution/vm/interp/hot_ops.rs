@@ -6,11 +6,46 @@
 //! targets, and exception PCs.
 
 use super::{
-    boxed_integral, class_init, hot_helpers, protected_field_receiver, uses_implicit_monitor,
-    ArrayKind, CallKind, ClassId, Comparison, IntProgram, MethodProgram, Op, StringCall, ValueType,
+    boxed_integral, byte_io, class_init, hot_helpers, protected_field_receiver,
+    uses_implicit_monitor, ArrayKind, CallKind, ClassId, Comparison, IntProgram, MethodProgram, Op,
+    ReturnType, StringCall, Value, ValueType,
 };
 
 pub(super) const NO_INIT_CLASS: u16 = u16::MAX;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StoreNarrow {
+    Identity,
+    Bool,
+    Byte,
+    Char,
+    Short,
+}
+
+impl StoreNarrow {
+    #[inline(always)]
+    pub(super) fn from_descriptor(descriptor: &[u8]) -> Self {
+        match descriptor {
+            b"Z" => Self::Bool,
+            b"B" => Self::Byte,
+            b"C" => Self::Char,
+            b"S" => Self::Short,
+            _ => Self::Identity,
+        }
+    }
+
+    #[inline(always)]
+    pub(super) fn apply(self, value: Value) -> Value {
+        match (self, value) {
+            (Self::Identity, v) => v,
+            (Self::Bool, Value::Int(raw)) => Value::Int(raw & 1),
+            (Self::Byte, Value::Int(raw)) => Value::Int(i32::from(raw as i8)),
+            (Self::Char, Value::Int(raw)) => Value::Int(i32::from(raw as u16)),
+            (Self::Short, Value::Int(raw)) => Value::Int(i32::from(raw as i16)),
+            (_, v) => v,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HotOp {
@@ -154,14 +189,20 @@ pub enum HotOp {
     PutStaticFast {
         slot: u16,
         owner_class: u16,
+        narrow: StoreNarrow,
     },
     GetFieldFast {
+        slot: u16,
+        owner_class: u16,
+    },
+    ThisGetFieldFast {
         slot: u16,
         owner_class: u16,
     },
     PutFieldPrimFast {
         slot: u16,
         owner_class: u16,
+        narrow: StoreNarrow,
     },
     PutFieldRefFast(u32),
 
@@ -240,6 +281,19 @@ pub enum HotOp {
     LoadLongXor(u16),
     LoadLongStoreLong(u16, u16),
     ALoadUByte,
+    LoadRefLoadIntALoadByte(u16, u16),
+    LoadRefLoadIntALoadUByte(u16, u16),
+    LoadRefLoadIntALoadInt(u16, u16),
+    GetStaticALoadByte {
+        slot: u16,
+        owner_class: u16,
+        local: u16,
+    },
+    GetStaticALoadUByte {
+        slot: u16,
+        owner_class: u16,
+        local: u16,
+    },
 }
 
 const _: () = assert!(std::mem::size_of::<HotOp>() <= 8);
@@ -257,13 +311,19 @@ pub struct HotMethod {
     pub(super) wide_consts: Box<[u64]>,
     pub return_kind: FastReturnKind,
     pub(super) owner_class: u16,
+    pub(super) fast_virtual_callable: bool,
+    pub(super) has_ref_params: bool,
+    pub(crate) leaf: LeafPattern,
 }
 
+#[path = "hot_ops/leaf.rs"]
+mod leaf;
 #[path = "hot_ops/lower.rs"]
 mod lower;
 #[path = "hot_ops/peephole.rs"]
 mod peephole;
 
+pub(crate) use leaf::LeafPattern;
 pub use lower::compile_program;
 #[cfg(test)]
 use peephole::fuse_pair;

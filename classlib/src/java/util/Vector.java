@@ -223,10 +223,12 @@ public class Vector {
     }
 
     public synchronized void addElement(Object obj) {
-        if (elementCount + 1 > elementData.length) {
-            ensureCapacityHelper(elementCount + 1);
+        int count = elementCount;
+        if (count >= elementData.length) {
+            ensureCapacityHelper(count + 1);
         }
-        elementData[elementCount++] = obj;
+        elementData[count] = obj;
+        elementCount = count + 1;
     }
 
     public synchronized boolean removeElement(Object obj) {

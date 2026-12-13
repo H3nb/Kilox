@@ -43,6 +43,11 @@ public class ByteArrayOutputStream extends OutputStream {
         if (offset < 0 || length < 0 || offset > size || length > size - offset) {
             throw new IndexOutOfBoundsException();
         }
+        if (!closed && count >= 0 && count <= buf.length && length <= buf.length - count) {
+            System.arraycopy(src, offset, buf, count, length);
+            count += length;
+            return;
+        }
         byte[] dst = bufferFor(length);
         System.arraycopy(src, offset, dst, count, length);
         buf = dst;

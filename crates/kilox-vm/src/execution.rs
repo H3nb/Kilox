@@ -19,6 +19,9 @@ pub mod vm;
 #[path = "../tests/unit/interpreter_parity.rs"]
 mod interpreter_parity;
 #[cfg(test)]
+#[path = "../tests/unit/interpreter_parity_hot.rs"]
+mod interpreter_parity_hot;
+#[cfg(test)]
 #[path = "../tests/unit/execution.rs"]
 mod tests;
 

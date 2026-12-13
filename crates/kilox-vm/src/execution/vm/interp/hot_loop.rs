@@ -6,54 +6,16 @@
 //! superinstructions. Control returns to the scheduler whenever a slow,
 //! trapping, allocating, or synchronization instruction is reached.
 
-use super::hot_helpers::{self, hot_operand, is_incomplete, HotMonitorContext};
+use super::hot_calls;
+use super::hot_helpers::{
+    self, hot_operand, is_incomplete, store_wide_fast, store_word_fast, HotMonitorContext,
+};
 use super::hot_ops::{FastReturnKind, HotOp, NO_INIT_CLASS};
 use super::{
-    compare_floating, double_result, float_result, monitors, runtime_value_assignable,
-    store_runtime_local, uses_implicit_monitor, CallKind, ClassId, IntFrame, IntMachine,
-    ObjectBody, ObjectRecord, Value, MAX_FRAMES,
+    class_reflection, compare_floating, double_result, float_result, monitors,
+    uses_implicit_monitor, ClassId, IntFrame, IntMachine, ObjectBody, ObjectRecord, Value,
+    MAX_FRAMES,
 };
-
-#[inline(always)]
-fn store_word_fast(
-    locals: &mut [Option<Value>],
-    index: usize,
-    value: Value,
-    check_incomplete: bool,
-    objects: &[ObjectRecord],
-    incomplete_clean: &mut bool,
-) {
-    let prev = locals[index];
-    match prev {
-        Some(Value::Int(_) | Value::Float(_) | Value::Null) => {
-            locals[index] = Some(value);
-        }
-        _ => {
-            if check_incomplete && prev.is_some_and(|v| is_incomplete(objects, v)) {
-                *incomplete_clean = false;
-            }
-            store_runtime_local(locals, index, value, 1);
-        }
-    }
-}
-
-#[inline(always)]
-fn store_wide_fast(
-    locals: &mut [Option<Value>],
-    index: usize,
-    value: Value,
-    check_incomplete: bool,
-    objects: &[ObjectRecord],
-    incomplete_clean: &mut bool,
-) {
-    if check_incomplete
-        && (locals[index].is_some_and(|v| is_incomplete(objects, v))
-            || locals[index + 1].is_some_and(|v| is_incomplete(objects, v)))
-    {
-        *incomplete_clean = false;
-    }
-    store_runtime_local(locals, index, value, 2);
-}
 
 impl IntMachine {
     /// Returns true if the current top frame's next instruction can enter `run_hot_burst`.
@@ -89,8 +51,21 @@ impl IntMachine {
         let mut remaining = max_steps;
         let check_incomplete = self.incomplete_scan_from < self.next_object_id;
         let has_monitor_ctx = monitor_ctx.is_some();
+        let mut sync_frame_count = if self.has_synchronized_methods {
+            self.frames
+                .iter()
+                .filter(|f| uses_implicit_monitor(&self.program.methods[f.method]))
+                .count()
+        } else {
+            0
+        };
         // 2-slot object-ID -> objects-index cache, valid throughout this burst
         // because hot ops never allocate or compact `self.objects`.
+
+        const PRESIZE_CAP: usize = 64;
+        let mut saved_sp = [0usize; PRESIZE_CAP];
+        let mut base_depth = self.frames.len() - 1;
+        let mut saved_count = 0usize;
 
         'method_loop: while remaining > 0 && self.incomplete_clean {
             let current = self.frames.len() - 1;
@@ -100,17 +75,26 @@ impl IntMachine {
 
             // Pre-size the operand stack to `max_stack` once so pushes/pops use a
             // register `sp` over `&mut [Value]` with zero Vec capacity checks.
-            let mut sp = self.frames[current].stack.len();
-            if sp > max_stack {
-                break 'method_loop;
-            }
-            if self.frames[current].stack.len() < max_stack {
-                let extra = max_stack - self.frames[current].stack.len();
-                if self.frames[current].stack.try_reserve(extra).is_err() {
+            let mut sp = if saved_count > 0 && current == base_depth + saved_count - 1 {
+                saved_count -= 1;
+                saved_sp[saved_count]
+            } else {
+                if saved_count == 0 {
+                    base_depth = current;
+                }
+                let len = self.frames[current].stack.len();
+                if len > max_stack {
                     break 'method_loop;
                 }
-                self.frames[current].stack.resize(max_stack, Value::Int(0));
-            }
+                if len < max_stack {
+                    let extra = max_stack - len;
+                    if self.frames[current].stack.try_reserve(extra).is_err() {
+                        break 'method_loop;
+                    }
+                    self.frames[current].stack.resize(max_stack, Value::Int(0));
+                }
+                len
+            };
 
             let program = &self.program;
             let class_env = &program.class_environment;
@@ -127,11 +111,7 @@ impl IntMachine {
             let has_synchronized_methods = self.has_synchronized_methods;
             let (outer_frames, current_slice) = self.frames.split_at_mut(current);
             let frame = &mut current_slice[0];
-            let current_frame_monitor = if uses_implicit_monitor(&program.methods[method_id]) {
-                monitors::frame_monitor(program, &self.objects, frame)
-            } else {
-                None
-            };
+            let invocation_receiver = frame.invocation_receiver;
             let objects = &mut self.objects;
             let incomplete_clean = &mut self.incomplete_clean;
             let stack = frame.stack.as_mut_slice();
@@ -900,23 +880,14 @@ impl IntMachine {
                         remaining -= 1;
                     }
                     HotOp::ALoadByte => {
-                        let (Value::Object(id), Value::Int(index)) = (stack[sp - 2], stack[sp - 1])
+                        let Value::Int(index) = stack[sp - 1] else {
+                            break;
+                        };
+                        let Some(v) =
+                            hot_helpers::read_byte_array_elem(objects, stack[sp - 2], index, false)
                         else {
                             break;
                         };
-                        let Some(obj_idx) = objects.index_of(id) else {
-                            break;
-                        };
-                        let val = match &objects[obj_idx].body {
-                            ObjectBody::ByteArray(a) => {
-                                a.get(index as usize).map(|&b| i32::from(b))
-                            }
-                            ObjectBody::BooleanArray(a) => {
-                                a.get(index as usize).map(|&b| i32::from(b))
-                            }
-                            _ => unreachable!("verified byte array"),
-                        };
-                        let Some(v) = val else { break };
                         sp -= 1;
                         stack[sp - 1] = Value::Int(v);
                         pos += 1;
@@ -926,6 +897,38 @@ impl IntMachine {
                         if remaining < 3 {
                             break;
                         }
+                        let Value::Int(index) = stack[sp - 1] else {
+                            break;
+                        };
+                        let Some(v) =
+                            hot_helpers::read_byte_array_elem(objects, stack[sp - 2], index, true)
+                        else {
+                            break;
+                        };
+                        sp -= 1;
+                        stack[sp - 1] = Value::Int(v);
+                        pos += 3;
+                        remaining -= 3;
+                    }
+                    HotOp::ALoadInt => {
+                        let Value::Int(index) = stack[sp - 1] else {
+                            break;
+                        };
+                        let Some(v) =
+                            hot_helpers::read_int_array_elem(objects, stack[sp - 2], index)
+                        else {
+                            break;
+                        };
+                        sp -= 1;
+                        stack[sp - 1] = Value::Int(v);
+                        pos += 1;
+                        remaining -= 1;
+                    }
+                    HotOp::ALoadShort
+                    | HotOp::ALoadChar
+                    | HotOp::ALoadLong
+                    | HotOp::ALoadFloat
+                    | HotOp::ALoadDouble => {
                         let (Value::Object(id), Value::Int(index)) = (stack[sp - 2], stack[sp - 1])
                         else {
                             break;
@@ -934,131 +937,26 @@ impl IntMachine {
                             break;
                         };
                         let val = match &objects[obj_idx].body {
-                            ObjectBody::ByteArray(a) => {
-                                a.get(index as usize).map(|&b| i32::from(b as u8))
+                            ObjectBody::ShortArray(a) => {
+                                a.get(index as usize).map(|&v| Value::Int(i32::from(v)))
                             }
-                            ObjectBody::BooleanArray(a) => {
-                                a.get(index as usize).map(|&b| i32::from(b))
+                            ObjectBody::CharArray(a) => {
+                                a.get(index as usize).map(|&v| Value::Int(i32::from(v)))
                             }
-                            _ => unreachable!("verified byte array"),
+                            ObjectBody::LongArray(a) => {
+                                a.get(index as usize).map(|&v| Value::Long(v))
+                            }
+                            ObjectBody::FloatArray(a) => {
+                                a.get(index as usize).map(|&v| Value::Float(v))
+                            }
+                            ObjectBody::DoubleArray(a) => {
+                                a.get(index as usize).map(|&v| Value::Double(v))
+                            }
+                            _ => unreachable!("verified typed array"),
                         };
                         let Some(v) = val else { break };
                         sp -= 1;
-                        stack[sp - 1] = Value::Int(v);
-                        pos += 3;
-                        remaining -= 3;
-                    }
-                    HotOp::ALoadInt => {
-                        let (Value::Object(id), Value::Int(index)) = (stack[sp - 2], stack[sp - 1])
-                        else {
-                            break;
-                        };
-                        let Some(obj_idx) = objects.index_of(id) else {
-                            break;
-                        };
-                        let ObjectBody::IntArray(a) = &objects[obj_idx].body else {
-                            unreachable!("verified int array")
-                        };
-                        let Some(&v) = a.get(index as usize) else {
-                            break;
-                        };
-                        sp -= 1;
-                        stack[sp - 1] = Value::Int(v);
-                        pos += 1;
-                        remaining -= 1;
-                    }
-                    HotOp::ALoadShort => {
-                        let (Value::Object(id), Value::Int(index)) = (stack[sp - 2], stack[sp - 1])
-                        else {
-                            break;
-                        };
-                        let Some(obj_idx) = objects.index_of(id) else {
-                            break;
-                        };
-                        let ObjectBody::ShortArray(a) = &objects[obj_idx].body else {
-                            unreachable!("verified short array")
-                        };
-                        let Some(&v) = a.get(index as usize) else {
-                            break;
-                        };
-                        sp -= 1;
-                        stack[sp - 1] = Value::Int(i32::from(v));
-                        pos += 1;
-                        remaining -= 1;
-                    }
-                    HotOp::ALoadChar => {
-                        let (Value::Object(id), Value::Int(index)) = (stack[sp - 2], stack[sp - 1])
-                        else {
-                            break;
-                        };
-                        let Some(obj_idx) = objects.index_of(id) else {
-                            break;
-                        };
-                        let ObjectBody::CharArray(a) = &objects[obj_idx].body else {
-                            unreachable!("verified char array")
-                        };
-                        let Some(&v) = a.get(index as usize) else {
-                            break;
-                        };
-                        sp -= 1;
-                        stack[sp - 1] = Value::Int(i32::from(v));
-                        pos += 1;
-                        remaining -= 1;
-                    }
-                    HotOp::ALoadLong => {
-                        let (Value::Object(id), Value::Int(index)) = (stack[sp - 2], stack[sp - 1])
-                        else {
-                            break;
-                        };
-                        let Some(obj_idx) = objects.index_of(id) else {
-                            break;
-                        };
-                        let ObjectBody::LongArray(a) = &objects[obj_idx].body else {
-                            unreachable!("verified long array")
-                        };
-                        let Some(&v) = a.get(index as usize) else {
-                            break;
-                        };
-                        sp -= 1;
-                        stack[sp - 1] = Value::Long(v);
-                        pos += 1;
-                        remaining -= 1;
-                    }
-                    HotOp::ALoadFloat => {
-                        let (Value::Object(id), Value::Int(index)) = (stack[sp - 2], stack[sp - 1])
-                        else {
-                            break;
-                        };
-                        let Some(obj_idx) = objects.index_of(id) else {
-                            break;
-                        };
-                        let ObjectBody::FloatArray(a) = &objects[obj_idx].body else {
-                            unreachable!("verified float array")
-                        };
-                        let Some(&v) = a.get(index as usize) else {
-                            break;
-                        };
-                        sp -= 1;
-                        stack[sp - 1] = Value::Float(v);
-                        pos += 1;
-                        remaining -= 1;
-                    }
-                    HotOp::ALoadDouble => {
-                        let (Value::Object(id), Value::Int(index)) = (stack[sp - 2], stack[sp - 1])
-                        else {
-                            break;
-                        };
-                        let Some(obj_idx) = objects.index_of(id) else {
-                            break;
-                        };
-                        let ObjectBody::DoubleArray(a) = &objects[obj_idx].body else {
-                            unreachable!("verified double array")
-                        };
-                        let Some(&v) = a.get(index as usize) else {
-                            break;
-                        };
-                        sp -= 1;
-                        stack[sp - 1] = Value::Double(v);
+                        stack[sp - 1] = v;
                         pos += 1;
                         remaining -= 1;
                     }
@@ -1295,7 +1193,11 @@ impl IntMachine {
                         pos += 1;
                         remaining -= 1;
                     }
-                    HotOp::PutStaticFast { slot, owner_class } => {
+                    HotOp::PutStaticFast {
+                        slot,
+                        owner_class,
+                        narrow,
+                    } => {
                         if owner_class != NO_INIT_CLASS
                             && !user_class_initialized[owner_class as usize]
                         {
@@ -1303,7 +1205,7 @@ impl IntMachine {
                         }
                         sp -= 1;
                         let prev = static_fields[slot as usize];
-                        static_fields[slot as usize] = stack[sp];
+                        static_fields[slot as usize] = narrow.apply(stack[sp]);
                         if check_incomplete && is_incomplete(objects, prev) {
                             *incomplete_clean = false;
                         }
@@ -1320,7 +1222,9 @@ impl IntMachine {
                         let Some(obj_idx) = objects.index_of(id) else {
                             break;
                         };
-                        if objects[obj_idx].class != ClassId::User(owner_class) {
+                        let obj_class = objects[obj_idx].class;
+                        let expected = ClassId::User(owner_class);
+                        if obj_class != expected && !class_env.is_assignable(obj_class, expected) {
                             break;
                         }
                         let fields = hot_operand!(objects[obj_idx].instance_fields());
@@ -1328,18 +1232,45 @@ impl IntMachine {
                         pos += 1;
                         remaining -= 1;
                     }
-                    HotOp::PutFieldPrimFast { slot, owner_class } => {
+                    HotOp::ThisGetFieldFast { slot, owner_class } => {
+                        if remaining < 2 {
+                            break;
+                        }
+                        let Some(Value::Object(id)) = locals[0] else {
+                            break;
+                        };
+                        let Some(obj_idx) = objects.index_of(id) else {
+                            break;
+                        };
+                        let obj_class = objects[obj_idx].class;
+                        let expected = ClassId::User(owner_class);
+                        if obj_class != expected && !class_env.is_assignable(obj_class, expected) {
+                            break;
+                        }
+                        let fields = hot_operand!(objects[obj_idx].instance_fields());
+                        stack[sp] = fields[slot as usize];
+                        sp += 1;
+                        pos += 2;
+                        remaining -= 2;
+                    }
+                    HotOp::PutFieldPrimFast {
+                        slot,
+                        owner_class,
+                        narrow,
+                    } => {
                         let Value::Object(id) = stack[sp - 2] else {
                             break;
                         };
                         let Some(obj_idx) = objects.index_of(id) else {
                             break;
                         };
-                        if objects[obj_idx].class != ClassId::User(owner_class) {
+                        let obj_class = objects[obj_idx].class;
+                        let expected = ClassId::User(owner_class);
+                        if obj_class != expected && !class_env.is_assignable(obj_class, expected) {
                             break;
                         }
                         let fields = hot_operand!(objects[obj_idx].instance_fields_mut());
-                        fields[slot as usize] = stack[sp - 1];
+                        fields[slot as usize] = narrow.apply(stack[sp - 1]);
                         sp -= 2;
                         pos += 1;
                         remaining -= 1;
@@ -1462,8 +1393,20 @@ impl IntMachine {
                             break;
                         };
                         let implicit_claims = if has_synchronized_methods {
+                            let cur_method = &program.methods[method_id];
+                            let cur_mon = if !uses_implicit_monitor(cur_method) {
+                                None
+                            } else if cur_method.is_static {
+                                class_reflection::find_class_mirror(
+                                    class_env,
+                                    objects,
+                                    cur_method.owner,
+                                )
+                            } else {
+                                invocation_receiver
+                            };
                             monitors::claim_count(program, outer_frames, &objects[obj_idx])
-                                + usize::from(current_frame_monitor == Some(id))
+                                + usize::from(cur_mon == Some(id))
                         } else {
                             0
                         };
@@ -1548,6 +1491,21 @@ impl IntMachine {
                     HotOp::CallVirtualFast(site_id) => {
                         if current + 1 + reserved_frames >= MAX_FRAMES {
                             break;
+                        }
+                        if let Some(steps) = hot_calls::try_inline_leaf_call(
+                            program,
+                            hot_methods,
+                            user_class_initialized,
+                            objects,
+                            stack,
+                            &mut sp,
+                            site_id as usize,
+                            remaining,
+                            monitor_ctx.as_deref(),
+                        ) {
+                            pos += 1;
+                            remaining -= steps;
+                            continue;
                         }
                         frame_action = FrameAction::CallVirtual(site_id as usize);
                         break;
@@ -2114,153 +2072,191 @@ impl IntMachine {
                         pos = target as usize;
                         remaining -= 2;
                     }
+                    HotOp::LoadRefLoadIntALoadByte(arr, idx) => {
+                        if remaining < 3 {
+                            break;
+                        }
+                        let (Some(arr_v), Some(Value::Int(index))) =
+                            (locals[arr as usize], locals[idx as usize])
+                        else {
+                            break;
+                        };
+                        let Some(v) =
+                            hot_helpers::read_byte_array_elem(objects, arr_v, index, false)
+                        else {
+                            break;
+                        };
+                        stack[sp] = Value::Int(v);
+                        sp += 1;
+                        pos += 3;
+                        remaining -= 3;
+                    }
+                    HotOp::LoadRefLoadIntALoadUByte(arr, idx) => {
+                        if remaining < 5 {
+                            break;
+                        }
+                        let (Some(arr_v), Some(Value::Int(index))) =
+                            (locals[arr as usize], locals[idx as usize])
+                        else {
+                            break;
+                        };
+                        let Some(v) =
+                            hot_helpers::read_byte_array_elem(objects, arr_v, index, true)
+                        else {
+                            break;
+                        };
+                        stack[sp] = Value::Int(v);
+                        sp += 1;
+                        pos += 5;
+                        remaining -= 5;
+                    }
+                    HotOp::LoadRefLoadIntALoadInt(arr, idx) => {
+                        if remaining < 3 {
+                            break;
+                        }
+                        let (Some(arr_v), Some(Value::Int(index))) =
+                            (locals[arr as usize], locals[idx as usize])
+                        else {
+                            break;
+                        };
+                        let Some(v) = hot_helpers::read_int_array_elem(objects, arr_v, index)
+                        else {
+                            break;
+                        };
+                        stack[sp] = Value::Int(v);
+                        sp += 1;
+                        pos += 3;
+                        remaining -= 3;
+                    }
+                    HotOp::GetStaticALoadByte {
+                        slot,
+                        owner_class,
+                        local,
+                    } => {
+                        if remaining < 3
+                            || (owner_class != NO_INIT_CLASS
+                                && !user_class_initialized[owner_class as usize])
+                        {
+                            break;
+                        }
+                        let Some(Value::Int(index)) = locals[local as usize] else {
+                            break;
+                        };
+                        let Some(v) = hot_helpers::read_byte_array_elem(
+                            objects,
+                            static_fields[slot as usize],
+                            index,
+                            false,
+                        ) else {
+                            break;
+                        };
+                        stack[sp] = Value::Int(v);
+                        sp += 1;
+                        pos += 3;
+                        remaining -= 3;
+                    }
+                    HotOp::GetStaticALoadUByte {
+                        slot,
+                        owner_class,
+                        local,
+                    } => {
+                        if remaining < 5
+                            || (owner_class != NO_INIT_CLASS
+                                && !user_class_initialized[owner_class as usize])
+                        {
+                            break;
+                        }
+                        let Some(Value::Int(index)) = locals[local as usize] else {
+                            break;
+                        };
+                        let Some(v) = hot_helpers::read_byte_array_elem(
+                            objects,
+                            static_fields[slot as usize],
+                            index,
+                            true,
+                        ) else {
+                            break;
+                        };
+                        stack[sp] = Value::Int(v);
+                        sp += 1;
+                        pos += 5;
+                        remaining -= 5;
+                    }
                 }
             }
 
-            frame.stack.truncate(sp);
             frame.position = pos;
 
             match frame_action {
-                FrameAction::Done => break 'method_loop,
+                FrameAction::Done => {
+                    frame.stack.truncate(sp);
+                    break 'method_loop;
+                }
                 FrameAction::CallStatic(target) => {
-                    if self.frames.try_reserve(1).is_err() {
+                    let keep = current == base_depth + saved_count && saved_count < PRESIZE_CAP;
+                    let Some(caller_sp) =
+                        self.execute_hot_call_static(current, method_id, pos, target, sp, keep)
+                    else {
+                        self.frames[current].stack.truncate(sp);
                         break 'method_loop;
+                    };
+                    if keep {
+                        saved_sp[saved_count] = caller_sp;
+                        saved_count += 1;
                     }
-                    let call_pc = self.program.methods[method_id].instructions[pos].pc;
-                    let callee = &self.program.methods[target];
-                    let arg_count = callee.parameters.len();
-                    let arg_start = self.frames[current].stack.len() - arg_count;
-                    let scratch = self.frame_scratch.pop();
-                    let new_frame = IntFrame::new_with_scratch(
-                        target,
-                        callee,
-                        None,
-                        &self.frames[current].stack[arg_start..],
-                        Some(call_pc),
-                        scratch,
-                    );
-                    self.frames[current].stack.truncate(arg_start);
-                    self.frames[current].position = pos + 1;
-                    self.frames.push(new_frame);
                     remaining -= 1;
                 }
                 FrameAction::CallVirtual(site_id) => {
-                    if self.frames.try_reserve(1).is_err() {
-                        break 'method_loop;
-                    }
-                    let site = &self.program.call_sites[site_id];
-                    let arg_count = site.parameters.len();
-                    let start = self.frames[current].stack.len() - (arg_count + 1);
-                    let receiver = self.frames[current].stack[start];
-                    let Value::Object(receiver_id) = receiver else {
-                        break 'method_loop;
-                    };
-                    let Some(obj_idx) = self.objects.index_of(receiver_id) else {
-                        break 'method_loop;
-                    };
-                    let receiver_class = self.objects[obj_idx].class;
-                    if site.kind == CallKind::Special
-                        && receiver_class != site.owner
-                        && !self
-                            .program
-                            .class_environment
-                            .is_assignable(receiver_class, site.owner)
-                    {
-                        break 'method_loop;
-                    }
-                    let Some(target) = site.target_for(receiver_class) else {
+                    let keep = current == base_depth + saved_count && saved_count < PRESIZE_CAP;
+                    let Some(caller_sp) = self.execute_hot_call_virtual(
+                        current,
+                        method_id,
+                        pos,
+                        site_id,
+                        sp,
+                        keep,
+                        monitor_ctx.as_deref_mut(),
+                        &mut sync_frame_count,
+                    ) else {
+                        self.frames[current].stack.truncate(sp);
                         break 'method_loop;
                     };
-                    let callee = &self.program.methods[target];
-                    let args = &self.frames[current].stack[start + 1..];
-                    if args.iter().zip(&callee.parameters).any(|(&v, &expected)| {
-                        !runtime_value_assignable(
-                            v,
-                            expected,
-                            &self.program.class_environment,
-                            &self.objects,
-                        )
-                    }) {
-                        break 'method_loop;
+                    if keep {
+                        saved_sp[saved_count] = caller_sp;
+                        saved_count += 1;
                     }
-                    if callee.owner == ClassId::PackageInputStream {
-                        let Some(val) = hot_helpers::try_package_input_call(
-                            &mut self.objects,
-                            obj_idx,
-                            callee,
-                            args,
-                        ) else {
-                            break 'method_loop;
-                        };
-                        self.frames[current].stack.truncate(start);
-                        self.frames[current].stack.push(val);
-                        self.frames[current].position = pos + 1;
-                        remaining -= 1;
-                        continue 'method_loop;
-                    }
-                    if uses_implicit_monitor(callee) {
-                        let Some(ctx) = monitor_ctx.as_deref_mut() else {
-                            break 'method_loop;
-                        };
-                        if !hot_helpers::try_acquire_uncontended(&self.objects, obj_idx, ctx) {
-                            break 'method_loop;
-                        }
-                    }
-                    let call_pc = self.program.methods[method_id].instructions[pos].pc;
-                    let scratch = self.frame_scratch.pop();
-                    let new_frame = IntFrame::new_with_scratch(
-                        target,
-                        callee,
-                        Some(receiver),
-                        args,
-                        Some(call_pc),
-                        scratch,
-                    );
-                    self.frames[current].stack.truncate(start);
-                    self.frames[current].position = pos + 1;
-                    self.frames.push(new_frame);
                     remaining -= 1;
                 }
                 FrameAction::Return(ret_val) => {
-                    if let Err(reason) = self.finish_hot_return(ret_val) {
+                    frame.stack.truncate(sp);
+                    let caller_sp = (saved_count > 0 && current == base_depth + saved_count)
+                        .then(|| &mut saved_sp[saved_count - 1]);
+                    if let Err(reason) = self.finish_hot_return(ret_val, caller_sp) {
                         self.fail_step(reason);
                         break 'method_loop;
                     }
                     remaining -= 1;
                 }
                 FrameAction::ReturnSync { has_value } => {
-                    let Some(ctx) = monitor_ctx.as_deref_mut() else {
-                        break 'method_loop;
-                    };
-                    let Some(receiver_id) = self.frames[current].invocation_receiver else {
-                        break 'method_loop;
-                    };
-                    let Some(obj_idx) = self.objects.index_of(receiver_id) else {
-                        break 'method_loop;
-                    };
-                    let remaining_claims = monitors::claim_count(
-                        &self.program,
-                        &self.frames[..current],
-                        &self.objects[obj_idx],
-                    );
-                    if !hot_helpers::try_release_uncontended(
-                        &self.objects,
-                        obj_idx,
-                        remaining_claims + 1,
-                        ctx,
+                    frame.stack.truncate(sp);
+                    let caller_sp = (saved_count > 0 && current == base_depth + saved_count)
+                        .then(|| &mut saved_sp[saved_count - 1]);
+                    if !self.execute_hot_return_sync(
+                        current,
+                        has_value,
+                        caller_sp,
+                        monitor_ctx.as_deref_mut(),
+                        &mut sync_frame_count,
                     ) {
-                        break 'method_loop;
-                    }
-                    let ret_val = has_value
-                        .then(|| self.frames[current].stack.pop())
-                        .flatten();
-                    if let Err(reason) = self.finish_hot_return(ret_val) {
-                        self.fail_step(reason);
                         break 'method_loop;
                     }
                     remaining -= 1;
                 }
             }
+        }
+
+        for (offset, &len) in saved_sp[..saved_count].iter().enumerate() {
+            self.frames[base_depth + offset].stack.truncate(len);
         }
 
         max_steps - remaining

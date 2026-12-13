@@ -7,6 +7,9 @@ pub(super) fn fuse_pair(first: HotOp, second: HotOp) -> Option<HotOp> {
         (HotOp::LoadInt(a), HotOp::PushInt(k)) => {
             i16::try_from(k).ok().map(|k| HotOp::LoadIntPush(a, k))
         }
+        (HotOp::LoadRef(0), HotOp::GetFieldFast { slot, owner_class }) => {
+            Some(HotOp::ThisGetFieldFast { slot, owner_class })
+        }
         (HotOp::LoadRef(a), HotOp::LoadInt(b)) => Some(HotOp::LoadRefLoadInt(a, b)),
         (HotOp::LoadLong(a), HotOp::LoadLong(b)) => Some(HotOp::LoadLongLoadLong(a, b)),
         (HotOp::LoadLong(a), HotOp::StoreLong(b)) => Some(HotOp::LoadLongStoreLong(a, b)),

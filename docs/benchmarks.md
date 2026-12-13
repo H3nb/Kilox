@@ -75,6 +75,23 @@ Directly compares Kilox's register-hoisted `hot_loop` compute throughput against
 | `Bounded heap GC churn (512 cap)` | 7.355 | **4.697** | — | — | **1.57x** |
 | `3D M3G Software 1x (m3g-hd-screen)` | 6.105 | **5.909** | — | — | **1.03x** (`163.8 -> 169.2 FPS`) |
 
+### Track 3 — Leaf-Inlined Classlib Calls, Narrow Field Stores & Array/I/O Superinstructions
+
+**Changes applied (`hot_ops`, `hot_calls.rs`, `hot_helpers.rs`, `hot_loop.rs`, `package_input.rs`, `DataInputStream.java`, `StringBuffer.java`, `ByteArrayOutputStream.java`, `Vector.java`):**
+- Added bytecode-verified in-loop leaf execution (`LeafPattern`) for trivial getters (`Vector.size()`, `BAOS.size()`), `Vector.elementAt(I)`, `ByteArrayInputStream.read()`, `StringBuffer.append(C)`, `ByteArrayOutputStream.write(I)`, and `PackageInputStream.{read, readRange, available, skip}` with exact step-count and uncontended monitor parity.
+- Lowered polymorphic `CallVirtualFast` per target, narrow `PutStaticFast`/`PutFieldPrimFast` (`Z`/`B`/`C`/`S`), subclass `GetField`/`PutField` receivers, `ThisGetFieldFast`, and 3/5-op array loads (`LoadRefLoadIntALoad{Byte,UByte,Int}`, `GetStaticALoad{Byte,UByte}`) while keeping `size_of::<HotOp>() <= 8`.
+- Retained pre-sized caller operand stacks across hot calls/returns (`saved_sp`), skipped primitive parameter assignability checks, tracked `sync_frame_count` for O(1) unnested `ReturnSync`, and inlined common non-growing/direct-read paths in `DataInputStream`, `StringBuffer`, `ByteArrayOutputStream`, and `Vector`.
+
+**Before (commit `2c71401`) vs After (Track 3, `--release`, same hardware/command):**
+
+| Workload | Before Median (ms) | After Median (ms) | Before MIPS | After MIPS | Speedup |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `compute_alu_array (hot_loop)` | 5.783 | **5.795** | 310.22 | **309.56** | **1.00x** (parity-neutral) |
+| `sync_baos (4,384 sync calls)` | 1.194 | **0.294** | 124.60 | **500.75** | **4.06x** |
+| `sync_string_buffer (2,464 sync calls)` | 1.481 | **0.448** | 84.09 | **205.45** | **3.31x** |
+| `sync_vector (4,160 sync calls)` | 1.298 | **0.817** | 103.43 | **161.70** | **1.59x** |
+| `m3g-world.jar` cold boot | 24.171 | **20.739** | — | — | **1.17x** |
+
 ---
 
 ## 3. Allocation & GC Pauses (`bench-micro-48_0.jar`)

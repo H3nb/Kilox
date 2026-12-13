@@ -68,9 +68,13 @@ public final class StringBuffer {
     public synchronized StringBuffer append(String text) {
         if (text == null) text = "null";
         int count = text.length();
-        int end = checkedAdd(length, count);
-        grow(end);
-        text.getChars(0, count, chars, length);
+        int pos = length;
+        int end = pos + count;
+        if (end < 0 || end > chars.length) {
+            end = checkedAdd(pos, count);
+            grow(end);
+        }
+        text.getChars(0, count, chars, pos);
         length = end;
         return this;
     }
@@ -83,16 +87,24 @@ public final class StringBuffer {
         int available = source.length;
         if (offset < 0 || count < 0 || offset > available - count)
             throw new IndexOutOfBoundsException();
-        int end = checkedAdd(length, count);
-        grow(end);
-        System.arraycopy(source, offset, chars, length, count);
+        int pos = length;
+        int end = pos + count;
+        if (end < 0 || end > chars.length) {
+            end = checkedAdd(pos, count);
+            grow(end);
+        }
+        System.arraycopy(source, offset, chars, pos, count);
         length = end;
         return this;
     }
 
     public synchronized StringBuffer append(char value) {
-        grow(checkedAdd(length, 1));
-        chars[length++] = value;
+        int pos = length;
+        if (pos >= chars.length) {
+            grow(checkedAdd(pos, 1));
+        }
+        chars[pos] = value;
+        length = pos + 1;
         return this;
     }
 

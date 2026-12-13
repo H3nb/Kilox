@@ -46,6 +46,15 @@ impl State {
     }
 
     #[inline]
+    pub fn skip_fast(&mut self, requested: i64) -> Option<i64> {
+        self.bytes.as_ref()?;
+        let remaining = (self.length - self.position) as i64;
+        let count = requested.clamp(0, remaining);
+        self.position += count as usize;
+        Some(count)
+    }
+
+    #[inline]
     pub fn read_range_fast(&mut self, dst: &mut [i8], off: i32, len: i32) -> Option<i32> {
         if off < 0 || len < 0 {
             return None;
