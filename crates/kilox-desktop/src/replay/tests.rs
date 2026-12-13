@@ -245,6 +245,10 @@ fn replay_requires_the_same_initial_save_and_rejects_an_unavailable_slot() {
     let mut second = cfg.clone();
     second.save_dir = Some(dir.join("second"));
     second.record_path = None;
+    // Seed both slots at the same guest time. The RMS digest includes
+    // modification times, even when the record payloads are identical.
+    second.replay_path = Some(path.clone());
+    second.replay_strict = true;
     runner::run(&second).unwrap();
     assert!(matches!(capture(), InitialRms::Digest(_)));
     assert!(!fs::read_to_string(&path).unwrap().contains("launches"));
