@@ -162,6 +162,7 @@ impl WgpuRenderer3d {
     }
 
     fn submit_batch(&mut self) -> Result<(), RenderError3d> {
+        self.flush_active_draws()?;
         let Some(screen) = &mut self.resident else {
             return Ok(());
         };

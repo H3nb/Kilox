@@ -1,76 +1,69 @@
 // SPDX-License-Identifier: GPL-3.0-only
+//! Batched fixed-function 3D draw recording and submission.
+
+mod pipeline;
+mod ring;
 
 use std::collections::HashMap;
 
-use kilox_host::{
-    BlendEquation, BlendFactor, BlendFunc, CompareFunc, CullMode, DrawBatch3d, PipelineState3d,
-    RenderError3d, Winding,
-};
+use kilox_host::{DrawBatch3d, PipelineState3d, RenderError3d};
 
+use self::{
+    pipeline::{make_pipeline, Key},
+    ring::DrawRing,
+};
 use super::{
-    geometry::{topology, Area, Geometry, STRIDE},
-    target::{Attachments, COLOR, DEPTH},
+    geometry::{self, topology, Area, Geometry},
+    target::Attachments,
     textures::Textures,
     uniform, Gpu, TransferStats3d,
 };
 
-#[derive(Clone, Copy, Hash, PartialEq, Eq)]
-struct Key {
-    topology: wgpu::PrimitiveTopology,
-    shader_depth: bool,
-    depth: Option<(wgpu::CompareFunction, bool)>,
-    front_face: wgpu::FrontFace,
-    cull: Option<wgpu::Face>,
-    mask: wgpu::ColorWrites,
-    blend: Option<wgpu::BlendState>,
+struct RecordedDraw {
+    pipeline: Key,
+    uniform_offset: u32,
+    first_vertex: u32,
+    vertex_count: u32,
+    min_depth: f32,
+    max_depth: f32,
+    scissor: Area,
+    texture0: wgpu::BindGroup,
+    texture1: wgpu::BindGroup,
 }
 
 pub(super) struct Draw {
     shader: wgpu::ShaderModule,
     layout: wgpu::PipelineLayout,
-    uniform: wgpu::Buffer,
-    inputs: wgpu::BindGroup,
+    ring: DrawRing,
     pipelines: HashMap<Key, wgpu::RenderPipeline>,
-    vertices: Option<wgpu::Buffer>,
     geometry: Geometry,
+    pending: Vec<RecordedDraw>,
+    queue_submits: u64,
 }
 
 impl Draw {
     pub fn new(gpu: &Gpu, textures: &Textures) -> Self {
-        let uniform = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Kilox fixed-function state"),
-            size: uniform::UNIFORM_SIZE as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let layout = gpu
-            .device
-            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("Kilox fixed-function uniforms"),
-                entries: &[wgpu::BindGroupLayoutEntry {
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: wgpu::BufferSize::new(uniform::UNIFORM_SIZE as u64),
-                    },
-                    ..super::uniform_entry()
-                }],
-            });
-        let inputs = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Kilox fixed-function uniforms"),
-            layout: &layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniform.as_entire_binding(),
-            }],
-        });
+        let uniform_layout =
+            gpu.device
+                .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some("Kilox fixed-function uniforms"),
+                    entries: &[wgpu::BindGroupLayoutEntry {
+                        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: true,
+                            min_binding_size: wgpu::BufferSize::new(uniform::UNIFORM_SIZE as u64),
+                        },
+                        ..super::uniform_entry()
+                    }],
+                });
+        let ring = DrawRing::new(gpu, &uniform_layout);
         let layout = gpu
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("Kilox fixed-function pipeline layout"),
                 bind_group_layouts: &[
-                    Some(&layout),
+                    Some(&uniform_layout),
                     Some(&textures.layout),
                     Some(&textures.layout),
                 ],
@@ -92,19 +85,28 @@ impl Draw {
         Self {
             shader,
             layout,
-            uniform,
-            inputs,
+            ring,
             pipelines: HashMap::new(),
-            vertices: None,
             geometry: Geometry::default(),
+            pending: Vec::new(),
+            queue_submits: 0,
         }
+    }
+
+    pub fn queue_submits(&self) -> u64 {
+        self.queue_submits
+    }
+
+    pub fn discard(&mut self) {
+        self.pending.clear();
+        self.ring.clear();
     }
 
     #[expect(
         clippy::too_many_arguments,
         reason = "borrow disjoint renderer resources for either target"
     )]
-    pub fn render(
+    pub fn record(
         &mut self,
         gpu: &Gpu,
         textures: &Textures,
@@ -133,246 +135,103 @@ impl Draw {
             self.pipelines
                 .try_reserve(1)
                 .map_err(|_| RenderError3d::AllocationFailed)?;
-            let pipeline = gpu.checked(|| self.make_pipeline(gpu, key))?;
+            let pipeline = gpu.checked(|| make_pipeline(gpu, &self.layout, &self.shader, key))?;
             self.pipelines.insert(key, pipeline);
             stats.draw_pipeline_creations += 1;
         }
-        let pipeline = self
-            .pipelines
-            .get(&key)
-            .ok_or(RenderError3d::BackendFailure)?;
-        let size = self.geometry.bytes.len() as u64;
         if self
-            .vertices
-            .as_ref()
-            .is_none_or(|buffer| buffer.size() < size)
+            .ring
+            .needs_flush(self.geometry.bytes.len(), vertex_count, max_bytes)
         {
-            self.vertices = Some(gpu.checked(|| {
-                gpu.device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("Kilox fixed-function geometry"),
-                    size: size.next_power_of_two().min(max_bytes) & !3,
-                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                })
-            })?);
+            self.flush(gpu, target)?;
         }
-        let vertices = self
-            .vertices
-            .as_ref()
-            .ok_or(RenderError3d::BackendFailure)?;
-        gpu.checked(|| {
-            gpu.queue.write_buffer(
-                &self.uniform,
-                0,
-                &uniform::encode(state, [model0, model1], topology, target.size.scale),
-            );
-            gpu.queue.write_buffer(vertices, 0, &self.geometry.bytes);
-            let mut encoder = gpu.encoder();
-            {
-                let mut pass = target.pass(&mut encoder, wgpu::LoadOp::Load, wgpu::LoadOp::Load);
-                let vp = state.viewport;
-                pass.set_viewport(
-                    0.0,
-                    0.0,
-                    target.size.physical.0 as f32,
-                    target.size.physical.1 as f32,
-                    vp.min_depth.min(vp.max_depth),
-                    vp.min_depth.max(vp.max_depth),
-                );
-                let area = target.size.scissor(area);
-                pass.set_scissor_rect(area.x, area.y, area.width, area.height);
-                pass.set_pipeline(pipeline);
-                pass.set_vertex_buffer(0, vertices.slice(..size));
-                pass.set_bind_group(0, &self.inputs, &[]);
-                pass.set_bind_group(1, texture0, &[]);
-                pass.set_bind_group(2, texture1, &[]);
-                pass.draw(0..vertex_count, 0..1);
-            }
-            gpu.queue.submit([encoder.finish()]);
-        })?;
+        geometry::reserve(&mut self.pending, 1)?;
+        let encoded = uniform::encode(state, [model0, model1], topology, target.size.scale);
+        let (uniform_offset, first_vertex) = self.ring.stage(&encoded, &self.geometry.bytes)?;
+        let vp = state.viewport;
+        self.pending.push(RecordedDraw {
+            pipeline: key,
+            uniform_offset,
+            first_vertex,
+            vertex_count,
+            min_depth: vp.min_depth.min(vp.max_depth),
+            max_depth: vp.min_depth.max(vp.max_depth),
+            scissor: target.size.scissor(area),
+            texture0: texture0.clone(),
+            texture1: texture1.clone(),
+        });
         stats.draw_submissions += 1;
         Ok(())
     }
 
-    fn make_pipeline(&self, gpu: &Gpu, key: Key) -> wgpu::RenderPipeline {
-        const ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
-            0 => Float32x4, 1 => Float32x4, 2 => Float32x4,
-            3 => Float32x3, 4 => Float32x3, 5 => Float32x3
-        ];
-        gpu.device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("Kilox fixed-function pipeline"),
-                layout: Some(&self.layout),
-                vertex: wgpu::VertexState {
-                    module: &self.shader,
-                    entry_point: Some("vs"),
-                    compilation_options: Default::default(),
-                    buffers: &[wgpu::VertexBufferLayout {
-                        array_stride: STRIDE as u64,
-                        step_mode: wgpu::VertexStepMode::Vertex,
-                        attributes: &ATTRIBUTES,
-                    }],
-                },
-                primitive: wgpu::PrimitiveState {
-                    topology: key.topology,
-                    front_face: key.front_face,
-                    cull_mode: key.cull,
-                    ..Default::default()
-                },
-                depth_stencil: key.depth.map(|(compare, write)| wgpu::DepthStencilState {
-                    format: DEPTH,
-                    depth_write_enabled: Some(write),
-                    depth_compare: Some(compare),
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                multisample: Default::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &self.shader,
-                    entry_point: Some(if key.shader_depth { "fs_offset" } else { "fs" }),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: COLOR,
-                        blend: key.blend,
-                        write_mask: key.mask,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-    }
-}
-
-impl Key {
-    fn new(
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "borrow disjoint renderer resources for immediate target"
+    )]
+    pub fn render_immediate(
+        &mut self,
+        gpu: &Gpu,
+        textures: &Textures,
+        target: &Attachments,
+        area: Area,
         state: &PipelineState3d,
-        has_depth: bool,
-        topology: wgpu::PrimitiveTopology,
-        scale: u32,
-    ) -> Self {
-        let depth = has_depth.then(|| {
-            if state.depth_test {
-                (depth_compare(state.depth_func), state.depth_write)
-            } else {
-                (wgpu::CompareFunction::Always, state.depth_write)
+        batch: &DrawBatch3d<'_>,
+        stats: &mut TransferStats3d,
+    ) -> Result<(), RenderError3d> {
+        self.record(gpu, textures, target, area, state, batch, stats)?;
+        self.flush(gpu, target)
+    }
+
+    pub fn flush(&mut self, gpu: &Gpu, target: &Attachments) -> Result<(), RenderError3d> {
+        if self.pending.is_empty() {
+            return Ok(());
+        }
+        if let Err(error) = self.ring.ensure_vertices(gpu) {
+            self.discard();
+            return Err(error);
+        }
+        let result = gpu.checked(|| -> Result<(), RenderError3d> {
+            let (vertices, total_vertex_bytes) = self.ring.upload_and_vertices(gpu)?;
+            let mut encoder = gpu.encoder();
+            {
+                let mut pass = target.pass(&mut encoder, wgpu::LoadOp::Load, wgpu::LoadOp::Load);
+                pass.set_vertex_buffer(0, vertices.slice(..total_vertex_bytes));
+                let mut current_pipeline = None;
+                for cmd in &self.pending {
+                    if current_pipeline != Some(cmd.pipeline) {
+                        let pipeline = self
+                            .pipelines
+                            .get(&cmd.pipeline)
+                            .ok_or(RenderError3d::BackendFailure)?;
+                        pass.set_pipeline(pipeline);
+                        current_pipeline = Some(cmd.pipeline);
+                    }
+                    pass.set_viewport(
+                        0.0,
+                        0.0,
+                        target.size.physical.0 as f32,
+                        target.size.physical.1 as f32,
+                        cmd.min_depth,
+                        cmd.max_depth,
+                    );
+                    pass.set_scissor_rect(
+                        cmd.scissor.x,
+                        cmd.scissor.y,
+                        cmd.scissor.width,
+                        cmd.scissor.height,
+                    );
+                    pass.set_bind_group(0, self.ring.inputs(), &[cmd.uniform_offset]);
+                    pass.set_bind_group(1, &cmd.texture0, &[]);
+                    pass.set_bind_group(2, &cmd.texture1, &[]);
+                    pass.draw(cmd.first_vertex..cmd.first_vertex + cmd.vertex_count, 0..1);
+                }
             }
+            gpu.queue.submit([encoder.finish()]);
+            Ok(())
         });
-        let triangles = topology == wgpu::PrimitiveTopology::TriangleList;
-        let shader_depth = has_depth
-            && triangles
-            && (state.polygon_offset_factor != 0.0 || state.polygon_offset_units != 0.0);
-        let cull = match (triangles, state.cull_mode) {
-            (true, CullMode::Back) => Some(wgpu::Face::Back),
-            (true, CullMode::Front) => Some(wgpu::Face::Front),
-            _ => None,
-        };
-        let uses_winding =
-            triangles && (cull.is_some() || (state.lighting_enabled && state.two_sided_lighting));
-        let front_face = if uses_winding && state.front_face == Winding::Cw {
-            wgpu::FrontFace::Cw
-        } else {
-            wgpu::FrontFace::Ccw
-        };
-        let flags = [
-            wgpu::ColorWrites::RED,
-            wgpu::ColorWrites::GREEN,
-            wgpu::ColorWrites::BLUE,
-            wgpu::ColorWrites::ALPHA,
-        ];
-        let mask = flags.into_iter().zip(state.color_write_mask).fold(
-            wgpu::ColorWrites::empty(),
-            |mask, (flag, enabled)| if enabled { mask | flag } else { mask },
-        );
-        Self {
-            topology: if scale > 1 {
-                wgpu::PrimitiveTopology::TriangleList
-            } else {
-                topology
-            },
-            shader_depth,
-            depth,
-            cull,
-            front_face,
-            mask,
-            blend: state.blend.map(blend),
-        }
-    }
-}
-
-fn depth_compare(function: CompareFunc) -> wgpu::CompareFunction {
-    use wgpu::CompareFunction as C;
-    match function {
-        CompareFunc::Never => C::Never,
-        CompareFunc::Less => C::Less,
-        CompareFunc::Equal => C::Equal,
-        CompareFunc::Lequal => C::LessEqual,
-        CompareFunc::Greater => C::Greater,
-        CompareFunc::Notequal => C::NotEqual,
-        CompareFunc::Gequal => C::GreaterEqual,
-        CompareFunc::Always => C::Always,
-    }
-}
-
-fn blend(func: BlendFunc) -> wgpu::BlendState {
-    let operation = match func.equation {
-        BlendEquation::Add => wgpu::BlendOperation::Add,
-        BlendEquation::Subtract => wgpu::BlendOperation::Subtract,
-        BlendEquation::ReverseSubtract => wgpu::BlendOperation::ReverseSubtract,
-    };
-    let component = |src, dst, alpha| wgpu::BlendComponent {
-        src_factor: blend_factor(src, alpha),
-        dst_factor: blend_factor(dst, alpha),
-        operation,
-    };
-    wgpu::BlendState {
-        color: component(func.src_rgb, func.dst_rgb, false),
-        alpha: component(func.src_alpha, func.dst_alpha, true),
-    }
-}
-
-fn blend_factor(factor: BlendFactor, alpha: bool) -> wgpu::BlendFactor {
-    use wgpu::BlendFactor as F;
-    match factor {
-        BlendFactor::Zero => F::Zero,
-        BlendFactor::One => F::One,
-        BlendFactor::SrcColor => {
-            if alpha {
-                F::SrcAlpha
-            } else {
-                F::Src
-            }
-        }
-        BlendFactor::OneMinusSrcColor => {
-            if alpha {
-                F::OneMinusSrcAlpha
-            } else {
-                F::OneMinusSrc
-            }
-        }
-        BlendFactor::DstColor => {
-            if alpha {
-                F::DstAlpha
-            } else {
-                F::Dst
-            }
-        }
-        BlendFactor::OneMinusDstColor => {
-            if alpha {
-                F::OneMinusDstAlpha
-            } else {
-                F::OneMinusDst
-            }
-        }
-        BlendFactor::SrcAlpha => F::SrcAlpha,
-        BlendFactor::SrcAlphaSaturate => {
-            if alpha {
-                F::One
-            } else {
-                F::SrcAlphaSaturated
-            }
-        }
-        BlendFactor::OneMinusSrcAlpha => F::OneMinusSrcAlpha,
-        BlendFactor::DstAlpha => F::DstAlpha,
-        BlendFactor::OneMinusDstAlpha => F::OneMinusDstAlpha,
+        self.discard();
+        result??;
+        self.queue_submits += 1;
+        Ok(())
     }
 }

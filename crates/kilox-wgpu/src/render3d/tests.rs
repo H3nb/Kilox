@@ -419,3 +419,168 @@ fn uniform_state_and_offset_values_reuse_pipelines() {
     gpu.end_target(TARGET, Some(&mut dst)).unwrap();
     assert!(dst.pixels().iter().all(|&p| p == 0xffff_0000));
 }
+
+#[test]
+fn batched_draws_share_render_pass_and_preserve_pixel_parity() {
+    let Some((_serial, mut gpu)) = renderer() else {
+        return;
+    };
+    let full = positions(0.0);
+    let mut dst = Surface::new(8, 8, 0).unwrap();
+    gpu.begin_target(TARGET, CLIP, true, None).unwrap();
+    gpu.clear(
+        Clear3d {
+            color: Some(0xff00_0000),
+            depth: Some(1.0),
+            ..Default::default()
+        },
+        VIEW,
+        None,
+    )
+    .unwrap();
+    let mut expected = [0u32; 64];
+    for y in 0..8u32 {
+        for x in 0..8u32 {
+            let idx = (y * 8 + x) as usize;
+            let r = (x * 32 + 15) as u8;
+            let g = (y * 32 + 15) as u8;
+            let b = ((x ^ y) * 32 + 15) as u8;
+            expected[idx] = u32::from_be_bytes([255, r, g, b]);
+            let use_uniform_color = idx % 2 == 1;
+            let mut state = PipelineState3d {
+                viewport: VIEW,
+                scissor: Some(Rect {
+                    origin: Point {
+                        x: x as i32,
+                        y: y as i32,
+                    },
+                    width: 1,
+                    height: 1,
+                }),
+                depth_func: if use_uniform_color {
+                    CompareFunc::Always
+                } else {
+                    CompareFunc::Lequal
+                },
+                lighting_enabled: use_uniform_color,
+                light_count: 0,
+                global_ambient: [0.0, 0.0, 0.0, 1.0],
+                ..Default::default()
+            };
+            let vertex_color = if use_uniform_color {
+                state.material.ambient = [0.0, 0.0, 0.0, 1.0];
+                state.material.diffuse = [0.0, 0.0, 0.0, 1.0];
+                state.material.emissive = [
+                    f32::from(r) / 255.0,
+                    f32::from(g) / 255.0,
+                    f32::from(b) / 255.0,
+                    1.0,
+                ];
+                [0, 0, 0, 255]
+            } else {
+                [r, g, b, 255]
+            };
+            gpu.draw(&state, &quad(&full, vertex_color)).unwrap();
+        }
+    }
+    gpu.end_target(TARGET, Some(&mut dst)).unwrap();
+    let stats = gpu.transfer_stats();
+    assert_eq!(stats.draw_submissions, 64);
+    assert!(
+        stats.queue_submits <= 2,
+        "expected <= 2 queue submits for 64 batched draws, got {}",
+        stats.queue_submits
+    );
+    assert_eq!(stats.queue_submits, 1);
+    assert_eq!(dst.pixels(), &expected);
+
+    // Overflow the 256-slot uniform ring inside a single target pass and verify
+    // it flushes automatically and continues recording into a fresh batch.
+    gpu.begin_target(TARGET, CLIP, false, None).unwrap();
+    let before_submits = gpu.transfer_stats().queue_submits;
+    let before_draws = gpu.transfer_stats().draw_submissions;
+    let base_state = PipelineState3d {
+        viewport: VIEW,
+        ..Default::default()
+    };
+    for i in 0..260u32 {
+        let color = [((i + 1) & 0xff) as u8, 0x40, 0x80, 0xff];
+        gpu.draw(&base_state, &quad(&full, color)).unwrap();
+    }
+    gpu.end_target(TARGET, Some(&mut dst)).unwrap();
+    let after = gpu.transfer_stats();
+    assert_eq!(after.draw_submissions - before_draws, 260);
+    assert_eq!(after.queue_submits - before_submits, 2);
+    assert!(dst.pixels().iter().all(|&p| p == 0xff04_4080));
+}
+
+#[test]
+fn draw_clear_draw_flushes_in_exact_order() {
+    let Some((_serial, mut gpu)) = renderer() else {
+        return;
+    };
+    let near = positions(-0.5);
+    let mid = positions(0.0);
+    let mut dst = Surface::new(8, 8, 0).unwrap();
+    gpu.begin_target(TARGET, CLIP, true, None).unwrap();
+    gpu.clear(
+        Clear3d {
+            color: Some(0xff00_0000),
+            depth: Some(1.0),
+            ..Default::default()
+        },
+        VIEW,
+        None,
+    )
+    .unwrap();
+    let state = PipelineState3d {
+        viewport: VIEW,
+        depth_func: CompareFunc::Less,
+        ..Default::default()
+    };
+    // First draw covers the entire 8x8 target with near red (z = -0.5 -> depth 0.25).
+    gpu.draw(&state, &quad(&near, [255, 0, 0, 255])).unwrap();
+    // Clear only the right half (x = 4..8) to blue and depth = 1.0.
+    // This must flush the red draw first so left half keeps red color + 0.25 depth.
+    gpu.clear(
+        Clear3d {
+            color: Some(0xff00_00ff),
+            depth: Some(1.0),
+            ..Default::default()
+        },
+        VIEW,
+        Some(Rect {
+            origin: Point { x: 4, y: 0 },
+            width: 4,
+            height: 8,
+        }),
+    )
+    .unwrap();
+    // Second draw covers the bottom half (y = 4..8) at mid depth (z = 0.0 -> depth 0.5).
+    // Left half fails depth test (0.5 !< 0.25 -> stays red); right half passes (0.5 < 1.0 -> green).
+    let bottom_state = PipelineState3d {
+        scissor: Some(Rect {
+            origin: Point { x: 0, y: 4 },
+            width: 8,
+            height: 4,
+        }),
+        ..state
+    };
+    gpu.draw(&bottom_state, &quad(&mid, [0, 255, 0, 255]))
+        .unwrap();
+    gpu.end_target(TARGET, Some(&mut dst)).unwrap();
+
+    let stats = gpu.transfer_stats();
+    assert_eq!(stats.draw_submissions, 2);
+    assert_eq!(stats.queue_submits, 2);
+    for y in 0..8usize {
+        for x in 0..8usize {
+            let expected = match (x >= 4, y >= 4) {
+                (false, _) => 0xffff_0000, // first draw survived clear and blocked second draw
+                (true, false) => 0xff00_00ff, // clear overwrote first draw
+                (true, true) => 0xff00_ff00, // second draw rendered on top of clear
+            };
+            assert_eq!(dst.pixels()[y * 8 + x], expected, "pixel ({x}, {y})");
+        }
+    }
+}

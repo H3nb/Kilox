@@ -419,6 +419,7 @@ impl ResidentScreen for WgpuRenderer3d {
                 .record(&self.gpu, encoder, &published.color)?;
         }
         self.submit_batch()?;
+        let transfers = self.transfer_stats();
         let screen = self
             .resident
             .as_mut()
@@ -449,13 +450,14 @@ impl ResidentScreen for WgpuRenderer3d {
             .lock()
             .map_err(|_| RenderError3d::BackendFailure)? = Some(PublishedFrame {
             color: published.color.clone(),
-            transfers: self.stats,
+            transfers,
             attachment_bytes: bytes,
         });
         Ok(())
     }
 
     fn read(&mut self, output: &mut Surface, published: bool) -> Result<bool, RenderError3d> {
+        self.flush_active_draws()?;
         if !published {
             self.submit_batch()?;
         }
@@ -494,6 +496,7 @@ impl ResidentScreen for WgpuRenderer3d {
     }
 
     fn read_depth(&mut self, owner: u64, output: &mut [u32]) -> Result<(), RenderError3d> {
+        self.flush_active_draws()?;
         let screen = self
             .resident
             .as_ref()
@@ -628,15 +631,18 @@ impl ResidentScreen for WgpuRenderer3d {
             self.stats.depth_uploads += 1;
             screen.depth_owner = Some(owner);
         }
-        self.draw.render(
-            gpu,
-            &self.textures,
-            immediate,
-            area,
-            state,
-            batch,
-            &mut self.stats,
-        )?;
+        self.draw
+            .get_mut()
+            .map_err(|_| RenderError3d::BackendFailure)?
+            .render_immediate(
+                gpu,
+                &self.textures,
+                immediate,
+                area,
+                state,
+                batch,
+                &mut self.stats,
+            )?;
         copy_color(gpu, immediate, working)?;
         screen.center_read = true;
         Ok(true)

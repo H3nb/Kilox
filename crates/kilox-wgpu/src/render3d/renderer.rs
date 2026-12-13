@@ -3,7 +3,7 @@ use std::{
     future::Future,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        Arc, Mutex,
     },
     task::{Context, Poll, Wake, Waker},
     thread,
@@ -38,6 +38,7 @@ pub struct TransferStats3d {
     pub depth_readbacks: u64,
     pub draw_submissions: u64,
     pub draw_pipeline_creations: u64,
+    pub queue_submits: u64,
 }
 
 /// Fixed-function 3D renderer on a native wgpu device.
@@ -53,7 +54,7 @@ pub struct WgpuRenderer3d {
     pub(super) rescale: Option<Rescale>,
     pub(super) transfers: Transfers,
     pub(super) target_ops: TargetOps,
-    pub(super) draw: Draw,
+    pub(super) draw: Mutex<Draw>,
     pub(super) textures: Textures,
     pub(super) stats: TransferStats3d,
     pub(super) resident: Option<resident::Screen>,
@@ -129,7 +130,7 @@ impl WgpuRenderer3d {
             screen_scale: scale,
             rescale,
             textures,
-            draw,
+            draw: Mutex::new(draw),
             target_ops,
             transfers: Transfers::default(),
             stats: TransferStats3d::default(),
@@ -154,8 +155,13 @@ impl WgpuRenderer3d {
     /// appears here. The texture can be sampled on this renderer's device.
     pub fn screen_color_attachment(&self) -> Option<&wgpu::Texture> {
         if let Some(pass) = &self.active {
-            return matches!(pass.id, RenderTarget3d::Screen { .. })
-                .then_some(&pass.attachments.color);
+            if matches!(pass.id, RenderTarget3d::Screen { .. }) {
+                if let Ok(mut draw) = self.draw.lock() {
+                    let _ = draw.flush(&self.gpu, &pass.attachments);
+                }
+                return Some(&pass.attachments.color);
+            }
+            return None;
         }
         screen_color(self.reusable.as_ref())
     }
@@ -166,7 +172,21 @@ impl WgpuRenderer3d {
     }
 
     pub fn transfer_stats(&self) -> TransferStats3d {
-        self.stats
+        let queue_submits = self.draw.lock().map_or(0, |draw| draw.queue_submits());
+        TransferStats3d {
+            queue_submits,
+            ..self.stats
+        }
+    }
+
+    pub(super) fn flush_active_draws(&mut self) -> Result<(), RenderError3d> {
+        let Some(pass) = self.active.as_ref() else {
+            return Ok(());
+        };
+        self.draw
+            .get_mut()
+            .map_err(|_| RenderError3d::BackendFailure)?
+            .flush(&self.gpu, &pass.attachments)
     }
 }
 
@@ -262,10 +282,13 @@ impl Renderer3d for WgpuRenderer3d {
         scissor: Option<Rect>,
     ) -> Result<(), RenderError3d> {
         self.gpu.check_live()?;
-        let pass = self.active.as_ref().ok_or(RenderError3d::NoActiveTarget)?;
-        if let Some(area) =
+        let area = {
+            let pass = self.active.as_ref().ok_or(RenderError3d::NoActiveTarget)?;
             geometry::area(pass.attachments.size.logical, pass.clip, viewport, scissor)
-        {
+        };
+        if let Some(area) = area {
+            self.flush_active_draws()?;
+            let pass = self.active.as_ref().ok_or(RenderError3d::NoActiveTarget)?;
             self.target_ops.clear(
                 &self.gpu,
                 &mut self.transfers,
@@ -280,6 +303,9 @@ impl Renderer3d for WgpuRenderer3d {
 
     fn sync_texture(&mut self, upload: TextureUpload<'_>) -> Result<(), RenderError3d> {
         self.gpu.check_live()?;
+        if !self.textures.has(upload.key) {
+            self.flush_active_draws()?;
+        }
         self.textures.sync(&self.gpu, upload)
     }
 
@@ -295,11 +321,15 @@ impl Renderer3d for WgpuRenderer3d {
         mips: &[&[i8]],
     ) -> Result<(), RenderError3d> {
         self.gpu.check_live()?;
+        if !self.textures.has(key) {
+            self.flush_active_draws()?;
+        }
         self.textures
             .sync_levels(&self.gpu, key, size, format, mips)
     }
 
     fn retain_textures(&mut self, live: &mut dyn FnMut(u64) -> bool) {
+        let _ = self.flush_active_draws();
         self.textures.retain(live);
     }
 
@@ -317,15 +347,18 @@ impl Renderer3d for WgpuRenderer3d {
             state.viewport,
             state.scissor,
         ) {
-            self.draw.render(
-                &self.gpu,
-                &self.textures,
-                &pass.attachments,
-                area,
-                state,
-                batch,
-                &mut self.stats,
-            )?;
+            self.draw
+                .get_mut()
+                .map_err(|_| RenderError3d::BackendFailure)?
+                .record(
+                    &self.gpu,
+                    &self.textures,
+                    &pass.attachments,
+                    area,
+                    state,
+                    batch,
+                    &mut self.stats,
+                )?;
         }
         Ok(())
     }
@@ -359,6 +392,7 @@ impl Renderer3d for WgpuRenderer3d {
         let Some(area) = geometry::area(size, clip, state.viewport, state.scissor) else {
             return Ok(());
         };
+        self.flush_active_draws()?;
         let gpu = &self.gpu;
         let attachments = gpu.checked(|| {
             self.immediate
@@ -390,15 +424,18 @@ impl Renderer3d for WgpuRenderer3d {
                 .seed(gpu, &mut self.transfers, &attachments, depth)?;
             self.stats.depth_uploads += 1;
         }
-        self.draw.render(
-            gpu,
-            &self.textures,
-            &attachments,
-            area,
-            state,
-            batch,
-            &mut self.stats,
-        )?;
+        self.draw
+            .get_mut()
+            .map_err(|_| RenderError3d::BackendFailure)?
+            .render_immediate(
+                gpu,
+                &self.textures,
+                &attachments,
+                area,
+                state,
+                batch,
+                &mut self.stats,
+            )?;
         let resolved = if raster.scale > 1 {
             self.rescale
                 .as_mut()
@@ -426,6 +463,8 @@ impl Renderer3d for WgpuRenderer3d {
         {
             return Err(RenderError3d::TargetMismatch);
         }
+        self.flush_active_draws()?;
+        let pass = self.active.as_ref().ok_or(RenderError3d::NoActiveTarget)?;
         if let Some(dst) = dst_logical {
             let resolved = if pass.attachments.size.scale > 1 {
                 self.rescale
@@ -443,6 +482,10 @@ impl Renderer3d for WgpuRenderer3d {
     }
 
     fn invalidate_caches(&mut self) {
+        let _ = self.flush_active_draws();
+        if let Ok(draw) = self.draw.get_mut() {
+            draw.discard();
+        }
         self.active = None;
         self.reusable = None;
         self.immediate = None;
