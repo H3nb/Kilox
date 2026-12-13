@@ -43,6 +43,19 @@ fs = ["kilox-midp/fs"]
 # to avoid multi-gigabyte target/ bloat and speed up incremental test linking.
 debug = 0
 
+[profile.release]
+# Keep default panic = "unwind" (SoundBank::from_seekable_reader relies on
+# std::panic::catch_unwind to reject malformed .sf2 files safely) and default
+# codegen-units so release tests and local builds stay fast.
+lto = "thin"
+
+[profile.dist]
+# Distribution profile (inherits default panic = "unwind" from release).
+inherits = "release"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
 [dependencies]
 kilox-classfile = { path = "crates/kilox-classfile" }
 kilox-host = { path = "crates/kilox-host" }
