@@ -336,17 +336,8 @@ pub fn count_non_black_pixels(surface: &Surface) -> usize {
         .count()
 }
 
-/// Computes a fast deterministic 64-bit FNV-1a hash of the RGB pixel contents
-/// to detect frame changes across ticks.
-pub fn surface_frame_hash(surface: &Surface) -> u64 {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for &argb in surface.pixels() {
-        let rgb = argb & 0x00ff_ffff;
-        hash ^= u64::from(rgb);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    hash
-}
+mod frames;
+pub use frames::{surface_frame_hash, FrameHistory};
 
 /// Saves a logical `Surface` as binary PPM (P6).
 pub fn write_ppm(path: &Path, surface: &Surface) -> Result<(), String> {

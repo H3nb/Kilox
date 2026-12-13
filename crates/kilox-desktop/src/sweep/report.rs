@@ -127,6 +127,7 @@ pub struct SweepEntry {
     pub elapsed_ms: u64,
     pub non_black_pixels: usize,
     pub total_pixels: usize,
+    pub first_non_black_tick: Option<u32>,
     pub frame_changes: u32,
     pub frame_hash: u64,
     pub visible_commands: Vec<String>,

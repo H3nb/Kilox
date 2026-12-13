@@ -16,6 +16,7 @@ fn stub_entry(path: &str, status: SweepStatus, exc: Option<&str>) -> SweepEntry 
         elapsed_ms: 12,
         non_black_pixels: usize::from(status == SweepStatus::Rendered) * 100,
         total_pixels: 240 * 320,
+        first_non_black_tick: Some(0),
         frame_changes: 1,
         frame_hash: 42,
         visible_commands: Vec::new(),

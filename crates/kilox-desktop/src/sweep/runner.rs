@@ -14,8 +14,8 @@ use kilox::session::{DeviceProfile, MidletLimits, MidletState};
 
 use crate::diagnostics::ConsoleChannel;
 use crate::session::{
-    count_non_black_pixels, extract_suite_metadata, open_runtime_detailed, read_jar_bounded,
-    surface_frame_hash, visible_command_labels, write_png, DesktopSession, OpenRuntimeParams,
+    extract_suite_metadata, open_runtime_detailed, read_jar_bounded, visible_command_labels,
+    write_png, DesktopSession, FrameHistory, OpenRuntimeParams,
 };
 
 use super::macro_script::InputMacro;
@@ -239,10 +239,6 @@ pub fn run_sweep_cli(config: &SweepConfig) -> Result<(), String> {
     let mut report = run_sweep(config, |entry, done, total| {
         if let Ok(_guard) = print_lock.lock() {
             let extra = match entry.status {
-                SweepStatus::Rendered => format!(
-                    "{}/{} px, {} changes",
-                    entry.non_black_pixels, entry.total_pixels, entry.frame_changes
-                ),
                 SweepStatus::RuntimeFault => format!(
                     "{} @ {}",
                     entry
@@ -266,10 +262,10 @@ pub fn run_sweep_cli(config: &SweepConfig) -> Result<(), String> {
                 _ => format!("{} ticks", entry.ticks_completed),
             };
             println!(
-                "[{done:>4}/{total}] {:<8} {:>5}ms  {}  ({extra})",
+                "[{done:>4}/{total}] {:<8} {:>5}ms  {}  ({extra}, first RGB {:?}, {} changes, {} final px)",
                 entry.status.label(),
                 entry.elapsed_ms,
-                entry.relative_path
+                entry.relative_path,entry.first_non_black_tick,entry.frame_changes,entry.non_black_pixels
             );
         }
     })?;
@@ -317,6 +313,7 @@ fn run_one_isolated(item: &DiscoveredJar, config: &SweepConfig) -> SweepEntry {
                 elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
                 non_black_pixels: 0,
                 total_pixels: (config.width as usize) * (config.height as usize),
+                first_non_black_tick: None,
                 frame_changes: 0,
                 frame_hash: 0,
                 visible_commands: Vec::new(),
@@ -340,7 +337,6 @@ fn run_one_jar(
     package: &mut Option<PackageIdentity>,
 ) -> SweepEntry {
     let total_pixels = (config.width as usize) * (config.height as usize);
-    let timeout = Duration::from_millis(config.timeout_ms);
 
     let jar_bytes = match read_jar_bounded(&item.jar_path, config.limits.archive.archive_bytes) {
         Ok(bytes) => bytes,
@@ -426,108 +422,75 @@ fn run_one_jar(
         }
     };
 
-    let mut session = DesktopSession::from_runtime(runtime, false);
-    if let Err(fault) = session.boot_detailed(config.step_budget, config.clock_ms) {
-        session.flush_diagnostics();
-        return make_error_entry(
-            item,
-            meta.name,
-            meta.vendor,
-            SweepStatus::RuntimeFault,
-            0,
-            started,
-            total_pixels,
-            fault.message,
-            fault.exception_class,
-            fault.top_frame,
-            session
-                .diagnostics()
-                .tail_channel(ConsoleChannel::Stdout, TAIL_LINES),
-            session
-                .diagnostics()
-                .tail_channel(ConsoleChannel::Stderr, TAIL_LINES),
-        );
-    }
+    run_guest(item, config, started, meta, runtime)
+}
 
-    let frame_nanos = 1_000_000_000u64 / u64::from(config.fps.max(1));
-    let mut ticks_completed = 0u32;
-    let mut last_hash: Option<u64> = session
+fn run_guest(
+    item: &DiscoveredJar,
+    config: &SweepConfig,
+    started: Instant,
+    meta: crate::session::SuiteMetadata,
+    runtime: kilox::session::MidletRuntime,
+) -> SweepEntry {
+    let total_pixels = (config.width as usize) * (config.height as usize);
+    let timeout = Duration::from_millis(config.timeout_ms);
+    let mut session = DesktopSession::from_runtime(runtime, false);
+    let mut fault = session
+        .boot_detailed(config.step_budget, config.clock_ms)
+        .err()
+        .or_else(|| crate::session::lifecycle_fault(session.runtime()));
+    let mut frames = FrameHistory::default();
+    if let Some(surface) = session.runtime().session().presented_surface() {
+        frames.observe(0, surface);
+    }
+    let frame_nanos = 1_000_000_000 / u64::from(config.fps.max(1));
+    let mut ticks_completed = 0;
+    let mut timed_out = false;
+    for tick in 0..config.ticks {
+        if fault.is_some() || session.runtime().state() == Some(MidletState::Destroyed) {
+            break;
+        }
+        if started.elapsed() >= timeout {
+            timed_out = true;
+            break;
+        }
+        config.input_macro.apply_tick(tick, &mut session);
+        fault = session
+            .drive_detailed(frame_nanos, config.step_budget, tick)
+            .err();
+        if fault.is_none() {
+            ticks_completed = tick + 1;
+        }
+        if let Some(surface) = session.runtime().session().presented_surface() {
+            frames.observe(tick + 1, surface);
+        }
+    }
+    session.flush_diagnostics();
+    let thumbnail_path = session
         .runtime()
         .session()
         .presented_surface()
-        .map(surface_frame_hash);
-    let mut frame_changes = 0u32;
-    let mut timed_out = false;
-    let mut exited_cleanly = false;
-
-    for tick in 0..config.ticks {
-        let result = if started.elapsed() >= timeout {
-            let Some(fault) = crate::session::lifecycle_fault(session.runtime()) else {
-                timed_out = true;
-                break;
-            };
-            Err(fault)
-        } else {
-            config.input_macro.apply_tick(tick, &mut session);
-            session.drive_detailed(frame_nanos, config.step_budget, tick)
-        };
-        if let Err(fault) = result {
-            session.flush_diagnostics();
-            return make_error_entry(
-                item,
-                meta.name,
-                meta.vendor,
-                SweepStatus::RuntimeFault,
-                ticks_completed,
-                started,
-                total_pixels,
-                fault.message,
-                fault.exception_class,
-                fault.top_frame,
-                session
-                    .diagnostics()
-                    .tail_channel(ConsoleChannel::Stdout, TAIL_LINES),
-                session
-                    .diagnostics()
-                    .tail_channel(ConsoleChannel::Stderr, TAIL_LINES),
-            );
-        }
-        ticks_completed = tick + 1;
-        if let Some(surface) = session.runtime().session().presented_surface() {
-            let hash = surface_frame_hash(surface);
-            if last_hash != Some(hash) {
-                frame_changes = frame_changes.saturating_add(1);
-                last_hash = Some(hash);
-            }
-        }
-        if session.runtime().state() == Some(MidletState::Destroyed) {
-            exited_cleanly = true;
-            break;
-        }
-    }
-
-    session.flush_diagnostics();
-
-    let (non_black_pixels, frame_hash, thumbnail_path) =
-        if let Some(surface) = session.runtime().session().presented_surface() {
-            let non_black = count_non_black_pixels(surface);
-            let hash = surface_frame_hash(surface);
-            let thumb = save_thumbnail_if_configured(config, item, surface);
-            (non_black, hash, thumb)
-        } else {
-            (0, 0, None)
-        };
-
-    let status = if timed_out {
-        SweepStatus::Timeout
-    } else if exited_cleanly {
+        .and_then(|s| save_thumbnail_if_configured(config, item, s));
+    let status = if fault.is_some() {
+        SweepStatus::RuntimeFault
+    } else if session.runtime().state() == Some(MidletState::Destroyed) {
         SweepStatus::CleanExit
-    } else if non_black_pixels > 0 {
+    } else if timed_out {
+        SweepStatus::Timeout
+    } else if frames.first_non_black_tick.is_some() {
         SweepStatus::Rendered
     } else {
         SweepStatus::Blank
     };
-
+    let (error_summary, exception_class, top_frame) = match fault {
+        Some(f) => (Some(f.message), f.exception_class, f.top_frame),
+        None if timed_out => (
+            Some(format!("exceeded {} ms timeout", config.timeout_ms)),
+            Some("Timeout".to_owned()),
+            None,
+        ),
+        None => (None, None, None),
+    };
     SweepEntry {
         package: None,
         relative_path: item.relative_path.clone(),
@@ -536,14 +499,15 @@ fn run_one_jar(
         status,
         ticks_completed,
         elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-        non_black_pixels,
+        non_black_pixels: frames.non_black,
         total_pixels,
-        frame_changes,
-        frame_hash,
+        first_non_black_tick: frames.first_non_black_tick,
+        frame_changes: frames.changes,
+        frame_hash: frames.hash,
         visible_commands: visible_command_labels(session.runtime()),
-        error_summary: timed_out.then(|| format!("exceeded {} ms timeout", config.timeout_ms)),
-        exception_class: timed_out.then(|| "Timeout".to_owned()),
-        top_frame: None,
+        error_summary,
+        exception_class,
+        top_frame,
         stdout_tail: session
             .diagnostics()
             .tail_channel(ConsoleChannel::Stdout, TAIL_LINES),
@@ -601,6 +565,7 @@ fn make_error_entry(
         elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         non_black_pixels: 0,
         total_pixels,
+        first_non_black_tick: None,
         frame_changes: 0,
         frame_hash: 0,
         visible_commands: Vec::new(),

@@ -12,8 +12,8 @@ use kilox::surface::Surface;
 use crate::diagnostics::{capture_telemetry, ConsoleChannel};
 use crate::replay::{InputRecording, InputReplayer};
 use crate::session::{
-    count_non_black_pixels, open_runtime_detailed, read_jar_bounded, surface_frame_hash,
-    visible_command_labels, DesktopSession, FaultSummary, OpenRuntimeParams,
+    open_runtime_detailed, read_jar_bounded, visible_command_labels, DesktopSession, FaultSummary,
+    FrameHistory, OpenRuntimeParams,
 };
 
 use super::analysis::{
@@ -123,7 +123,12 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
     session.set_trace_console_mirror(false);
     let mut collected_trace: Vec<TraceEvent> = Vec::new();
     let boot_started = Instant::now();
-    if let Err(fault) = session.boot_detailed(config.step_budget, clock_ms) {
+    let boot = session.boot_detailed(config.step_budget, clock_ms);
+    let mut frames = FrameHistory::default();
+    if let Some(surface) = session.runtime().session().presented_surface() {
+        frames.observe(0, surface);
+    }
+    if let Err(fault) = boot {
         session.flush_diagnostics();
         collected_trace.extend(session.runtime_mut().drain_trace_events());
         let trace_dropped = session.runtime().trace_dropped_count();
@@ -138,11 +143,11 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
             boot_elapsed_ms: elapsed_ms(boot_started),
             total_elapsed_ms: elapsed_ms(total_started),
             ticks_completed: 0,
-            first_non_black_tick: None,
-            frame_changes: 0,
-            final_non_black_pixels: 0,
+            first_non_black_tick: frames.first_non_black_tick,
+            frame_changes: frames.changes,
+            final_non_black_pixels: frames.non_black,
             total_pixels,
-            final_frame_hash: 0,
+            final_frame_hash: frames.hash,
             replay_hash_match: None,
             checkpoints: Vec::new(),
             stall_diagnosis: StallDiagnosis {
@@ -172,26 +177,20 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
     let capture_set: BTreeSet<u32> = config.frames_at.iter().copied().collect();
 
     let mut ticks_completed = 0u32;
-    let mut first_non_black_tick: Option<u32> = None;
-    let mut last_hash: Option<u64> = session
-        .runtime()
-        .session()
-        .presented_surface()
-        .map(surface_frame_hash);
-    let mut frame_changes = 0u32;
     let mut checkpoints = Vec::new();
     let mut captured_frames: Vec<(u32, Surface)> = Vec::new();
     let mut hotspot_counts: BTreeMap<String, u32> = BTreeMap::new();
     let mut budget_exhausted_ticks = 0u32;
-    let failed_during_boot = session.runtime().lifecycle_exception().is_some();
-    let mut runtime_fault: Option<FaultSummary> = None;
+    let mut runtime_fault = crate::session::lifecycle_fault(session.runtime());
+    let failed_during_boot = runtime_fault.is_some();
     let mut timed_out = false;
-    let mut exited_cleanly = false;
 
     for tick in 0..config.ticks {
+        if runtime_fault.is_some() || session.runtime().state() == Some(MidletState::Destroyed) {
+            break;
+        }
         if total_started.elapsed() >= timeout {
-            runtime_fault = crate::session::lifecycle_fault(session.runtime());
-            timed_out = runtime_fault.is_none();
+            timed_out = true;
             break;
         }
         config.input_macro.apply_tick(tick, &mut session);
@@ -208,6 +207,9 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
                 }
             }
             Err(fault) => {
+                if let Some(surface) = session.runtime().session().presented_surface() {
+                    frames.observe(tick + 1, surface);
+                }
                 runtime_fault = Some(fault);
                 break;
             }
@@ -215,15 +217,9 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
         ticks_completed = tick + 1;
 
         if let Some(surface) = session.runtime().session().presented_surface() {
-            let non_black = count_non_black_pixels(surface);
-            if non_black > 0 && first_non_black_tick.is_none() {
-                first_non_black_tick = Some(ticks_completed);
-            }
-            let hash = surface_frame_hash(surface);
-            if last_hash != Some(hash) {
-                frame_changes = frame_changes.saturating_add(1);
-                last_hash = Some(hash);
-            }
+            frames.observe(ticks_completed, surface);
+            let non_black = frames.non_black;
+            let hash = frames.hash;
             if capture_set.contains(&ticks_completed) {
                 let scheduler = session.runtime().session().scheduler();
                 let display_class = scheduler
@@ -246,24 +242,21 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
                 }
             }
         }
-
-        if session.runtime().state() == Some(MidletState::Destroyed) {
-            exited_cleanly = true;
-            break;
-        }
     }
+    let exited_cleanly =
+        runtime_fault.is_none() && session.runtime().state() == Some(MidletState::Destroyed);
 
     session.flush_diagnostics();
     collected_trace.extend(session.runtime_mut().drain_trace_events());
     let trace_dropped = session.runtime().trace_dropped_count();
     let final_telemetry = capture_telemetry(session.runtime());
-    let (final_non_black_pixels, final_frame_hash) = session
-        .runtime()
-        .session()
-        .presented_surface()
-        .map(|s| (count_non_black_pixels(s), surface_frame_hash(s)))
-        .unwrap_or((0, 0));
-
+    let FrameHistory {
+        first_non_black_tick,
+        changes: frame_changes,
+        non_black: final_non_black_pixels,
+        hash: final_frame_hash,
+        ..
+    } = frames;
     let hotspots = top_hotspots(&hotspot_counts, budget_exhausted_ticks);
     let outcome = if failed_during_boot {
         "boot_fault"
@@ -273,7 +266,7 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
         "timeout"
     } else if exited_cleanly {
         "clean_exit"
-    } else if final_non_black_pixels > 0 {
+    } else if first_non_black_tick.is_some() {
         "rendered"
     } else {
         "blank"

@@ -294,12 +294,12 @@ pub(super) fn classify_stall(
         };
     }
 
-    if non_black_pixels > 0 {
+    if non_black_pixels > 0 || frame_changes > 0 {
         if frame_changes > 0 {
             return StallDiagnosis {
                 kind: StallKind::ActiveRendering,
                 explanation: format!(
-                    "Rendered {non_black_pixels} non-black pixels with {frame_changes} frame changes."
+                    "Observed {frame_changes} frame changes. The final frame has {non_black_pixels} non-black pixels."
                 ),
                 deadlock_threads: blocked_threads,
                 hotspots,

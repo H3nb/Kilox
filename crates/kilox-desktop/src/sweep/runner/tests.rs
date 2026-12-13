@@ -126,3 +126,57 @@ fn sweep_same_filename_different_bytes_is_not_a_regression() {
     assert_eq!(diff.comparison.different, ["same.jar"]);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn sweep_keeps_lifecycle_outcomes_and_boot_frame_on_timeout() {
+    let run = |jar: &str, class: Option<&str>, timeout| {
+        let jar_path = workspace_fixtures_dir().join(jar);
+        let mut config =
+            crate::sweep::config::parse_sweep_config([jar_path.to_string_lossy().into_owned()])
+                .unwrap()
+                .unwrap();
+        config.timeout_ms = timeout;
+        let bytes = fs::read(&jar_path).unwrap();
+        let rt = crate::session::open_runtime(&OpenRuntimeParams {
+            jar_bytes: &bytes,
+            jad_bytes: None,
+            jar_display_name: jar,
+            midlet_number: 1,
+            main_class: class,
+            width: config.width,
+            height: config.height,
+            limits: config.limits,
+            device_profile: config.device_profile,
+        })
+        .unwrap();
+        run_guest(
+            &DiscoveredJar {
+                jar_path,
+                jad_path: None,
+                relative_path: jar.into(),
+            },
+            &config,
+            Instant::now(),
+            Default::default(),
+            rt,
+        )
+    };
+    let clean = run(
+        "midlet-notifications.jar",
+        Some("MidletNotifyFailureProof"),
+        10000,
+    );
+    assert_eq!(clean.status, SweepStatus::CleanExit);
+    assert!(clean.exception_class.is_none());
+    let failed = run("midlet-faults.jar", Some("MidletStartFaultProof"), 0);
+    assert_eq!(failed.status, SweepStatus::RuntimeFault);
+    assert_eq!(
+        failed.exception_class.as_deref(),
+        Some("MidletLifecycleFault")
+    );
+    let timed = run("android-embedding.jar", None, 0);
+    assert_eq!(timed.status, SweepStatus::Timeout);
+    assert_eq!(timed.ticks_completed, 0);
+    assert_eq!(timed.first_non_black_tick, Some(0));
+    assert!(timed.non_black_pixels > 0);
+}
