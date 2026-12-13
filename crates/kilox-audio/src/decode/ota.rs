@@ -264,9 +264,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<PcmClip, AudioDecodeError> {
                 .try_reserve_exact(count)
                 .map_err(|_| AudioDecodeError::AllocationFailed)?;
             for _ in 0..specifier {
-                let Some(inst_id) = reader.read_bits(3) else {
-                    break;
-                };
+                let inst_id = reader.read_bits(3).ok_or(AudioDecodeError::Invalid)?;
                 let parsed = match inst_id {
                     1 => {
                         let pitch = reader.read_bits(4).ok_or(AudioDecodeError::Invalid)? as u8;
@@ -297,6 +295,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<PcmClip, AudioDecodeError> {
                 }
             }
             patterns[pattern_id] = insts;
+        } else if patterns[pattern_id].is_empty() {
+            // Smart Messaging 3.0 §3.6: zero refers to a previously defined pattern.
+            return Err(AudioDecodeError::Invalid);
         }
 
         for _ in 0..repeat_count {
@@ -389,6 +390,11 @@ mod tests {
         let clip = decode(&ota).expect("decode OTA");
         assert_eq!((clip.rate, clip.channels), (16_000, 1));
         assert!(clip.duration() > 500_000_000);
+        assert_eq!(clip.samples.len(), 18_000);
+        for pattern in clip.samples.as_chunks::<9_000>().0 {
+            assert!(pattern[..6_000].iter().any(|&sample| sample != 0));
+            assert!(pattern[6_000..].iter().all(|&sample| sample == 0));
+        }
         let peak = clip
             .samples
             .iter()
@@ -398,5 +404,60 @@ mod tests {
         assert!(peak > 2_000, "expected audible OTA PCM, got peak {peak}");
 
         assert_eq!(decode(b"bad"), Err(AudioDecodeError::Invalid));
+    }
+
+    fn temporary_song(patterns: u32, instructions: u32) -> BitWriter {
+        let mut w = BitWriter::new();
+        w.push(2, 8);
+        w.push(0x4a, 8);
+        w.push(0x1d, 7);
+        w.push(2, 3); // Temporary song, no title.
+        w.push(patterns, 8);
+        w.push(0, 9); // Pattern A, no repeat.
+        w.push(instructions, 8);
+        w.push(1, 3); // Note
+        w.push(10, 4); // A
+        w.push(2, 3); // Quarter note
+        w.push(0, 2); // Normal duration, ends at bit offset 63.
+        w
+    }
+
+    #[test]
+    fn truncated_instruction_id_cannot_return_partial_pcm() {
+        let valid = temporary_song(1, 1).finish();
+        let clip = decode(&valid).unwrap();
+        assert_eq!(clip.samples.len(), 15_238);
+        assert!(clip.samples.iter().any(|&sample| sample != 0));
+
+        // Only one padding bit remains for the second three-bit ID.
+        let truncated = temporary_song(1, 2).finish();
+        assert!(matches!(decode(&truncated), Err(AudioDecodeError::Invalid)));
+        for id in [0, 1, 7] {
+            let mut w = temporary_song(1, 2);
+            w.push(id, 3); // Header, incomplete note, or unassigned ID.
+            assert!(matches!(
+                decode(&w.finish()),
+                Err(AudioDecodeError::Invalid)
+            ));
+        }
+    }
+
+    #[test]
+    fn zero_instruction_count_references_only_a_defined_pattern() {
+        for id in [0, 1] {
+            let mut w = temporary_song(2, 1);
+            w.push(0, 3);
+            w.push(id, 2);
+            w.push(0, 12); // No repeat, reference an existing pattern.
+            let mut data = w.finish();
+            data.push(0); // Command end after byte alignment.
+            if id == 0 {
+                let clip = decode(&data).unwrap();
+                assert_eq!(clip.samples.len(), 30_476);
+                assert_eq!(clip.samples[..15_238], clip.samples[15_238..]);
+            } else {
+                assert!(matches!(decode(&data), Err(AudioDecodeError::Invalid)));
+            }
+        }
     }
 }
