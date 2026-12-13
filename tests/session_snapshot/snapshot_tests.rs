@@ -19,6 +19,11 @@ const LARGE_RESOURCE_JAR: &[u8] = include_bytes!("../fixtures/large-class-resour
 const INPUT_STREAM_JAR: &[u8] = include_bytes!("../fixtures/input-stream-reader-45_3.jar");
 const CANVAS_SCENE_JAR: &[u8] = include_bytes!("../fixtures/canvas-scene-45_3.jar");
 const M3G_IMMEDIATE_JAR: &[u8] = include_bytes!("../fixtures/m3g-immediate.jar");
+const SESSION_ARCHIVE_JAR: &[u8] = include_bytes!("../fixtures/session-archive.jar");
+const SESSION_ROOTS: &[(&[u8], &[u8], &[u8])] = &[
+    (b"BundleRoot", b"process", b"()I"),
+    (b"BundleBackground", b"process", b"()I"),
+];
 
 const FRAME_NANOS: u64 = 16_666_667;
 
@@ -506,4 +511,99 @@ fn snapshot_rejects_unresolved_m3g_render_pass_and_succeeds_after_release() {
     // After releaseTarget() and completion, saving and restoring succeeds cleanly.
     let saved = rt.save_snapshot().unwrap();
     rt.restore_snapshot(&saved).unwrap();
+}
+
+#[test]
+fn snapshot_preserves_private_and_ui_surface_ownership_and_rejects_shape_mismatch() {
+    // 1. Non-UI session owns a private surface: mutate, save, overwrite, restore, mutate, continue.
+    let mut non_ui = HeadlessSession::new(
+        SESSION_ARCHIVE_JAR,
+        SESSION_ROOTS,
+        Surface::new(8, 6, 0).unwrap(),
+    )
+    .unwrap();
+    let original_pixels: Vec<u32> = {
+        let surface = non_ui
+            .surface_mut()
+            .expect("non-UI session owns private surface");
+        surface.pixels_mut()[0] = 0xff11_2233;
+        surface.pixels_mut()[7] = 0xff44_5566;
+        surface.pixels_mut()[47] = 0xff77_8899;
+        surface.pixels().to_vec()
+    };
+    assert_eq!(non_ui.run(1), SchedulerRunStop::BudgetExhausted);
+    let saved_non_ui = non_ui.save_snapshot().unwrap();
+
+    // Mutate pixels after save, then verify restore recovers exact dimensions and pixels.
+    non_ui.surface_mut().unwrap().pixels_mut().fill(0xffaa_bbcc);
+    non_ui.restore_snapshot(&saved_non_ui).unwrap();
+    assert_eq!(non_ui.surface().dimensions(), (8, 6));
+    assert_eq!(non_ui.surface().pixels(), original_pixels.as_slice());
+
+    // 2. Mismatched private-surface shape flag (valid CRC) and mismatched dimensions both fail
+    //    atomically with ProgramMismatch without altering pixels or preventing continuation.
+    let mut wrong_dims = HeadlessSession::new(
+        SESSION_ARCHIVE_JAR,
+        SESSION_ROOTS,
+        Surface::new(4, 4, 0).unwrap(),
+    )
+    .unwrap();
+    let wrong_dims_snap = wrong_dims.save_snapshot().unwrap();
+    assert_eq!(
+        non_ui.restore_snapshot(&wrong_dims_snap),
+        Err(SnapshotError::ProgramMismatch)
+    );
+    let mut flipped_flag = saved_non_ui[..saved_non_ui.len() - 4].to_vec();
+    // Envelope header: 8 magic + 4 version + 1 kind + 32 pkg + 32 prog + 4 w + 4 h = 85 bytes.
+    assert_eq!(flipped_flag[85], 1);
+    flipped_flag[85] = 0;
+    flipped_flag.extend_from_slice(&crc32_ieee(&flipped_flag).to_le_bytes());
+    assert_eq!(
+        non_ui.restore_snapshot(&flipped_flag),
+        Err(SnapshotError::ProgramMismatch)
+    );
+    assert_eq!(non_ui.surface().pixels(), original_pixels.as_slice());
+    // Surface remains mutable and execution finishes cleanly after rejected restores.
+    non_ui
+        .surface_mut()
+        .expect("private surface stays mutable")
+        .pixels_mut()[1] = 0xff12_3456;
+    assert_eq!(non_ui.surface().pixels()[1], 0xff12_3456);
+    assert_eq!(non_ui.run(MAX_RUN_STEPS), SchedulerRunStop::Complete);
+
+    // 3. UI session delegates surface ownership to UiState: surface_mut() stays None across restore.
+    let mut ui_session = HeadlessSession::new_for_midlet(
+        CANVAS_SCENE_JAR,
+        b"CanvasSceneMidlet",
+        Surface::new(64, 64, 0xff00_0000).unwrap(),
+    )
+    .unwrap();
+    assert!(ui_session.surface_mut().is_none());
+    assert_eq!(ui_session.run(1_000), SchedulerRunStop::Complete);
+    let ui_before = ui_session.surface().pixels().to_vec();
+    let ui_snap = ui_session.save_snapshot().unwrap();
+    // Flipping has_private_surface from 0 to 1 on a UI session snapshot fails with ProgramMismatch.
+    let mut ui_flipped = ui_snap[..ui_snap.len() - 4].to_vec();
+    assert_eq!(ui_flipped[85], 0);
+    ui_flipped[85] = 1;
+    ui_flipped.extend_from_slice(&crc32_ieee(&ui_flipped).to_le_bytes());
+    assert_eq!(
+        ui_session.restore_snapshot(&ui_flipped),
+        Err(SnapshotError::ProgramMismatch)
+    );
+    ui_session.restore_snapshot(&ui_snap).unwrap();
+    assert!(ui_session.surface_mut().is_none());
+    assert_eq!(ui_session.surface().dimensions(), (64, 64));
+    assert_eq!(ui_session.surface().pixels(), ui_before.as_slice());
+
+    // End-to-end active UI MIDlet frame survives restore and continues rendering.
+    let mut ui_rt = boot_midlet(GAME_JAR, 240, 320);
+    step_frames(&mut ui_rt, 4);
+    let rt_before = ui_rt.session().surface().pixels().to_vec();
+    let rt_snap = ui_rt.save_snapshot().unwrap();
+    step_frames(&mut ui_rt, 6);
+    ui_rt.restore_snapshot(&rt_snap).unwrap();
+    assert_eq!(ui_rt.session().surface().dimensions(), (240, 320));
+    assert_eq!(ui_rt.session().surface().pixels(), rt_before.as_slice());
+    step_frames(&mut ui_rt, 4);
 }
