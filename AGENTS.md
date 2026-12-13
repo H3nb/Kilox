@@ -85,6 +85,15 @@ python tools/verify.py --fast
 python tools/verify.py --full
 ```
 
+For quick feedback before the gates, run the relevant root integration target. Check that the filter ran tests. The fast gate covers member crates and skips these root targets.
+
+```sh
+cargo test --locked -p kilox --test lcdui named_image
+cargo test --locked -p kilox --test media_net_rms rms_
+cargo test --locked -p kilox --test media_net_rms nokia
+cargo test --locked -p kilox --test session_snapshot
+```
+
 Whenever `classlib/src/` or `classlib/stubs/` is modified, rebuild the profile JARs first with `python tools/build_classlib.py` and verify with `python tools/verify.py --full`. Avoid putting brittle hand-maintained counts (LOC, test counts, class counts) into prose docs.
 
 Escalate to the user before major architectural pivots, destructive Git actions, adding new external crates, or changing licensing/public repo state.
