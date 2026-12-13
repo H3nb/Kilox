@@ -2,12 +2,13 @@
 //! Clean-room Nokia Smart Messaging 2.0/3.0 OTA ringtone bitstream decoder
 //! synthesizing monophonic 16 kHz 16-bit PCM.
 
+mod pattern;
+
 use super::{AudioDecodeError, PcmClip, MAX_DECODED_AUDIO_BYTES, MAX_ENCODED_AUDIO_BYTES};
 
 const OTA_SAMPLE_RATE: u32 = 16_000;
 const MAX_OTA_SAMPLES: usize = 16_000 * 60; // Cap rendered ringtone at 60 seconds.
 const MAX_PATTERNS: usize = 4;
-const MAX_INSTRUCTIONS: usize = 256;
 
 /// Nokia Smart Messaging 3.0 tempo table (5-bit index -> BPM).
 const OTA_TEMPO_BPM: [u16; 32] = [
@@ -65,6 +66,12 @@ impl<'a> BitReader<'a> {
         remaining == 0 || self.bytes[aligned - 1] & ((1u8 << remaining) - 1) == 0
     }
 
+    fn field(&mut self, bits: u8) -> Result<u8, AudioDecodeError> {
+        self.read_bits(bits)
+            .map(|x| x as u8)
+            .ok_or(AudioDecodeError::Invalid)
+    }
+
     fn skip_bits(&mut self, count: usize) -> Option<()> {
         let next = self.bit_pos.checked_add(count)?;
         if next > self.bytes.len().saturating_mul(8) {
@@ -86,6 +93,7 @@ enum OtaInstruction {
     Style(u8),
     Tempo(u8),
     Volume(u8),
+    KeepSettings,
 }
 
 struct SynthState {
@@ -109,6 +117,7 @@ impl SynthState {
 
     fn render_instruction(&mut self, inst: OtaInstruction) -> Result<(), AudioDecodeError> {
         match inst {
+            OtaInstruction::KeepSettings => {}
             OtaInstruction::Scale(s) => self.scale = s.min(3),
             OtaInstruction::Style(s) => self.style = s.min(2),
             OtaInstruction::Tempo(idx) => {
@@ -270,92 +279,11 @@ pub(super) fn decode(bytes: &[u8]) -> Result<PcmClip, AudioDecodeError> {
         let repeat_count = if loop_val == 15 { 1 } else { loop_val + 1 };
 
         if specifier > 0 {
-            let count = specifier.min(MAX_INSTRUCTIONS);
-            let mut insts = Vec::new();
-            insts
-                .try_reserve_exact(count)
-                .map_err(|_| AudioDecodeError::AllocationFailed)?;
-            // A single Basic Song pattern can have two stray zero bits before
-            // its initial scale. 000 is never a legal first instruction here.
-            // Require the exact declared count and an intact terminator below.
-            let padded_scale =
-                song_type == 1 && commands_seen == command_count && pattern_seq_len == 1 && {
-                    let mut probe = reader;
-                    probe.read_bits(5) == Some(0b00_010)
-                };
-            if padded_scale {
-                reader.skip_bits(2).ok_or(AudioDecodeError::Invalid)?;
-            }
-            for _ in 0..specifier {
-                let instruction_start = reader.bit_pos;
-                let inst_id = reader.read_bits(3).ok_or(AudioDecodeError::Invalid)?;
-                // Some Basic Songs overstate the final instruction count.
-                // Accept only complete notes followed by zero alignment and
-                // command end. Never treat a partial ID or note as padding.
-                if !padded_scale
-                    && inst_id == 0
-                    && song_type == 1
-                    && commands_seen == command_count
-                    && pattern_index + 1 == pattern_seq_len
-                    && matches!(
-                        insts.last(),
-                        Some(OtaInstruction::Note {
-                            pitch: 1..=12,
-                            duration: 0..=5,
-                            ..
-                        })
-                    )
-                    && reader.at_zero_padding_before_end(instruction_start)
-                {
-                    break;
-                }
-                let parsed = match inst_id {
-                    1 => {
-                        let pitch = reader.read_bits(4).ok_or(AudioDecodeError::Invalid)? as u8;
-                        let duration = reader.read_bits(3).ok_or(AudioDecodeError::Invalid)? as u8;
-                        let spec = reader.read_bits(2).ok_or(AudioDecodeError::Invalid)? as u8;
-                        OtaInstruction::Note {
-                            pitch,
-                            duration,
-                            specifier: spec,
-                        }
-                    }
-                    2 => OtaInstruction::Scale(
-                        reader.read_bits(2).ok_or(AudioDecodeError::Invalid)? as u8,
-                    ),
-                    3 => OtaInstruction::Style(
-                        reader.read_bits(2).ok_or(AudioDecodeError::Invalid)? as u8,
-                    ),
-                    4 => OtaInstruction::Tempo(
-                        reader.read_bits(5).ok_or(AudioDecodeError::Invalid)? as u8,
-                    ),
-                    5 => OtaInstruction::Volume(
-                        reader.read_bits(4).ok_or(AudioDecodeError::Invalid)? as u8,
-                    ),
-                    _ => return Err(AudioDecodeError::Invalid),
-                };
-                if insts.len() < MAX_INSTRUCTIONS {
-                    insts.push(parsed);
-                }
-            }
-            if padded_scale
-                && (!reader.at_zero_padding_before_end(reader.bit_pos)
-                    || !matches!(
-                        insts.last(),
-                        Some(OtaInstruction::Note { pitch: 1..=12, .. })
-                    )
-                    || insts.iter().any(|inst| {
-                        matches!(
-                            inst,
-                            OtaInstruction::Note { pitch: 13.., .. }
-                                | OtaInstruction::Note { duration: 6.., .. }
-                                | OtaInstruction::Style(3)
-                        )
-                    }))
-            {
-                return Err(AudioDecodeError::Invalid);
-            }
-            patterns[pattern_id] = insts;
+            let final_basic = song_type == 1
+                && commands_seen == command_count
+                && pattern_index + 1 == pattern_seq_len;
+            patterns[pattern_id] =
+                pattern::read(&mut reader, specifier, final_basic, pattern_seq_len == 1)?;
         } else if patterns[pattern_id].is_empty() {
             // Smart Messaging 3.0 §3.6: zero refers to a previously defined pattern.
             return Err(AudioDecodeError::Invalid);

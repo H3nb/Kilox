@@ -270,3 +270,55 @@ fn ota_leading_zero_pair_requires_the_entire_scale_led_pattern() {
         assert_eq!(decode(&bad), Err(AudioDecodeError::Invalid));
     }
 }
+
+fn paired_song(controls: &[u32], count: u32, pitch: u32) -> Vec<u8> {
+    let mut w = BitWriter::new();
+    w.push(2, 8);
+    w.push(0x4a, 8);
+    w.push(0x1d, 7);
+    w.push(1, 3);
+    w.push(0, 4);
+    w.push(1, 8);
+    w.push(0, 9);
+    w.push(count, 8);
+    w.push(4, 3);
+    w.push(16, 5);
+    for &control in controls {
+        w.push(control, 5);
+        w.push(1, 3);
+        w.push(pitch, 4);
+        w.push(4, 3);
+        w.push(0, 2);
+    }
+    let mut data = w.finish();
+    data.push(0);
+    data
+}
+
+#[test]
+fn ota_all_ones_control_preserves_scale_only_between_complete_paired_notes() {
+    let data = paired_song(&[8, 31, 31, 9], 9, 10);
+    let valid = decode(&paired_song(&[8, 8, 8, 9], 9, 10)).unwrap();
+    let clip = decode(&data).unwrap();
+    assert_eq!(clip, valid);
+    assert_eq!(clip.samples.len(), 6000);
+    let crossings = |s: &[i16]| s.windows(2).filter(|v| v[0] <= 0 && v[1] > 0).count();
+    for note in clip.samples[..4500].chunks_exact(1500) {
+        assert_eq!(crossings(&note[100..1300]), 33);
+    }
+    assert_eq!(crossings(&clip.samples[4600..5800]), 66);
+    let mut bad_end = data.clone();
+    *bad_end.last_mut().unwrap() = 1;
+    for bad in [
+        bad_end,
+        data[..data.len() - 1].to_vec(),
+        paired_song(&[31, 8], 5, 10),
+        paired_song(&[8, 30], 5, 10),
+        paired_song(&[8, 31], 4, 10),
+        paired_song(&[8, 31], 6, 10),
+        paired_song(&[8, 31], 5, 13),
+        paired_song(&[8, 31, 13], 7, 10),
+    ] {
+        assert_eq!(decode(&bad), Err(AudioDecodeError::Invalid));
+    }
+}
