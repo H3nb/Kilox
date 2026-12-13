@@ -14,9 +14,9 @@ use crate::graphics::{
 use crate::profile::extensions::*;
 use crate::profile::vm::MidpClass;
 use crate::profile::vm::{
-    heap_object_mut, object_index, profile_handle, ClassId, ExecutionError, GraphicsProfile,
-    GraphicsTarget, IntMachine, NativeFault, ObjectBody, ObjectId, ObjectRecord,
-    SessionServiceHandler, Value, TAG_GRAPHICS, TAG_IMAGE,
+    object_index, profile_handle, ClassId, ExecutionError, GraphicsProfile, GraphicsTarget,
+    IntMachine, NativeFault, ObjectBody, ObjectId, ObjectRecord, SessionServiceHandler, Value,
+    TAG_GRAPHICS, TAG_IMAGE,
 };
 use crate::surface::{Point, MAX_PIXELS};
 pub trait MachineImagesExt {
@@ -358,18 +358,15 @@ impl LcduiDispatchExt for IntMachine {
                     scanlength: int(arguments[3]),
                 };
                 let region = region(&arguments[4..]);
-                let (_tag, image_slot) = profile_handle(&self.objects[receiver].body)
-                    .filter(|(tag, _)| *tag == TAG_IMAGE)
-                    .unwrap_or_else(|| unreachable!("validated image readback bodies"));
-                let Some(image) = self.profile.arena().image(image_slot) else {
-                    unreachable!("validated image readback bodies")
+                let err = ExecutionError::InvalidHeapState;
+                let Some((TAG_IMAGE, slot)) = profile_handle(&self.objects[receiver].body) else {
+                    return Err(err.into());
                 };
-                let output_id = self.objects[output].id;
-                let Some(array) = heap_object_mut(&mut self.objects, output_id) else {
-                    unreachable!("validated image readback bodies")
-                };
-                let ObjectBody::IntArray(data) = &mut array.body else {
-                    unreachable!("validated image readback bodies")
+                let image = self.profile.arena().image(slot).ok_or(err)?;
+                let Some(ObjectBody::IntArray(data)) =
+                    self.objects.get_mut(output).map(|o| &mut o.body)
+                else {
+                    return Err(err.into());
                 };
                 image
                     .read_rgb_int(data, layout, region)
