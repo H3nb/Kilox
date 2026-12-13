@@ -12,6 +12,35 @@ use super::{
     MediaClip, AAC, AMR, IMELODY, MIDI, MP3, MP4_AUDIO, SMAF, THREE_GPP_AUDIO, TONE_SEQ, WAV,
 };
 
+/// Some Nokia Sound buffers end in zero fill before the declared end of
+/// the final PCM chunk. Keep every available sample (unsigned zero is not
+/// silence) and adjust only the private copy. MMAPI and WAV parsing stay strict.
+pub(super) fn bound_nokia_pcm_data(bytes: &mut [u8]) {
+    let Some((header, data)) = bytes.split_at_mut_checked(44) else {
+        return;
+    };
+    if &header[..4] != b"RIFF"
+        || &header[8..24] != b"WAVEfmt \x10\0\0\0\x01\0\x01\0"
+        || &header[32..40] != b"\x01\0\x08\0data"
+        || data.is_empty()
+        || !data.len().is_multiple_of(2)
+    {
+        return;
+    }
+    let declared = u32::from_le_bytes([header[40], header[41], header[42], header[43]]) as usize;
+    if declared <= data.len()
+        || declared > kilox_host::audio::MAX_ENCODED_AUDIO_BYTES - 44
+        || !declared.is_multiple_of(2)
+        || header[4..8] != ((declared + 36) as u32).to_le_bytes()
+        // Require at least as much zero fill as the missing suffix.
+        || data.iter().rev().take_while(|&&b| b == 0).count() < declared - data.len()
+    {
+        return;
+    }
+    header[4..8].copy_from_slice(&((data.len() + 36) as u32).to_le_bytes());
+    header[40..44].copy_from_slice(&(data.len() as u32).to_le_bytes());
+}
+
 pub(crate) enum MediaFormat {
     Encoded(AudioFormat),
     ToneSequence,

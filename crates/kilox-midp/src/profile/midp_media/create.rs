@@ -241,6 +241,9 @@ impl MediaCreationExt for IntMachine {
         let format = if format == AudioFormat::Wave && owned.starts_with(b"#!AMR\n") {
             AudioFormat::Amr
         } else {
+            if format == AudioFormat::Wave {
+                super::mime::bound_nokia_pcm_data(&mut owned);
+            }
             format
         };
         let clip = match decode_audio(

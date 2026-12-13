@@ -372,3 +372,34 @@ fn nokia_wave_with_amr_nb_signature_matches_mmapi_pcm() {
         assert_eq!(field(&run_nokia_wave(invalid), b"nokiaAdpcmOk"), 0);
     }
 }
+
+#[test]
+fn nokia_wave_plays_available_unsigned_mono_pcm_only_with_consistent_lengths() {
+    let mut wave = b"RIFF\x2c\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x40\x1f\0\0\x01\0\x08\0data\x08\0\0\0\x80\x85\x7f\x80\0\0".to_vec();
+    let clipped = run_nokia_wave(&wave);
+    let voice = clipped
+        .session()
+        .playing_audio()
+        .find(|v| v.samples.len() == 6)
+        .unwrap();
+    assert_eq!((voice.sample_rate_hz, voice.channels), (8000, 1));
+    assert_eq!(voice.samples, [0, 1280, -256, 0, -32768, -32768]);
+
+    wave.extend([128, 129]);
+    let valid = run_nokia_wave(&wave);
+    let voice = valid
+        .session()
+        .playing_audio()
+        .find(|v| v.samples.len() == 8)
+        .unwrap();
+    assert_eq!(voice.samples, [0, 1280, -256, 0, -32768, -32768, 0, 256]);
+
+    wave.truncate(50);
+    for index in [4, 20, 22, 32, 34, 40, 49] {
+        let mut invalid = wave.clone();
+        invalid[index] += 1;
+        assert_eq!(field(&run_nokia_wave(&invalid), b"nokiaAdpcmOk"), 0);
+    }
+    assert_eq!(field(&run_nokia_wave(&wave[..49]), b"nokiaAdpcmOk"), 0);
+    assert_eq!(field(&run_nokia_wave(&wave[..44]), b"nokiaAdpcmOk"), 0);
+}
