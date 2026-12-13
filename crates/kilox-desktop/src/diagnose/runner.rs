@@ -12,8 +12,8 @@ use kilox::surface::Surface;
 use crate::diagnostics::{capture_telemetry, ConsoleChannel};
 use crate::replay::{InputRecording, InputReplayer};
 use crate::session::{
-    count_non_black_pixels, extract_fault_summary, open_runtime_detailed, read_jar_bounded,
-    surface_frame_hash, visible_command_labels, DesktopSession, FaultSummary, OpenRuntimeParams,
+    count_non_black_pixels, open_runtime_detailed, read_jar_bounded, surface_frame_hash,
+    visible_command_labels, DesktopSession, FaultSummary, OpenRuntimeParams,
 };
 
 use super::analysis::{
@@ -168,6 +168,7 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
     let mut captured_frames: Vec<(u32, Surface)> = Vec::new();
     let mut hotspot_counts: BTreeMap<String, u32> = BTreeMap::new();
     let mut budget_exhausted_ticks = 0u32;
+    let failed_during_boot = session.runtime().lifecycle_exception().is_some();
     let mut runtime_fault: Option<FaultSummary> = None;
     let mut timed_out = false;
     let mut exited_cleanly = false;
@@ -179,14 +180,15 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
 
     for tick in 0..config.ticks {
         if total_started.elapsed() >= timeout {
-            timed_out = true;
+            runtime_fault = crate::session::lifecycle_fault(session.runtime());
+            timed_out = runtime_fault.is_none();
             break;
         }
         config.input_macro.apply_tick(tick, &mut session);
         if let Some(rep) = &mut replayer {
             rep.apply_tick(tick, &mut session);
         }
-        match session.drive_scaled(frame_nanos, config.step_budget) {
+        match session.drive_detailed(frame_nanos, config.step_budget, tick) {
             Ok(stop) => {
                 if stop == SchedulerRunStop::BudgetExhausted {
                     budget_exhausted_ticks = budget_exhausted_ticks.saturating_add(1);
@@ -195,12 +197,8 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
                     }
                 }
             }
-            Err(err) => {
-                runtime_fault = Some(extract_fault_summary(
-                    &format!("runtime fault at tick {tick}"),
-                    &err,
-                    session.runtime(),
-                ));
+            Err(fault) => {
+                runtime_fault = Some(fault);
                 break;
             }
         }
@@ -257,7 +255,9 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
         .unwrap_or((0, 0));
 
     let hotspots = top_hotspots(&hotspot_counts, budget_exhausted_ticks);
-    let outcome = if runtime_fault.is_some() {
+    let outcome = if failed_during_boot {
+        "boot_fault"
+    } else if runtime_fault.is_some() {
         "runtime_fault"
     } else if timed_out {
         "timeout"

@@ -14,9 +14,8 @@ use kilox::session::{DeviceProfile, MidletLimits, MidletState};
 
 use crate::diagnostics::ConsoleChannel;
 use crate::session::{
-    count_non_black_pixels, extract_fault_summary, extract_suite_metadata, open_runtime_detailed,
-    read_jar_bounded, surface_frame_hash, visible_command_labels, write_png, DesktopSession,
-    OpenRuntimeParams,
+    count_non_black_pixels, extract_suite_metadata, open_runtime_detailed, read_jar_bounded,
+    surface_frame_hash, visible_command_labels, write_png, DesktopSession, OpenRuntimeParams,
 };
 
 use super::macro_script::InputMacro;
@@ -235,7 +234,16 @@ pub fn run_sweep_cli(config: &SweepConfig) -> Result<(), String> {
                     "{}/{} px, {} changes",
                     entry.non_black_pixels, entry.total_pixels, entry.frame_changes
                 ),
-                SweepStatus::RuntimeFault | SweepStatus::LoadError | SweepStatus::Panicked => entry
+                SweepStatus::RuntimeFault => format!(
+                    "{} @ {}",
+                    entry
+                        .error_summary
+                        .as_deref()
+                        .and_then(|s| s.lines().next())
+                        .unwrap_or("error"),
+                    entry.top_frame.as_deref().unwrap_or("?")
+                ),
+                SweepStatus::LoadError | SweepStatus::Panicked => entry
                     .exception_class
                     .as_deref()
                     .or_else(|| {
@@ -422,17 +430,17 @@ fn run_one_jar(item: &DiscoveredJar, config: &SweepConfig, started: Instant) -> 
     let mut exited_cleanly = false;
 
     for tick in 0..config.ticks {
-        if started.elapsed() >= timeout {
-            timed_out = true;
-            break;
-        }
-        config.input_macro.apply_tick(tick, &mut session);
-        if let Err(err) = session.drive_scaled(frame_nanos, config.step_budget) {
-            let fault = extract_fault_summary(
-                &format!("runtime fault at tick {tick}"),
-                &err,
-                session.runtime(),
-            );
+        let result = if started.elapsed() >= timeout {
+            let Some(fault) = crate::session::lifecycle_fault(session.runtime()) else {
+                timed_out = true;
+                break;
+            };
+            Err(fault)
+        } else {
+            config.input_macro.apply_tick(tick, &mut session);
+            session.drive_detailed(frame_nanos, config.step_budget, tick)
+        };
+        if let Err(fault) = result {
             session.flush_diagnostics();
             return make_error_entry(
                 item,

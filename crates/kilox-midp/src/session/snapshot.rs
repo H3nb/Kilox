@@ -315,6 +315,7 @@ impl MidletRuntime {
         dec.expect_eof()?;
         self.session.commit_staged_session(staged)?;
         self.lifecycle = lifecycle;
+        self.lifecycle_exception = None;
         self.fault = fault;
         Ok(())
     }
@@ -354,6 +355,7 @@ impl MidletRuntime {
         dec.expect_eof()?;
         self.session.commit_staged_session(staged)?;
         self.lifecycle = lifecycle;
+        self.lifecycle_exception = None;
         self.fault = fault;
         Ok(engine_tag)
     }

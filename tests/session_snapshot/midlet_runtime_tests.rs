@@ -128,6 +128,17 @@ fn runtime_failures_in_start_or_pause_schedule_budgeted_unconditional_cleanup() 
                 })
             );
             assert_eq!(trace(&source), before);
+            assert!(source.session().scheduler().failure().is_none());
+            let cause = source.lifecycle_exception().unwrap();
+            assert_eq!(
+                cause.operation,
+                if pause {
+                    MidletOperation::Pause
+                } else {
+                    MidletOperation::Start
+                }
+            );
+            assert!(!cause.frames.is_empty());
             source
         };
         let mut source = pending();
@@ -137,8 +148,36 @@ fn runtime_failures_in_start_or_pause_schedule_budgeted_unconditional_cleanup() 
             assert_eq!(vm.pending_operation(), None);
             assert_eq!(vm.state(), Some(MidletState::Destroyed));
             assert_eq!(trace(vm), after);
+            assert_eq!(
+                vm.lifecycle_exception().unwrap().operation,
+                if pause {
+                    MidletOperation::Pause
+                } else {
+                    MidletOperation::Start
+                }
+            );
+            assert_eq!(vm.run(100), Ok(SchedulerRunStop::Complete));
+            assert_eq!(trace(vm), after);
         }
     }
+}
+
+#[test]
+fn restoring_before_a_fault_clears_diagnostic_evidence() {
+    let mut vm = runtime(FAULTS, b"MidletStartFaultProof");
+    vm.run(100).unwrap();
+    vm.request_start().unwrap();
+    let saved = vm.save_snapshot().unwrap();
+    assert_eq!(vm.run(1), Ok(SchedulerRunStop::BudgetExhausted));
+    assert!(vm.lifecycle_exception().is_none());
+    vm.drive(16_666_667, 100).unwrap();
+    assert_eq!(
+        vm.lifecycle_exception().unwrap().operation,
+        MidletOperation::Start
+    );
+    vm.restore_snapshot(&saved).unwrap();
+    assert!(vm.lifecycle_exception().is_none());
+    assert_eq!(vm.save_snapshot().unwrap(), saved);
 }
 
 #[test]

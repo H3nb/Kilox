@@ -41,6 +41,7 @@ fn transient_start_refusal_retry_uses_the_existing_receiver() {
         assert_eq!(vm.state(), Some(MidletState::Paused));
         assert_eq!(vm.pending_operation(), None);
         assert_eq!(trace(vm), 1);
+        assert!(vm.lifecycle_exception().is_none());
         let scheduler = vm.session().scheduler();
         let id = scheduler.thread_id_at(0).unwrap();
         let Some(exception) = scheduler.thread_uncaught_exception(id) else {
@@ -165,6 +166,10 @@ fn forced_cleanup_can_refuse_after_immediate_destruction_but_still_finishes_dest
         assert_eq!(vm.pending_operation(), None);
         assert_eq!(vm.fault(), None);
         assert_eq!(trace(vm), 13);
+        assert_eq!(
+            vm.lifecycle_exception().unwrap().operation,
+            MidletOperation::Start
+        );
     }
     assert_eq!(target.state(), Some(MidletState::Destroyed));
 }

@@ -31,7 +31,8 @@ pub use boot::{
     open_runtime_detailed, read_jar_bounded, scale_nanos, seed_wall_clock,
     try_activate_softkey_command, visible_command_labels, OpenRuntimeParams, SuiteMetadata,
 };
-pub use faults::{extract_fault_summary, format_runtime_error, FaultSummary};
+pub(crate) use faults::lifecycle_fault;
+pub use faults::{format_runtime_error, FaultSummary};
 
 const STARTUP_TICKS_LIMIT: u32 = 2_000;
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
@@ -148,6 +149,23 @@ impl DesktopSession {
         self.diagnostics
             .poll_runtime(&mut self.runtime, self.mirror_trace_to_console);
         res
+    }
+
+    /// Preserve normal guest scheduling, including the first post-boot cleanup slice.
+    pub fn drive_detailed(
+        &mut self,
+        nanos: u64,
+        budget: usize,
+        tick: u32,
+    ) -> Result<SchedulerRunStop, FaultSummary> {
+        let stop = self.drive_scaled(nanos, budget).map_err(|err| {
+            faults::extract_fault_summary(
+                &format!("runtime fault at tick {tick}"),
+                &err,
+                &self.runtime,
+            )
+        })?;
+        faults::lifecycle_fault(&self.runtime).map_or(Ok(stop), Err)
     }
 
     /// Drives as many `step_budget` slices as fit inside `work_budget` (or until

@@ -19,6 +19,16 @@ pub use super::midlet_types::{
     MidletError, MidletFault, MidletLimits, MidletOperation, MidletPackageError, MidletState,
 };
 
+/// Host-only evidence from the callback that terminated this MIDlet.
+/// Frames identify Throwable creation sites (innermost first) in the current program, without heap handles.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct LifecycleException {
+    pub operation: MidletOperation,
+    pub exception_class: Option<String>,
+    pub frames: Vec<crate::execution::ThrowableTraceFrame>,
+}
+
 /// Drives one MIDlet's constructor and serialized AMS lifecycle requests.
 ///
 /// Hooks execute as budgeted guest frames. `RuntimeException` from start/pause
@@ -31,6 +41,7 @@ pub struct MidletRuntime {
     pub(super) session: HeadlessSession,
     pub(super) lifecycle: Lifecycle,
     pub(super) fault: Option<MidletFault>,
+    pub(super) lifecycle_exception: Option<LifecycleException>,
 }
 
 impl MidletRuntime {
@@ -207,7 +218,13 @@ impl MidletRuntime {
                 resume_requested: false,
             },
             fault: None,
+            lifecycle_exception: None,
         }
+    }
+
+    /// First fatal lifecycle exception observed since creation or snapshot restore.
+    pub fn lifecycle_exception(&self) -> Option<&LifecycleException> {
+        self.lifecycle_exception.as_ref()
     }
 
     pub fn request_start(&mut self) -> Result<(), MidletError> {
@@ -385,6 +402,30 @@ impl MidletRuntime {
             self.session.stop_audio();
             return Ok(());
         }
+        // Cleanup reuses the lifecycle thread. Copy evidence before begin() replaces
+        // its terminal outcome, and never replace the original cause during cleanup.
+        let mut record_exception = || {
+            if self.lifecycle_exception.is_some() {
+                return;
+            }
+            if let Some(ex) = scheduler.thread_uncaught_exception(id) {
+                self.lifecycle_exception = Some(LifecycleException {
+                    operation,
+                    exception_class: scheduler
+                        .object_class_name(ex)
+                        .map(|name| String::from_utf8_lossy(name).into_owned())
+                        .or_else(|| scheduler.exception_class_name(ex).map(str::to_owned)),
+                    frames: scheduler
+                        .throwable_trace(ex)
+                        .unwrap_or_default()
+                        .iter()
+                        .rev()
+                        .take(24)
+                        .copied()
+                        .collect(),
+                });
+            }
+        };
         let state = match outcome {
             SchedulerTerminalOutcome::ReturnedVoid => match operation {
                 MidletOperation::Construct | MidletOperation::Pause => MidletState::Paused,
@@ -394,7 +435,10 @@ impl MidletRuntime {
                 MidletOperation::Destroy { .. } => MidletState::Destroyed,
             },
             SchedulerTerminalOutcome::Uncaught(object) => match operation {
-                MidletOperation::Construct => MidletState::Destroyed,
+                MidletOperation::Construct => {
+                    record_exception();
+                    MidletState::Destroyed
+                }
                 MidletOperation::Start if scheduler.is_midlet_state_change_exception(object) => {
                     MidletState::Paused
                 }
@@ -409,11 +453,13 @@ impl MidletRuntime {
                     }
                 }
                 MidletOperation::Destroy { .. } if scheduler.is_runtime_exception(object) => {
+                    record_exception();
                     MidletState::Destroyed
                 }
                 MidletOperation::Start | MidletOperation::Pause
                     if scheduler.is_runtime_exception(object) =>
                 {
+                    record_exception();
                     self.lifecycle.state = Some(MidletState::Destroyed);
                     self.lifecycle.resume_requested = false;
                     if let Err(error) = self.begin(MidletOperation::Destroy {
@@ -428,7 +474,10 @@ impl MidletRuntime {
                     }
                     return Ok(());
                 }
-                _ => return self.fail(MidletFault::UnsupportedException(object)),
+                _ => {
+                    record_exception();
+                    return self.fail(MidletFault::UnsupportedException(object));
+                }
             },
             _ => return self.fail(MidletFault::InvalidCompletion),
         };

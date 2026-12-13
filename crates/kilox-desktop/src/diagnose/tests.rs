@@ -137,3 +137,79 @@ fn diagnose_replays_krec_json_and_verifies_golden_frame_hash() {
     assert_eq!(replay_report.final_frame_hash, base_report.final_frame_hash);
     assert_eq!(replay_report.replay_hash_match, Some(true));
 }
+
+#[test]
+fn lifecycle_exit_uses_callback_outcome_even_without_trace() {
+    for trace in ["none", "exceptions"] {
+        let diagnose = |jar: &str, class: &str| {
+            let cfg = parse_diagnose_config([
+                fixture_path(jar).to_string_lossy().into_owned(),
+                "--class".to_owned(),
+                class.to_owned(),
+                "--trace".to_owned(),
+                trace.to_owned(),
+            ])
+            .unwrap()
+            .unwrap();
+            run_diagnose(&cfg).unwrap()
+        };
+        let clean = diagnose("midlet-notifications.jar", "MidletNotifyFailureProof");
+        assert_eq!(clean.outcome, "clean_exit");
+        assert!(clean.fault.is_none());
+        assert!(clean.failure_signature.is_none());
+
+        let failed = diagnose("midlet-faults.jar", "MidletStartFaultProof");
+        assert_eq!(failed.outcome, "boot_fault");
+        let fault = failed.fault.unwrap();
+        assert_eq!(
+            fault.exception_class.as_deref(),
+            Some("MidletLifecycleFault")
+        );
+        assert!(fault.message.contains("startApp"));
+        assert!(fault
+            .top_frame
+            .unwrap()
+            .starts_with("MidletStartFaultProof.startApp()V@pc="));
+        let ctor = diagnose("midlet-faults.jar", "MidletConstructorFaultProof");
+        assert_eq!(ctor.outcome, "boot_fault");
+        let fault = ctor.fault.unwrap();
+        assert_eq!(
+            fault.exception_class.as_deref(),
+            Some("java/lang/RuntimeException")
+        );
+        assert!(fault.message.contains("constructor"));
+        let normal = diagnose("midlet-notifications.jar", "MidletConstructorNotifyProof");
+        assert_eq!(normal.outcome, "clean_exit");
+        assert!(normal.fault.is_none());
+    }
+}
+
+#[test]
+fn start_failure_after_boot_is_a_runtime_fault() {
+    let mut config = parse_diagnose_config([
+        fixture_path("midlet-faults.jar")
+            .to_string_lossy()
+            .into_owned(),
+        "--class".to_owned(),
+        "MidletStartFaultProof".to_owned(),
+        "--trace".to_owned(),
+        "none".to_owned(),
+    ])
+    .unwrap()
+    .unwrap();
+    // Split the short fixture callback across slices without a synthetic busy loop.
+    config.step_budget = 1;
+    let report = run_diagnose(&config).unwrap();
+    assert_eq!(report.outcome, "runtime_fault");
+    assert!(report.ticks_completed > 0);
+    let fault = report.fault.unwrap();
+    assert_eq!(
+        fault.exception_class.as_deref(),
+        Some("MidletLifecycleFault")
+    );
+    assert!(fault.message.contains("startApp"));
+    assert!(report
+        .failure_signature
+        .unwrap()
+        .contains("MidletStartFaultProof.startApp()V@pc="));
+}

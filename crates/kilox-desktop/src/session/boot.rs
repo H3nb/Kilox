@@ -16,7 +16,7 @@ use kilox::session::MidletError;
 use kilox::session::{MidletRuntime, MidletState, PointerInput, TimelineError};
 use serde::{Deserialize, Serialize};
 
-use super::faults::{extract_fault_summary, FaultSummary};
+use super::faults::{extract_fault_summary, lifecycle_fault, FaultSummary};
 use super::STARTUP_TICKS_LIMIT;
 
 pub use crate::package_open::{open_runtime, open_runtime_detailed, OpenRuntimeParams};
@@ -138,13 +138,7 @@ pub fn boot_midlet_detailed(
         }
         Some(MidletState::Active) => {}
         Some(MidletState::Destroyed) => {
-            return Err(FaultSummary {
-                message: "MIDlet destroyed itself during construction".to_owned(),
-                exception_class: Some("DestroyedInConstructor".to_owned()),
-                exception_message: None,
-                top_frame: None,
-                stack_trace: Vec::new(),
-            });
+            return lifecycle_fault(runtime).map_or(Ok(()), Err);
         }
         Some(_) => {}
         None => {

@@ -32,8 +32,8 @@ pub use kilox_host::{
     VirtualFileSystem,
 };
 pub use midlet::{
-    MidletError, MidletFault, MidletLimits, MidletOperation, MidletPackageError, MidletRuntime,
-    MidletState,
+    LifecycleException, MidletError, MidletFault, MidletLimits, MidletOperation,
+    MidletPackageError, MidletRuntime, MidletState,
 };
 pub use pacing::SpeedError;
 #[cfg(feature = "fs")]
