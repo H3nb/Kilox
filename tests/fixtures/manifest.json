@@ -2,6 +2,27 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "mmpp-media-48_0.jar",
+      "source": "java/MmppMediaMidlet.java",
+      "source_sha256": "3a143888b7e304f95677a012ba3c0c1733b56786cd4b411ad679637778d80eb5",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "license": "GPL-3.0-only",
+      "compiler": "Microsoft OpenJDK 17.0.20",
+      "command": "javac --release 8 -g:none -classpath classlib/kilox-classlib-midp.jar -sourcepath tests/fixtures/api -d target/compat-fixture-classes tests/fixtures/java/MmppMediaMidlet.java",
+      "packaging": "Normalize with normalize_classfile() from tools/build_classlib.py, then pack() from tests/fixtures/generate_embedding.py with stem mmpp-media and classes in the listed order, with note.mid from the embedding-config fixture generator.",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 2315,
+      "sha256": "1357f9ceee16787dd7968346bfa49a2493fa59aa40ab9246d9a219ad6b31d47c",
+      "classes": [
+        {
+          "path": "MmppMediaMidlet.class",
+          "sha256": "21fb5769bd711f8c0d4008408f2a0c12ed21f62701d9b7061e9051658919cb53"
+        }
+      ],
+      "expected": "LG MMPP playback uses a packaged MIDI and a bounded byte slice. Check loop, volume, pause, resume, stop and invalid source replacement."
+    },
+    {
       "path": "siemens-media-48_0.jar",
       "source": "java/SiemensMediaMidlet.java",
       "source_sha256": "f415fdd03672bc8c88cc145b83d2a5b21ca431a03001e518b279f149e5afdc5b",

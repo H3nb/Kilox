@@ -41,6 +41,7 @@ MIDP_PREFIXES = (
     "com/motorola/",
     "com/samsung/",
     "com/sprintpcs/",
+    "mmpp/media/",
     "com/mitsubishielectric/",
 )
 
