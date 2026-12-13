@@ -17,34 +17,83 @@ fn surface() -> Surface {
 
 fn suite_jar() -> &'static [u8] {
     static SUITE: OnceLock<Vec<u8>> = OnceLock::new();
-    SUITE.get_or_init(|| {
-        let classes = PackageArchive::open(COMPOSITION_CLASSES).unwrap();
-        let manifest = b"Manifest-Version: 1.0\n\
+    SUITE.get_or_init(|| suite_with_versions("CLDC-1.1", "MIDP-2.0"))
+}
+
+fn suite_with_versions(config: &str, profile: &str) -> Vec<u8> {
+    let classes = PackageArchive::open(COMPOSITION_CLASSES).unwrap();
+    let manifest = format!(
+        "Manifest-Version: 1.0\n\
 MIDlet-Name: Composition Suite\n\
 MIDlet-Version: 1.0\n\
 MIDlet-Vendor: Kilox Tests\n\
-MicroEdition-Configuration: CLDC-1.1\n\
-MicroEdition-Profile: MIDP-2.0\n\
+MicroEdition-Configuration: {config}\n\
+MicroEdition-Profile: {profile}\n\
 MIDlet-1: Composition, , CompositionMidlet\n\
 MIDlet-2: Override Class, , CompositionCanvas\n\
-MIDlet-4: After Gap, , CompositionMidlet\n\n";
-        let mut archive = rawzip::ZipArchiveWriter::new(Vec::new());
-        let resources = classes
-            .names()
-            .map(|name| (name, classes.read(name).unwrap().unwrap()));
-        let manifest_entry = (
-            "META-INF/MANIFEST.MF",
-            std::borrow::Cow::Borrowed(&manifest[..]),
-        );
-        for (name, bytes) in std::iter::once(manifest_entry).chain(resources) {
-            let (entry, config) = archive.new_file(name).start().unwrap();
-            let mut writer = config.wrap(entry);
-            writer.write_all(&bytes).unwrap();
-            let (entry, descriptor) = writer.finish().unwrap();
-            entry.finish(descriptor).unwrap();
+MIDlet-4: After Gap, , CompositionMidlet\n\n"
+    );
+    let mut archive = rawzip::ZipArchiveWriter::new(Vec::new());
+    let resources = classes
+        .names()
+        .map(|name| (name, classes.read(name).unwrap().unwrap()));
+    let manifest_entry = (
+        "META-INF/MANIFEST.MF",
+        std::borrow::Cow::Borrowed(manifest.as_bytes()),
+    );
+    for (name, bytes) in std::iter::once(manifest_entry).chain(resources) {
+        let (entry, config) = archive.new_file(name).start().unwrap();
+        let mut writer = config.wrap(entry);
+        writer.write_all(&bytes).unwrap();
+        let (entry, descriptor) = writer.finish().unwrap();
+        entry.finish(descriptor).unwrap();
+    }
+    archive.finish().unwrap()
+}
+
+#[test]
+fn numeric_versions_require_a_matching_standalone_pair() {
+    for profile in ["1.0", "2.0"] {
+        let jar = suite_with_versions("1.0", profile);
+        let mut vm = MidletRuntime::new_from_package(&jar, None, 1, surface()).unwrap();
+        assert_eq!(vm.run(2000).unwrap(), SchedulerRunStop::Complete);
+        assert_eq!(vm.state(), Some(MidletState::Paused));
+        for extra in ["", "MicroEdition-Configuration: CDC-1.1\n"] {
+            let descriptor = jad(jar.len(), extra);
+            assert!(matches!(
+                MidletRuntime::new_from_package(&jar, Some(descriptor.as_bytes()), 1, surface()),
+                Err(MidletError::Package(
+                    MidletPackageError::UnsupportedConfiguration
+                ))
+            ));
         }
-        archive.finish().unwrap()
-    })
+        let descriptor = jad(
+            jar.len(),
+            "MicroEdition-Configuration: CLDC-1.0\nMicroEdition-Profile: MIDP-3.0\n",
+        );
+        assert!(matches!(
+            MidletRuntime::new_from_package(&jar, Some(descriptor.as_bytes()), 1, surface()),
+            Err(MidletError::Package(MidletPackageError::UnsupportedProfile))
+        ));
+    }
+    for (config, profile) in [
+        ("1.1", "2.0"),
+        ("1.0", "2.1"),
+        ("1.0", "3.0"),
+        ("1.0", ""),
+        ("1.0", "MIDP-2.0"),
+        ("CLDC-1.0", "2.0"),
+        ("CDC-1.1", "2.0"),
+    ] {
+        let jar = suite_with_versions(config, profile);
+        assert!(matches!(
+            MidletRuntime::new_from_package(&jar, None, 1, surface()),
+            Err(MidletError::Package(
+                MidletPackageError::UnsupportedConfiguration
+                    | MidletPackageError::UnsupportedProfile
+            ))
+        ));
+    }
 }
 
 fn jad(jar_size: usize, extra: &str) -> String {

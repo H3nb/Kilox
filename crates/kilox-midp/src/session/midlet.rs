@@ -140,7 +140,13 @@ impl MidletRuntime {
                 .map(trim_attribute)
         };
         let config = attribute("MicroEdition-Configuration").filter(|value| !value.is_empty());
+        let profile = attribute("MicroEdition-Profile").filter(|value| !value.is_empty());
+        // Some standalone suites omit both prefixes. Match only observed pairs
+        // here so getAppProperty still sees the original manifest values.
+        let numeric_pair =
+            descriptor.is_none() && config == Some("1.0") && matches!(profile, Some("1.0" | "2.0"));
         match config {
+            _ if numeric_pair => {}
             None if descriptor.is_none() => {}
             None => {
                 return Err(MidletError::Package(PackageError::MissingAttribute(
@@ -153,15 +159,14 @@ impl MidletRuntime {
                     .any(|c| v.eq_ignore_ascii_case(c)) => {}
             Some(_) => return Err(MidletError::Package(PackageError::UnsupportedConfiguration)),
         }
-        match attribute("MicroEdition-Profile")
-            .filter(|v| !v.is_empty())
-            .map(|v| {
-                if v.contains(':') && v.is_char_boundary(8) {
-                    &v[..8]
-                } else {
-                    v
-                }
-            }) {
+        match profile.map(|v| {
+            if v.contains(':') && v.is_char_boundary(8) {
+                &v[..8]
+            } else {
+                v
+            }
+        }) {
+            _ if numeric_pair => {}
             None if descriptor.is_none() => {}
             None => {
                 return Err(MidletError::Package(PackageError::MissingAttribute(
