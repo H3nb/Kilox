@@ -278,7 +278,7 @@ fn constructor_putfield_before_super_executes_at_runtime() {
         attributes: Vec::new(),
     };
     let program = prepare_bundle_program(
-        &[class],
+        std::slice::from_ref(&class),
         &[(b"InnerInit", b"entry", b"()I")],
         &[],
         BundleMode::Singleton,
@@ -286,6 +286,76 @@ fn constructor_putfield_before_super_executes_at_runtime() {
     .unwrap();
     let mut machine = IntMachine::new(program);
     assert_eq!(machine.run(1_000), Some(55));
+
+    // Subclass constructing through InnerInit.<init>(I)V must also allow InnerInit's
+    // pre-super putfield on its own declared field (JVMS §4.10.1.9).
+    let mut sub_pool = vec![Constant::Unusable];
+    let sub_this = push_class(&mut sub_pool, b"InnerSub");
+    let sub_super = push_class(&mut sub_pool, b"InnerInit");
+    let super_init = push_methodref(&mut sub_pool, sub_super, b"<init>", b"(I)V");
+    let sub_init_ref = push_methodref(&mut sub_pool, sub_this, b"<init>", b"(I)V");
+    let sub_init_code = Box::leak(Box::new([0x2a, 0x1b, 0xb7, 0, 0, 0xb1]));
+    sub_init_code[3..5].copy_from_slice(&super_init.to_be_bytes());
+    let sub_get_x = push_methodref(&mut sub_pool, sub_super, b"getX", b"()I");
+    let sub_entry_code = Box::leak(Box::new([
+        0xbb, 0, 0, 0x59, 0x10, 66, 0xb7, 0, 0, 0xb6, 0, 0, 0xac,
+    ]));
+    sub_entry_code[1..3].copy_from_slice(&sub_this.to_be_bytes());
+    sub_entry_code[7..9].copy_from_slice(&sub_init_ref.to_be_bytes());
+    sub_entry_code[10..12].copy_from_slice(&sub_get_x.to_be_bytes());
+    let sub = ClassFile {
+        minor_version: 0,
+        major_version: 45,
+        methods: vec![
+            simple_method(
+                &mut sub_pool,
+                0x0001,
+                b"<init>",
+                b"(I)V",
+                2,
+                2,
+                sub_init_code,
+            ),
+            simple_method(
+                &mut sub_pool,
+                0x0009,
+                b"entry",
+                b"()I",
+                3,
+                0,
+                sub_entry_code,
+            ),
+        ],
+        fields: Vec::new(),
+        constant_pool: sub_pool,
+        access_flags: 0x0021,
+        this_class: sub_this,
+        super_class: sub_super,
+        interfaces: Vec::new(),
+        attributes: Vec::new(),
+    };
+    let mut base = class;
+    let get_x_code = Box::leak(Box::new([0x2a, 0xb4, 0, 0, 0xac]));
+    get_x_code[2..4].copy_from_slice(&field_ref.to_be_bytes());
+    let get_x = simple_method(
+        &mut base.constant_pool,
+        0x0001,
+        b"getX",
+        b"()I",
+        1,
+        1,
+        get_x_code,
+    );
+    base.methods.push(get_x);
+    let sub_program = prepare_bundle_program(
+        &[base, sub],
+        &[(b"InnerSub", b"entry", b"()I")],
+        &[],
+        BundleMode::Singleton,
+    )
+    .unwrap();
+    let mut sub_machine = IntMachine::new(sub_program);
+    assert_eq!(sub_machine.run(1_000), Some(66));
 }
 
 #[test]

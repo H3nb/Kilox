@@ -43,7 +43,9 @@ impl IntMachine {
                 return Err(ExecutionError::UnsupportedClassOperation);
             };
             let object_class = self.objects[object_idx].class;
-            if allow_uninitialized_this && field.owner != object_class {
+            // JVMS §4.10.1.9: before super.<init> returns, a constructor may write
+            // instance fields declared by its own class even when constructing a subclass.
+            if allow_uninitialized_this && field.owner != self.program.methods[method_id].owner {
                 return Err(ExecutionError::UnsupportedClassOperation);
             }
             let valid_receiver = self
