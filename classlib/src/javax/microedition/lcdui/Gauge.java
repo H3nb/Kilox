@@ -12,7 +12,11 @@ public class Gauge extends Item {
     private final boolean interactive;
     private int maxValue;
     private int value;
-    private int layout;
+    Alert ownerAlert;
+    private java.util.Vector attachedCommands;
+    private boolean hasListener;
+    private boolean hasDefaultCommand;
+    private boolean hasLockedPreferredSize;
 
     public Gauge(String label, boolean interactive, int maxValue, int initialValue) {
         super();
@@ -22,7 +26,79 @@ public class Gauge extends Item {
         this.interactive = interactive;
         this.maxValue = maxValue;
         this.value = normalizeValue(maxValue, initialValue);
-        setLabel(label);
+        super.setLabel(label);
+    }
+
+    boolean hasAlertForbiddenState() {
+        return (this.attachedCommands != null && this.attachedCommands.size() > 0)
+                || this.hasListener
+                || this.hasDefaultCommand
+                || this.hasLockedPreferredSize;
+    }
+
+    private void requireNotAlertIndicator() {
+        if (this.ownerAlert != null) {
+            throw new IllegalStateException();
+        }
+    }
+
+    private void trackCommand(Command cmd) {
+        if (this.attachedCommands == null) {
+            this.attachedCommands = new java.util.Vector(2);
+        }
+        if (!this.attachedCommands.contains(cmd)) {
+            this.attachedCommands.addElement(cmd);
+        }
+    }
+
+    public void setLabel(String label) {
+        requireNotAlertIndicator();
+        super.setLabel(label);
+    }
+
+    public void setLayout(int layout) {
+        requireNotAlertIndicator();
+        super.setLayout(layout);
+    }
+
+    public int getLayout() {
+        return super.getLayout();
+    }
+
+    public void addCommand(Command cmd) {
+        requireNotAlertIndicator();
+        super.addCommand(cmd);
+        if (cmd != null) {
+            trackCommand(cmd);
+        }
+    }
+
+    public void removeCommand(Command cmd) {
+        super.removeCommand(cmd);
+        if (cmd != null && this.attachedCommands != null) {
+            this.attachedCommands.removeElement(cmd);
+        }
+    }
+
+    public void setItemCommandListener(ItemCommandListener l) {
+        requireNotAlertIndicator();
+        super.setItemCommandListener(l);
+        this.hasListener = (l != null);
+    }
+
+    public void setPreferredSize(int width, int height) {
+        requireNotAlertIndicator();
+        super.setPreferredSize(width, height);
+        this.hasLockedPreferredSize = (width != -1 || height != -1);
+    }
+
+    public void setDefaultCommand(Command cmd) {
+        requireNotAlertIndicator();
+        super.setDefaultCommand(cmd);
+        this.hasDefaultCommand = (cmd != null);
+        if (cmd != null) {
+            trackCommand(cmd);
+        }
     }
 
     public void setValue(int value) {
@@ -56,17 +132,6 @@ public class Gauge extends Item {
 
     public boolean isInteractive() {
         return this.interactive;
-    }
-
-    public void setLayout(int layout) {
-        if ((layout & ~0x7F33) != 0) {
-            throw new IllegalArgumentException();
-        }
-        this.layout = layout;
-    }
-
-    public int getLayout() {
-        return this.layout;
     }
 
     private static boolean isValidMax(boolean interactive, int maxValue) {

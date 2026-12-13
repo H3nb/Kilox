@@ -152,4 +152,12 @@ public class List extends Screen implements Choice {
             this.selectCommand = null;
         }
     }
+
+    public void setTitle(String s) {
+        super.setTitle(s);
+    }
+
+    public void setTicker(Ticker ticker) {
+        super.setTicker(ticker);
+    }
 }

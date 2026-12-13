@@ -103,4 +103,8 @@ public class ChoiceGroup extends Item implements Choice {
     public Font getFont(int elementNum) {
         return this.choices.getFont(elementNum);
     }
+
+    public void setPreferredSize(int width, int height) {
+        super.setPreferredSize(width, height);
+    }
 }

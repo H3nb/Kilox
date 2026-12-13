@@ -164,4 +164,12 @@ public class TextBox extends Screen {
     }
 
     public void setInitialInputMode(String characterSubset) {}
+
+    public void setTitle(String s) {
+        super.setTitle(s);
+    }
+
+    public void setTicker(Ticker ticker) {
+        super.setTicker(ticker);
+    }
 }

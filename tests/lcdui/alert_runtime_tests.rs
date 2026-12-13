@@ -206,3 +206,46 @@ fn virtual_timeout_dismissal_and_alert_command_use_the_visible_displayable() {
     reach_active_command(&mut vm);
     finish_command(&mut vm);
 }
+
+#[test]
+fn alert_indicator_and_widget_overrides_follow_midp2_contract() {
+    use std::io::Write;
+    let manifest = b"Manifest-Version: 1.0\n\
+MIDlet-Name: AlertGaugeContract\n\
+MIDlet-Version: 1.0\n\
+MIDlet-Vendor: Kilox Tests\n\
+MicroEdition-Configuration: CLDC-1.1\n\
+MicroEdition-Profile: MIDP-2.1\n\
+MIDlet-1: AlertGaugeContract, , AlertGaugeContractMidlet\n\n";
+    let mut zip = rawzip::ZipArchiveWriter::new(Vec::new());
+    for (name, bytes) in [
+        ("META-INF/MANIFEST.MF", manifest.as_slice()),
+        (
+            "AlertGaugeContractMidlet.class",
+            include_bytes!("../fixtures/compiled/AlertGaugeContractMidlet.class").as_slice(),
+        ),
+    ] {
+        let (entry, config) = zip.new_file(name).start().unwrap();
+        let mut writer = config.wrap(entry);
+        writer.write_all(bytes).unwrap();
+        let (entry, descriptor) = writer.finish().unwrap();
+        entry.finish(descriptor).unwrap();
+    }
+    let jar = zip.finish().unwrap();
+    let mut vm = MidletRuntime::new_from_package(
+        &jar,
+        None,
+        1,
+        Surface::new(120, 160, 0xff00_0000).unwrap(),
+    )
+    .expect("prepare AlertGaugeContractMidlet");
+    vm.run(10_000).unwrap();
+    assert_eq!(vm.state(), Some(MidletState::Paused));
+    vm.request_start().unwrap();
+    vm.run(30_000).unwrap();
+    assert_eq!(vm.state(), Some(MidletState::Active));
+    assert_eq!(
+        vm.session().scheduler().static_field(b"results", b"I"),
+        Some(Value::Int(0x1FF))
+    );
+}

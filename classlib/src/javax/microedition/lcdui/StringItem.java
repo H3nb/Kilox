@@ -45,4 +45,8 @@ public class StringItem extends Item {
     public Font getFont() {
         return this.font;
     }
+
+    public void setPreferredSize(int width, int height) {
+        super.setPreferredSize(width, height);
+    }
 }

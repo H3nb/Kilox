@@ -192,6 +192,10 @@ public class TextField extends Item {
 
     public void setInitialInputMode(String characterSubset) {}
 
+    public void setPreferredSize(int width, int height) {
+        super.setPreferredSize(width, height);
+    }
+
     static int normalizeCapacity(int requested) {
         if (requested <= 0) {
             throw new IllegalArgumentException();

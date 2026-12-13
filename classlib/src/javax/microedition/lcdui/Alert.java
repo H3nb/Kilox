@@ -77,10 +77,43 @@ public class Alert extends Screen {
     }
 
     public void setIndicator(Gauge indicator) {
-        if (indicator != null && indicator.isInteractive()) {
-            throw new IllegalArgumentException();
+        if (indicator != null) {
+            if (indicator.isInteractive()
+                    || indicator.getLabel() != null
+                    || indicator.getLayout() != Item.LAYOUT_DEFAULT
+                    || indicator.hasAlertForbiddenState()
+                    || (indicator.ownerAlert != null && indicator.ownerAlert != this)) {
+                throw new IllegalArgumentException();
+            }
+        }
+        if (this.indicator != null && this.indicator != indicator) {
+            this.indicator.ownerAlert = null;
+        }
+        if (indicator != null) {
+            indicator.ownerAlert = this;
         }
         this.indicator = indicator;
         LcduiBridge.notifyScreenDirty(this, false, false);
+    }
+
+    public void addCommand(Command cmd) {
+        if (cmd == null) {
+            throw new NullPointerException();
+        }
+        if (cmd == DISMISS_COMMAND) {
+            return;
+        }
+        super.addCommand(cmd);
+    }
+
+    public void removeCommand(Command cmd) {
+        if (cmd == DISMISS_COMMAND) {
+            return;
+        }
+        super.removeCommand(cmd);
+    }
+
+    public void setCommandListener(CommandListener l) {
+        super.setCommandListener(l);
     }
 }
