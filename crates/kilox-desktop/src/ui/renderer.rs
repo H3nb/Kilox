@@ -20,6 +20,7 @@ use winit::window::{Window, WindowId};
 /// `egui-wgpu` share one surface-compatible device and queue.
 #[derive(Clone)]
 pub(super) struct GpuHostContext {
+    pub window: Arc<Window>,
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pub adapter_name: String,
@@ -28,6 +29,7 @@ pub(super) struct GpuHostContext {
 
 /// Callbacks implemented by the GUI state controller (`ui/mod.rs`).
 pub(super) trait GuiController {
+    fn release_inputs(&mut self);
     fn title(&self) -> String;
     fn on_gpu_ready(&mut self, gpu: GpuHostContext);
     fn tick(&mut self, now: Instant);
@@ -60,6 +62,7 @@ struct GpuSurfaceState {
     egui_ctx: egui::Context,
     window: Arc<Window>,
     resident_tex: Option<RegisteredResidentTexture>,
+    repaint_at: Option<Instant>,
 }
 
 impl GpuSurfaceState {
@@ -175,11 +178,13 @@ impl GpuSurfaceState {
             egui_ctx,
             window,
             resident_tex: None,
+            repaint_at: None,
         })
     }
 
     fn host_context(&self) -> GpuHostContext {
         GpuHostContext {
+            window: self.window.clone(),
             device: self.device.clone(),
             queue: self.queue.clone(),
             adapter_name: self.adapter_name.clone(),
@@ -299,6 +304,16 @@ impl GpuSurfaceState {
         let full_output = self.egui_ctx.run_ui(raw_input, |ui| {
             controller.render_ui(ui);
         });
+        if blocks_game_keys(&self.egui_ctx) {
+            controller.release_inputs();
+        }
+        // Scroll inertia and background tasks can request delayed repaints
+        // while paused. Duration::MAX means wait for a real window event.
+        self.repaint_at = full_output
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .filter(|out| out.repaint_delay != Duration::MAX)
+            .and_then(|out| Instant::now().checked_add(out.repaint_delay));
         self.egui_winit
             .handle_platform_output(&self.window, full_output.platform_output);
 
@@ -386,12 +401,7 @@ impl GpuSurfaceState {
 
 fn configure_theme(ctx: &egui::Context) {
     configure_fonts(ctx);
-    let mut visuals = egui::Visuals::dark();
-    visuals.window_corner_radius = egui::CornerRadius::same(8);
-    visuals.panel_fill = egui::Color32::from_rgb(20, 22, 28);
-    visuals.extreme_bg_color = egui::Color32::from_rgb(13, 15, 20);
-    visuals.selection.bg_fill = egui::Color32::from_rgb(46, 114, 198);
-    ctx.set_visuals(visuals);
+    super::theme::apply(ctx);
 }
 
 fn configure_fonts(ctx: &egui::Context) {
@@ -415,6 +425,18 @@ fn configure_fonts(ctx: &egui::Context) {
         );
     }
     ctx.set_fonts(fonts);
+}
+
+// egui-winit also sets repaint on RedrawRequested. That request is being
+// serviced now. Scheduling it again would keep even an empty Library busy.
+fn requests_redraw(event: &WindowEvent, repaint: bool) -> bool {
+    repaint && !matches!(event, WindowEvent::RedrawRequested)
+}
+
+fn blocks_game_keys(ctx: &egui::Context) -> bool {
+    ctx.text_edit_focused()
+        || egui::Popup::is_any_open(ctx)
+        || ctx.memory(|m| m.top_modal_layer().is_some())
 }
 
 struct HostApp<C: GuiController> {
@@ -470,7 +492,7 @@ impl<C: GuiController> ApplicationHandler for HostApp<C> {
             ..
         } = &event
         {
-            if !gpu.egui_ctx.text_edit_focused() && self.controller.handles_game_key(*code) {
+            if !blocks_game_keys(&gpu.egui_ctx) && self.controller.handles_game_key(*code) {
                 let pressed = *state == ElementState::Pressed;
                 self.controller.on_key_event(*code, pressed, *repeat);
                 if !self.controller.wants_continuous_repaint() {
@@ -481,11 +503,13 @@ impl<C: GuiController> ApplicationHandler for HostApp<C> {
         }
 
         let response = gpu.egui_winit.on_window_event(&gpu.window, &event);
-        if response.repaint && !self.controller.wants_continuous_repaint() {
+        if requests_redraw(&event, response.repaint) && !self.controller.wants_continuous_repaint()
+        {
             gpu.window.request_redraw();
         }
 
         match event {
+            WindowEvent::Focused(false) => self.controller.release_inputs(),
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
                 gpu.resize(size);
@@ -519,16 +543,21 @@ impl<C: GuiController> ApplicationHandler for HostApp<C> {
         let Some(gpu) = self.gpu.as_ref() else {
             return;
         };
-        if self.controller.wants_continuous_repaint() {
-            let now = Instant::now();
-            if now >= self.next_frame {
-                gpu.window.request_redraw();
-                event_loop.set_control_flow(ControlFlow::Wait);
-            } else {
-                event_loop.set_control_flow(ControlFlow::WaitUntil(self.next_frame));
-            }
+        let deadline = if self.controller.wants_continuous_repaint() {
+            Some(self.next_frame)
         } else {
-            event_loop.set_control_flow(ControlFlow::Wait);
+            gpu.repaint_at
+        };
+        match deadline {
+            Some(at) if at > Instant::now() => {
+                event_loop.set_control_flow(ControlFlow::WaitUntil(at))
+            }
+            _ => {
+                if deadline.is_some() {
+                    gpu.window.request_redraw();
+                }
+                event_loop.set_control_flow(ControlFlow::Wait);
+            }
         }
     }
 }
@@ -583,5 +612,30 @@ mod tests {
             monospace_w > 40.0,
             "expected monospace Fira layout width > 40, got {monospace_w}"
         );
+    }
+
+    #[test]
+    fn idle_redraw_does_not_schedule_itself_but_focus_changes_still_repaint() {
+        assert!(!requests_redraw(&WindowEvent::RedrawRequested, true));
+        assert!(requests_redraw(&WindowEvent::Focused(true), true));
+        assert!(!requests_redraw(&WindowEvent::Focused(true), false));
+    }
+
+    #[test]
+    fn game_shortcuts_are_blocked_while_settings_are_open() {
+        let ctx = egui::Context::default();
+        assert!(!blocks_game_keys(&ctx));
+        for _ in 0..2 {
+            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                egui::Modal::new("settings".into()).show(ui.ctx(), |ui| {
+                    ui.label("Settings");
+                });
+            });
+        }
+        assert!(blocks_game_keys(&ctx));
+        for _ in 0..3 {
+            let _ = ctx.run_ui(egui::RawInput::default(), |_| {});
+        }
+        assert!(!blocks_game_keys(&ctx));
     }
 }

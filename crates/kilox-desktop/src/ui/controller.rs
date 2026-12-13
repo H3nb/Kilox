@@ -18,6 +18,25 @@ use super::player_view::PlayerAction;
 use super::renderer::{GpuHostContext, GuiController};
 
 impl GuiController for KiloxGuiApp {
+    fn release_inputs(&mut self) {
+        if let Some(player) = &mut self.player {
+            while let Some(key) = self.held_keys.first().copied() {
+                if let Some(KeyInput::Released(code)) =
+                    key_transition(&mut self.held_keys, key, false)
+                {
+                    if !self.command_keys.remove(&code) {
+                        player.send_key(KeyInput::Released(code));
+                    }
+                } else {
+                    self.held_keys.remove(&key);
+                }
+            }
+            player.release_virtual_inputs();
+        }
+        self.held_keys.clear();
+        self.command_keys.clear();
+    }
+
     fn on_gpu_ready(&mut self, gpu: GpuHostContext) {
         self.gpu = Some(gpu);
         if let Some(jar_path) = self.pending_initial_jar.take() {
@@ -167,168 +186,87 @@ impl GuiController for KiloxGuiApp {
     }
 
     fn render_ui(&mut self, ui: &mut egui::Ui) {
-        // Top navigation bar
-        egui::Panel::top("top_nav").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.heading("Kilox");
-                ui.separator();
-                ui.selectable_value(&mut self.tab, ActiveTab::Library, "Library");
-                let player_label = match &self.player {
-                    Some(p) => format!("Player ({})", p.title),
-                    None => "Player".to_owned(),
-                };
-                ui.selectable_value(&mut self.tab, ActiveTab::Player, player_label);
-                let sweep_label = if self.sweep.is_running() {
-                    "Batch Sweep (Running...)"
-                } else {
-                    "Batch Sweep"
-                };
-                ui.selectable_value(&mut self.tab, ActiveTab::Sweep, sweep_label);
-
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .selectable_label(self.prefs.dev_mode, "Dev Mode (F11)")
-                        .clicked()
-                    {
-                        self.prefs.dev_mode = !self.prefs.dev_mode;
-                        self.prefs.save();
-                    }
-                    if let Some(player) = &self.player {
-                        ui.separator();
-                        ui.weak(format!(
-                            "{:.0} FPS | {}k steps/f ({:.1}ms)",
-                            self.fps_ema,
-                            player.last_frame_steps / 1000,
-                            player.last_frame_vm_ms
-                        ));
-                    }
-                });
-            });
-        });
-
-        // Optional Dev Workbench panels when in Player tab + Dev Mode ON
-        if self.prefs.dev_mode && self.tab == ActiveTab::Player {
-            if let Some(player) = &mut self.player {
-                egui::Panel::bottom("dev_console_panel")
-                    .resizable(true)
-                    .default_size(190.0)
-                    .min_size(110.0)
-                    .show(ui, |ui| {
-                        self.dev_panels.show_console(ui, &mut player.session);
-                    });
-
-                egui::Panel::right("dev_inspector_panel")
-                    .resizable(true)
-                    .default_size(340.0)
-                    .min_size(250.0)
-                    .show(ui, |ui| {
-                        self.dev_panels.show_inspector(
-                            ui,
-                            &mut player.session,
-                            &mut player.watch_manager,
-                            &player.digest_hex,
-                            self.fps_ema,
-                            player.last_frame_steps,
-                            player.last_frame_vm_ms,
-                            player.paused,
-                        );
-                    });
-            }
+        self.library.poll(&self.prefs, ui.ctx());
+        if self.sweep.is_running() {
+            ui.ctx().request_repaint_after(Duration::from_millis(80));
         }
-
+        self.show_shell(ui);
         // Main central workspace
-        egui::CentralPanel::default().show(ui, |ui| {
-            if let Some(err) = &self.launch_error {
-                let mut dismiss = false;
-                egui::Frame::group(ui.style())
-                    .fill(egui::Color32::from_rgb(72, 24, 24))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.colored_label(egui::Color32::from_rgb(255, 190, 190), err);
-                            if ui.small_button("Dismiss").clicked() {
-                                dismiss = true;
-                            }
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(super::theme::BG).inner_margin(18))
+            .show(ui, |ui| {
+                if let Some(err) = &self.launch_error {
+                    let mut dismiss = false;
+                    egui::Frame::group(ui.style())
+                        .fill(egui::Color32::from_rgb(72, 24, 24))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.colored_label(egui::Color32::from_rgb(255, 190, 190), err);
+                                if ui.small_button("Dismiss").clicked() {
+                                    dismiss = true;
+                                }
+                            });
                         });
-                    });
-                if dismiss {
-                    self.launch_error = None;
-                }
-                ui.add_space(4.0);
-            }
-
-            match self.tab {
-                ActiveTab::Library => {
-                    if let Some(LibraryAction::Launch { jar_path, jad_path }) =
-                        self.library.show(ui, &mut self.prefs)
-                    {
-                        self.launch_midlet(jar_path, jad_path, None);
+                    if dismiss {
+                        self.launch_error = None;
                     }
+                    ui.add_space(4.0);
                 }
-                ActiveTab::Player => {
-                    let mut action = None;
-                    if let Some(player) = &mut self.player {
-                        action = player.show(ui, &mut self.prefs);
-                    } else {
-                        ui.centered_and_justified(|ui| {
+
+                match self.tab {
+                    ActiveTab::Library => {
+                        if let Some(LibraryAction::Launch { jar_path, jad_path }) =
+                            self.library.show(ui, &mut self.prefs, &mut self.settings)
+                        {
+                            self.launch_midlet(jar_path, jad_path, None);
+                            ui.ctx().request_repaint();
+                        }
+                    }
+                    ActiveTab::Player => {
+                        let mut action = None;
+                        if let Some(player) = &mut self.player {
+                            action = player.show(ui, &mut self.prefs);
+                        } else {
                             ui.vertical_centered(|ui| {
-                                ui.add_space(40.0);
-                                ui.heading("No MIDlet Running");
-                                ui.add_space(6.0);
-                                ui.label("Select a game from the Library, drop a .jar onto this window, or debug a JAR from Batch Sweep.");
+                                ui.add_space((ui.available_height() * 0.26).max(0.));
+                                super::theme::empty_library(ui);
+                                ui.heading("No game running");
+                                ui.colored_label(
+                                    super::theme::MUTED,
+                                    "Drop a JAR here or choose a game from your library.",
+                                );
                                 ui.add_space(8.0);
                                 if ui.button("Go to Library").clicked() {
                                     self.tab = ActiveTab::Library;
                                 }
                             });
-                        });
+                        }
+                        if action.is_some() {
+                            ui.ctx().request_repaint();
+                        }
+                        self.apply_player_action(action);
                     }
-                    match action {
-                        Some(PlayerAction::Reload) => {
-                            if let Some(p) = &self.player {
-                                let jar = p.jar_path.clone();
-                                let jad = p.jad_path.clone();
-                                self.launch_midlet(jar, jad, None);
-                            }
+                    ActiveTab::Sweep => {
+                        if let Some(req) = self.sweep.show(ui) {
+                            self.prefs.dev_mode = true;
+                            self.prefs.save();
+                            let mut cfg = self.prefs.game_config_for(&req.jar_path);
+                            cfg.device = req.device;
+                            cfg.width = req.width;
+                            cfg.height = req.height;
+                            let jad = {
+                                let c = req.jar_path.with_extension("jad");
+                                c.is_file().then_some(c)
+                            };
+                            self.launch_midlet(req.jar_path, jad, Some(cfg));
                         }
-                        Some(PlayerAction::ApplyConfig(new_cfg)) => {
-                            if let Some(p) = &self.player {
-                                let jar = p.jar_path.clone();
-                                let jad = p.jad_path.clone();
-                                self.prefs.set_game_config(&jar, new_cfg.clone());
-                                self.launch_midlet(jar, jad, Some(new_cfg));
-                            }
-                        }
-                        Some(action @ (PlayerAction::StartRecordingFresh | PlayerAction::StartReplay(_))) => {
-                            if let Some(p)=&self.player {
-                                let mode=if let PlayerAction::StartReplay(rec)=action {InputMode::Replay(rec)}else{InputMode::Record};
-                                self.launch_with_inputs(p.jar_path.clone(),p.jad_path.clone(),None,mode);
-                            }
-                        }
-                        Some(PlayerAction::ToggleMute) => self.toggle_mute(),
-                        Some(PlayerAction::CloseSession) => {
-                            self.player = None;
-                            self.tab = ActiveTab::Library;
-                        }
-                        None => {}
                     }
                 }
-                ActiveTab::Sweep => {
-                    if let Some(req) = self.sweep.show(ui) {
-                        self.prefs.dev_mode = true;
-                        self.prefs.save();
-                        let mut cfg = self.prefs.game_config_for(&req.jar_path);
-                        cfg.device = req.device;
-                        cfg.width = req.width;
-                        cfg.height = req.height;
-                        let jad = {
-                            let c = req.jar_path.with_extension("jad");
-                            c.is_file().then_some(c)
-                        };
-                        self.launch_midlet(req.jar_path, jad, Some(cfg));
-                    }
-                }
-            }
-        });
+            });
+        if self.settings.show(ui.ctx(), &mut self.prefs) {
+            self.library.rescan();
+            ui.ctx().request_repaint();
+        }
     }
 
     fn handles_game_key(&self, code: KeyCode) -> bool {
@@ -358,10 +296,12 @@ impl GuiController for KiloxGuiApp {
         if self.tab != ActiveTab::Player {
             return;
         }
+        if pressed && !repeat && code == KeyCode::KeyP {
+            self.release_inputs();
+        }
         let Some(player) = &mut self.player else {
             return;
         };
-
         if pressed && !repeat {
             match code {
                 KeyCode::KeyP => {
@@ -446,6 +386,7 @@ impl GuiController for KiloxGuiApp {
     }
 
     fn on_dropped_file(&mut self, path: PathBuf) {
+        self.release_inputs();
         if path
             .extension()
             .and_then(|e| e.to_str())
@@ -457,17 +398,118 @@ impl GuiController for KiloxGuiApp {
             };
             self.launch_midlet(path, jad, None);
         } else if path.is_dir() && self.prefs.add_library_dir(path) {
-            self.library.rescan(&self.prefs);
+            self.library.rescan();
             self.tab = ActiveTab::Library;
         }
     }
 
     fn wants_continuous_repaint(&self) -> bool {
-        self.sweep.is_running()
-            || self.player.as_ref().is_some_and(|p| {
-                !p.paused
-                    && p.fault_banner.is_none()
-                    && p.session.runtime().state() != Some(MidletState::Destroyed)
-            })
+        self.player.as_ref().is_some_and(|p| {
+            !p.paused
+                && p.fault_banner.is_none()
+                && p.session.runtime().state() != Some(MidletState::Destroyed)
+        })
+    }
+}
+
+impl KiloxGuiApp {
+    fn show_shell(&mut self, ui: &mut egui::Ui) {
+        let previous = self.tab;
+        egui::Panel::top("top_nav")
+            .frame(
+                egui::Frame::new()
+                    .inner_margin(egui::Margin::symmetric(18, 12))
+                    .fill(super::theme::PANEL),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    super::theme::brand(ui);
+                    ui.selectable_value(&mut self.tab, ActiveTab::Library, "Library");
+                    let label = match &self.player {
+                        Some(p) if p.fault_banner.is_some() => "Player · Fault",
+                        Some(p) if p.session.runtime().state() == Some(MidletState::Destroyed) => {
+                            "Player · Ended"
+                        }
+                        Some(p) if p.paused => "Player · Paused",
+                        Some(_) => "Player · Live",
+                        None => "Player",
+                    };
+                    ui.selectable_value(&mut self.tab, ActiveTab::Player, label);
+                    ui.selectable_value(
+                        &mut self.tab,
+                        ActiveTab::Sweep,
+                        if self.sweep.is_running() {
+                            "Sweep · Running"
+                        } else {
+                            "Batch Sweep"
+                        },
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Settings").clicked() {
+                            self.settings.open(&self.prefs);
+                        }
+                        if ui
+                            .selectable_label(self.prefs.dev_mode, "Dev  F11")
+                            .clicked()
+                        {
+                            self.prefs.dev_mode = !self.prefs.dev_mode;
+                            self.prefs.save();
+                        }
+                    });
+                });
+            });
+        if previous != self.tab {
+            self.release_inputs();
+            ui.ctx().request_repaint();
+        }
+
+        if self.prefs.dev_mode && self.tab == ActiveTab::Player {
+            if let Some(player) = &mut self.player {
+                self.dev_panels.show_docks(ui, player, self.fps_ema);
+            }
+        }
+    }
+
+    fn apply_player_action(&mut self, action: Option<PlayerAction>) {
+        match action {
+            Some(PlayerAction::Pause) => self.on_key_event(KeyCode::KeyP, true, false),
+            Some(PlayerAction::Checkpoint) => self.on_key_event(KeyCode::F5, true, false),
+            Some(PlayerAction::Rewind) => self.on_key_event(KeyCode::F8, true, false),
+            Some(PlayerAction::Reload) => {
+                if let Some(p) = &self.player {
+                    let jar = p.jar_path.clone();
+                    let jad = p.jad_path.clone();
+                    self.launch_midlet(jar, jad, None);
+                }
+            }
+            Some(PlayerAction::ApplyConfig(new_cfg)) => {
+                if let Some(p) = &self.player {
+                    let jar = p.jar_path.clone();
+                    let jad = p.jad_path.clone();
+                    self.prefs.set_game_config(&jar, new_cfg.clone());
+                    self.launch_midlet(jar, jad, Some(new_cfg));
+                }
+            }
+            Some(action @ (PlayerAction::StartRecordingFresh | PlayerAction::StartReplay(_))) => {
+                if let Some(p) = &self.player {
+                    let mode = if let PlayerAction::StartReplay(rec) = action {
+                        InputMode::Replay(rec)
+                    } else {
+                        InputMode::Record
+                    };
+                    self.launch_with_inputs(p.jar_path.clone(), p.jad_path.clone(), None, mode);
+                }
+            }
+            Some(PlayerAction::ToggleMute) => self.toggle_mute(),
+            Some(PlayerAction::CloseSession) => {
+                self.release_inputs();
+                if let Some(gpu) = &self.gpu {
+                    gpu.window.set_window_icon(None);
+                }
+                self.player = None;
+                self.tab = ActiveTab::Library;
+            }
+            None => {}
+        }
     }
 }

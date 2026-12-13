@@ -278,3 +278,54 @@ fn stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
     out.extend_from_slice(&0u16.to_le_bytes());
     out
 }
+
+#[cfg(feature = "gui")]
+#[test]
+fn desktop_icons_keep_portrait_artwork_alpha_and_unambiguous_names() {
+    use crate::library::decode_jar_icon;
+    let mut png_bytes = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut png_bytes, 240, 320);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut pixels = [10, 35, 200, 255].repeat(240 * 320);
+        pixels[..4].copy_from_slice(&[255, 255, 0, 0]);
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&pixels)
+            .unwrap();
+    }
+    let jar = stored_zip(&[("Icon.png", &png_bytes)]);
+    let decode = |jar: &[u8], name: &str| {
+        let archive =
+            kilox::archive::PackageArchive::open_with_limits(jar, Default::default()).unwrap();
+        decode_jar_icon(
+            &archive,
+            &SuiteMetadata {
+                icon_path: Some(name.into()),
+                ..Default::default()
+            },
+        )
+    };
+    for name in ["/Icon.png", "icon.PNG"] {
+        let image = decode(&jar, name).unwrap();
+        assert_eq!((image.width, image.height), (48, 64));
+        assert_eq!(image.rgba.len(), 48 * 64 * 4);
+        assert_eq!(&image.rgba[..8], &[10, 35, 200, 245, 10, 35, 200, 255]);
+    }
+    let ambiguous = stored_zip(&[("Icon.png", &png_bytes), ("ICON.PNG", b"bad image")]);
+    assert!(decode(&ambiguous, "Icon.png").is_some());
+    assert!(decode(&ambiguous, "icon.png").is_none());
+    assert!(decode(&ambiguous, "ICON.PNG").is_none());
+    assert!(decode(&jar, "missing.png").is_none());
+
+    let jar = stored_zip(&[
+        ("META-INF/MANIFEST.MF", b"Manifest-Version: 1.0\r\nMIDlet-Icon: /missing.png\r\nMIDlet-1: Demo, /Icon.png, Demo\r\n\r\n"),
+        ("Icon.png", &png_bytes),
+    ]);
+    let archive =
+        kilox::archive::PackageArchive::open_with_limits(&jar, Default::default()).unwrap();
+    let icon = decode_jar_icon(&archive, &metadata_from_archive(&archive)).unwrap();
+    assert_eq!((icon.width, icon.height), (48, 64));
+}

@@ -24,6 +24,8 @@ enum InspectorTab {
 }
 
 pub(super) struct DevPanelsState {
+    show_console_panel: bool,
+    show_inspector_panel: bool,
     inspector_tab: InspectorTab,
     console_search: String,
     auto_scroll: bool,
@@ -40,6 +42,8 @@ pub(super) struct DevPanelsState {
 impl Default for DevPanelsState {
     fn default() -> Self {
         Self {
+            show_console_panel: true,
+            show_inspector_panel: true,
             inspector_tab: InspectorTab::Telemetry,
             console_search: String::new(),
             auto_scroll: true,
@@ -60,7 +64,81 @@ impl DevPanelsState {
         self.cached_telemetry = None;
         self.watch_and_heap.reset_for_new_session();
     }
-    pub(super) fn show_console(&mut self, ui: &mut egui::Ui, session: &mut DesktopSession) {
+    pub(super) fn show_docks(
+        &mut self,
+        ui: &mut egui::Ui,
+        player: &mut super::player_view::ActivePlayer,
+        host_fps: f32,
+    ) {
+        let compact = ui.available_width() < 900.;
+        if compact && self.show_inspector_panel {
+            self.show_console_panel = false;
+        }
+        egui::Panel::bottom("developer_tools").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                if ui
+                    .toggle_value(&mut self.show_console_panel, "Console")
+                    .clicked()
+                    && compact
+                    && self.show_console_panel
+                {
+                    self.show_inspector_panel = false;
+                }
+                if ui
+                    .toggle_value(&mut self.show_inspector_panel, "Inspector")
+                    .clicked()
+                    && compact
+                    && self.show_inspector_panel
+                {
+                    self.show_console_panel = false;
+                }
+                ui.colored_label(
+                    super::theme::MUTED,
+                    format!(
+                        "{:.0} host FPS   ·   {:.1} ms VM",
+                        host_fps, player.last_frame_vm_ms
+                    ),
+                );
+            });
+        });
+        if self.show_console_panel {
+            egui::Panel::bottom("dev_console_panel")
+                .resizable(true)
+                .default_size(190.0)
+                .min_size(110.0)
+                .max_size((ui.available_height() - 235.).max(110.))
+                .show(ui, |ui| {
+                    self.show_console(ui, &mut player.session);
+                });
+        }
+        if self.show_inspector_panel {
+            let panel = if compact {
+                egui::Panel::bottom("compact_inspector")
+                    .default_size(155.)
+                    .min_size(110.)
+                    .max_size((ui.available_height() - 235.).max(110.))
+            } else {
+                egui::Panel::right("dev_inspector_panel")
+                    .default_size(340.)
+                    .min_size(250.)
+                    .max_size(ui.available_width() - 555.)
+            };
+            panel.resizable(true).show(ui, |ui| {
+                self.show_inspector(
+                    ui,
+                    &mut player.session,
+                    &mut player.watch_manager,
+                    &player.digest_hex,
+                    host_fps,
+                    player.last_frame_steps,
+                    player.last_frame_vm_ms,
+                    player.paused,
+                );
+            });
+        }
+    }
+
+    fn show_console(&mut self, ui: &mut egui::Ui, session: &mut DesktopSession) {
         let mut trace_mask = session.trace_mask();
         let mut trace_exc = trace_mask.contains(TraceMask::EXCEPTIONS);
         let mut trace_probes = trace_mask.contains(TraceMask::PROBES);
@@ -164,7 +242,7 @@ impl DevPanelsState {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn show_inspector(
+    fn show_inspector(
         &mut self,
         ui: &mut egui::Ui,
         session: &mut DesktopSession,
@@ -183,12 +261,9 @@ impl DevPanelsState {
         if needs_refresh {
             self.cached_telemetry = Some((now, session.telemetry()));
         }
-        let telemetry = self
-            .cached_telemetry
-            .as_ref()
-            .map(|(_, snap)| snap.clone())
-            .unwrap_or_else(|| session.telemetry());
-
+        let Some((_, telemetry)) = &self.cached_telemetry else {
+            return;
+        };
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.inspector_tab, InspectorTab::Telemetry, "Stats");
             ui.selectable_value(
@@ -215,10 +290,10 @@ impl DevPanelsState {
             .auto_shrink([false, false])
             .show(ui, |ui| match self.inspector_tab {
                 InspectorTab::Telemetry => {
-                    show_telemetry_tab(ui, &telemetry, host_fps, last_frame_steps, last_frame_vm_ms)
+                    show_telemetry_tab(ui, telemetry, host_fps, last_frame_steps, last_frame_vm_ms)
                 }
-                InspectorTab::Threads => show_threads_tab(ui, &telemetry),
-                InspectorTab::Rms => show_rms_tab(ui, &telemetry),
+                InspectorTab::Threads => show_threads_tab(ui, telemetry),
+                InspectorTab::Rms => show_rms_tab(ui, telemetry),
                 InspectorTab::Watch => {
                     if let Some(oid) = self.watch_and_heap.show_watch_tab(
                         ui,

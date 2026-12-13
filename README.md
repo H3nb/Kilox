@@ -46,6 +46,10 @@ It is architected as a deterministic, memory-safe VM core (`#![forbid(unsafe_cod
 
 **Prerequisites:** Rust **1.95+** (stable), Python 3 (for rebuilding/verifying `classlib/`), and Java 17 JDK (only required if modifying `classlib/src/`). On Linux, install `libasound2-dev libwayland-dev libx11-dev libxkbcommon-dev pkg-config` for desktop builds.
 
+**Windows.** Build with `cargo build --locked --release -p kilox-desktop` and double-click `target/release/kilox-desktop.exe` to open the Library without a console window. Open a JAR, drop a folder, or use Settings for library folders, SoundFont and the default game profile. Recent games and Library cards show icons from the JAR. The Player toolbar provides playback, checkpoints, disk slots, recording, replay, screenshots and game settings. Changes to resolution, renderer and GPU scale take effect with Apply & Reload. F11 toggles the developer tools.
+
+For an interactive Windows console build, use `cargo build --locked --release -p kilox-desktop --no-default-features --features wgpu --target-dir target/console`. A separate target directory keeps the default GUI executable intact.
+
 ```sh
 # Launch the interactive desktop GUI (Library + Player + Dev Workbench + Batch Sweep)
 cargo run --release -p kilox-desktop

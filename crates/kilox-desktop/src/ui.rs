@@ -8,7 +8,9 @@ mod dev_panels;
 mod library_view;
 mod player_view;
 mod renderer;
+mod settings;
 mod sweep_view;
+mod theme;
 mod watch_panel;
 mod watch_panel_heap;
 

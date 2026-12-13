@@ -3,6 +3,10 @@
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
+    all(windows, feature = "gui", not(test)),
+    windows_subsystem = "windows"
+)]
+#![cfg_attr(
     not(test),
     deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
 )]
@@ -51,7 +55,16 @@ fn main() -> ExitCode {
             Ok(())
         }
         #[cfg(feature = "gui")]
-        CliCommand::Gui(initial_jar) => ui::run_gui(initial_jar),
+        CliCommand::Gui(initial_jar) => ui::run_gui(initial_jar).inspect_err(|message| {
+            #[cfg(windows)]
+            rfd::MessageDialog::new()
+                .set_title("Kilox Desktop")
+                .set_level(rfd::MessageLevel::Error)
+                .set_description(message)
+                .show();
+            #[cfg(not(windows))]
+            let _ = message;
+        }),
         CliCommand::Run(config) => runner::run(&config),
         CliCommand::Sweep(config) => sweep::run_sweep_cli(&config),
         CliCommand::Diagnose(config) => diagnose::run_diagnose_cli(&config),

@@ -39,6 +39,8 @@ Phase 4 On-Demand (Triggered only by real game or frontend needs):
 
 Phase 5 Multi-Profile Expansion:
   P5.4 (New profiles after MIDP catalog maturity: kilox-doja → kilox-wipi)
+Desktop GUI (independent of the profile phases)
+  D0 → D1 → D2a → D2b → D3 → D4a → D4b → D5 → D6
 ```
 
 ---
@@ -90,6 +92,42 @@ Phase 5 Multi-Profile Expansion:
 ### `P5.3` · Modern Save/Load State (`retro_serialize`)
 - **Status:** Done.
 - **Contract & compatibility:** Zero-dependency, `#![forbid(unsafe_code)]`, panic-free binary snapshot codec ([`crates/kilox-vm/src/snapshot.rs`](../crates/kilox-vm/src/snapshot.rs)) with `SNAPSHOT_SCHEMA_VERSION`, `IntProgram::layout_digest()` (SHA-256), trailing IEEE CRC-32, atomic staged restore (`StagedSchedulerSnapshot`), durable `RecordStorage` commit before swap, and `UnresolvedRenderPass` rejection when an M3G target is bound. Exposed through `HeadlessSession`, `MidletRuntime`, `KiloxEngine`, and `kilox-libretro` (`retro_serialize*`, `RETRO_SERIALIZATION_QUIRK_CORE_VARIABLE_SIZE`). Preserve the determinism, virtual-clock, and stable-heap-identity invariants in [AGENTS.md](../AGENTS.md) whenever modifying VM or profile state.
+
+---
+
+## Kilox Desktop GUI redesign
+
+**Implemented, broader D6 measurements pending.** Make finding and launching a MIDlet quick, give its screen priority during play, and keep diagnostic tools one action away. Work within [kilox-desktop](../crates/kilox-desktop/src/ui.rs) using the current egui, winit, wgpu and embedded Fira fonts. No new crates, guest UI changes, VM ownership changes, preference migration or save format changes. Keep CLI, headless and standalone GPU window behavior intact.
+
+### Layout contract
+
+- **Navigation.** Keep Library, Player and Batch Sweep in a stable header with Settings and Dev Mode (F11). Give a running session or sweep a short status even on other tabs. Keep long titles in the content area. Switching tabs preserves the current session and its existing pacing. Move FPS, steps and backend details into diagnostics.
+- **Library.** Lead with search, Open JAR, Add Folder and Rescan. Restore recent launches with their icons even without a configured folder. Show a responsive grid of fixed-height cards with icon, title, vendor, Play and Settings. Preserve JAR and folder drop, sibling JAD lookup and search by path. Distinguish first use, scanning, no matches and unreadable files. Offer the appropriate next action in each state.
+- **Player.** Expose all actions on a wrapping toolbar. Group playback, audio, keypad, checkpoint, rewind, disk slots, recording, replay, screenshot and close above game settings, resolution, renderer, 3D scale and filtering. Keep Stop visible during recording or replay. Require Apply & Reload for pending profile changes. Anchor both dynamic softkeys to the scaled screen.
+- **Settings.** Group folder management and Rescan, SoundFont, and default profile in global Settings. Reuse the profile editor for per-game overrides, identify the scope and show effective settings. Separate immediate display controls from device, renderer, logical size, GPU scale and other changes requiring Apply & Reload in a running session. Allow cancellation without persisting a draft.
+- **Small windows.** Collapse secondary actions before reducing the screen. Use a dismissible panel for keypad or developer tools when they cannot fit beside it. Preserve keypad preference across resizing. Keep important faults visible with recovery actions. Use a reserved status line for short feedback so it never shifts the image.
+
+### Implementation order and acceptance
+
+Paths below are relative to `crates/kilox-desktop/src/`. Library CPU measurements cover layout and tessellation. Full presentation latency, audio output, memory and the multi-DPI matrix still require separate measurements.
+
+| ID | Work | Acceptance check |
+| --- | --- | --- |
+| D0 | Capture the current Library, Player, F11 and Sweep views. Measure first usable window, scan completion, input-to-next-present, CPU time building the UI, VM step time, frame intervals, idle redraws and peak memory separately in `ui/renderer.rs` and `ui/controller.rs`. | Save reproducible release results. The existing FPS estimate counts host redraws. Count VM advances separately and label presentation submission as a proxy for visible response. |
+| D1 | Centralize existing dark colors, typography, spacing (4/8/16/24 logical points), focus and error states in the UI theme. Simplify the header in `ui/controller.rs`. | Long titles and progress never push navigation off-screen. Keyboard focus is visible. Status is legible without relying on color. |
+| D2a | Move folder discovery, bounded archive reads and icon decoding out of window creation and Rescan in `library.rs` and `ui/library_view.rs`. Use a bounded desktop worker, coalesce rescans and wake the waiting event loop on results. | A deliberately slow scan cannot block Open JAR, window input or an initial JAR launch. Retain the previous list until replacement. Discard stale results after folder changes, preserve direct launches, deduplicate and sort deterministically. Test worker shutdown. |
+| D2b | Build normalized keys and search strings once per entry. Recompute matches on query or catalog changes. Lay out only visible grid rows plus a small margin. Budget icon memory and uploads. | An unchanged redraw does no path canonicalization, full-list filtering or offscreen texture creation. Verify scrolling, resizing, duplicate names, empty results, missing icons and changed files on rescan. |
+| D3 | Implement Library and Settings layouts in `ui/library_view.rs` and share the editor with `ui/player_view/controls.rs`. | Launch in one click from a card or Recent. Verify default and per-game precedence with existing preferences. Cancel preserves the running game and files. Changing a draft never reloads a game. |
+| D4a | Simplify controls and share button/shortcut actions in `ui/player_view/controls.rs` and `ui/controller.rs`. Read slot metadata on opening Save slots and refresh after writes. | Test P, F5/F8, F6/F7, pause/step, save/load, recording and replay. No repeated slot filesystem queries while idle. Success notices clear without hiding faults. |
+| D4b | Adapt viewport, keypad and input focus in `ui/player_view.rs`, `ui/player_view/keypad.rs` and `ui/renderer.rs`. Keep GPU resident textures and the CPU dirty-screen path. | Preserve aspect ratio and pointer mapping at all corners. Verify Q/E, held keys, drag release, focus loss, tab changes and modal input isolation. No stuck keys or guest events from search. No new per-frame pixel copies or GPU readbacks. |
+| D5 | Make Console and Inspector collapsible, retain Watch and its HUD. Separate Sweep setup, progress and results in `ui/dev_panels.rs` and `ui/sweep_view.rs`. Update counts on arrivals and render visible results only. | Check filters and totals against the report. Debug launch retains the selected device and resolution. Closed tools incur no extra view work. Preserve active watches. Wake on progress without forcing idle redraws or changing VM cadence. |
+| D6 | Repeat D0, inspect before/after screenshots and run the verification gate below. | Record measured deltas and remaining limits. Confirm the same replay final frame hash, RMS data and save restoration. Check actual audio output across pause, resume and mute. |
+
+### Evaluation protocol
+
+- Compare release builds on the same machine, display refresh rate, DPI, backend, profile, input recording and local corpus. Separate cold and warm launches. Use empty, 100 and 1,000-entry libraries, a 2D session, a GPU 3D session, and a running sweep. Run three trials per workload with 60 seconds of steady interaction for frame statistics. Keep game assets and traces local.
+- Check 680×520 and 1120×760 logical windows plus a maximized window at 100%, 150% and 200% scaling where supported. Include portrait and landscape games, long names, keyboard-only launch, missing files, failed boot, paused and destroyed sessions. Compare usable viewport area at equal window and keypad settings.
+- **Provisional targets for D0 calibration.** On the reference machine aim for p95 search-to-present submission under 100 ms with 1,000 entries and p95 UI CPU work under 4 ms at 60 Hz during play. No periodic redraws in a settled idle Library without active work. Investigate any repeatable regression in VM throughput, frame pacing, startup, memory or audio before accepting a change. Report measured values separately from targets.
 
 ---
 

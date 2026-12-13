@@ -45,6 +45,7 @@ pub(super) struct KiloxGuiApp {
     pub(super) gpu: Option<GpuHostContext>,
     pub(super) pending_initial_jar: Option<PathBuf>,
     pub(super) library: LibraryViewState,
+    pub(super) settings: super::settings::Settings,
     pub(super) player: Option<ActivePlayer>,
     pub(super) dev_panels: DevPanelsState,
     pub(super) sweep: SweepViewState,
@@ -68,6 +69,7 @@ impl KiloxGuiApp {
             gpu: None,
             pending_initial_jar: initial_jar,
             library,
+            settings: Default::default(),
             player: None,
             dev_panels: DevPanelsState::default(),
             sweep: SweepViewState::default(),
@@ -300,7 +302,12 @@ impl KiloxGuiApp {
         }
 
         self.prefs.record_recent(jar_path.clone());
-        self.library.ensure_entry_loaded(&jar_path);
+        let icon = self.library.ensure_entry_loaded(&jar_path, &self.prefs);
+        if let Some(gpu) = &self.gpu {
+            gpu.window.set_window_icon(icon.and_then(|img| {
+                winit::window::Icon::from_rgba(img.rgba.clone(), img.width, img.height).ok()
+            }));
+        }
         self.held_keys.clear();
         self.command_keys.clear();
         self.dev_panels.reset_for_new_session();

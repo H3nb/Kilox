@@ -27,6 +27,8 @@ mod faults;
 pub use boot::boot_midlet;
 #[cfg(any(feature = "wgpu", test))]
 pub use boot::drive_runtime_frame_budgeted;
+#[cfg(feature = "gui")]
+pub(crate) use boot::metadata_from_archive;
 #[cfg(test)]
 pub use boot::open_runtime;
 #[allow(unused_imports)]

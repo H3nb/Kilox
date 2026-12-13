@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use kilox::archive::{ArchiveLimits, PackageArchive};
 use kilox::execution::TraceMask;
-use kilox::graphics::image::RasterImage;
+use kilox::graphics::image::{RasterImage, MAX_ENCODED_PNG_BYTES};
 use kilox::session::{DeviceProfile, MidletLimits};
 use serde::{Deserialize, Serialize};
 
@@ -17,7 +17,7 @@ use crate::config::{
     DEFAULT_SCALE, DEFAULT_STEP_BUDGET, DEFAULT_WIDTH,
 };
 use crate::save::data_root_dir;
-use crate::session::{extract_suite_metadata, read_jar_bounded};
+use crate::session::{metadata_from_archive, read_jar_bounded};
 use crate::sweep::discover_jars;
 
 const MAX_RECENT_JARS: usize = 20;
@@ -180,11 +180,6 @@ impl DesktopPrefs {
         false
     }
 
-    pub fn remove_library_dir(&mut self, dir: &Path) {
-        self.library_dirs.retain(|existing| existing != dir);
-        self.save();
-    }
-
     pub fn record_recent(&mut self, jar_path: PathBuf) {
         self.recent_jars.retain(|p| p != &jar_path);
         self.recent_jars.insert(0, jar_path);
@@ -217,6 +212,8 @@ pub struct DecodedIcon {
 /// One discovered MIDlet entry displayed in the desktop Library.
 #[derive(Debug, Clone)]
 pub struct LibraryEntry {
+    pub key: String,
+    pub search_text: String,
     pub jar_path: PathBuf,
     pub jad_path: Option<PathBuf>,
     pub title: String,
@@ -226,83 +223,154 @@ pub struct LibraryEntry {
     pub icon: Option<DecodedIcon>,
 }
 
-pub fn scan_library_dirs(dirs: &[PathBuf]) -> Vec<LibraryEntry> {
-    let mut seen = BTreeMap::new();
+#[derive(Default)]
+pub struct Scan {
+    pub entries: Vec<LibraryEntry>,
+    pub unavailable: usize,
+}
+
+pub fn scan_library_dirs(dirs: &[PathBuf], initial: Scan) -> Scan {
+    let mut seen: BTreeMap<_, _> = initial
+        .entries
+        .into_iter()
+        .map(|e| (e.key.clone(), e))
+        .collect();
+    let mut unavailable = initial.unavailable;
     for dir in dirs {
-        if let Ok(discovered) = discover_jars(dir, true, None) {
-            for item in discovered {
-                let key = normalize_game_key(&item.jar_path);
-                if let std::collections::btree_map::Entry::Vacant(slot) = seen.entry(key) {
-                    if let Some(entry) = inspect_jar_entry(&item.jar_path, item.jad_path) {
-                        slot.insert(entry);
-                    }
+        let Ok(items) = discover_jars(dir, true, None) else {
+            unavailable += 1;
+            continue;
+        };
+        for item in items {
+            let key = normalize_game_key(&item.jar_path);
+            if let std::collections::btree_map::Entry::Vacant(slot) = seen.entry(key) {
+                if let Some(entry) =
+                    inspect_jar_entry(&item.jar_path, item.jad_path, slot.key().clone())
+                {
+                    slot.insert(entry);
+                } else {
+                    unavailable += 1;
                 }
             }
         }
     }
-    let mut entries: Vec<LibraryEntry> = seen.into_values().collect();
+    let mut entries: Vec<_> = seen.into_values().collect();
     entries.sort_by(|a, b| {
         a.title
-            .to_ascii_lowercase()
-            .cmp(&b.title.to_ascii_lowercase())
+            .as_bytes()
+            .iter()
+            .map(u8::to_ascii_lowercase)
+            .cmp(b.title.as_bytes().iter().map(u8::to_ascii_lowercase))
             .then_with(|| a.jar_path.cmp(&b.jar_path))
     });
-    entries
+    Scan {
+        entries,
+        unavailable,
+    }
 }
 
-pub fn inspect_jar_entry(jar_path: &Path, jad_path: Option<PathBuf>) -> Option<LibraryEntry> {
+pub fn inspect_jar_entry(
+    jar_path: &Path,
+    jad_path: Option<PathBuf>,
+    key: String,
+) -> Option<LibraryEntry> {
     let file_size_bytes = fs::metadata(jar_path).ok()?.len();
     let limits = ArchiveLimits::default();
     let jar_bytes = read_jar_bounded(jar_path, limits.archive_bytes).ok()?;
-    let meta = extract_suite_metadata(&jar_bytes, limits);
+    let archive = PackageArchive::open_with_limits(&jar_bytes, limits).ok();
+    let meta = archive
+        .as_ref()
+        .map(metadata_from_archive)
+        .unwrap_or_default();
     let fallback_title = jar_path
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "MIDlet".to_owned());
 
-    let icon = meta
-        .icon_path
-        .as_deref()
-        .and_then(|icon_path| decode_jar_icon(&jar_bytes, limits, icon_path));
+    let icon = archive
+        .as_ref()
+        .and_then(|archive| decode_jar_icon(archive, &meta));
 
+    let title = meta.name.unwrap_or(fallback_title);
+    let vendor = meta.vendor.unwrap_or_else(|| "Unknown Vendor".to_owned());
+    let search_text = format!("{title}\n{vendor}\n{}", jar_path.display()).to_ascii_lowercase();
     Some(LibraryEntry {
+        key,
+        search_text,
         jar_path: jar_path.to_path_buf(),
         jad_path: jad_path.or_else(|| {
             let sibling = jar_path.with_extension("jad");
             sibling.is_file().then_some(sibling)
         }),
-        title: meta.name.unwrap_or(fallback_title),
-        vendor: meta.vendor.unwrap_or_else(|| "Unknown Vendor".to_owned()),
+        title,
+        vendor,
         version: meta.version.unwrap_or_default(),
         file_size_bytes,
         icon,
     })
 }
 
-fn decode_jar_icon(
-    jar_bytes: &[u8],
-    limits: ArchiveLimits,
-    raw_icon_path: &str,
+pub(crate) fn decode_jar_icon(
+    archive: &PackageArchive<'_>,
+    meta: &crate::session::SuiteMetadata,
 ) -> Option<DecodedIcon> {
-    let archive = PackageArchive::open_with_limits(jar_bytes, limits).ok()?;
-    let trimmed = raw_icon_path.trim().trim_start_matches('/');
-    let data = archive.read(trimmed).ok().flatten()?;
+    meta.icon_path
+        .iter()
+        .chain(&meta.fallback_icon_path)
+        .find_map(|path| decode_icon_resource(archive, path))
+}
+
+fn decode_icon_resource(archive: &PackageArchive<'_>, raw_icon_path: &str) -> Option<DecodedIcon> {
+    let name = raw_icon_path.trim().trim_start_matches('/');
+    // Some suites disagree with their ZIP directory only in case. Permit a
+    // unique fallback for the desktop thumbnail, never for guest resources.
+    let data = match archive.read_bounded(name, MAX_ENCODED_PNG_BYTES).ok()? {
+        Some(data) => data,
+        None => {
+            let mut candidates = archive.names().filter(|n| n.eq_ignore_ascii_case(name));
+            let found = candidates.next()?;
+            if candidates.next().is_some() {
+                return None;
+            }
+            archive.read_bounded(found, MAX_ENCODED_PNG_BYTES).ok()??
+        }
+    };
+    // Full-screen artwork (e.g. 240x320) is common. RasterImage checks the
+    // encoded byte and pixel limits before allocation. Bound the cached copy.
     let raster = RasterImage::from_encoded(&data).ok()?;
     let surface = raster.surface();
     let (width, height) = surface.dimensions();
-    if width == 0 || height == 0 || width > 256 || height > 256 {
-        return None;
-    }
-    let mut rgba = Vec::with_capacity((width as usize) * (height as usize) * 4);
-    for &argb in surface.pixels() {
-        rgba.push(((argb >> 16) & 0xff) as u8);
-        rgba.push(((argb >> 8) & 0xff) as u8);
-        rgba.push((argb & 0xff) as u8);
-        rgba.push(((argb >> 24) & 0xff) as u8);
+    let longest = width.max(height).max(64);
+    let scaled = |n: u32| ((n * 64 + longest / 2) / longest).max(1);
+    let (w, h) = (scaled(width), scaled(height));
+    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            // Average in premultiplied space to avoid fringes around transparent pixels.
+            let mut rgb = [0u64; 3];
+            let mut alpha = 0u64;
+            let mut count = 0u64;
+            for sy in y * height / h..(y + 1) * height / h {
+                for sx in x * width / w..(x + 1) * width / w {
+                    let [a, r, g, b] = surface
+                        .pixels()
+                        .get((sy * width + sx) as usize)?
+                        .to_be_bytes();
+                    let a = u64::from(a);
+                    for (channel, value) in rgb.iter_mut().zip([r, g, b]) {
+                        *channel += u64::from(value) * a;
+                    }
+                    alpha += a;
+                    count += 1;
+                }
+            }
+            rgba.extend(rgb.map(|v| ((v + alpha / 2) / alpha.max(1)) as u8));
+            rgba.push(((alpha + count / 2) / count.max(1)) as u8);
+        }
     }
     Some(DecodedIcon {
-        width,
-        height,
+        width: w,
+        height: h,
         rgba,
     })
 }
@@ -349,7 +417,8 @@ mod tests {
             step_budget: 40_000,
             no_save: true,
         };
-        prefs.set_game_config(&jar, cfg.clone());
+        // A round-trip test must never replace the user's desktop-config.json.
+        prefs.per_game.insert(normalize_game_key(&jar), cfg.clone());
         let json = serde_json::to_string(&prefs).expect("serialize prefs");
         let parsed: DesktopPrefs = serde_json::from_str(&json).expect("deserialize prefs");
         let loaded = parsed.game_config_for(&jar);

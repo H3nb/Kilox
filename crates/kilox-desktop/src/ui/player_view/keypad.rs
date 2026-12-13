@@ -11,6 +11,38 @@ use crate::keymap::{
 use super::ActivePlayer;
 
 impl ActivePlayer {
+    pub(super) fn show_floating_pad(&mut self, ui: &mut egui::Ui) {
+        if self.floating_pad {
+            let mut open = true;
+            egui::Window::new("Keypad")
+                .open(&mut open)
+                .resizable(false)
+                .show(ui.ctx(), |ui| {
+                    egui::ScrollArea::vertical()
+                        .max_height(390.)
+                        .show(ui, |ui| self.show_virtual_keypad(ui));
+                });
+            if !open {
+                self.floating_pad = false;
+                self.release_virtual_inputs();
+            }
+        }
+    }
+
+    pub(in crate::ui) fn release_virtual_inputs(&mut self) {
+        for (code, command) in std::mem::take(&mut self.virtual_held_keys) {
+            if !command {
+                self.send_key(KeyInput::Released(code));
+            }
+        }
+        if self.pointer_down {
+            if let Some(pt) = self.last_pointer.take() {
+                self.send_pointer(PointerInput::Released(pt));
+            }
+            self.pointer_down = false;
+        }
+    }
+
     pub(super) fn handle_viewport_pointer(
         &mut self,
         response: &egui::Response,
@@ -56,7 +88,7 @@ impl ActivePlayer {
     pub(super) fn show_virtual_keypad(&mut self, ui: &mut egui::Ui) {
         ui.vertical(|ui| {
             ui.set_width(216.0);
-            ui.strong("Virtual Keypad");
+            ui.colored_label(super::super::theme::MUTED, "Phone keypad");
             ui.add_space(6.0);
 
             // D-pad + Fire
@@ -117,7 +149,10 @@ impl ActivePlayer {
                 });
 
             ui.add_space(8.0);
-            ui.weak("Keys: Arrows/WASD, Enter/Space, Q/E softkeys, 0-9, [ ] for * #");
+            ui.small("Move     Arrows / WASD");
+            ui.small("Select    Enter / Space");
+            ui.small("Softkeys    Q / E");
+            ui.small("Keypad    0–9, [ and ]");
         });
     }
 
@@ -130,16 +165,17 @@ impl ActivePlayer {
             return;
         }
         let down = resp.is_pointer_button_down_on();
-        if down && self.virtual_held_keys.insert(code) {
+        if down && !self.virtual_held_keys.contains_key(&code) {
             let activated = match code {
                 KEY_SOFT_LEFT => self.send_softkey(0),
                 KEY_SOFT_RIGHT => self.send_softkey(1),
                 _ => false,
             };
+            self.virtual_held_keys.insert(code, activated);
             if !activated {
                 self.send_key(KeyInput::Pressed(code));
             }
-        } else if !down && self.virtual_held_keys.remove(&code) {
+        } else if !down && self.virtual_held_keys.remove(&code) == Some(false) {
             self.send_key(KeyInput::Released(code));
         }
     }

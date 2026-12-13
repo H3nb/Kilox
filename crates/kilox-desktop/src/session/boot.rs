@@ -30,6 +30,8 @@ pub struct SuiteMetadata {
     pub vendor: Option<String>,
     pub version: Option<String>,
     pub icon_path: Option<String>,
+    #[serde(skip)]
+    pub fallback_icon_path: Option<String>,
 }
 
 /// Reads bounded JAR bytes from disk against the configured archive limit.
@@ -56,6 +58,10 @@ pub fn extract_suite_metadata(jar_bytes: &[u8], limits: ArchiveLimits) -> SuiteM
     let Ok(archive) = PackageArchive::open_with_limits(jar_bytes, limits) else {
         return SuiteMetadata::default();
     };
+    metadata_from_archive(&archive)
+}
+
+pub(crate) fn metadata_from_archive(archive: &PackageArchive<'_>) -> SuiteMetadata {
     let Ok(Some(manifest)) = archive.lenient_suite_manifest_main() else {
         return SuiteMetadata::default();
     };
@@ -64,14 +70,14 @@ pub fn extract_suite_metadata(jar_bytes: &[u8], limits: ArchiveLimits) -> SuiteM
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
+    let mut fallback_icon_path = manifest
+        .get("MIDlet-1")
+        .and_then(|entry| entry.split(',').nth(1))
+        .map(str::trim)
+        .filter(|name| !name.is_empty() && Some(*name) != icon_path.as_deref())
+        .map(str::to_owned);
     if icon_path.is_none() {
-        if let Some(midlet1) = manifest.get("MIDlet-1") {
-            let mut parts = midlet1.split(',');
-            let _name = parts.next();
-            if let Some(icon) = parts.next().map(str::trim).filter(|s| !s.is_empty()) {
-                icon_path = Some(icon.to_owned());
-            }
-        }
+        icon_path = fallback_icon_path.take();
     }
     SuiteMetadata {
         name: manifest
@@ -90,6 +96,7 @@ pub fn extract_suite_metadata(jar_bytes: &[u8], limits: ArchiveLimits) -> SuiteM
             .filter(|s| !s.is_empty())
             .map(str::to_owned),
         icon_path,
+        fallback_icon_path,
     }
 }
 

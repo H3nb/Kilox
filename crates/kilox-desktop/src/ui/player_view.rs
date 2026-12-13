@@ -5,7 +5,7 @@
 mod controls;
 mod keypad;
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
@@ -24,6 +24,9 @@ use crate::watch::WatchManager;
 use self::keypad::draw_watch_hud;
 
 pub(super) enum PlayerAction {
+    Pause,
+    Checkpoint,
+    Rewind,
     Reload,
     ApplyConfig(GameProfileConfig),
     StartRecordingFresh,
@@ -38,6 +41,7 @@ pub(super) struct ActivePlayer {
     pub title: String,
     pub digest_hex: String,
     pub config: GameProfileConfig,
+    toolbar_config: GameProfileConfig,
     pub render_backend_label: String,
     pub fps: u32,
     pub step_budget: usize,
@@ -54,10 +58,13 @@ pub(super) struct ActivePlayer {
     pub(super) last_texture_filter: bool,
     pub last_frame_steps: u64,
     pub last_frame_vm_ms: f32,
-    pub(super) virtual_held_keys: BTreeSet<i32>,
+    // True when a softkey dispatched a command instead of sending a key press.
+    virtual_held_keys: BTreeMap<i32, bool>,
     pub(super) pointer_down: bool,
     pub(super) last_pointer: Option<Point>,
-    pub show_save_slots: bool,
+    slot_sizes: Option<[Option<u64>; crate::library::SAVE_SLOT_COUNT as usize]>,
+    notice: Option<(String, std::time::Instant)>,
+    floating_pad: bool,
     pub watch_manager: WatchManager,
     pub recorder: Option<InputRecorder>,
     pub replayer: Option<InputReplayer>,
@@ -126,6 +133,7 @@ impl ActivePlayer {
             jad_path,
             title,
             digest_hex: digest,
+            toolbar_config: config.clone(),
             config,
             render_backend_label,
             fps,
@@ -143,10 +151,12 @@ impl ActivePlayer {
             last_texture_filter: true,
             last_frame_steps: 0,
             last_frame_vm_ms: 0.0,
-            virtual_held_keys: BTreeSet::new(),
+            virtual_held_keys: BTreeMap::new(),
             pointer_down: false,
             last_pointer: None,
-            show_save_slots: false,
+            slot_sizes: None,
+            notice: None,
+            floating_pad: false,
             watch_manager,
             recorder: None,
             replayer: None,
@@ -251,14 +261,12 @@ impl ActivePlayer {
         ui: &mut egui::Ui,
         prefs: &mut DesktopPrefs,
     ) -> Option<PlayerAction> {
-        let mut action = None;
-        if let Some(next) = self.show_toolbar(ui, prefs) {
-            action = Some(next);
+        let compact = ui.available_width() < 515.;
+        if !compact {
+            self.floating_pad = false;
         }
-        if let Some(next) = self.show_render_bar(ui) {
-            action = Some(next);
-        }
-        self.show_save_slots_strip(ui);
+        let mut action = self.show_toolbar(ui, prefs, compact);
+        self.show_save_slots(ui.ctx());
         self.show_status_banner(ui);
 
         ui.separator();
@@ -276,10 +284,11 @@ impl ActivePlayer {
             .unwrap_or((self.config.width, self.config.height));
         let commands = visible_command_labels(self.session.runtime());
 
+        let inline = prefs.show_keypad && !compact;
         ui.horizontal_top(|ui| {
-            let keypad_reserve = if prefs.show_keypad { 236.0 } else { 0.0 };
+            let keypad_reserve = if inline { 236.0 } else { 0.0 };
             let avail_w = (ui.available_width() - keypad_reserve - 12.0).max(160.0);
-            let avail_h = (ui.available_height() - 40.0).max(160.0);
+            let avail_h = (ui.available_height() - 50.0).max(60.0);
             let aspect = (logical_dims.0 as f32) / (logical_dims.1.max(1) as f32);
             let mut draw_w = avail_w;
             let mut draw_h = draw_w / aspect;
@@ -334,13 +343,14 @@ impl ActivePlayer {
                         .get(1)
                         .map(|s| format!("R: {s}"))
                         .unwrap_or_else(|| "Right Softkey (E)".to_owned());
-                    ui.allocate_ui(egui::vec2(draw_w, 28.0), |ui| {
+                    ui.allocate_ui(egui::vec2(draw_w.max(260.).min(avail_w), 30.0), |ui| {
                         ui.columns(2, |cols| {
                             if cols[0]
                                 .add_sized(
                                     [cols[0].available_width(), 26.0],
-                                    egui::Button::new(left_label),
+                                    egui::Button::new(left_label.as_str()).truncate(),
                                 )
+                                .on_hover_text(left_label)
                                 .clicked()
                                 && self.replayer.is_none()
                                 && !self.send_softkey(0)
@@ -351,8 +361,9 @@ impl ActivePlayer {
                             if cols[1]
                                 .add_sized(
                                     [cols[1].available_width(), 26.0],
-                                    egui::Button::new(right_label),
+                                    egui::Button::new(right_label.as_str()).truncate(),
                                 )
+                                .on_hover_text(right_label)
                                 .clicked()
                                 && self.replayer.is_none()
                                 && !self.send_softkey(1)
@@ -366,12 +377,15 @@ impl ActivePlayer {
             });
 
             // Optional virtual phone keypad
-            if prefs.show_keypad {
+            if inline {
                 ui.separator();
-                self.show_virtual_keypad(ui);
+                egui::ScrollArea::vertical()
+                    .id_salt("keypad")
+                    .show(ui, |ui| self.show_virtual_keypad(ui));
             }
         });
 
+        self.show_floating_pad(ui);
         if let Some(next) = self.show_settings_window(ui) {
             action = Some(next);
         }
