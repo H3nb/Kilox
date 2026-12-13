@@ -307,3 +307,205 @@ fn bundled_cldc_program_runs_with_no_profile() -> Result<(), String> {
     assert_eq!(machine.run(1_000), Some(3));
     Ok(())
 }
+
+fn push_interface_methodref<'a>(
+    pool: &mut Vec<Constant<'a>>,
+    class_index: u16,
+    name: &'a [u8],
+    descriptor: &'a [u8],
+) -> u16 {
+    let name_index = push_utf8(pool, name);
+    let descriptor_index = push_utf8(pool, descriptor);
+    let nat = pool.len() as u16;
+    pool.push(Constant::NameAndType {
+        name_index,
+        descriptor_index,
+    });
+    let index = pool.len() as u16;
+    pool.push(Constant::InterfaceMethodref {
+        class_index,
+        name_and_type_index: nat,
+    });
+    index
+}
+
+#[test]
+fn invokevirtual_unresolved_symbolic_fails_strict_at_pc() {
+    let mut pool = vec![Constant::Unusable];
+    let this_class = push_class(&mut pool, b"SymVirtual");
+    let super_class = push_class(&mut pool, b"java/lang/Object");
+    let missing_ref = push_methodref(&mut pool, super_class, b"missingMethod", b"()I");
+
+    // active()I: pc 0: nop; pc 1: aconst_null; pc 2: invokevirtual missingMethod; pc 5: ireturn
+    let active_code = Box::leak(Box::new([0x00, 0x01, 0xb6, 0, 0, 0xac]));
+    active_code[3..5].copy_from_slice(&missing_ref.to_be_bytes());
+
+    let class = ClassFile {
+        minor_version: 0,
+        major_version: 45,
+        methods: vec![simple_method(
+            &mut pool,
+            0x0009,
+            b"active",
+            b"()I",
+            2,
+            0,
+            active_code,
+        )],
+        constant_pool: pool,
+        access_flags: 0x0021,
+        this_class,
+        super_class,
+        interfaces: Vec::new(),
+        fields: Vec::new(),
+        attributes: Vec::new(),
+    };
+
+    let strict_err = prepare_bundle_program(
+        &[class],
+        &[(b"SymVirtual", b"active", b"()I")],
+        &[],
+        BundleMode::Singleton,
+    )
+    .unwrap_err();
+    assert_eq!(strict_err.kind, PrepareErrorKind::UnresolvedMethod);
+    assert_eq!(strict_err.pc, 2);
+}
+
+#[test]
+fn invokevirtual_without_concrete_target_fails_at_pc_while_interface_defers() {
+    let mut base_pool = vec![Constant::Unusable];
+    let base_this = push_class(&mut base_pool, b"AbstractBase");
+    let base_super = push_class(&mut base_pool, b"java/lang/Object");
+    let base_name = push_utf8(&mut base_pool, b"work");
+    let base_desc = push_utf8(&mut base_pool, b"()I");
+    let base = ClassFile {
+        minor_version: 0,
+        major_version: 45,
+        methods: vec![Member {
+            access_flags: 0x0401, // public abstract
+            name_index: base_name,
+            descriptor_index: base_desc,
+            attributes: Vec::new(),
+            code: None,
+        }],
+        constant_pool: base_pool,
+        access_flags: 0x0421, // public abstract
+        this_class: base_this,
+        super_class: base_super,
+        interfaces: Vec::new(),
+        fields: Vec::new(),
+        attributes: Vec::new(),
+    };
+
+    // Concrete subclass that fails to implement abstract `work()I`.
+    let mut bad_sub_pool = vec![Constant::Unusable];
+    let bad_sub_this = push_class(&mut bad_sub_pool, b"BrokenSub");
+    let bad_sub_super = push_class(&mut bad_sub_pool, b"AbstractBase");
+    let bad_sub = ClassFile {
+        minor_version: 0,
+        major_version: 45,
+        methods: Vec::new(),
+        constant_pool: bad_sub_pool,
+        access_flags: 0x0021,
+        this_class: bad_sub_this,
+        super_class: bad_sub_super,
+        interfaces: Vec::new(),
+        fields: Vec::new(),
+        attributes: Vec::new(),
+    };
+
+    let mut iface_pool = vec![Constant::Unusable];
+    let iface_this = push_class(&mut iface_pool, b"EmptyIface");
+    let iface_super = push_class(&mut iface_pool, b"java/lang/Object");
+    let iface_name = push_utf8(&mut iface_pool, b"ping");
+    let iface_desc = push_utf8(&mut iface_pool, b"()I");
+    let iface = ClassFile {
+        minor_version: 0,
+        major_version: 45,
+        methods: vec![Member {
+            access_flags: 0x0401,
+            name_index: iface_name,
+            descriptor_index: iface_desc,
+            attributes: Vec::new(),
+            code: None,
+        }],
+        constant_pool: iface_pool,
+        access_flags: 0x0601, // public interface abstract
+        this_class: iface_this,
+        super_class: iface_super,
+        interfaces: Vec::new(),
+        fields: Vec::new(),
+        attributes: Vec::new(),
+    };
+
+    let mut caller_pool = vec![Constant::Unusable];
+    let caller_this = push_class(&mut caller_pool, b"Caller");
+    let caller_super = push_class(&mut caller_pool, b"java/lang/Object");
+    let base_ref = push_class(&mut caller_pool, b"AbstractBase");
+    let iface_ref = push_class(&mut caller_pool, b"EmptyIface");
+    let work_ref = push_methodref(&mut caller_pool, base_ref, b"work", b"()I");
+    let ping_ref = push_interface_methodref(&mut caller_pool, iface_ref, b"ping", b"()I");
+
+    // callVirtual()I: pc 0: nop; pc 1: aconst_null; pc 2: invokevirtual AbstractBase.work; pc 5: ireturn
+    let virt_code = Box::leak(Box::new([0x00, 0x01, 0xb6, 0, 0, 0xac]));
+    virt_code[3..5].copy_from_slice(&work_ref.to_be_bytes());
+    // callIface()I: pc 0: iconst_0; pc 1: ifeq +10 (pc 11); pc 4: aconst_null; pc 5: invokeinterface EmptyIface.ping 1 0; pc 10: ireturn; pc 11: bipush 31; pc 13: ireturn
+    let iface_code = Box::leak(Box::new([
+        0x03, 0x99, 0x00, 0x0a, 0x01, 0xb9, 0, 0, 1, 0, 0xac, 0x10, 31, 0xac,
+    ]));
+    iface_code[6..8].copy_from_slice(&ping_ref.to_be_bytes());
+
+    let caller = ClassFile {
+        minor_version: 0,
+        major_version: 45,
+        methods: vec![
+            simple_method(
+                &mut caller_pool,
+                0x0009,
+                b"callVirtual",
+                b"()I",
+                2,
+                0,
+                virt_code,
+            ),
+            simple_method(
+                &mut caller_pool,
+                0x0009,
+                b"callIface",
+                b"()I",
+                2,
+                0,
+                iface_code,
+            ),
+        ],
+        constant_pool: caller_pool,
+        access_flags: 0x0021,
+        this_class: caller_this,
+        super_class: caller_super,
+        interfaces: Vec::new(),
+        fields: Vec::new(),
+        attributes: Vec::new(),
+    };
+
+    let classes = [base, bad_sub, iface, caller];
+    let err = prepare_bundle_program(
+        &classes,
+        &[(b"Caller", b"callVirtual", b"()I")],
+        &[],
+        BundleMode::Singleton,
+    )
+    .unwrap_err();
+    assert_eq!(err.kind, PrepareErrorKind::UnresolvedMethod);
+    assert_eq!(err.pc, 2);
+
+    let iface_program = prepare_bundle_program(
+        &classes,
+        &[(b"Caller", b"callIface", b"()I")],
+        &[],
+        BundleMode::Singleton,
+    )
+    .unwrap();
+    let mut machine = IntMachine::new(iface_program);
+    assert_eq!(machine.run(1_000), Some(31));
+}

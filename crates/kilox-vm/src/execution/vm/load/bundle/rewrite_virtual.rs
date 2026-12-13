@@ -120,15 +120,6 @@ pub fn rewrite_invoke_virtual<'bytes>(
     }
     let Some(resolved) = resolve_symbolic_method(environment, symbolic_owner, name, descriptor)
     else {
-        if std::env::var_os("KILOX_DEBUG_ENV").is_some() {
-            eprintln!(
-                "DEBUG unresolved symbolic pc={} symbolic={:?} name={:?} desc={:?}",
-                instruction.pc,
-                symbolic_owner,
-                String::from_utf8_lossy(name),
-                String::from_utf8_lossy(descriptor)
-            );
-        }
         if midlet {
             instruction.op = Op::LinkageError;
             return Ok(());
@@ -382,18 +373,6 @@ pub fn rewrite_invoke_virtual<'bytes>(
                         && environment.is_assignable(info.id, receiver_owner)
                 }))
     {
-        if std::env::var_os("KILOX_DEBUG_ENV").is_some() {
-            eprintln!(
-                "DEBUG unresolved virtual pc={} owner={:?} symbolic={:?} receiver={:?} resolved={:?} name={:?} desc={:?}",
-                instruction.pc,
-                owner,
-                symbolic_owner,
-                receiver_owner,
-                resolved,
-                String::from_utf8_lossy(name),
-                String::from_utf8_lossy(descriptor)
-            );
-        }
         return Err(error(instruction.pc, PrepareErrorKind::UnresolvedMethod));
     }
     let site_id = call_sites.len();

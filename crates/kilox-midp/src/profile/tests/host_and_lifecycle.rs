@@ -407,3 +407,141 @@ fn unsupported_host_requests_can_be_cancelled_or_failed() {
         Err(HostEventError::NoPendingRequest)
     );
 }
+
+#[test]
+fn midlet_mode_defers_unresolved_invokevirtual_linkage_error_until_executed() {
+    use kilox_classfile::classfile::Member;
+
+    fn utf8<'a>(pool: &mut Vec<Constant<'a>>, bytes: &'a [u8]) -> u16 {
+        let idx = pool.len() as u16;
+        pool.push(Constant::Utf8(bytes));
+        idx
+    }
+    fn class_cp<'a>(pool: &mut Vec<Constant<'a>>, name: &'a [u8]) -> u16 {
+        let name_index = utf8(pool, name);
+        let idx = pool.len() as u16;
+        pool.push(Constant::Class { name_index });
+        idx
+    }
+    fn methodref<'a>(
+        pool: &mut Vec<Constant<'a>>,
+        class_index: u16,
+        name: &'a [u8],
+        desc: &'a [u8],
+    ) -> u16 {
+        let (name_index, descriptor_index) = (utf8(pool, name), utf8(pool, desc));
+        let nat = pool.len() as u16;
+        pool.push(Constant::NameAndType {
+            name_index,
+            descriptor_index,
+        });
+        let idx = pool.len() as u16;
+        pool.push(Constant::Methodref {
+            class_index,
+            name_and_type_index: nat,
+        });
+        idx
+    }
+    fn member<'a>(
+        pool: &mut Vec<Constant<'a>>,
+        flags: u16,
+        name: &'a [u8],
+        desc: &'a [u8],
+        stack: u16,
+        locals: u16,
+        code: &'a [u8],
+    ) -> Member<'a> {
+        let (name_index, descriptor_index) = (utf8(pool, name), utf8(pool, desc));
+        Member {
+            access_flags: flags,
+            name_index,
+            descriptor_index,
+            attributes: Vec::new(),
+            code: Some(Code {
+                max_stack: stack,
+                max_locals: locals,
+                instructions: code,
+                exceptions: Vec::new(),
+                attributes: Vec::new(),
+            }),
+        }
+    }
+
+    let build_midlet = |execute_missing: bool| -> ClassFile<'static> {
+        let mut pool = vec![Constant::Unusable];
+        let this_class = class_cp(&mut pool, b"LinkageVirtualMidlet");
+        let super_class = class_cp(&mut pool, b"javax/microedition/midlet/MIDlet");
+        let super_init = methodref(&mut pool, super_class, b"<init>", b"()V");
+        let obj_class = class_cp(&mut pool, b"java/lang/Object");
+        let missing_ref = methodref(&mut pool, obj_class, b"missingVirtual", b"()V");
+
+        // pc 0: aload_0; pc 1: invokespecial MIDlet.<init>; pc 4: iconst_{0|1};
+        // pc 5: ifeq +7 -> pc 12 (return); pc 8: aload_0; pc 9: invokevirtual missingVirtual; pc 12: return
+        let cond = if execute_missing { 0x04 } else { 0x03 };
+        let init_code = Box::leak(Box::new([
+            0x2a, 0xb7, 0, 0, cond, 0x99, 0x00, 0x07, 0x2a, 0xb6, 0, 0, 0xb1,
+        ]));
+        init_code[2..4].copy_from_slice(&super_init.to_be_bytes());
+        init_code[10..12].copy_from_slice(&missing_ref.to_be_bytes());
+
+        let methods = vec![
+            member(&mut pool, 0x0001, b"<init>", b"()V", 2, 1, init_code),
+            member(&mut pool, 0x0004, b"startApp", b"()V", 0, 1, &[0xb1]),
+            member(&mut pool, 0x0004, b"pauseApp", b"()V", 0, 1, &[0xb1]),
+            member(&mut pool, 0x0004, b"destroyApp", b"(Z)V", 0, 2, &[0xb1]),
+        ];
+        ClassFile {
+            minor_version: 0,
+            major_version: 45,
+            constant_pool: pool,
+            access_flags: 0x0021,
+            this_class,
+            super_class,
+            interfaces: Vec::new(),
+            fields: Vec::new(),
+            methods,
+            attributes: Vec::new(),
+        }
+    };
+
+    // Guarded path skips unresolved invokevirtual and completes constructor cleanly.
+    let guarded_program = prepare_bundle_program_with_classlibs(
+        &[build_midlet(false)],
+        &[(b"LinkageVirtualMidlet", b"<init>", b"()V")],
+        &[],
+        BundleMode::MidletSession,
+        &profile_bundles(),
+    )
+    .expect("guarded MIDlet prepares");
+    let mut guarded = SchedulerMachine::new(guarded_program).expect("valid scheduler");
+    assert_eq!(guarded.run(1_000), SchedulerRunStop::Complete);
+    assert!(guarded.launch_receiver().is_some());
+
+    // Active path throws NoClassDefFoundError at exact PC 9.
+    let active_program = prepare_bundle_program_with_classlibs(
+        &[build_midlet(true)],
+        &[(b"LinkageVirtualMidlet", b"<init>", b"()V")],
+        &[],
+        BundleMode::MidletSession,
+        &profile_bundles(),
+    )
+    .expect("active MIDlet prepares");
+    let mut active = SchedulerMachine::new(active_program).expect("valid scheduler");
+    assert_eq!(active.run(1_000), SchedulerRunStop::Complete);
+    let root_id = active.contexts[0].id;
+    let Some(SchedulerTerminalOutcome::Uncaught(exc_id)) = active.thread_terminal_outcome(root_id)
+    else {
+        panic!(
+            "expected uncaught NoClassDefFoundError, got {:?}",
+            active.thread_terminal_outcome(root_id)
+        );
+    };
+    let exc_obj = heap_object(&active.engine.objects, exc_id).expect("exception object");
+    assert_eq!(exc_obj.class, ClassId::NoClassDefFoundError);
+    let top_pc = exc_obj
+        .throwable_trace
+        .as_deref()
+        .and_then(|t| t.first())
+        .map(|f| f.pc);
+    assert_eq!(top_pc, Some(9));
+}
