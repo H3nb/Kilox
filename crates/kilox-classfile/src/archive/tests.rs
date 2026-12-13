@@ -70,6 +70,92 @@ fn missing_descriptor_requires_complete_local_metadata_and_contiguous_records() 
     ));
 }
 
+// Convert the writer's stored payload to one final uncompressed DEFLATE
+// block. Retain bit 3 and zero local fields, varying only the descriptor.
+fn deflated_example(trailer: &[u8]) -> Vec<u8> {
+    let mut bytes = zip_with_file("data.txt");
+    let zip = ZipArchive::from_slice(&bytes).unwrap();
+    let header = zip.entries().next().unwrap().unwrap();
+    let (start, end) = zip
+        .get_entry(header.wayfinder())
+        .unwrap()
+        .compressed_data_range();
+    let directory = zip.directory_offset() as usize;
+    let offset_field = zip.eocd_offset() as usize + 16;
+    let compressed_size = 12u32;
+    let new_directory = start as usize + compressed_size as usize + trailer.len();
+    bytes[6..8].copy_from_slice(&8u16.to_le_bytes());
+    bytes[8..10].copy_from_slice(&8u16.to_le_bytes());
+    bytes[14..26].fill(0);
+    bytes[directory + 8..directory + 10].copy_from_slice(&8u16.to_le_bytes());
+    bytes[directory + 10..directory + 12].copy_from_slice(&8u16.to_le_bytes());
+    bytes[directory + 20..directory + 24].copy_from_slice(&compressed_size.to_le_bytes());
+    bytes[offset_field..offset_field + 4].copy_from_slice(&(new_directory as u32).to_le_bytes());
+    bytes.splice(end as usize..directory, trailer.iter().copied());
+    bytes.splice(start as usize..start as usize, [1, 7, 0, 248, 255]);
+    bytes
+}
+
+#[test]
+fn deflate_without_descriptor_requires_verified_payload_and_exact_boundary() {
+    let mut descriptor = b"PK\x07\x08".to_vec();
+    descriptor.extend_from_slice(&rawzip::crc32(b"example").to_le_bytes());
+    descriptor.extend_from_slice(&12u32.to_le_bytes());
+    descriptor.extend_from_slice(&7u32.to_le_bytes());
+    for trailer in [descriptor.as_slice(), &descriptor[4..], &[]] {
+        let bytes = deflated_example(trailer);
+        let archive = PackageArchive::open(&bytes).unwrap();
+        assert_eq!(
+            archive.read("data.txt").unwrap().unwrap().as_ref(),
+            b"example"
+        );
+    }
+    descriptor[4] ^= 1;
+    for trailer in [descriptor.as_slice(), &descriptor[..7], &[0]] {
+        let bytes = deflated_example(trailer);
+        assert_eq!(
+            PackageArchive::open(&bytes).unwrap_err(),
+            ArchiveError::Malformed
+        );
+    }
+    let mut bytes = deflated_example(&[]);
+    let limits = ArchiveLimits {
+        entry_bytes: 6,
+        ..ArchiveLimits::default()
+    };
+    assert_eq!(
+        PackageArchive::open_with_limits(&bytes, limits).unwrap_err(),
+        ArchiveError::LimitExceeded
+    );
+    let directory = ZipArchive::from_slice(&bytes).unwrap().directory_offset() as usize;
+    bytes[18..22].copy_from_slice(&12u32.to_le_bytes());
+    assert_eq!(
+        PackageArchive::open(&bytes).unwrap_err(),
+        ArchiveError::Malformed
+    );
+    bytes[18..22].fill(0);
+    bytes[directory - 1] ^= 1;
+    assert_eq!(
+        PackageArchive::open(&bytes).unwrap_err(),
+        ArchiveError::CorruptEntry
+    );
+    bytes[directory - 1] ^= 1;
+    bytes[directory + 24] = 6;
+    assert_eq!(
+        PackageArchive::open(&bytes).unwrap_err(),
+        ArchiveError::CorruptEntry
+    );
+
+    let mut stored = deflated_example(&[]);
+    stored[8] = 0;
+    stored[directory + 10] = 0;
+    stored[directory + 24] = 12;
+    assert_eq!(
+        PackageArchive::open(&stored).unwrap_err(),
+        ArchiveError::Malformed
+    );
+}
+
 fn replace_all_bytes(haystack: &mut [u8], needle: &[u8], replacement: &[u8]) {
     assert_eq!(needle.len(), replacement.len());
     let mut i = 0;

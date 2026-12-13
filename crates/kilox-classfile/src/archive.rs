@@ -80,7 +80,8 @@ struct Entry {
 ///
 /// Stored and raw DEFLATE files are admitted. Limits apply to the input,
 /// each entry, total declared expanded size, name length and entry count.
-/// Structural validation happens during indexing. Content is checked on read.
+/// Structural validation happens during indexing. Content is checked on read
+/// and also at admission for DEFLATE entries missing both local values and descriptor.
 #[derive(Debug)]
 pub struct PackageArchive<'a> {
     bytes: &'a [u8],

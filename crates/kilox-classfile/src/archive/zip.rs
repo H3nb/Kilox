@@ -120,6 +120,12 @@ impl<'a> PackageArchive<'a> {
                 header.compressed_size_hint(),
                 header.uncompressed_size_hint(),
             ];
+            let candidate = Entry {
+                data: data.clone(),
+                expanded_size,
+                method,
+                crc,
+            };
             let (end, require_contiguous) = if flags.has_data_descriptor() {
                 if local_values
                     .into_iter()
@@ -135,6 +141,17 @@ impl<'a> PackageArchive<'a> {
                     (end, false)
                 } else if local_values == central_values {
                     (data.end, true)
+                } else if flags.bits() == 8
+                    && differing_flags == 0
+                    && method == CompressionMethod::DEFLATE
+                    && local_values == [0; 3]
+                    && (data.end == directory_start || bytes[data.end..].starts_with(b"PK\x03\x04"))
+                {
+                    // Some legacy JAR writers omit the bit-3 descriptor even
+                    // with zero local fields. Require an exact DEFLATE stream,
+                    // expanded size and CRC now, plus adjacency in the range check.
+                    read_entry_bytes(bytes, &candidate)?;
+                    (data.end, true)
                 } else {
                     return Err(ArchiveError::Malformed);
                 }
@@ -149,12 +166,6 @@ impl<'a> PackageArchive<'a> {
                 require_contiguous,
             ));
             if let EntryName::Path(name) = entry_name {
-                let candidate = Entry {
-                    data,
-                    expanded_size,
-                    method,
-                    crc,
-                };
                 // Legacy J2ME packaging (e.g. `jar cf out.jar .`) frequently emits
                 // byte-identical duplicate META-INF/ and MANIFEST.MF entries.
                 if let Some(existing) = entries.get(name) {
