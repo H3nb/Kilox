@@ -56,10 +56,6 @@ mod heap_limits;
 mod hot_calls;
 #[path = "vm/interp/hot_helpers.rs"]
 mod hot_helpers;
-#[path = "vm/interp/hot_loop.rs"]
-mod hot_loop;
-#[path = "vm/interp/hot_ops.rs"]
-pub mod hot_ops;
 #[path = "vm/debug/inspect.rs"]
 mod inspect;
 #[path = "vm/interp/interpreter.rs"]
@@ -88,6 +84,10 @@ mod profile_call;
 mod program_inspection;
 #[path = "vm/interp/reference.rs"]
 pub mod reference;
+#[path = "vm/interp/reg_ir.rs"]
+pub mod reg_ir;
+#[path = "vm/interp/reg_loop.rs"]
+mod reg_loop;
 #[path = "vm/runtime/scheduler.rs"]
 mod scheduler;
 #[path = "vm/load/stack_map.rs"]
@@ -247,7 +247,7 @@ pub mod unit_test_prelude {
     #[allow(unused_imports)]
     pub use super::{};
     pub use super::{
-        class_reflection, gc, heap, hot_ops, stack_map, MAX_ARRAY_PAYLOAD_BYTES, MAX_FIELDS,
+        class_reflection, gc, heap, reg_ir, stack_map, MAX_ARRAY_PAYLOAD_BYTES, MAX_FIELDS,
         MAX_OBJECTS,
     };
     pub use crate::archive::PackageArchive;

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Focused hot call/return dispatch and bytecode-verified leaf inlining used
-//! by `hot_loop` to eliminate frame/monitor churn while preserving exact
+//! by `reg_loop` to eliminate frame/monitor churn while preserving exact
 //! step-for-step parity with `interpreter.rs`.
 
 use std::sync::OnceLock;
 
 use super::heap::ObjectHeap;
 use super::hot_helpers::{self, HotMonitorContext};
-use super::hot_ops::{self, HotMethod, LeafPattern, NO_INIT_CLASS};
+use super::reg_ir::{self, CompiledMethod, LeafPattern, NO_INIT_CLASS};
 use super::{
     decode_int_field, decode_ref_field, distinct_objects_mut, encode_int_field, encode_slot_value,
     monitors, runtime_value_assignable, uses_implicit_monitor, write_field_slot, CallKind,
@@ -305,15 +305,31 @@ fn exec_sync_byte_buf_write(
     true
 }
 
-/// Attempts to execute a `HotOp::CallVirtualFast` target directly in-place inside
-/// the inner dispatch loop without pushing/popping a frame. Returns `Some(steps)`
-/// on success, or `None` without mutating any state so the caller falls through to
-/// normal frame dispatch or slow fallback.
+/// Outcome of attempting to inline a virtual call directly inside `reg_loop`.
+pub(super) enum LeafCallOutcome {
+    /// Call executed completely in-place; value is the exact guest step count.
+    Inlined(usize),
+    /// Resolved to a fast-virtual-callable Java method that needs a frame push.
+    PushFrame {
+        target: usize,
+        obj_idx: usize,
+        receiver_id: ObjectId,
+        has_ref_params: bool,
+    },
+    /// Cannot execute in the hot tier; bail directly to `interpreter.rs`.
+    SlowFallback,
+}
+
+/// Attempts to execute a `RegOp::CallVirtual` target directly in-place inside
+/// the inner dispatch loop without pushing/popping a frame. When the target is
+/// a non-leaf fast-virtual method (or a leaf whose fast precondition fails),
+/// returns `PushFrame` with the already-resolved target and receiver index so
+/// frame setup does not repeat call-site or object-cache lookups.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
 pub(super) fn try_inline_leaf_call(
     program: &IntProgram,
-    hot_methods: &[OnceLock<HotMethod>],
+    hot_methods: &[OnceLock<CompiledMethod>],
     call_site_ic: &mut [CallSiteIc],
     user_class_initialized: &[bool],
     objects: &mut ObjectHeap,
@@ -326,33 +342,52 @@ pub(super) fn try_inline_leaf_call(
     arg_slots: usize,
     remaining: usize,
     monitor_ctx: Option<&HotMonitorContext<'_>>,
-) -> Option<usize> {
-    let site = program.call_sites.get(site_id)?;
-    let start = (*sp).checked_sub(arg_slots).filter(|&s| s >= local_end)?;
+) -> LeafCallOutcome {
+    use LeafCallOutcome::{Inlined, PushFrame, SlowFallback};
+    let Some(site) = program.call_sites.get(site_id) else {
+        return SlowFallback;
+    };
+    let Some(start) = (*sp).checked_sub(arg_slots).filter(|&s| s >= local_end) else {
+        return SlowFallback;
+    };
     if tags[start] != SlotTag::Object as u8 {
-        return None;
+        return SlowFallback;
     }
     let receiver_id = ObjectId(vals[start]);
-    let obj_idx = obj_cache.lookup(objects, receiver_id)?;
-    if !objects[obj_idx].construction_complete {
-        return None;
-    }
+    let Some(obj_idx) = obj_cache.lookup(objects, receiver_id) else {
+        return SlowFallback;
+    };
     let receiver_class = objects[obj_idx].class;
-    let target = resolve_hot_call_target(program, call_site_ic, site_id, site, receiver_class)?;
-    let callee_hot = hot_ops::get_or_compile(hot_methods, program, target);
-    if !callee_hot.fast_virtual_callable {
-        return None;
-    }
-    if callee_hot.owner_class != NO_INIT_CLASS
-        && !user_class_initialized[callee_hot.owner_class as usize]
+    let Some(target) =
+        resolve_hot_call_target(program, call_site_ic, site_id, site, receiver_class)
+    else {
+        return SlowFallback;
+    };
+    let callee_hot = reg_ir::get_or_compile(hot_methods, program, target);
+    if !callee_hot.fast_virtual_callable
+        || (callee_hot.owner_class != NO_INIT_CLASS
+            && !user_class_initialized[callee_hot.owner_class as usize])
     {
-        return None;
+        return SlowFallback;
+    }
+    let push_frame = PushFrame {
+        target,
+        obj_idx,
+        receiver_id,
+        has_ref_params: callee_hot.has_ref_params,
+    };
+    if !objects[obj_idx].construction_complete {
+        return if callee_hot.leaf == LeafPattern::PackageInput {
+            SlowFallback
+        } else {
+            push_frame
+        };
     }
     match callee_hot.leaf {
-        LeafPattern::None => None,
+        LeafPattern::None => push_frame,
         LeafPattern::PackageInput => {
             let callee = &program.methods[target];
-            let val = hot_helpers::try_package_input_call(
+            let Some(val) = hot_helpers::try_package_input_call(
                 objects,
                 obj_cache,
                 obj_idx,
@@ -361,11 +396,13 @@ pub(super) fn try_inline_leaf_call(
                 tags,
                 start + 1,
                 *sp,
-            )?;
+            ) else {
+                return SlowFallback;
+            };
             let (raw, tag) = encode_slot_value(val);
             if val.is_wide() {
                 if start + 1 >= vals.len() {
-                    return None;
+                    return SlowFallback;
                 }
                 vals[start] = raw;
                 tags[start] = tag as u8;
@@ -377,7 +414,7 @@ pub(super) fn try_inline_leaf_call(
                 tags[start] = tag as u8;
                 *sp = start + 1;
             }
-            Some(1)
+            Inlined(1)
         }
         LeafPattern::GetField {
             slot,
@@ -385,23 +422,29 @@ pub(super) fn try_inline_leaf_call(
             kind,
             sync,
         } => {
-            if remaining < 4 || !receiver_matches_owner(program, receiver_class, owner_class) {
-                return None;
-            }
-            if sync && !leaf_monitor_ok(objects, obj_idx, monitor_ctx) {
-                return None;
+            if remaining < 4
+                || !receiver_matches_owner(program, receiver_class, owner_class)
+                || (sync && !leaf_monitor_ok(objects, obj_idx, monitor_ctx))
+            {
+                return push_frame;
             }
             let is_wide = matches!(
                 kind,
                 super::FieldStorageKind::Long | super::FieldStorageKind::Double
             );
             if is_wide && start + 1 >= vals.len() {
-                return None;
+                return push_frame;
             }
-            let raw = *objects[obj_idx].instance_fields()?.get(slot as usize)?;
+            let Some(raw) = objects[obj_idx]
+                .instance_fields()
+                .and_then(|fields| fields.get(slot as usize))
+                .copied()
+            else {
+                return push_frame;
+            };
             let width = write_field_slot(vals, tags, start, kind, raw);
             *sp = start + width;
-            Some(4)
+            Inlined(4)
         }
         LeafPattern::SyncRefArrayAt {
             count_slot,
@@ -413,16 +456,19 @@ pub(super) fn try_inline_leaf_call(
                 || !leaf_monitor_ok(objects, obj_idx, monitor_ctx)
                 || tags[start + 1] != SlotTag::Int as u8
             {
-                return None;
+                return push_frame;
             }
             let index = decode_int_field(vals[start + 1]);
-            let elem =
-                exec_sync_ref_array_at(objects, obj_cache, obj_idx, count_slot, array_slot, index)?;
+            let Some(elem) =
+                exec_sync_ref_array_at(objects, obj_cache, obj_idx, count_slot, array_slot, index)
+            else {
+                return push_frame;
+            };
             let (raw, tag) = encode_slot_value(elem);
             vals[start] = raw;
             tags[start] = tag as u8;
             *sp = start + 1;
-            Some(12)
+            Inlined(12)
         }
         LeafPattern::SyncByteStreamRead {
             buf_slot,
@@ -434,16 +480,18 @@ pub(super) fn try_inline_leaf_call(
                 || !receiver_matches_owner(program, receiver_class, owner_class)
                 || !leaf_monitor_ok(objects, obj_idx, monitor_ctx)
             {
-                return None;
+                return push_frame;
             }
-            let val = exec_sync_byte_stream_read(
+            let Some(val) = exec_sync_byte_stream_read(
                 objects, obj_cache, obj_idx, buf_slot, pos_slot, count_slot,
-            )?;
+            ) else {
+                return push_frame;
+            };
             let (raw, tag) = encode_slot_value(val);
             vals[start] = raw;
             tags[start] = tag as u8;
             *sp = start + 1;
-            Some(20)
+            Inlined(20)
         }
         LeafPattern::SyncCharBufAppend {
             chars_slot,
@@ -455,15 +503,14 @@ pub(super) fn try_inline_leaf_call(
                 || !leaf_monitor_ok(objects, obj_idx, monitor_ctx)
                 || tags[start + 1] != SlotTag::Int as u8
             {
-                return None;
+                return push_frame;
             }
             let ch = decode_int_field(vals[start + 1]);
             if !exec_sync_char_buf_append(objects, obj_cache, obj_idx, chars_slot, len_slot, ch) {
-                return None;
+                return push_frame;
             }
-            // Receiver `this` is already at `(vals[start], tags[start])`.
             *sp = start + 1;
-            Some(21)
+            Inlined(21)
         }
         LeafPattern::SyncByteBufWrite {
             buf_slot,
@@ -476,7 +523,7 @@ pub(super) fn try_inline_leaf_call(
                 || !leaf_monitor_ok(objects, obj_idx, monitor_ctx)
                 || tags[start + 1] != SlotTag::Int as u8
             {
-                return None;
+                return push_frame;
             }
             let val = decode_int_field(vals[start + 1]);
             if !exec_sync_byte_buf_write(
@@ -488,10 +535,10 @@ pub(super) fn try_inline_leaf_call(
                 closed_slot,
                 val,
             ) {
-                return None;
+                return push_frame;
             }
             *sp = start;
-            Some(23)
+            Inlined(23)
         }
     }
 }
@@ -513,18 +560,19 @@ impl IntMachine {
 
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
-    pub(super) fn execute_hot_call_virtual(
+    pub(super) fn execute_hot_call_virtual_resolved(
         &mut self,
         current: usize,
         method_id: usize,
         pos: usize,
-        site_id: usize,
         arg_slots: usize,
-        obj_cache: &mut ObjIdxCache,
+        target: usize,
+        obj_idx: usize,
+        receiver_id: ObjectId,
+        has_ref_params: bool,
         monitor_ctx: Option<&mut HotMonitorContext<'_>>,
         sync_frame_count: &mut usize,
     ) -> bool {
-        let site = &self.program.call_sites[site_id];
         let caller = self.frames[current];
         let Some(start) = caller
             .sp
@@ -533,62 +581,39 @@ impl IntMachine {
         else {
             return false;
         };
-        if self.thread_stack.tags[start] != SlotTag::Object as u8 {
-            return false;
-        }
-        let receiver_id = ObjectId(self.thread_stack.vals[start]);
-        let Some(obj_idx) = obj_cache.lookup(&self.objects, receiver_id) else {
-            return false;
-        };
-        let receiver_class = self.objects[obj_idx].class;
-        let Some(target) = resolve_hot_call_target(
-            &self.program,
-            &mut self.call_site_ic,
-            site_id,
-            site,
-            receiver_class,
-        ) else {
-            return false;
-        };
-        let callee_hot = hot_ops::get_or_compile(&self.hot_methods, &self.program, target);
-        if !callee_hot.fast_virtual_callable {
-            return false;
-        }
         let callee = &self.program.methods[target];
-        if callee_hot.has_ref_params {
+        if has_ref_params {
             let mut cursor = start + 1;
             for &expected in &callee.parameters {
                 let width = expected.local_slots();
-                if matches!(expected, ValueType::Reference(_)) {
-                    let Some(v) = self.thread_stack.read_slot(cursor) else {
-                        return false;
-                    };
-                    if !runtime_value_assignable(
-                        v,
-                        expected,
-                        &self.program.class_environment,
-                        &self.objects,
-                    ) {
-                        return false;
+                if let ValueType::Reference(expected_class) = expected {
+                    let tag = self.thread_stack.tags[cursor];
+                    if expected_class == ClassId::Object {
+                        if tag != SlotTag::Null as u8
+                            && (tag != SlotTag::Object as u8
+                                || self
+                                    .objects
+                                    .index_of(ObjectId(self.thread_stack.vals[cursor]))
+                                    .is_none())
+                        {
+                            return false;
+                        }
+                    } else {
+                        let Some(v) = self.thread_stack.read_slot(cursor) else {
+                            return false;
+                        };
+                        if !runtime_value_assignable(
+                            v,
+                            expected,
+                            &self.program.class_environment,
+                            &self.objects,
+                        ) {
+                            return false;
+                        }
                     }
                 }
                 cursor += width;
             }
-        }
-        if callee.owner == ClassId::PackageInputStream {
-            let Some(val) = hot_helpers::try_package_input_call(
-                &mut self.objects,
-                obj_cache,
-                obj_idx,
-                callee,
-                &self.thread_stack.vals,
-                &self.thread_stack.tags,
-                start + 1,
-                caller.sp,
-            ) else {
-                return false;
-            };
-            return self.finish_stack_call(current, start, Some(val)).is_ok();
         }
         let Some(stack_base) = start
             .checked_add(callee.max_locals)
@@ -637,7 +662,7 @@ impl IntMachine {
     pub(super) fn execute_hot_return_sync(
         &mut self,
         current: usize,
-        has_value: bool,
+        ret_val: Option<Value>,
         obj_cache: &mut ObjIdxCache,
         monitor_ctx: Option<&mut HotMonitorContext<'_>>,
         sync_frame_count: &mut usize,
@@ -664,17 +689,6 @@ impl IntMachine {
         {
             return false;
         }
-        let ret_val = if has_value {
-            match self.thread_stack.pop_value(&mut self.frames[current]) {
-                Ok(v) => Some(v),
-                Err(reason) => {
-                    self.fail_step(reason);
-                    return false;
-                }
-            }
-        } else {
-            None
-        };
         if let Err(reason) = self.finish_hot_return(ret_val) {
             self.fail_step(reason);
             return false;

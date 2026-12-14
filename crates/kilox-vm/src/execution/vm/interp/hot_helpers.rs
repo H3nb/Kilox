@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Focused fast-path helpers used by `hot_loop` to keep the dispatch loop
+//! Focused fast-path helpers used by `reg_loop` to keep the dispatch loop
 //! compact while preserving exact parity with `interpreter.rs`.
 
 use std::collections::VecDeque;
@@ -88,18 +88,6 @@ pub(super) fn store_wide_fast(
     vals[index + 1] = 0;
     tags[index + 1] = SlotTag::WideTail as u8;
 }
-
-// Let the interpreter report an invariant fault at the original instruction.
-macro_rules! hot_operand {
-    ($value:expr) => {
-        match $value {
-            Some(value) => value,
-            None => break,
-        }
-    };
-}
-
-pub(super) use hot_operand;
 
 impl IntMachine {
     #[inline]

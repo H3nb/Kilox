@@ -385,31 +385,33 @@ fn classlib_hot_ops_lower_synchronized_fields_arrays_and_monitors() {
         b"()I",
     )
     .unwrap();
-    let baos_hot = hot_ops::compile_program(&baos_prog);
+    let baos_hot = reg_ir::compile_program(&baos_prog);
     assert!(
         baos_hot
             .iter()
-            .any(|m| m.return_kind == hot_ops::FastReturnKind::SyncInstance),
+            .any(|m| m.return_kind == reg_ir::FastReturnKind::SyncInstance),
         "synchronized BAOS methods must lower to SyncInstance fast returns"
     );
     assert!(
         baos_hot
             .iter()
-            .flat_map(|m| m.ops.iter())
-            .any(|op| matches!(op, hot_ops::HotOp::ArrayCopyFast)),
-        "System.arraycopy must lower to HotOp::ArrayCopyFast"
+            .filter_map(|m| m.reg.as_ref())
+            .flat_map(|r| r.ops.iter())
+            .any(|op| matches!(op, reg_ir::RegOp::ArrayCopyFast { .. })),
+        "System.arraycopy must lower to RegOp::ArrayCopyFast"
     );
     assert!(
         baos_hot
             .iter()
-            .flat_map(|m| m.ops.iter())
-            .any(|op| matches!(op, hot_ops::HotOp::PutFieldRefFast(_))),
-        "ByteArrayOutputStream.buf store must lower to HotOp::PutFieldRefFast"
+            .filter_map(|m| m.reg.as_ref())
+            .flat_map(|r| r.ops.iter())
+            .any(|op| matches!(op, reg_ir::RegOp::PutFieldRef { .. })),
+        "ByteArrayOutputStream.buf store must lower to RegOp::PutFieldRef"
     );
     assert!(
         baos_hot
             .iter()
-            .any(|m| matches!(m.leaf, hot_ops::LeafPattern::SyncByteBufWrite { .. })),
+            .any(|m| matches!(m.leaf, reg_ir::LeafPattern::SyncByteBufWrite { .. })),
         "ByteArrayOutputStream.write(I) must match SyncByteBufWrite leaf pattern"
     );
     let baos_size_prog = IntProgram::prepare_class_bundle_from_jar(
@@ -420,17 +422,19 @@ fn classlib_hot_ops_lower_synchronized_fields_arrays_and_monitors() {
     )
     .unwrap();
     assert!(
-        hot_ops::compile_program(&baos_size_prog)
+        reg_ir::compile_program(&baos_size_prog)
             .iter()
-            .any(|m| matches!(m.leaf, hot_ops::LeafPattern::GetField { sync: true, .. })),
+            .any(|m| matches!(m.leaf, reg_ir::LeafPattern::GetField { sync: true, .. })),
         "ByteArrayOutputStream.size() must match synchronized GetField leaf pattern"
     );
     assert!(
-        baos_hot
-            .iter()
-            .flat_map(|m| m.ops.iter())
-            .any(|op| matches!(op, hot_ops::HotOp::ThisGetFieldFast { .. })),
-        "aload_0 + getfield must fuse into HotOp::ThisGetFieldFast"
+        baos_hot.iter().filter_map(|m| m.reg.as_ref()).any(|r| {
+            r.ops
+                .iter()
+                .zip(r.step_weights.iter())
+                .any(|(op, &w)| matches!(op, reg_ir::RegOp::GetField { obj: 0, .. }) && w >= 2)
+        }),
+        "aload_0 + getfield must fuse into RegOp::GetField with obj == 0 and step_weight >= 2"
     );
 
     let sb_jar = include_bytes!("../../../../tests/fixtures/string-buffer-48_0.jar");
@@ -442,30 +446,33 @@ fn classlib_hot_ops_lower_synchronized_fields_arrays_and_monitors() {
         ],
     )
     .unwrap();
-    let sb_hot = hot_ops::compile_program(&sb_prog);
+    let sb_hot = reg_ir::compile_program(&sb_prog);
     assert!(
         sb_hot
             .iter()
-            .any(|m| matches!(m.leaf, hot_ops::LeafPattern::SyncCharBufAppend { .. })),
+            .any(|m| matches!(m.leaf, reg_ir::LeafPattern::SyncCharBufAppend { .. })),
         "StringBuffer.append(C) must match SyncCharBufAppend leaf pattern"
     );
     assert!(
         sb_hot
             .iter()
-            .flat_map(|m| m.ops.iter())
-            .any(|op| matches!(op, hot_ops::HotOp::StringGetChars)),
-        "String.getChars must lower to HotOp::StringGetChars"
+            .filter_map(|m| m.reg.as_ref())
+            .flat_map(|r| r.ops.iter())
+            .any(|op| matches!(op, reg_ir::RegOp::StringGetChars { .. })),
+        "String.getChars must lower to RegOp::StringGetChars"
     );
     assert!(
         sb_hot
             .iter()
-            .flat_map(|m| m.ops.iter())
-            .any(|op| matches!(op, hot_ops::HotOp::MonitorEnter))
+            .filter_map(|m| m.reg.as_ref())
+            .flat_map(|r| r.ops.iter())
+            .any(|op| matches!(op, reg_ir::RegOp::MonitorEnter { .. }))
             && sb_hot
                 .iter()
-                .flat_map(|m| m.ops.iter())
-                .any(|op| matches!(op, hot_ops::HotOp::MonitorExit)),
-        "synchronized blocks must lower to HotOp::MonitorEnter/MonitorExit"
+                .filter_map(|m| m.reg.as_ref())
+                .flat_map(|r| r.ops.iter())
+                .any(|op| matches!(op, reg_ir::RegOp::MonitorExit { .. })),
+        "synchronized blocks must lower to RegOp::MonitorEnter/MonitorExit"
     );
 
     let proof = include_bytes!("../../../../tests/fixtures/compiled/VectorProof.class");
@@ -478,25 +485,26 @@ fn classlib_hot_ops_lower_synchronized_fields_arrays_and_monitors() {
         ],
     )
     .unwrap();
-    let vec_hot = hot_ops::compile_program(&vec_prog);
+    let vec_hot = reg_ir::compile_program(&vec_prog);
     assert!(
         vec_hot
             .iter()
-            .any(|m| matches!(m.leaf, hot_ops::LeafPattern::GetField { sync: false, .. })),
+            .any(|m| matches!(m.leaf, reg_ir::LeafPattern::GetField { sync: false, .. })),
         "Vector.size() must match unsynchronized GetField leaf pattern"
     );
     assert!(
         vec_hot
             .iter()
-            .any(|m| matches!(m.leaf, hot_ops::LeafPattern::SyncRefArrayAt { .. })),
+            .any(|m| matches!(m.leaf, reg_ir::LeafPattern::SyncRefArrayAt { .. })),
         "Vector.elementAt(I) must match SyncRefArrayAt leaf pattern"
     );
     assert!(
         vec_hot
             .iter()
-            .flat_map(|m| m.ops.iter())
-            .any(|op| matches!(op, hot_ops::HotOp::AStoreRef)),
-        "Vector reference array store must lower to HotOp::AStoreRef"
+            .filter_map(|m| m.reg.as_ref())
+            .flat_map(|r| r.ops.iter())
+            .any(|op| matches!(op, reg_ir::RegOp::AStoreRef { .. })),
+        "Vector reference array store must lower to RegOp::AStoreRef"
     );
 }
 
@@ -591,8 +599,11 @@ fn deferred_trap_falls_back_cleanly_and_preserves_dual_interpreter_parity() {
             class_environment: env.clone(),
             string_literals: Vec::new(),
         };
-        let hot_methods = hot_ops::compile_program(&program);
-        assert_eq!(hot_methods[1].ops.as_ref(), &[hot_ops::HotOp::Fallback]);
+        let hot_methods = reg_ir::compile_program(&program);
+        assert_eq!(
+            hot_methods[1].reg.as_ref().unwrap().ops.as_ref(),
+            &[reg_ir::RegOp::Fallback]
+        );
 
         let mut fast = IntMachine::new(program.clone());
         let mut slow = IntMachine::new(program);

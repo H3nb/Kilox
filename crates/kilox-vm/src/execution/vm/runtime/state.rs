@@ -122,7 +122,7 @@ impl CallSiteIc {
 #[derive(Debug)]
 pub struct IntMachine {
     pub program: IntProgram,
-    pub hot_methods: std::sync::Arc<[std::sync::OnceLock<hot_ops::HotMethod>]>,
+    pub hot_methods: std::sync::Arc<[std::sync::OnceLock<reg_ir::CompiledMethod>]>,
     pub call_site_ic: Vec<CallSiteIc>,
     pub gc_scratch: gc::GcScratch,
     pub uses_byte_io: bool,

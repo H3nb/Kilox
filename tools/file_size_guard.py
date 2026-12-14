@@ -33,9 +33,9 @@ MAX_NEW_TOOL_PY_LINES = 600
 
 # Permanent architectural exceptions justified by measured benchmarks (not legacy tech debt).
 ARCHITECTURAL_EXCEPTIONS: dict[str, tuple[int, str]] = {
-    "crates/kilox-vm/src/execution/vm/interp/hot_loop.rs": (
-        2288,
-        "Hot bytecode burst dispatch (~298 MIPS, docs/benchmarks.md); keep flat unless benchmarks stay parity-neutral",
+    "crates/kilox-vm/src/execution/vm/interp/reg_loop.rs": (
+        920,
+        "Register IR hot burst dispatch (~437 MIPS compute / ~215 MIPS sync_vector); keep flat unless benchmarks stay parity-neutral",
     ),
 }
 

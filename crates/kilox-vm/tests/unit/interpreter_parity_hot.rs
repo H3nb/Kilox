@@ -207,31 +207,45 @@ fn narrow_field_stores_and_lzss_array_superinstructions_preserve_parity() {
         class_environment: env,
         string_literals: Vec::new(),
     };
-    let hot_methods = hot_ops::compile_program(&program);
-    assert!(hot_methods[1].ops.iter().any(|op| matches!(
-        op,
-        hot_ops::HotOp::PutFieldPrimFast {
-            narrow: hot_ops::StoreNarrow::Bool,
-            ..
-        }
+    let hot_methods = reg_ir::compile_program(&program);
+    assert!(hot_methods[1]
+        .reg
+        .as_ref()
+        .unwrap()
+        .ops
+        .iter()
+        .any(|op| matches!(
+            op,
+            reg_ir::RegOp::PutFieldPrim {
+                narrow: reg_ir::StoreNarrow::Bool,
+                ..
+            }
+        )));
+    let compiled = hot_methods[0].reg.as_ref().unwrap().ops.as_ref();
+    assert!(compiled
+        .iter()
+        .any(|op| matches!(op, reg_ir::RegOp::ALoadUByte { arr: 0, idx: 1, .. })));
+    assert!(compiled
+        .iter()
+        .any(|op| matches!(op, reg_ir::RegOp::ALoadByte { arr: 0, idx: 2, .. })));
+    assert!(compiled.windows(2).any(|w| matches!(
+        w,
+        [
+            reg_ir::RegOp::GetStatic { dst, slot: 4, .. },
+            reg_ir::RegOp::ALoadUByte { arr, idx: 1, .. }
+        ] if arr == dst
     )));
-    let compiled = hot_methods[0].ops.as_ref();
-    assert!(compiled
-        .iter()
-        .any(|op| matches!(op, hot_ops::HotOp::LoadRefLoadIntALoadUByte(0, 1))));
-    assert!(compiled
-        .iter()
-        .any(|op| matches!(op, hot_ops::HotOp::LoadRefLoadIntALoadByte(0, 2))));
-    assert!(compiled
-        .iter()
-        .any(|op| matches!(op, hot_ops::HotOp::GetStaticALoadUByte { slot: 4, .. })));
-    assert!(compiled
-        .iter()
-        .any(|op| matches!(op, hot_ops::HotOp::GetStaticALoadByte { slot: 4, .. })));
+    assert!(compiled.windows(2).any(|w| matches!(
+        w,
+        [
+            reg_ir::RegOp::GetStatic { dst, slot: 4, .. },
+            reg_ir::RegOp::ALoadByte { arr, idx: 2, .. }
+        ] if arr == dst
+    )));
     assert!(compiled.iter().any(|op| matches!(
         op,
-        hot_ops::HotOp::PutStaticFast {
-            narrow: hot_ops::StoreNarrow::Short,
+        reg_ir::RegOp::PutStatic {
+            narrow: reg_ir::StoreNarrow::Short,
             ..
         }
     )));
@@ -284,11 +298,11 @@ fn data_input_and_byte_array_input_stream_match_slow_interpreter_every_slice() {
         ],
     )
     .unwrap();
-    let compiled = hot_ops::compile_program(&program);
+    let compiled = reg_ir::compile_program(&program);
     assert!(
         compiled
             .iter()
-            .any(|m| matches!(m.leaf, hot_ops::LeafPattern::SyncByteStreamRead { .. })),
+            .any(|m| matches!(m.leaf, reg_ir::LeafPattern::SyncByteStreamRead { .. })),
         "ByteArrayInputStream.read() must match SyncByteStreamRead leaf pattern"
     );
     let vm = assert_slice_parity(program, 7, "BinaryInputProof");

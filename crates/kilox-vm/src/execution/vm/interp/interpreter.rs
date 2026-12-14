@@ -20,7 +20,7 @@ mod step;
 use super::*;
 
 pub use host::push_host_result;
-pub use hot_fallback::{compare_floating, double_result, float_result};
+pub use hot_fallback::{double_result, float_result};
 
 impl IntMachine {
     pub fn fail_step(&mut self, reason: ExecutionError) -> Step {

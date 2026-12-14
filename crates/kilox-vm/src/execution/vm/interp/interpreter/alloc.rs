@@ -194,7 +194,7 @@ impl IntMachine {
                 flags
             })
             .collect();
-        let hot_methods = hot_ops::new_lazy_table(program.methods.len());
+        let hot_methods = reg_ir::new_lazy_table(program.methods.len());
         let call_site_ic = vec![CallSiteIc::EMPTY; program.call_sites.len()];
         let scope = next_host_object_scope();
         Self {
