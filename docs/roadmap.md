@@ -20,12 +20,12 @@ Development is organized around concrete, observable milestones. Use the [AI exe
 ## Phase 5 — Real-World Game Compatibility & Cross-Platform Readiness (In Progress)
 - **Completed:**
   - CLDC 1.0/1.1 & MIDP 1.0/2.0–2.1 admission, JVMS obfuscator identifiers, liveness-aware verification, and `static synchronized` methods.
-  - Dual-tier bytecode engine (`hot_loop` 8-byte `HotOp` burst + canonical reference interpreter with bit-for-bit parity tests and `synchronized` fast-path optimization).
+  - Dual-tier bytecode engine (lazy 8-byte `RegOp` register IR in `reg_loop.rs` + canonical `interpreter.rs` with bit-for-bit parity tests, CHA/MIC/MRU, compact `Box<[u64]>` heap, and unified SoA `ThreadStack`).
   - Durable RMS saves (`RecordStorage` / `RecordSlot`) and host-neutral audio (`kilox-audio`: built-in AOSP SONiVOX GM SoundBank + SF2 MIDI, WAV, MP3, AMR-NB, optional AAC, iMelody, SMAF, JSR-135 `MetaDataControl` & `StopTimeControl`).
   - Shared `kilox-3d` software rasterizer powering JSR-184 M3G 1.1, JSR-239 OpenGL ES 1.1/EGL, and Mascot Capsule Micro3D V3 (full packed MBAC v5 + MTRA v4/v5).
   - Clean-room `classlib/src/` migration for `StringBuffer`, `java.io` streams, `Timer`, `RecordEnumeration`, all high-level LCDUI widgets, Nokia UI 1.0–2.0 (non-OS, `DirectGraphics`, `DeviceFeedback`, `HostClipboard`, multi-touch, and gestures), Vodafone v10 Sound (`com.vodafone.v10.sound.*`), Siemens Audio/Feedback (`MelodyComposer`/`Melody`/`Light`/`Vibrator`), and sandboxed JSR-75 `FileConnection` (`VirtualFileSystem: Send` + deterministic `MemoryVfs`).
   - Owned `'static + Send` `kilox-ffi` embedding facade (`wasm32`-clean), ARM64 Android JNI + Vulkan host (validated on hardware), Libretro C ABI core (Core Options v2, touch overlays, rumble, rotation), and atomic binary save/load state (`kilox-vm/src/snapshot.rs` + `retro_serialize`).
-  - Reproducible release performance baseline ([docs/benchmarks.md](benchmarks.md)) and consolidated integration test suites.
+  - SOTA Performance & Maintainability Track (`S1`–`S6e`): ThinLTO release/dist profiles, 3-state `SurfaceAlpha` + SWAR 2D, modular tile/fixed-point `kilox-3d`, batched/zero-copy `kilox-wgpu` 2D/3D, wait-free SPSC `ReadyPcm` + `MidiSynthConfig`, and `RegOp` register-tier VM ([docs/benchmarks.md](benchmarks.md)).
 - **Next:** On-demand catalog/frontend APIs (`P4.1`, `P4.2b`, `P4.5b`) as needed, and new CLDC profiles (`P5.4` DoJa/WIPI-Java) once MIDP matures.
 
 ## Phase 6 — Optional Host GPU Backend (Done / Ongoing Polish)

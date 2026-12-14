@@ -1,12 +1,12 @@
-# Kilox Performance Baseline (`P5.1` / Audit `A.2`)
+# Kilox Performance Benchmarks (Post-SOTA `S1`–`S6d`)
 
-This document records the reproducible `--release` performance baseline for Kilox on clean-room fixtures so subsequent interpreter (`P5.2`), save-state (`P5.3`), 3D (`P4.3`), and audio optimizations can be evaluated against identical workloads and methodology.
+This document records the reproducible `--release` performance benchmarks for Kilox on clean-room fixtures after completing the SOTA Performance & Maintainability Track (`S1`–`S6d`).
 
 ## Environment & Commands
 
-- **Commit:** `0fc8f04` (plus P5.1 harness & deterministic step/GC counters on `dev`)
-- **Date:** 2026-12-06
-- **Host Hardware:** AMD Ryzen 7 7445HS (6 cores / 12 threads, 3.20 GHz base), 16 GiB RAM, NVIDIA GeForce RTX 4050 Laptop GPU (Driver `32.0.16.1742`, Vulkan) + AMD Radeon 740M iGPU
+- **Commit:** `85a3d06` (`dev`, finalized `S1`–`S6d` tree)
+- **Date:** 2026-12-14
+- **Host Hardware:** AMD Ryzen 7 7445HS (6 cores / 12 threads, 3.20 GHz base), 16 GiB RAM, NVIDIA GeForce RTX 4050 Laptop GPU (Vulkan, DiscreteGpu) + AMD Radeon 740M iGPU
 - **OS & Toolchain:** Windows 11 (`x86_64-pc-windows-msvc`), `rustc 1.99.1 (58cf8f9c3 2026-10-13)`, LLVM `23.1.1`
 - **Logical Resolution:** `240x320` ARGB (`Surface`) across all startup, 2D, and 3D workloads
 - **Clean-room Fixtures:** `tests/fixtures/bench-micro-48_0.jar` (built via `python tests/fixtures/generate_bench_micro.py`), `lcdui-form-command-48_0.jar`, `classlib-game-48_0.jar`, `m3g-world.jar`, `m3g-hd-screen.jar`, and `crates/kilox-audio/tests/fixtures/sine-440.mp3`
@@ -14,7 +14,7 @@ This document records the reproducible `--release` performance baseline for Kilo
 ### Reproduction Commands
 
 ```sh
-# 1. Core CPU, bytecode, synchronized classlib, GC, scheduler, 2D, software 3D, and audio mixer baseline:
+# 1. Core CPU, bytecode, synchronized classlib, GC, scheduler, 2D, software 3D, PCM/MP3, and SF2 MIDI baseline:
 cargo run --locked --release -p kilox-ffi --example bench_baseline
 
 # 2. Guest 3D M3G software 1x vs WgpuRenderer3d 1x/2x/4x (requires Vulkan/DX12/Metal adapter):
@@ -24,6 +24,29 @@ cargo test --locked --release -p kilox-desktop --features wgpu hd_screen_frame_c
 cargo test --locked --release -p kilox-wgpu compare_direct_and_logical_presentation_cost -- --ignored --nocapture
 ```
 
+### Key Architectural Drivers (`S1`–`S6d`)
+
+- **`S1`:** Workspace `[profile.release]` ThinLTO and `[profile.dist]` (`codegen-units = 1`, `strip = "symbols"`).
+- **`S2`:** 3-state `SurfaceAlpha` (`Opaque` / `BinaryAlpha` / `Translucent`), bit-exact nearest-integer SWAR `source_over`, and linear rotation loops in `kilox-graphics`.
+- **`S3a`–`S3c`:** Modular `kilox-3d` software rasterizer (`raster/{triangle,primitives,fragment,tile,fast}`) with `ActivePass` buffer reuse, PoT wrap, incremental `f32` plane stepping, hybrid scanline / 4×4 tile rasterization, and 3 fixed-point fast paths (`OpaqueTextured`, `AlphaBlendedTextured`, `UntexturedGouraud`).
+- **`S4a`–`S4c`:** `kilox-wgpu` dynamic uniform/vertex rings & single-pass 3D draw batching, zero-copy lazy-depth immediate 3D directly on resident `working`, bounded LRU GPU sprite cache (`cache_key`), and instanced `Opaque`/`BinaryAlpha` 2D quad batching.
+- **`S5a`:** `MidiSynthConfig` (`default` / `low_spec()`), `#![forbid(unsafe_code)]` wait-free `AtomicU32` SPSC `ReadyPcm` ring, and unity-rate/interior-span PCM mixing fast paths (`S5b` skipped because MIDI p95 stayed at `<= 1.71%` of callback budget).
+- **`S6a`–`S6d`:** Closed-world CHA + polymorphic MIC + 2-slot register MRU cache, compact `Box<[u64]>` heap instances with precomputed `ClassInfo.ref_slots` + reusable bitset `GcScratch`, unified SoA `ThreadStack` with 2-slot wide zero-copy calls, and lazy single-pass symbolic-stack 8-byte `RegOp` register IR (`reg_ir.rs` + `reg_loop.rs`) preserving Track 3 `LeafPattern` inlining.
+
+### Pre-SOTA (`0fc8f04`) vs Final (`85a3d06`) Summary
+
+| Workload | Pre-SOTA Median | Final Median | Speedup |
+| --- | ---: | ---: | ---: |
+| `compute_alu_array` | 6.793 ms (264.08 MIPS) | **4.036 ms (444.51 MIPS)** | **1.68x** |
+| `sync_baos (4,384 sync calls)` | 9.417 ms (15.80 MIPS) | **0.275 ms (536.42 MIPS)** | **34.24x** |
+| `sync_string_buffer (2,464 sync calls)` | 4.399 ms (28.32 MIPS) | **0.436 ms (211.11 MIPS)** | **10.09x** |
+| `sync_vector (4,160 sync calls)` | 9.496 ms (14.13 MIPS) | **0.603 ms (219.05 MIPS)** | **15.75x** |
+| `Bounded heap GC churn (512 cap)` | 7.355 ms | **4.468 ms** | **1.65x** |
+| `3D M3G Software 1x (bench_baseline)` | 6.105 ms (163.8 FPS) | **0.815 ms (1,227.2 FPS)** | **7.49x** |
+| `3D GPU 4x (hd_screen_frame_cost)` | 2.220 ms | **0.997 ms** | **2.23x** |
+| `Direct GPU 1x presentation` | 0.729 ms | **0.305 ms** | **2.39x** |
+| `Audio buffered (256 frames)` | 19.90 us | **15.30 us** | **1.30x** |
+
 ---
 
 ## 1. Cold Boot & Startup (`240x320`, `MidletLimits::frontend_defaults`)
@@ -32,65 +55,23 @@ Measures full end-to-end startup from raw JAR bytes: ZIP/manifest parsing, class
 
 | Fixture | Warmup / N | Median (ms) | Mean (ms) | p95 (ms) | Min / Max (ms) | CV% | Boot Steps |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `lcdui-form-command-48_0.jar` | 5 / 30 | 2.038 | 2.065 | 2.419 | 1.730 / 2.438 | 8.9% | 1,050 |
-| `classlib-game-48_0.jar` | 5 / 30 | 2.743 | 2.768 | 3.264 | 2.368 / 3.637 | 10.5% | 1,810 |
-| `bench-micro-48_0.jar` | 5 / 30 | 4.662 | 4.753 | 5.616 | 4.092 / 5.704 | 9.7% | 4,737 |
-| `m3g-world.jar` | 5 / 30 | 25.067 | 25.428 | 28.449 | 23.283 / 28.499 | 5.6% | 109,149 |
+| `lcdui-form-command-48_0.jar` | 5 / 30 | 2.765 | 2.897 | 3.380 | 2.666 / 3.525 | 8.8% | 1,050 |
+| `classlib-game-48_0.jar` | 5 / 30 | 2.998 | 3.286 | 4.723 | 2.774 / 4.835 | 18.1% | 1,810 |
+| `bench-micro-48_0.jar` | 5 / 30 | 4.467 | 4.619 | 5.304 | 4.142 / 6.057 | 9.0% | 4,737 |
+| `m3g-world.jar` | 5 / 30 | 19.608 | 20.464 | 27.105 | 17.309 / 27.979 | 12.0% | 109,179 |
 
 ---
 
 ## 2. Bytecode Throughput & `synchronized` Classlib Hot Paths (`bench-micro-48_0.jar`)
 
-Directly compares Kilox's register-hoisted `hot_loop` compute throughput against `synchronized` CLDC 1.1 classlib containers/streams (the primary evaluation target for `P5.2`).
+Directly compares Kilox's lazy `RegOp` register-tier (`reg_loop.rs`) compute throughput against `synchronized` CLDC 1.1 classlib containers/streams.
 
 | Workload | Warmup / N | Steps / iter | Median (ms) | p95 (ms) | CV% | Throughput (MIPS) | vs Compute |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `compute_alu_array (hot_loop)` | 10 / 50 | 1,794,025 | 6.793 | 7.806 | 6.7% | **264.08** | 1.00x |
-| `sync_string_buffer (2,464 sync calls)` | 10 / 50 | 124,575 | 4.399 | 5.608 | 12.4% | **28.32** | 0.11x |
-| `sync_baos (4,384 sync calls)` | 10 / 50 | 148,783 | 9.417 | 10.443 | 8.1% | **15.80** | 0.06x |
-| `sync_vector (4,160 sync calls)` | 10 / 50 | 134,213 | 9.496 | 10.657 | 7.0% | **14.13** | 0.05x |
-
-**Key finding for `P5.2`:** Uncontended `synchronized` classlib methods (`Vector`, `ByteArrayOutputStream`, `StringBuffer`) dropped effective bytecode throughput by **9x–19x** relative to `hot_loop` compute because monitor entry/exit, `protected` field accesses, `CallKind::Special` private helpers, `dup_x1`, `AASTORE`, reference `PutField`, `System.arraycopy`, `String.getChars`, `checkcast`, and `Integer.intValue()` forced exits out of `run_hot_burst()` back into the slow scheduler loop.
-
-### `P5.2` / Audit `E.4e` — Dual-Interpreter Evaluation & Measured Before/After
-
-**Architecture decision (keep two-tier fast burst + canonical slow fallback):**
-- Retaining the register-hoisted 8-byte `HotOp` burst loop (`hot_ops.rs` + `hot_loop.rs` + `hot_helpers.rs`) paired with the canonical single-step fallback (`interpreter.rs`) is strictly superior to collapsing `hot_loop.rs` into `interpreter.rs`:
-  1. `hot_ops.rs` lowers wide `Op` streams into compact 8-byte `HotOp`s (`size_of::<HotOp>() <= 8`) with safe 2-op/3-op peephole superinstructions, pre-resolved field slots, and O(1) class-init guards. Collapsing into wide `Op` single-stepping would regress pure compute far beyond the `<= 5%` budget.
-  2. Duplicating allocating/UI/media/host-service ops into `hot_loop.rs` would bloat the hot dispatch loop and hurt instruction-cache locality.
-  3. Keeping `interpreter.rs` as the canonical reference enables automated lock-step slice-parity testing (`hot.run_with_session(...) == slow.step_with_session(...)` at prime slice boundaries in `crates/kilox-vm/tests/unit/interpreter_parity.rs`).
-
-**Changes applied (`hot_helpers.rs`, `hot_ops.rs`, `hot_loop.rs`, `scheduler.rs`):**
-- Threaded scheduler monitor context (`HotMonitorContext`) into `run_hot_burst()` for uncontended `synchronized` instance calls/returns (`FastReturnKind::SyncInstance`) and explicit `monitorenter`/`monitorexit` with full structured-locking parity and atomic fallback on contention, waiters, or `ObjectWaitReacquire`.
-- Lowered `CallKind::Special` (private helper calls like `bufferFor`/`grow`), verified `protected` `GetField`/`PutField`, reference `PutFieldRefFast`, `AStoreRef`, `ArrayCopyFast`, `StringGetChars`, `DupX1`, `CheckCast`, `InstanceOf`, `BoxedIntValue`, and `StringLiteralCached` while keeping `HotOp <= 8` bytes.
-
-**Before (`P5.1`, commit `0fc8f04`) vs After (`P5.2`, `--release`, same hardware/command):**
-
-| Workload | Before Median (ms) | After Median (ms) | Before MIPS | After MIPS | Speedup |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `compute_alu_array (hot_loop)` | 6.793 | **6.017** | 264.08 | **298.16** | **1.13x** (+12.9%, bar `<= 5%` regression) |
-| `sync_baos (4,384 sync calls)` | 9.417 | **1.430** | 15.80 | **104.01** | **6.58x** |
-| `sync_vector (4,160 sync calls)` | 9.496 | **1.417** | 14.13 | **94.69** | **6.70x** |
-| `sync_string_buffer (2,464 sync calls)` | 4.399 | **1.680** | 28.32 | **74.17** | **2.62x** |
-| `Bounded heap GC churn (512 cap)` | 7.355 | **4.697** | — | — | **1.57x** |
-| `3D M3G Software 1x (m3g-hd-screen)` | 6.105 | **5.909** | — | — | **1.03x** (`163.8 -> 169.2 FPS`) |
-
-### Track 3 — Leaf-Inlined Classlib Calls, Narrow Field Stores & Array/I/O Superinstructions
-
-**Changes applied (`hot_ops`, `hot_calls.rs`, `hot_helpers.rs`, `hot_loop.rs`, `package_input.rs`, `DataInputStream.java`, `StringBuffer.java`, `ByteArrayOutputStream.java`, `Vector.java`):**
-- Added bytecode-verified in-loop leaf execution (`LeafPattern`) for trivial getters (`Vector.size()`, `BAOS.size()`), `Vector.elementAt(I)`, `ByteArrayInputStream.read()`, `StringBuffer.append(C)`, `ByteArrayOutputStream.write(I)`, and `PackageInputStream.{read, readRange, available, skip}` with exact step-count and uncontended monitor parity.
-- Lowered polymorphic `CallVirtualFast` per target, narrow `PutStaticFast`/`PutFieldPrimFast` (`Z`/`B`/`C`/`S`), subclass `GetField`/`PutField` receivers, `ThisGetFieldFast`, and 3/5-op array loads (`LoadRefLoadIntALoad{Byte,UByte,Int}`, `GetStaticALoad{Byte,UByte}`) while keeping `size_of::<HotOp>() <= 8`.
-- Retained pre-sized caller operand stacks across hot calls/returns (`saved_sp`), skipped primitive parameter assignability checks, tracked `sync_frame_count` for O(1) unnested `ReturnSync`, and inlined common non-growing/direct-read paths in `DataInputStream`, `StringBuffer`, `ByteArrayOutputStream`, and `Vector`.
-
-**Before (commit `2c71401`) vs After (Track 3, `--release`, same hardware/command):**
-
-| Workload | Before Median (ms) | After Median (ms) | Before MIPS | After MIPS | Speedup |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `compute_alu_array (hot_loop)` | 5.783 | **5.795** | 310.22 | **309.56** | **1.00x** (parity-neutral) |
-| `sync_baos (4,384 sync calls)` | 1.194 | **0.294** | 124.60 | **500.75** | **4.06x** |
-| `sync_string_buffer (2,464 sync calls)` | 1.481 | **0.448** | 84.09 | **205.45** | **3.31x** |
-| `sync_vector (4,160 sync calls)` | 1.298 | **0.817** | 103.43 | **161.70** | **1.59x** |
-| `m3g-world.jar` cold boot | 24.171 | **20.739** | — | — | **1.17x** |
+| `compute_alu_array (reg_loop)` | 10 / 50 | 1,794,025 | **4.036** | 5.537 | 13.0% | **444.51** | 1.00x |
+| `sync_baos (4,384 sync calls)` | 10 / 50 | 147,247 | **0.275** | 0.380 | 20.2% | **536.42** | 1.21x |
+| `sync_string_buffer (2,464 sync calls)` | 10 / 50 | 92,063 | **0.436** | 0.761 | 22.3% | **211.11** | 0.47x |
+| `sync_vector (4,160 sync calls)` | 10 / 50 | 132,165 | **0.603** | 0.797 | 10.4% | **219.05** | 0.49x |
 
 ---
 
@@ -100,18 +81,18 @@ Workload retains 128 live `byte[64]` roots while allocating 1,024 temporary `byt
 
 | Mode | Warmup / N | Median (ms) | Mean (ms) | p95 (ms) | CV% | GCs / iter | Reclaimed / GC |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `Large` heap (32,768 cap, control) | 5 / 30 | 7.648 | 8.289 | 12.003 | 20.7% | 0.1 | - |
-| Bounded heap (512 cap) | 5 / 30 | 7.355 | 7.598 | 9.217 | 10.3% | 13.5 | 304 |
-| Bounded heap (2,048 cap) | 5 / 30 | 7.166 | 7.262 | 8.336 | 7.9% | 2.2 | 1,840 |
+| `Large` heap (32,768 cap, control) | 5 / 30 | 4.073 | 4.429 | 7.095 | 21.5% | 0.1 | - |
+| Bounded heap (512 cap) | 5 / 30 | 4.468 | 5.356 | 7.792 | 50.2% | 13.5 | 304 |
+| Bounded heap (2,048 cap) | 5 / 30 | 4.467 | 4.530 | 5.590 | 11.0% | 2.2 | 1,840 |
 
 Individual mark-sweep safepoint pauses (measured directly across `SchedulerStep::GarbageCollected` transitions):
 
 | Heap Object Cap | Collected Samples (`N`) | Median (us) | Mean (us) | p95 (us) | Max (us) | CV% |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `512` records | 81 | **27.10** | 28.05 | 38.30 | 41.70 | 17.6% |
-| `2,048` records | 33 | **141.40** | 156.14 | 225.90 | 276.50 | 21.7% |
+| `512` records | 81 | **26.20** | 28.36 | 41.70 | 56.30 | 20.0% |
+| `2,048` records | 33 | **115.60** | 119.94 | 155.70 | 187.10 | 12.7% |
 
-**Observation:** Safepoint mark-sweep pause scales roughly linearly at ~70 ns per live/swept heap record (`27 us` at 512 records, `141 us` at 2,048 records — well under 1% of a 16.67 ms 60 FPS frame budget). Tighter object caps slightly improve end-to-end churn time compared to a 32,768-record heap due to better L1/L2 cache locality during allocation.
+**Observation:** Compact `Box<[u64]>` instances, precomputed `ClassInfo.ref_slots`, and reusable bitset `GcScratch` keep safepoint pauses at `26.20 us` (512 records) and `115.60 us` (2,048 records) — well under 1% of a 16.67 ms 60 FPS frame budget.
 
 ---
 
@@ -121,7 +102,7 @@ Two guest `Thread` workers perform 100 synchronized `wait()` / `notify()` round-
 
 | Workload | Warmup / N | Median (ms) | p95 (ms) | CV% | us / hop | Hops / sec | Steps / iter |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `2-thread wait/notify ping-pong` | 5 / 40 | 0.113 | 0.267 | 51.3% | **1.12** | **888,889** | 5,665 |
+| `2-thread wait/notify ping-pong` | 5 / 40 | 0.125 | 0.139 | 6.3% | **1.25** | **800,000** | 5,665 |
 
 ---
 
@@ -131,19 +112,19 @@ Two guest `Thread` workers perform 100 synchronized `wait()` / `notify()` round-
 
 | Scene | Warmup / N | Median (ms) | Mean (ms) | p95 (ms) | Min / Max (ms) | CV% | Median FPS | Steps / frame |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `2D TiledLayer(15x20) + 16 Sprites + HUD` | 20 / 120 | **0.349** | 0.419 | 0.684 | 0.319 / 1.089 | 33.3% | **2,869.0** | 20,185 |
-| `3D M3G Software 1x (m3g-hd-screen, 8 draws)` | 20 / 120 | **6.105** | 6.189 | 6.991 | 5.687 / 7.426 | 6.4% | **163.8** | 15,679 |
+| `2D TiledLayer(15x20) + 16 Sprites + HUD` | 20 / 120 | **0.371** | 0.425 | 0.683 | 0.353 / 0.772 | 26.2% | **2,696.1** | 20,185 |
+| `3D M3G Software 1x (m3g-hd-screen, 8 draws)` | 20 / 120 | **0.815** | 0.924 | 1.452 | 0.773 / 1.504 | 22.8% | **1,227.2** | 15,679 |
 
 ### 3D Software 1x vs `WgpuRenderer3d` 1x / 2x / 4x (`hd_screen_frame_cost`, RTX 4050 Vulkan)
 
-Guest `m3g-hd-screen.jar` (`240x320` logical, 8 M3G draws/frame, 20 warmup / 120 measured frames; GPU timings include guest `paint()` and logical framebuffer resolve):
+Guest `m3g-hd-screen.jar` (`240x320` logical, 8 M3G draws/frame, 20 warmup / 120 measured frames; GPU timings include guest `paint()` and logical CPU framebuffer resolve):
 
-| Backend & Scale | Color+Depth Bytes | Median (ms) | Mean (ms) | p95 (ms) | Speedup vs SW 1x |
+| Backend & Scale | Color+Depth Bytes | Median (ms) | Mean (ms) | p95 (ms) | vs SW 1x |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Software 1x | 614,400 | 6.339 | 6.433 | 7.449 | 1.00x |
-| GPU 1x (Vulkan) | 614,400 | **1.806** | 1.818 | 2.622 | **3.51x** |
-| GPU 2x (Vulkan) | 2,457,600 | **2.450** | 2.456 | 3.527 | **2.59x** |
-| GPU 4x (Vulkan) | 9,830,400 | **2.220** | 2.274 | 2.975 | **2.86x** |
+| Software 1x | 614,400 | **0.791** | 0.809 | 0.908 | 1.00x |
+| GPU 1x (Vulkan) | 614,400 | **0.845** | 0.953 | 1.268 | 0.94x |
+| GPU 2x (Vulkan) | 2,457,600 | **0.916** | 0.964 | 1.230 | 0.86x |
+| GPU 4x (Vulkan) | 9,830,400 | **0.997** | 1.089 | 1.566 | 0.79x |
 
 ### Direct GPU vs Logical Readback Presentation (`compare_direct_and_logical_presentation_cost`, RTX 4050 Vulkan)
 
@@ -151,12 +132,12 @@ Guest `m3g-hd-screen.jar` (`240x320` logical, 8 M3G draws/frame, 20 warmup / 120
 
 | Scale & Path | Median (ms) | p95 (ms) | Color Readbacks (incl. warmup) |
 | --- | ---: | ---: | ---: |
-| 1x CPU logical resolve + upload | 1.229 | 2.061 | 140 |
-| 1x Direct GPU presentation | **0.729** | 1.453 | **0** |
-| 2x CPU logical resolve + upload | 1.235 | 2.147 | 140 |
-| 2x Direct GPU presentation | **0.724** | 1.482 | **0** |
-| 4x CPU logical resolve + upload | 1.320 | 2.347 | 140 |
-| 4x Direct GPU presentation | **0.662** | 1.695 | **0** |
+| 1x CPU logical resolve + upload | 0.792 | 1.269 | 140 |
+| 1x Direct GPU presentation | **0.305** | 0.444 | **0** |
+| 2x CPU logical resolve + upload | 0.983 | 1.798 | 140 |
+| 2x Direct GPU presentation | **0.344** | 0.608 | **0** |
+| 4x CPU logical resolve + upload | 1.040 | 1.431 | 140 |
+| 4x Direct GPU presentation | **0.658** | 0.858 | **0** |
 
 ---
 
@@ -166,16 +147,29 @@ Active mix of 4 resampled PCM voices (8 kHz, 11.025 kHz pitch-shifted, 22.05 kHz
 
 | Mixer Mode & Block | Warmup / N | Real-Time Budget (ms) | Median (us) | Mean (us) | p95 (us) | Max (us) | CV% | % Budget (p95) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `buffered (real-time), 256 frames` | 50 / 400 | 5.80 | **19.90** | 29.58 | **34.60** | 1,903.20 | 328.3% | **0.60%** |
-| `buffered (real-time), 512 frames` | 50 / 400 | 11.61 | **40.20** | 48.11 | **69.10** | 328.30 | 61.0% | **0.60%** |
-| `sync (offline), 256 frames` | 50 / 400 | 5.80 | 23.30 | 30.17 | 51.90 | 395.10 | 71.2% | 0.89% |
-| `sync (offline), 512 frames` | 50 / 400 | 11.61 | 46.70 | 61.43 | 104.40 | 304.50 | 49.9% | 0.90% |
+| `buffered (real-time), 256 frames` | 50 / 400 | 5.80 | **15.30** | 15.89 | **20.10** | 56.00 | 15.5% | **0.35%** |
+| `buffered (real-time), 512 frames` | 50 / 400 | 11.61 | **30.50** | 31.17 | **35.70** | 52.40 | 7.8% | **0.31%** |
+| `sync (offline), 256 frames` | 50 / 400 | 5.80 | 25.10 | 29.15 | 64.40 | 87.60 | 41.7% | 1.11% |
+| `sync (offline), 512 frames` | 50 / 400 | 11.61 | 36.70 | 44.60 | 63.20 | 334.30 | 41.9% | 0.54% |
+
+---
+
+## 7. Polyphonic SF2 MIDI Pull Latency (`44.1 kHz` Stereo `f32`)
+
+20-voice polyphonic chord/arpeggio synthesized through the built-in AOSP SONiVOX GM SoundBank (`rustysynth`) comparing `MidiSynthConfig::default()` (`64` voices, reverb & chorus enabled) against `MidiSynthConfig::low_spec()` (`24` voices, reverb & chorus disabled).
+
+| Synth Preset & Block | Warmup / N | Real-Time Budget (ms) | Median (us) | Mean (us) | p95 (us) | Max (us) | CV% | % Budget (p95) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `default (64 poly, fx on), 256 frames` | 50 / 400 | 5.80 | **72.30** | 99.38 | **99.00** | 2,216.10 | 168.2% | **1.71%** |
+| `default (64 poly, fx on), 512 frames` | 50 / 400 | 11.61 | **136.40** | 145.66 | **183.60** | 499.00 | 22.9% | **1.58%** |
+| `low_spec (24 poly, fx off), 256 frames` | 50 / 400 | 5.80 | **45.60** | 46.71 | **55.60** | 121.50 | 17.2% | **0.96%** |
+| `low_spec (24 poly, fx off), 512 frames` | 50 / 400 | 11.61 | **92.25** | 100.51 | **141.30** | 370.20 | 24.5% | **1.22%** |
 
 ---
 
 ## Limitations & Measurement Notes
 
-- **OS jitter on Windows:** Occasional scheduler preemption spikes appear in `Max` and `CV%` for sub-millisecond workloads (e.g., `2-thread ping-pong` and `256-frame` audio pulls); use **median** and **p95** for regression comparisons.
-- **Audio SoundFont exclusion:** The `bench_baseline` audio workload measures PCM resampling + MP3 mixing independently of MIDI synthesis; MIDI synthesis cost depends on voice polyphony and the active SoundBank (either the built-in AOSP SONiVOX GM bank or a custom `.sf2`).
-- **Individual GC pause measurement:** Per-collection safepoint pauses are timed across single-step `SchedulerStep::GarbageCollected` returns (adding ~15 ns of host dispatch overhead, negligible vs 27–141 us sweep duration).
+- **OS jitter on Windows:** Occasional scheduler preemption spikes appear in `Max` and `CV%` for sub-millisecond workloads (e.g., `256-frame` audio/MIDI pulls and bounded GC churn); use **median** and **p95** for regression comparisons.
+- **Software vs GPU 1x in `hd_screen_frame_cost`:** After `S3a`–`S3c`, software 1x (`0.791 ms`) is slightly faster than GPU 1x (`0.845 ms`) on this 8-draw logical workload because `hd_screen_frame_cost` resolves the GPU framebuffer back to CPU memory each frame; on the direct GPU presentation path (0 readbacks), GPU 1x drops to `0.305 ms` and GPU 4x (`960x1280`) runs at `0.658 ms`.
+- **Individual GC pause measurement:** Per-collection safepoint pauses are timed across single-step `SchedulerStep::GarbageCollected` returns (adding ~15 ns of host dispatch overhead, negligible vs 26–116 us sweep duration).
 - **Platform scope:** Numbers above reflect Windows x86_64 + RTX 4050 Vulkan; Android ARM64 hardware smoke methodology is documented in [android/README.md](../android/README.md).

@@ -1,6 +1,6 @@
 # Kilox AI Execution Plan
 
-**Version:** 2.4 (2026-12-13)
+**Version:** 2.5 (2026-12-14)
 
 **Long-term target:** Cross-platform Java ME VM (Desktop, Android/iOS, Console, Web/WASM, Libretro/RetroArch) with a pure **CLDC 1.0/1.1** core and pluggable profiles (**MIDP 2.0/2.1** first, followed by **DoJa/Star** and **WIPI-Java** after MIDP matures; CLDC 8 and native WIPI-C are out of scope).
 
@@ -57,7 +57,7 @@ SOTA Performance & Maintainability Track (sequential in single workspace):
 
 - **Phases 1–3 & Level 3 (`P1.1`–`P1.5`, `P2.1`–`P2.4`, `P3.1`–`P3.5`, `L3.2`–`L3.5`):** Pure CLDC 1.0/1.1 core in `kilox-vm` with pluggable profile hooks; MIDP profile, LCDUI, media, networking, and RMS in `kilox-midp`; disjoint `classlib` JARs (`cldc`, `midp`, `shared-3d`); `kilox-libretro` C ABI v1; `wasm32` and `aarch64-linux-android` cross-checks; Ubuntu CI gate green. See [Architecture](architecture.md) and [Roadmap](roadmap.md).
 - **Phase 4 Shipped (`P4.2a`, `P4.3`, `P4.4`, `P4.5a`, `P4.5c`):** JSR-184 M3G 1.1 & Mascot Capsule V3, Nokia UI 1.0–2.0 (non-OS + multi-touch/gestures), honest MMAPI properties + `MetaDataControl`/`StopTimeControl`, Vodafone v10 & Siemens audio/feedback (`P4.5a`), and sandboxed JSR-75 `FileConnection` (`VirtualFileSystem: Send` + `MemoryVfs`).
-- **Phase 5 Shipped (`P5.1`–`P5.3`):** Release CPU/GPU benchmark baseline ([Benchmarks](benchmarks.md)), two-tier interpreter with uncontended synchronized fast-path parity, and modern save/load state ([`P5.3`](#p53--modern-saveload-state-retro_serialize)).
+- **Phase 5 Shipped (`P5.1`–`P5.3` & `S1`–`S6e`):** Release CPU/GPU/MIDI benchmarks ([Benchmarks](benchmarks.md)), lazy `RegOp` register-tier VM over unified SoA `ThreadStack` and compact `Box<[u64]>` heap, modular tile/fixed-point 3D, batched/zero-copy `wgpu`, wait-free SPSC audio, and modern save/load state ([`P5.3`](#p53--modern-saveload-state-retro_serialize)).
 
 ---
 
@@ -159,7 +159,7 @@ Atomic, single-session increments targeting release throughput, RAM/cache effici
 | `S6b` | Done | Store guest object fields as `ObjectBody::Instance(Box<[u64]>)` in [object.rs](../crates/kilox-vm/src/execution/vm/runtime/state/object.rs) using static `ClassRecord.instance_layout` + precomputed `ref_slots: Box<[u16]>` for `mark.rs`, updating typed helpers across `kilox-vm` and the 12 `kilox-midp` callers. | Static verification (`verify/infer_ops.rs`) guarantees instance fields never store `UninitializedObject`; `0u64` encodes `Null`. Keep snapshot wire format 100% lossless and compatible (`session_snapshot`). Pass `interpreter_parity`, `media_net_rms`, `lcdui`, `--full`, and `bench_baseline`. |
 | `S6c` | Done | Replace per-frame `stack`/`locals` `Vec`s with unified SoA `ThreadStack { vals: Vec<u64>, tags: Vec<u8> }` (`9B/slot`, lossless `SlotTag`) in [value.rs](../crates/kilox-vm/src/execution/vm/runtime/state/value.rs), shrinking `IntFrame` to flat metadata with 2-slot wide operand alignment (`Long`/`Double` + `WideTail`) for true zero-copy calls. | Keep `O(1)` lossless accessors for `interpreter.rs`, `kilox-midp`, `gc/budget.rs`, and `snapshot.rs` (zero snapshot wire schema break). Enforce `try_reserve` bounds (no OOM panic) and active-slot `PartialEq`. Pass `interpreter_parity`, `session_snapshot`, `--full`, and `bench_baseline`. |
 | `S6d` | Done | Replace 184-variant `HotOp` + `peephole.rs` + `hot_loop.rs` with a lazy single-pass symbolic-stack `RegOp` (~95 orthogonal 8-byte ops for methods `<= 255` slots) operating directly on `ThreadStack` (`vals` + `tags`), ratchet down/remove `hot_loop.rs` ceiling in [file_size_guard.py](../tools/file_size_guard.py). | **Hard parity rules:** never absorb prior ops into `Divide`/`Remainder`/`Switch`/`Call` (`step_weight == 1` so `interpreter_parity` `run_hot_burst(1, ...)` stays green); exit cleanly to `interpreter.rs` at `pc_map[reg_pc]` before any mutation when `remaining < step_weight` or validation fails; preserve Track 3 `LeafPattern` + `S6a` CHA/MIC/MRU; achieve ~0 `unreachable!()`. Pass `interpreter_parity`, `--full`, and parity-or-better `bench_baseline`. |
-| `S6e` | Queued | Re-run all 3 release benchmarks (`bench_baseline`, `hd_screen_frame_cost`, `compare_direct_and_logical_presentation_cost`) and update [benchmarks.md](benchmarks.md), [architecture.md](architecture.md), and [roadmap.md](roadmap.md). | Keep docs lean, LF-terminated, zero broken links (`python tools/verify.py --full`). |
+| `S6e` | Done | Re-run all 3 release benchmarks (`bench_baseline`, `hd_screen_frame_cost`, `compare_direct_and_logical_presentation_cost`) and update [benchmarks.md](benchmarks.md), [architecture.md](architecture.md), and [roadmap.md](roadmap.md). | Keep docs lean, LF-terminated, zero broken links (`python tools/verify.py --full`). |
 
 ---
 

@@ -45,9 +45,17 @@ The VM engine sources under `crates/kilox-vm/src/execution/vm/` are grouped by r
 | Directory | Responsibility |
 | --- | --- |
 | `load/` | Class lookup, classlib loading, linking, program preparation, and bytecode verification |
-| `interp/` | Bytecode and dispatch, hot loop, object operations, exceptions, and reflection |
+| `interp/` | Canonical `interpreter.rs`, lazy 8-byte `RegOp` register IR (`reg_ir.rs` + `reg_ir/`), `reg_loop.rs`, object operations, exceptions, and reflection |
 | `runtime/` | VM state, heap and GC, class initialization, monitors, scheduling, and profile contracts |
 | `debug/` | Heap and program inspection, tracing, and diagnostics |
+
+### Execution Engine & Subsystem Architecture
+
+- **`kilox-vm` (Register Tier, Heap & GC):** Methods with `<= 255` slots compile lazily via a single-pass symbolic-stack lowering into compact 8-byte `RegOp` instructions (`reg_ir.rs` + `reg_ir/{op,depth,leaf,lower,lower_alu,lower_mem,lower_dispatch,helpers,ops_extra,ops_misc}.rs`) executed by `reg_loop.rs` over a unified SoA `ThreadStack` (`vals: Vec<u64>`, `tags: Vec<u8>`, 2-slot wide alignment for zero-copy calls); methods with `> 255` slots or slow-path opcodes fall back cleanly to canonical `interpreter.rs` with lock-step parity. Virtual dispatch combines closed-world CHA devirtualization, polymorphic MIC, a 2-slot register MRU object-ID cache, and Track 3 `LeafPattern` inlining. Guest objects store fields as compact `ObjectBody::Instance(Box<[u64]>)` with precomputed `ClassInfo.ref_slots` and reusable bitset `GcScratch` marking.
+- **`kilox-graphics` / `kilox-host` (2D Surface & Blitting):** `Surface` tracks 3-state `SurfaceAlpha` (`Opaque` / `BinaryAlpha` / `Translucent`) to select `copy_from_slice` opaque blits, branchless `BinaryAlpha` blits, bit-exact nearest-integer SWAR `source_over` compositing, and linear rotation loops.
+- **`kilox-3d` (Software 3D):** Modular `raster/{triangle,primitives,fragment,tile,fast}` rasterizer with `ActivePass` buffer reuse, PoT bitmask texture wrapping, incremental `f32` screen-space plane stepping, a hybrid scanline / 4×4 tile half-space rasterizer, and 3 fixed-point fast paths (`OpaqueTextured`, `AlphaBlendedTextured`, `UntexturedGouraud`).
+- **`kilox-wgpu` (GPU 2D/3D):** Dynamic uniform/vertex rings batch consecutive 3D draws into a single pass, immediate 3D renders zero-copy directly onto resident `working` via a lazy `Depth32Float` attachment, static immutable 2D images reuse a bounded LRU GPU sprite cache (`cache_key`), and consecutive `Opaque`/`BinaryAlpha` 2D blits batch as instanced quads (keeping `Translucent` straight-ARGB compositing on bit-exact `source_over.wgsl`).
+- **`kilox-audio` (Real-Time Audio & MIDI):** `MidiSynthConfig` (`default` / `low_spec()`) configures polyphony and effects, `#![forbid(unsafe_code)]` wait-free `AtomicU32` SPSC `ReadyPcm` rings decouple compressed decode from callbacks, and `ActivePcm::mix_into` uses unity-rate and interior-span mixing fast paths.
 
 ## Profile Boundary Target & Remaining Technical Debt
 
