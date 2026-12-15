@@ -458,7 +458,7 @@ impl MethodProgram {
                 }
                 Vec::new()
             }
-            Op::LinkageError | Op::DeferredTrap(_) => Vec::new(),
+            Op::LinkageError(_) | Op::DeferredTrap(_) => Vec::new(),
             Op::Invoke(_)
             | Op::InvokeSpecial(_)
             | Op::InvokeVirtual(_)

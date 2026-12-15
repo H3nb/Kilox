@@ -57,6 +57,8 @@ const ELEMENT_SELECTED: (&[u8], &[u8]) = (
     b"notifyElementSelected",
     b"(Lcom/nokia/mid/ui/CategoryBar;I)V",
 );
+const INVOCATION_LISTENER: &[u8] = b"com/nokia/mid/midlet/InvocationListener";
+const ON_ARGS_UPDATED: (&[u8], &[u8]) = (b"onArgsUpdated", b"()V");
 
 const NOKIA_DISPLAY_STATE_EVENT: u8 = 17;
 const NOKIA_ORIENTATION_EVENT: u8 = 18;
@@ -131,6 +133,9 @@ pub(crate) fn prepare_dispatcher(
     }
     if let Some(listener) = queue.environment.id_for_name(ELEMENT_LISTENER) {
         ui::prepare_listeners(queue, listener, ELEMENT_SELECTED)?;
+    }
+    if let Some(listener) = queue.environment.id_for_name(INVOCATION_LISTENER) {
+        ui::prepare_listeners(queue, listener, ON_ARGS_UPDATED)?;
     }
     Ok(())
 }

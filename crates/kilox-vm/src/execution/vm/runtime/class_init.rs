@@ -186,11 +186,15 @@ pub fn entry_class(program: &IntProgram, frame: &IntFrame) -> Option<ClassId> {
     None
 }
 
-pub fn will_throw_error(machine: &IntMachine, frame: &IntFrame, op: Op) -> bool {
+pub fn erroneous_class(machine: &IntMachine, frame: &IntFrame, op: Op) -> Option<ClassId> {
     entry_class(&machine.program, frame)
         .into_iter()
         .chain(operation_class(&machine.program, op))
-        .any(|class| machine.class_initialization.get(&class) == Some(&Status::Erroneous))
+        .find(|class| machine.class_initialization.get(class) == Some(&Status::Erroneous))
+}
+
+pub fn will_throw_error(machine: &IntMachine, frame: &IntFrame, op: Op) -> bool {
+    erroneous_class(machine, frame, op).is_some()
 }
 
 pub fn fail_frames(
@@ -230,7 +234,17 @@ impl IntMachine {
                 Some(Step::ClassInitializationBlocked(index))
             }
             Status::Erroneous => {
-                Some(self.throw_implicit_exception(ClassId::NoClassDefFoundError, pc, owns_monitor))
+                let name = self
+                    .program
+                    .class_environment
+                    .class(class)
+                    .map(|info| String::from_utf8_lossy(&info.name).into_owned());
+                Some(self.throw_implicit_exception_with_message(
+                    ClassId::NoClassDefFoundError,
+                    name.as_deref(),
+                    pc,
+                    owns_monitor,
+                ))
             }
             Status::Uninitialized => {
                 if self.frames.len().saturating_add(reserved_frames) >= MAX_FRAMES {

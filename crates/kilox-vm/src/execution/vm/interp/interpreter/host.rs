@@ -381,6 +381,21 @@ impl IntMachine {
         }
     }
 
+    /// Decodes a completed throwable's `detailMessage` `String` to UTF-8.
+    pub fn throwable_message_string(&self, id: ObjectId) -> Option<String> {
+        let Value::Object(str_id) = self.throwable_message(id)? else {
+            return None;
+        };
+        let obj = heap_object(&self.objects, str_id)?;
+        if obj.class != ClassId::String || !obj.construction_complete {
+            return None;
+        }
+        let ObjectBody::String { value, .. } = &obj.body else {
+            return None;
+        };
+        Some(String::from_utf16_lossy(value.as_units()))
+    }
+
     /// Inspect a built-in exception's actual class name without exposing a guest `Class` API.
     pub fn exception_class_name(&self, id: ObjectId) -> Option<&'static str> {
         let object = heap_object(&self.objects, id)?;

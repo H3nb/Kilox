@@ -312,7 +312,7 @@ fn op_linkage_error_verifies_and_throws_no_class_def_found_error() {
         instructions: vec![
             Instruction {
                 pc: 0,
-                op: Op::LinkageError,
+                op: Op::LinkageError(0),
             },
             // Catch handler at pc=1 catches NoClassDefFoundError and returns 77.
             Instruction { pc: 1, op: Op::Pop },
@@ -364,7 +364,7 @@ fn op_linkage_error_verifies_and_throws_no_class_def_found_error() {
     let uncaught_method = MethodProgram {
         instructions: vec![Instruction {
             pc: 0,
-            op: Op::LinkageError,
+            op: Op::LinkageError(0),
         }],
         code_len: 1,
         max_stack: 1,
@@ -502,7 +502,7 @@ fn entry_linkage_check_flags_unconditional_failure_but_allows_guarded_paths() {
         mk(
             vec![Instruction {
                 pc: 0,
-                op: Op::LinkageError,
+                op: Op::LinkageError(0),
             }],
             Vec::new(),
         ),
@@ -519,7 +519,7 @@ fn entry_linkage_check_flags_unconditional_failure_but_allows_guarded_paths() {
         vec![
             Instruction {
                 pc: 0,
-                op: Op::LinkageError,
+                op: Op::LinkageError(0),
             },
             Instruction {
                 pc: 1,
@@ -553,7 +553,7 @@ fn entry_linkage_check_flags_unconditional_failure_but_allows_guarded_paths() {
             },
             Instruction {
                 pc: 2,
-                op: Op::LinkageError,
+                op: Op::LinkageError(0),
             },
             Instruction {
                 pc: 3,

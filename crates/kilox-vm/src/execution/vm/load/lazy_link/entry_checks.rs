@@ -74,7 +74,7 @@ fn entry_unconditional_trap(
             return None;
         }
         match inst.op {
-            Op::LinkageError | Op::DeferredTrap(DeferredTrap::LinkageOrVerify) => {
+            Op::LinkageError(_) | Op::DeferredTrap(DeferredTrap::LinkageOrVerify) => {
                 return Some(error(inst.pc, PrepareErrorKind::InvalidClassReference));
             }
             Op::DeferredTrap(DeferredTrap::GuestMidletCreation) => {

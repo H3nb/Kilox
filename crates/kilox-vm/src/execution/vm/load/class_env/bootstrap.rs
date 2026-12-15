@@ -207,9 +207,57 @@ impl super::ClassEnvironment {
             by_name,
             initializers: BTreeMap::new(),
             reflection_factories: BTreeMap::new(),
+            dropped_class_reasons: BTreeMap::new(),
+            linkage_messages: Vec::new(),
+            linkage_message_index: BTreeMap::new(),
         };
         java_thread::register_classes(&mut environment);
         environment
+    }
+
+    pub(crate) fn record_linkage_message(&mut self, msg: String) -> u32 {
+        if let Some(&idx) = self.linkage_message_index.get(&msg) {
+            return idx;
+        }
+        let Ok(next) = u32::try_from(self.linkage_messages.len().saturating_add(1)) else {
+            return 0;
+        };
+        if next == 0 {
+            return 0;
+        }
+        self.linkage_messages.push(msg.clone());
+        self.linkage_message_index.insert(msg, next);
+        next
+    }
+
+    pub(crate) fn record_missing_class(&mut self, name: &[u8]) -> u32 {
+        let msg = if let Some(reason) = self.dropped_class_reasons.get(name) {
+            reason.clone()
+        } else if let Some(inner) = strip_array_component_name(name) {
+            if let Some(reason) = self.dropped_class_reasons.get(inner) {
+                format!("{}: {reason}", String::from_utf8_lossy(name))
+            } else {
+                String::from_utf8_lossy(name).into_owned()
+            }
+        } else {
+            String::from_utf8_lossy(name).into_owned()
+        };
+        self.record_linkage_message(msg)
+    }
+
+    pub(crate) fn record_missing_member(&mut self, owner: &[u8], name: &[u8], desc: &[u8]) -> u32 {
+        let msg = format!(
+            "{}.{}{}",
+            String::from_utf8_lossy(owner),
+            String::from_utf8_lossy(name),
+            String::from_utf8_lossy(desc)
+        );
+        self.record_linkage_message(msg)
+    }
+
+    pub(crate) fn linkage_message(&self, idx: u32) -> Option<&str> {
+        let index = idx.checked_sub(1)? as usize;
+        self.linkage_messages.get(index).map(String::as_str)
     }
 
     pub fn enable_enumeration(&mut self) {
@@ -375,4 +423,14 @@ impl super::ClassEnvironment {
         }
         Ok(())
     }
+}
+
+fn strip_array_component_name(name: &[u8]) -> Option<&[u8]> {
+    let rest = name.strip_prefix(b"[")?;
+    let rest = rest.trim_ascii_start();
+    let trimmed = rest
+        .iter()
+        .position(|&b| b != b'[')
+        .map_or(&[][..], |idx| &rest[idx..]);
+    trimmed.strip_prefix(b"L")?.strip_suffix(b";")
 }

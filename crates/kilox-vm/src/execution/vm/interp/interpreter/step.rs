@@ -177,9 +177,15 @@ impl IntMachine {
         instruction: &Instruction,
         owns_monitor: bool,
     ) -> Result<Option<Step>, ExecutionError> {
-        if instruction.op == Op::LinkageError {
-            return Ok(Some(self.throw_implicit_exception(
+        if let Op::LinkageError(msg_idx) = instruction.op {
+            let msg = self
+                .program
+                .class_environment
+                .linkage_message(msg_idx)
+                .map(str::to_owned);
+            return Ok(Some(self.throw_implicit_exception_with_message(
                 ClassId::NoClassDefFoundError,
+                msg.as_deref(),
                 instruction.pc,
                 owns_monitor,
             )));

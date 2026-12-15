@@ -145,7 +145,7 @@ pub fn rewrite_invoke_static<'bytes>(
     }
     let Some(symbolic_owner) = environment.id_for_name(target_owner) else {
         if midlet {
-            instruction.op = Op::LinkageError;
+            instruction.op = Op::LinkageError(environment.record_missing_class(target_owner));
             return Ok(());
         }
         return Err(error(
@@ -167,7 +167,8 @@ pub fn rewrite_invoke_static<'bytes>(
         resolve_symbolic_method(environment, symbolic_owner, name, descriptor)
     else {
         if midlet {
-            instruction.op = Op::LinkageError;
+            instruction.op =
+                Op::LinkageError(environment.record_missing_member(target_owner, name, descriptor));
             return Ok(());
         }
         return Err(error(instruction.pc, PrepareErrorKind::UnresolvedMethod));
@@ -282,7 +283,7 @@ pub fn rewrite_invoke_special<'bytes>(
     }
     let Some(symbolic_owner) = environment.id_for_name(target_owner_name) else {
         if midlet {
-            instruction.op = Op::LinkageError;
+            instruction.op = Op::LinkageError(environment.record_missing_class(target_owner_name));
             return Ok(());
         }
         return Err(error(
@@ -443,7 +444,11 @@ pub fn rewrite_invoke_special<'bytes>(
                 instruction.pc,
             )?
         } else if midlet {
-            instruction.op = Op::LinkageError;
+            instruction.op = Op::LinkageError(environment.record_missing_member(
+                target_owner_name,
+                name,
+                descriptor,
+            ));
             return Ok(());
         } else {
             return Err(error(instruction.pc, PrepareErrorKind::UnresolvedMethod));
@@ -459,7 +464,11 @@ pub fn rewrite_invoke_special<'bytes>(
             resolve_symbolic_method(environment, symbolic_owner, name, descriptor)
         else {
             if midlet {
-                instruction.op = Op::LinkageError;
+                instruction.op = Op::LinkageError(environment.record_missing_member(
+                    target_owner_name,
+                    name,
+                    descriptor,
+                ));
                 return Ok(());
             }
             return Err(unresolved());

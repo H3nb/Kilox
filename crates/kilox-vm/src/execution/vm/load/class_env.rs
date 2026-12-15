@@ -73,6 +73,9 @@ pub struct ClassEnvironment {
     pub by_name: BTreeMap<Vec<u8>, ClassId>,
     pub initializers: BTreeMap<ClassId, usize>,
     pub reflection_factories: BTreeMap<ClassId, usize>,
+    pub(crate) dropped_class_reasons: BTreeMap<Vec<u8>, String>,
+    pub(crate) linkage_messages: Vec<String>,
+    pub(crate) linkage_message_index: BTreeMap<String, u32>,
 }
 
 pub use lookup::{

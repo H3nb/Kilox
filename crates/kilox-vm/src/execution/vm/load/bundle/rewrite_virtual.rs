@@ -56,7 +56,7 @@ pub fn rewrite_invoke_virtual<'bytes>(
     }
     let Some(symbolic_owner) = environment.id_for_name(target_owner_name) else {
         if midlet {
-            instruction.op = Op::LinkageError;
+            instruction.op = Op::LinkageError(environment.record_missing_class(target_owner_name));
             return Ok(());
         }
         return Err(error(
@@ -129,7 +129,11 @@ pub fn rewrite_invoke_virtual<'bytes>(
     let Some(resolved) = resolve_symbolic_method(environment, symbolic_owner, name, descriptor)
     else {
         if midlet {
-            instruction.op = Op::LinkageError;
+            instruction.op = Op::LinkageError(environment.record_missing_member(
+                target_owner_name,
+                name,
+                descriptor,
+            ));
             return Ok(());
         }
         return Err(error(instruction.pc, PrepareErrorKind::UnresolvedMethod));

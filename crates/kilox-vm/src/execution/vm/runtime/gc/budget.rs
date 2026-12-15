@@ -101,10 +101,27 @@ pub fn allocation_need(
         .get(frame.method)?
         .instructions
         .get(frame.position)?;
-    if machine.has_erroneous_class_init
-        && class_init::will_throw_error(machine, frame, instruction.op)
-    {
-        return Some(AllocationNeed::Object);
+    if machine.has_erroneous_class_init {
+        if let Some(class) = class_init::erroneous_class(machine, frame, instruction.op) {
+            if program
+                .class_environment
+                .class(ClassId::Throwable)
+                .is_some_and(|info| !info.instance_layout.is_empty())
+            {
+                if let Some(info) = program.class_environment.class(class) {
+                    let string_bytes = String::from_utf8_lossy(&info.name)
+                        .encode_utf16()
+                        .count()
+                        .saturating_mul(2);
+                    return Some(AllocationNeed::ArrayStringBatch {
+                        objects: 2,
+                        array_bytes: 0,
+                        string_bytes,
+                    });
+                }
+            }
+            return Some(AllocationNeed::Object);
+        }
     }
     match instruction.op {
         Op::Call(target)
@@ -123,7 +140,24 @@ pub fn allocation_need(
         Op::ProfileCall(id) => machine
             .profile
             .allocation_need(id, machine, stack, frame, services),
-        Op::LinkageError | Op::DeferredTrap(_) => Some(AllocationNeed::Object),
+        Op::LinkageError(idx) => {
+            if program
+                .class_environment
+                .class(ClassId::Throwable)
+                .is_some_and(|info| !info.instance_layout.is_empty())
+            {
+                if let Some(msg) = program.class_environment.linkage_message(idx) {
+                    let string_bytes = msg.encode_utf16().count().saturating_mul(2);
+                    return Some(AllocationNeed::ArrayStringBatch {
+                        objects: 2,
+                        array_bytes: 0,
+                        string_bytes,
+                    });
+                }
+            }
+            Some(AllocationNeed::Object)
+        }
+        Op::DeferredTrap(_) => Some(AllocationNeed::Object),
         Op::GetStatic(field) => program
             .profile_static_text(&program.fields[field])
             .map(|text| AllocationNeed::String(text.len() * 2)),

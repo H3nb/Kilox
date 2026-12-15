@@ -178,25 +178,31 @@ fn ensure_message_field(
     queue: &mut BundleMethodQueue<'_, '_>,
     pc: usize,
 ) -> Result<usize, PrepareError> {
-    let throwable = queue
-        .environment
+    ensure_message_field_in(queue.environment, queue.fields, pc)
+}
+
+pub fn ensure_message_field_in(
+    environment: &mut ClassEnvironment,
+    fields: &mut Vec<FieldProgram>,
+    pc: usize,
+) -> Result<usize, PrepareError> {
+    let throwable = environment
         .class(ClassId::Throwable)
         .ok_or(prepare_invariant(0, "Throwable bootstrap class"))?;
     if let Some(&field) = throwable.instance_layout.first() {
         return Ok(field);
     }
-    if queue.fields.len() >= queue.environment.bundle_limits().fields {
+    if fields.len() >= environment.bundle_limits().fields {
         return Err(error(
             pc,
             PrepareErrorKind::UnsupportedMethod("field count limit"),
         ));
     }
-    queue
-        .fields
+    fields
         .try_reserve(1)
         .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
-    let field = queue.fields.len();
-    queue.fields.push(FieldProgram {
+    let field = fields.len();
+    fields.push(FieldProgram {
         owner: ClassId::Throwable,
         name: b"detailMessage".to_vec(),
         descriptor: b"Ljava/lang/String;".to_vec(),
@@ -206,24 +212,22 @@ fn ensure_message_field(
         is_static: false,
         slot: 0,
     });
-    let owners = queue
-        .environment
+    let owners = environment
         .bootstrap
         .iter()
         .map(|class| class.id)
-        .filter(|&id| queue.environment.is_throwable(id))
+        .filter(|&id| environment.is_throwable(id))
         .collect::<Vec<_>>();
     // The slot is VM-owned and omitted from symbolic guest field resolution.
     for id in owners {
-        let class = queue
-            .environment
+        let class = environment
             .class_mut(id)
             .ok_or(prepare_invariant(0, "bootstrap exception"))?;
         debug_assert!(class.instance_layout.is_empty());
         class.instance_layout.push(field);
         class.instance_field_count = 1;
     }
-    rebuild_instance_layouts(queue.environment, queue.fields)?;
+    rebuild_instance_layouts(environment, fields)?;
     Ok(field)
 }
 

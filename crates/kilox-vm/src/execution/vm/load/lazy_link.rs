@@ -60,7 +60,7 @@ pub fn rewrite_class_constant_op(
                     return Ok(if matches!(op, Op::InstanceOfConstant(_)) {
                         Op::InstanceOfMissing
                     } else {
-                        Op::LinkageError
+                        Op::LinkageError(environment.record_missing_class(name))
                     });
                 }
                 return Err(error(pc, PrepareErrorKind::InvalidClassReference));
@@ -81,7 +81,7 @@ pub fn rewrite_class_constant_op(
             let name = referenced_class_name(class, cp, pc)?;
             let Some(allocated) = environment.id_for_name(name) else {
                 if midlet {
-                    return Ok(Op::LinkageError);
+                    return Ok(Op::LinkageError(environment.record_missing_class(name)));
                 }
                 return Err(error(pc, PrepareErrorKind::InvalidClassReference));
             };
@@ -122,7 +122,7 @@ pub fn rewrite_class_constant_op(
             let name = referenced_class_name(class, cp, pc)?;
             let Some(component) = environment.id_for_name(name) else {
                 if midlet {
-                    return Ok(Op::LinkageError);
+                    return Ok(Op::LinkageError(environment.record_missing_class(name)));
                 }
                 return Err(error(pc, PrepareErrorKind::InvalidClassReference));
             };
@@ -152,7 +152,7 @@ pub fn rewrite_class_constant_op(
             let name = referenced_class_name(class, index, pc)?;
             let Some(target) = environment.id_for_name(name) else {
                 if midlet {
-                    return Ok(Op::LinkageError);
+                    return Ok(Op::LinkageError(environment.record_missing_class(name)));
                 }
                 return Err(error(pc, PrepareErrorKind::InvalidClassReference));
             };

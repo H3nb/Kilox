@@ -26,6 +26,7 @@ pub use super::midlet_types::{
 pub struct LifecycleException {
     pub operation: MidletOperation,
     pub exception_class: Option<String>,
+    pub exception_message: Option<String>,
     pub frames: Vec<crate::execution::ThrowableTraceFrame>,
 }
 
@@ -421,6 +422,7 @@ impl MidletRuntime {
                         .object_class_name(ex)
                         .map(|name| String::from_utf8_lossy(name).into_owned())
                         .or_else(|| scheduler.exception_class_name(ex).map(str::to_owned)),
+                    exception_message: scheduler.throwable_message_string(ex),
                     frames: scheduler
                         .throwable_trace(ex)
                         .unwrap_or_default()

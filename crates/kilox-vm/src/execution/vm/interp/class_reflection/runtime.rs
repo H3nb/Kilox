@@ -222,6 +222,40 @@ impl IntMachine {
                 format!("Class.forName(\"{name_text}\") -> {outcome}"),
             );
         }
+        if matches!(
+            result,
+            Err(StringFault::Guest(ClassId::ClassNotFoundException))
+        ) {
+            let dropped_reason = self
+                .string_value(name_val)
+                .ok()
+                .and_then(|name| {
+                    super::factories::binary_name_to_internal(name.as_units())
+                        .ok()
+                        .flatten()
+                })
+                .and_then(|internal| {
+                    self.program
+                        .class_environment
+                        .dropped_class_reasons
+                        .get(&internal)
+                        .cloned()
+                });
+            if let Some(reason) = dropped_reason {
+                return self.throw_implicit_exception_with_message(
+                    ClassId::ClassNotFoundException,
+                    Some(&reason),
+                    pc,
+                    owns_monitor,
+                );
+            }
+            return self.throw_implicit_exception_with_string_value(
+                ClassId::ClassNotFoundException,
+                matches!(name_val, Value::Object(_)).then_some(name_val),
+                pc,
+                owns_monitor,
+            );
+        }
         self.complete_class_call(current, start, pc, owns_monitor, result)
     }
 

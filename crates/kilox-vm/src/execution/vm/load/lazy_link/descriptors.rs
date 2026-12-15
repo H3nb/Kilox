@@ -2,7 +2,7 @@
 //! Deferred / lazy class filtering, descriptor fallback, and catch-class
 //! resolution helpers for `BundleMode::MidletSession`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::*;
 
@@ -16,15 +16,22 @@ pub fn is_valid_internal_class_name(name: &[u8]) -> bool {
         && !name.windows(2).any(|part| part == b"//")
 }
 
+pub struct FilteredGuestClasses<'a> {
+    pub kept: Vec<ClassFile<'a>>,
+    pub dropped_reasons: BTreeMap<Vec<u8>, String>,
+}
+
 /// Drops non-root guest classes whose superclass or implemented interfaces are
 /// not available in the VM + classlib + guest class set (iterated to a fixed
-/// point so subclasses of dropped adapters are also excluded).
+/// point so subclasses of dropped adapters are also excluded), returning the
+/// linkable guest classes and a deterministic map of dropped class names to
+/// concise root-cause reasons.
 pub fn filter_linkable_guest_classes<'a>(
     guest_classes: &[ClassFile<'a>],
     classlib_classes: &[ClassFile<'a>],
     roots: &[(&[u8], &[u8], &[u8])],
     classlibs: &[ClasslibBundle],
-) -> Result<Vec<ClassFile<'a>>, PrepareError> {
+) -> Result<FilteredGuestClasses<'a>, PrepareError> {
     let mut known: BTreeSet<Vec<u8>> = supported_standard_classes(classlibs)?
         .into_iter()
         .map(String::into_bytes)
@@ -37,6 +44,7 @@ pub fn filter_linkable_guest_classes<'a>(
     let root_names: BTreeSet<&[u8]> = roots.iter().map(|(cls, _, _)| *cls).collect();
 
     let mut keep = vec![true; guest_classes.len()];
+    let mut dropped_reasons: BTreeMap<Vec<u8>, String> = BTreeMap::new();
     loop {
         let mut dropped_any = false;
         for (idx, class) in guest_classes.iter().enumerate() {
@@ -49,29 +57,62 @@ pub fn filter_linkable_guest_classes<'a>(
             if root_names.contains(name) {
                 continue;
             }
-            let missing_super = class.super_class != 0
-                && referenced_class_name(class, class.super_class, 0)
-                    .is_ok_and(|parent| !known.contains(parent));
-            let missing_iface = class.interfaces.iter().any(|&iface_idx| {
-                referenced_class_name(class, iface_idx, 0).is_ok_and(|iface| !known.contains(iface))
-            });
-            if missing_super || missing_iface {
-                keep[idx] = false;
-                known.remove(name);
-                dropped_any = true;
-            }
+            let missing_super = (class.super_class != 0)
+                .then(|| referenced_class_name(class, class.super_class, 0).ok())
+                .flatten()
+                .filter(|parent| !known.contains(*parent));
+            let missing_iface = if missing_super.is_none() {
+                class.interfaces.iter().find_map(|&iface_idx| {
+                    referenced_class_name(class, iface_idx, 0)
+                        .ok()
+                        .filter(|iface| !known.contains(*iface))
+                })
+            } else {
+                None
+            };
+            let reason = if let Some(parent) = missing_super {
+                let class_str = String::from_utf8_lossy(name);
+                if let Some(parent_reason) = dropped_reasons.get(parent) {
+                    format!("{class_str} (extends dropped {parent_reason})")
+                } else {
+                    format!(
+                        "{class_str} (missing superclass {})",
+                        String::from_utf8_lossy(parent)
+                    )
+                }
+            } else if let Some(iface) = missing_iface {
+                let class_str = String::from_utf8_lossy(name);
+                if let Some(iface_reason) = dropped_reasons.get(iface) {
+                    format!("{class_str} (implements dropped {iface_reason})")
+                } else {
+                    format!(
+                        "{class_str} (missing interface {})",
+                        String::from_utf8_lossy(iface)
+                    )
+                }
+            } else {
+                continue;
+            };
+            keep[idx] = false;
+            known.remove(name);
+            dropped_reasons.insert(name.to_vec(), reason);
+            dropped_any = true;
         }
         if !dropped_any {
             break;
         }
     }
 
-    Ok(guest_classes
+    let kept = guest_classes
         .iter()
         .zip(keep)
         .filter(|&(_, kept)| kept)
         .map(|(class, _)| class.clone())
-        .collect())
+        .collect();
+    Ok(FilteredGuestClasses {
+        kept,
+        dropped_reasons,
+    })
 }
 
 pub fn parse_field_descriptor_in_mode(

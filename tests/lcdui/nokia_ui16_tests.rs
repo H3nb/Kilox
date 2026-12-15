@@ -485,3 +485,56 @@ fn nokia_ui_1_6_frame_animator_snapshot_roundtrip_mid_kinetic_scroll() {
     }
     assert_eq!(animator_int(&restored, b"callbackCount"), final_count);
 }
+
+#[test]
+fn nokia_midlet_invocation_manager_and_listener_roundtrip() {
+    let mut archive = rawzip::ZipArchiveWriter::new(Vec::new());
+    let manifest = b"Manifest-Version: 1.0\n\
+        MIDlet-Name: Nokia MIDlet Invocation Probe\n\
+        MIDlet-Version: 1.0\n\
+        MIDlet-Vendor: Kilox Tests\n\
+        MicroEdition-Configuration: CLDC-1.1\n\
+        MicroEdition-Profile: MIDP-2.0\n\
+        MIDlet-1: Nokia MIDlet Invocation Probe, , NokiaMidletInvocationProbe\n\n";
+    for (name, payload) in [
+        ("META-INF/MANIFEST.MF", manifest.as_slice()),
+        (
+            "NokiaMidletInvocationProbe.class",
+            include_bytes!("../fixtures/compiled/NokiaMidletInvocationProbe.class").as_slice(),
+        ),
+    ] {
+        let (entry, config) = archive.new_file(name).start().unwrap();
+        let mut writer = config.wrap(entry);
+        writer.write_all(payload).unwrap();
+        let (entry, descriptor) = writer.finish().unwrap();
+        entry.finish(descriptor).unwrap();
+    }
+    let jar = archive.finish().unwrap();
+    let mut vm = MidletRuntime::new_from_package(
+        &jar,
+        None,
+        1,
+        Surface::new(240, 320, 0xff00_0000).unwrap(),
+    )
+    .unwrap();
+    vm.run(100_000).unwrap();
+    vm.request_start().unwrap();
+    vm.run(100_000).unwrap();
+    assert_eq!(vm.state(), Some(MidletState::Active));
+
+    let read = |field: &[u8]| match vm.session().scheduler().static_field_for_class(
+        b"NokiaMidletInvocationProbe",
+        field,
+        b"I",
+    ) {
+        Some(Value::Int(v)) => v,
+        other => panic!(
+            "unexpected value for {}: {other:?}",
+            String::from_utf8_lossy(field)
+        ),
+    };
+    assert_eq!(read(b"initialNullOk"), 1);
+    assert_eq!(read(b"registeredSameOk"), 1);
+    assert_eq!(read(b"callbackCount"), 1);
+    assert_eq!(read(b"clearedNullOk"), 1);
+}

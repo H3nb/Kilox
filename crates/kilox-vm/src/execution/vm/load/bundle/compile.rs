@@ -295,7 +295,8 @@ fn rewrite_constant_or_field<'bytes>(
                     let name = referenced_class_name(class, cp, instruction.pc)?;
                     let Some(target) = environment.id_for_name(name) else {
                         if midlet {
-                            instruction.op = Op::LinkageError;
+                            instruction.op =
+                                Op::LinkageError(environment.record_missing_class(name));
                             return Ok(());
                         }
                         return Err(error(
@@ -365,7 +366,8 @@ fn rewrite_constant_or_field<'bytes>(
             }
             let Some(field_owner) = environment.id_for_name(field_owner_name) else {
                 if midlet {
-                    instruction.op = Op::LinkageError;
+                    instruction.op =
+                        Op::LinkageError(environment.record_missing_class(field_owner_name));
                     return Ok(());
                 }
                 return Err(error(
@@ -410,7 +412,11 @@ fn rewrite_constant_or_field<'bytes>(
                             return Ok(());
                         }
                         if midlet {
-                            instruction.op = Op::LinkageError;
+                            instruction.op = Op::LinkageError(environment.record_missing_member(
+                                field_owner_name,
+                                name,
+                                descriptor,
+                            ));
                             return Ok(());
                         }
                         return Err(error(instruction.pc, PrepareErrorKind::UnresolvedField));

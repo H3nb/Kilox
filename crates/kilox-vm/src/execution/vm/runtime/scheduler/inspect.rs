@@ -266,6 +266,11 @@ impl SchedulerMachine {
         self.engine.throwable_trace(self.object_id(handle)?)
     }
 
+    pub fn throwable_message_string(&self, handle: HostObjectHandle) -> Option<String> {
+        self.engine
+            .throwable_message_string(self.object_id(handle)?)
+    }
+
     pub fn exception_class_name(&self, handle: HostObjectHandle) -> Option<&'static str> {
         self.engine.exception_class_name(self.object_id(handle)?)
     }

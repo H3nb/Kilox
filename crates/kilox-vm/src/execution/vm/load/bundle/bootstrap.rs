@@ -10,6 +10,7 @@ pub fn prepare_bundle_program_inner(
     roots: &[(&[u8], &[u8], &[u8])],
     callbacks: &[CallbackEntry<'_>],
     mode: BundleMode,
+    dropped_class_reasons: BTreeMap<Vec<u8>, String>,
 ) -> Result<IntProgram, PrepareError> {
     const ACC_PUBLIC: u16 = 0x0001;
     const ACC_STATIC: u16 = 0x0008;
@@ -41,6 +42,7 @@ pub fn prepare_bundle_program_inner(
             midlet,
             &mut string_literals,
         )?;
+    environment.dropped_class_reasons = dropped_class_reasons;
     let thread_referenced = java_thread::thread_class_referenced_in_bundle(class_files)
         || environment
             .users
@@ -261,6 +263,18 @@ pub fn prepare_bundle_program_inner(
             reflective_initializers_prepared,
         };
         compile_queued_methods(&mut state)?;
+    }
+    let has_for_name = methods.iter().flatten().any(|method| {
+        method
+            .instructions
+            .iter()
+            .any(|inst| inst.op == Op::ClassCall(ClassCall::ForName))
+    });
+    if !environment.linkage_messages.is_empty()
+        || has_for_name
+        || (midlet && !environment.initializers.is_empty())
+    {
+        checked_exception::ensure_message_field_in(&mut environment, &mut fields, 0)?;
     }
     refresh_ref_slots(&mut environment, &fields)?;
     CallSiteProgram::finalize_monomorphic_targets(&mut call_sites, &environment);

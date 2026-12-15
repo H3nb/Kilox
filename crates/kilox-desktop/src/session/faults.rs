@@ -44,10 +44,18 @@ pub(crate) fn lifecycle_fault(runtime: &MidletRuntime) -> Option<FaultSummary> {
         .map(|frame| format_frame(scheduler, frame.method_id(), frame.pc()))
         .collect();
     let class = cause.exception_class.as_deref().unwrap_or("<unknown>");
+    let detail = cause
+        .exception_message
+        .as_deref()
+        .filter(|msg| !msg.is_empty());
+    let message = match detail {
+        Some(detail) => format!("MIDlet {phase} failed: {class}: {detail}"),
+        None => format!("MIDlet {phase} failed: {class}"),
+    };
     Some(FaultSummary {
-        message: format!("MIDlet {phase} failed: {class}"),
+        message,
         exception_class: cause.exception_class.clone(),
-        exception_message: None,
+        exception_message: cause.exception_message.clone(),
         top_frame: stack_trace.first().cloned(),
         stack_trace,
     })
@@ -81,17 +89,21 @@ pub fn extract_fault_summary(
                     .or_else(|| scheduler.exception_class_name(ex).map(str::to_owned))
                     .unwrap_or_else(|| "<unknown>".to_owned()),
             );
-            if let Some(detail) = runtime.inspect_object(ex.logical_id(), 0, 0) {
-                for field in &detail.fields {
-                    if field.name == "detailMessage" || field.name == "message" {
-                        if let kilox::execution::InspectedValue::ObjectRef { object_id, .. } =
-                            field.value
-                        {
-                            if let Some(str_obj) = runtime.inspect_object(object_id, 0, 0) {
-                                exception_message = str_obj.string_value;
+            exception_message = scheduler.throwable_message_string(ex);
+            if exception_message.is_none() {
+                if let Some(detail) = runtime.inspect_object(ex.logical_id(), 0, 0) {
+                    for field in &detail.fields {
+                        if field.name == "detailMessage" || field.name == "message" {
+                            if let kilox::execution::InspectedValue::ObjectRef {
+                                object_id, ..
+                            } = field.value
+                            {
+                                if let Some(str_obj) = runtime.inspect_object(object_id, 0, 0) {
+                                    exception_message = str_obj.string_value;
+                                }
                             }
+                            break;
                         }
-                        break;
                     }
                 }
             }
@@ -129,6 +141,9 @@ pub fn extract_fault_summary(
 }
 
 pub fn format_runtime_error(phase: &str, err: &MidletError, runtime: &MidletRuntime) -> String {
+    if let Some(fault) = lifecycle_fault(runtime) {
+        return fault.message;
+    }
     let mut msg = format!("{phase}: {err:?}");
     if let Some(detail) = kilox::execution::last_runtime_error_detail() {
         msg.push_str(&format!("\nDetail: {detail}"));
@@ -154,6 +169,8 @@ pub fn format_runtime_error(phase: &str, err: &MidletError, runtime: &MidletRunt
                 .map(|b| String::from_utf8_lossy(b).into_owned())
                 .or_else(|| scheduler.exception_class_name(ex).map(str::to_string))
                 .unwrap_or_else(|| "<unknown>".to_string());
+            let detail = scheduler.throwable_message_string(ex);
+            let detail = detail.as_deref().filter(|msg| !msg.is_empty());
             let top = scheduler
                 .throwable_trace(ex)
                 .and_then(|t| t.last())
@@ -168,11 +185,18 @@ pub fn format_runtime_error(phase: &str, err: &MidletError, runtime: &MidletRunt
                     String::from_utf8_lossy(desc),
                 ))
             });
-            msg.push_str(&format!(
-                "\nUncaught(thread={tid}, root={}): {class_name} at {}",
-                root.as_deref().unwrap_or("?"),
-                top.as_deref().unwrap_or("?"),
-            ));
+            match detail {
+                Some(detail) => msg.push_str(&format!(
+                    "\nUncaught(thread={tid}, root={}): {class_name}: {detail} at {}",
+                    root.as_deref().unwrap_or("?"),
+                    top.as_deref().unwrap_or("?"),
+                )),
+                None => msg.push_str(&format!(
+                    "\nUncaught(thread={tid}, root={}): {class_name} at {}",
+                    root.as_deref().unwrap_or("?"),
+                    top.as_deref().unwrap_or("?"),
+                )),
+            }
         }
     }
     msg

@@ -363,3 +363,176 @@ fn desktop_icons_keep_portrait_artwork_alpha_and_unambiguous_names() {
     let icon = decode_jar_icon(&archive, &metadata_from_archive(&archive)).unwrap();
     assert_eq!((icon.width, icon.height), (48, 64));
 }
+
+#[test]
+fn lifecycle_exception_and_fault_summary_include_linkage_detail_message() {
+    let encode_class =
+        |this_name: &str, super_name: &str, iface: Option<&str>, start_target: Option<&str>| {
+            let mut cp: Vec<Vec<u8>> = Vec::new();
+            let push_utf8 = |cp: &mut Vec<Vec<u8>>, s: &str| -> u16 {
+                let mut e = vec![1u8];
+                e.extend_from_slice(&(s.len() as u16).to_be_bytes());
+                e.extend_from_slice(s.as_bytes());
+                cp.push(e);
+                cp.len() as u16
+            };
+            let push_class = |cp: &mut Vec<Vec<u8>>, s: &str| -> u16 {
+                let n = push_utf8(cp, s);
+                let mut e = vec![7u8];
+                e.extend_from_slice(&n.to_be_bytes());
+                cp.push(e);
+                cp.len() as u16
+            };
+            let push_nat = |cp: &mut Vec<Vec<u8>>, n: &str, d: &str| -> u16 {
+                let ni = push_utf8(cp, n);
+                let di = push_utf8(cp, d);
+                let mut e = vec![12u8];
+                e.extend_from_slice(&ni.to_be_bytes());
+                e.extend_from_slice(&di.to_be_bytes());
+                cp.push(e);
+                cp.len() as u16
+            };
+            let push_mref = |cp: &mut Vec<Vec<u8>>, cls: u16, n: &str, d: &str| -> u16 {
+                let nat = push_nat(cp, n, d);
+                let mut e = vec![10u8];
+                e.extend_from_slice(&cls.to_be_bytes());
+                e.extend_from_slice(&nat.to_be_bytes());
+                cp.push(e);
+                cp.len() as u16
+            };
+            let push_fref = |cp: &mut Vec<Vec<u8>>, cls: u16, n: &str, d: &str| -> u16 {
+                let nat = push_nat(cp, n, d);
+                let mut e = vec![9u8];
+                e.extend_from_slice(&cls.to_be_bytes());
+                e.extend_from_slice(&nat.to_be_bytes());
+                cp.push(e);
+                cp.len() as u16
+            };
+            let this_cls = push_class(&mut cp, this_name);
+            let super_cls = push_class(&mut cp, super_name);
+            let super_init = push_mref(&mut cp, super_cls, "<init>", "()V");
+            let code_attr = push_utf8(&mut cp, "Code");
+            let init_name = push_utf8(&mut cp, "<init>");
+            let void_desc = push_utf8(&mut cp, "()V");
+            let iface_idx = iface.map(|i| push_class(&mut cp, i));
+
+            let mut fields_out = Vec::new();
+            let mut field_count = 0u16;
+            let mut methods: Vec<(u16, u16, u16, u16, u16, Vec<u8>)> = vec![(
+                0x0001,
+                init_name,
+                void_desc,
+                1,
+                1,
+                vec![0x2a, 0xb7, (super_init >> 8) as u8, super_init as u8, 0xb1],
+            )];
+            if let Some(target) = start_target {
+                let g_name = push_utf8(&mut cp, "g");
+                let i_desc = push_utf8(&mut cp, "I");
+                fields_out.extend_from_slice(&0x0009u16.to_be_bytes());
+                fields_out.extend_from_slice(&g_name.to_be_bytes());
+                fields_out.extend_from_slice(&i_desc.to_be_bytes());
+                fields_out.extend_from_slice(&0u16.to_be_bytes());
+                field_count = 1;
+                let g_ref = push_fref(&mut cp, this_cls, "g", "I");
+                let target_cls = push_class(&mut cp, target);
+                let start_name = push_utf8(&mut cp, "startApp");
+                let pause_name = push_utf8(&mut cp, "pauseApp");
+                let destroy_name = push_utf8(&mut cp, "destroyApp");
+                let bool_void = push_utf8(&mut cp, "(Z)V");
+                let mut start_code = vec![0xb2];
+                start_code.extend_from_slice(&g_ref.to_be_bytes());
+                start_code.extend_from_slice(&[0x9a, 0x00, 0x07, 0xbb]);
+                start_code.extend_from_slice(&target_cls.to_be_bytes());
+                start_code.extend_from_slice(&[0x57, 0xb1]);
+                methods.push((0x0004, start_name, void_desc, 2, 1, start_code));
+                methods.push((0x0004, pause_name, void_desc, 0, 1, vec![0xb1]));
+                methods.push((0x0004, destroy_name, bool_void, 0, 2, vec![0xb1]));
+            }
+
+            let mut out = Vec::new();
+            out.extend_from_slice(&0xCAFE_BABEu32.to_be_bytes());
+            out.extend_from_slice(&0u16.to_be_bytes());
+            out.extend_from_slice(&47u16.to_be_bytes());
+            out.extend_from_slice(&((cp.len() + 1) as u16).to_be_bytes());
+            for entry in cp {
+                out.extend_from_slice(&entry);
+            }
+            out.extend_from_slice(&0x0021u16.to_be_bytes());
+            out.extend_from_slice(&this_cls.to_be_bytes());
+            out.extend_from_slice(&super_cls.to_be_bytes());
+            if let Some(idx) = iface_idx {
+                out.extend_from_slice(&1u16.to_be_bytes());
+                out.extend_from_slice(&idx.to_be_bytes());
+            } else {
+                out.extend_from_slice(&0u16.to_be_bytes());
+            }
+            out.extend_from_slice(&field_count.to_be_bytes());
+            out.extend_from_slice(&fields_out);
+            out.extend_from_slice(&(methods.len() as u16).to_be_bytes());
+            for (flags, name, desc, max_stack, max_locals, code) in methods {
+                out.extend_from_slice(&flags.to_be_bytes());
+                out.extend_from_slice(&name.to_be_bytes());
+                out.extend_from_slice(&desc.to_be_bytes());
+                out.extend_from_slice(&1u16.to_be_bytes()); // Code attr
+                out.extend_from_slice(&code_attr.to_be_bytes());
+                out.extend_from_slice(&((12 + code.len()) as u32).to_be_bytes());
+                out.extend_from_slice(&max_stack.to_be_bytes());
+                out.extend_from_slice(&max_locals.to_be_bytes());
+                out.extend_from_slice(&(code.len() as u32).to_be_bytes());
+                out.extend_from_slice(&code);
+                out.extend_from_slice(&0u16.to_be_bytes()); // exceptions
+                out.extend_from_slice(&0u16.to_be_bytes()); // code attrs
+            }
+            out.extend_from_slice(&0u16.to_be_bytes()); // class attrs
+            out
+        };
+
+    let midlet_bytes = encode_class(
+        "LinkageFaultMidlet",
+        "javax/microedition/midlet/MIDlet",
+        None,
+        Some("Code"),
+    );
+    let dropped_bytes = encode_class(
+        "Code",
+        "java/lang/Object",
+        Some("com/vendor/MissingListener"),
+        None,
+    );
+    let jar = stored_zip(&[
+        ("LinkageFaultMidlet.class", &midlet_bytes),
+        ("Code.class", &dropped_bytes),
+    ]);
+    let mut runtime = MidletRuntime::new(
+        &jar,
+        b"LinkageFaultMidlet",
+        Surface::new(32, 32, 0).unwrap(),
+    )
+    .expect("midlet opens");
+
+    let fault = boot_midlet_detailed(&mut runtime, 50_000, 0).unwrap_err();
+    let expected_detail = "Code (missing interface com/vendor/MissingListener)";
+    let expected_msg =
+        format!("MIDlet startApp() failed: java/lang/NoClassDefFoundError: {expected_detail}");
+    let cause = runtime
+        .lifecycle_exception()
+        .expect("lifecycle exception recorded");
+    assert_eq!(
+        cause.exception_class.as_deref(),
+        Some("java/lang/NoClassDefFoundError")
+    );
+    assert_eq!(cause.exception_message.as_deref(), Some(expected_detail));
+    assert_eq!(
+        fault.exception_class.as_deref(),
+        Some("java/lang/NoClassDefFoundError")
+    );
+    assert_eq!(fault.exception_message.as_deref(), Some(expected_detail));
+    assert_eq!(fault.message, expected_msg);
+
+    let err = runtime.run(1).unwrap_err();
+    assert_eq!(
+        format_runtime_error("MIDlet stopped with fault", &err, &runtime),
+        expected_msg
+    );
+}

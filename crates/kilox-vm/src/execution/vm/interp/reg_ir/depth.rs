@@ -35,7 +35,7 @@ fn op_slot_effect(program: &IntProgram, op: Op) -> Option<(usize, usize)> {
         | Op::StringInit(_)
         | Op::ThreadInit(_)
         | Op::ReturnVoid
-        | Op::LinkageError
+        | Op::LinkageError(_)
         | Op::DeferredTrap(_) => (0, 0),
 
         Op::Push(_)
@@ -368,7 +368,7 @@ pub(super) fn analyze_method(program: &IntProgram, method: &MethodProgram) -> Op
             | Op::ReturnReference
             | Op::ReturnVoid
             | Op::Throw
-            | Op::LinkageError
+            | Op::LinkageError(_)
             | Op::DeferredTrap(_) => {}
             Op::Goto(t) => push_edge(t, next_u8, &mut depths, &mut worklist)?,
             Op::CompareBranch(_, t)

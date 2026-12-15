@@ -308,7 +308,7 @@ pub enum Op {
     CheckCast(ClassId),
     InstanceOf(ClassId),
     InstanceOfMissing,
-    LinkageError,
+    LinkageError(u32),
     DeferredTrap(DeferredTrap),
 }
 

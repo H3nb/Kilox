@@ -342,11 +342,19 @@ pub fn capture_telemetry(runtime: &MidletRuntime) -> TelemetrySnapshot {
             continue;
         }
         let uncaught_exception = scheduler.thread_uncaught_exception(id).map(|exception| {
-            scheduler
+            let class = scheduler
                 .object_class_name(exception)
                 .map(|b| String::from_utf8_lossy(b).into_owned())
                 .or_else(|| scheduler.exception_class_name(exception).map(str::to_owned))
-                .unwrap_or_else(|| "<unknown>".to_owned())
+                .unwrap_or_else(|| "<unknown>".to_owned());
+            match scheduler
+                .throwable_message_string(exception)
+                .as_deref()
+                .filter(|msg| !msg.is_empty())
+            {
+                Some(detail) => format!("{class}: {detail}"),
+                None => class,
+            }
         });
         let depth = scheduler.thread_frames(id).map_or(0, <[_]>::len);
         let mut stack_frames = Vec::new();

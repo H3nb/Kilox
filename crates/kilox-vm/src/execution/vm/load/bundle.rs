@@ -81,13 +81,16 @@ pub fn prepare_bundle_program_with_classlibs(
         parsed_classlib.push(parsed);
     }
     let filtered_guests;
+    let mut dropped_class_reasons = BTreeMap::new();
     let guests: &[ClassFile<'_>] = if mode == BundleMode::MidletSession {
-        filtered_guests = lazy_link::filter_linkable_guest_classes(
+        let filtered = lazy_link::filter_linkable_guest_classes(
             class_files,
             &parsed_classlib,
             roots,
             classlibs,
         )?;
+        filtered_guests = filtered.kept;
+        dropped_class_reasons = filtered.dropped_reasons;
         &filtered_guests
     } else {
         class_files
@@ -103,7 +106,15 @@ pub fn prepare_bundle_program_with_classlibs(
             .collect::<Vec<_>>();
         &all_classes
     };
-    bootstrap::prepare_bundle_program_inner(profile, classes, guests.len(), roots, callbacks, mode)
+    bootstrap::prepare_bundle_program_inner(
+        profile,
+        classes,
+        guests.len(),
+        roots,
+        callbacks,
+        mode,
+        dropped_class_reasons,
+    )
 }
 
 #[cfg(test)]

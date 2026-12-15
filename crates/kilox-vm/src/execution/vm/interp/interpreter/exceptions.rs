@@ -81,9 +81,58 @@ impl IntMachine {
             .collect()
     }
 
+    fn throwable_detail_slot(&self) -> Option<usize> {
+        self.program
+            .class_environment
+            .class(ClassId::Throwable)
+            .and_then(|class| class.instance_layout.first())
+            .and_then(|&field_id| self.program.fields.get(field_id))
+            .map(|field| field.slot)
+    }
+
+    fn try_allocate_detail_string(&mut self, text: &str) -> Option<ObjectId> {
+        self.throwable_detail_slot()?;
+        let mut units = Vec::new();
+        units.try_reserve(text.len()).ok()?;
+        units.extend(text.encode_utf16());
+        let java_str = JavaString::from_owned_units(units).ok()?;
+        self.allocate_string(java_str, false).ok()
+    }
+
     pub fn throw_implicit_exception(
         &mut self,
         class: ClassId,
+        fault_pc: usize,
+        owns_monitor: bool,
+    ) -> Step {
+        self.throw_implicit_exception_with_string_value(class, None, fault_pc, owns_monitor)
+    }
+
+    pub fn throw_implicit_exception_with_message(
+        &mut self,
+        class: ClassId,
+        message: Option<&str>,
+        fault_pc: usize,
+        owns_monitor: bool,
+    ) -> Step {
+        self.throw_implicit_exception_inner(class, message, None, fault_pc, owns_monitor)
+    }
+
+    pub fn throw_implicit_exception_with_string_value(
+        &mut self,
+        class: ClassId,
+        message: Option<Value>,
+        fault_pc: usize,
+        owns_monitor: bool,
+    ) -> Step {
+        self.throw_implicit_exception_inner(class, None, message, fault_pc, owns_monitor)
+    }
+
+    fn throw_implicit_exception_inner(
+        &mut self,
+        class: ClassId,
+        message_text: Option<&str>,
+        message_value: Option<Value>,
         fault_pc: usize,
         owns_monitor: bool,
     ) -> Step {
@@ -113,11 +162,26 @@ impl IntMachine {
                 return Step::Failed(reason);
             }
         };
-        let Some(object) = self.objects.last_mut() else {
+        // Allocate optional detail message after the exception record so heap
+        // pressure falls back to `null` rather than failing the guest throw.
+        let detail_slot = self.throwable_detail_slot();
+        let detail_id = if detail_slot.is_some() {
+            match (message_value, message_text) {
+                (Some(Value::Object(str_id)), _) => Some(str_id),
+                (_, Some(text)) => self.try_allocate_detail_string(text),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let Some(object) = heap_object_mut(&mut self.objects, id) else {
             return self.fail_step(ExecutionError::InternalInvariant(
                 "allocated exception is absent",
             ));
         };
+        if let (Some(slot), Some(str_id)) = (detail_slot, detail_id) {
+            object.set_instance_ref(slot, Some(str_id));
+        }
         object.construction_complete = true;
         object.throwable_trace = Some(trace);
         self.dispatch_throw(id, fault_pc, owns_monitor)

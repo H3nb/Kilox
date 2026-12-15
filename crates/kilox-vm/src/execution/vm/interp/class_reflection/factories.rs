@@ -387,6 +387,26 @@ pub fn allocation_need(
 ) -> AllocationNeed {
     let environment = &machine.program.class_environment;
     match call {
+        ClassCall::ForName => {
+            if environment
+                .class(ClassId::Throwable)
+                .is_some_and(|class| !class.instance_layout.is_empty())
+            {
+                if let Some(reason) = stack
+                    .peek_top(frame)
+                    .and_then(|value| machine.string_value(value).ok())
+                    .and_then(|name| binary_name_to_internal(name.as_units()).ok().flatten())
+                    .and_then(|internal| environment.dropped_class_reasons.get(&internal))
+                {
+                    return AllocationNeed::ArrayStringBatch {
+                        objects: 2,
+                        array_bytes: 0,
+                        string_bytes: reason.encode_utf16().count().saturating_mul(2),
+                    };
+                }
+            }
+            AllocationNeed::Object
+        }
         ClassCall::GetName | ClassCall::ToString => {
             let bytes = stack
                 .peek_top(frame)
