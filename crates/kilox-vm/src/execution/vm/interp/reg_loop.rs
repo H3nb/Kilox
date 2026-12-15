@@ -14,13 +14,17 @@ use super::hot_helpers::{
 use super::reg_ir::helpers::{
     exec_aload_ref_inline, exec_array_copy_inline, exec_astore_byte_inline, exec_astore_int_inline,
     exec_get_field_inline, exec_put_field_prim_inline, exec_string_char_at_inline,
-    exec_string_get_chars_inline, exec_string_length_inline, write_int_reg, write_word_reg,
-    TAG_EMPTY, TAG_INT, TAG_NULL, TAG_OBJ, TAG_WIDE_TAIL,
+    exec_string_get_chars_inline, exec_string_length_inline, write_int_reg, write_wide_reg,
+    write_word_reg, TAG_EMPTY, TAG_INT, TAG_LONG, TAG_NULL, TAG_OBJ, TAG_WIDE_TAIL,
+};
+use super::reg_ir::ops_extra::exec_long_op;
+use super::reg_ir::ops_misc::{
+    exec_aload_other_fast, exec_astore_other_fast, exec_rare_reg_op, exec_static_op_inline,
 };
 use super::reg_ir::{self, FastReturnKind, IntUnaryOp, RegOp, NO_INIT_CLASS, NO_REG_PC};
 use super::{
-    decode_int_field, decode_slot_value, encode_int_field, uses_implicit_monitor, IntFrame,
-    IntMachine, ObjectId, SlotTag, Value, MAX_FRAMES,
+    decode_int_field, decode_slot_value, encode_int_field, encode_long_field,
+    uses_implicit_monitor, IntFrame, IntMachine, ObjectId, SlotTag, Value, MAX_FRAMES,
 };
 
 #[inline(always)]
@@ -84,10 +88,8 @@ impl IntMachine {
             0
         };
         let mut obj_cache = ObjIdxCache::new();
-        let mut resume_reg_pc: Option<usize> = None;
 
         'method_loop: while remaining > 0 && self.incomplete_clean {
-            let resume = resume_reg_pc.take();
             let current = self.frames.len() - 1;
             let f = self.frames[current];
             let (method_id, pos, base, stack_base, abs_sp) =
@@ -110,17 +112,13 @@ impl IntMachine {
             let Some(reg) = compiled.reg.as_ref() else {
                 break 'method_loop;
             };
-            let mut reg_pc = if let Some(r) = resume {
-                r
-            } else {
-                let Some(&reg_pc_u16) = reg.pc_to_reg.get(pos) else {
-                    break 'method_loop;
-                };
-                if reg_pc_u16 == NO_REG_PC {
-                    break 'method_loop;
-                }
-                reg_pc_u16 as usize
+            let Some(&reg_pc_u16) = reg.pc_to_reg.get(pos) else {
+                break 'method_loop;
             };
+            if reg_pc_u16 == NO_REG_PC {
+                break 'method_loop;
+            }
+            let mut reg_pc = reg_pc_u16 as usize;
             let ops_len = reg.ops.len();
             if reg_pc >= ops_len
                 || reg.step_weights.len() != ops_len
@@ -133,12 +131,17 @@ impl IntMachine {
 
             let ops = reg.ops.as_ref();
             let step_weights = reg.step_weights.as_ref();
+            let wide_consts = reg.wide_consts.as_ref();
             let class_env = &program.class_environment;
             let call_site_ic = self.call_site_ic.as_mut_slice();
             let oc = &mut obj_cache;
             let return_kind = compiled.return_kind;
             let user_class_initialized = self.user_class_initialized.as_slice();
-            let frame = &mut self.frames[current];
+            let static_fields = self.static_fields.as_mut_slice();
+            let literal_string_ids = self.literal_string_ids.as_slice();
+            let outer_frames = &self.frames[..current];
+            let invocation_receiver = f.invocation_receiver;
+            let has_synchronized_methods = self.has_synchronized_methods;
             let objects = &mut self.objects;
             let incomplete_clean = &mut self.incomplete_clean;
             let mut clean = true;
@@ -161,6 +164,36 @@ impl IntMachine {
                     )
                 };
             }
+            macro_rules! set_word {
+                ($dst:expr, $raw:expr, $tag:expr) => {
+                    write_word_reg(
+                        vals,
+                        tags,
+                        local_end,
+                        $dst as usize,
+                        $raw,
+                        $tag,
+                        check_incomplete,
+                        objects,
+                        &mut clean,
+                    )
+                };
+            }
+            macro_rules! set_wide {
+                ($dst:expr, $raw:expr, $tag:expr) => {
+                    write_wide_reg(
+                        vals,
+                        tags,
+                        local_end,
+                        $dst as usize,
+                        $raw,
+                        $tag,
+                        check_incomplete,
+                        objects,
+                        &mut clean,
+                    )
+                };
+            }
             macro_rules! step_ok {
                 ($ok:expr, $w:expr) => {{
                     if !$ok {
@@ -169,6 +202,21 @@ impl IntMachine {
                     reg_pc += 1;
                     remaining -= $w;
                 }};
+            }
+            macro_rules! step_obj {
+                ($w:expr, $f:ident($($arg:expr),*)) => {
+                    step_ok!($f($($arg,)* objects, oc, vals, tags, local_end, check_incomplete, &mut clean), $w)
+                };
+            }
+            macro_rules! step_reg {
+                ($w:expr, $f:ident($($arg:expr),*)) => {
+                    step_ok!($f($($arg,)* vals, tags, local_end, check_incomplete, objects, &mut clean), $w)
+                };
+            }
+            macro_rules! step_store {
+                ($w:expr, $f:ident($($arg:expr),*)) => {
+                    step_ok!($f($($arg,)* objects, oc, vals, tags), $w)
+                };
             }
             macro_rules! int_bin {
                 ($dst:expr, $lhs:expr, $rhs:expr, $w:expr, |$a:ident, $b:ident| $body:expr) => {{
@@ -213,17 +261,7 @@ impl IntMachine {
                         remaining -= weight;
                     }
                     RegOp::LoadNull { dst } => {
-                        write_word_reg(
-                            vals,
-                            tags,
-                            local_end,
-                            dst as usize,
-                            0,
-                            TAG_NULL,
-                            check_incomplete,
-                            objects,
-                            &mut clean,
-                        );
+                        set_word!(dst, 0, TAG_NULL);
                         reg_pc += 1;
                         remaining -= weight;
                     }
@@ -234,17 +272,7 @@ impl IntMachine {
                         if t == TAG_EMPTY || t == TAG_WIDE_TAIL || SlotTag::is_wide_head(t) {
                             break;
                         }
-                        write_word_reg(
-                            vals,
-                            tags,
-                            local_end,
-                            dst as usize,
-                            vals[s],
-                            t,
-                            check_incomplete,
-                            objects,
-                            &mut clean,
-                        );
+                        set_word!(dst, vals[s], t);
                         reg_pc += 1;
                         remaining -= weight;
                     }
@@ -490,29 +518,15 @@ impl IntMachine {
                         reg_pc += 1;
                         remaining -= weight;
                     }
-                    RegOp::ALoadRef { dst, arr, idx } => step_ok!(
-                        exec_aload_ref_inline(
-                            dst,
-                            arr,
-                            idx,
-                            objects,
-                            oc,
-                            vals,
-                            tags,
-                            local_end,
-                            check_incomplete,
-                            &mut clean
-                        ),
-                        weight
-                    ),
-                    RegOp::AStoreInt { arr, idx, val } => step_ok!(
-                        exec_astore_int_inline(arr, idx, val, objects, oc, vals, tags),
-                        weight
-                    ),
-                    RegOp::AStoreByte { arr, idx, val } => step_ok!(
-                        exec_astore_byte_inline(arr, idx, val, objects, oc, vals, tags),
-                        weight
-                    ),
+                    RegOp::ALoadRef { dst, arr, idx } => {
+                        step_obj!(weight, exec_aload_ref_inline(dst, arr, idx))
+                    }
+                    RegOp::AStoreInt { arr, idx, val } => {
+                        step_store!(weight, exec_astore_int_inline(arr, idx, val))
+                    }
+                    RegOp::AStoreByte { arr, idx, val } => {
+                        step_store!(weight, exec_astore_byte_inline(arr, idx, val))
+                    }
                     RegOp::AStoreRef { arr, idx, val } => {
                         let (a, i, v) = (arr as usize, idx as usize, val as usize);
                         step_ok!(
@@ -533,7 +547,7 @@ impl IntMachine {
                         );
                     }
                     RegOp::ArrayCopyFast { base: b } => {
-                        step_ok!(exec_array_copy_inline(b, objects, oc, vals, tags), weight)
+                        step_store!(weight, exec_array_copy_inline(b))
                     }
                     RegOp::GetField {
                         dst,
@@ -541,23 +555,9 @@ impl IntMachine {
                         slot,
                         owner_class,
                         kind,
-                    } => step_ok!(
-                        exec_get_field_inline(
-                            dst,
-                            obj,
-                            slot,
-                            owner_class,
-                            kind,
-                            objects,
-                            oc,
-                            class_env,
-                            vals,
-                            tags,
-                            local_end,
-                            check_incomplete,
-                            &mut clean
-                        ),
-                        weight
+                    } => step_obj!(
+                        weight,
+                        exec_get_field_inline(dst, obj, slot, owner_class, kind, class_env)
                     ),
                     RegOp::PutFieldPrim {
                         obj,
@@ -565,20 +565,9 @@ impl IntMachine {
                         slot,
                         owner_class,
                         narrow,
-                    } => step_ok!(
-                        exec_put_field_prim_inline(
-                            obj,
-                            val,
-                            slot,
-                            owner_class,
-                            narrow,
-                            objects,
-                            oc,
-                            class_env,
-                            vals,
-                            tags
-                        ),
-                        weight
+                    } => step_store!(
+                        weight,
+                        exec_put_field_prim_inline(obj, val, slot, owner_class, narrow, class_env)
                     ),
                     RegOp::PutFieldRef { obj, val, field_id } => {
                         let (o, v) = (obj as usize, val as usize);
@@ -598,39 +587,15 @@ impl IntMachine {
                             weight
                         );
                     }
-                    RegOp::StringLength { dst, src } => step_ok!(
-                        exec_string_length_inline(
-                            dst,
-                            src,
-                            objects,
-                            oc,
-                            vals,
-                            tags,
-                            local_end,
-                            check_incomplete,
-                            &mut clean
-                        ),
-                        weight
-                    ),
-                    RegOp::StringCharAt { dst, str_reg, idx } => step_ok!(
-                        exec_string_char_at_inline(
-                            dst,
-                            str_reg,
-                            idx,
-                            objects,
-                            oc,
-                            vals,
-                            tags,
-                            local_end,
-                            check_incomplete,
-                            &mut clean
-                        ),
-                        weight
-                    ),
-                    RegOp::StringGetChars { base: b } => step_ok!(
-                        exec_string_get_chars_inline(b, objects, oc, vals, tags),
-                        weight
-                    ),
+                    RegOp::StringLength { dst, src } => {
+                        step_obj!(weight, exec_string_length_inline(dst, src))
+                    }
+                    RegOp::StringCharAt { dst, str_reg, idx } => {
+                        step_obj!(weight, exec_string_char_at_inline(dst, str_reg, idx))
+                    }
+                    RegOp::StringGetChars { base: b } => {
+                        step_store!(weight, exec_string_get_chars_inline(b))
+                    }
                     RegOp::CheckCast { src, target } => {
                         let s = src as usize;
                         match tags[s] {
@@ -766,14 +731,94 @@ impl IntMachine {
                         }
                         break;
                     }
-                    secondary => {
-                        frame_action = FrameAction::Secondary(secondary, weight as u8);
-                        break;
+                    RegOp::LoadConstL { dst, idx } => {
+                        set_wide!(dst, wide_consts[idx as usize], TAG_LONG);
+                        reg_pc += 1;
+                        remaining -= weight;
                     }
+                    RegOp::MoveWide { dst, src } => {
+                        let s = src as usize;
+                        let t = tags[s];
+                        if !SlotTag::is_wide_head(t) || tags[s + 1] != TAG_WIDE_TAIL {
+                            break;
+                        }
+                        set_wide!(dst, vals[s], t);
+                        reg_pc += 1;
+                        remaining -= weight;
+                    }
+                    RegOp::CurrentTimeMillis { dst } => {
+                        let Some(millis) = monitor_ctx
+                            .as_deref()
+                            .and_then(|ctx| ctx.current_time_millis)
+                        else {
+                            break;
+                        };
+                        set_wide!(dst, encode_long_field(millis), TAG_LONG);
+                        reg_pc += 1;
+                        remaining -= weight;
+                    }
+                    RegOp::GetStatic { .. } | RegOp::PutStatic { .. } => step_reg!(
+                        weight,
+                        exec_static_op_inline(op, static_fields, user_class_initialized)
+                    ),
+                    RegOp::ALoadOther {
+                        kind,
+                        dst,
+                        arr,
+                        idx,
+                    } => step_obj!(weight, exec_aload_other_fast(kind, dst, arr, idx)),
+                    RegOp::AStoreOther {
+                        kind,
+                        arr,
+                        idx,
+                        val,
+                    } => step_store!(weight, exec_astore_other_fast(kind, arr, idx, val)),
+                    RegOp::LongBin { .. }
+                    | RegOp::NegL { .. }
+                    | RegOp::ShiftL { .. }
+                    | RegOp::ShiftLImm { .. }
+                    | RegOp::I2L { .. }
+                    | RegOp::L2I { .. } => step_reg!(weight, exec_long_op(op)),
+                    RegOp::LoadConstF32 { .. }
+                    | RegOp::LoadConstD { .. }
+                    | RegOp::FloatBin { .. }
+                    | RegOp::DoubleBin { .. }
+                    | RegOp::FloatUnary { .. }
+                    | RegOp::Pop2 { .. }
+                    | RegOp::Dup2 { .. }
+                    | RegOp::DupX1 { .. }
+                    | RegOp::Swap { .. }
+                    | RegOp::InstanceOf { .. }
+                    | RegOp::MonitorEnter { .. }
+                    | RegOp::MonitorExit { .. }
+                    | RegOp::StringLiteralCached { .. } => step_ok!(
+                        exec_rare_reg_op(
+                            op,
+                            program,
+                            class_env,
+                            wide_consts,
+                            literal_string_ids,
+                            objects,
+                            oc,
+                            outer_frames,
+                            method_id,
+                            invocation_receiver,
+                            has_synchronized_methods,
+                            vals,
+                            tags,
+                            local_end,
+                            check_incomplete,
+                            &mut clean,
+                            monitor_ctx.as_deref_mut()
+                        ),
+                        weight
+                    ),
                 }
             }
 
             *incomplete_clean = clean;
+            let exit_pos = reg.pc_map[reg_pc] as usize;
+            let exit_sp = stack_base + usize::from(reg.entry_depths[reg_pc]);
             match frame_action {
                 FrameAction::Return(ret_val, weight) => {
                     if let Err(reason) = self.finish_hot_return(ret_val) {
@@ -794,57 +839,15 @@ impl IntMachine {
                         remaining -= weight;
                         continue 'method_loop;
                     }
-                    let compiled =
-                        reg_ir::get_or_compile(&self.hot_methods, &self.program, method_id);
-                    if let Some(reg) = compiled.reg.as_ref() {
-                        self.frames[current].position = reg.pc_map[reg_pc] as usize;
-                        self.frames[current].sp =
-                            stack_base + usize::from(reg.entry_depths[reg_pc]);
-                    }
-                    break 'method_loop;
-                }
-                FrameAction::Secondary(op, weight) => {
-                    if self.exec_secondary_reg_op(
-                        op,
-                        current,
-                        method_id,
-                        base,
-                        stack_end,
-                        local_end,
-                        check_incomplete,
-                        &mut obj_cache,
-                        monitor_ctx.as_deref_mut(),
-                    ) {
-                        remaining -= usize::from(weight);
-                        let next_pc = reg_pc + 1;
-                        let compiled =
-                            reg_ir::get_or_compile(&self.hot_methods, &self.program, method_id);
-                        if let Some(reg) = compiled.reg.as_ref() {
-                            if next_pc < reg.pc_map.len() {
-                                self.frames[current].position = reg.pc_map[next_pc] as usize;
-                                self.frames[current].sp =
-                                    stack_base + usize::from(reg.entry_depths[next_pc]);
-                                resume_reg_pc = Some(next_pc);
-                                continue 'method_loop;
-                            }
-                        }
-                        break 'method_loop;
-                    }
-                    let compiled =
-                        reg_ir::get_or_compile(&self.hot_methods, &self.program, method_id);
-                    if let Some(reg) = compiled.reg.as_ref() {
-                        self.frames[current].position = reg.pc_map[reg_pc] as usize;
-                        self.frames[current].sp =
-                            stack_base + usize::from(reg.entry_depths[reg_pc]);
-                    }
+                    self.frames[current].position = exit_pos;
+                    self.frames[current].sp = exit_sp;
                     break 'method_loop;
                 }
                 _ => {}
             }
 
-            let exit_pos = reg.pc_map[reg_pc] as usize;
-            frame.position = exit_pos;
-            frame.sp = stack_base + usize::from(reg.entry_depths[reg_pc]);
+            self.frames[current].position = exit_pos;
+            self.frames[current].sp = exit_sp;
 
             match frame_action {
                 FrameAction::Done => break 'method_loop,
@@ -883,9 +886,7 @@ impl IntMachine {
                     }
                     remaining -= 1;
                 }
-                FrameAction::Return(..)
-                | FrameAction::ReturnSync(..)
-                | FrameAction::Secondary(..) => break 'method_loop,
+                FrameAction::Return(..) | FrameAction::ReturnSync(..) => break 'method_loop,
             }
         }
 
@@ -905,5 +906,4 @@ enum FrameAction {
     },
     Return(Option<Value>, usize),
     ReturnSync(Option<Value>, usize),
-    Secondary(RegOp, u8),
 }

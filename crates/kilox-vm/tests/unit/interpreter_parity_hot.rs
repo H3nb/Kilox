@@ -333,3 +333,334 @@ fn package_input_skip_fast_clamps_negative_and_past_eof() {
     assert_eq!(state.read_byte_fast(), Some(-1));
     assert_eq!(state.skip_fast(10), Some(0));
 }
+
+struct NonZeroTime;
+
+impl SessionServiceHandler for NonZeroTime {
+    fn now_nanos(&self) -> u64 {
+        1_234_567_000_000
+    }
+
+    fn current_time_millis(&self) -> Option<i64> {
+        Some(1_234_567)
+    }
+
+    fn call(
+        &mut self,
+        _: SessionService,
+        _: [i32; 3],
+    ) -> Result<SessionCallOutcome, ExecutionError> {
+        Err(ExecutionError::SessionServiceUnavailable)
+    }
+}
+
+#[test]
+fn promoted_hot_ops_static_clinit_long_short_char_and_time_preserve_parity() {
+    let mut env = ClassEnvironment::test_environment();
+    let mut holder = env.users[0].clone();
+    holder.id = ClassId::User(1);
+    holder.name = b"LazyHolder".to_vec();
+    env.users[0].declared_fields = vec![2];
+    holder.declared_fields = vec![0, 1];
+    env.users.push(holder);
+    env.by_name.insert(b"LazyHolder".to_vec(), ClassId::User(1));
+    env.guest_class_count = 2;
+    env.initializers.insert(ClassId::User(1), 1);
+
+    let fields = vec![
+        FieldProgram {
+            owner: ClassId::User(1),
+            name: b"seed".to_vec(),
+            descriptor: b"J".to_vec(),
+            value_type: ValueType::Long,
+            constant_value: None,
+            access_flags: 0x0009,
+            is_static: true,
+            slot: 0,
+        },
+        FieldProgram {
+            owner: ClassId::User(1),
+            name: b"acc".to_vec(),
+            descriptor: b"J".to_vec(),
+            value_type: ValueType::Long,
+            constant_value: None,
+            access_flags: 0x0009,
+            is_static: true,
+            slot: 1,
+        },
+        FieldProgram {
+            owner: ClassId::User(0),
+            name: b"narrowShort".to_vec(),
+            descriptor: b"S".to_vec(),
+            value_type: ValueType::Int,
+            constant_value: None,
+            access_flags: 0x0009,
+            is_static: true,
+            slot: 2,
+        },
+    ];
+
+    let mk_method = |owner, name: &[u8], desc: &[u8], ret, max_stack, max_locals, ops: Vec<Op>| {
+        let instructions: Vec<Instruction> = ops
+            .into_iter()
+            .enumerate()
+            .map(|(pc, op)| Instruction { pc, op })
+            .collect();
+        let code_len = instructions.len();
+        MethodProgram {
+            instructions,
+            code_len,
+            max_stack,
+            max_locals,
+            parameters: Vec::new(),
+            return_type: ret,
+            owner,
+            access_flags: 0x0009,
+            is_static: true,
+            constructor: false,
+            name: name.to_vec(),
+            descriptor: desc.to_vec(),
+            exception_handlers: Vec::new(),
+            native_hook: None,
+            switches: Vec::new(),
+        }
+    };
+
+    let clinit = mk_method(
+        ClassId::User(1),
+        b"<clinit>",
+        b"()V",
+        ReturnType::Void,
+        2,
+        0,
+        vec![
+            Op::PushLong(0x0000_0010_0000_0123),
+            Op::PutStatic(0),
+            Op::ReturnVoid,
+        ],
+    );
+
+    // Locals: 0=short[], 1=char[], 2..3=long tmp, 4=shift amt (int), 5..6=long acc2.
+    let main_ops = vec![
+        // Allocate short[2] and char[2] before <clinit> bailout.
+        Op::Push(2),
+        Op::NewArray(ArrayKind::Short),
+        Op::StoreReference(0),
+        Op::Push(2),
+        Op::NewArray(ArrayKind::Char),
+        Op::StoreReference(1),
+        Op::Push(4),
+        Op::StoreInt(4),
+        // First GetStatic on LazyHolder triggers <clinit> bailout.
+        Op::GetStatic(0),
+        Op::StoreLong(2),
+        // Post-<clinit> hot burst: GetStatic, CurrentTimeMillis, PutStatic (wide + narrow),
+        // LoadConstL, MoveWide, Long ALU/shift/cmp, I2L/L2I, short[] and char[].
+        Op::GetStatic(0),
+        Op::CurrentTimeMillis,
+        Op::AddLong,
+        Op::PutStatic(1),
+        Op::GetStatic(1),
+        Op::PushLong(0x0000_0005_5AA1_2345),
+        Op::XorLong,
+        Op::LoadLong(2),
+        Op::SubtractLong,
+        Op::NegateLong,
+        Op::Push(5),
+        Op::ShiftLeftLong,
+        Op::LoadInt(4),
+        Op::ShiftRightLong,
+        Op::Push(3),
+        Op::UnsignedShiftRightLong,
+        Op::PushLong(97),
+        Op::DivideLong,
+        Op::PushLong(13),
+        Op::RemainderLong,
+        Op::StoreLong(5),
+        Op::LoadLong(5),
+        Op::LoadLong(2),
+        Op::CompareLong,
+        Op::IntToLong,
+        Op::LoadLong(5),
+        Op::AddLong,
+        Op::LongToInt,
+        // Narrow PutStatic / GetStatic (40000 as i16 == -25536).
+        Op::Push(40_000),
+        Op::PutStatic(2),
+        Op::GetStatic(2),
+        Op::Add,
+        // short[] store/load (sign extension) & char[] store/load (zero extension).
+        Op::LoadReference(0),
+        Op::Push(0),
+        Op::Push(-12_345),
+        Op::ArrayStore(ArrayKind::Short),
+        Op::LoadReference(0),
+        Op::Push(1),
+        Op::Push(40_000),
+        Op::ArrayStore(ArrayKind::Short),
+        Op::LoadReference(1),
+        Op::Push(0),
+        Op::Push(0xFFFF),
+        Op::ArrayStore(ArrayKind::Char),
+        Op::LoadReference(1),
+        Op::Push(1),
+        Op::Push(0x1234),
+        Op::ArrayStore(ArrayKind::Char),
+        Op::LoadReference(0),
+        Op::Push(0),
+        Op::ArrayLoad(ArrayKind::Short),
+        Op::Add,
+        Op::LoadReference(0),
+        Op::Push(1),
+        Op::ArrayLoad(ArrayKind::Short),
+        Op::Add,
+        Op::LoadReference(1),
+        Op::Push(0),
+        Op::ArrayLoad(ArrayKind::Char),
+        Op::Add,
+        Op::LoadReference(1),
+        Op::Push(1),
+        Op::ArrayLoad(ArrayKind::Char),
+        Op::Add,
+        Op::ReturnInt,
+    ];
+    let main = mk_method(
+        ClassId::User(0),
+        b"entry",
+        b"()I",
+        ReturnType::Int,
+        6,
+        7,
+        main_ops,
+    );
+
+    let idle = mk_method(
+        ClassId::User(0),
+        b"idle",
+        b"()I",
+        ReturnType::Int,
+        1,
+        0,
+        vec![Op::Push(99), Op::ReturnInt],
+    );
+
+    let program = IntProgram {
+        methods: vec![main, clinit, idle],
+        entry: 0,
+        entries: vec![0, 2],
+        fields,
+        call_sites: Vec::new(),
+        class_environment: env,
+        string_literals: Vec::new(),
+    };
+
+    let compiled = reg_ir::compile_program(&program);
+    let reg = compiled[0]
+        .reg
+        .as_ref()
+        .expect("main must compile to RegIR");
+    let ops = reg.ops.as_ref();
+    assert!(ops
+        .iter()
+        .any(|o| matches!(o, reg_ir::RegOp::GetStatic { .. })));
+    assert!(ops
+        .iter()
+        .any(|o| matches!(o, reg_ir::RegOp::PutStatic { .. })));
+    assert!(ops
+        .iter()
+        .any(|o| matches!(o, reg_ir::RegOp::CurrentTimeMillis { .. })));
+    assert!(ops
+        .iter()
+        .any(|o| matches!(o, reg_ir::RegOp::LoadConstL { .. })));
+    assert!(ops
+        .iter()
+        .any(|o| matches!(o, reg_ir::RegOp::MoveWide { .. })));
+    assert!(ops
+        .iter()
+        .any(|o| matches!(o, reg_ir::RegOp::LongBin { .. })));
+    assert!(ops
+        .iter()
+        .any(|o| matches!(o, reg_ir::RegOp::ShiftL { .. })));
+    assert!(ops
+        .iter()
+        .any(|o| matches!(o, reg_ir::RegOp::ShiftLImm { .. })));
+    assert!(ops.iter().any(|o| matches!(o, reg_ir::RegOp::I2L { .. })));
+    assert!(ops.iter().any(|o| matches!(o, reg_ir::RegOp::L2I { .. })));
+    assert!(ops.iter().any(|o| matches!(
+        o,
+        reg_ir::RegOp::ALoadOther {
+            kind: reg_ir::ALoadKind::Short,
+            ..
+        }
+    )));
+    assert!(ops.iter().any(|o| matches!(
+        o,
+        reg_ir::RegOp::ALoadOther {
+            kind: reg_ir::ALoadKind::Char,
+            ..
+        }
+    )));
+    assert!(ops.iter().any(|o| matches!(
+        o,
+        reg_ir::RegOp::AStoreOther {
+            kind: reg_ir::AStoreKind::Short,
+            ..
+        }
+    )));
+    assert!(ops.iter().any(|o| matches!(
+        o,
+        reg_ir::RegOp::AStoreOther {
+            kind: reg_ir::AStoreKind::Char,
+            ..
+        }
+    )));
+
+    // Compute expected result in Rust to verify observable value as well as hot/slow parity.
+    let seed: i64 = 0x0000_0010_0000_0123;
+    let acc = seed.wrapping_add(1_234_567);
+    let x = ((acc ^ 0x0000_0005_5AA1_2345).wrapping_sub(seed)).wrapping_neg();
+    let shifted = ((((x << 5) >> 4) as u64) >> 3) as i64;
+    let rem = (shifted / 97) % 13;
+    let cmp = match rem.cmp(&seed) {
+        std::cmp::Ordering::Less => -1i64,
+        std::cmp::Ordering::Equal => 0,
+        std::cmp::Ordering::Greater => 1,
+    };
+    let expected = (cmp.wrapping_add(rem) as i32)
+        .wrapping_add(40_000i32 as i16 as i32)
+        .wrapping_add(-12_345)
+        .wrapping_add(40_000i32 as i16 as i32)
+        .wrapping_add(0xFFFF)
+        .wrapping_add(0x1234);
+
+    let mut hot = SchedulerMachine::new(program.clone()).unwrap();
+    let mut slow = SchedulerMachine::new(program).unwrap();
+    let mut last_stop = SchedulerRunStop::BudgetExhausted;
+    for (slice, steps) in [1, 2, 3, 5, 7, 13, 31, 127, 1_009]
+        .into_iter()
+        .cycle()
+        .take(512)
+        .enumerate()
+    {
+        let hot_stop = hot.run_with_session(steps, &mut NonZeroTime);
+        let slow_stop = slow.run_with(steps, |vm| vm.step_with_session(Some(&mut NonZeroTime)));
+        assert_eq!(
+            hot_stop, slow_stop,
+            "promoted hot ops stop diverged at {slice}"
+        );
+        assert!(hot == slow, "promoted hot ops state diverged at {slice}");
+        last_stop = hot_stop;
+        if !matches!(hot_stop, SchedulerRunStop::BudgetExhausted) {
+            break;
+        }
+    }
+    assert_eq!(last_stop, SchedulerRunStop::Complete);
+    assert_eq!(
+        hot.thread_terminal_outcome(1),
+        Some(SchedulerTerminalOutcome::Returned(expected))
+    );
+    assert_eq!(
+        hot.thread_terminal_outcome(2),
+        Some(SchedulerTerminalOutcome::Returned(99))
+    );
+}

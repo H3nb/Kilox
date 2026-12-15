@@ -28,7 +28,7 @@ fn cmp_floating_i32<T: PartialOrd>(lhs: T, rhs: T, nan_result: i32) -> i32 {
 // file-size: flat dispatch table
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
-pub(super) fn exec_long_op(
+pub(in crate::execution::vm) fn exec_long_op(
     op: RegOp,
     vals: &mut [u64],
     tags: &mut [u8],
@@ -217,7 +217,97 @@ pub(super) fn exec_long_op(
 
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
-pub(in crate::execution::vm) fn exec_float_bin(
+pub(in crate::execution::vm) fn exec_float_op(
+    op: RegOp,
+    wide_consts: &[u64],
+    vals: &mut [u64],
+    tags: &mut [u8],
+    local_end: usize,
+    check_incomplete: bool,
+    objects: &[ObjectRecord],
+    clean: &mut bool,
+) -> bool {
+    match op {
+        RegOp::LoadConstF32 { dst, bits } => {
+            write_word_reg(
+                vals,
+                tags,
+                local_end,
+                dst as usize,
+                encode_float_field(bits),
+                TAG_FLOAT,
+                check_incomplete,
+                objects,
+                clean,
+            );
+            true
+        }
+        RegOp::LoadConstD { dst, idx } => {
+            write_wide_reg(
+                vals,
+                tags,
+                local_end,
+                dst as usize,
+                wide_consts[idx as usize],
+                TAG_DOUBLE,
+                check_incomplete,
+                objects,
+                clean,
+            );
+            true
+        }
+        RegOp::FloatBin {
+            op: fop,
+            dst,
+            lhs,
+            rhs,
+        } => exec_float_bin(
+            fop,
+            dst as usize,
+            lhs as usize,
+            rhs as usize,
+            vals,
+            tags,
+            local_end,
+            check_incomplete,
+            objects,
+            clean,
+        ),
+        RegOp::DoubleBin {
+            op: fop,
+            dst,
+            lhs,
+            rhs,
+        } => exec_double_bin(
+            fop,
+            dst as usize,
+            lhs as usize,
+            rhs as usize,
+            vals,
+            tags,
+            local_end,
+            check_incomplete,
+            objects,
+            clean,
+        ),
+        RegOp::FloatUnary { op: uop, dst, src } => exec_float_unary(
+            uop,
+            dst as usize,
+            src as usize,
+            vals,
+            tags,
+            local_end,
+            check_incomplete,
+            objects,
+            clean,
+        ),
+        _ => false,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn exec_float_bin(
     op: FloatBinOp,
     dst: usize,
     lhs: usize,
@@ -276,7 +366,7 @@ pub(in crate::execution::vm) fn exec_float_bin(
 
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
-pub(in crate::execution::vm) fn exec_double_bin(
+fn exec_double_bin(
     op: FloatBinOp,
     dst: usize,
     lhs: usize,
@@ -339,7 +429,7 @@ pub(in crate::execution::vm) fn exec_double_bin(
 
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
-pub(in crate::execution::vm) fn exec_float_unary(
+fn exec_float_unary(
     op: FloatUnaryOp,
     dst: usize,
     src: usize,
