@@ -18,6 +18,8 @@ use crate::surface::{Point, Rect, Surface};
 
 pub(crate) trait DisplayTimingExt {
     fn alert_deadline(&self) -> Option<u64>;
+    fn nokia_gesture_deadline(&self) -> Option<u64>;
+    fn frame_animator_deadline(&self) -> Option<u64>;
     fn initial_canvas_startup(&self, ui: &UiState) -> Option<u64>;
     fn ui_work_ready(&self) -> bool;
     fn start_serial_runnable(
@@ -26,6 +28,11 @@ pub(crate) trait DisplayTimingExt {
         runnable: ObjectId,
     ) -> Result<(), ExecutionError>;
     fn pump_alert_timer(&mut self, ui: &mut UiState, now: u64) -> Result<(), ExecutionError>;
+    fn pump_nokia_gesture_timer(
+        &mut self,
+        ui: &mut UiState,
+        now: u64,
+    ) -> Result<(), ExecutionError>;
     fn start_pending_service_batch(&mut self, ui: &mut UiState) -> Result<bool, ExecutionError>;
     fn start_canvas_paint(
         &mut self,
@@ -56,6 +63,12 @@ impl DisplayTimingExt for SchedulerMachine {
             AlertTimer::Armed(deadline) => Some(deadline),
             _ => None,
         }
+    }
+    fn nokia_gesture_deadline(&self) -> Option<u64> {
+        self.engine.profile.ui()?.nokia_gesture_deadline
+    }
+    fn frame_animator_deadline(&self) -> Option<u64> {
+        self.engine.profile.ui()?.frame_animator_next_tick_nanos
     }
     fn initial_canvas_startup(&self, ui: &UiState) -> Option<u64> {
         if self.foreground_override().is_some()
@@ -99,7 +112,10 @@ impl DisplayTimingExt for SchedulerMachine {
         if !ui.service_waiters.is_empty() {
             return true;
         }
-        if ui.pending.is_some() {
+        if ui.pending.is_some()
+            || ui.pending_orientation_event.is_some()
+            || ui.display_state_active != (ui.foreground && ui.current.is_some())
+        {
             return true;
         }
         let Some(id) = ui.current else {
@@ -243,6 +259,24 @@ impl DisplayTimingExt for SchedulerMachine {
             }
             _ => {}
         }
+        Ok(())
+    }
+    fn pump_nokia_gesture_timer(
+        &mut self,
+        ui: &mut UiState,
+        now: u64,
+    ) -> Result<(), ExecutionError> {
+        let Some(deadline) = ui.nokia_gesture_deadline else {
+            return Ok(());
+        };
+        if now < deadline {
+            return Ok(());
+        }
+        ui.nokia_gesture_deadline = None;
+        let Some(displayable) = ui.current.or(ui.display) else {
+            return Ok(());
+        };
+        let _ = self.dispatch_nokia_touch_tick(ui, displayable, now)?;
         Ok(())
     }
     fn start_pending_service_batch(&mut self, ui: &mut UiState) -> Result<bool, ExecutionError> {

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use kilox::graphics::image::RasterImage;
-use kilox::graphics::nokia::{IntPixelFormat, Manipulation, NokiaError, ShortPixelFormat};
+use kilox::graphics::nokia::{
+    ByteMaskDest, BytePixelFormat, IntPixelFormat, Manipulation, NokiaError, ShortPixelFormat,
+};
 use kilox::graphics::{
     read_rgb, Graphics, GraphicsError, GraphicsState, ImageAnchor, Region, RgbLayout,
 };
@@ -547,4 +549,174 @@ fn short_validation_is_atomic_even_when_invalid_samples_would_be_clipped() {
     }
     assert_eq!(target.pixels(), &[0xff12_3456; 4]);
     assert_eq!(state, before);
+}
+
+#[test]
+fn draws_translucent_polygon_outline_in_one_pass_without_double_blending_vertices() {
+    let mut surface = Surface::new(5, 5, 0xff00_0000).unwrap();
+    let mut state = GraphicsState::new(&surface);
+    let mut graphics = Graphics::bind(&mut surface, &mut state).unwrap();
+    // Closed square (1,1)-(3,3) with 50% alpha white: corners and edges must blend once.
+    let square = [(1, 1), (3, 1), (3, 3), (1, 3)].map(|(x, y)| Point { x, y });
+    graphics.draw_nokia_polygon(&square, 0x80ff_ffff).unwrap();
+    for y in 0..5 {
+        for x in 0..5 {
+            let on_border = (x == 1 || x == 3) && (1..=3).contains(&y)
+                || (y == 1 || y == 3) && (1..=3).contains(&x);
+            let expected = if on_border { 0xff80_8080 } else { 0xff00_0000 };
+            assert_eq!(surface.pixels()[y * 5 + x], expected, "pixel ({x}, {y})");
+        }
+    }
+
+    // 2-point segment must also composite once (not twice from forward + closing edge).
+    let mut seg = Surface::new(4, 1, 0xff00_0000).unwrap();
+    let mut seg_state = GraphicsState::new(&seg);
+    Graphics::bind(&mut seg, &mut seg_state)
+        .unwrap()
+        .draw_nokia_polygon(&[Point { x: 1, y: 0 }, Point { x: 2, y: 0 }], 0x80ff_ffff)
+        .unwrap();
+    assert_eq!(
+        seg.pixels(),
+        &[0xff00_0000, 0xff80_8080, 0xff80_8080, 0xff00_0000]
+    );
+
+    // 1-point polygon plots a single pixel; 0-point is a no-op; clip + translation apply.
+    let mut pt = Surface::new(3, 3, 0xff00_0000).unwrap();
+    let mut pt_state = GraphicsState::new(&pt);
+    pt_state.translate(Point { x: 1, y: 1 }).unwrap();
+    pt_state.set_clip(area(0, 0, 1, 1));
+    let mut pt_g = Graphics::bind(&mut pt, &mut pt_state).unwrap();
+    pt_g.draw_nokia_polygon(&[], 0xffff_ffff).unwrap();
+    pt_g.draw_nokia_polygon(&[Point { x: 0, y: 0 }], 0x80ff_ffff)
+        .unwrap();
+    pt_g.draw_nokia_polygon(&[Point { x: 1, y: 0 }], 0xffff_ffff)
+        .unwrap();
+    assert_eq!(pt.pixels()[4], 0xff80_8080);
+    assert_eq!(pt.pixels()[5], 0xff00_0000);
+}
+
+#[test]
+fn byte_pixel_formats_round_trip_with_rotation_masks_and_atomic_validation() {
+    // 1. TYPE_BYTE_1_GRAY_VERTICAL (2 columns x 9 rows -> 2 vertical bands).
+    let mut vert = RasterImage::new_nokia_argb(2, 9, 0x0000_0000).unwrap();
+    let mut vstate = GraphicsState::new(vert.surface());
+    let src_v = [0b1010_0101u8 as i8, 0b0101_1010u8 as i8, 0x01, 0x00];
+    let mask_v = [0xffu8 as i8, 0x0f, 0x01, 0x01];
+    vert.bind_graphics(&mut vstate)
+        .unwrap()
+        .draw_nokia_byte_pixels(
+            &src_v,
+            Some(&mask_v),
+            layout(0, 2),
+            area(0, 0, 2, 9),
+            Manipulation::try_from(0).unwrap(),
+            BytePixelFormat::Gray1Vertical,
+        )
+        .unwrap();
+    let mut out_v = [0i8; 4];
+    let mut out_m = [0i8; 4];
+    vert.bind_graphics(&mut vstate)
+        .unwrap()
+        .read_nokia_byte_pixels(
+            &mut out_v,
+            ByteMaskDest::Separate(&mut out_m),
+            layout(0, 2),
+            area(0, 0, 2, 9),
+            BytePixelFormat::Gray1Vertical,
+        )
+        .unwrap();
+    assert_eq!(out_m, [0xffu8 as i8, 0x0f, 0x01, 0x01]);
+    assert_eq!(out_v[0] as u8, 0b1010_0101);
+    assert_eq!(out_v[1] as u8 & 0x0f, 0x0a);
+    assert_eq!(out_v[2] as u8 & 0x01, 0x01);
+    assert_eq!(out_v[3] as u8 & 0x01, 0x00);
+
+    // 2. TYPE_BYTE_2_GRAY, TYPE_BYTE_4_GRAY, TYPE_BYTE_8_GRAY, TYPE_BYTE_332_RGB.
+    for (fmt, packed_px, packed_mask, w) in [
+        (
+            BytePixelFormat::Gray2,
+            [0b00_01_10_11u8 as i8, 0],
+            [0b11_11_11_11u8 as i8, 0],
+            4,
+        ),
+        (
+            BytePixelFormat::Gray4,
+            [0x0fu8 as i8, 0x84u8 as i8],
+            [0xffu8 as i8, 0xffu8 as i8],
+            4,
+        ),
+        (
+            BytePixelFormat::Gray8,
+            [0x10, 0xe0u8 as i8],
+            [0xffu8 as i8, 0x80u8 as i8],
+            2,
+        ),
+        (
+            BytePixelFormat::Rgb332,
+            [0xe0u8 as i8, 0x1fu8 as i8],
+            [0xffu8 as i8, 0xffu8 as i8],
+            2,
+        ),
+    ] {
+        let mut img = RasterImage::new_nokia_argb(w as u32, 1, 0x0000_0000).unwrap();
+        let mut st = GraphicsState::new(img.surface());
+        img.bind_graphics(&mut st)
+            .unwrap()
+            .draw_nokia_byte_pixels(
+                &packed_px,
+                Some(&packed_mask),
+                layout(0, w),
+                area(0, 0, w, 1),
+                Manipulation::try_from(0).unwrap(),
+                fmt,
+            )
+            .unwrap();
+        let mut rd_px = [0i8; 2];
+        let mut rd_mk = [0i8; 2];
+        img.bind_graphics(&mut st)
+            .unwrap()
+            .read_nokia_byte_pixels(
+                &mut rd_px,
+                ByteMaskDest::Separate(&mut rd_mk),
+                layout(0, w),
+                area(0, 0, w, 1),
+                fmt,
+            )
+            .unwrap();
+        let used = if fmt == BytePixelFormat::Gray2 { 1 } else { 2 };
+        assert_eq!(&rd_px[..used], &packed_px[..used], "pixels {fmt:?}");
+        assert_eq!(&rd_mk[..used], &packed_mask[..used], "mask {fmt:?}");
+    }
+
+    // 3. Atomic validation on draw_nokia_byte_pixels: short mask leaves target untouched.
+    let mut target = Surface::new(4, 2, 0xff11_2233).unwrap();
+    let mut state = GraphicsState::new(&target);
+    let err = Graphics::bind(&mut target, &mut state)
+        .unwrap()
+        .draw_nokia_byte_pixels(
+            &[0x55, 0x55],
+            Some(&[0xffu8 as i8]),
+            layout(0, 8),
+            area(0, 0, 8, 2),
+            Manipulation::try_from(0).unwrap(),
+            BytePixelFormat::Gray1,
+        );
+    assert_eq!(err, Err(NokiaError::Graphics(GraphicsError::ArrayBounds)));
+    assert_eq!(target.pixels(), &[0xff11_2233; 8]);
+
+    // 4. Aliased destination (pixels == transparencyMask) writes mask cleanly without panic.
+    let mut aliased = [0i8; 2];
+    let mut img = RasterImage::new_nokia_argb(2, 1, 0x80ff_ffff).unwrap();
+    let mut st = GraphicsState::new(img.surface());
+    img.bind_graphics(&mut st)
+        .unwrap()
+        .read_nokia_byte_pixels(
+            &mut aliased,
+            ByteMaskDest::Aliased,
+            layout(0, 2),
+            area(0, 0, 2, 1),
+            BytePixelFormat::Gray8,
+        )
+        .unwrap();
+    assert_eq!(aliased, [0x80u8 as i8, 0x80u8 as i8]);
 }

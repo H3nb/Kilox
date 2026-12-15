@@ -26,6 +26,7 @@ public class GestureInteractiveZone {
         | GESTURE_DRAG
         | GESTURE_DROP
         | GESTURE_FLICK
+        | GESTURE_LONG_PRESS_REPEATED
         | GESTURE_PINCH
         | GESTURE_RECOGNITION_START
         | GESTURE_RECOGNITION_END;

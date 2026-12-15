@@ -160,7 +160,7 @@ impl UiState {
                     font: spec,
                     top_left: Point { x, y },
                     clip: state.physical_clip(),
-                    color: argb(state),
+                    color: font.apply_light_alpha(argb(state)),
                 }))
             },
             |mut graphics| {

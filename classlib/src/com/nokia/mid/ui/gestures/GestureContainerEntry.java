@@ -8,6 +8,8 @@ final class GestureContainerEntry {
     final Object container;
     GestureListener listener;
     GestureInteractiveZone defaultZone;
+    boolean defaultZoneActive;
+    private boolean defaultZoneExplicit;
     private GestureInteractiveZone[] zones = new GestureInteractiveZone[0];
 
     GestureContainerEntry(Object container) {
@@ -16,6 +18,8 @@ final class GestureContainerEntry {
 
     boolean addZone(GestureInteractiveZone zone, int maxZones) {
         if (zone == this.defaultZone) {
+            this.defaultZoneActive = true;
+            this.defaultZoneExplicit = true;
             return true;
         }
         for (int i = 0; i < this.zones.length; i++) {
@@ -36,7 +40,12 @@ final class GestureContainerEntry {
     }
 
     void removeZone(GestureInteractiveZone zone) {
-        if (zone == this.defaultZone || this.zones.length == 0) {
+        if (zone == this.defaultZone) {
+            this.defaultZoneActive = false;
+            this.defaultZoneExplicit = false;
+            return;
+        }
+        if (this.zones.length == 0) {
             return;
         }
         int found = -1;
@@ -61,9 +70,25 @@ final class GestureContainerEntry {
 
     void clearZones() {
         this.zones = new GestureInteractiveZone[0];
+        this.defaultZoneActive = false;
+        this.defaultZoneExplicit = false;
     }
 
     GestureInteractiveZone[] snapshotZones() {
+        if (this.zones.length == 0) {
+            if (this.defaultZone != null && this.defaultZoneActive) {
+                return new GestureInteractiveZone[] { this.defaultZone };
+            }
+            return this.zones;
+        }
+        if (this.defaultZone != null && this.defaultZoneExplicit) {
+            GestureInteractiveZone[] combined = new GestureInteractiveZone[this.zones.length + 1];
+            combined[0] = this.defaultZone;
+            for (int i = 0; i < this.zones.length; i++) {
+                combined[i + 1] = this.zones[i];
+            }
+            return combined;
+        }
         return this.zones;
     }
 }

@@ -89,7 +89,7 @@ impl Glyph {
     pub(super) fn advance(self, font: BitmapFont) -> u32 {
         match self {
             Self::Unifont(glyph) => font.unifont_advance(glyph),
-            Self::Fira(glyph) => glyph.advance,
+            Self::Fira(glyph) => glyph.scaled_advance(font.fira_height, font.height),
         }
     }
 }
@@ -122,21 +122,25 @@ impl GlyphLayout {
     }
 
     pub fn row_mask(self, row: u32) -> u64 {
+        self.row_mask_wide(row) as u64
+    }
+
+    pub fn row_mask_wide(self, row: u32) -> u128 {
         if row >= self.font.height() {
             return 0;
         }
         match self.glyph {
-            Glyph::Unifont(glyph) => {
-                u64::from(self.font.unifont_row_mask(glyph, row).reverse_bits())
-            }
+            Glyph::Unifont(glyph) => self.font.unifont_row_mask(glyph, row),
             Glyph::Fira(glyph) => {
-                let bits = glyph.row_bits(row as usize);
+                let bits =
+                    glyph.scaled_row_bits(self.font.fira_height, self.font.height, row as usize);
+                let (left, _) = self.font.fira_bounds(glyph);
                 let shear = if glyph.italic_shear {
                     self.font.mono_italic_shear(row)
                 } else {
                     0
                 };
-                let shift = glyph.left + shear;
+                let shift = left + shear;
                 if shift >= 0 {
                     bits.checked_shl(shift as u32).unwrap_or(0)
                 } else {
@@ -148,13 +152,40 @@ impl GlyphLayout {
 }
 
 impl BitmapFont {
+    /// Returns true when Nokia `STYLE_LIGHT` (64) is set without `STYLE_BOLD` (1).
+    pub const fn is_light(self) -> bool {
+        (self.style & 64 != 0) && (self.style & 1 == 0)
+    }
+
+    /// Scales straight-ARGB alpha for `STYLE_LIGHT` so CPU and HD renderers match.
+    pub const fn apply_light_alpha(self, argb: u32) -> u32 {
+        if !self.is_light() {
+            return argb;
+        }
+        let alpha = argb >> 24;
+        if alpha == 0 {
+            return argb;
+        }
+        let light = (alpha * 176 + 127) / 255;
+        let light = if light == 0 { 1 } else { light };
+        (argb & 0x00ff_ffff) | (light << 24)
+    }
+
+    pub(super) fn fira_bounds(self, glyph: fira::Glyph) -> (i64, i64) {
+        glyph.scaled_bounds(self.fira_height, self.height)
+    }
+
+    pub(super) fn fira_alpha(self, glyph: fira::Glyph, dst_width: i64, row: u32, col: i64) -> u8 {
+        glyph.scaled_alpha(self.fira_height, self.height, dst_width, row, col)
+    }
+
     pub(super) fn scale(self, native: u32) -> u32 {
         native * self.height() / unifont_native_height()
     }
 
     fn italic_shift(self, row: u32) -> u32 {
         if self.style & 2 != 0 {
-            (self.height() - 1 - row) / 6
+            (self.height().saturating_sub(1).saturating_sub(row)) / 6
         } else {
             0
         }
@@ -170,19 +201,19 @@ impl BitmapFont {
         } else {
             u32::from(glyph.width)
         };
-        self.scale(width) + u32::from(self.style & 1 != 0) + self.italic_shift(0)
+        self.scale(width).max(1) + u32::from(self.style & 1 != 0) + self.italic_shift(0)
     }
 
-    pub(super) fn unifont_row_mask(self, glyph: UnifontGlyph, row: u32) -> u32 {
+    pub(super) fn unifont_row_mask(self, glyph: UnifontGlyph, row: u32) -> u128 {
         let native_height = unifont_native_height();
         let r0 = row * native_height / self.height();
         let native = glyph.row_bits(r0 as usize);
-        if self.height() == native_height && self.style == 0 && !self.monospace {
-            return u32::from(native) << 16;
+        if self.height() == native_height && self.style & 3 == 0 && !self.monospace {
+            return u128::from(native.reverse_bits());
         }
-        let width = self.scale(u32::from(glyph.width));
+        let width = self.scale(u32::from(glyph.width)).min(128);
         let inset = if self.monospace {
-            (self.scale(16) - width) / 2
+            self.scale(16).saturating_sub(width) / 2
         } else {
             0
         };
@@ -190,7 +221,7 @@ impl BitmapFont {
         let r1 = ((row + 1) * native_height / self.height()).min(native_height);
         let skipped_row = (r1 > r0 + 1).then(|| glyph.row_bits((r0 + 1) as usize));
         let next_row = (r1 > r0 + 1 && r1 < native_height).then(|| glyph.row_bits(r1 as usize));
-        let mut mask = 0u32;
+        let mut mask = 0u128;
         for x in 0..width {
             let c0 = x * native_height / self.height();
             let c1 = (x + 1) * native_height / self.height();
@@ -201,7 +232,7 @@ impl BitmapFont {
                 let sc = c0 + 1;
                 let left_lit = (native & (0x8000 >> c0)) != 0;
                 let right_lit = c1 < src_w && (native & (0x8000 >> c1)) != 0;
-                if (native & (0x8000 >> sc)) != 0 && !left_lit && !right_lit {
+                if sc < src_w && (native & (0x8000 >> sc)) != 0 && !left_lit && !right_lit {
                     hit = true;
                 }
             }
@@ -226,13 +257,18 @@ impl BitmapFont {
                 }
             }
             if hit {
-                mask |= 0x8000_0000 >> x;
+                mask |= 1u128 << x;
             }
         }
         if self.style & 1 != 0 {
-            mask |= mask >> 1;
+            mask |= mask << 1;
         }
-        mask >> (inset + self.italic_shift(row))
+        let shift = inset + self.italic_shift(row);
+        if shift < 128 {
+            mask << shift
+        } else {
+            0
+        }
     }
 
     pub(super) fn glyph(self, unit: u16) -> Glyph {

@@ -30,6 +30,17 @@ pub(crate) struct ScreenRaster {
     pub(crate) hd_images: BTreeSet<ObjectId>,
 }
 
+impl ScreenRaster {
+    pub(crate) fn reset_for_resize(&mut self) {
+        self.layer = None;
+        self.pending_layer = None;
+        self.pending_area = None;
+        self.cpu_stale = false;
+        self.pending_publish = false;
+        self.published_gpu = false;
+    }
+}
+
 impl UiState {
     pub(super) fn with_screen_layer<T, E: From<ExecutionError>>(
         &mut self,

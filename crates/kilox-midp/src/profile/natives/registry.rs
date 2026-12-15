@@ -19,6 +19,16 @@ pub(super) fn resolve(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<Na
             b"nativeCreateImage",
             b"(III)Ljavax/microedition/lcdui/Image;",
         ) => Some(NativeId::NokiaCreateImage),
+        (
+            b"com/nokia/mid/ui/DirectUtils",
+            b"nativeCreateImageFromBytes",
+            b"([BII)Ljavax/microedition/lcdui/Image;",
+        ) => Some(NativeId::NokiaCreateImageFromBytes),
+        (
+            b"com/nokia/mid/ui/DirectUtils",
+            b"nativeGetFont",
+            b"(III)Ljavax/microedition/lcdui/Font;",
+        ) => Some(NativeId::NokiaDirectUtilsGetFont),
         (DIRECT_IMPL, b"nativeSetARGBColor", b"(Ljavax/microedition/lcdui/Graphics;I)V") => {
             Some(NativeId::NokiaSetArgbColor)
         }
@@ -32,6 +42,9 @@ pub(super) fn resolve(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<Na
         ) => Some(NativeId::NokiaDrawImage),
         (DIRECT_IMPL, b"nativeDrawTriangle", b"(Ljavax/microedition/lcdui/Graphics;IIIIIIIZ)V") => {
             Some(NativeId::NokiaDrawTriangle)
+        }
+        (DIRECT_IMPL, b"nativeDrawPolygon", b"(Ljavax/microedition/lcdui/Graphics;[II[IIII)V") => {
+            Some(NativeId::NokiaDrawPolygon)
         }
         (DIRECT_IMPL, b"nativeFillPolygon", b"(Ljavax/microedition/lcdui/Graphics;[II[IIII)V") => {
             Some(NativeId::NokiaFillPolygon)
@@ -48,6 +61,11 @@ pub(super) fn resolve(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<Na
         ) => Some(NativeId::NokiaDrawShortPixels),
         (
             DIRECT_IMPL,
+            b"nativeDrawBytePixels",
+            b"(Ljavax/microedition/lcdui/Graphics;[B[BIIIIIIII)V",
+        ) => Some(NativeId::NokiaDrawBytePixels),
+        (
+            DIRECT_IMPL,
             b"nativeGetIntPixels",
             b"(Ljavax/microedition/lcdui/Graphics;[IIIIIIII)V",
         ) => Some(NativeId::NokiaGetIntPixels),
@@ -56,6 +74,11 @@ pub(super) fn resolve(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<Na
             b"nativeGetShortPixels",
             b"(Ljavax/microedition/lcdui/Graphics;[SIIIIIII)V",
         ) => Some(NativeId::NokiaGetShortPixels),
+        (
+            DIRECT_IMPL,
+            b"nativeGetBytePixels",
+            b"(Ljavax/microedition/lcdui/Graphics;[B[BIIIIIII)V",
+        ) => Some(NativeId::NokiaGetBytePixels),
         (DEVICE_CONTROL, b"setLights", b"(II)V") => Some(NativeId::NokiaDeviceSetLights),
         (DEVICE_CONTROL, b"startVibra", b"(IJ)V") => Some(NativeId::NokiaDeviceStartVibra),
         (DEVICE_CONTROL, b"stopVibra", b"()V") => Some(NativeId::NokiaDeviceStopVibra),
@@ -71,6 +94,58 @@ pub(super) fn resolve(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<Na
         }
         (b"com/nokia/mid/ui/NokiaTouchDispatcher", b"nativeIsMultitouchSupported", b"()Z") => {
             Some(NativeId::NokiaTouchIsSupported)
+        }
+        (b"com/nokia/mid/ui/NokiaTouchDispatcher", b"nativeScheduleGestureTimer", b"(J)V") => {
+            Some(NativeId::NokiaTouchScheduleGestureTimer)
+        }
+        (
+            b"com/nokia/mid/ui/lcdui/LCDUIUtils",
+            b"nativeIsDisplayActive",
+            b"(Ljavax/microedition/lcdui/Display;)Z",
+        ) => Some(NativeId::NokiaLcduiIsDisplayActive),
+        (
+            b"com/nokia/mid/ui/lcdui/LCDUIUtils",
+            b"nativeIsForegroundAvailable",
+            b"(Ljavax/microedition/lcdui/Display;)Z",
+        ) => Some(NativeId::NokiaLcduiIsForegroundAvailable),
+        (b"com/nokia/mid/ui/orientation/Orientation", b"nativeGetDisplayOrientation", b"()I") => {
+            Some(NativeId::NokiaOrientationGetDisplay)
+        }
+        (b"com/nokia/mid/ui/orientation/Orientation", b"nativeSetAppOrientation", b"(I)V") => {
+            Some(NativeId::NokiaOrientationSetApp)
+        }
+        (b"com/nokia/mid/ui/frameanimator/FrameAnimator", b"nativeNowMillis", b"()J") => {
+            Some(NativeId::NokiaFrameAnimatorNowMillis)
+        }
+        (b"com/nokia/mid/ui/frameanimator/FrameAnimator", b"nativeScheduleTick", b"(J)V") => {
+            Some(NativeId::NokiaFrameAnimatorScheduleTick)
+        }
+        (b"com/nokia/mid/ui/CanvasItemRegistry", b"nativeSetOverlayActive", b"(Z)V") => {
+            Some(NativeId::NokiaOverlaySetActive)
+        }
+        (
+            b"com/nokia/mid/ui/CanvasItemRegistry",
+            b"nativeRequestRepaint",
+            b"(Ljava/lang/Object;)V",
+        ) => Some(NativeId::NokiaOverlayRequestRepaint),
+        (
+            b"com/nokia/mid/ui/CanvasItemRegistry",
+            b"nativeIsParentShown",
+            b"(Ljava/lang/Object;)Z",
+        ) => Some(NativeId::NokiaOverlayIsParentShown),
+        (
+            b"com/nokia/mid/ui/CanvasItemRegistry",
+            b"nativeGetParentViewport",
+            b"(Ljava/lang/Object;[I)V",
+        ) => Some(NativeId::NokiaOverlayGetParentViewport),
+        (b"com/nokia/mid/ui/CanvasItemRegistry", b"nativeGetScreenSize", b"()I") => {
+            Some(NativeId::NokiaOverlayGetScreenSize)
+        }
+        (b"com/nokia/mid/ui/TactileFeedback", b"nativeIsTouchFeedbackSupported", b"()Z") => {
+            Some(NativeId::NokiaTactileIsSupported)
+        }
+        (b"com/nokia/mid/ui/TactileFeedback", b"nativeDirectFeedback", b"(I)V") => {
+            Some(NativeId::NokiaTactileDirectFeedback)
         }
         (M3G_G3D, b"nativeBindTarget", b"(Ljavax/microedition/lcdui/Graphics;III[BZI[I)V") => {
             Some(NativeId::M3gBindTarget)
@@ -268,11 +343,14 @@ pub(super) fn result(id: NativeId, environment: &ClassEnvironment) -> Option<Val
         NativeId::NokiaSetArgbColor
         | NativeId::NokiaDrawImage
         | NativeId::NokiaDrawTriangle
+        | NativeId::NokiaDrawPolygon
         | NativeId::NokiaFillPolygon
         | NativeId::NokiaDrawIntPixels
         | NativeId::NokiaDrawShortPixels
+        | NativeId::NokiaDrawBytePixels
         | NativeId::NokiaGetIntPixels
         | NativeId::NokiaGetShortPixels
+        | NativeId::NokiaGetBytePixels
         | NativeId::NokiaDeviceSetLights
         | NativeId::NokiaDeviceStartVibra
         | NativeId::NokiaDeviceStopVibra
@@ -289,13 +367,18 @@ pub(super) fn result(id: NativeId, environment: &ClassEnvironment) -> Option<Val
         | NativeId::MediaMidiShortEvent
         | NativeId::MediaMidiSetChannelVolume
         | NativeId::MediaSetStopTime => None,
-        NativeId::RmsStoreVersion | NativeId::MediaGetStopTime => Some(ValueType::Long),
+        NativeId::RmsStoreVersion
+        | NativeId::MediaGetStopTime
+        | NativeId::NokiaFrameAnimatorNowMillis => Some(ValueType::Long),
         NativeId::MediaMetaDataKeys => environment
             .reference_array_of(ClassId::String)
             .map(ValueType::Reference),
         NativeId::MediaMetaDataValue => Some(ValueType::Reference(ClassId::String)),
-        NativeId::NokiaCreateImage => environment
+        NativeId::NokiaCreateImage | NativeId::NokiaCreateImageFromBytes => environment
             .id_for_name(b"javax/microedition/lcdui/Image")
+            .map(ValueType::Reference),
+        NativeId::NokiaDirectUtilsGetFont => environment
+            .id_for_name(b"javax/microedition/lcdui/Font")
             .map(ValueType::Reference),
         NativeId::NokiaSoundCreateFreq | NativeId::NokiaSoundCreateData => environment
             .id_for_name(b"javax/microedition/media/Player")
@@ -310,6 +393,12 @@ pub(super) fn result(id: NativeId, environment: &ClassEnvironment) -> Option<Val
         NativeId::NokiaGetAlphaComponent
         | NativeId::NokiaDeviceGetUserInactivityTime
         | NativeId::NokiaTouchIsSupported
+        | NativeId::NokiaLcduiIsDisplayActive
+        | NativeId::NokiaLcduiIsForegroundAvailable
+        | NativeId::NokiaOrientationGetDisplay
+        | NativeId::NokiaOverlayIsParentShown
+        | NativeId::NokiaOverlayGetScreenSize
+        | NativeId::NokiaTactileIsSupported
         | NativeId::MidletCheckPermission
         | NativeId::GlesTargetInfo
         | NativeId::GlesMaxPixels
@@ -339,6 +428,13 @@ pub(super) fn result(id: NativeId, environment: &ClassEnvironment) -> Option<Val
             .map(ValueType::Reference),
         NativeId::LcduiItemNotifyDirty
         | NativeId::LcduiScreenNotifyDirty
+        | NativeId::NokiaTouchScheduleGestureTimer
+        | NativeId::NokiaOrientationSetApp
+        | NativeId::NokiaFrameAnimatorScheduleTick
+        | NativeId::NokiaOverlaySetActive
+        | NativeId::NokiaOverlayRequestRepaint
+        | NativeId::NokiaOverlayGetParentViewport
+        | NativeId::NokiaTactileDirectFeedback
         | NativeId::VfsCreateFile
         | NativeId::VfsMkdir
         | NativeId::VfsDelete

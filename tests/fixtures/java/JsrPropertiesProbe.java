@@ -23,10 +23,11 @@ public final class JsrPropertiesProbe extends MIDlet {
         }
         String gestures = System.getProperty("com.nokia.mid.ui.gestures");
         String multi = System.getProperty("com.nokia.mid.ui.multipointtouch");
-        nokiaTouchOk = ("true".equals(gestures) && "true".equals(multi)) ? 42 : 0;
         String soft = System.getProperty("com.nokia.mid.ui.softnotification");
         String cat = System.getProperty("com.nokia.mid.ui.categorybar");
-        nokiaOsStubsOk = ("false".equals(soft) && "false".equals(cat)) ? 42 : 0;
+        nokiaTouchOk = ("true".equals(gestures) && "true".equals(multi) && "true".equals(cat)) ? 42 : 0;
+        boolean expectedCat = "1.6".equals(nokiaVer) ? "true".equals(cat) : "false".equals(cat);
+        nokiaOsStubsOk = ("false".equals(soft) && expectedCat) ? 42 : 0;
         samsungClipUnsupported = !AudioClip.isSupported() ? 42 : 0;
     }
 

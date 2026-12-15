@@ -165,10 +165,11 @@ pub(crate) fn write_profile_arena(
         match entry {
             Some(spec) => {
                 enc.write_bool(true)?;
-                let (face, style, size) = spec.parts();
+                let (face, style, size, custom_height) = spec.parts();
                 enc.write_u8(face)?;
                 enc.write_u8(style)?;
                 enc.write_u8(size)?;
+                enc.write_u8(custom_height)?;
             }
             None => enc.write_bool(false)?,
         }
@@ -376,8 +377,9 @@ pub(crate) fn read_profile_arena(
             let face = dec.read_u8()?;
             let style = dec.read_u8()?;
             let size = dec.read_u8()?;
-            let spec =
-                FontSpec::from_parts(face, style, size).ok_or(SnapshotError::InvalidState)?;
+            let custom_height = dec.read_u8()?;
+            let spec = FontSpec::from_parts(face, style, size, custom_height)
+                .ok_or(SnapshotError::InvalidState)?;
             if !arena.place_font(slot as u32, spec)? {
                 return Err(SnapshotError::InvalidState);
             }

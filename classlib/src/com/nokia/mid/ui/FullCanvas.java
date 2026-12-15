@@ -21,7 +21,11 @@ public abstract class FullCanvas extends Canvas {
 
     protected FullCanvas() {
         super();
-        setFullScreenMode(true);
+        super.setFullScreenMode(true);
+    }
+
+    public void setFullScreenMode(boolean mode) {
+        // Nokia UI FullCanvas is always full screen; ignore attempts to disable it.
     }
 
     public void addCommand(Command cmd) {

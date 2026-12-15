@@ -263,18 +263,6 @@ pub fn check_array_allocation(
     machine.array_allocation_budget(kind, count)
 }
 
-pub fn short_array_mut(
-    machine: &mut IntMachine,
-    id: ObjectId,
-) -> Result<&mut [i16], ExecutionError> {
-    let record =
-        heap_object_mut(&mut machine.objects, id).ok_or(ExecutionError::InvalidHeapState)?;
-    match &mut record.body {
-        ObjectBody::ShortArray(words) => Ok(words),
-        _ => Err(ExecutionError::InvalidHeapState),
-    }
-}
-
 pub fn static_field_slot(
     program: &kilox_vm::execution::IntProgram,
     owner: &[u8],

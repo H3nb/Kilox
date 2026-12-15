@@ -11,12 +11,14 @@ public final class LCDUIUtils {
 
     private LCDUIUtils() {}
 
+    private static native boolean nativeIsDisplayActive(Display display);
+    private static native boolean nativeIsForegroundAvailable(Display display);
+
     public static boolean isDisplayActive(Display display) {
         if (display == null) {
             throw new NullPointerException();
         }
-        Displayable current = display.getCurrent();
-        return current != null && current.isShown();
+        return nativeIsDisplayActive(display);
     }
 
     public static void setDisplayStateListener(Display display, DisplayStateListener listener) {
@@ -54,7 +56,25 @@ public final class LCDUIUtils {
         if (display == null) {
             throw new NullPointerException();
         }
+        if (!nativeIsForegroundAvailable(display)) {
+            throw new ForegroundUnavailableException();
+        }
         display.setCurrent(nextDisplayable);
+    }
+
+    static void dispatchDisplayState(Display display, boolean active) {
+        if (display == null) {
+            return;
+        }
+        DisplayStateListener listener = (DisplayStateListener) LISTENERS.get(display);
+        if (listener == null) {
+            return;
+        }
+        if (active) {
+            listener.displayActive(display);
+        } else {
+            listener.displayInactive(display);
+        }
     }
 
     public static boolean setObjectTrait(Object target, String traitName, Object value) {

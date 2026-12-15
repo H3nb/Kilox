@@ -69,6 +69,7 @@ impl DeferredBundleMethods for MidpDeferredMethods {
         } else if !self.nokia_touch_prepared {
             self.nokia_touch_prepared = true;
             nokia_touch::prepare_dispatcher(queue)?;
+            nokia_ui::prepare_dispatcher(queue)?;
         } else if std::mem::take(&mut self.media_listeners) {
             let listener = queue.environment.midp_id(MidpClass::PlayerListener);
             ui::prepare_listeners(queue, listener, media::UPDATE)?;

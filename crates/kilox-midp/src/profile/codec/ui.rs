@@ -178,10 +178,29 @@ pub(crate) fn write_ui_state(enc: &mut Encoder<'_>, ui: &ui::UiState) -> Result<
         }
     }
 
+    match ui.nokia_gesture_deadline {
+        None => enc.write_bool(false)?,
+        Some(deadline) => {
+            enc.write_bool(true)?;
+            enc.write_u64(deadline)?;
+        }
+    }
+    match ui.frame_animator_next_tick_nanos {
+        None => enc.write_bool(false)?,
+        Some(deadline) => {
+            enc.write_bool(true)?;
+            enc.write_u64(deadline)?;
+        }
+    }
+
     enc.write_usize(ui.serial_runnables.len())?;
     for &id in &ui.serial_runnables {
         enc.write_var_u64(id.0)?;
     }
+    enc.write_bool(ui.display_state_active)?;
+    enc.write_u8(ui.orientation)?;
+    enc.write_u8(ui.pending_orientation_event.unwrap_or(0))?;
+    enc.write_bool(ui.nokia_overlays_active)?;
     Ok(())
 }
 
@@ -190,12 +209,13 @@ pub(crate) fn read_ui_state(
     expected_dims: (u32, u32),
 ) -> Result<ui::UiState, SnapshotError> {
     let screen = dec.read_surface()?;
-    if screen.dimensions() != expected_dims {
+    let screen_dims = screen.dimensions();
+    if screen_dims != expected_dims && screen_dims != (expected_dims.1, expected_dims.0) {
         return Err(SnapshotError::ProgramMismatch);
     }
     let last_completed_screen = if dec.read_bool()? {
         let surface = dec.read_surface()?;
-        if surface.dimensions() != expected_dims {
+        if surface.dimensions() != screen_dims {
             return Err(SnapshotError::ProgramMismatch);
         }
         Some(surface)
@@ -373,6 +393,17 @@ pub(crate) fn read_ui_state(
         None
     };
 
+    let nokia_gesture_deadline = if dec.read_bool()? {
+        Some(dec.read_u64()?)
+    } else {
+        None
+    };
+    let frame_animator_next_tick_nanos = if dec.read_bool()? {
+        Some(dec.read_u64()?)
+    } else {
+        None
+    };
+
     let serial_count = dec.read_usize(MAX_UI_COLLECTION)?;
     let mut serial_runnables = VecDeque::new();
     serial_runnables
@@ -385,6 +416,17 @@ pub(crate) fn read_ui_state(
         }
         serial_runnables.push_back(ObjectId(id));
     }
+    let display_state_active = dec.read_bool()?;
+    let orientation = dec.read_u8()?;
+    if !(1..=4).contains(&orientation) {
+        return Err(SnapshotError::CorruptData);
+    }
+    let pending_orientation_event = match dec.read_u8()? {
+        0 => None,
+        value @ 1..=4 => Some(value),
+        _ => return Err(SnapshotError::CorruptData),
+    };
+    let nokia_overlays_active = dec.read_bool()?;
     Ok(ui::UiState {
         screen,
         raster: screen_raster::ScreenRaster::default(),
@@ -404,6 +446,12 @@ pub(crate) fn read_ui_state(
         service_batches,
         pending_alert_return,
         alert,
+        nokia_gesture_deadline,
+        frame_animator_next_tick_nanos,
         serial_runnables,
+        display_state_active,
+        orientation,
+        pending_orientation_event,
+        nokia_overlays_active,
     })
 }

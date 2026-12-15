@@ -25,6 +25,8 @@ public final class NokiaTouchDispatcher {
 
     public static native boolean nativeIsMultitouchSupported();
 
+    public static native void nativeScheduleGestureTimer(long deadlineMs);
+
     public static int getMaxPointers() {
         return nativeIsMultitouchSupported() ? MAX_POINTERS : 0;
     }
@@ -125,6 +127,17 @@ public final class NokiaTouchDispatcher {
         NokiaGestureSink sink = gestureSink;
         if (sink != null && container != null) {
             sink.onPointer(container, pointerId, state, x, y, timeMs);
+        }
+    }
+
+    /**
+     * Virtual-clock timer entrypoint invoked by the Kilox VM UI scheduler when
+     * a scheduled gesture deadline elapses.
+     */
+    public static void tick(long timeMs) {
+        NokiaGestureSink sink = gestureSink;
+        if (sink != null) {
+            sink.onTick(timeMs);
         }
     }
 }

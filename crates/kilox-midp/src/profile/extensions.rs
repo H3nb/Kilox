@@ -64,6 +64,8 @@ pub(crate) use crate::profile::midp_ui::lcdui::dispatch_draw::GraphicsDrawingExt
 #[allow(unused_imports)]
 pub(crate) use crate::profile::midp_ui::nokia_touch::TouchEventsExt;
 #[allow(unused_imports)]
+pub(crate) use crate::profile::midp_ui::nokia_ui::NokiaUiEventsExt;
+#[allow(unused_imports)]
 pub(crate) use crate::profile::midp_ui::screen_raster::offscreen_hd::HdImageExt;
 #[allow(unused_imports)]
 pub use crate::profile::midp_ui::screen_raster::PresentationExt;

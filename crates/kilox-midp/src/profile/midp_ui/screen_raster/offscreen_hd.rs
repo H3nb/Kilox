@@ -176,7 +176,7 @@ impl HdImageExt for IntMachine {
             font: spec,
             top_left: Point { x, y },
             clip: state.physical_clip(),
-            color: argb(state),
+            color: font.apply_light_alpha(argb(state)),
         };
         if screen
             .submit_offscreen_2d(target_id.0, image.surface(), &cmd)

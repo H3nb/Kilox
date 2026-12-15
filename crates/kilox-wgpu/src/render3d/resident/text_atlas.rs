@@ -252,16 +252,17 @@ impl Text {
         let mut min_phys_x = i64::MAX;
         let mut max_phys_x = i64::MIN;
         let phys_y = physical(y, scale);
+        let margin = i64::from(bitmap.height()).max(16);
         self.run_instances.clear();
         for unit in run.units {
             // Allow glyphs with negative left bearings just past the right clip edge.
-            if x >= right + 16 {
+            if x >= right + margin {
                 break;
             }
             let glyph = bitmap.glyph_layout(*unit);
             let advance = i64::from(glyph.advance());
             let end = x + advance;
-            if end + 16 > left && advance > 0 {
+            if end + margin > left && advance > 0 {
                 let key = Key {
                     unit: glyph.code_unit(),
                     height,

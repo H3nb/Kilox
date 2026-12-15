@@ -113,7 +113,13 @@ impl HeadlessSession {
         }
         let width = dec.read_u32()?;
         let height = dec.read_u32()?;
-        if (width, height) != self.surface_dimensions() {
+        let expected = self.surface_dimensions();
+        let dims_match = if self.surface.is_none() {
+            (width, height) == expected || (width, height) == (expected.1, expected.0)
+        } else {
+            (width, height) == expected
+        };
+        if !dims_match {
             return Err(SnapshotError::ProgramMismatch);
         }
         Ok(())

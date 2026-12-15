@@ -31,6 +31,17 @@ pub(super) fn allocation_need(
             }
             _ => Some(AllocationNeed::Object),
         },
+        NativeId::NokiaCreateImageFromBytes => {
+            let args = [
+                stack.local(frame, 0).unwrap_or(Value::Null),
+                stack.local(frame, 1).unwrap_or(Value::Int(0)),
+                stack.local(frame, 2).unwrap_or(Value::Int(0)),
+            ];
+            Some(crate::profile::midp_ui::lcdui::encoded_image_allocation(
+                &args,
+                &machine.objects,
+            ))
+        }
         NativeId::LcduiAlertPlaySound
         | NativeId::LcduiSnapshotImage
         | NativeId::MediaMetaDataKeys
@@ -76,19 +87,37 @@ pub(super) fn allocation_need(
         | NativeId::NokiaDeviceResetUserInactivityTime
         | NativeId::NokiaClipboardCopy
         | NativeId::NokiaTouchIsSupported
+        | NativeId::NokiaTouchScheduleGestureTimer
+        | NativeId::NokiaLcduiIsDisplayActive
+        | NativeId::NokiaLcduiIsForegroundAvailable
+        | NativeId::NokiaOrientationGetDisplay
+        | NativeId::NokiaOrientationSetApp
+        | NativeId::NokiaFrameAnimatorNowMillis
+        | NativeId::NokiaFrameAnimatorScheduleTick
+        | NativeId::NokiaOverlaySetActive
+        | NativeId::NokiaOverlayRequestRepaint
+        | NativeId::NokiaOverlayIsParentShown
+        | NativeId::NokiaOverlayGetParentViewport
+        | NativeId::NokiaOverlayGetScreenSize
+        | NativeId::NokiaTactileIsSupported
+        | NativeId::NokiaTactileDirectFeedback
         | NativeId::LcduiItemNotifyDirty
         | NativeId::LcduiScreenNotifyDirty
         | NativeId::LcduiEffectiveAlertTimeout
         | NativeId::VfsIsSupported => None,
-        NativeId::NokiaSetArgbColor
+        NativeId::NokiaDirectUtilsGetFont
+        | NativeId::NokiaSetArgbColor
         | NativeId::NokiaGetAlphaComponent
         | NativeId::NokiaDrawImage
         | NativeId::NokiaDrawTriangle
+        | NativeId::NokiaDrawPolygon
         | NativeId::NokiaFillPolygon
         | NativeId::NokiaDrawIntPixels
         | NativeId::NokiaDrawShortPixels
+        | NativeId::NokiaDrawBytePixels
         | NativeId::NokiaGetIntPixels
         | NativeId::NokiaGetShortPixels
+        | NativeId::NokiaGetBytePixels
         | NativeId::NokiaDeviceSetLights
         | NativeId::NokiaDeviceStartVibra
         | NativeId::NokiaDeviceStopVibra

@@ -16,7 +16,7 @@ use crate::profile::midp_net_rms::{http_connection, rms_binding, RmsCall};
 use crate::profile::midp_profile::{calls::MidpCall, MIDLET_STATE_CHANGE_EXCEPTION};
 use crate::profile::midp_ui::{
     command, font, form, form_binding, form_items, game_canvas_binding, image_stream,
-    is_lcdui_object_class, nokia_touch, ui, LcduiCall,
+    is_lcdui_object_class, nokia_touch, nokia_ui, ui, LcduiCall,
 };
 use crate::profile::vm::ProfileBootstrap;
 use crate::profile::vm::*;

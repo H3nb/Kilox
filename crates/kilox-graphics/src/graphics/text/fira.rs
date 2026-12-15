@@ -20,6 +20,9 @@ fn bitmap() -> &'static [u8] {
         .as_ref()
 }
 
+pub(super) const MIN_FONT_HEIGHT: u8 = 6;
+pub(super) const MAX_FONT_HEIGHT: u8 = 64;
+
 pub(super) const SIZES: [(u8, u8, u8); 7] = [
     (10, 8, 9),
     (12, 9, 10),
@@ -30,18 +33,22 @@ pub(super) const SIZES: [(u8, u8, u8); 7] = [
     (24, 19, 21),
 ];
 
-pub(super) fn size_spec(height: u8) -> (usize, u8, u8, u8) {
-    let index = match height {
-        10 => 0,
-        12 => 1,
-        14 => 2,
-        18 => 4,
-        20 => 5,
-        24 => 6,
-        _ => 3,
-    };
-    let (height, baseline, ppem) = SIZES[index];
-    (index, height, baseline, ppem)
+pub(super) fn size_spec(requested: u8) -> (usize, u8, u8, u8, u8) {
+    let target = requested.clamp(MIN_FONT_HEIGHT, MAX_FONT_HEIGHT);
+    let index = SIZES
+        .iter()
+        .position(|&(h, _, _)| h >= target)
+        .unwrap_or(SIZES.len() - 1);
+    let (src_height, src_baseline, src_ppem) = SIZES[index];
+    if target == src_height {
+        return (index, src_height, src_height, src_baseline, src_ppem);
+    }
+    let sh = u32::from(src_height);
+    let dh = u32::from(target);
+    let baseline =
+        ((u32::from(src_baseline) * dh + sh / 2) / sh).clamp(1, dh.saturating_sub(1).max(1)) as u8;
+    let ppem = ((u32::from(src_ppem) * dh + sh / 2) / sh).clamp(1, dh) as u8;
+    (index, src_height, target, baseline, ppem)
 }
 
 #[derive(Clone, Copy)]
@@ -135,6 +142,85 @@ impl Glyph {
         for col in 0..self.width as usize {
             if self.alpha(row, col) != 0 {
                 mask |= 1u64 << col;
+            }
+        }
+        mask
+    }
+
+    pub(super) fn scaled_advance(self, src_h: u8, dst_h: u8) -> u32 {
+        if src_h == dst_h || self.advance == 0 {
+            return self.advance;
+        }
+        let sh = u32::from(src_h);
+        let dh = u32::from(dst_h);
+        ((self.advance * dh + sh / 2) / sh).max(1)
+    }
+
+    pub(super) fn scaled_bounds(self, src_h: u8, dst_h: u8) -> (i64, i64) {
+        if src_h == dst_h || self.width <= 0 {
+            return (self.left, self.width);
+        }
+        let sh = i64::from(src_h);
+        let dh = i64::from(dst_h);
+        let left = if self.left >= 0 {
+            (self.left * dh + sh / 2) / sh
+        } else {
+            (self.left * dh - sh / 2) / sh
+        };
+        let width = ((self.width * dh + sh / 2) / sh).max(1);
+        (left, width)
+    }
+
+    pub(super) fn scaled_alpha(
+        self,
+        src_h: u8,
+        dst_h: u8,
+        dst_width: i64,
+        row: u32,
+        col: i64,
+    ) -> u8 {
+        if src_h == dst_h {
+            return self.alpha(row as usize, col as usize);
+        }
+        if self.width <= 0 || self.height == 0 || dst_width <= 0 || col < 0 || col >= dst_width {
+            return 0;
+        }
+        let sh = i64::from(src_h);
+        let dh = i64::from(dst_h);
+        // 8-bit fixed-point center mapping: (p + 0.5) * src / dst - 0.5
+        let sy_fp = ((i64::from(row) * 2 + 1) * sh * 128) / dh - 128;
+        let sx_fp = ((col * 2 + 1) * self.width * 128) / dst_width - 128;
+        let y0 = sy_fp.div_euclid(256);
+        let fy = sy_fp.rem_euclid(256) as u32;
+        let x0 = sx_fp.div_euclid(256);
+        let fx = sx_fp.rem_euclid(256) as u32;
+        let a00 = self.sample_signed(y0, x0);
+        let a10 = self.sample_signed(y0, x0 + 1);
+        let a01 = self.sample_signed(y0 + 1, x0);
+        let a11 = self.sample_signed(y0 + 1, x0 + 1);
+        let top = a00 * (256 - fx) + a10 * fx;
+        let bot = a01 * (256 - fx) + a11 * fx;
+        ((top * (256 - fy) + bot * fy + 32_768) >> 16) as u8
+    }
+
+    fn sample_signed(self, row: i64, col: i64) -> u32 {
+        if row < 0 || col < 0 {
+            0
+        } else {
+            u32::from(self.alpha(row as usize, col as usize))
+        }
+    }
+
+    pub(super) fn scaled_row_bits(self, src_h: u8, dst_h: u8, row: usize) -> u128 {
+        if src_h == dst_h {
+            return u128::from(self.row_bits(row));
+        }
+        let (_, dst_width) = self.scaled_bounds(src_h, dst_h);
+        let cols = (dst_width.max(0) as usize).min(128);
+        let mut mask = 0u128;
+        for col in 0..cols {
+            if self.scaled_alpha(src_h, dst_h, dst_width, row as u32, col as i64) != 0 {
+                mask |= 1u128 << col;
             }
         }
         mask

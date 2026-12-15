@@ -10,9 +10,9 @@ pub(crate) mod draw;
 pub(crate) mod image;
 
 pub(crate) use call::{is_lcdui_object_class, LcduiCall};
-pub(super) use image::png_error;
 pub(crate) use image::{
-    copy_image_allocation, encoded_image_allocation, graphics_error, named_image_allocation,
+    copy_image_allocation, encoded_image_allocation, encoded_image_dimensions,
+    encoded_image_source, graphics_error, named_image_allocation, png_error,
     region_image_allocation,
 };
 use image::{int, region};

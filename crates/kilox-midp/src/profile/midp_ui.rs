@@ -18,6 +18,7 @@ pub(super) mod image_stream;
 pub(super) mod lcdui;
 pub(crate) mod list;
 pub(super) mod nokia_touch;
+pub(super) mod nokia_ui;
 pub(super) mod screen_raster;
 pub(crate) mod text_field_value;
 pub(super) mod ui;

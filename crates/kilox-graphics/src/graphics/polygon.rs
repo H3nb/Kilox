@@ -3,14 +3,39 @@ use super::{source_over, Graphics, RasterLine};
 use crate::surface::{Point, SurfaceError};
 
 impl Graphics<'_> {
+    /// Draws the closed outline in a single pass using explicit ARGB without
+    /// double-blending shared vertices or overlapping segments.
+    pub fn draw_nokia_polygon(
+        &mut self,
+        vertices: &[Point],
+        argb: u32,
+    ) -> Result<(), SurfaceError> {
+        if vertices.is_empty() {
+            return Ok(());
+        }
+        self.raster_nokia_polygon(vertices, argb, false)
+    }
+
     /// Fills the closed path by the Nokia even-odd rule using explicit ARGB.
     pub fn fill_nokia_polygon(
         &mut self,
         vertices: &[Point],
         argb: u32,
     ) -> Result<(), SurfaceError> {
+        if vertices.len() < 3 {
+            return Ok(());
+        }
+        self.raster_nokia_polygon(vertices, argb, true)
+    }
+
+    fn raster_nokia_polygon(
+        &mut self,
+        vertices: &[Point],
+        argb: u32,
+        filled: bool,
+    ) -> Result<(), SurfaceError> {
         let clip = self.state.clip;
-        if vertices.len() < 3 || clip.width == 0 || clip.height == 0 || argb >> 24 == 0 {
+        if clip.width == 0 || clip.height == 0 || argb >> 24 == 0 {
             return Ok(());
         }
 
@@ -39,34 +64,45 @@ impl Graphics<'_> {
             return Ok(());
         };
         let mut crossings = Vec::new();
-        crossings
-            .try_reserve_exact(edges.len())
-            .map_err(|_| SurfaceError::AllocationFailed)?;
+        if filled {
+            crossings
+                .try_reserve_exact(edges.len())
+                .map_err(|_| SurfaceError::AllocationFailed)?;
+        }
         let mut spans = Vec::new();
+        let span_capacity = if filled {
+            edges.len() + edges.len() / 2
+        } else {
+            edges.len()
+        };
         spans
-            .try_reserve_exact(edges.len() + edges.len() / 2)
+            .try_reserve_exact(span_capacity)
             .map_err(|_| SurfaceError::AllocationFailed)?;
         let left = i64::from(clip.origin.x);
         let right = left + i64::from(clip.width);
         let stride = self.target.dimensions().0 as usize;
         let pixels = self.target.pixels_mut_preserving_opacity();
         for y in first_y.max(top)..(last_y + 1).min(bottom) {
-            crossings.clear();
             spans.clear();
+            if filled {
+                crossings.clear();
+            }
             for &((x0, y0), (x1, y1), ref line) in &edges {
                 if let Some((start, end)) = line.horizontal_span(y) {
                     spans.push((start.max(left), end.min(right)));
                 }
                 // Half-open edges count a shared vertex only once when crossing it.
-                if (y0..y1).contains(&y) {
+                if filled && (y0..y1).contains(&y) {
                     let numerator = i128::from(x1 - x0) * i128::from(y - y0);
                     crossings
                         .push((x0 + ceil_div(numerator, i128::from(y1 - y0))).clamp(left, right));
                 }
             }
-            crossings.sort_unstable();
-            let (pairs, _) = crossings.as_chunks::<2>();
-            spans.extend(pairs.iter().map(|&[start, end]| (start, end)));
+            if filled {
+                crossings.sort_unstable();
+                let (pairs, _) = crossings.as_chunks::<2>();
+                spans.extend(pairs.iter().map(|&[start, end]| (start, end)));
+            }
             spans.sort_unstable();
             let row = y as usize * stride;
             let mut drawn_until = left;

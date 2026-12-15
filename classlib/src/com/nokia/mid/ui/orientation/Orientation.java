@@ -9,17 +9,19 @@ public final class Orientation {
     public static final int ORIENTATION_LANDSCAPE = 3;
     public static final int ORIENTATION_LANDSCAPE_180 = 4;
 
-    private static int appOrientation = ORIENTATION_PORTRAIT;
     private static final Vector LISTENERS = new Vector();
 
     private Orientation() {}
 
+    private static native int nativeGetDisplayOrientation();
+    private static native void nativeSetAppOrientation(int newAppOrientation);
+
     public static int getDisplayOrientation() {
-        return appOrientation;
+        return nativeGetDisplayOrientation();
     }
 
     public static int getAppOrientation() {
-        return appOrientation;
+        return nativeGetDisplayOrientation();
     }
 
     public static void setAppOrientation(int newAppOrientation) {
@@ -29,7 +31,21 @@ public final class Orientation {
             && newAppOrientation != ORIENTATION_LANDSCAPE_180) {
             throw new IllegalArgumentException();
         }
-        appOrientation = newAppOrientation;
+        nativeSetAppOrientation(newAppOrientation);
+    }
+
+    static void dispatchOrientationChanged(int newOrientation) {
+        int count = LISTENERS.size();
+        if (count == 0) {
+            return;
+        }
+        OrientationListener[] snapshot = new OrientationListener[count];
+        for (int i = 0; i < count; i++) {
+            snapshot[i] = (OrientationListener) LISTENERS.elementAt(i);
+        }
+        for (int i = 0; i < count; i++) {
+            snapshot[i].displayOrientationChanged(newOrientation);
+        }
     }
 
     public static void addOrientationListener(OrientationListener listener) {

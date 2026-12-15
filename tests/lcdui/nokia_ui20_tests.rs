@@ -361,3 +361,261 @@ fn nokia_touch_multitouch_and_gestures_tap_long_press_drag_drop_flick_and_pinch(
         static_int(&vm, b"endRecogCount")
     );
 }
+
+#[test]
+fn nokia_ui_11_draw_polygon_copy_area_alpha_and_full_canvas_mode() {
+    let mut archive = rawzip::ZipArchiveWriter::new(Vec::new());
+    let manifest = b"Manifest-Version: 1.0\n\
+        MIDlet-Name: Nokia UI 1.1 Fixes Probe\n\
+        MIDlet-Version: 1.0\n\
+        MIDlet-Vendor: Kilox Tests\n\
+        MicroEdition-Configuration: CLDC-1.1\n\
+        MicroEdition-Profile: MIDP-2.0\n\
+        MIDlet-1: Nokia UI 1.1 Fixes Probe, , NokiaUi11FixesProbe\n\n";
+    for (name, payload) in [
+        ("META-INF/MANIFEST.MF", manifest.as_slice()),
+        (
+            "NokiaUi11FixesProbe.class",
+            include_bytes!("../fixtures/compiled/NokiaUi11FixesProbe.class").as_slice(),
+        ),
+        (
+            "NokiaUi11FullCanvas.class",
+            include_bytes!("../fixtures/compiled/NokiaUi11FullCanvas.class").as_slice(),
+        ),
+    ] {
+        let (entry, config) = archive.new_file(name).start().unwrap();
+        let mut writer = config.wrap(entry);
+        writer.write_all(payload).unwrap();
+        let (entry, descriptor) = writer.finish().unwrap();
+        entry.finish(descriptor).unwrap();
+    }
+    let jar = archive.finish().unwrap();
+    let mut vm = MidletRuntime::new_from_package(
+        &jar,
+        None,
+        1,
+        Surface::new(240, 320, 0xff00_0000).unwrap(),
+    )
+    .unwrap();
+    vm.set_device_profile(DeviceProfile::NokiaS40);
+    vm.run(100_000).unwrap();
+    vm.request_start().unwrap();
+    assert_eq!(vm.run(500_000).unwrap(), SchedulerRunStop::Complete);
+    assert_eq!(vm.state(), Some(MidletState::Active));
+
+    let scheduler = vm.session().scheduler();
+    for field in [
+        b"drawPolygonOk".as_slice(),
+        b"copyAreaAlphaOk".as_slice(),
+        b"fullCanvasModeOk".as_slice(),
+        b"createImageBytesOk".as_slice(),
+        b"bytePixelsOk".as_slice(),
+    ] {
+        assert_eq!(
+            scheduler.static_field_for_class(b"NokiaUi11FixesProbe", field, b"I"),
+            Some(Value::Int(42)),
+            "failed check: {}",
+            String::from_utf8_lossy(field)
+        );
+    }
+}
+
+#[test]
+fn nokia_ui_16_gestures_default_zone_held_long_press_pinch_and_custom_item() {
+    use kilox::session::{KeyInput, TimedInput};
+
+    let mut archive = rawzip::ZipArchiveWriter::new(Vec::new());
+    let manifest = b"Manifest-Version: 1.0\n\
+        MIDlet-Name: Nokia UI 1.6 Gestures Probe\n\
+        MIDlet-Version: 1.0\n\
+        MIDlet-Vendor: Kilox Tests\n\
+        MicroEdition-Configuration: CLDC-1.1\n\
+        MicroEdition-Profile: MIDP-2.0\n\
+        MIDlet-1: Nokia UI 1.6 Gestures Probe, , NokiaUi16GesturesProbe\n\n";
+    for (name, payload) in [
+        ("META-INF/MANIFEST.MF", manifest.as_slice()),
+        (
+            "NokiaUi16GesturesProbe.class",
+            include_bytes!("../fixtures/compiled/NokiaUi16GesturesProbe.class").as_slice(),
+        ),
+        (
+            "NokiaUi16GesturesCanvas.class",
+            include_bytes!("../fixtures/compiled/NokiaUi16GesturesCanvas.class").as_slice(),
+        ),
+        (
+            "NokiaUi16GesturesCustomItem.class",
+            include_bytes!("../fixtures/compiled/NokiaUi16GesturesCustomItem.class").as_slice(),
+        ),
+    ] {
+        let (entry, config) = archive.new_file(name).start().unwrap();
+        let mut writer = config.wrap(entry);
+        writer.write_all(payload).unwrap();
+        let (entry, descriptor) = writer.finish().unwrap();
+        entry.finish(descriptor).unwrap();
+    }
+    let jar = archive.finish().unwrap();
+    let mut vm = MidletRuntime::new_from_package(
+        &jar,
+        None,
+        1,
+        Surface::new(240, 320, 0xff00_0000).unwrap(),
+    )
+    .unwrap();
+    vm.set_device_profile(DeviceProfile::NokiaTouch);
+    vm.run(100_000).unwrap();
+    vm.request_start().unwrap();
+    assert_eq!(vm.run(500_000).unwrap(), SchedulerRunStop::Complete);
+    assert_eq!(vm.state(), Some(MidletState::Active));
+
+    let g_int = |vm: &MidletRuntime, field: &[u8]| match vm
+        .session()
+        .scheduler()
+        .static_field_for_class(b"NokiaUi16GesturesProbe", field, b"I")
+    {
+        Some(Value::Int(v)) => v,
+        other => panic!("field {}: {other:?}", String::from_utf8_lossy(field)),
+    };
+
+    assert_eq!(g_int(&vm, b"mptVersionOk"), 1);
+    assert_eq!(g_int(&vm, b"longPressRepeatedSupported"), 1);
+    assert_eq!(g_int(&vm, b"defaultZonePresent"), 1);
+
+    let mut now = 10_000_000u64;
+    let send = |vm: &mut MidletRuntime, at_ns: u64, pointer_id: i32, pointer: PointerInput| {
+        vm.enqueue_multi_pointer(
+            at_ns,
+            MultiPointerInput {
+                pointer_id,
+                pointer,
+            },
+        )
+        .unwrap();
+        let dt = at_ns.saturating_sub(vm.session().timeline().now_nanos());
+        vm.drive(dt, 200_000).unwrap();
+    };
+
+    // 1. Default zone receives TAP without explicit register().
+    send(
+        &mut vm,
+        now,
+        0,
+        PointerInput::Pressed(Point { x: 40, y: 40 }),
+    );
+    now += 40_000_000;
+    send(
+        &mut vm,
+        now,
+        0,
+        PointerInput::Released(Point { x: 40, y: 40 }),
+    );
+    assert_eq!(g_int(&vm, b"canvasTapCount"), 1);
+    assert_eq!(g_int(&vm, b"canvasZoneWasDefault"), 1);
+
+    // 2. Explicitly registering defaultZone must NOT cause duplicate TAP delivery.
+    now += 20_000_000;
+    vm.enqueue_input(TimedInput {
+        at_nanos: now,
+        key: KeyInput::Pressed(49),
+    })
+    .unwrap();
+    let dt = now.saturating_sub(vm.session().timeline().now_nanos());
+    vm.drive(dt, 200_000).unwrap();
+    assert_eq!(g_int(&vm, b"defaultZoneExplicitRegisterOk"), 1);
+    now += 20_000_000;
+    send(
+        &mut vm,
+        now,
+        0,
+        PointerInput::Pressed(Point { x: 45, y: 45 }),
+    );
+    now += 40_000_000;
+    send(
+        &mut vm,
+        now,
+        0,
+        PointerInput::Released(Point { x: 45, y: 45 }),
+    );
+    assert_eq!(g_int(&vm, b"canvasTapCount"), 2);
+
+    // 3. Pinch press+release without prior drag must NOT emit a false GESTURE_TAP.
+    now += 50_000_000;
+    send(
+        &mut vm,
+        now,
+        0,
+        PointerInput::Pressed(Point { x: 50, y: 80 }),
+    );
+    now += 20_000_000;
+    send(
+        &mut vm,
+        now,
+        1,
+        PointerInput::Pressed(Point { x: 90, y: 80 }),
+    );
+    now += 20_000_000;
+    send(
+        &mut vm,
+        now,
+        1,
+        PointerInput::Released(Point { x: 90, y: 80 }),
+    );
+    now += 20_000_000;
+    send(
+        &mut vm,
+        now,
+        0,
+        PointerInput::Released(Point { x: 50, y: 80 }),
+    );
+    assert_eq!(g_int(&vm, b"canvasTapCount"), 2);
+
+    // 4. Held GESTURE_LONG_PRESS + GESTURE_LONG_PRESS_REPEATED fire BEFORE release.
+    now += 50_000_000;
+    send(
+        &mut vm,
+        now,
+        0,
+        PointerInput::Pressed(Point { x: 60, y: 60 }),
+    );
+    now += 350_000_000; // > 300ms longPressTimeInterval
+    vm.drive(350_000_000, 200_000).unwrap();
+    assert_eq!(g_int(&vm, b"canvasLongPressCount"), 1);
+    now += 350_000_000; // repeat interval while still held
+    vm.drive(350_000_000, 200_000).unwrap();
+    assert!(g_int(&vm, b"canvasLongPressRepeatedCount") >= 1);
+    now += 20_000_000;
+    send(
+        &mut vm,
+        now,
+        0,
+        PointerInput::Released(Point { x: 60, y: 60 }),
+    );
+    // Release after held long-press must NOT emit TAP or a second LONG_PRESS.
+    assert_eq!(g_int(&vm, b"canvasTapCount"), 2);
+    assert_eq!(g_int(&vm, b"canvasLongPressCount"), 1);
+
+    // 5. Switch to Form with CustomItem and verify gesture dispatch on CustomItem.
+    now += 20_000_000;
+    vm.enqueue_input(TimedInput {
+        at_nanos: now,
+        key: KeyInput::Pressed(50),
+    })
+    .unwrap();
+    let dt = now.saturating_sub(vm.session().timeline().now_nanos());
+    vm.drive(dt, 200_000).unwrap();
+    now += 40_000_000;
+    send(
+        &mut vm,
+        now,
+        0,
+        PointerInput::Pressed(Point { x: 20, y: 20 }),
+    );
+    now += 40_000_000;
+    send(
+        &mut vm,
+        now,
+        0,
+        PointerInput::Released(Point { x: 20, y: 20 }),
+    );
+    assert_eq!(g_int(&vm, b"customTapCount"), 1);
+    assert!(g_int(&vm, b"customPointerEvents") >= 2);
+}

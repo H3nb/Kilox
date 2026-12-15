@@ -108,6 +108,13 @@ impl RasterImage {
         self.mutable
     }
 
+    /// Converts an owned image (e.g. decoded for Nokia `DirectUtils.createImage`)
+    /// into a mutable image without cloning its pixel buffer.
+    pub fn into_mutable(mut self) -> Self {
+        self.mutable = true;
+        self
+    }
+
     /// Monotonic mutation counter for O(1) texture cache validation in 3D/GPU backends.
     pub fn version(&self) -> u64 {
         self.version

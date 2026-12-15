@@ -10,7 +10,7 @@ use crate::graphics::{
 use crate::profile::extensions::*;
 use crate::profile::midp_ui::lcdui;
 use crate::profile::midp_ui::screen_raster::SurfaceBlit;
-use crate::profile::vm::{heap_object, GraphicsTarget, MidpClass};
+use crate::profile::vm::{heap_object, GraphicsTarget, MidpClass, ObjectRecord};
 use kilox_host::{Point, Shape2d, Surface};
 
 pub fn new_mutable_image(
@@ -248,12 +248,25 @@ pub fn with_graphics(
     read: bool,
     action: impl FnOnce(&mut Graphics<'_>) -> Result<(), NativeFault>,
 ) -> Result<(), NativeFault> {
+    with_graphics_and_objects(machine, g_idx, read, |graphics, _| action(graphics))
+}
+
+pub fn with_graphics_and_objects(
+    machine: &mut IntMachine,
+    g_idx: usize,
+    read: bool,
+    action: impl FnOnce(&mut Graphics<'_>, &mut [ObjectRecord]) -> Result<(), NativeFault>,
+) -> Result<(), NativeFault> {
     let target = {
         let graphics_id = machine.objects[g_idx].id;
         let Some(graphics) = machine.profile_graphics(graphics_id) else {
             return Err(ExecutionError::InvalidHeapState.into());
         };
         graphics.target.clone()
+    };
+    let graphics_slot = match crate::profile::vm::profile_handle(&machine.objects[g_idx].body) {
+        Some((crate::profile::vm::TAG_GRAPHICS, slot)) => slot,
+        _ => return Err(ExecutionError::InvalidHeapState.into()),
     };
     match target {
         GraphicsTarget::Image(image_id) => {
@@ -264,36 +277,28 @@ pub fn with_graphics(
             }
             let img_idx =
                 machine.lcdui_index(Value::Object(image_id), machine.midp_id(MidpClass::Image))?;
-            let graphics_slot =
-                match crate::profile::vm::profile_handle(&machine.objects[g_idx].body) {
-                    Some((crate::profile::vm::TAG_GRAPHICS, slot)) => slot,
-                    _ => return Err(ExecutionError::InvalidHeapState.into()),
-                };
             let image_slot =
                 match crate::profile::vm::profile_handle(&machine.objects[img_idx].body) {
                     Some((crate::profile::vm::TAG_IMAGE, slot)) => slot,
                     _ => return Err(ExecutionError::InvalidHeapState.into()),
                 };
-            let Some((state, image)) = machine
-                .profile
+            let IntMachine {
+                objects, profile, ..
+            } = machine;
+            let Some((state, image)) = profile
                 .arena_mut()?
                 .bind_graphics_and_image_mut(graphics_slot, image_slot)
             else {
                 return Err(ExecutionError::InvalidHeapState.into());
             };
             let mut graphics = image.bind_graphics(state).map_err(graphics_error)?;
-            action(&mut graphics)
+            action(&mut graphics, objects)
         }
         GraphicsTarget::Screen { .. } => {
-            let graphics_slot =
-                match crate::profile::vm::profile_handle(&machine.objects[g_idx].body) {
-                    Some((crate::profile::vm::TAG_GRAPHICS, slot)) => slot,
-                    _ => return Err(ExecutionError::InvalidHeapState.into()),
-                };
-            let profile = machine
-                .profile
-                .midp_mut()
-                .ok_or(ExecutionError::InvalidHeapState)?;
+            let IntMachine {
+                objects, profile, ..
+            } = machine;
+            let profile = profile.midp_mut().ok_or(ExecutionError::InvalidHeapState)?;
             let Some(graphics_profile) = profile.arena.graphics_mut(graphics_slot) else {
                 return Err(ExecutionError::InvalidHeapState.into());
             };
@@ -305,10 +310,10 @@ pub fn with_graphics(
                 ui.read_screen(profile.renderer_3d.as_deref_mut())?;
                 let mut graphics =
                     Graphics::bind_screen(&mut ui.screen, state).map_err(graphics_error)?;
-                action(&mut graphics)
+                action(&mut graphics, objects)
             } else {
                 ui.draw_screen(profile.renderer_3d.as_deref_mut(), state, |mut graphics| {
-                    action(&mut graphics)
+                    action(&mut graphics, objects)
                 })
             }
         }

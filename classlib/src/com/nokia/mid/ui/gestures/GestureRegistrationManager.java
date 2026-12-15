@@ -54,8 +54,11 @@ public class GestureRegistrationManager {
         ensureSinkInstalled();
         GestureContainerEntry entry = getOrCreateEntry(container);
         entry.listener = listener;
-        if (listener != null && entry.defaultZone == null && NokiaTouchDispatcher.nativeIsMultitouchSupported()) {
-            entry.defaultZone = new GestureInteractiveZone(GestureInteractiveZone.GESTURE_ALL);
+        if (listener != null && NokiaTouchDispatcher.nativeIsMultitouchSupported()) {
+            if (entry.defaultZone == null) {
+                entry.defaultZone = new GestureInteractiveZone(GestureInteractiveZone.GESTURE_ALL);
+            }
+            entry.defaultZoneActive = true;
         }
     }
 

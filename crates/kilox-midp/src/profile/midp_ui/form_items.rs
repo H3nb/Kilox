@@ -6,6 +6,7 @@
 #[allow(unused_imports)]
 use crate::profile::extensions::*;
 pub(crate) mod custom_item;
+pub(crate) mod item_edit;
 pub(crate) mod widgets;
 
 pub(crate) const STRING_ITEM_NAME: &[u8] = b"javax/microedition/lcdui/StringItem";

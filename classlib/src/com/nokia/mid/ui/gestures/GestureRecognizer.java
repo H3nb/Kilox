@@ -13,6 +13,7 @@ final class GestureRecognizer implements NokiaGestureSink {
     private static final long FLICK_MAX_DURATION_MS = 500L;
     private static final int MAX_POINTERS = NokiaTouchDispatcher.MAX_POINTERS;
 
+    private final Object[] containers = new Object[MAX_POINTERS];
     private final boolean[] active = new boolean[MAX_POINTERS];
     private final int[] startX = new int[MAX_POINTERS];
     private final int[] startY = new int[MAX_POINTERS];
@@ -20,6 +21,9 @@ final class GestureRecognizer implements NokiaGestureSink {
     private final int[] lastY = new int[MAX_POINTERS];
     private final long[] startTimeMs = new long[MAX_POINTERS];
     private final boolean[] dragged = new boolean[MAX_POINTERS];
+    private final boolean[] pinched = new boolean[MAX_POINTERS];
+    private final int[] longPressTicks = new int[MAX_POINTERS];
+    private final long[] nextLongPressMs = new long[MAX_POINTERS];
 
     private boolean pinching;
     private int pinchPointerA = -1;
@@ -30,6 +34,12 @@ final class GestureRecognizer implements NokiaGestureSink {
     private int pinchLastDist;
     private int pinchLastCenterX;
     private int pinchLastCenterY;
+
+    GestureRecognizer() {
+        for (int i = 0; i < MAX_POINTERS; i++) {
+            this.nextLongPressMs[i] = -1L;
+        }
+    }
 
     public void onPointer(Object container, int pointerId, int state, int x, int y, long timeMs) {
         if (pointerId < 0 || pointerId >= MAX_POINTERS) {
@@ -42,6 +52,7 @@ final class GestureRecognizer implements NokiaGestureSink {
         }
         if (state == 1) {
             // POINTER_PRESSED
+            this.containers[pointerId] = container;
             this.active[pointerId] = true;
             this.startX[pointerId] = x;
             this.startY[pointerId] = y;
@@ -49,6 +60,9 @@ final class GestureRecognizer implements NokiaGestureSink {
             this.lastY[pointerId] = y;
             this.startTimeMs[pointerId] = timeMs;
             this.dragged[pointerId] = false;
+            this.pinched[pointerId] = false;
+            this.longPressTicks[pointerId] = 0;
+            this.nextLongPressMs[pointerId] = -1L;
 
             dispatchZones(
                 container,
@@ -59,6 +73,10 @@ final class GestureRecognizer implements NokiaGestureSink {
                 GestureEventImpl.basic(GestureInteractiveZone.GESTURE_RECOGNITION_START, x, y)
             );
             maybeStartPinch();
+            if (!this.pinched[pointerId]) {
+                armLongPress(pointerId, entry, x, y, timeMs);
+            }
+            rescheduleTimer();
             return;
         }
         if (state == 3) {
@@ -110,10 +128,16 @@ final class GestureRecognizer implements NokiaGestureSink {
                 return;
             }
 
+            if (this.pinched[pointerId]) {
+                return;
+            }
+
             int totalDx = x - this.startX[pointerId];
             int totalDy = y - this.startY[pointerId];
             if (!this.dragged[pointerId] && (totalDx * totalDx + totalDy * totalDy) >= DRAG_SLOP_SQ) {
                 this.dragged[pointerId] = true;
+                this.nextLongPressMs[pointerId] = -1L;
+                rescheduleTimer();
                 dx = totalDx;
                 dy = totalDy;
             }
@@ -149,16 +173,23 @@ final class GestureRecognizer implements NokiaGestureSink {
             int totalDy = y - sy;
             long dtMs = timeMs - this.startTimeMs[pointerId];
             boolean wasDragged = this.dragged[pointerId];
-            boolean wasPinchPointer =
+            boolean hadLongPress = this.longPressTicks[pointerId] > 0;
+            boolean inActivePinch =
                 this.pinching && (pointerId == this.pinchPointerA || pointerId == this.pinchPointerB);
+            boolean wasPinchPointer = this.pinched[pointerId] || inActivePinch;
 
+            this.containers[pointerId] = null;
             this.active[pointerId] = false;
             this.dragged[pointerId] = false;
-            if (wasPinchPointer) {
+            this.pinched[pointerId] = false;
+            this.longPressTicks[pointerId] = 0;
+            this.nextLongPressMs[pointerId] = -1L;
+            if (inActivePinch) {
                 this.pinching = false;
                 this.pinchPointerA = -1;
                 this.pinchPointerB = -1;
             }
+            rescheduleTimer();
 
             if (!wasPinchPointer) {
                 if (wasDragged) {
@@ -192,7 +223,7 @@ final class GestureRecognizer implements NokiaGestureSink {
                             );
                         }
                     }
-                } else {
+                } else if (!hadLongPress) {
                     GestureInteractiveZone[] zones = entry.snapshotZones();
                     for (int i = 0; i < zones.length; i++) {
                         GestureInteractiveZone zone = zones[i];
@@ -231,8 +262,123 @@ final class GestureRecognizer implements NokiaGestureSink {
         }
     }
 
+    public void onTick(long timeMs) {
+        for (int p = 0; p < MAX_POINTERS; p++) {
+            if (!this.active[p]
+                    || this.dragged[p]
+                    || this.pinched[p]
+                    || this.nextLongPressMs[p] < 0L
+                    || timeMs < this.nextLongPressMs[p]) {
+                continue;
+            }
+            Object container = this.containers[p];
+            GestureContainerEntry entry =
+                container == null ? null : GestureRegistrationManager.findEntry(container);
+            if (entry == null || entry.listener == null) {
+                this.nextLongPressMs[p] = -1L;
+                continue;
+            }
+            int sx = this.startX[p];
+            int sy = this.startY[p];
+            int lx = this.lastX[p];
+            int ly = this.lastY[p];
+            this.longPressTicks[p]++;
+            int tickNum = this.longPressTicks[p];
+            int repeatInterval = 0;
+            GestureInteractiveZone[] zones = entry.snapshotZones();
+            for (int i = 0; i < zones.length; i++) {
+                GestureInteractiveZone zone = zones[i];
+                if (!zone.contains(sx, sy) || !zone.contains(lx, ly)) {
+                    continue;
+                }
+                int interval = zone.getLongPressTimeInterval();
+                if (interval <= 0) {
+                    continue;
+                }
+                int mask = zone.getGestures();
+                if (tickNum == 1) {
+                    if ((mask & GestureInteractiveZone.GESTURE_LONG_PRESS) != 0) {
+                        entry.listener.gestureAction(
+                            container,
+                            zone,
+                            GestureEventImpl.basic(GestureInteractiveZone.GESTURE_LONG_PRESS, sx, sy)
+                        );
+                    } else if ((mask & GestureInteractiveZone.GESTURE_LONG_PRESS_REPEATED) != 0) {
+                        entry.listener.gestureAction(
+                            container,
+                            zone,
+                            GestureEventImpl.basic(
+                                GestureInteractiveZone.GESTURE_LONG_PRESS_REPEATED,
+                                sx,
+                                sy
+                            )
+                        );
+                    }
+                } else if ((mask & GestureInteractiveZone.GESTURE_LONG_PRESS_REPEATED) != 0) {
+                    entry.listener.gestureAction(
+                        container,
+                        zone,
+                        GestureEventImpl.basic(
+                            GestureInteractiveZone.GESTURE_LONG_PRESS_REPEATED,
+                            sx,
+                            sy
+                        )
+                    );
+                }
+                if ((mask & GestureInteractiveZone.GESTURE_LONG_PRESS_REPEATED) != 0
+                        && (repeatInterval == 0 || interval < repeatInterval)) {
+                    repeatInterval = interval;
+                }
+            }
+            if (repeatInterval > 0) {
+                this.nextLongPressMs[p] =
+                    this.startTimeMs[p] + (long) (tickNum + 1) * (long) repeatInterval;
+            } else {
+                this.nextLongPressMs[p] = -1L;
+            }
+        }
+        rescheduleTimer();
+    }
+
+    private void armLongPress(
+        int pointerId,
+        GestureContainerEntry entry,
+        int x,
+        int y,
+        long timeMs
+    ) {
+        int minInterval = 0;
+        GestureInteractiveZone[] zones = entry.snapshotZones();
+        int longMask =
+            GestureInteractiveZone.GESTURE_LONG_PRESS
+            | GestureInteractiveZone.GESTURE_LONG_PRESS_REPEATED;
+        for (int i = 0; i < zones.length; i++) {
+            GestureInteractiveZone zone = zones[i];
+            if ((zone.getGestures() & longMask) == 0 || !zone.contains(x, y)) {
+                continue;
+            }
+            int interval = zone.getLongPressTimeInterval();
+            if (interval > 0 && (minInterval == 0 || interval < minInterval)) {
+                minInterval = interval;
+            }
+        }
+        this.nextLongPressMs[pointerId] = minInterval > 0 ? timeMs + (long) minInterval : -1L;
+    }
+
+    private void rescheduleTimer() {
+        long earliest = -1L;
+        for (int i = 0; i < MAX_POINTERS; i++) {
+            long deadline = this.nextLongPressMs[i];
+            if (this.active[i] && deadline >= 0L && (earliest < 0L || deadline < earliest)) {
+                earliest = deadline;
+            }
+        }
+        NokiaTouchDispatcher.nativeScheduleGestureTimer(earliest);
+    }
+
     private void updateRawPointer(int pointerId, int state, int x, int y, long timeMs) {
         if (state == 1) {
+            this.containers[pointerId] = null;
             this.active[pointerId] = true;
             this.startX[pointerId] = x;
             this.startY[pointerId] = y;
@@ -240,12 +386,20 @@ final class GestureRecognizer implements NokiaGestureSink {
             this.lastY[pointerId] = y;
             this.startTimeMs[pointerId] = timeMs;
             this.dragged[pointerId] = false;
+            this.pinched[pointerId] = false;
+            this.longPressTicks[pointerId] = 0;
+            this.nextLongPressMs[pointerId] = -1L;
         } else if (state == 3 && this.active[pointerId]) {
             this.lastX[pointerId] = x;
             this.lastY[pointerId] = y;
         } else if (state == 2) {
+            this.containers[pointerId] = null;
             this.active[pointerId] = false;
             this.dragged[pointerId] = false;
+            this.pinched[pointerId] = false;
+            this.longPressTicks[pointerId] = 0;
+            this.nextLongPressMs[pointerId] = -1L;
+            rescheduleTimer();
         }
     }
 
@@ -269,6 +423,10 @@ final class GestureRecognizer implements NokiaGestureSink {
             this.pinching = true;
             this.pinchPointerA = first;
             this.pinchPointerB = second;
+            this.pinched[first] = true;
+            this.pinched[second] = true;
+            this.nextLongPressMs[first] = -1L;
+            this.nextLongPressMs[second] = -1L;
             int ax = this.lastX[first];
             int ay = this.lastY[first];
             int bx = this.lastX[second];

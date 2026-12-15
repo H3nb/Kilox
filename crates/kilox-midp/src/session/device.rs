@@ -239,17 +239,21 @@ impl DeviceProfile {
             };
         }
         if matches!(self, Self::NokiaS40 | Self::NokiaTouch) {
-            if matches("com.nokia.mid.ui.softnotification")
-                || matches("com.nokia.mid.ui.categorybar")
-            {
+            if matches("com.nokia.mid.ui.softnotification") {
                 return Some(b"false");
             }
-            if matches("com.nokia.mid.ui.gestures") || matches("com.nokia.mid.ui.multipointtouch") {
+            if matches("com.nokia.mid.ui.gestures")
+                || matches("com.nokia.mid.ui.multipointtouch")
+                || matches("com.nokia.mid.ui.categorybar")
+            {
                 return Some(if self == Self::NokiaTouch {
                     b"true"
                 } else {
                     b"false"
                 });
+            }
+            if matches("com.nokia.mid.ui.multipointtouch.version") {
+                return (self == Self::NokiaTouch).then_some(b"1.0".as_slice());
             }
         }
         if matches("microedition.platform") {
@@ -314,15 +318,18 @@ mod tests {
             assert_eq!(prop(profile, "com.nokia.mid.ui.version"), nokia_ver);
             assert_eq!(prop(profile, "com.nokia.mid.ui.gestures"), touch);
             assert_eq!(prop(profile, "com.nokia.mid.ui.multipointtouch"), touch);
+            let expected_mpt_ver =
+                (profile == DeviceProfile::NokiaTouch).then_some(b"1.0".as_slice());
+            assert_eq!(
+                prop(profile, "com.nokia.mid.ui.multipointtouch.version"),
+                expected_mpt_ver
+            );
             let expected_os_stub = nokia_ver.map(|_| b"false".as_slice());
             assert_eq!(
                 prop(profile, "com.nokia.mid.ui.softnotification"),
                 expected_os_stub
             );
-            assert_eq!(
-                prop(profile, "com.nokia.mid.ui.categorybar"),
-                expected_os_stub
-            );
+            assert_eq!(prop(profile, "com.nokia.mid.ui.categorybar"), touch);
         }
         assert_eq!(
             prop(DeviceProfile::SonyEricssonK800i, "microedition.profiles"),

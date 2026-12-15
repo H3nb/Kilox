@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::super::{alert, form, game_canvas, list, nokia_touch};
+use super::super::{alert, form, game_canvas, list, nokia_touch, nokia_ui};
 use super::binding::{callback_signature, is_pointer};
 use super::displayable;
 use super::displayable::scroll_line;
@@ -54,10 +54,17 @@ impl DisplayEventsExt for SchedulerMachine {
                 && ui.pending.is_none()
                 && ui.serial_runnables.is_empty()
                 && ui.alert.is_none()
+                && ui.pending_orientation_event.is_none()
+                && !ui
+                    .nokia_gesture_deadline
+                    .is_some_and(|deadline| deadline <= handler.now_nanos())
+                && !ui
+                    .frame_animator_next_tick_nanos
+                    .is_some_and(|deadline| deadline <= handler.now_nanos())
                 && handler.ui_input().is_none()
             {
                 let allowed = self.foreground_override().unwrap_or(ui.started);
-                if ui.foreground && ui.desired_foreground && allowed {
+                if ui.foreground && ui.desired_foreground && allowed && ui.display_state_active {
                     if let Some(current) = ui.current {
                         if let Some(canvas) = ui.canvas(current) {
                             let dimensions = canvas.dimensions(ui.screen.dimensions());
@@ -109,6 +116,7 @@ impl DisplayEventsExt for SchedulerMachine {
     ) -> Result<(), ExecutionError> {
         let mut completed_input = false;
         let mut completed_nokia_touch = false;
+        let mut completed_overlay_input = false;
         if let Some(active) = ui.active {
             let terminal = self.thread_terminal_outcome(active.context);
             let Some(terminal) = terminal else {
@@ -132,7 +140,8 @@ impl DisplayEventsExt for SchedulerMachine {
             if !matches!(
                 terminal,
                 SchedulerTerminalOutcome::ReturnedVoid | SchedulerTerminalOutcome::Uncaught(_)
-            ) {
+            ) && !nokia_ui::is_valid_overlay_terminal(active.kind, &terminal)
+            {
                 diagnostics::record_runtime_detail(format!(
                     "pump_ui active kind={} terminal={terminal:?}",
                     active.kind
@@ -143,6 +152,16 @@ impl DisplayEventsExt for SchedulerMachine {
                 diagnostics::record_runtime_detail(format!("pump_ui retire_callback: {e:?}"));
                 ExecutionError::UnsupportedClassOperation
             })?;
+            nokia_ui::finish_overlay_input_terminal(
+                active.kind,
+                &terminal,
+                handler,
+                &mut completed_input,
+                &mut completed_overlay_input,
+            );
+            if self.maybe_start_nokia_overlay_paint(ui, active)? {
+                return Ok(());
+            }
             if let Some(batch) = ui
                 .service_batches
                 .pop_if(|batch| batch.paint_context == active.context)
@@ -156,7 +175,10 @@ impl DisplayEventsExt for SchedulerMachine {
                 )?;
                 return Ok(());
             }
-            if active.kind == 2 || active.kind == CUSTOM_ITEM_PAINT_EVENT {
+            if matches!(
+                active.kind,
+                2 | CUSTOM_ITEM_PAINT_EVENT | nokia_ui::NOKIA_OVERLAY_PAINT_EVENT
+            ) {
                 ui.publish_raster(
                     self.engine
                         .profile
@@ -174,12 +196,25 @@ impl DisplayEventsExt for SchedulerMachine {
                 canvas.shown = true;
                 canvas.repaint_all(display);
             }
+            if self.maybe_notify_nokia_overlay_visibility(ui, active)? {
+                return Ok(());
+            }
         }
         if self.start_pending_service_batch(ui)? {
             return Ok(());
         }
         self.pump_alert_timer(ui, handler.now_nanos())?;
         if ui.active.is_some() {
+            return Ok(());
+        }
+        self.pump_nokia_gesture_timer(ui, handler.now_nanos())?;
+        if ui.active.is_some() {
+            return Ok(());
+        }
+        if self.pump_nokia_frame_animator(ui, handler.now_nanos())? {
+            return Ok(());
+        }
+        if self.pump_nokia_orientation(ui)? {
             return Ok(());
         }
         // AMS grants are host controls; application selection cannot undo a denial.
@@ -212,6 +247,9 @@ impl DisplayEventsExt for SchedulerMachine {
         let previous_visible = ui.current.filter(|_| ui.foreground);
         ui.apply_pending_selection(&self.engine.program.class_environment, &self.engine.objects);
         ui.foreground = foreground;
+        if self.pump_nokia_display_state(ui)? {
+            return Ok(());
+        }
         let Some(current) = ui.current.filter(|_| ui.foreground) else {
             while handler.ui_input().is_some() {
                 handler.consume_ui_input();
@@ -378,7 +416,14 @@ impl DisplayEventsExt for SchedulerMachine {
             return Ok(());
         }
         if form::get(&self.engine.objects, self.engine.profile.arena(), current).is_some() {
-            return self.pump_form_custom_items(ui, current, previous_visible, handler);
+            return self.pump_form_custom_items(
+                ui,
+                current,
+                previous_visible,
+                completed_nokia_touch,
+                completed_overlay_input,
+                handler,
+            );
         }
         if displayable::is_screen_instance(
             &self.engine.program.class_environment,
@@ -516,71 +561,44 @@ impl DisplayEventsExt for SchedulerMachine {
                 break;
             }
             natives::record_user_activity(&mut self.engine, handler.now_nanos());
+            if !completed_overlay_input
+                && ui.nokia_overlays_active
+                && self.dispatch_nokia_overlay_canvas_event(ui, current, event, handler)?
+            {
+                return Ok(());
+            }
+            completed_overlay_input = false;
             let key = match event {
                 InputEvent::Key(key) => key,
-                InputEvent::Pointer(pointer) if handler.pointer_supported() => {
+                InputEvent::Pointer(pointer)
+                | InputEvent::MultiPointer(kilox_host::MultiPointerInput { pointer, .. })
+                    if handler.pointer_supported() =>
+                {
+                    let pointer_id = match event {
+                        InputEvent::MultiPointer(mp) => mp.pointer_id,
+                        _ => 0,
+                    };
                     if !completed_nokia_touch
                         && handler.multitouch_supported()
                         && self.dispatch_nokia_touch(
                             ui,
                             current,
-                            0,
+                            pointer_id,
                             pointer,
                             handler.now_nanos(),
                         )?
                     {
-                        return Ok(());
-                    }
-                    completed_nokia_touch = false;
-                    let (kind, point) = match pointer {
-                        PointerInput::Pressed(point) => (POINTER_PRESSED, point),
-                        PointerInput::Dragged(point) => (POINTER_DRAGGED, point),
-                        PointerInput::Released(point) => (POINTER_RELEASED, point),
-                        _ => {
-                            handler.consume_ui_input();
-                            continue;
-                        }
-                    };
-                    let class = heap_object(&self.engine.objects, current)
-                        .ok_or(ExecutionError::InvalidHeapState)?
-                        .class;
-                    let (name, descriptor) =
-                        callback_signature(kind).ok_or(ExecutionError::InvalidHeapState)?;
-                    if prepared_callback(&self.engine.program, class, name, descriptor).is_some() {
-                        self.start_ui_callback(
-                            ui,
-                            current,
-                            kind,
-                            OwnedCallbackArgument::IntPair(point.x, point.y),
-                        )?;
-                        handler.consume_ui_input();
-                        return Ok(());
-                    }
-                    handler.consume_ui_input();
-                    continue;
-                }
-                InputEvent::MultiPointer(mp) if handler.pointer_supported() => {
-                    if !completed_nokia_touch
-                        && handler.multitouch_supported()
-                        && self.dispatch_nokia_touch(
-                            ui,
-                            current,
-                            mp.pointer_id,
-                            mp.pointer,
-                            handler.now_nanos(),
-                        )?
-                    {
-                        if mp.pointer_id != 0 {
+                        if pointer_id != 0 {
                             handler.consume_ui_input();
                         }
                         return Ok(());
                     }
                     completed_nokia_touch = false;
-                    if mp.pointer_id != 0 {
+                    if pointer_id != 0 {
                         handler.consume_ui_input();
                         continue;
                     }
-                    let (kind, point) = match mp.pointer {
+                    let (kind, point) = match pointer {
                         PointerInput::Pressed(point) => (POINTER_PRESSED, point),
                         PointerInput::Dragged(point) => (POINTER_DRAGGED, point),
                         PointerInput::Released(point) => (POINTER_RELEASED, point),

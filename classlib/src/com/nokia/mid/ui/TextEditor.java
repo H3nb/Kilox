@@ -100,9 +100,12 @@ public class TextEditor extends CanvasItem {
     }
 
     public void setParent(Object parent) {
-        super.setParent(parent);
         if (parent == null) {
             this.focused = false;
+        }
+        super.setParent(parent);
+        if (parent != null && this.focused) {
+            CanvasItemRegistry.setFocused(this, true);
         }
     }
 
@@ -136,8 +139,18 @@ public class TextEditor extends CanvasItem {
     public void setFocus(boolean focused) {
         boolean changed = this.focused != focused;
         this.focused = focused;
+        CanvasItemRegistry.setFocused(this, focused);
         if (changed) {
             notifyListener(TextEditorListener.ACTION_PAINT_REQUEST);
+            CanvasItemRegistry.onItemChanged(this);
+        }
+    }
+
+    void clearFocusFromRegistry() {
+        if (this.focused) {
+            this.focused = false;
+            notifyListener(TextEditorListener.ACTION_PAINT_REQUEST);
+            CanvasItemRegistry.onItemChanged(this);
         }
     }
 
@@ -161,6 +174,7 @@ public class TextEditor extends CanvasItem {
             | TextEditorListener.ACTION_CARET_MOVE
             | TextEditorListener.ACTION_PAINT_REQUEST
         );
+        CanvasItemRegistry.onItemChanged(this);
     }
 
     public String getContent() {
@@ -197,6 +211,7 @@ public class TextEditor extends CanvasItem {
             | TextEditorListener.ACTION_CARET_MOVE
             | TextEditorListener.ACTION_PAINT_REQUEST
         );
+        CanvasItemRegistry.onItemChanged(this);
     }
 
     public void delete(int offset, int length) {
@@ -227,6 +242,7 @@ public class TextEditor extends CanvasItem {
             | TextEditorListener.ACTION_CARET_MOVE
             | TextEditorListener.ACTION_PAINT_REQUEST
         );
+        CanvasItemRegistry.onItemChanged(this);
     }
 
     public int setMaxSize(int maxSize) {
@@ -249,6 +265,7 @@ public class TextEditor extends CanvasItem {
                 | TextEditorListener.ACTION_CARET_MOVE
                 | TextEditorListener.ACTION_PAINT_REQUEST
             );
+            CanvasItemRegistry.onItemChanged(this);
         }
         return this.maxSize;
     }
@@ -274,6 +291,7 @@ public class TextEditor extends CanvasItem {
         } else {
             notifyListener(TextEditorListener.ACTION_OPTIONS_CHANGE);
         }
+        CanvasItemRegistry.onItemChanged(this);
     }
 
     public int getConstraints() {
@@ -285,51 +303,19 @@ public class TextEditor extends CanvasItem {
             throw new StringIndexOutOfBoundsException();
         }
         int previous = this.caret;
+        boolean hadSelection = this.selectionLength != 0;
         this.caret = index;
         this.selectionStart = 0;
         this.selectionLength = 0;
         updateScrollMetrics();
-        if (previous != index) {
+        if (previous != index || hadSelection) {
             notifyListener(TextEditorListener.ACTION_CARET_MOVE | TextEditorListener.ACTION_PAINT_REQUEST);
+            CanvasItemRegistry.onItemChanged(this);
         }
     }
 
     public void setCaretXY(int x, int y) {
-        if (this.buffer.length() == 0) {
-            setCaret(0);
-            return;
-        }
-        int lineStep = getLineStep();
-        int targetLine = y <= 0 ? 0 : (y + this.visibleContentPosition) / lineStep;
-        String text = this.buffer.toString();
-        int line = 0;
-        int lineStart = 0;
-        int len = text.length();
-        for (int i = 0; i < len && line < targetLine; i++) {
-            if (text.charAt(i) == '\n') {
-                line++;
-                lineStart = i + 1;
-            }
-        }
-        int lineEnd = lineStart;
-        while (lineEnd < len && text.charAt(lineEnd) != '\n') {
-            lineEnd++;
-        }
-        int best = lineStart;
-        int bestDist = x < 0 ? -x : x;
-        int curX = 0;
-        for (int i = lineStart; i < lineEnd; i++) {
-            curX += this.font.charWidth(text.charAt(i));
-            int dist = x - curX;
-            if (dist < 0) {
-                dist = -dist;
-            }
-            if (dist <= bestDist) {
-                bestDist = dist;
-                best = i + 1;
-            }
-        }
-        setCaret(best);
+        setCaret(TextEditorOverlay.caretIndexForXY(this, x, y));
     }
 
     public int getCaretPosition() {
@@ -345,6 +331,7 @@ public class TextEditor extends CanvasItem {
         this.caret = index + length;
         updateScrollMetrics();
         notifyListener(TextEditorListener.ACTION_CARET_MOVE | TextEditorListener.ACTION_PAINT_REQUEST);
+        CanvasItemRegistry.onItemChanged(this);
     }
 
     public String getSelection() {
@@ -358,6 +345,7 @@ public class TextEditor extends CanvasItem {
         this.multiline = aMultiline;
         updateScrollMetrics();
         notifyListener(TextEditorListener.ACTION_PAINT_REQUEST);
+        CanvasItemRegistry.onItemChanged(this);
     }
 
     public boolean isMultiline() {
@@ -368,6 +356,7 @@ public class TextEditor extends CanvasItem {
         this.font = font == null ? Font.getDefaultFont() : font;
         updateScrollMetrics();
         notifyListener(TextEditorListener.ACTION_PAINT_REQUEST);
+        CanvasItemRegistry.onItemChanged(this);
     }
 
     public Font getFont() {
@@ -377,6 +366,7 @@ public class TextEditor extends CanvasItem {
     public void setForegroundColor(int color) {
         this.foregroundColor = color;
         notifyListener(TextEditorListener.ACTION_PAINT_REQUEST);
+        CanvasItemRegistry.onItemChanged(this);
     }
 
     public int getForegroundColor() {
@@ -386,6 +376,7 @@ public class TextEditor extends CanvasItem {
     public void setBackgroundColor(int color) {
         this.backgroundColor = color;
         notifyListener(TextEditorListener.ACTION_PAINT_REQUEST);
+        CanvasItemRegistry.onItemChanged(this);
     }
 
     public int getBackgroundColor() {
@@ -394,10 +385,20 @@ public class TextEditor extends CanvasItem {
 
     public void setHighlightForegroundColor(int color) {
         this.highlightForegroundColor = color;
+        CanvasItemRegistry.onItemChanged(this);
+    }
+
+    public int getHighlightForegroundColor() {
+        return this.highlightForegroundColor;
     }
 
     public void setHighlightBackgroundColor(int color) {
         this.highlightBackgroundColor = color;
+        CanvasItemRegistry.onItemChanged(this);
+    }
+
+    public int getHighlightBackgroundColor() {
+        return this.highlightBackgroundColor;
     }
 
     public int getLineMarginHeight() {
@@ -471,45 +472,106 @@ public class TextEditor extends CanvasItem {
         this.listener = listener;
     }
 
-    private int getLineStep() {
+    public TextEditorListener getTextEditorListener() {
+        return this.listener;
+    }
+
+    boolean isEditable() {
+        return (this.constraints & TextField.UNEDITABLE) == 0;
+    }
+
+    int getSelectionStartInternal() {
+        return this.selectionStart;
+    }
+
+    int getSelectionLengthInternal() {
+        return this.selectionLength;
+    }
+
+    int getLineStep() {
         int h = this.font.getHeight() + this.lineMarginHeight;
         return h < 1 ? 1 : h;
     }
 
+    void notifyListenerInternal(int actions) {
+        notifyListener(actions);
+    }
+
+    void handleInsertFromKey(String text) {
+        if (!isEditable() || text == null || text.length() == 0) {
+            return;
+        }
+        int replaceStart = this.selectionLength > 0 ? this.selectionStart : this.caret;
+        int replaceEnd = this.selectionLength > 0 ? (this.selectionStart + this.selectionLength) : this.caret;
+        int nextLen = this.buffer.length() - (replaceEnd - replaceStart) + text.length();
+        if (nextLen > this.maxSize) {
+            return;
+        }
+        String current = this.buffer.toString();
+        StringBuffer candidate = new StringBuffer(nextLen);
+        candidate.append(current.substring(0, replaceStart));
+        candidate.append(text);
+        candidate.append(current.substring(replaceEnd));
+        if (!matchesConstraints(candidate.toString(), this.constraints)) {
+            return;
+        }
+        if (replaceEnd > replaceStart) {
+            this.buffer.delete(replaceStart, replaceEnd);
+        }
+        this.buffer.insert(replaceStart, text);
+        this.caret = replaceStart + text.length();
+        this.selectionStart = 0;
+        this.selectionLength = 0;
+        updateScrollMetrics();
+        notifyListener(
+            TextEditorListener.ACTION_CONTENT_CHANGE
+            | TextEditorListener.ACTION_CARET_MOVE
+            | TextEditorListener.ACTION_PAINT_REQUEST
+        );
+        CanvasItemRegistry.onItemChanged(this);
+    }
+
+    void handleBackspaceFromKey() {
+        if (!isEditable()) {
+            return;
+        }
+        int offset;
+        int length;
+        if (this.selectionLength > 0) {
+            offset = this.selectionStart;
+            length = this.selectionLength;
+        } else if (this.caret > 0) {
+            offset = this.caret - 1;
+            length = 1;
+        } else {
+            return;
+        }
+        String current = this.buffer.toString();
+        StringBuffer candidate = new StringBuffer(current.length() - length);
+        candidate.append(current.substring(0, offset));
+        candidate.append(current.substring(offset + length));
+        if (!matchesConstraints(candidate.toString(), this.constraints)) {
+            return;
+        }
+        this.buffer.delete(offset, offset + length);
+        this.caret = offset;
+        this.selectionStart = 0;
+        this.selectionLength = 0;
+        updateScrollMetrics();
+        notifyListener(
+            TextEditorListener.ACTION_CONTENT_CHANGE
+            | TextEditorListener.ACTION_CARET_MOVE
+            | TextEditorListener.ACTION_PAINT_REQUEST
+        );
+        CanvasItemRegistry.onItemChanged(this);
+    }
+
     private int countLines() {
-        if (!this.multiline) {
-            return 1;
-        }
-        int lines = 1;
-        int len = this.buffer.length();
-        int maxWidth = getWidth();
-        int lineWidth = 0;
-        for (int i = 0; i < len; i++) {
-            char c = this.buffer.charAt(i);
-            if (c == '\n') {
-                lines++;
-                lineWidth = 0;
-            } else {
-                int cw = this.font.charWidth(c);
-                if (maxWidth > 0 && lineWidth > 0 && lineWidth + cw > maxWidth) {
-                    lines++;
-                    lineWidth = cw;
-                } else {
-                    lineWidth += cw;
-                }
-            }
-        }
-        return lines;
+        return TextEditorOverlay.countLines(this);
     }
 
     private void updateScrollMetrics() {
-        int contentHeight = getContentHeight();
-        int viewHeight = getHeight();
-        if (contentHeight <= viewHeight) {
-            this.visibleContentPosition = 0;
-        } else if (this.visibleContentPosition > contentHeight - viewHeight) {
-            this.visibleContentPosition = contentHeight - viewHeight;
-        }
+        this.visibleContentPosition = TextEditorOverlay.computeScrollPosition(this);
     }
 
     private void notifyListener(int actions) {

@@ -28,15 +28,20 @@ pub(super) const BINDINGS: NativeBindings = NativeBindings {
         let feedback = services.as_deref();
         match id {
             NativeId::NokiaCreateImage => nokia::create_image(machine, frame),
+            NativeId::NokiaCreateImageFromBytes => nokia::create_image_from_bytes(machine, frame),
+            NativeId::NokiaDirectUtilsGetFont => nokia::get_font(machine, frame),
             NativeId::NokiaSetArgbColor => nokia::set_argb_color(machine, frame),
             NativeId::NokiaGetAlphaComponent => nokia::get_alpha_component(machine, frame),
             NativeId::NokiaDrawImage => nokia::draw_image(machine, frame),
             NativeId::NokiaDrawTriangle => nokia::draw_triangle(machine, frame),
+            NativeId::NokiaDrawPolygon => nokia::draw_polygon(machine, frame),
             NativeId::NokiaFillPolygon => nokia::fill_polygon(machine, frame),
             NativeId::NokiaDrawIntPixels => nokia::draw_int_pixels(machine, frame),
             NativeId::NokiaDrawShortPixels => nokia::draw_short_pixels(machine, frame),
+            NativeId::NokiaDrawBytePixels => nokia::draw_byte_pixels(machine, frame),
             NativeId::NokiaGetIntPixels => nokia::get_int_pixels(machine, frame),
             NativeId::NokiaGetShortPixels => nokia::get_short_pixels(machine, frame),
+            NativeId::NokiaGetBytePixels => nokia::get_byte_pixels(machine, frame),
             NativeId::NokiaDeviceSetLights => nokia::device_set_lights(machine, frame, feedback),
             NativeId::NokiaDeviceStartVibra => nokia::device_start_vibra(machine, frame, feedback),
             NativeId::NokiaDeviceStopVibra => nokia::device_stop_vibra(feedback),
@@ -51,6 +56,30 @@ pub(super) const BINDINGS: NativeBindings = NativeBindings {
             }
             NativeId::NokiaClipboardCopy => nokia::clipboard_copy(machine, frame, feedback),
             NativeId::NokiaTouchIsSupported => nokia::multitouch_supported(feedback),
+            NativeId::NokiaTouchScheduleGestureTimer => {
+                nokia::schedule_gesture_timer(machine, frame)
+            }
+            NativeId::NokiaLcduiIsDisplayActive => nokia::lcdui_is_display_active(machine, frame),
+            NativeId::NokiaLcduiIsForegroundAvailable => {
+                nokia::lcdui_is_foreground_available(machine, frame)
+            }
+            NativeId::NokiaOrientationGetDisplay => nokia::orientation_get_display(machine),
+            NativeId::NokiaOrientationSetApp => nokia::orientation_set_app(machine, frame),
+            NativeId::NokiaFrameAnimatorNowMillis => nokia::frame_animator_now_millis(feedback),
+            NativeId::NokiaFrameAnimatorScheduleTick => {
+                nokia::frame_animator_schedule_tick(machine, frame)
+            }
+            NativeId::NokiaOverlaySetActive => nokia::overlay_set_active(machine, frame),
+            NativeId::NokiaOverlayRequestRepaint => nokia::overlay_request_repaint(machine, frame),
+            NativeId::NokiaOverlayIsParentShown => nokia::overlay_is_parent_shown(machine, frame),
+            NativeId::NokiaOverlayGetParentViewport => {
+                nokia::overlay_get_parent_viewport(machine, frame)
+            }
+            NativeId::NokiaOverlayGetScreenSize => nokia::overlay_get_screen_size(machine),
+            NativeId::NokiaTactileIsSupported => nokia::tactile_is_supported(feedback),
+            NativeId::NokiaTactileDirectFeedback => {
+                nokia::tactile_direct_feedback(machine, frame, feedback)
+            }
 
             NativeId::M3gBindTarget => m3g::bind_target(machine, frame),
             NativeId::M3gReleaseTarget => m3g::release_target(machine, frame),

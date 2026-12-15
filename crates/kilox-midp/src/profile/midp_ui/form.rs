@@ -77,7 +77,7 @@ impl FormState {
     }
 }
 
-pub(super) fn get<'a>(
+pub(crate) fn get<'a>(
     objects: &'a [ObjectRecord],
     arena: &'a MidpObjectArena,
     id: ObjectId,
@@ -102,7 +102,7 @@ fn is_item_object(environment: &ClassEnvironment, objects: &[ObjectRecord], id: 
     })
 }
 
-pub(super) fn item_owner(objects: &[ObjectRecord], id: ObjectId) -> Option<ObjectId> {
+pub(crate) fn item_owner(objects: &[ObjectRecord], id: ObjectId) -> Option<ObjectId> {
     heap_object(objects, id)?.instance_object(0)
 }
 

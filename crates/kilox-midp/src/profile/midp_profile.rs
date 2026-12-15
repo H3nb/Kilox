@@ -325,6 +325,8 @@ impl VmProfile for MidpProfileState {
         machine
             .alert_deadline()
             .into_iter()
+            .chain(machine.nokia_gesture_deadline())
+            .chain(machine.frame_animator_deadline())
             .chain(crate::profile::midp_media::player_deadlines(
                 &machine.engine.objects,
                 &self.arena,

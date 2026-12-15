@@ -33,7 +33,11 @@ public abstract class CanvasItem {
 
     public void setParent(Object theParent) {
         if (theParent == null) {
+            Object oldParent = this.parent;
             this.parent = null;
+            if (oldParent != null) {
+                CanvasItemRegistry.detach(this, oldParent);
+            }
             return;
         }
         if (!(theParent instanceof Canvas) && !(theParent instanceof CustomItem)) {
@@ -46,6 +50,7 @@ public abstract class CanvasItem {
             this.zPosition = nextAutoZPosition++;
         }
         this.parent = theParent;
+        CanvasItemRegistry.attach(this, theParent);
     }
 
     public Object getParent() {
@@ -58,6 +63,7 @@ public abstract class CanvasItem {
         }
         this.width = width;
         this.height = height;
+        CanvasItemRegistry.onItemChanged(this);
     }
 
     public void setSize(int x, int y, int width, int height) {
@@ -123,6 +129,7 @@ public abstract class CanvasItem {
     public void setPosition(int x, int y) {
         this.x = x;
         this.y = y;
+        CanvasItemRegistry.onItemChanged(this);
     }
 
     public int getPositionX() {
@@ -134,7 +141,11 @@ public abstract class CanvasItem {
     }
 
     public void setVisible(boolean visible) {
+        boolean changed = this.visible != visible;
         this.visible = visible;
+        if (changed) {
+            CanvasItemRegistry.onVisibilityChanged(this, visible);
+        }
     }
 
     public boolean isVisible() {
@@ -146,6 +157,7 @@ public abstract class CanvasItem {
             throw new IllegalArgumentException();
         }
         this.zPosition = z;
+        CanvasItemRegistry.onItemChanged(this);
     }
 
     public int getZPosition() {

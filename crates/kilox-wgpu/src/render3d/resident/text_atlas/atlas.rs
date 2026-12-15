@@ -272,12 +272,13 @@ impl Atlas {
             geometry::reserve(&mut self.pixels, len)?;
             self.pixels.resize(len, 0);
             for (row, output) in self.pixels.chunks_exact_mut(width as usize).enumerate() {
-                let mask = layout.row_mask(row as u32 / scale);
+                let mask = layout.row_mask_wide(row as u32 / scale);
                 for (x, pixel) in output.iter_mut().enumerate() {
-                    *pixel = if mask & (1 << (x as u32 / scale)) == 0 {
-                        0
-                    } else {
+                    let col = x as u32 / scale;
+                    *pixel = if col < 128 && mask & (1u128 << col) != 0 {
                         255
+                    } else {
+                        0
                     };
                 }
             }

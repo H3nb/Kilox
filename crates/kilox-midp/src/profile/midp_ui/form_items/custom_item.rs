@@ -4,10 +4,10 @@ use crate::graphics::GraphicsState;
 use crate::profile::natives;
 use crate::profile::vm::MidpClass;
 use crate::profile::vm::{
-    enqueue_bundle_method, gc, heap_object, is_host_callback_access, select_class_implementation,
+    enqueue_bundle_method, heap_object, is_host_callback_access, select_class_implementation,
     vm_prepared_callback as prepared_callback, BundleMethodQueue, ExecutionError, GraphicsTarget,
-    HostObjectHandle, IntMachine, ObjectBody, ObjectId, ObjectRecord, OwnedCallbackArgument,
-    PrepareError, SchedulerActivationError, SchedulerMachine, SessionServiceHandler, Value,
+    IntMachine, ObjectBody, ObjectId, ObjectRecord, OwnedCallbackArgument, PrepareError,
+    SchedulerMachine, SessionServiceHandler, Value,
 };
 use crate::surface::{Point, Rect};
 use kilox_host::{InputEvent, KeyInput, PointerInput};
@@ -20,9 +20,9 @@ use super::{
 #[allow(unused_imports)]
 use crate::profile::extensions::*;
 
+pub use super::item_edit::FormItemEditExt;
 use super::widgets::{
-    allocate_date_object, custom_item_info, date_field_info, gauge_info, set_custom_item_dirty,
-    step_interactive_gauge, write_date_field_object, write_gauge_value, CustomItemSlot,
+    custom_item_info, set_custom_item_dirty, step_interactive_gauge, CustomItemSlot,
 };
 
 pub(crate) fn notify_item_dirty(machine: &mut IntMachine, item_arg: Option<Value>) {
@@ -75,128 +75,6 @@ pub(crate) fn prepare_custom_item_callbacks(
     Ok(())
 }
 
-pub trait FormItemEditExt {
-    fn set_gauge_value(
-        &mut self,
-        gauge: HostObjectHandle,
-        value: i32,
-    ) -> Result<bool, SchedulerActivationError>;
-    fn edit_date_field(
-        &mut self,
-        date_field: HostObjectHandle,
-        millis: Option<i64>,
-    ) -> Result<bool, SchedulerActivationError>;
-}
-
-impl FormItemEditExt for SchedulerMachine {
-    fn set_gauge_value(
-        &mut self,
-        gauge: HostObjectHandle,
-        value: i32,
-    ) -> Result<bool, SchedulerActivationError> {
-        use SchedulerActivationError as Error;
-
-        if self.failure.is_some() {
-            return Err(Error::ExecutionFailed);
-        }
-        let id = self
-            .engine
-            .resolve_host_handle(gauge)
-            .ok_or(Error::InvalidReceiver)?;
-        let info = gauge_info(&self.engine.program, &self.engine.objects, id)
-            .ok_or(Error::InvalidReceiver)?;
-        if !info.interactive || info.max_value <= 0 {
-            return Err(Error::InvalidArgument);
-        }
-        let owner = form::item_owner(&self.engine.objects, id);
-        let displayable = self.visible_item_form(owner)?;
-        let clamped = value.clamp(0, info.max_value);
-        if clamped == info.value {
-            return Ok(false);
-        }
-        self.start_item_state_change(displayable, id)?;
-        write_gauge_value(
-            &self.engine.program,
-            &mut self.engine.objects,
-            self.engine
-                .profile
-                .arena_mut()
-                .map_err(|_| SchedulerActivationError::ExecutionFailed)?,
-            id,
-            clamped,
-        );
-        Ok(true)
-    }
-    fn edit_date_field(
-        &mut self,
-        date_field: HostObjectHandle,
-        millis: Option<i64>,
-    ) -> Result<bool, SchedulerActivationError> {
-        use SchedulerActivationError as Error;
-
-        if self.failure.is_some() {
-            return Err(Error::ExecutionFailed);
-        }
-        let id = self
-            .engine
-            .resolve_host_handle(date_field)
-            .ok_or(Error::InvalidReceiver)?;
-        let info = date_field_info(&self.engine.program, &self.engine.objects, id)
-            .ok_or(Error::InvalidReceiver)?;
-        let owner = form::item_owner(&self.engine.objects, id);
-        let displayable = self.visible_item_form(owner)?;
-        if info.millis == millis {
-            return Ok(false);
-        }
-        let date_obj = match millis {
-            Some(ms) => {
-                let need = gc::AllocationNeed::Object;
-                if gc::under_pressure(&self.engine, need) {
-                    let plan = self
-                        .engine
-                        .plan_collection(&self.contexts, &self.monitors)
-                        .map_err(|_| Error::AllocationFailed)?;
-                    self.engine.apply_collection(
-                        plan,
-                        &mut self.monitors,
-                        Some(&mut self.active_monitors),
-                    );
-                }
-                Some(
-                    allocate_date_object(&mut self.engine, ms)
-                        .map_err(|_| Error::AllocationFailed)?,
-                )
-            }
-            None => None,
-        };
-        if let Err(error) = self.start_item_state_change(displayable, id) {
-            if let Some(allocated) = date_obj {
-                if self
-                    .engine
-                    .objects
-                    .last()
-                    .is_some_and(|obj| obj.id == allocated)
-                {
-                    self.engine.objects.pop();
-                    self.engine.next_object_id = allocated.0;
-                }
-            }
-            return Err(error);
-        }
-        write_date_field_object(
-            &self.engine.program,
-            &mut self.engine.objects,
-            self.engine
-                .profile
-                .arena_mut()
-                .map_err(|_| SchedulerActivationError::ExecutionFailed)?,
-            id,
-            date_obj,
-        );
-        Ok(true)
-    }
-}
-
 pub(crate) trait CustomItemEventsExt {
     fn pump_form_hide_custom_items(
         &mut self,
@@ -209,6 +87,8 @@ pub(crate) trait CustomItemEventsExt {
         ui: &mut ui::UiState,
         form_id: ObjectId,
         previous_visible: Option<ObjectId>,
+        completed_nokia_touch: bool,
+        completed_overlay_input: bool,
         handler: &mut dyn SessionServiceHandler,
     ) -> Result<(), ExecutionError>;
     fn start_custom_item_callback(
@@ -268,6 +148,8 @@ impl CustomItemEventsExt for SchedulerMachine {
         ui: &mut ui::UiState,
         form_id: ObjectId,
         previous_visible: Option<ObjectId>,
+        mut completed_nokia_touch: bool,
+        mut completed_overlay_input: bool,
         handler: &mut dyn SessionServiceHandler,
     ) -> Result<(), ExecutionError> {
         // 1. Deliver showNotify() once for each CustomItem on this foreground Form.
@@ -384,7 +266,14 @@ impl CustomItemEventsExt for SchedulerMachine {
         while let Some(event) = handler.ui_input() {
             natives::record_user_activity(&mut self.engine, handler.now_nanos());
             match event {
-                InputEvent::Pointer(pointer) if handler.pointer_supported() => {
+                InputEvent::Pointer(pointer)
+                | InputEvent::MultiPointer(kilox_host::MultiPointerInput { pointer, .. })
+                    if handler.pointer_supported() =>
+                {
+                    let pointer_id = match event {
+                        InputEvent::MultiPointer(mp) => mp.pointer_id,
+                        _ => 0,
+                    };
                     let (name, point) = match pointer {
                         PointerInput::Pressed(point) => (CUSTOM_POINTER_PRESSED.0, point),
                         PointerInput::Dragged(point) => (CUSTOM_POINTER_DRAGGED.0, point),
@@ -403,42 +292,50 @@ impl CustomItemEventsExt for SchedulerMachine {
                     if let Some(slot) = hit {
                         let local_x = point.x - slot.origin_x;
                         let local_y = point.y - slot.origin_y;
-                        let started = self.start_custom_item_callback(
-                            ui,
-                            form_id,
-                            slot.id,
-                            ui::CUSTOM_ITEM_EVENT,
-                            name,
-                            OwnedCallbackArgument::IntPair(local_x, local_y),
-                        )?;
-                        handler.consume_ui_input();
-                        if started {
+                        let local_point = Point {
+                            x: local_x,
+                            y: local_y,
+                        };
+                        let local_pointer = match pointer {
+                            PointerInput::Pressed(_) => PointerInput::Pressed(local_point),
+                            PointerInput::Dragged(_) => PointerInput::Dragged(local_point),
+                            PointerInput::Released(_) => PointerInput::Released(local_point),
+                            other => other,
+                        };
+                        let now = handler.now_nanos();
+                        if !completed_overlay_input
+                            && pointer_id == 0
+                            && ui.nokia_overlays_active
+                            && self.dispatch_nokia_overlay_pointer(
+                                ui,
+                                form_id,
+                                slot.id,
+                                local_pointer,
+                            )?
+                        {
                             return Ok(());
                         }
-                        continue;
-                    }
-                }
-                InputEvent::MultiPointer(mp)
-                    if handler.pointer_supported() && mp.pointer_id == 0 =>
-                {
-                    let (name, point) = match mp.pointer {
-                        PointerInput::Pressed(point) => (CUSTOM_POINTER_PRESSED.0, point),
-                        PointerInput::Dragged(point) => (CUSTOM_POINTER_DRAGGED.0, point),
-                        PointerInput::Released(point) => (CUSTOM_POINTER_RELEASED.0, point),
-                        _ => {
+                        completed_overlay_input = false;
+                        if !completed_nokia_touch
+                            && handler.multitouch_supported()
+                            && self.dispatch_nokia_touch(
+                                ui,
+                                slot.id,
+                                pointer_id,
+                                local_pointer,
+                                now,
+                            )?
+                        {
+                            if pointer_id != 0 {
+                                handler.consume_ui_input();
+                            }
+                            return Ok(());
+                        }
+                        completed_nokia_touch = false;
+                        if pointer_id != 0 {
                             handler.consume_ui_input();
                             continue;
                         }
-                    };
-                    let hit = slots.iter().find(|slot| {
-                        point.x >= slot.origin_x
-                            && point.y >= slot.origin_y
-                            && point.x < slot.origin_x.saturating_add(slot.width as i32)
-                            && point.y < slot.origin_y.saturating_add(slot.height as i32)
-                    });
-                    if let Some(slot) = hit {
-                        let local_x = point.x - slot.origin_x;
-                        let local_y = point.y - slot.origin_y;
                         let started = self.start_custom_item_callback(
                             ui,
                             form_id,
@@ -524,6 +421,16 @@ impl CustomItemEventsExt for SchedulerMachine {
                         })
                     });
                     if let Some(custom_id) = custom_target {
+                        if !completed_overlay_input && ui.nokia_overlays_active {
+                            let profile =
+                                crate::session::DeviceProfile::from_services(Some(handler));
+                            if self
+                                .dispatch_nokia_overlay_key(ui, form_id, custom_id, key, profile)?
+                            {
+                                return Ok(());
+                            }
+                        }
+                        completed_overlay_input = false;
                         let key_call = match key {
                             KeyInput::Pressed(code) => Some((CUSTOM_KEY_PRESSED.0, code)),
                             KeyInput::Released(code) => Some((CUSTOM_KEY_RELEASED.0, code)),
@@ -691,7 +598,10 @@ impl CustomItemEventsExt for SchedulerMachine {
             displayable: form_id,
             kind: ui::CUSTOM_ITEM_PAINT_EVENT,
             graphics: Some(graphics),
-            delivery: None,
+            delivery: Some(ui::UiDelivery {
+                receiver: slot.id,
+                argument: form_id,
+            }),
         });
         Ok(true)
     }

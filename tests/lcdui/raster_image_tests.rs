@@ -162,33 +162,59 @@ fn nokia_argb_targets_preserve_alpha_through_fill_raw_draw_and_image_composition
 }
 
 #[test]
-fn alpha_copy_refusal_is_atomic_and_opaque_source_copy_remains_exact() {
-    let mut image = RasterImage::new_nokia_argb(2, 1, 0x0012_3456).unwrap();
+fn copy_area_preserves_nokia_transparent_and_translucent_pixels_with_overlap() {
+    let mut image = RasterImage::new_nokia_argb(3, 2, 0x0012_3456).unwrap();
     let mut state = GraphicsState::new(image.surface());
     state.set_color(0x0000_ff00);
     image
         .bind_graphics(&mut state)
         .unwrap()
         .fill_rect(area(0, 0, 1, 1));
-    let before = state.clone();
-    assert_eq!(
-        image.bind_graphics(&mut state).unwrap().copy_image_area(
-            area(1, 0, 1, 1),
-            Point { x: 0, y: 0 },
-            ImageAnchor::TOP_LEFT
-        ),
-        Err(GraphicsError::UnsupportedAlphaCopy)
-    );
-    assert_eq!(state, before);
-    assert_eq!(image.surface().pixels(), &[0xff00_ff00, 0x0012_3456]);
+    state.set_argb_color(0x80ff_0000);
+    image
+        .bind_graphics(&mut state)
+        .unwrap()
+        .fill_rect(area(1, 0, 1, 1));
+
+    // Copying a region containing opaque, translucent, and fully transparent pixels
+    // must preserve exact ARGB values (including alpha) and handle overlapping bounds.
     image
         .bind_graphics(&mut state)
         .unwrap()
         .copy_image_area(
-            area(0, 0, 1, 1),
+            area(0, 0, 2, 1),
             Point { x: 1, y: 0 },
             ImageAnchor::TOP_LEFT,
         )
         .unwrap();
-    assert_eq!(image.surface().pixels(), &[0xff00_ff00; 2]);
+    assert_eq!(
+        &image.surface().pixels()[..3],
+        &[0xff00_ff00, 0xff00_ff00, 0x80ff_0000]
+    );
+
+    // Copying transparent pixels overwrites opaque destination pixels with exact alpha=0.
+    image
+        .bind_graphics(&mut state)
+        .unwrap()
+        .copy_image_area(
+            area(2, 1, 1, 1),
+            Point { x: 0, y: 0 },
+            ImageAnchor::TOP_LEFT,
+        )
+        .unwrap();
+    assert_eq!(image.surface().pixels()[0], 0x0012_3456);
+
+    // Out-of-bounds source remains atomic and leaves pixels/state unchanged.
+    let before = state.clone();
+    let before_pixels = image.surface().pixels().to_vec();
+    assert_eq!(
+        image.bind_graphics(&mut state).unwrap().copy_image_area(
+            area(2, 0, 2, 1),
+            Point { x: 0, y: 0 },
+            ImageAnchor::TOP_LEFT,
+        ),
+        Err(GraphicsError::InvalidRegion)
+    );
+    assert_eq!(state, before);
+    assert_eq!(image.surface().pixels(), before_pixels.as_slice());
 }

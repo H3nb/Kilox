@@ -21,7 +21,7 @@ pub(super) fn int(value: Value) -> i32 {
     value
 }
 
-pub(super) fn encoded_image_source<'a>(
+pub(crate) fn encoded_image_source<'a>(
     arguments: &[Value],
     objects: &'a [ObjectRecord],
 ) -> Result<&'a [i8], NativeFault> {
@@ -52,7 +52,7 @@ pub(super) fn encoded_image_source<'a>(
     Ok(source)
 }
 
-pub(super) fn encoded_image_dimensions(source: &[i8]) -> Result<(u32, u32), NativeFault> {
+pub(crate) fn encoded_image_dimensions(source: &[i8]) -> Result<(u32, u32), NativeFault> {
     if source.len() > MAX_ENCODED_PNG_BYTES {
         return Err(png_error(PngDecodeError::LimitsExceeded));
     }

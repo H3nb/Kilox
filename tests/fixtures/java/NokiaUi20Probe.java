@@ -373,7 +373,7 @@ public final class NokiaUi20Probe extends MIDlet
         }
         CategoryBar bar = new CategoryBar(null, null, null);
         bar.setVisibility(true);
-        return postThrew && !bar.getVisibility() && CategoryBar.getMaxElements() == 0;
+        return postThrew && !bar.getVisibility() && CategoryBar.getMaxElements() > 0;
     }
 
     public void soundStateChanged(Sound sound, int event) {

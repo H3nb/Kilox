@@ -3,7 +3,7 @@
 
 use super::lcdui;
 use crate::classfile::{ClassFile, Constant};
-use crate::graphics::text::{BitmapFont, TextError};
+use crate::graphics::text::{BitmapFont, TextError, MAX_FONT_HEIGHT, MIN_FONT_HEIGHT};
 use crate::graphics::Graphics;
 #[allow(unused_imports)]
 use crate::profile::extensions::*;
@@ -88,6 +88,7 @@ pub(crate) struct FontSpec {
     face: u8,
     style: u8,
     size: u8,
+    custom_height: Option<u8>,
 }
 
 impl FontSpec {
@@ -100,19 +101,71 @@ impl FontSpec {
             face: face as u8,
             style: style as u8,
             size: size as u8,
+            custom_height: None,
         })
     }
 
-    pub(crate) fn parts(self) -> (u8, u8, u8) {
-        (self.face, self.style, self.size)
+    pub(crate) fn new_nokia(face: i32, style: i32, height: i32) -> Option<Self> {
+        if !matches!(face, 0 | 32 | 64) || (style & !(1 | 2 | 4 | 64)) != 0 || height < 0 {
+            return None;
+        }
+        let (size, custom_height) = if height == 0 {
+            (0, None)
+        } else {
+            let clamped =
+                height.clamp(i32::from(MIN_FONT_HEIGHT), i32::from(MAX_FONT_HEIGHT)) as u8;
+            let size = if clamped <= 14 {
+                8
+            } else if clamped <= 20 {
+                0
+            } else {
+                16
+            };
+            (size, Some(clamped))
+        };
+        Some(Self {
+            face: face as u8,
+            style: style as u8,
+            size,
+            custom_height,
+        })
     }
 
-    pub(crate) fn from_parts(face: u8, style: u8, size: u8) -> Option<Self> {
-        Self::new(i32::from(face), i32::from(style), i32::from(size))
+    pub(crate) fn parts(self) -> (u8, u8, u8, u8) {
+        (
+            self.face,
+            self.style,
+            self.size,
+            self.custom_height.unwrap_or(0),
+        )
+    }
+
+    pub(crate) fn from_parts(face: u8, style: u8, size: u8, custom_height: u8) -> Option<Self> {
+        if !matches!(face, 0 | 32 | 64)
+            || (style & !(1 | 2 | 4 | 64)) != 0
+            || !matches!(size, 0 | 8 | 16)
+        {
+            return None;
+        }
+        let custom_height = if custom_height == 0 {
+            None
+        } else if (MIN_FONT_HEIGHT..=MAX_FONT_HEIGHT).contains(&custom_height) {
+            Some(custom_height)
+        } else {
+            return None;
+        };
+        Some(Self {
+            face,
+            style,
+            size,
+            custom_height,
+        })
     }
 
     fn bitmap(self, screen: Option<(u32, u32)>) -> BitmapFont {
-        let height = BitmapFont::height_for_screen(screen.unwrap_or((240, 320)), self.size);
+        let height = self.custom_height.unwrap_or_else(|| {
+            BitmapFont::height_for_screen(screen.unwrap_or((240, 320)), self.size)
+        });
         BitmapFont::with_appearance(height, self.face == 32, self.style)
     }
 

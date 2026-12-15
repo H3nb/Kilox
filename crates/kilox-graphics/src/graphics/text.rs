@@ -46,11 +46,16 @@ pub enum OutlineFace {
     MonoBoldItalic,
 }
 
+/// Minimum and maximum logical pixel heights supported by [`BitmapFont`].
+pub const MIN_FONT_HEIGHT: u8 = fira::MIN_FONT_HEIGHT;
+pub const MAX_FONT_HEIGHT: u8 = fira::MAX_FONT_HEIGHT;
+
 /// Immutable, pinned bitmap data. This is not javax.microedition.lcdui.Font.
 /// No host font lookup, glyph cache, shaping engine or saved resource is owned.
 #[derive(Clone, Copy)]
 pub struct BitmapFont {
     fira: Option<fira::Strike>,
+    fira_height: u8,
     height: u8,
     baseline: u8,
     ppem: u8,
@@ -62,6 +67,7 @@ impl std::fmt::Debug for BitmapFont {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("BitmapFont")
             .field("fira", &self.fira.is_some())
+            .field("fira_height", &self.fira_height)
             .field("height", &self.height)
             .field("baseline", &self.baseline)
             .field("ppem", &self.ppem)
@@ -91,6 +97,7 @@ impl BitmapFont {
     pub const fn unifont() -> Self {
         Self {
             fira: None,
+            fira_height: 16,
             height: 16,
             baseline: 14,
             ppem: 14,
@@ -133,12 +140,14 @@ impl BitmapFont {
         }
     }
 
-    /// Select a logical strike (`10, 12, 14, 16, 18, 20, 24`). Unrecognized
-    /// heights fall back to the 16 px medium strike.
+    /// Select a logical strike for any pixel height in `6..=64` (clamped).
+    /// Pre-baked Fira heights (`10, 12, 14, 16, 18, 20, 24`) render bit-exact;
+    /// other heights scale the nearest larger (or largest) strike deterministically.
     pub fn with_appearance(height: u8, monospace: bool, style: u8) -> Self {
-        let (index, height, baseline, ppem) = fira::size_spec(height);
+        let (index, fira_height, height, baseline, ppem) = fira::size_spec(height);
         Self {
             fira: fira::Strike::new(index, monospace, style),
+            fira_height,
             height,
             baseline,
             ppem,
@@ -156,6 +165,7 @@ impl BitmapFont {
             u32::from(self.baseline)
         } else {
             self.scale(unifont_native_baseline())
+                .clamp(1, self.height().saturating_sub(1).max(1))
         }
     }
 
@@ -243,7 +253,8 @@ impl Graphics<'_> {
     ) -> Result<(), TextError> {
         let (mut x, y) = font.text_origin(units, position, anchor, self.state.translation)?;
         let clip = self.state.clip;
-        let base_alpha = self.state.alpha();
+        let color = font.apply_light_alpha(self.state.color);
+        let base_alpha = (color >> 24) as u8;
         if units.is_empty() || clip.width == 0 || clip.height == 0 || base_alpha == 0 {
             return Ok(());
         }
@@ -256,13 +267,13 @@ impl Graphics<'_> {
         let left = i64::from(clip.origin.x);
         let right = left + i64::from(clip.width);
         let stride = self.target.dimensions().0 as usize;
-        let color = self.state.color;
         let rgb = color & 0x00ff_ffff;
         let pixels = self.target.pixels_mut_preserving_opacity();
         let underline = (font.style & 4 != 0).then(|| y + i64::from(font.baseline()));
+        let margin = i64::from(font.height()).max(16);
         for unit in units {
             // Allow glyphs with negative left bearings just past the right clip edge to draw.
-            if x >= right + 16 {
+            if x >= right + margin {
                 break;
             }
             let glyph = font.glyph(*unit);
@@ -270,13 +281,14 @@ impl Graphics<'_> {
             let end = x + advance;
             match glyph {
                 Glyph::Fira(glyph) => {
+                    let (glyph_left, glyph_width) = font.fira_bounds(glyph);
                     let max_shear = if glyph.italic_shear {
                         font.mono_italic_shear(0)
                     } else {
                         0
                     };
-                    let ink_start = x + glyph.left;
-                    let ink_end = ink_start + glyph.width + max_shear;
+                    let ink_start = x + glyph_left;
+                    let ink_end = ink_start + glyph_width + max_shear;
                     let (start, stop) = if underline.is_some() {
                         (ink_start.min(x), ink_end.max(end))
                     } else {
@@ -292,15 +304,15 @@ impl Graphics<'_> {
                             } else {
                                 0
                             };
-                            let row_start = x + glyph.left + shear;
-                            let row_end = row_start + glyph.width;
+                            let row_start = x + glyph_left + shear;
+                            let row_end = row_start + glyph_width;
                             let is_underline = underline == Some(row);
                             let row_base = row as usize * stride;
                             for column in first..last {
                                 let coverage = if is_underline && (x..end).contains(&column) {
                                     255
                                 } else if (row_start..row_end).contains(&column) {
-                                    glyph.alpha(rel_row as usize, (column - row_start) as usize)
+                                    font.fira_alpha(glyph, glyph_width, rel_row, column - row_start)
                                 } else {
                                     0
                                 };
@@ -322,14 +334,12 @@ impl Graphics<'_> {
                     let last = end.min(right);
                     if first < last {
                         for row in top..bottom {
-                            let mask = u64::from(
-                                font.unifont_row_mask(glyph, (row - y) as u32)
-                                    .reverse_bits(),
-                            );
+                            let mask = font.unifont_row_mask(glyph, (row - y) as u32);
                             let is_underline = underline == Some(row);
                             let row_base = row as usize * stride;
                             for column in first..last {
-                                if is_underline || (mask & (1u64 << (column - x)) != 0) {
+                                let col = (column - x) as u32;
+                                if is_underline || (col < 128 && (mask & (1u128 << col) != 0)) {
                                     let index = row_base + column as usize;
                                     pixels[index] = source_over(color, pixels[index]);
                                 }
@@ -392,7 +402,7 @@ mod tests {
 
         // 't' must keep its vertical stem and crossbar across multiple rows/cols.
         let t_glyph = UnifontGlyph::lookup(u16::from(b't'), 0xfffd);
-        let t_rows: Vec<u32> = (0..12)
+        let t_rows: Vec<u128> = (0..12)
             .map(|r| small.unifont_row_mask(t_glyph, r))
             .collect();
         let lit_rows = t_rows.iter().filter(|&&m| m != 0).count();

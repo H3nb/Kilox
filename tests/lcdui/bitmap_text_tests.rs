@@ -348,3 +348,110 @@ fn text_masks_reuse_straight_argb_composition_without_changing_drawing_state() {
         .iter()
         .all(|p| [0xa0cc_0033, 0x4000_00ff].contains(p)));
 }
+
+#[test]
+fn free_sized_heights_scale_metrics_and_ink_boxes_within_bounds_and_support_style_light() {
+    let sample: Vec<u16> = "Kilox".encode_utf16().collect();
+    let mut prev_width = 0u32;
+    let mut prev_baseline = 0u32;
+    for height in [6u8, 10, 13, 18, 28, 32, 40, 48, 64] {
+        let font = BitmapFont::with_appearance(height, false, 4); // underlined
+        assert_eq!(font.height(), u32::from(height));
+        assert!(font.baseline() > 0 && font.baseline() < font.height());
+        assert!(
+            font.baseline() >= prev_baseline,
+            "baseline regressed at height {height}: {} < {prev_baseline}",
+            font.baseline()
+        );
+        prev_baseline = font.baseline();
+
+        let width = font.measure(&sample).unwrap();
+        assert!(
+            width >= prev_width && width > 0,
+            "width regressed at height {height}: {width} < {prev_width}"
+        );
+        prev_width = width;
+
+        // Render into a tall canvas and verify every drawn pixel stays within [y, y + height).
+        let canvas_w = (width + 24).max(128);
+        let canvas_h = u32::from(height) + 24;
+        let mut target = Surface::new(canvas_w, canvas_h, 0xffff_ffff).unwrap();
+        let mut state = GraphicsState::new(&target);
+        let origin_y = 10i32;
+        Graphics::bind(&mut target, &mut state)
+            .unwrap()
+            .draw_text(font, &sample, Point { x: 8, y: origin_y }, 0)
+            .unwrap();
+        let mut min_y = u32::MAX;
+        let mut max_y = 0u32;
+        for py in 0..canvas_h {
+            for px in 0..canvas_w {
+                if target.pixels()[(py * canvas_w + px) as usize] != 0xffff_ffff {
+                    min_y = min_y.min(py);
+                    max_y = max_y.max(py);
+                }
+            }
+        }
+        assert!(min_y >= origin_y as u32 && max_y < origin_y as u32 + u32::from(height));
+        // Underline sits on origin_y + baseline inside [origin_y, origin_y + height).
+        let underline_row = origin_y as u32 + font.baseline();
+        assert!(target.pixels()[(underline_row * canvas_w + 8) as usize] != 0xffff_ffff);
+    }
+
+    // CJK Unifont fallback at large heights (40px & 64px, bold+italic) must not overflow shift.
+    for height in [40u8, 64] {
+        let font = BitmapFont::with_appearance(height, false, 1 | 2);
+        let cjk = [0x4e2d];
+        let w = font.measure(&cjk).unwrap();
+        assert!(w >= u32::from(height));
+        let mut target = Surface::new(128, 80, 0xffff_ffff).unwrap();
+        let mut state = GraphicsState::new(&target);
+        Graphics::bind(&mut target, &mut state)
+            .unwrap()
+            .draw_text(font, &cjk, Point { x: 4, y: 4 }, 0)
+            .unwrap();
+        assert!(target.pixels().iter().any(|&p| p != 0xffff_ffff));
+    }
+
+    // STYLE_LIGHT (64) renders lighter than plain; STYLE_BOLD takes precedence over STYLE_LIGHT.
+    let plain = render_with(
+        BitmapFont::with_appearance(20, false, 0),
+        &sample,
+        Point { x: 4, y: 4 },
+        0,
+    );
+    let light = render_with(
+        BitmapFont::with_appearance(20, false, 64),
+        &sample,
+        Point { x: 4, y: 4 },
+        0,
+    );
+    let bold = render_with(
+        BitmapFont::with_appearance(20, false, 1),
+        &sample,
+        Point { x: 4, y: 4 },
+        0,
+    );
+    let bold_light = render_with(
+        BitmapFont::with_appearance(20, false, 1 | 64),
+        &sample,
+        Point { x: 4, y: 4 },
+        0,
+    );
+    assert_ne!(plain, light);
+    assert_eq!(bold, bold_light);
+    let darkest_luma = |surface: &Surface| {
+        surface
+            .pixels()
+            .iter()
+            .map(|&p| p & 0xff)
+            .min()
+            .unwrap_or(255)
+    };
+    assert!(
+        darkest_luma(&light) > darkest_luma(&plain),
+        "expected STYLE_LIGHT to be lighter than plain (light={}, plain={})",
+        darkest_luma(&light),
+        darkest_luma(&plain)
+    );
+}

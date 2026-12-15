@@ -98,7 +98,13 @@ pub(crate) struct UiState {
     pub(crate) service_batches: Vec<UiServiceBatch>,
     pub pending_alert_return: Option<ObjectId>,
     pub alert: Option<AlertPresentation>,
+    pub nokia_gesture_deadline: Option<u64>,
+    pub frame_animator_next_tick_nanos: Option<u64>,
     pub serial_runnables: VecDeque<ObjectId>,
+    pub display_state_active: bool,
+    pub orientation: u8,
+    pub pending_orientation_event: Option<u8>,
+    pub nokia_overlays_active: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,6 +151,8 @@ pub(crate) struct UiDelivery {
 
 impl UiState {
     pub(crate) fn new(screen: Surface) -> Self {
+        let (width, height) = screen.dimensions();
+        let orientation = if width > height { 3 } else { 1 };
         Self {
             screen,
             last_completed_screen: None,
@@ -164,16 +172,24 @@ impl UiState {
             service_batches: Vec::new(),
             pending_alert_return: None,
             alert: None,
+            nokia_gesture_deadline: None,
+            frame_animator_next_tick_nanos: None,
             serial_runnables: VecDeque::new(),
+            display_state_active: false,
+            orientation,
+            pending_orientation_event: None,
+            nokia_overlays_active: false,
         }
     }
     pub(crate) fn is_painting(&self) -> bool {
-        self.active
-            .is_some_and(|active| active.kind == 2 || active.kind == CUSTOM_ITEM_PAINT_EVENT)
-            || self
-                .service_batches
-                .iter()
-                .any(|batch| batch.parent.is_some_and(|parent| parent.kind == 2))
+        self.active.is_some_and(|active| {
+            active.kind == 2
+                || active.kind == CUSTOM_ITEM_PAINT_EVENT
+                || active.kind == super::super::nokia_ui::NOKIA_OVERLAY_PAINT_EVENT
+        }) || self
+            .service_batches
+            .iter()
+            .any(|batch| batch.parent.is_some_and(|parent| parent.kind == 2))
     }
     pub(crate) fn reset_alert_timer(&mut self, id: ObjectId) {
         if self.current == Some(id) {

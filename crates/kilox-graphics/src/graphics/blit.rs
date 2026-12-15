@@ -100,18 +100,6 @@ impl<'a> Graphics<'a> {
         {
             return Err(GraphicsError::InvalidRegion);
         }
-        // MIDP copyArea specifies an exact copy assuming opaque mutable images.
-        // Nokia's transparent mutable extension needs a separate alpha contract.
-        for y in 0..region.height {
-            let start =
-                (source_y as usize + y as usize) * target_width as usize + source_x as usize;
-            if self.target.pixels()[start..start + region.width as usize]
-                .iter()
-                .any(|pixel| pixel >> 24 != 255)
-            {
-                return Err(GraphicsError::UnsupportedAlphaCopy);
-            }
-        }
         let size = (region.width as u32, region.height as u32);
         let (anchor_x, anchor_y) = anchor.offsets(size.0, size.1);
         let origin = (

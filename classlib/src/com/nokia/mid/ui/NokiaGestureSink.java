@@ -7,4 +7,6 @@ package com.nokia.mid.ui;
  */
 public interface NokiaGestureSink {
     void onPointer(Object container, int pointerId, int state, int x, int y, long timeMs);
+
+    void onTick(long timeMs);
 }

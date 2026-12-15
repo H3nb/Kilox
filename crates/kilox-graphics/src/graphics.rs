@@ -11,6 +11,7 @@ mod blit;
 mod command;
 pub mod image;
 pub mod nokia;
+mod nokia_bytes;
 mod polygon;
 mod rounded_rect;
 pub mod text;
