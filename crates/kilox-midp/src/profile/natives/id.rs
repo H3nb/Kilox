@@ -142,6 +142,9 @@ native_ids! {
     SocketGetPort,
     SocketGetLocalAddress,
     SocketGetLocalPort,
+    SocketGetSecurityInfo,
+    HttpsCheckOpen,
+    HttpsPerform,
 }
 
 impl NativeId {

@@ -214,6 +214,11 @@ pub trait SessionServiceHandler {
     ) -> Result<kilox_host::HttpResponse, kilox_host::HttpTransportError> {
         Err(kilox_host::HttpTransportError::Denied)
     }
+    /// Reports `Some(true)` when an attached HTTP transport supports `https://`,
+    /// `Some(false)` when attached without TLS, or `None` when no HTTP transport is attached.
+    fn http_supports_https(&self) -> Option<bool> {
+        None
+    }
     /// Optional host-provided client stream socket transport (`socket://host:port`).
     fn socket_transport(&self) -> Option<&dyn kilox_host::SocketTransport> {
         None

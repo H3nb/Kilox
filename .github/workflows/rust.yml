@@ -45,7 +45,7 @@ jobs:
       - name: Install desktop audio, window, and software Vulkan (lavapipe) dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libwayland-dev libx11-dev libxkbcommon-dev pkg-config mesa-vulkan-drivers
+          sudo apt-get install -y libasound2-dev libwayland-dev libx11-dev libxkbcommon-dev libssl-dev pkg-config mesa-vulkan-drivers
 
       - name: Record toolchain
         run: |

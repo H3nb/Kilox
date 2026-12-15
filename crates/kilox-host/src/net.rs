@@ -18,6 +18,15 @@ pub struct HttpRequest {
     pub timeout: Duration,
 }
 
+/// Negotiated TLS/SSL connection metadata reported by an explicitly attached host transport
+/// for `https://` (`HttpsConnection.getSecurityInfo`) and `ssl://` (`SecureConnection.getSecurityInfo`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TlsSecurityInfo {
+    pub protocol_name: String,
+    pub protocol_version: String,
+    pub cipher_suite: String,
+}
+
 /// Fully buffered, native-resource-free HTTP response returned to the VM.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HttpResponse {
@@ -26,6 +35,8 @@ pub struct HttpResponse {
     pub status_message: Option<String>,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+    /// Negotiated TLS metadata when the request used `https://`.
+    pub security: Option<TlsSecurityInfo>,
 }
 
 /// Failure reported by an explicitly attached HTTP transport.
@@ -56,6 +67,11 @@ pub trait HttpTransport: Send {
         HttpPermission::Unknown
     }
 
+    /// Reports whether this host transport can perform `https://` requests over TLS.
+    fn supports_https(&self) -> bool {
+        false
+    }
+
     /// Perform the bounded request and return the complete response.
     fn perform(&mut self, request: &HttpRequest) -> Result<HttpResponse, HttpTransportError>;
 }
@@ -64,12 +80,14 @@ pub trait HttpTransport: Send {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SocketHandle(pub u64);
 
-/// Bounded client socket connection request (`socket://host:port`) issued by the VM.
+/// Bounded client socket connection request (`socket://host:port` or `ssl://host:port`) issued by the VM.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SocketOpenRequest {
     pub host: String,
     pub port: u16,
     pub timeout: Duration,
+    /// When `true`, the host must establish a TLS/SSL session (`ssl://`).
+    pub tls: bool,
 }
 
 /// MIDP 2.0 `SocketConnection` option identifier.
@@ -124,6 +142,19 @@ pub trait SocketTransport: Send {
     /// Defaults to unknown because an adapter may decide per destination.
     fn permission(&self) -> SocketPermission {
         SocketPermission::Unknown
+    }
+
+    /// Reports whether this host transport can open TLS-wrapped `ssl://` sockets.
+    fn supports_tls(&self) -> bool {
+        false
+    }
+
+    /// Returns negotiated TLS metadata for an open `ssl://` socket, if available.
+    fn security_info(
+        &self,
+        _handle: SocketHandle,
+    ) -> Result<Option<TlsSecurityInfo>, SocketTransportError> {
+        Ok(None)
     }
 
     /// Opens a client stream socket to `request.host:request.port`.

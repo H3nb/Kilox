@@ -334,7 +334,8 @@ pub(super) fn resolve(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<Na
                     owner, name, descriptor,
                 )
             })
-            .or_else(|| super::socket::resolve(owner, name, descriptor)),
+            .or_else(|| super::socket::resolve(owner, name, descriptor))
+            .or_else(|| super::https::resolve(owner, name, descriptor)),
     }
 }
 
@@ -462,7 +463,9 @@ pub(super) fn result(id: NativeId, environment: &ClassEnvironment) -> Option<Val
         | NativeId::SocketShutdownInput
         | NativeId::SocketShutdownOutput
         | NativeId::SocketClose
-        | NativeId::SocketSetOption => None,
+        | NativeId::SocketSetOption
+        | NativeId::HttpsCheckOpen => None,
+        NativeId::HttpsPerform => Some(ValueType::Reference(ClassId::ByteArray)),
         NativeId::SocketOpen => Some(ValueType::Long),
         NativeId::SocketRead
         | NativeId::SocketWrite
@@ -470,8 +473,8 @@ pub(super) fn result(id: NativeId, environment: &ClassEnvironment) -> Option<Val
         | NativeId::SocketGetOption
         | NativeId::SocketGetPort
         | NativeId::SocketGetLocalPort => Some(ValueType::Int),
-        NativeId::SocketGetAddress | NativeId::SocketGetLocalAddress => {
-            Some(ValueType::Reference(ClassId::String))
-        }
+        NativeId::SocketGetAddress
+        | NativeId::SocketGetLocalAddress
+        | NativeId::SocketGetSecurityInfo => Some(ValueType::Reference(ClassId::String)),
     }
 }

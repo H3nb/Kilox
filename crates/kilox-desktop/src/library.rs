@@ -46,6 +46,8 @@ pub struct GameProfileConfig {
     pub scale_3d: u32,
     pub step_budget: usize,
     pub no_save: bool,
+    #[serde(default)]
+    pub allow_network: bool,
 }
 
 impl Default for GameProfileConfig {
@@ -59,6 +61,7 @@ impl Default for GameProfileConfig {
             scale_3d: 1,
             step_budget: DEFAULT_STEP_BUDGET,
             no_save: false,
+            allow_network: false,
         }
     }
 }
@@ -98,6 +101,7 @@ impl GameProfileConfig {
             device_profile: self.device_profile(),
             save_dir: None,
             no_save: self.no_save,
+            allow_network: self.allow_network,
             soundfont,
             no_audio: muted,
             smoke_ticks: None,
@@ -416,6 +420,7 @@ mod tests {
             scale_3d: 2,
             step_budget: 40_000,
             no_save: true,
+            allow_network: true,
         };
         // A round-trip test must never replace the user's desktop-config.json.
         prefs.per_game.insert(normalize_game_key(&jar), cfg.clone());

@@ -11,7 +11,8 @@ categories = ["emulators", "games"]
 publish = false
 
 [features]
-default = ["gui"]
+default = ["gui", "tls"]
+tls = ["dep:native-tls"]
 wgpu = ["dep:kilox-wgpu", "dep:winit", "dep:pollster", "dep:cpal"]
 gui = ["wgpu", "dep:egui", "dep:egui-wgpu", "dep:egui-winit", "dep:rfd"]
 
@@ -29,3 +30,4 @@ egui = { version = "0.35.0", optional = true, default-features = false }
 egui-wgpu = { version = "0.35.0", optional = true, default-features = false, features = ["winit"] }
 egui-winit = { version = "0.35.0", optional = true, default-features = false, features = ["clipboard"] }
 rfd = { version = "0.17.2", optional = true }
+native-tls = { version = "0.2", optional = true }

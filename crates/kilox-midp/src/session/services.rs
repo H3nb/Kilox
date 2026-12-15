@@ -134,6 +134,20 @@ impl SessionServiceHandler for ServiceState<'_, '_, '_> {
         if permission
             .iter()
             .copied()
+            .eq("javax.microedition.io.Connector.https".encode_utf16())
+        {
+            return match self.http_transport.as_deref() {
+                Some(t) if t.supports_https() => match t.permission() {
+                    HttpPermission::Allowed => 1,
+                    HttpPermission::Denied => 0,
+                    _ => -1,
+                },
+                _ => 0,
+            };
+        }
+        if permission
+            .iter()
+            .copied()
             .eq("javax.microedition.io.Connector.socket".encode_utf16())
         {
             return match self
@@ -144,6 +158,20 @@ impl SessionServiceHandler for ServiceState<'_, '_, '_> {
                 Some(SocketPermission::Allowed) => 1,
                 Some(SocketPermission::Denied) | None => 0,
                 Some(_) => -1,
+            };
+        }
+        if permission
+            .iter()
+            .copied()
+            .eq("javax.microedition.io.Connector.ssl".encode_utf16())
+        {
+            return match self.socket_transport.as_deref() {
+                Some(t) if t.supports_tls() => match t.permission() {
+                    SocketPermission::Allowed => 1,
+                    SocketPermission::Denied => 0,
+                    _ => -1,
+                },
+                _ => 0,
             };
         }
         0
@@ -203,6 +231,12 @@ impl SessionServiceHandler for ServiceState<'_, '_, '_> {
             .as_deref_mut()
             .ok_or(HttpTransportError::Denied)?
             .perform(request)
+    }
+
+    fn http_supports_https(&self) -> Option<bool> {
+        self.http_transport
+            .as_deref()
+            .map(HttpTransport::supports_https)
     }
 
     fn socket_transport(&self) -> Option<&dyn SocketTransport> {

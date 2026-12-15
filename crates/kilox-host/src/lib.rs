@@ -25,6 +25,7 @@ pub use input::{InputEvent, KeyInput, MultiPointerInput, PointerInput, TimedInpu
 pub use net::{
     HttpPermission, HttpRequest, HttpResponse, HttpTransport, HttpTransportError, SocketHandle,
     SocketOpenRequest, SocketOption, SocketPermission, SocketTransport, SocketTransportError,
+    TlsSecurityInfo,
 };
 pub use platform::{
     DeviceFeedback, HostClipboard, PlatformRequest, PlatformRequestDisposition,

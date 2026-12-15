@@ -10,29 +10,33 @@ import java.io.OutputStream;
 /**
  * Clean-room MIDP 2.0 SocketConnection backed by an optional host SocketTransport.
  */
-final class KiloxSocketConnection implements SocketConnection {
+class KiloxSocketConnection implements SocketConnection {
     private static final int MODE_READ = 1;
     private static final int MODE_WRITE = 2;
     private static final int MODE_READ_WRITE = 3;
 
-    private final long handle;
+    final long handle;
     private final int mode;
     private boolean closed;
     private boolean inputOpened;
     private boolean outputOpened;
 
-    private KiloxSocketConnection(long handle, int mode) {
+    KiloxSocketConnection(long handle, int mode) {
         this.handle = handle;
         this.mode = mode;
+    }
+
+    static void validateMode(int mode) {
+        if (mode != MODE_READ && mode != MODE_WRITE && mode != MODE_READ_WRITE) {
+            throw new IllegalArgumentException("Invalid Connector mode");
+        }
     }
 
     static SocketConnection open(String name, int mode, boolean timeouts) throws IOException {
         if (name == null) {
             throw new NullPointerException();
         }
-        if (mode != MODE_READ && mode != MODE_WRITE && mode != MODE_READ_WRITE) {
-            throw new IllegalArgumentException("Invalid Connector mode");
-        }
+        validateMode(mode);
         long handle = nativeOpen(name, timeouts);
         return new KiloxSocketConnection(handle, mode);
     }
@@ -123,7 +127,7 @@ final class KiloxSocketConnection implements SocketConnection {
         }
     }
 
-    private void ensureOpen() throws IOException {
+    void ensureOpen() throws IOException {
         if (closed) {
             throw new IOException("SocketConnection closed");
         }
@@ -143,4 +147,5 @@ final class KiloxSocketConnection implements SocketConnection {
     static native int nativeGetPort(long handle) throws IOException;
     static native String nativeGetLocalAddress(long handle) throws IOException;
     static native int nativeGetLocalPort(long handle) throws IOException;
+    static native String nativeGetSecurityInfo(long handle) throws IOException;
 }

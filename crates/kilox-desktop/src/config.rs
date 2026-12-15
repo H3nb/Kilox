@@ -61,6 +61,7 @@ pub struct RunConfig {
     pub device_profile: DeviceProfile,
     pub save_dir: Option<PathBuf>,
     pub no_save: bool,
+    pub allow_network: bool,
     #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
     pub soundfont: Option<PathBuf>,
     #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
@@ -186,6 +187,7 @@ pub fn usage() -> &'static str {
        --jar-entries <N>    Maximum ZIP entries (default: 4096)\n\
        --save-dir <path>    Directory for durable RMS RecordStore saves (records.bin)\n\
        --no-save            Disable durable disk RMS persistence\n\
+       --allow-network      Enable opt-in guest HTTP/socket networking (default: disabled)\n\
        --soundfont <path>   SoundFont (.sf2) path for MIDI playback (or KILOX_SOUNDFONT)\n\
        --no-audio           Disable audio output in desktop window mode\n\
        --smoke-ticks <N>    Run N ticks headless without opening a window\n\
@@ -244,6 +246,7 @@ impl RunConfig {
         let mut archive = defaults.archive;
         let mut save_dir: Option<PathBuf> = None;
         let mut no_save = false;
+        let mut allow_network = false;
         let mut soundfont: Option<PathBuf> = None;
         let mut no_audio = false;
         let mut smoke_ticks: Option<u32> = None;
@@ -392,6 +395,9 @@ impl RunConfig {
                 "--console" => {
                     console = true;
                 }
+                "--allow-network" => {
+                    allow_network = true;
+                }
                 "--trace" => {
                     let value = next_value(&mut iter, "--trace")?;
                     trace_mask = TraceMask::parse_spec(&value)?;
@@ -453,6 +459,7 @@ impl RunConfig {
             device_profile,
             save_dir,
             no_save,
+            allow_network,
             soundfont,
             no_audio,
             smoke_ticks,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Pre-flight allocation policy for the MIDP native registry.
 
-use super::{mascot, platform, socket, vfs, NativeId};
+use super::{https, mascot, platform, socket, vfs, NativeId};
 use crate::profile::vm::{
     gc::AllocationNeed, IntFrame, IntMachine, SessionServiceHandler, ThreadStack, Value,
 };
@@ -60,7 +60,9 @@ pub(super) fn allocation_need(
         | NativeId::HttpOutputFlush
         | NativeId::HttpOutputClose
         | NativeId::SocketGetAddress
-        | NativeId::SocketGetLocalAddress => delegated_need(id, machine, stack, frame, services),
+        | NativeId::SocketGetLocalAddress
+        | NativeId::SocketGetSecurityInfo
+        | NativeId::HttpsPerform => delegated_need(id, machine, stack, frame, services),
         NativeId::MediaToneSetSequence => Some(AllocationNeed::Audio(16_000 * 8 * 2)),
         NativeId::MediaMetaDataValue => Some(AllocationNeed::String(
             kilox_host::audio::MAX_METADATA_VALUE_BYTES * 2,
@@ -176,7 +178,8 @@ pub(super) fn allocation_need(
         | NativeId::SocketSetOption
         | NativeId::SocketGetOption
         | NativeId::SocketGetPort
-        | NativeId::SocketGetLocalPort => Some(AllocationNeed::Object),
+        | NativeId::SocketGetLocalPort
+        | NativeId::HttpsCheckOpen => Some(AllocationNeed::Object),
     }
 }
 
@@ -203,9 +206,10 @@ fn delegated_need(
                 id, machine, stack, frame,
             )
         }
-        NativeId::SocketGetAddress | NativeId::SocketGetLocalAddress => {
-            Some(socket::address_allocation_need())
-        }
+        NativeId::SocketGetAddress
+        | NativeId::SocketGetLocalAddress
+        | NativeId::SocketGetSecurityInfo => Some(socket::address_allocation_need()),
+        NativeId::HttpsPerform => Some(https::perform_allocation_need()),
         _ => mascot::allocation_need(id, machine, stack, frame)
             .or_else(|| platform::allocation_need(id, machine, stack, frame, services)),
     }

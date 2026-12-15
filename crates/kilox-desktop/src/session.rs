@@ -37,7 +37,7 @@ pub use boot::{
     open_runtime_detailed, read_jar_bounded, scale_nanos, try_activate_softkey_command,
     visible_command_labels, OpenRuntimeParams, SuiteMetadata,
 };
-#[cfg(feature = "wgpu")]
+#[cfg(any(feature = "wgpu", test))]
 pub use faults::format_runtime_error;
 pub(crate) use faults::lifecycle_fault;
 pub use faults::FaultSummary;

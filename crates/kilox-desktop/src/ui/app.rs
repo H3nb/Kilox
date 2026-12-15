@@ -227,6 +227,7 @@ impl KiloxGuiApp {
         // Release the previous slot lock before reloading the same suite.
         self.player = None;
         let rms = save::attach_record_slot(&mut runtime, &run_cfg);
+        crate::net::attach_if_allowed(&mut runtime, run_cfg.allow_network);
         let replay = match &mode {
             InputMode::Replay(rec) => Some(rec.as_ref()),
             _ => None,

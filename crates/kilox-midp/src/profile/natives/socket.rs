@@ -37,6 +37,9 @@ pub(super) fn resolve(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<Na
             Some(NativeId::SocketGetLocalAddress)
         }
         (b"nativeGetLocalPort", b"(J)I") => Some(NativeId::SocketGetLocalPort),
+        (b"nativeGetSecurityInfo", b"(J)Ljava/lang/String;") => {
+            Some(NativeId::SocketGetSecurityInfo)
+        }
         _ => None,
     }
 }
@@ -116,6 +119,18 @@ pub(in crate::profile) fn invoke(
                 .map_err(map_socket_error)?;
             Ok(Some(Value::Int(i32::from(port))))
         }
+        NativeId::SocketGetSecurityInfo => {
+            let handle = local_handle(machine, frame_index, 0)?;
+            let info = require_socket(services.as_deref())?
+                .security_info(handle)
+                .map_err(map_socket_error)?
+                .ok_or(NativeFault::Guest(ClassId::IoException))?;
+            let encoded = format!(
+                "{}\n{}\n{}",
+                info.protocol_name, info.protocol_version, info.cipher_suite
+            );
+            allocate_address_string(machine, &encoded)
+        }
         _ => Err(ExecutionError::InvalidHeapState.into()),
     }
 }
@@ -141,7 +156,7 @@ fn socket_open(
         .ok()
         .filter(|s| s.len() <= MAX_SOCKET_URL_BYTES)
         .ok_or(NativeFault::Guest(ClassId::IllegalArgumentException))?;
-    let (host, port) = match parse_socket_url(&url) {
+    let (host, port, tls) = match parse_socket_url(&url) {
         Ok(parsed) => parsed,
         Err(SocketUrlError::Invalid) => {
             return Err(NativeFault::Guest(ClassId::IllegalArgumentException));
@@ -151,10 +166,14 @@ fn socket_open(
         }
     };
     let transport = require_socket_mut(services)?;
+    if tls && !transport.supports_tls() {
+        return Err(NativeFault::Guest(connection_not_found(machine)));
+    }
     let request = SocketOpenRequest {
         host,
         port,
         timeout: SOCKET_OPEN_TIMEOUT,
+        tls,
     };
     let handle = transport.open(&request).map_err(map_socket_error)?;
     Ok(Some(Value::Long(handle.0 as i64)))
@@ -372,12 +391,20 @@ enum SocketUrlError {
     ServerSocketUnsupported,
 }
 
-fn parse_socket_url(url: &str) -> Result<(String, u16), SocketUrlError> {
-    let prefix = url.get(..9).ok_or(SocketUrlError::Invalid)?;
-    if !prefix.eq_ignore_ascii_case("socket://") {
+fn parse_socket_url(url: &str) -> Result<(String, u16, bool), SocketUrlError> {
+    let (authority, tls) = if url
+        .get(..9)
+        .is_some_and(|p| p.eq_ignore_ascii_case("socket://"))
+    {
+        (&url[9..], false)
+    } else if url
+        .get(..6)
+        .is_some_and(|p| p.eq_ignore_ascii_case("ssl://"))
+    {
+        (&url[6..], true)
+    } else {
         return Err(SocketUrlError::Invalid);
-    }
-    let authority = &url[9..];
+    };
     if authority.is_empty()
         || authority
             .bytes()
@@ -394,7 +421,7 @@ fn parse_socket_url(url: &str) -> Result<(String, u16), SocketUrlError> {
             .strip_prefix(':')
             .ok_or(SocketUrlError::Invalid)?;
         let port = parse_socket_port(port_str)?;
-        return Ok((host.to_owned(), port));
+        return Ok((host.to_owned(), port, tls));
     }
     let (host, port_str) = authority.rsplit_once(':').ok_or(SocketUrlError::Invalid)?;
     if host.is_empty() {
@@ -405,7 +432,7 @@ fn parse_socket_url(url: &str) -> Result<(String, u16), SocketUrlError> {
         return Err(SocketUrlError::Invalid);
     }
     let port = parse_socket_port(port_str)?;
-    Ok((host.to_owned(), port))
+    Ok((host.to_owned(), port, tls))
 }
 
 fn valid_socket_host(host: &str) -> bool {
@@ -434,4 +461,33 @@ fn parse_socket_port(port: &str) -> Result<u16, SocketUrlError> {
         return Err(SocketUrlError::Invalid);
     }
     Ok(value as u16)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_socket_url_supports_socket_and_ssl_schemes() {
+        assert_eq!(
+            parse_socket_url("socket://example.test:8080"),
+            Ok(("example.test".to_owned(), 8080, false))
+        );
+        assert_eq!(
+            parse_socket_url("ssl://secure.example.test:443"),
+            Ok(("secure.example.test".to_owned(), 443, true))
+        );
+        assert_eq!(
+            parse_socket_url("SSL://[::1]:8443"),
+            Ok(("::1".to_owned(), 8443, true))
+        );
+        assert_eq!(
+            parse_socket_url("ssl://:443"),
+            Err(SocketUrlError::ServerSocketUnsupported)
+        );
+        assert_eq!(
+            parse_socket_url("https://example.test:443"),
+            Err(SocketUrlError::Invalid)
+        );
+    }
 }

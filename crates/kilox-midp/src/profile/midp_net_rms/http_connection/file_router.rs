@@ -97,7 +97,11 @@ pub(crate) fn try_dispatch_classlib_connector(
     let is_socket = url
         .get(..7)
         .is_some_and(|p| p.eq_ignore_ascii_case("socket:"));
-    if !is_file && !is_socket {
+    let is_ssl = url.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("ssl:"));
+    let is_https = url
+        .get(..6)
+        .is_some_and(|p| p.eq_ignore_ascii_case("https:"));
+    if !is_file && !is_socket && !is_ssl && !is_https {
         return None;
     }
     let (name, descriptor): (&[u8], &[u8]) = match call {

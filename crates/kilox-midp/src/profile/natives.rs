@@ -2,6 +2,7 @@
 
 mod budget;
 pub(crate) mod gles;
+pub(crate) mod https;
 mod id;
 pub(crate) mod m3g;
 pub(crate) mod mascot;
@@ -140,7 +141,11 @@ pub(super) const BINDINGS: NativeBindings = NativeBindings {
             | NativeId::SocketGetAddress
             | NativeId::SocketGetPort
             | NativeId::SocketGetLocalAddress
-            | NativeId::SocketGetLocalPort => socket::invoke(id, machine, frame, services),
+            | NativeId::SocketGetLocalPort
+            | NativeId::SocketGetSecurityInfo => socket::invoke(id, machine, frame, services),
+            NativeId::HttpsCheckOpen | NativeId::HttpsPerform => {
+                https::invoke(id, machine, frame, services)
+            }
             _ => platform::invoke(id, machine, frame, feedback),
         }
     },

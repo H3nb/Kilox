@@ -204,6 +204,10 @@ pub(super) fn show_game_profile_editor(ui: &mut egui::Ui, cfg: &mut GameProfileC
         &mut cfg.no_save,
         "Disable disk RMS persistence (in-memory only)",
     );
+    ui.checkbox(
+        &mut cfg.allow_network,
+        "Allow guest network access (HTTP / HTTPS / TCP / SSL)",
+    );
 }
 
 pub(super) fn resolution_picker(ui: &mut egui::Ui, cfg: &mut GameProfileConfig) {

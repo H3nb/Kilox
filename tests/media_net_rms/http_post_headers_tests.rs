@@ -146,30 +146,35 @@ impl HttpTransport for RecordingHttpTransport {
                     ("X-Bad-Date".to_owned(), "not-a-date".to_owned()),
                 ],
                 body: b"{\"ok\":1}\n".to_vec(),
+                security: None,
             }),
             "http://api.test/head" => Ok(HttpResponse {
                 status_code: Some(200),
                 status_message: Some("OK".to_owned()),
                 headers: vec![("Content-Length".to_owned(), "4096".to_owned())],
                 body: Vec::new(),
+                security: None,
             }),
             "http://api.test/head-nolen" => Ok(HttpResponse {
                 status_code: Some(204),
                 status_message: Some("No Content".to_owned()),
                 headers: Vec::new(),
                 body: Vec::new(),
+                security: None,
             }),
             "http://api.test/snap-post" => Ok(HttpResponse {
                 status_code: Some(200),
                 status_message: Some("OK".to_owned()),
                 headers: vec![("X-Echo".to_owned(), "ok".to_owned())],
                 body: Vec::new(),
+                security: None,
             }),
             _ => Ok(HttpResponse {
                 status_code: Some(200),
                 status_message: Some("OK".to_owned()),
                 headers: Vec::new(),
                 body: Vec::new(),
+                security: None,
             }),
         }
     }

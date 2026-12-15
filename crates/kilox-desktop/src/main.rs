@@ -24,6 +24,7 @@ mod gpu_window;
 mod keymap;
 #[cfg(feature = "gui")]
 mod library;
+mod net;
 mod package_open;
 mod replay;
 mod runner;

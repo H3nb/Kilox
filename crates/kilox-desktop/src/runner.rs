@@ -76,6 +76,7 @@ fn run_session(config: &RunConfig, log: &mut RuntimeLog) -> Result<(), String> {
         return Err("--3d gpu requires a build with --features wgpu".to_owned());
     }
     let rms = save::attach_record_slot(&mut runtime, config);
+    crate::net::attach_if_allowed(&mut runtime, config.allow_network);
     let clock_ms = InputRecording::clock(replay.as_ref());
     let mut initial = InitialState::new(&params, jad_digest, clock_ms, config.step_budget);
     initial.rms = rms;
