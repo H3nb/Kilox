@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::PathBuf;
 
-use kilox::session::{HeadlessSession, MidletRuntime, RecordSlot};
+use kilox::session::{HeadlessSession, MidletRuntime, RecordSlot, SessionRecords};
 
 use crate::config::RunConfig;
 
@@ -80,7 +80,8 @@ pub fn attach_record_slot(runtime: &mut MidletRuntime, config: &RunConfig) -> In
         return InitialRms::Unknown;
     }
 
-    let slot = match RecordSlot::open(&dir) {
+    let record_limits = runtime.session().records().limits();
+    let slot = match RecordSlot::open_with_limits(&dir, record_limits) {
         Ok(slot) => slot,
         Err(err) => {
             eprintln!(
@@ -102,7 +103,7 @@ pub fn attach_record_slot(runtime: &mut MidletRuntime, config: &RunConfig) -> In
                 eprintln!("Save slot: {} ({status})", dir.display());
             }
             let records = runtime.session().records();
-            if records == &Default::default() {
+            if records == &SessionRecords::new_with_limits(records.limits()) {
                 return InitialRms::Empty;
             }
             let mut bytes = Vec::new();
@@ -125,6 +126,9 @@ pub fn attach_record_slot(runtime: &mut MidletRuntime, config: &RunConfig) -> In
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kilox::session::{MidletLimits, RecordLimits};
+    use kilox::surface::Surface;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
     fn digest_hex_formats_32_bytes_as_64_lowercase_hex() {
@@ -135,5 +139,94 @@ mod tests {
         assert_eq!(hex.len(), 64);
         assert!(hex.starts_with("ab"));
         assert!(hex.ends_with("0f"));
+    }
+
+    #[test]
+    fn attach_record_slot_persists_large_frontend_rms_payloads() {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let jar_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("tests")
+            .join("fixtures")
+            .join("android-embedding.jar");
+        let jar_bytes = fs::read(&jar_path).expect("fixture jar should exist");
+        let save_dir = std::env::temp_dir().join(format!(
+            "kilox-desktop-rms-large-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&save_dir);
+
+        let limits = MidletLimits::frontend_defaults();
+        assert_eq!(limits.records, RecordLimits::large());
+
+        let config = RunConfig::parse([
+            jar_path.to_string_lossy().into_owned(),
+            "--save-dir".into(),
+            save_dir.to_string_lossy().into_owned(),
+        ])
+        .expect("config should parse")
+        .expect("config should be present");
+
+        let mut fresh = MidletRuntime::new_from_package_with_limits(
+            &jar_bytes,
+            None,
+            1,
+            Surface::new(32, 32, 0).expect("surface"),
+            limits,
+        )
+        .expect("runtime should open");
+        assert_eq!(attach_record_slot(&mut fresh, &config), InitialRms::Empty);
+        assert_eq!(
+            fresh.session().records().size_available(),
+            RecordLimits::large().max_payload_bytes
+        );
+        drop(fresh);
+
+        // Exceed the legacy 256 KiB total / 64 KiB single-record defaults.
+        let payload = vec![0x5au8; 300 * 1024];
+        let mut writer = HeadlessSession::new_for_midlet(
+            &jar_bytes,
+            b"AndroidEmbeddingMidlet",
+            Surface::new(32, 32, 0).expect("surface"),
+        )
+        .expect("writer session");
+        writer
+            .set_record_limits(limits.records)
+            .expect("set large limits");
+        writer
+            .records_mut()
+            .create_store("opera")
+            .expect("create store");
+        writer
+            .records_mut()
+            .add_record("opera", &payload)
+            .expect("add 300 KiB record");
+        let mut slot =
+            RecordSlot::open_with_limits(&save_dir, limits.records).expect("open large slot");
+        writer
+            .save_records_to(&mut slot)
+            .expect("save large RMS slot");
+        drop(slot);
+
+        let mut reopened = MidletRuntime::new_from_package_with_limits(
+            &jar_bytes,
+            None,
+            1,
+            Surface::new(32, 32, 0).expect("surface"),
+            limits,
+        )
+        .expect("reopened runtime should open");
+        assert!(matches!(
+            attach_record_slot(&mut reopened, &config),
+            InitialRms::Digest(_)
+        ));
+        assert_eq!(
+            reopened.session().records().get("opera", 1),
+            Some(payload.as_slice())
+        );
+
+        let _ = fs::remove_dir_all(&save_dir);
     }
 }

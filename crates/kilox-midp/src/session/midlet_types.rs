@@ -25,7 +25,7 @@ impl MidletLimits {
                 ..ArchiveLimits::default()
             },
             heap: MidletHeapProfile::Large.into(),
-            records: RecordLimits::default(),
+            records: RecordLimits::large(),
         }
     }
 }

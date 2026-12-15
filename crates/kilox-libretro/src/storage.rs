@@ -10,8 +10,8 @@ use crate::abi::{Callbacks, LOG_INFO, LOG_WARN};
 
 const GET_SYSTEM_DIRECTORY: u32 = 9;
 const GET_SAVE_DIRECTORY: u32 = 31;
-// Same host-side bounds as Android. MIDP still validates the RMS envelope.
-const MAX_RECORD_BLOB_BYTES: usize = 512 * 1024;
+// Same host-side bounds as Android (`RecordLimits::large()` wire size is ~4.3 MiB).
+const MAX_RECORD_BLOB_BYTES: usize = 8 * 1024 * 1024;
 const MAX_SOUNDFONT_BYTES: u64 = 256 * 1024 * 1024;
 
 pub(crate) fn record_storage(

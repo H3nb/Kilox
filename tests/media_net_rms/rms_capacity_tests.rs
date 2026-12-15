@@ -113,13 +113,16 @@ fn run_to_complete(vm: &mut MidletRuntime) {
 fn rms_default_limits_reject_oversized_records_while_opt_in_large_allows_them() {
     let jar = probe_jar();
 
-    // 1. Default limits (64 KiB/record, 256 KiB total) reject 96 KiB record cleanly.
+    // 1. Default RecordLimits (64 KiB/record, 256 KiB total) reject 96 KiB record cleanly.
     let mut default_vm = MidletRuntime::new_from_package_with_limits(
         &jar,
         None,
         1,
         Surface::new(16, 16, 0).unwrap(),
-        MidletLimits::frontend_defaults(),
+        MidletLimits {
+            records: RecordLimits::default(),
+            ..MidletLimits::frontend_defaults()
+        },
     )
     .unwrap();
     run_to_complete(&mut default_vm);
@@ -278,7 +281,10 @@ fn rms_limits_clamping_downward_guard_durable_slot_and_rollback() {
             None,
             1,
             Surface::new(16, 16, 0).unwrap(),
-            MidletLimits::frontend_defaults(),
+            MidletLimits {
+                records: RecordLimits::default(),
+                ..MidletLimits::frontend_defaults()
+            },
         )
         .unwrap();
         let slot = RecordSlot::open(&dir).unwrap();

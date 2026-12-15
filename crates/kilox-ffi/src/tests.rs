@@ -721,12 +721,12 @@ fn engine_config_wires_optional_http_socket_transports_and_record_limits() {
     assert!(defaults.socket_transport.is_none());
     assert_eq!(
         defaults.limits.records,
-        kilox::session::RecordLimits::default()
+        kilox::session::RecordLimits::large()
     );
 
     let config = EngineConfig {
         limits: MidletLimits {
-            records: kilox::session::RecordLimits::large(),
+            records: kilox::session::RecordLimits::default(),
             ..MidletLimits::frontend_defaults()
         },
         http_transport: Some(Box::new(DenyHttp)),
@@ -739,7 +739,7 @@ fn engine_config_wires_optional_http_socket_transports_and_record_limits() {
     assert_eq!(engine.boot(0).unwrap(), RunStatus::Complete);
     assert_eq!(
         engine.runtime.session().records().limits(),
-        kilox::session::RecordLimits::large()
+        kilox::session::RecordLimits::default()
     );
     engine.clear_http_transport();
     engine.clear_socket_transport();

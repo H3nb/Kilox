@@ -19,7 +19,7 @@ pub(super) const DEFAULT_AUDIO_SAMPLE_RATE_HZ: u32 = 44_100;
 /// Host configuration installed before any guest bytecode executes.
 #[non_exhaustive]
 pub struct EngineConfig {
-    /// Archive and heap ceilings. The default uses the desktop `Large` heap preset.
+    /// Archive, heap, and RMS ceilings. The default uses the frontend `Large` heap and RMS presets.
     pub limits: MidletLimits,
     /// Identity supplied to guest system property queries.
     pub device_profile: DeviceProfile,

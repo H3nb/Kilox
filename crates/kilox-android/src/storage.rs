@@ -6,8 +6,8 @@ use std::path::Path;
 use kilox_host::storage::FileRecordStorage;
 use kilox_host::RecordStorageError;
 
-// Bound damaged files independently of the current RMS envelope size.
-const MAX_BLOB_BYTES: usize = 512 * 1024;
+// Bound damaged files above `RecordLimits::large()` wire size (~4.3 MiB).
+const MAX_BLOB_BYTES: usize = 8 * 1024 * 1024;
 
 pub(super) fn open(directory: &Path) -> Result<FileRecordStorage, RecordStorageError> {
     if !directory.is_absolute() {
