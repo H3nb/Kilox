@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::super::choice::ChoiceGroupKind;
-use crate::graphics::text::{BitmapFont, TextError};
-use crate::graphics::Graphics;
+use super::target::ScreenTarget;
+use crate::graphics::text::BitmapFont;
+#[cfg(test)]
+use crate::graphics::text::TextError;
+use crate::graphics::GraphicsState;
 use crate::profile::ExecutionError;
 use crate::surface::Point;
 
@@ -202,19 +205,18 @@ pub(super) fn choice_marker(row: ChoiceRow<'_>) -> &'static [u16] {
 }
 
 pub(super) fn draw_title(
-    graphics: &mut Graphics<'_>,
+    target: &mut ScreenTarget<'_>,
+    state: &mut GraphicsState,
     title: &[u16],
     screen_width: u32,
     row_height: u32,
     horizontal_padding: u32,
     font: BitmapFont,
 ) -> Result<(), ExecutionError> {
-    graphics.state_mut().set_color(TITLE_COLOR);
+    state.set_color(TITLE_COLOR);
     for (units, point) in title_parts(title, screen_width, row_height, horizontal_padding, font)? {
         if !units.is_empty() {
-            graphics
-                .draw_text(font, units, point, 0)
-                .map_err(map_text_error)?;
+            target.draw_text(state, font, units, point)?;
         }
     }
     Ok(())
@@ -309,6 +311,7 @@ pub(super) fn measure_units(units: &[u16], font: BitmapFont) -> u32 {
     })
 }
 
+#[cfg(test)]
 pub(crate) fn map_text_error(error: TextError) -> ExecutionError {
     match error {
         TextError::TextLimitExceeded => ExecutionError::StringLimitExceeded,

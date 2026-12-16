@@ -10,7 +10,6 @@ use crate::profile::vm::{
     heap_object, heap_object_mut, ClassEnvironment, ClassId, ExecutionError, IntProgram,
     MidpObjectArena, ObjectBody, ObjectId, ObjectRecord,
 };
-use crate::surface::Surface;
 
 pub(super) const NAME: &[u8] = b"javax/microedition/lcdui/List";
 
@@ -152,7 +151,7 @@ pub(super) fn paint(
     objects: &[ObjectRecord],
     arena: &MidpObjectArena,
     id: ObjectId,
-    screen: &mut Surface,
+    target: &mut form_render::ScreenTarget<'_>,
     current_scroll: u32,
 ) -> Result<u32, ExecutionError> {
     let state =
@@ -175,11 +174,11 @@ pub(super) fn paint(
         widget: None,
     });
     let scroll = form_render::reveal_row(
-        screen,
+        target.surface(),
         state.title,
         rows.clone(),
         state.focus,
         current_scroll,
     );
-    form_render::render(screen, state.title, rows, scroll)
+    form_render::render(target, state.title, rows, scroll)
 }

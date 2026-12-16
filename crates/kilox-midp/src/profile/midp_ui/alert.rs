@@ -12,7 +12,7 @@ use super::{
 };
 use crate::graphics::image::RasterImage;
 use crate::graphics::text::BitmapFont;
-use crate::graphics::{Graphics, GraphicsState, ImageAnchor};
+use crate::graphics::GraphicsState;
 #[allow(unused_imports)]
 use crate::profile::extensions::*;
 use crate::profile::midp_media as media;
@@ -237,21 +237,21 @@ pub(super) fn paint(
     objects: &[ObjectRecord],
     arena: &MidpObjectArena,
     id: ObjectId,
-    screen: &mut Surface,
+    target: &mut form_render::ScreenTarget<'_>,
     requested_scroll: u32,
 ) -> Result<u32, ExecutionError> {
     let fields = read_fields(program, objects, arena, id)
         .ok_or(ExecutionError::UnsupportedClassOperation)?;
     let title = form::string(objects, fields.title);
     let rows = std::iter::empty::<form_render::ItemRow<'_>>();
-    form_render::render(screen, title, rows, 0)?;
+    form_render::render(target, title, rows, 0)?;
 
     let image_class = program.class_environment.midp_id(MidpClass::Image);
-    let layout = layout(objects, arena, &fields, screen, image_class);
+    let layout = layout(objects, arena, &fields, target.surface(), image_class);
     let scroll = requested_scroll.min(layout.max_scroll);
     let scroll_pixels = scroll.saturating_mul(layout.line_step);
     let font = BitmapFont::system();
-    let (screen_width, _) = screen.dimensions();
+    let (screen_width, _) = target.dimensions();
     let padding = form_render::side_padding(screen_width);
     let text_width = screen_width.saturating_sub(padding.saturating_mul(2));
     let image = image_field(
@@ -263,10 +263,8 @@ pub(super) fn paint(
     let text = fields.text.and_then(|id| form::string(objects, Some(id)));
     let top = layout.content_top;
 
-    let mut state = GraphicsState::new(screen);
-    let mut graphics =
-        Graphics::bind(screen, &mut state).map_err(|_| ExecutionError::InvalidHeapState)?;
-    graphics.state_mut().set_clip(crate::graphics::Region {
+    let mut state = GraphicsState::new(target.surface());
+    state.set_clip(crate::graphics::Region {
         x: 0,
         y: i32::try_from(top).map_err(|_| ExecutionError::InvalidHeapState)?,
         width: i32::try_from(screen_width).map_err(|_| ExecutionError::InvalidHeapState)?,
@@ -280,20 +278,25 @@ pub(super) fn paint(
         let vertical_padding = band_height.saturating_sub(image_height) / 2;
         let image_y = i64::from(top) + i64::from(vertical_padding) - i64::from(scroll_pixels);
         let image_x = padding.saturating_add(text_width.saturating_sub(image_width) / 2);
-        graphics
-            .draw_image(
-                image.surface(),
-                Point {
-                    x: i32::try_from(image_x).map_err(|_| ExecutionError::InvalidHeapState)?,
-                    y: i32::try_from(image_y).map_err(|_| ExecutionError::InvalidHeapState)?,
-                },
-                ImageAnchor::TOP_LEFT,
-            )
-            .map_err(|_| ExecutionError::InvalidHeapState)?;
+        target.draw_region(
+            &mut state,
+            image.surface(),
+            crate::graphics::Region {
+                x: 0,
+                y: 0,
+                width: i32::try_from(image_width).map_err(|_| ExecutionError::InvalidHeapState)?,
+                height: i32::try_from(image_height)
+                    .map_err(|_| ExecutionError::InvalidHeapState)?,
+            },
+            Point {
+                x: i32::try_from(image_x).map_err(|_| ExecutionError::InvalidHeapState)?,
+                y: i32::try_from(image_y).map_err(|_| ExecutionError::InvalidHeapState)?,
+            },
+        )?;
     }
 
     if let Some(units) = text.filter(|units| !units.is_empty()) {
-        graphics.state_mut().set_color(TEXT_COLOR);
+        state.set_color(TEXT_COLOR);
         for (line_index, range) in WrappedLines::new(units, text_width, font).enumerate() {
             let slot = layout.text_start_slot.saturating_add(line_index);
             let y = i64::from(top) + (slot as i64).saturating_mul(i64::from(layout.line_step))
@@ -304,17 +307,15 @@ pub(super) fn paint(
             if y >= i64::from(top) + i64::from(layout.viewport_height) {
                 break;
             }
-            graphics
-                .draw_text(
-                    font,
-                    &units[range],
-                    Point {
-                        x: i32::try_from(padding).map_err(|_| ExecutionError::InvalidHeapState)?,
-                        y: i32::try_from(y).map_err(|_| ExecutionError::InvalidHeapState)?,
-                    },
-                    0,
-                )
-                .map_err(|_| ExecutionError::InvalidHeapState)?;
+            target.draw_text(
+                &mut state,
+                font,
+                &units[range],
+                Point {
+                    x: i32::try_from(padding).map_err(|_| ExecutionError::InvalidHeapState)?,
+                    y: i32::try_from(y).map_err(|_| ExecutionError::InvalidHeapState)?,
+                },
+            )?;
         }
     }
     Ok(scroll)

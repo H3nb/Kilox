@@ -11,7 +11,7 @@
 
 use super::{choice::ChoiceGroupKind, font::FontSpec, form_items::CustomItemSlot, ui::UiState};
 use crate::graphics::text::BitmapFont;
-use crate::graphics::{Graphics, GraphicsState, ImageAnchor, ImageTransform, Region};
+use crate::graphics::{GraphicsState, Region};
 #[allow(unused_imports)]
 use crate::profile::extensions::*;
 use crate::profile::vm::NativeFault;
@@ -21,12 +21,12 @@ use kilox_host::{Renderer3d, Shape2d};
 
 pub(crate) mod gauge;
 pub(crate) mod layout;
+pub(crate) mod target;
 
 use gauge::draw_gauge;
-pub(super) use layout::{
-    best_image_size, map_text_error, side_padding, visible_line_count, WrappedLines,
-};
+pub(super) use layout::{best_image_size, side_padding, visible_line_count, WrappedLines};
 use layout::{content_lines, draw_title, measure_units, title_parts, title_row_height};
+pub(super) use target::ScreenTarget;
 
 const WHITE: u32 = 0xffff_ffff;
 const TITLE_COLOR: u32 = 0xff18_3550;
@@ -199,45 +199,54 @@ struct ContentLine<'a> {
 /// `requested_scroll` and the returned offset count visual content lines. The
 /// title is fixed above the content viewport and does not participate in scroll.
 pub(super) fn render<'a>(
-    screen: &mut Surface,
+    target: &mut ScreenTarget<'_>,
     title: Option<&'a [u16]>,
     items: impl Iterator<Item = ItemRow<'a>> + Clone,
     requested_scroll: u32,
 ) -> Result<u32, ExecutionError> {
-    let (scroll, _) = render_with_slots(screen, title, items, requested_scroll)?;
+    let (scroll, _) = render_with_slots(target, title, items, requested_scroll)?;
     Ok(scroll)
 }
 
 /// Renders a Form and records the visible screen-space slots of any `CustomItem` rows.
 pub(super) fn render_with_slots<'a>(
-    screen: &mut Surface,
+    target: &mut ScreenTarget<'_>,
     title: Option<&'a [u16]>,
     items: impl Iterator<Item = ItemRow<'a>> + Clone,
     requested_scroll: u32,
 ) -> Result<(u32, Vec<CustomItemSlot>), ExecutionError> {
     let font = BitmapFont::system();
-    let (screen_width, screen_height) = screen.dimensions();
+    let (screen_width, screen_height) = target.dimensions();
     let reserved_title = title.map_or(0, |_| title_row_height(font));
-    let content_height = content_height(screen, title);
+    let content_height = content_height(target.surface(), title);
     let content_top = screen_height.saturating_sub(content_height);
     let horizontal_padding = side_padding(screen_width);
     let text_width = screen_width.saturating_sub(horizontal_padding.saturating_mul(2));
     let line_step = font.height().saturating_add(LINE_GAP).max(1);
 
-    screen.pixels_mut().fill(WHITE);
+    let mut state = GraphicsState::new(target.surface());
+    state.set_color(WHITE);
+    target.fill_rect(
+        &mut state,
+        Region {
+            x: 0,
+            y: 0,
+            width: i32::try_from(screen_width).map_err(|_| ExecutionError::InvalidHeapState)?,
+            height: i32::try_from(screen_height).map_err(|_| ExecutionError::InvalidHeapState)?,
+        },
+    )?;
     if title.is_some() && screen_height != 0 {
         let rule_y = reserved_title.min(screen_height).saturating_sub(1);
-        screen.fill(
-            Rect {
-                origin: Point {
-                    x: 0,
-                    y: i32::try_from(rule_y).map_err(|_| ExecutionError::InvalidHeapState)?,
-                },
-                width: screen_width,
+        state.set_color(TITLE_RULE_COLOR);
+        target.fill_rect(
+            &mut state,
+            Region {
+                x: 0,
+                y: i32::try_from(rule_y).map_err(|_| ExecutionError::InvalidHeapState)?,
+                width: i32::try_from(screen_width).map_err(|_| ExecutionError::InvalidHeapState)?,
                 height: 1,
             },
-            TITLE_RULE_COLOR,
-        );
+        )?;
     }
 
     let visible_lines = visible_line_count(content_height, font.height(), line_step) as usize;
@@ -251,12 +260,10 @@ pub(super) fn render_with_slots<'a>(
             .saturating_sub(visible_lines)
     };
 
-    let mut state = GraphicsState::new(screen);
-    let mut graphics =
-        Graphics::bind(screen, &mut state).map_err(|_| ExecutionError::InvalidHeapState)?;
     if let Some(title) = title {
         draw_title(
-            &mut graphics,
+            target,
+            &mut state,
             title,
             screen_width,
             reserved_title,
@@ -282,14 +289,15 @@ pub(super) fn render_with_slots<'a>(
                     max_value,
                     interactive,
                 } => draw_gauge(
-                    &mut graphics,
+                    target,
+                    &mut state,
                     origin,
                     text_width,
                     font.height(),
                     value,
                     max_value,
                     interactive,
-                ),
+                )?,
                 WidgetLine::Image(surface, reserved_h) => {
                     let (w, h) = surface.dimensions();
                     let draw_w = w.min(text_width);
@@ -297,7 +305,8 @@ pub(super) fn render_with_slots<'a>(
                         .min(reserved_h)
                         .min(screen_height.saturating_sub(origin.y as u32));
                     if draw_w > 0 && draw_h > 0 {
-                        let _ = graphics.draw_region(
+                        let _ = target.draw_region(
+                            &mut state,
                             surface,
                             Region {
                                 x: 0,
@@ -305,9 +314,7 @@ pub(super) fn render_with_slots<'a>(
                                 width: draw_w as i32,
                                 height: draw_h as i32,
                             },
-                            ImageTransform::None,
                             origin,
-                            ImageAnchor::TOP_LEFT,
                         );
                     }
                 }
@@ -329,51 +336,42 @@ pub(super) fn render_with_slots<'a>(
             }
             continue;
         }
-        graphics.state_mut().set_color(line.color);
+        state.set_color(line.color);
         if !line.marker.is_empty() {
-            graphics
-                .draw_text(font, line.marker, origin, 0)
-                .map_err(map_text_error)?;
+            target.draw_text(&mut state, font, line.marker, origin)?;
         }
         if let Some(image) = line.image.filter(|_| line.image_width > 0) {
             let (width, height) = image.dimensions();
-            graphics
-                .draw_region(
-                    image,
-                    Region {
-                        x: 0,
-                        y: 0,
-                        width: width.min(CHOICE_IMAGE_EDGE).min(line.image_width) as i32,
-                        height: height.min(CHOICE_IMAGE_EDGE) as i32,
-                    },
-                    ImageTransform::None,
-                    Point {
-                        x: origin.x + line.marker_width as i32,
-                        y: origin.y,
-                    },
-                    ImageAnchor::TOP_LEFT,
-                )
-                .map_err(|_| ExecutionError::InvalidHeapState)?;
+            target.draw_region(
+                &mut state,
+                image,
+                Region {
+                    x: 0,
+                    y: 0,
+                    width: width.min(CHOICE_IMAGE_EDGE).min(line.image_width) as i32,
+                    height: height.min(CHOICE_IMAGE_EDGE) as i32,
+                },
+                Point {
+                    x: origin.x + line.marker_width as i32,
+                    y: origin.y,
+                },
+            )?;
         }
         let text_origin = Point {
             x: origin.x + (line.marker_width + line.image_width) as i32,
             y: origin.y,
         };
-        graphics
-            .draw_text(font, line.text, text_origin, 0)
-            .map_err(map_text_error)?;
+        target.draw_text(&mut state, font, line.text, text_origin)?;
         if line.ellipsis != 0 {
-            graphics
-                .draw_text(
-                    font,
-                    &ELLIPSIS[..line.ellipsis],
-                    Point {
-                        x: text_origin.x + measure_units(line.text, font) as i32,
-                        y: origin.y,
-                    },
-                    0,
-                )
-                .map_err(map_text_error)?;
+            target.draw_text(
+                &mut state,
+                font,
+                &ELLIPSIS[..line.ellipsis],
+                Point {
+                    x: text_origin.x + measure_units(line.text, font) as i32,
+                    y: origin.y,
+                },
+            )?;
         }
     }
     Ok((scroll as u32, custom_slots))
@@ -407,15 +405,27 @@ mod tests {
         });
         let mut screen = Surface::new(40, 18, WHITE).unwrap();
 
-        assert_eq!(render(&mut screen, None, items.clone(), 0).unwrap(), 0);
-        assert_eq!(render(&mut screen, None, items, u32::MAX).unwrap(), 1);
+        assert_eq!(
+            render(&mut ScreenTarget::Cpu(&mut screen), None, items.clone(), 0).unwrap(),
+            0
+        );
+        assert_eq!(
+            render(&mut ScreenTarget::Cpu(&mut screen), None, items, u32::MAX).unwrap(),
+            1
+        );
     }
 
     #[test]
     fn truncated_title_draws_a_visible_marker_on_a_white_surface() {
         let title = [b'i' as u16; 8];
         let mut screen = Surface::new(32, 40, 0).unwrap();
-        render(&mut screen, Some(&title), std::iter::empty(), 0).unwrap();
+        render(
+            &mut ScreenTarget::Cpu(&mut screen),
+            Some(&title),
+            std::iter::empty(),
+            0,
+        )
+        .unwrap();
 
         let (width, _) = screen.dimensions();
         let title_pixels = &screen.pixels()

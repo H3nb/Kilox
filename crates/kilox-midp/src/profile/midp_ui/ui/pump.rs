@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::super::{alert, form, game_canvas, list, nokia_touch, nokia_ui};
+use super::super::{alert, form, form_render, game_canvas, list, nokia_touch, nokia_ui};
 use super::binding::{callback_signature, is_pointer};
 use super::displayable;
 use super::displayable::scroll_line;
@@ -265,18 +265,20 @@ impl DisplayEventsExt for SchedulerMachine {
                 .screen_state(current)
                 .map_or((true, 0), |s| (s.dirty, s.scroll));
             if dirty || previous_visible != Some(current) {
-                ui.cpu_write(
-                    self.engine
-                        .profile
-                        .renderer_3d_mut()
-                        .map(|renderer| &mut **renderer),
-                )?;
+                let profile = self
+                    .engine
+                    .profile
+                    .midp_mut()
+                    .ok_or(ExecutionError::InvalidHeapState)?;
                 scroll = alert::paint(
                     &self.engine.program,
                     &self.engine.objects,
-                    self.engine.profile.arena(),
+                    &profile.arena,
                     current,
-                    &mut ui.screen,
+                    &mut form_render::ScreenTarget::Resident {
+                        ui,
+                        renderer: profile.renderer_3d.as_deref_mut(),
+                    },
                     scroll,
                 )?;
                 let state = ui.screen_state_mut(current);
@@ -287,18 +289,20 @@ impl DisplayEventsExt for SchedulerMachine {
                 if let InputEvent::Key(KeyInput::Pressed(code)) = event {
                     let requested = scroll_line(scroll, code);
                     if requested != scroll {
-                        ui.cpu_write(
-                            self.engine
-                                .profile
-                                .renderer_3d_mut()
-                                .map(|renderer| &mut **renderer),
-                        )?;
+                        let profile = self
+                            .engine
+                            .profile
+                            .midp_mut()
+                            .ok_or(ExecutionError::InvalidHeapState)?;
                         scroll = alert::paint(
                             &self.engine.program,
                             &self.engine.objects,
-                            self.engine.profile.arena(),
+                            &profile.arena,
                             current,
-                            &mut ui.screen,
+                            &mut form_render::ScreenTarget::Resident {
+                                ui,
+                                renderer: profile.renderer_3d.as_deref_mut(),
+                            },
                             requested,
                         )?;
                         let state = ui.screen_state_mut(current);
@@ -325,18 +329,20 @@ impl DisplayEventsExt for SchedulerMachine {
                 .screen_state(current)
                 .map_or((true, 0), |s| (s.dirty, s.scroll));
             if dirty || previous_visible != Some(current) {
-                ui.cpu_write(
-                    self.engine
-                        .profile
-                        .renderer_3d_mut()
-                        .map(|renderer| &mut **renderer),
-                )?;
+                let profile = self
+                    .engine
+                    .profile
+                    .midp_mut()
+                    .ok_or(ExecutionError::InvalidHeapState)?;
                 scroll = list::paint(
                     &self.engine.program,
                     &self.engine.objects,
-                    self.engine.profile.arena(),
+                    &profile.arena,
                     current,
-                    &mut ui.screen,
+                    &mut form_render::ScreenTarget::Resident {
+                        ui,
+                        renderer: profile.renderer_3d.as_deref_mut(),
+                    },
                     scroll,
                 )?;
                 let state = ui.screen_state_mut(current);
@@ -389,18 +395,20 @@ impl DisplayEventsExt for SchedulerMachine {
                         ui.screen_state_mut(current).dirty = true;
                     }
                     if ui.screen_state(current).is_some_and(|s| s.dirty) {
-                        ui.cpu_write(
-                            self.engine
-                                .profile
-                                .renderer_3d_mut()
-                                .map(|renderer| &mut **renderer),
-                        )?;
+                        let profile = self
+                            .engine
+                            .profile
+                            .midp_mut()
+                            .ok_or(ExecutionError::InvalidHeapState)?;
                         scroll = list::paint(
                             &self.engine.program,
                             &self.engine.objects,
-                            self.engine.profile.arena(),
+                            &profile.arena,
                             current,
-                            &mut ui.screen,
+                            &mut form_render::ScreenTarget::Resident {
+                                ui,
+                                renderer: profile.renderer_3d.as_deref_mut(),
+                            },
                             scroll,
                         )?;
                         let state = ui.screen_state_mut(current);
@@ -440,18 +448,20 @@ impl DisplayEventsExt for SchedulerMachine {
             );
             let painted_key = ui.screen_state(current).and_then(|s| s.painted_key);
             if previous_visible != Some(current) || painted_key != Some(key) {
-                ui.cpu_write(
-                    self.engine
-                        .profile
-                        .renderer_3d_mut()
-                        .map(|renderer| &mut **renderer),
-                )?;
+                let profile = self
+                    .engine
+                    .profile
+                    .midp_mut()
+                    .ok_or(ExecutionError::InvalidHeapState)?;
                 let (painted, clamped) = displayable::paint_screen_instance(
                     &self.engine.program,
                     &self.engine.objects,
-                    self.engine.profile.arena(),
+                    &profile.arena,
                     current,
-                    &mut ui.screen,
+                    &mut form_render::ScreenTarget::Resident {
+                        ui,
+                        renderer: profile.renderer_3d.as_deref_mut(),
+                    },
                     scroll,
                 )?;
                 let state = ui.screen_state_mut(current);
@@ -463,18 +473,20 @@ impl DisplayEventsExt for SchedulerMachine {
                 if let InputEvent::Key(KeyInput::Pressed(code) | KeyInput::Repeated(code)) = event {
                     let requested = scroll_line(scroll, code);
                     if requested != scroll {
-                        ui.cpu_write(
-                            self.engine
-                                .profile
-                                .renderer_3d_mut()
-                                .map(|renderer| &mut **renderer),
-                        )?;
+                        let profile = self
+                            .engine
+                            .profile
+                            .midp_mut()
+                            .ok_or(ExecutionError::InvalidHeapState)?;
                         let (painted, clamped) = displayable::paint_screen_instance(
                             &self.engine.program,
                             &self.engine.objects,
-                            self.engine.profile.arena(),
+                            &profile.arena,
                             current,
-                            &mut ui.screen,
+                            &mut form_render::ScreenTarget::Resident {
+                                ui,
+                                renderer: profile.renderer_3d.as_deref_mut(),
+                            },
                             requested,
                         )?;
                         let state = ui.screen_state_mut(current);
@@ -509,18 +521,20 @@ impl DisplayEventsExt for SchedulerMachine {
                                     current,
                                     value_id,
                                 ) {
-                                    ui.cpu_write(
-                                        self.engine
-                                            .profile
-                                            .renderer_3d_mut()
-                                            .map(|renderer| &mut **renderer),
-                                    )?;
+                                    let profile = self
+                                        .engine
+                                        .profile
+                                        .midp_mut()
+                                        .ok_or(ExecutionError::InvalidHeapState)?;
                                     let (painted, clamped) = displayable::paint_screen_instance(
                                         &self.engine.program,
                                         &self.engine.objects,
-                                        self.engine.profile.arena(),
+                                        &profile.arena,
                                         current,
-                                        &mut ui.screen,
+                                        &mut form_render::ScreenTarget::Resident {
+                                            ui,
+                                            renderer: profile.renderer_3d.as_deref_mut(),
+                                        },
                                         scroll,
                                     )?;
                                     let state = ui.screen_state_mut(current);

@@ -224,18 +224,20 @@ impl CustomItemEventsExt for SchedulerMachine {
         if let Some(form) = form::get(&self.engine.objects, self.engine.profile.arena(), form_id) {
             if form.dirty || previous_visible != Some(form_id) {
                 let scroll = form.scroll;
-                ui.cpu_write(
-                    self.engine
-                        .profile
-                        .renderer_3d_mut()
-                        .map(|renderer| &mut **renderer),
-                )?;
+                let profile = self
+                    .engine
+                    .profile
+                    .midp_mut()
+                    .ok_or(ExecutionError::InvalidHeapState)?;
                 form::paint(
                     &self.engine.program,
                     &mut self.engine.objects,
-                    self.engine.profile.arena_mut()?,
+                    &mut profile.arena,
                     form_id,
-                    &mut ui.screen,
+                    &mut super::super::form_render::ScreenTarget::Resident {
+                        ui,
+                        renderer: profile.renderer_3d.as_deref_mut(),
+                    },
                     scroll,
                 )?;
             }
@@ -367,18 +369,20 @@ impl CustomItemEventsExt for SchedulerMachine {
                                 form_id,
                             )
                             .map_or(0, |f| f.scroll);
-                            ui.cpu_write(
-                                self.engine
-                                    .profile
-                                    .renderer_3d_mut()
-                                    .map(|renderer| &mut **renderer),
-                            )?;
+                            let profile = self
+                                .engine
+                                .profile
+                                .midp_mut()
+                                .ok_or(ExecutionError::InvalidHeapState)?;
                             form::paint(
                                 &self.engine.program,
                                 &mut self.engine.objects,
-                                self.engine.profile.arena_mut()?,
+                                &mut profile.arena,
                                 form_id,
-                                &mut ui.screen,
+                                &mut super::super::form_render::ScreenTarget::Resident {
+                                    ui,
+                                    renderer: profile.renderer_3d.as_deref_mut(),
+                                },
                                 scroll,
                             )?;
                             handler.consume_ui_input();
@@ -460,18 +464,20 @@ impl CustomItemEventsExt for SchedulerMachine {
                         {
                             let requested = ui::scroll_line(current_scroll, code);
                             if requested != current_scroll {
-                                ui.cpu_write(
-                                    self.engine
-                                        .profile
-                                        .renderer_3d_mut()
-                                        .map(|renderer| &mut **renderer),
-                                )?;
+                                let profile = self
+                                    .engine
+                                    .profile
+                                    .midp_mut()
+                                    .ok_or(ExecutionError::InvalidHeapState)?;
                                 form::paint(
                                     &self.engine.program,
                                     &mut self.engine.objects,
-                                    self.engine.profile.arena_mut()?,
+                                    &mut profile.arena,
                                     form_id,
-                                    &mut ui.screen,
+                                    &mut super::super::form_render::ScreenTarget::Resident {
+                                        ui,
+                                        renderer: profile.renderer_3d.as_deref_mut(),
+                                    },
                                     requested,
                                 )?;
                             }

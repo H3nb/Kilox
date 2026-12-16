@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 mod gles_guest_tests;
+mod hd_2d_harness;
 mod m3g_immediate_tests;
 mod m3g_loader_anim_tests;
 mod m3g_world_tests;

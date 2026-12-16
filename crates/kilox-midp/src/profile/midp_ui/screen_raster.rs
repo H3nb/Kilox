@@ -201,24 +201,6 @@ impl UiState {
         Ok(())
     }
 
-    pub(crate) fn cpu_write(
-        &mut self,
-        renderer: Option<&mut (dyn Renderer3d + Send + 'static)>,
-    ) -> Result<(), ExecutionError> {
-        if let Some(screen) = renderer.and_then(Renderer3d::resident_screen) {
-            if self.raster.cpu_stale {
-                self.flush_screen_layer(screen)?;
-                if !screen.read(&mut self.screen, false)? {
-                    return Err(ExecutionError::InvalidHeapState);
-                }
-                self.raster.cpu_stale = false;
-            }
-            screen.invalidate_color();
-            self.raster.pending_publish = true;
-        }
-        Ok(())
-    }
-
     pub(crate) fn publish_raster(
         &mut self,
         renderer: Option<&mut (dyn Renderer3d + Send + 'static)>,

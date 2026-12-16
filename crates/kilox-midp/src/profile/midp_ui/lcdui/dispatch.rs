@@ -543,27 +543,8 @@ impl LcduiDispatchExt for IntMachine {
                         self.sync_hd_image_for_read(source_id)?;
                     }
                     if call == LcduiCall::DrawRgb {
-                        let graphics_slot = match profile_handle(&self.objects[receiver].body) {
-                            Some((TAG_GRAPHICS, slot)) => slot,
-                            _ => unreachable!("validated Graphics target"),
-                        };
-                        if self.try_compose_hd_image_cpu_write(
-                            target_id,
-                            graphics_slot,
-                            |graphics, objects| {
-                                let ObjectBody::IntArray(data) = &objects[source].body else {
-                                    unreachable!("validated Graphics target")
-                                };
-                                blit(
-                                    call,
-                                    graphics,
-                                    draw::DrawSource::IntArray(data),
-                                    &arguments[1..],
-                                )
-                            },
-                        )? {
-                            return Ok(None);
-                        }
+                        return self
+                            .draw_rgb_into_image(receiver, target_id, target, source, arguments);
                     }
                     self.sync_hd_image_for_cpu_write(target_id)?;
                     let graphics_slot = match profile_handle(&self.objects[receiver].body) {
@@ -574,44 +555,24 @@ impl LcduiDispatchExt for IntMachine {
                         Some((TAG_IMAGE, slot)) => slot,
                         _ => unreachable!("validated Graphics target"),
                     };
-                    if call == LcduiCall::DrawRgb {
-                        let Some((state, image)) = self
-                            .profile
-                            .arena_mut()?
-                            .bind_graphics_and_image_mut(graphics_slot, target_slot)
-                        else {
-                            unreachable!("validated Graphics target")
-                        };
-                        let mut graphics = image.bind_graphics(state).map_err(graphics_error)?;
-                        let ObjectBody::IntArray(data) = &self.objects[source].body else {
-                            unreachable!("validated Graphics target")
-                        };
-                        blit(
-                            call,
-                            &mut graphics,
-                            draw::DrawSource::IntArray(data),
-                            &arguments[1..],
-                        )?;
-                    } else {
-                        let source_slot = match profile_handle(&self.objects[source].body) {
-                            Some((TAG_IMAGE, slot)) => slot,
-                            _ => unreachable!("validated Graphics target"),
-                        };
-                        let Some((state, image, source_image)) = self
-                            .profile
-                            .arena_mut()?
-                            .bind_draw_target(graphics_slot, target_slot, source_slot)
-                        else {
-                            unreachable!("validated Graphics target")
-                        };
-                        let mut graphics = image.bind_graphics(state).map_err(graphics_error)?;
-                        blit(
-                            call,
-                            &mut graphics,
-                            draw::DrawSource::Image(source_image),
-                            &arguments[1..],
-                        )?;
-                    }
+                    let source_slot = match profile_handle(&self.objects[source].body) {
+                        Some((TAG_IMAGE, slot)) => slot,
+                        _ => unreachable!("validated Graphics target"),
+                    };
+                    let Some((state, image, source_image)) = self
+                        .profile
+                        .arena_mut()?
+                        .bind_draw_target(graphics_slot, target_slot, source_slot)
+                    else {
+                        unreachable!("validated Graphics target")
+                    };
+                    let mut graphics = image.bind_graphics(state).map_err(graphics_error)?;
+                    blit(
+                        call,
+                        &mut graphics,
+                        draw::DrawSource::Image(source_image),
+                        &arguments[1..],
+                    )?;
                 } else {
                     if call != LcduiCall::DrawRgb {
                         let source_id = self.objects[source].id;

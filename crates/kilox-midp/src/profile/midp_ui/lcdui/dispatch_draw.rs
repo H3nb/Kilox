@@ -9,8 +9,8 @@ use crate::graphics::ImageAnchor;
 use crate::profile::extensions::*;
 use crate::profile::vm::MidpClass;
 use crate::profile::vm::{
-    profile_handle, ClassId, ExecutionError, GraphicsTarget, IntMachine, NativeFault, Value,
-    TAG_GRAPHICS, TAG_IMAGE,
+    profile_handle, ClassId, ExecutionError, GraphicsTarget, IntMachine, NativeFault, ObjectBody,
+    ObjectId, Value, TAG_GRAPHICS, TAG_IMAGE,
 };
 use crate::surface::Point;
 
@@ -24,6 +24,14 @@ pub(crate) trait GraphicsDrawingExt {
         &mut self,
         call: LcduiCall,
         receiver: usize,
+        arguments: &[Value],
+    ) -> Result<Option<Value>, NativeFault>;
+    fn draw_rgb_into_image(
+        &mut self,
+        receiver: usize,
+        target_id: ObjectId,
+        target: usize,
+        source: usize,
         arguments: &[Value],
     ) -> Result<Option<Value>, NativeFault>;
 }
@@ -148,6 +156,55 @@ impl GraphicsDrawingExt for IntMachine {
             .bind_graphics(state)
             .map_err(|_| ExecutionError::UnsupportedClassOperation)?;
         super::super::screen_raster::raster_shape(&mut graphics, shape, None)?;
+        Ok(None)
+    }
+    fn draw_rgb_into_image(
+        &mut self,
+        receiver: usize,
+        target_id: ObjectId,
+        target: usize,
+        source: usize,
+        arguments: &[Value],
+    ) -> Result<Option<Value>, NativeFault> {
+        let graphics_slot = match profile_handle(&self.objects[receiver].body) {
+            Some((TAG_GRAPHICS, slot)) => slot,
+            _ => unreachable!("validated Graphics target"),
+        };
+        if self.try_compose_hd_image_cpu_write(target_id, graphics_slot, |graphics, objects| {
+            let ObjectBody::IntArray(data) = &objects[source].body else {
+                unreachable!("validated Graphics target")
+            };
+            draw::blit(
+                LcduiCall::DrawRgb,
+                graphics,
+                draw::DrawSource::IntArray(data),
+                &arguments[1..],
+            )
+        })? {
+            return Ok(None);
+        }
+        self.sync_hd_image_for_cpu_write(target_id)?;
+        let target_slot = match profile_handle(&self.objects[target].body) {
+            Some((TAG_IMAGE, slot)) => slot,
+            _ => unreachable!("validated Graphics target"),
+        };
+        let Some((state, image)) = self
+            .profile
+            .arena_mut()?
+            .bind_graphics_and_image_mut(graphics_slot, target_slot)
+        else {
+            unreachable!("validated Graphics target")
+        };
+        let mut graphics = image.bind_graphics(state).map_err(graphics_error)?;
+        let ObjectBody::IntArray(data) = &self.objects[source].body else {
+            unreachable!("validated Graphics target")
+        };
+        draw::blit(
+            LcduiCall::DrawRgb,
+            &mut graphics,
+            draw::DrawSource::IntArray(data),
+            &arguments[1..],
+        )?;
         Ok(None)
     }
 }

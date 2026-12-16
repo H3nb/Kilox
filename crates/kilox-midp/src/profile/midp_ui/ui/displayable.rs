@@ -12,7 +12,7 @@ use crate::profile::vm::{
     FieldProgram, IntProgram, MidpObjectArena, ObjectBody, ObjectId, ObjectRecord, PrepareError,
     PrepareErrorKind, Value, ValueType, TAG_FORM,
 };
-use crate::surface::{Point, Rect, Surface};
+use crate::surface::{Point, Rect};
 
 pub(super) const TICKER_NAME: &[u8] = b"javax/microedition/lcdui/Ticker";
 pub(super) const DISPLAYABLE_TITLE_FIELD: &[u8] = b"vm$title";
@@ -421,7 +421,7 @@ pub(super) fn paint_screen_instance(
     objects: &[ObjectRecord],
     arena: &MidpObjectArena,
     id: ObjectId,
-    screen: &mut Surface,
+    target: &mut form_render::ScreenTarget<'_>,
     requested_scroll: u32,
 ) -> Result<(ScreenPaintKey, u32), ExecutionError> {
     let (title_id, text_id, constraints, _) =
@@ -444,7 +444,7 @@ pub(super) fn paint_screen_instance(
         widget: None,
     };
     let rows = text.is_some().then_some(row).into_iter();
-    let clamped_scroll = form_render::render(screen, title, rows, requested_scroll)?;
+    let clamped_scroll = form_render::render(target, title, rows, requested_scroll)?;
     Ok((
         (title_id, text_id, constraints, clamped_scroll),
         clamped_scroll,

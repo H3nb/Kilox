@@ -152,7 +152,7 @@ pub(super) fn paint(
     objects: &mut [ObjectRecord],
     arena: &mut MidpObjectArena,
     id: ObjectId,
-    screen: &mut Surface,
+    target: &mut form_render::ScreenTarget<'_>,
     scroll: u32,
 ) -> Result<(), ExecutionError> {
     let objects_for_draw: &[ObjectRecord] = objects;
@@ -257,7 +257,7 @@ pub(super) fn paint(
             std::iter::once(item_row).chain(choice_rows)
         });
     let (scroll, custom_slots) =
-        form_render::render_with_slots(screen, string(objects_for_draw, form.title), rows, scroll)?;
+        form_render::render_with_slots(target, string(objects_for_draw, form.title), rows, scroll)?;
     let slot_ids: Vec<ObjectId> = custom_slots.iter().map(|s| s.id).collect();
     if let Some(form) = get_mut(objects, arena, id) {
         form.scroll = scroll;
