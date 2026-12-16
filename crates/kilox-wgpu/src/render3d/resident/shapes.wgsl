@@ -72,18 +72,32 @@ fn covers_shape(mode: u32, flags: u32, p: vec2f, bounds: vec4f, detail: vec4f) -
         case 8u, 9u: {
             let r = detail.xy;
             if !inside_round(q, size, r) { return false; }
-            return mode == 8u || !inside_round(q - dx, size, r) || !inside_round(q + dx, size, r) ||
+            if mode == 8u { return true; }
+            let border = !inside_round(q - dx, size, r) || !inside_round(q + dx, size, r) ||
                 !inside_round(q - dy, size, r) || !inside_round(q + dy, size, r);
+            if !border { return false; }
+            if flags == 0u { return true; }
+            let ix = i32(floor(q.x));
+            let iy = i32(floor(q.y));
+            if q.y < 1.0 || q.y >= size.y - 1.0 { return (ix & 1) == 0; }
+            if q.x < 1.0 || q.x >= size.x - 1.0 { return (iy & 1) == 0; }
+            return ((ix + iy) & 1) == 0;
         }
         default: {
             let e = ellipse(q, size);
             let start = cross2(detail.xy, e);
             let end = cross2(e, detail.zw);
-            let sector = flags == 0u || (flags == 1u && start >= 0.0 && end >= 0.0) ||
-                (flags == 2u && (start >= 0.0 || end >= 0.0));
+            let sector_mode = flags & 3u;
+            let sector = sector_mode == 0u || (sector_mode == 1u && start >= 0.0 && end >= 0.0) ||
+                (sector_mode == 2u && (start >= 0.0 || end >= 0.0));
             if !sector || dot(e, e) > 1.0 { return false; }
-            return mode == 10u || !ellipse_hit(q - dx, size) || !ellipse_hit(q + dx, size) ||
+            if mode == 10u { return true; }
+            let border = !ellipse_hit(q - dx, size) || !ellipse_hit(q + dx, size) ||
                 !ellipse_hit(q - dy, size) || !ellipse_hit(q + dy, size);
+            if !border { return false; }
+            if (flags & 4u) == 0u { return true; }
+            let major = select(i32(floor(q.y)), i32(floor(q.x)), abs(e.y) >= abs(e.x));
+            return (major & 1) == 0;
         }
     }
 }

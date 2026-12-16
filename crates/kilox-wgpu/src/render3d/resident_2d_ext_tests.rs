@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Additional GPU tests for HD 2D polygons, partial arcs, dotted shapes, and HD offscreen copies.
+
+use kilox_host::{
+    draw2d::Region, render3d::ResidentScreen, DrawCommand2d, Point, Rect, Shape2d, Surface,
+};
+
+use super::WgpuRenderer3d;
+
+fn rect(x: i32, y: i32, width: u32, height: u32) -> Rect {
+    Rect {
+        origin: Point { x, y },
+        width,
+        height,
+    }
+}
+
+#[test]
+fn resident_polygon_renders_hd_even_odd_fill_and_single_pass_translucent_outline() {
+    let Some((_serial, device, queue)) = crate::tests::test_device() else {
+        return;
+    };
+    let (width, height, scale) = (24, 24, 4);
+    let mut gpu = WgpuRenderer3d::with_screen_scale(device.clone(), queue.clone(), scale).unwrap();
+    let published = gpu.enable_resident_screen().unwrap();
+    let cpu = Surface::new(width, height, 0xff00_0000).unwrap();
+    let full = rect(0, 0, width, height);
+
+    let l_shape = [
+        Point { x: 2, y: 2 },
+        Point { x: 10, y: 2 },
+        Point { x: 10, y: 6 },
+        Point { x: 6, y: 6 },
+        Point { x: 6, y: 10 },
+        Point { x: 2, y: 10 },
+    ];
+    assert!(gpu
+        .submit_2d(
+            &cpu,
+            &DrawCommand2d::Polygon {
+                vertices: &l_shape,
+                filled: true,
+                translation: Point { x: 0, y: 0 },
+                clip: full,
+                color: 0x80ff_ffff,
+            }
+        )
+        .unwrap());
+
+    let diamond = [
+        Point { x: 17, y: 12 },
+        Point { x: 22, y: 17 },
+        Point { x: 17, y: 22 },
+        Point { x: 12, y: 17 },
+    ];
+    assert!(gpu
+        .submit_2d(
+            &cpu,
+            &DrawCommand2d::Polygon {
+                vertices: &diamond,
+                filled: false,
+                translation: Point { x: 0, y: 0 },
+                clip: full,
+                color: 0x8000_ff00,
+            }
+        )
+        .unwrap());
+
+    let huge = vec![Point { x: 1, y: 1 }; 255];
+    assert!(!gpu
+        .submit_2d(
+            &cpu,
+            &DrawCommand2d::Polygon {
+                vertices: &huge,
+                filled: true,
+                translation: Point { x: 0, y: 0 },
+                clip: full,
+                color: 0xffff_ffff,
+            }
+        )
+        .unwrap());
+
+    gpu.publish(&cpu).unwrap();
+    let pixels = crate::tests::readback(&device, &queue, &published.texture().unwrap().unwrap());
+    let stride = width * scale;
+    let at = |px: u32, py: u32| pixels[(py * stride + px) as usize];
+
+    assert_eq!(at(4 * scale + 2, 4 * scale + 2), [0x80, 0x80, 0x80, 0xff]);
+    assert_eq!(at(8 * scale + 2, 8 * scale + 2), [0, 0, 0, 0xff]);
+    assert_eq!(at(17 * scale + 2, 12 * scale + 2), [0, 0x80, 0, 0xff]);
+    assert_eq!(at(17 * scale + 2, 17 * scale + 2), [0, 0, 0, 0xff]);
+    let cell_colors: Vec<_> = (0..scale)
+        .flat_map(|dy| (0..scale).map(move |dx| at(18 * scale + dx, 13 * scale + dy)))
+        .collect();
+    assert!(
+        cell_colors.contains(&[0, 0x80, 0, 0xff]) && cell_colors.contains(&[0, 0, 0, 0xff]),
+        "diagonal polygon edge should rasterize at HD subpixel resolution"
+    );
+}
+
+#[test]
+fn resident_partial_draw_arc_and_dotted_round_rect_render_in_hd() {
+    let Some((_serial, device, queue)) = crate::tests::test_device() else {
+        return;
+    };
+    let (width, height, scale) = (32, 32, 4);
+    let mut gpu = WgpuRenderer3d::with_screen_scale(device.clone(), queue.clone(), scale).unwrap();
+    let published = gpu.enable_resident_screen().unwrap();
+    let cpu = Surface::new(width, height, 0xff00_0000).unwrap();
+    let full = rect(0, 0, width, height);
+
+    assert!(gpu
+        .submit_2d(
+            &cpu,
+            &DrawCommand2d::Shape {
+                shape: Shape2d::DrawArc {
+                    region: Region {
+                        x: 2,
+                        y: 2,
+                        width: 12,
+                        height: 12,
+                    },
+                    start_angle: 0,
+                    arc_angle: 90,
+                },
+                translation: Point { x: 0, y: 0 },
+                clip: full,
+                color: 0xffff_0000,
+                stroke_dotted: false,
+            }
+        )
+        .unwrap());
+
+    assert!(gpu
+        .submit_2d(
+            &cpu,
+            &DrawCommand2d::Shape {
+                shape: Shape2d::DrawRoundRect {
+                    region: Region {
+                        x: 2,
+                        y: 18,
+                        width: 16,
+                        height: 10,
+                    },
+                    arc_width: 6,
+                    arc_height: 6,
+                },
+                translation: Point { x: 0, y: 0 },
+                clip: full,
+                color: 0xff00_ff00,
+                stroke_dotted: true,
+            }
+        )
+        .unwrap());
+
+    gpu.publish(&cpu).unwrap();
+    let pixels = crate::tests::readback(&device, &queue, &published.texture().unwrap().unwrap());
+    let stride = width * scale;
+    let at = |px: u32, py: u32| pixels[(py * stride + px) as usize];
+
+    assert!((2 * scale..8 * scale)
+        .any(|y| (8 * scale..15 * scale).any(|x| at(x, y) == [0xff, 0, 0, 0xff])));
+    assert!((9 * scale..15 * scale)
+        .all(|y| (2 * scale..7 * scale).all(|x| at(x, y) == [0, 0, 0, 0xff])));
+    let green = [0, 0xff, 0, 0xff];
+    let black = [0, 0, 0, 0xff];
+    assert_eq!(at(6 * scale + 1, 18 * scale + 1), green);
+    assert_eq!(at(7 * scale + 1, 18 * scale + 1), black);
+    assert_eq!(at(8 * scale + 1, 18 * scale + 1), green);
+}

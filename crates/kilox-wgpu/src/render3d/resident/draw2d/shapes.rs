@@ -154,13 +154,10 @@ pub(super) fn shape_command<'a>(
                     zero,
                 )
             } else {
-                if stroke && dotted {
-                    return None;
-                }
                 (
                     bounds,
                     8 + u32::from(stroke),
-                    0,
+                    u32::from(stroke && dotted),
                     bounds.words(),
                     [rx as f32 * 0.5, ry as f32 * 0.5, 0.0, 0.0],
                 )
@@ -180,17 +177,12 @@ pub(super) fn shape_command<'a>(
                 return Some(Prepared::Empty);
             }
             let stroke = matches!(shape, Shape2d::DrawArc { .. });
-            if stroke
-                && (dotted
-                    || region.width == 0
-                    || region.height == 0
-                    || arc_angle.unsigned_abs() < 360)
-            {
-                // Preserve the CPU's explicit endpoints and dotted phase for partial outlines.
+            if stroke && (region.width == 0 || region.height == 0) {
                 return None;
             }
             let bounds = box_bounds(region, tr, stroke);
-            let (flags, rays) = sector(start_angle, arc_angle);
+            let (sector_flags, rays) = sector(start_angle, arc_angle);
+            let flags = sector_flags | (u32::from(stroke && dotted) << 2);
             (bounds, 10 + u32::from(stroke), flags, bounds.words(), rays)
         }
         _ => return None,

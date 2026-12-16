@@ -20,6 +20,8 @@ use kilox_host::{
 #[cfg(test)]
 mod hd_tests;
 #[cfg(test)]
+mod resident_2d_ext_tests;
+#[cfg(test)]
 mod resident_2d_tests;
 #[cfg(test)]
 mod resident_sprite_tests;
