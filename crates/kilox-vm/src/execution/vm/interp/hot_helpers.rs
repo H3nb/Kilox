@@ -119,6 +119,8 @@ pub struct HotMonitorContext<'a> {
     pub(super) has_wait_reacquire: bool,
     /// Host-driven virtual wall-clock milliseconds, invariant across a single burst.
     pub(super) current_time_millis: Option<i64>,
+    /// Set when `RegOp::CurrentTimeMillis` executes during the hot burst.
+    pub(super) saw_clock_read: bool,
 }
 
 #[inline(always)]
@@ -713,6 +715,7 @@ mod tests {
                 active_monitors: &mut active,
                 has_wait_reacquire: false,
                 current_time_millis: None,
+                saw_clock_read: false,
             };
             assert!(try_acquire_uncontended(&heap, 0, &mut ctx));
             assert!(try_acquire_uncontended(&heap, 0, &mut ctx));
@@ -728,6 +731,7 @@ mod tests {
                 active_monitors: &mut active,
                 has_wait_reacquire: false,
                 current_time_millis: None,
+                saw_clock_read: false,
             };
             assert!(!try_acquire_uncontended(&heap, 0, &mut ctx));
             assert!(!try_release_uncontended(&heap, 0, 1, &mut ctx));
@@ -743,6 +747,7 @@ mod tests {
                 active_monitors: &mut active,
                 has_wait_reacquire: true,
                 current_time_millis: None,
+                saw_clock_read: false,
             };
             assert!(try_release_uncontended(&heap, 0, 1, &mut ctx));
             // Final release with has_wait_reacquire must fall back to wake waiter.
@@ -758,6 +763,7 @@ mod tests {
                 active_monitors: &mut active,
                 has_wait_reacquire: false,
                 current_time_millis: None,
+                saw_clock_read: false,
             };
             assert!(!try_release_uncontended(&heap, 0, 2, &mut ctx));
         }
@@ -772,6 +778,7 @@ mod tests {
                 active_monitors: &mut active,
                 has_wait_reacquire: false,
                 current_time_millis: None,
+                saw_clock_read: false,
             };
             assert!(!try_release_uncontended(&heap, 0, 1, &mut ctx));
         }
@@ -785,6 +792,7 @@ mod tests {
                 active_monitors: &mut active,
                 has_wait_reacquire: false,
                 current_time_millis: None,
+                saw_clock_read: false,
             };
             assert!(try_release_uncontended(&heap, 0, 1, &mut ctx));
         }
@@ -805,6 +813,7 @@ mod tests {
                 active_monitors: &mut active,
                 has_wait_reacquire: false,
                 current_time_millis: None,
+                saw_clock_read: false,
             };
             assert!(!try_acquire_uncontended(&heap, 1, &mut ctx));
         }

@@ -221,6 +221,21 @@ pub fn scale_nanos(elapsed_nanos: u64, speed_multiplier: f32) -> u64 {
     }
 }
 
+#[cfg(any(feature = "wgpu", test))]
+fn next_timer_host_delay(runtime: &MidletRuntime, speed_multiplier: f32) -> Option<Duration> {
+    let session = runtime.session();
+    let deadline = session.scheduler().next_timer_deadline()?;
+    let virtual_delay_ns = deadline.saturating_sub(session.timeline().now_nanos());
+    if virtual_delay_ns == 0 {
+        return None;
+    }
+    let host_delay = Duration::from_nanos(
+        ((virtual_delay_ns as f64) / f64::from(speed_multiplier.max(0.01))).min(u64::MAX as f64)
+            as u64,
+    );
+    (!host_delay.is_zero()).then_some(host_delay)
+}
+
 /// Shared multi-slice frame driver for desktop windows and the `egui` GUI so busy
 /// MIDlets get full CPU budget per frame without starving timers or wall clocks.
 #[cfg(any(feature = "wgpu", test))]
@@ -233,7 +248,9 @@ pub fn drive_runtime_frame_budgeted(
 ) -> Result<(), MidletError> {
     let slice_budget = step_budget.min(MAX_RUN_STEPS);
     let mut now = Instant::now();
-    let work_until = now + work_budget;
+    let mut work_until = now + work_budget;
+    let paint_grace = (work_budget / 3).min(Duration::from_millis(4));
+    let mut paint_grace_used = false;
     loop {
         let elapsed = now
             .saturating_duration_since(*last_tick)
@@ -247,27 +264,43 @@ pub fn drive_runtime_frame_budgeted(
             runtime.run(slice_budget)?
         };
         now = Instant::now();
-        if now >= work_until || runtime.state() == Some(MidletState::Destroyed) {
+        if runtime.state() == Some(MidletState::Destroyed) {
             return Ok(());
         }
+        if paint_grace_used && !runtime.is_painting() {
+            return Ok(());
+        }
+        if now >= work_until {
+            if !paint_grace_used && !paint_grace.is_zero() && runtime.is_painting() {
+                paint_grace_used = true;
+                work_until = now + paint_grace;
+            } else {
+                return Ok(());
+            }
+        }
         match stop {
-            SchedulerRunStop::BudgetExhausted => {}
+            SchedulerRunStop::BudgetExhausted => {
+                if runtime.last_run_spin_yielded() {
+                    let remaining = work_until.saturating_duration_since(now);
+                    let mut wait = Duration::from_millis(1).min(remaining);
+                    if let Some(host_delay) = next_timer_host_delay(runtime, speed_multiplier) {
+                        let until_timer = (*last_tick + host_delay).saturating_duration_since(now);
+                        wait = wait.min(until_timer);
+                    }
+                    if !wait.is_zero() {
+                        std::thread::sleep(wait);
+                        now = Instant::now();
+                        if now >= work_until {
+                            return Ok(());
+                        }
+                    }
+                }
+            }
             SchedulerRunStop::Quiescent | SchedulerRunStop::Complete => {
-                let session = runtime.session();
-                let Some(deadline) = session.scheduler().next_timer_deadline() else {
+                let Some(host_delay) = next_timer_host_delay(runtime, speed_multiplier) else {
                     return Ok(());
                 };
-                let virtual_delay_ns = deadline.saturating_sub(session.timeline().now_nanos());
-                if virtual_delay_ns == 0 {
-                    return Ok(());
-                }
-                let host_delay = Duration::from_nanos(
-                    ((virtual_delay_ns as f64) / f64::from(speed_multiplier.max(0.01)))
-                        .min(u64::MAX as f64) as u64,
-                );
-                if host_delay.is_zero()
-                    || host_delay >= work_until.saturating_duration_since(*last_tick)
-                {
+                if host_delay >= work_until.saturating_duration_since(*last_tick) {
                     return Ok(());
                 }
                 let wait = (*last_tick + host_delay).saturating_duration_since(now);

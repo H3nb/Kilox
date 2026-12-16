@@ -232,6 +232,9 @@ pub struct SchedulerMachine {
     pub next_timer_sequence: u64,
     pub failure: Option<SchedulerFailure>,
     pub executed_steps: u64,
+    /// Transient host pacing hint set when `run_with_session` stopped early on
+    /// a detected `currentTimeMillis()` + `Thread.yield()` clock spin.
+    pub last_run_spin_yielded: bool,
 }
 
 impl PartialEq for SchedulerMachine {

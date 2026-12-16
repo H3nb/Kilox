@@ -73,6 +73,7 @@ pub struct HeadlessSession {
     pub(super) next_platform_request_sequence: u64,
     pub(super) pacing: Pacing,
     pub(super) paused: bool,
+    pub(super) stop_on_clock_spin: bool,
 }
 
 macro_rules! service_state {
@@ -106,6 +107,7 @@ macro_rules! service_state {
             vfs: $s.vfs.as_mut(),
             pending_platform_request: &mut $s.pending_platform_request,
             next_platform_request_sequence: &mut $s.next_platform_request_sequence,
+            stop_on_clock_spin: $s.stop_on_clock_spin,
             midlet: $midlet,
         }
     };
@@ -327,6 +329,7 @@ impl HeadlessSession {
             next_platform_request_sequence: 1,
             pacing: Pacing::default(),
             paused: false,
+            stop_on_clock_spin: false,
         })
     }
 
@@ -385,6 +388,18 @@ impl HeadlessSession {
     /// Returns true while a `Canvas.paint(Graphics)` callback is actively executing.
     pub fn is_painting(&self) -> bool {
         self.scheduler.is_painting()
+    }
+
+    /// Enables opt-in early stop when the sole runnable thread spins on
+    /// `System.currentTimeMillis()` + `Thread.yield()`. Disabled by default.
+    pub fn set_stop_on_clock_spin(&mut self, enabled: bool) {
+        self.stop_on_clock_spin = enabled;
+    }
+
+    /// Returns true if the most recent `run`/`drive` stopped early on a
+    /// detected clock-polling `Thread.yield()` spin loop.
+    pub fn last_run_spin_yielded(&self) -> bool {
+        self.scheduler.last_run_spin_yielded()
     }
 
     /// Returns the emulated display brightness requested by the suite, in 0–100.

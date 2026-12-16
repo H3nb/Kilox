@@ -134,11 +134,14 @@ impl GuiController for KiloxGuiApp {
             self.last_vm_tick = now;
             player.step_replay_frame()
         } else {
-            player.session.drive_frame_budgeted(
+            player.session.runtime_mut().set_stop_on_clock_spin(true);
+            let result = player.session.drive_frame_budgeted(
                 player.step_budget,
                 &mut self.last_vm_tick,
                 work_budget,
-            )
+            );
+            player.session.runtime_mut().set_stop_on_clock_spin(false);
+            result
         };
         match step_result {
             Ok(steps) => {

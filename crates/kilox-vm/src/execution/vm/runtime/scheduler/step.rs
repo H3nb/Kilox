@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::super::*;
+use super::clock_spin::ClockSpinDetector;
 
 impl SchedulerMachine {
     /// Execute exactly one guest instruction from the selected context.
@@ -12,7 +13,7 @@ impl SchedulerMachine {
         &mut self,
         services: Option<&mut dyn SessionServiceHandler>,
     ) -> SchedulerStep {
-        self.step_with_session_flags(services, true, true)
+        self.step_with_session_flags(services, true, true).0
     }
 
     fn preflight_gc_for_step(
@@ -109,20 +110,20 @@ impl SchedulerMachine {
         mut services: Option<&mut dyn SessionServiceHandler>,
         wake_timers: bool,
         pump_media: bool,
-    ) -> SchedulerStep {
+    ) -> (SchedulerStep, Option<Op>) {
         if let Some(failure) = self.failure {
-            return SchedulerStep::AlreadyFailed(failure);
+            return (SchedulerStep::AlreadyFailed(failure), None);
         }
         if let Some(step) = self.preflight_gc_for_step(services.as_deref()) {
-            return step;
+            return (step, None);
         }
         if let Some(handler) = services.as_deref_mut() {
             if let Some(step) = self.pump_session_services(handler, wake_timers, pump_media) {
-                return step;
+                return (step, None);
             }
         }
         let Some(thread_id) = self.selected else {
-            return if self
+            let step = if self
                 .contexts
                 .iter()
                 .all(|context| context.terminal.is_some())
@@ -132,22 +133,29 @@ impl SchedulerMachine {
             } else {
                 SchedulerStep::Quiescent
             };
+            return (step, None);
         };
         let Some(context_index) = self.context_index(thread_id) else {
-            return self.fail_scheduler_step(
-                thread_id,
-                self.engine.program.entry,
-                0,
-                ExecutionError::InternalInvariant("selected scheduler context is absent"),
+            return (
+                self.fail_scheduler_step(
+                    thread_id,
+                    self.engine.program.entry,
+                    0,
+                    ExecutionError::InternalInvariant("selected scheduler context is absent"),
+                ),
+                None,
             );
         };
         if self.contexts[context_index].pending_sync_entry {
             let Some(root) = self.contexts[context_index].frames.first() else {
-                return self.fail_scheduler_step(
-                    thread_id,
-                    self.engine.program.entry,
-                    0,
-                    ExecutionError::InternalInvariant("live context has no root frame"),
+                return (
+                    self.fail_scheduler_step(
+                        thread_id,
+                        self.engine.program.entry,
+                        0,
+                        ExecutionError::InternalInvariant("live context has no root frame"),
+                    ),
+                    None,
                 );
             };
             let method_id = root.method;
@@ -159,12 +167,15 @@ impl SchedulerMachine {
                 Ok(Some(object)) => {
                     self.contexts[context_index].blocked = Some(SchedulerBlock::Monitor(object));
                     self.finish_selected(thread_id);
-                    return SchedulerStep::MonitorBlocked {
-                        thread_id,
-                        method_id,
-                        pc,
-                        object,
-                    };
+                    return (
+                        SchedulerStep::MonitorBlocked {
+                            thread_id,
+                            method_id,
+                            pc,
+                            object,
+                        },
+                        None,
+                    );
                 }
                 Err(reason) => {
                     let failure = SchedulerFailure {
@@ -174,17 +185,20 @@ impl SchedulerMachine {
                         reason,
                     };
                     self.failure = Some(failure);
-                    return SchedulerStep::ExecutionFailed(failure);
+                    return (SchedulerStep::ExecutionFailed(failure), None);
                 }
             }
         }
         let context = &self.contexts[context_index];
         let Some(frame) = context.frames.last() else {
-            return self.fail_scheduler_step(
-                thread_id,
-                self.engine.program.entry,
-                0,
-                ExecutionError::InternalInvariant("live context has no frame"),
+            return (
+                self.fail_scheduler_step(
+                    thread_id,
+                    self.engine.program.entry,
+                    0,
+                    ExecutionError::InternalInvariant("live context has no frame"),
+                ),
+                None,
             );
         };
         let method_id = frame.method;
@@ -275,21 +289,27 @@ impl SchedulerMachine {
         self.wake_class_initialization_waiters();
         self.wake_released_monitors();
         if let Some(failure) = self.failure {
-            return SchedulerStep::ExecutionFailed(failure);
+            return (SchedulerStep::ExecutionFailed(failure), Some(op));
         }
 
         if explicit_block.is_some() {
             self.engine.outcome = MachineOutcome::Running;
             self.finish_selected(thread_id);
             self.executed_steps = self.executed_steps.saturating_add(1);
-            return SchedulerStep::Advanced {
-                thread_id,
-                method_id,
-                pc,
-            };
+            return (
+                SchedulerStep::Advanced {
+                    thread_id,
+                    method_id,
+                    pc,
+                },
+                Some(op),
+            );
         }
 
-        self.finish_step_outcome(context_index, thread_id, method_id, pc, op, yielded, result)
+        (
+            self.finish_step_outcome(context_index, thread_id, method_id, pc, op, yielded, result),
+            Some(op),
+        )
     }
 
     /// Returns true while a `Canvas.paint(Graphics)` callback is actively executing.
@@ -306,9 +326,9 @@ impl SchedulerMachine {
         &mut self,
         remaining_budget: usize,
         services: &dyn SessionServiceHandler,
-    ) -> usize {
+    ) -> (usize, bool) {
         let Some(thread_id) = self.selected else {
-            return 0;
+            return (0, false);
         };
         let Some(context_index) = self.context_index(thread_id) else {
             self.fail_scheduler_step(
@@ -317,7 +337,7 @@ impl SchedulerMachine {
                 0,
                 ExecutionError::InternalInvariant("selected scheduler context is absent"),
             );
-            return 0;
+            return (0, false);
         };
         if self.contexts[context_index].pending_sync_entry
             || !self.contexts[context_index]
@@ -325,7 +345,7 @@ impl SchedulerMachine {
                 .last()
                 .is_some_and(|frame| self.engine.can_enter_hot_burst(frame))
         {
-            return 0;
+            return (0, false);
         }
         let reserved_frames: usize = self
             .contexts
@@ -357,10 +377,12 @@ impl SchedulerMachine {
             active_monitors: &mut self.active_monitors,
             has_wait_reacquire,
             current_time_millis: services.current_time_millis(),
+            saw_clock_read: false,
         };
         let ran = self
             .engine
             .run_hot_burst(burst_limit, reserved_frames, Some(&mut monitor_ctx));
+        let saw_clock_read = monitor_ctx.saw_clock_read;
         std::mem::swap(
             &mut self.engine.frames,
             &mut self.contexts[context_index].frames,
@@ -386,7 +408,7 @@ impl SchedulerMachine {
                 }
             }
         }
-        ran
+        (ran, saw_clock_read)
     }
 
     fn classify_budget_stop(&self) -> SchedulerRunStop {
@@ -415,6 +437,9 @@ impl SchedulerMachine {
         budget: usize,
         services: &mut dyn SessionServiceHandler,
     ) -> SchedulerRunStop {
+        self.last_run_spin_yielded = false;
+        let detect_spin = services.stop_on_clock_spin();
+        let mut spin = ClockSpinDetector::default();
         let limit = budget.min(MAX_RUN_STEPS);
         let mut steps = 0usize;
         let mut need_timer_wake = true;
@@ -429,9 +454,12 @@ impl SchedulerMachine {
                 && self.engine.incomplete_clean
                 && self.engine.objects.len() < self.engine.heap_limits.object_records
             {
-                let ran = self.try_run_hot_burst(limit - steps, &*services);
+                let (ran, burst_saw_clock) = self.try_run_hot_burst(limit - steps, &*services);
                 if ran > 0 {
                     steps += ran;
+                    if detect_spin {
+                        spin.record_burst(ran, burst_saw_clock);
+                    }
                     continue;
                 }
             }
@@ -457,12 +485,23 @@ impl SchedulerMachine {
                     }),
                 _ => (false, false),
             };
-            let step = self.step_with_session_flags(
+            let (step, executed_op) = self.step_with_session_flags(
                 Some(&mut *services),
                 need_timer_wake,
                 need_media_pump,
             );
-            need_timer_wake = matches!(next_op, Some(Op::JavaThread(_) | Op::ObjectMonitor(_)));
+            need_timer_wake = (matches!(step, SchedulerStep::GarbageCollected { .. })
+                && need_timer_wake)
+                || match executed_op {
+                    Some(Op::ObjectMonitor(_)) => true,
+                    Some(Op::JavaThread(
+                        java_thread::ThreadCall::Yield
+                        | java_thread::ThreadCall::CurrentThread
+                        | java_thread::ThreadCall::ActiveCount,
+                    )) => false,
+                    Some(Op::JavaThread(_)) => true,
+                    _ => false,
+                };
             need_media_pump = self.engine.profile.uses_media_flag()
                 && (affects_timed_events
                     || matches!(
@@ -496,6 +535,14 @@ impl SchedulerMachine {
                 | SchedulerStep::MonitorBlocked { .. }
                 | SchedulerStep::ClassInitializationBlocked { .. } => {
                     steps += 1;
+                    if detect_spin {
+                        let idle_others =
+                            self.ready.is_empty() && !self.engine.profile.has_work(self);
+                        if spin.record_slow_step(step, executed_op, idle_others) {
+                            self.last_run_spin_yielded = true;
+                            return SchedulerRunStop::BudgetExhausted;
+                        }
+                    }
                 }
                 SchedulerStep::ExecutionFailed(failure) | SchedulerStep::AlreadyFailed(failure) => {
                     return SchedulerRunStop::ExecutionFailed(failure);

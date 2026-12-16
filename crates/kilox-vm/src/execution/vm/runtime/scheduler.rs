@@ -2,6 +2,8 @@
 
 #[path = "scheduler/callbacks.rs"]
 mod callbacks;
+#[path = "scheduler/clock_spin.rs"]
+mod clock_spin;
 #[path = "scheduler/inspect.rs"]
 mod inspect;
 #[path = "scheduler/outcome.rs"]
@@ -151,6 +153,7 @@ impl SchedulerMachine {
             next_timer_sequence: 1,
             failure: None,
             executed_steps: 0,
+            last_run_spin_yielded: false,
         };
         machine.set_foreground_override(Some(false));
         Ok(machine)

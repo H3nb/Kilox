@@ -747,12 +747,13 @@ impl IntMachine {
                         remaining -= weight;
                     }
                     RegOp::CurrentTimeMillis { dst } => {
-                        let Some(millis) = monitor_ctx
-                            .as_deref()
-                            .and_then(|ctx| ctx.current_time_millis)
-                        else {
+                        let Some(ctx) = monitor_ctx.as_deref_mut() else {
                             break;
                         };
+                        let Some(millis) = ctx.current_time_millis else {
+                            break;
+                        };
+                        ctx.saw_clock_read = true;
                         set_wide!(dst, encode_long_field(millis), TAG_LONG);
                         reg_pc += 1;
                         remaining -= weight;

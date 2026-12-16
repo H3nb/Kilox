@@ -62,6 +62,7 @@ pub(super) struct ServiceState<'a, 'jar, 'transport> {
     pub(super) vfs: Option<&'a mut VfsSlot>,
     pub(super) pending_platform_request: &'a mut Option<PlatformRequest>,
     pub(super) next_platform_request_sequence: &'a mut u64,
+    pub(super) stop_on_clock_spin: bool,
     pub(super) midlet: Option<&'a mut Lifecycle>,
 }
 
@@ -424,6 +425,9 @@ impl SessionServiceHandler for ServiceState<'_, '_, '_> {
     }
     fn current_time_millis(&self) -> Option<i64> {
         self.wall_clock.map(WallClock::millis)
+    }
+    fn stop_on_clock_spin(&self) -> bool {
+        self.stop_on_clock_spin
     }
     fn ui_input(&self) -> Option<InputEvent> {
         self.timeline.ready_event()

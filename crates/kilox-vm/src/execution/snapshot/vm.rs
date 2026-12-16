@@ -310,5 +310,6 @@ impl SchedulerMachine {
         self.set_foreground_override(staged.ui_foreground_override);
         self.failure = staged.failure;
         self.executed_steps = staged.executed_steps;
+        self.last_run_spin_yielded = false;
     }
 }

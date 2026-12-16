@@ -391,4 +391,6 @@ pub fn write_png(path: &Path, surface: &Surface) -> Result<(), String> {
 }
 
 #[cfg(test)]
+mod boot_tests;
+#[cfg(test)]
 mod tests;

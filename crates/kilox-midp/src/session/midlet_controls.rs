@@ -378,4 +378,16 @@ impl MidletRuntime {
     pub fn set_wall_clock_millis(&mut self, unix_millis: i64) {
         self.session.set_wall_clock_millis(unix_millis);
     }
+
+    /// Enables opt-in early stop when the sole runnable thread spins on
+    /// `System.currentTimeMillis()` + `Thread.yield()`. Disabled by default.
+    pub fn set_stop_on_clock_spin(&mut self, enabled: bool) {
+        self.session.set_stop_on_clock_spin(enabled);
+    }
+
+    /// Returns true if the most recent `run`/`drive` stopped early on a
+    /// detected clock-polling `Thread.yield()` spin loop.
+    pub fn last_run_spin_yielded(&self) -> bool {
+        self.session.last_run_spin_yielded()
+    }
 }

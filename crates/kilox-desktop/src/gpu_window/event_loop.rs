@@ -132,12 +132,15 @@ impl App<'_> {
                     )
                     .map(|_| ())
             } else {
-                drive_window_frame(
+                self.runtime.set_stop_on_clock_spin(true);
+                let result = drive_window_frame(
                     self.runtime,
                     self.config.step_budget,
                     &mut self.last_tick,
                     self.frame_interval * 5 / 6,
-                )
+                );
+                self.runtime.set_stop_on_clock_spin(false);
+                result
             }
             .map_err(|err| {
                 WindowError::Guest(format_runtime_error(

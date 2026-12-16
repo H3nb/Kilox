@@ -256,6 +256,11 @@ pub trait SessionServiceHandler {
     fn current_time_millis(&self) -> Option<i64> {
         None
     }
+    /// Opt-in early stop in `run_with_session` when the sole runnable thread
+    /// spins on `System.currentTimeMillis()` + `Thread.yield()`.
+    fn stop_on_clock_spin(&self) -> bool {
+        false
+    }
     fn ui_input(&self) -> Option<kilox_host::InputEvent> {
         None
     }

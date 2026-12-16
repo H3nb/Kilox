@@ -192,6 +192,12 @@ impl SchedulerMachine {
         self.executed_steps
     }
 
+    /// True if the most recent `run_with_session` stopped early on an opt-in
+    /// clock-polling `Thread.yield()` spin loop.
+    pub fn last_run_spin_yielded(&self) -> bool {
+        self.last_run_spin_yielded
+    }
+
     /// Total mark-sweep garbage collections completed by this machine.
     pub fn gc_collections(&self) -> u64 {
         self.engine.gc_collections
