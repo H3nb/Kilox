@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Opt-in desktop `HttpTransport` implementation over `std::net::TcpStream` (HTTP/1.1).
 
+use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use kilox::host::{
-    HttpPermission, HttpRequest, HttpResponse, HttpTransport, HttpTransportError, TlsSecurityInfo,
+    HttpPermission, HttpPollResult, HttpRequest, HttpRequestHandle, HttpResponse, HttpTransport,
+    HttpTransportError, TlsSecurityInfo,
 };
 
 #[cfg(feature = "tls")]
@@ -15,14 +18,27 @@ use super::socket::{connect_with_deadline, DesktopStream};
 const MAX_HEADER_BYTES: usize = 32 * 1024;
 const MAX_RESPONSE_HEADERS: usize = 128;
 const MAX_CHUNK_LINE_BYTES: usize = 128;
+const MAX_IN_FLIGHT_HTTP: usize = 32;
 
-/// Bounded desktop HTTP/1.1 transport (`http://`).
-#[derive(Debug, Default)]
-pub struct DesktopHttpTransport;
+/// Bounded desktop HTTP/1.1 transport (`http://` and `https://`) with non-blocking background execution.
+#[derive(Debug)]
+pub struct DesktopHttpTransport {
+    next_id: u64,
+    in_flight: BTreeMap<HttpRequestHandle, Receiver<Result<HttpResponse, HttpTransportError>>>,
+}
+
+impl Default for DesktopHttpTransport {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl DesktopHttpTransport {
     pub fn new() -> Self {
-        Self
+        Self {
+            next_id: 1,
+            in_flight: BTreeMap::new(),
+        }
     }
 }
 
@@ -35,36 +51,83 @@ impl HttpTransport for DesktopHttpTransport {
         cfg!(feature = "tls")
     }
 
-    fn perform(&mut self, request: &HttpRequest) -> Result<HttpResponse, HttpTransportError> {
-        let target = parse_http_target(&request.url).ok_or(HttpTransportError::Failed)?;
-        let deadline = Instant::now() + request.timeout;
-        let (mut stream, security) = if target.is_https {
-            #[cfg(feature = "tls")]
-            {
-                let tls = connect_tls_with_deadline(&target.host, target.port, deadline)
-                    .map_err(map_socket_open_error)?;
-                (tls, Some(os_tls_security_info()))
-            }
-            #[cfg(not(feature = "tls"))]
-            {
-                let _ = deadline;
-                return Err(HttpTransportError::Failed);
-            }
-        } else {
-            let tcp = connect_with_deadline(&target.host, target.port, deadline)
-                .map_err(map_socket_open_error)?;
-            (DesktopStream::Plain(tcp), None)
-        };
-        let raw_req = build_http_request(request, &target)?;
-        write_all_with_deadline(&mut stream, &raw_req, deadline)?;
-        let mut reader = DeadlineReader::new(&mut stream, deadline);
-        read_http_response(
-            &mut reader,
-            request.method,
-            request.max_response_bytes,
-            security,
-        )
+    fn supports_async(&self) -> bool {
+        true
     }
+
+    fn perform(&mut self, request: &HttpRequest) -> Result<HttpResponse, HttpTransportError> {
+        perform_blocking(request)
+    }
+
+    fn start(&mut self, request: &HttpRequest) -> Result<HttpRequestHandle, HttpTransportError> {
+        if self.in_flight.len() >= MAX_IN_FLIGHT_HTTP {
+            return Err(HttpTransportError::Failed);
+        }
+        let handle = HttpRequestHandle(self.next_id);
+        self.next_id = self.next_id.saturating_add(1).max(1);
+        let owned_request = request.clone();
+        let (tx, rx) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("kilox-http".into())
+            .spawn(move || {
+                let _ = tx.send(perform_blocking(&owned_request));
+            })
+            .map_err(|_| HttpTransportError::Failed)?;
+        self.in_flight.insert(handle, rx);
+        Ok(handle)
+    }
+
+    fn poll(&mut self, handle: HttpRequestHandle) -> HttpPollResult {
+        let Some(rx) = self.in_flight.get(&handle) else {
+            return HttpPollResult::Ready(Err(HttpTransportError::Failed));
+        };
+        match rx.try_recv() {
+            Err(TryRecvError::Empty) => HttpPollResult::Pending,
+            Ok(result) => {
+                self.in_flight.remove(&handle);
+                HttpPollResult::Ready(result)
+            }
+            Err(TryRecvError::Disconnected) => {
+                self.in_flight.remove(&handle);
+                HttpPollResult::Ready(Err(HttpTransportError::Failed))
+            }
+        }
+    }
+
+    fn cancel(&mut self, handle: HttpRequestHandle) {
+        self.in_flight.remove(&handle);
+    }
+}
+
+fn perform_blocking(request: &HttpRequest) -> Result<HttpResponse, HttpTransportError> {
+    let target = parse_http_target(&request.url).ok_or(HttpTransportError::Failed)?;
+    let deadline = Instant::now() + request.timeout;
+    let (mut stream, security) = if target.is_https {
+        #[cfg(feature = "tls")]
+        {
+            let tls = connect_tls_with_deadline(&target.host, target.port, deadline)
+                .map_err(map_socket_open_error)?;
+            (tls, Some(os_tls_security_info()))
+        }
+        #[cfg(not(feature = "tls"))]
+        {
+            let _ = deadline;
+            return Err(HttpTransportError::Failed);
+        }
+    } else {
+        let tcp = connect_with_deadline(&target.host, target.port, deadline)
+            .map_err(map_socket_open_error)?;
+        (DesktopStream::Plain(tcp), None)
+    };
+    let raw_req = build_http_request(request, &target)?;
+    write_all_with_deadline(&mut stream, &raw_req, deadline)?;
+    let mut reader = DeadlineReader::new(&mut stream, deadline);
+    read_http_response(
+        &mut reader,
+        request.method,
+        request.max_response_bytes,
+        security,
+    )
 }
 
 struct HttpTarget {
@@ -148,7 +211,6 @@ fn build_http_request(
         return Err(HttpTransportError::Failed);
     }
     let mut has_host = false;
-    let mut has_connection = false;
     let mut has_content_length = false;
     for (name, value) in &request.headers {
         if name.contains(['\r', '\n', ':']) || value.contains(['\r', '\n']) {
@@ -156,8 +218,6 @@ fn build_http_request(
         }
         if name.eq_ignore_ascii_case("host") {
             has_host = true;
-        } else if name.eq_ignore_ascii_case("connection") {
-            has_connection = true;
         } else if name.eq_ignore_ascii_case("content-length") {
             has_content_length = true;
         }
@@ -171,15 +231,17 @@ fn build_http_request(
     if !has_host {
         let _ = write!(out, "Host: {}\r\n", target.host_header);
     }
-    if !has_connection {
-        out.extend_from_slice(b"Connection: close\r\n");
-    }
+    // One-shot connections must always close so servers without Content-Length do not stall keep-alive.
+    out.extend_from_slice(b"Connection: close\r\n");
     if (!request.body.is_empty() || request.method.eq_ignore_ascii_case("POST"))
         && !has_content_length
     {
         let _ = write!(out, "Content-Length: {}\r\n", request.body.len());
     }
     for (name, value) in &request.headers {
+        if name.eq_ignore_ascii_case("connection") {
+            continue;
+        }
         let _ = write!(out, "{name}: {value}\r\n");
     }
     out.extend_from_slice(b"\r\n");

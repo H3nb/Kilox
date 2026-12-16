@@ -32,6 +32,7 @@ final class KiloxHttpsConnection implements HttpsConnection {
     private final int mode;
 
     private int state = STATE_SETUP;
+    private long pendingHandle;
     private String requestMethod = HttpConnection.GET;
     private final Vector reqKeys = new Vector();
     private final Vector reqVals = new Vector();
@@ -322,6 +323,11 @@ final class KiloxHttpsConnection implements HttpsConnection {
 
     public void close() throws IOException {
         state = STATE_CLOSED;
+        if (pendingHandle != 0L) {
+            long h = pendingHandle;
+            pendingHandle = 0L;
+            nativeCancel(h);
+        }
         requestBody = null;
         responseBody = new byte[0];
     }
@@ -348,7 +354,37 @@ final class KiloxHttpsConnection implements HttpsConnection {
         }
         byte[] bodyBytes = requestBody != null ? requestBody.toByteArray() : null;
         int bodyLen = bodyBytes != null ? bodyBytes.length : 0;
-        byte[] envelope = nativePerform(requestMethod, requestUrl, headerBuf.toString(), bodyBytes, bodyLen);
+        String headersStr = headerBuf.toString();
+        long handle = nativeStart(requestMethod, requestUrl, headersStr, bodyBytes, bodyLen);
+        byte[] envelope;
+        if (handle == 0L) {
+            envelope = nativePerform(requestMethod, requestUrl, headersStr, bodyBytes, bodyLen);
+        } else {
+            pendingHandle = handle;
+            try {
+                while (true) {
+                    if (state == STATE_CLOSED) {
+                        throw new IOException("Connection closed");
+                    }
+                    envelope = nativePoll(handle);
+                    if (envelope != null) {
+                        break;
+                    }
+                    try {
+                        Thread.sleep(2);
+                    } catch (InterruptedException e) {
+                        throw new IOException("Interrupted");
+                    }
+                }
+            } finally {
+                if (pendingHandle == handle) {
+                    pendingHandle = 0L;
+                    if (state == STATE_CLOSED) {
+                        nativeCancel(handle);
+                    }
+                }
+            }
+        }
         decodeEnvelope(envelope);
         state = STATE_CONNECTED;
     }
@@ -546,4 +582,13 @@ final class KiloxHttpsConnection implements HttpsConnection {
         byte[] reqBody,
         int reqBodyLen
     ) throws IOException;
+    private static native long nativeStart(
+        String method,
+        String url,
+        String reqHeaders,
+        byte[] reqBody,
+        int reqBodyLen
+    ) throws IOException;
+    private static native byte[] nativePoll(long handle) throws IOException;
+    private static native void nativeCancel(long handle);
 }

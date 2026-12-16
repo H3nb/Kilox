@@ -60,6 +60,20 @@ pub enum HttpPermission {
     Unknown,
 }
 
+/// Opaque handle identifying an in-flight asynchronous HTTP request managed by [`HttpTransport`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct HttpRequestHandle(pub u64);
+
+/// Non-blocking poll status for an asynchronous HTTP request started via [`HttpTransport::start`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum HttpPollResult {
+    /// The request is still in flight on the host.
+    Pending,
+    /// The request completed with a response or transport error.
+    Ready(Result<HttpResponse, HttpTransportError>),
+}
+
 /// Explicit host-provided HTTP transport. There is no ambient network fallback.
 pub trait HttpTransport: Send {
     /// Defaults to unknown because an adapter may decide per request.
@@ -72,8 +86,29 @@ pub trait HttpTransport: Send {
         false
     }
 
-    /// Perform the bounded request and return the complete response.
+    /// Reports whether this host transport supports non-blocking `start`/`poll`/`cancel`.
+    fn supports_async(&self) -> bool {
+        false
+    }
+
+    /// Perform the bounded request synchronously and return the complete response.
     fn perform(&mut self, request: &HttpRequest) -> Result<HttpResponse, HttpTransportError>;
+
+    /// Starts a bounded request asynchronously without blocking the calling VM/UI thread.
+    ///
+    /// Hosts that return `true` from [`Self::supports_async`] must override this alongside
+    /// [`Self::poll`] and [`Self::cancel`].
+    fn start(&mut self, _request: &HttpRequest) -> Result<HttpRequestHandle, HttpTransportError> {
+        Err(HttpTransportError::Failed)
+    }
+
+    /// Polls an in-flight asynchronous request without blocking.
+    fn poll(&mut self, _handle: HttpRequestHandle) -> HttpPollResult {
+        HttpPollResult::Ready(Err(HttpTransportError::Failed))
+    }
+
+    /// Cancels and releases an in-flight asynchronous request if it has not been collected yet.
+    fn cancel(&mut self, _handle: HttpRequestHandle) {}
 }
 
 /// Opaque handle identifying a host-managed stream socket opened via [`SocketTransport`].
@@ -129,6 +164,8 @@ pub enum SocketTransportError {
     InvalidOption,
     /// The host transport does not support this socket option.
     UnsupportedOption,
+    /// The socket operation would block; the VM should yield the calling thread and retry.
+    WouldBlock,
     /// A transport or I/O error occurred.
     Failed,
 }
@@ -158,7 +195,19 @@ pub trait SocketTransport: Send {
     }
 
     /// Opens a client stream socket to `request.host:request.port`.
+    ///
+    /// Asynchronous hosts may initiate connection/TLS handshake in the background and report
+    /// [`SocketTransportError::WouldBlock`] from [`Self::poll_open`] until ready.
     fn open(&mut self, request: &SocketOpenRequest) -> Result<SocketHandle, SocketTransportError>;
+
+    /// Polls an asynchronous socket open without blocking.
+    ///
+    /// Synchronous hosts inherit the default `Ok(())`. Asynchronous hosts return
+    /// `Err(SocketTransportError::WouldBlock)` while DNS/TCP/TLS is still in progress,
+    /// `Ok(())` once connected, or a terminal error on failure.
+    fn poll_open(&mut self, _handle: SocketHandle) -> Result<(), SocketTransportError> {
+        Ok(())
+    }
 
     /// Reads up to `buf.len()` bytes from the socket. Returning `0` signals EOF.
     fn read(&mut self, handle: SocketHandle, buf: &mut [u8])

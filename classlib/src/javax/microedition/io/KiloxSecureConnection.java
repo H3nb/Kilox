@@ -16,7 +16,7 @@ final class KiloxSecureConnection extends KiloxSocketConnection implements Secur
             throw new NullPointerException();
         }
         validateMode(mode);
-        long handle = nativeOpen(name, timeouts);
+        long handle = openHandle(name, timeouts);
         return new KiloxSecureConnection(handle, mode);
     }
 

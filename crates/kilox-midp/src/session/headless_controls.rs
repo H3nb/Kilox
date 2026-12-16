@@ -24,21 +24,33 @@ impl HeadlessSession {
         self.records.set_limits(limits)
     }
 
-    /// Attaches an explicit, synchronous HTTP adapter. No transport is used
+    /// Attaches an explicit HTTP adapter. No transport is used
     /// unless the embedding calls this method.
     pub fn set_http_transport<T: HttpTransport + 'static>(&mut self, transport: T) {
+        self.cancel_pending_http();
         self.http_transport = Some(Box::new(transport));
     }
 
-    /// Attaches a boxed explicit, synchronous HTTP adapter.
+    /// Attaches a boxed explicit HTTP adapter.
     pub fn set_http_transport_box(&mut self, transport: Box<dyn HttpTransport + Send>) {
+        self.cancel_pending_http();
         self.http_transport = Some(transport);
     }
 
     /// Removes the explicit HTTP adapter. Buffered guest responses remain
     /// usable; an unopened HTTP connection will be denied when it first sends.
     pub fn clear_http_transport(&mut self) {
+        self.cancel_pending_http();
         self.http_transport = None;
+    }
+
+    fn cancel_pending_http(&mut self) {
+        if let Some(transport) = self.http_transport.as_deref_mut() {
+            for handle in self.pending_http.values().copied() {
+                transport.cancel(handle);
+            }
+        }
+        self.pending_http.clear();
     }
 
     /// Attaches an explicit host-provided socket transport for `socket://host:port`.

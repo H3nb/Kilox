@@ -214,6 +214,28 @@ pub trait SessionServiceHandler {
     ) -> Result<kilox_host::HttpResponse, kilox_host::HttpTransportError> {
         Err(kilox_host::HttpTransportError::Denied)
     }
+    /// Reports whether the attached HTTP transport supports non-blocking `start`/`poll`/`cancel`.
+    fn http_supports_async(&self) -> bool {
+        false
+    }
+    /// Starts a non-blocking HTTP request associated with the given guest connection `ObjectId`.
+    fn http_start(
+        &mut self,
+        _connection: ObjectId,
+        _request: &kilox_host::HttpRequest,
+    ) -> Result<(), kilox_host::HttpTransportError> {
+        Err(kilox_host::HttpTransportError::Denied)
+    }
+    /// Polls a non-blocking HTTP request associated with the given guest connection `ObjectId`.
+    fn http_poll(&mut self, _connection: ObjectId) -> kilox_host::HttpPollResult {
+        kilox_host::HttpPollResult::Ready(Err(kilox_host::HttpTransportError::Denied))
+    }
+    /// Cancels any pending non-blocking HTTP request for the given guest connection `ObjectId`.
+    fn http_cancel(&mut self, _connection: ObjectId) {}
+    /// Mutable access to the optional host-provided HTTP transport.
+    fn http_transport_mut(&mut self) -> Option<&mut dyn kilox_host::HttpTransport> {
+        None
+    }
     /// Reports `Some(true)` when an attached HTTP transport supports `https://`,
     /// `Some(false)` when attached without TLS, or `None` when no HTTP transport is attached.
     fn http_supports_https(&self) -> Option<bool> {

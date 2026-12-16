@@ -149,7 +149,7 @@ pub(crate) fn resolve_native(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Op
         (b"nativeFlush", b"(Ljavax/microedition/io/HttpConnection;)V") => {
             Some(NativeId::HttpOutputFlush)
         }
-        (b"nativeClose", b"(Ljavax/microedition/io/HttpConnection;)V") => {
+        (b"nativeClose", b"(Ljavax/microedition/io/HttpConnection;)Z") => {
             Some(NativeId::HttpOutputClose)
         }
         _ => None,
@@ -225,10 +225,11 @@ pub(crate) fn invoke_native(
             if let Some(record) = heap_object_mut(&mut machine.objects, conn_id) {
                 record.set_instance_int(FIELD_OUTPUT_OPENED, 2);
             }
-            if state == STATE_SETUP {
-                ensure_connected_fault(machine, conn_id, services)?;
+            if state == STATE_SETUP || state == super::STATE_CONNECTING {
+                let ready = ensure_connected_fault(machine, conn_id, services)?;
+                return Ok(Some(Value::Int(i32::from(ready))));
             }
-            Ok(None)
+            Ok(Some(Value::Int(1)))
         }
         _ => Err(ExecutionError::InvalidHeapState.into()),
     }

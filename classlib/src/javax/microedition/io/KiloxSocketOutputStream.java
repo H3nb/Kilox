@@ -25,9 +25,17 @@ final class KiloxSocketOutputStream extends OutputStream {
     public void write(int b) throws IOException {
         ensureOpen();
         oneByte[0] = (byte) b;
-        int n = KiloxSocketConnection.nativeWrite(handle, oneByte, 0, 1);
-        if (n <= 0) {
-            throw new IOException("Socket write failed");
+        while (true) {
+            int n = KiloxSocketConnection.nativeWrite(handle, oneByte, 0, 1);
+            if (n == KiloxSocketConnection.IO_WOULD_BLOCK) {
+                KiloxSocketConnection.sleepShort();
+                ensureOpen();
+                continue;
+            }
+            if (n <= 0) {
+                throw new IOException("Socket write failed");
+            }
+            return;
         }
     }
 
@@ -46,6 +54,11 @@ final class KiloxSocketOutputStream extends OutputStream {
                 chunk = MAX_CHUNK;
             }
             int n = KiloxSocketConnection.nativeWrite(handle, b, off + written, chunk);
+            if (n == KiloxSocketConnection.IO_WOULD_BLOCK) {
+                KiloxSocketConnection.sleepShort();
+                ensureOpen();
+                continue;
+            }
             if (n <= 0) {
                 throw new IOException("Socket write failed");
             }
@@ -55,15 +68,25 @@ final class KiloxSocketOutputStream extends OutputStream {
 
     public void flush() throws IOException {
         ensureOpen();
-        KiloxSocketConnection.nativeFlush(handle);
+        while (!KiloxSocketConnection.nativeFlush(handle)) {
+            KiloxSocketConnection.sleepShort();
+            ensureOpen();
+        }
     }
 
     public void close() throws IOException {
         if (!closed) {
             try {
                 if (owner.isOpen()) {
-                    KiloxSocketConnection.nativeFlush(handle);
-                    KiloxSocketConnection.nativeShutdownOutput(handle);
+                    while (!KiloxSocketConnection.nativeFlush(handle)) {
+                        KiloxSocketConnection.sleepShort();
+                        if (!owner.isOpen()) {
+                            break;
+                        }
+                    }
+                    if (owner.isOpen()) {
+                        KiloxSocketConnection.nativeShutdownOutput(handle);
+                    }
                 }
             } finally {
                 closed = true;

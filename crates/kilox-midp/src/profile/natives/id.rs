@@ -129,6 +129,7 @@ native_ids! {
     HttpOutputFlush,
     HttpOutputClose,
     SocketOpen,
+    SocketPollOpen,
     SocketRead,
     SocketWrite,
     SocketFlush,
@@ -145,6 +146,9 @@ native_ids! {
     SocketGetSecurityInfo,
     HttpsCheckOpen,
     HttpsPerform,
+    HttpsStart,
+    HttpsPoll,
+    HttpsCancel,
 }
 
 impl NativeId {

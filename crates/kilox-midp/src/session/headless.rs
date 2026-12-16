@@ -3,12 +3,14 @@
 #[allow(unused_imports)]
 use crate::profile::extensions::*;
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 
 use sha2::{Digest, Sha256};
 
 use crate::records::{RecordLimits, SessionRecords};
 use kilox_host::{
-    HttpTransport, PlatformRequest, PlatformRequestPolicy, RecordStorage, SocketTransport,
+    HttpRequestHandle, HttpTransport, PlatformRequest, PlatformRequestPolicy, RecordStorage,
+    SocketTransport,
 };
 
 use crate::archive::{
@@ -61,6 +63,7 @@ pub struct HeadlessSession {
     pub(super) wall_clock: Option<WallClock>,
     pub(super) streams: ResourceStreams,
     pub(super) http_transport: Option<Box<dyn HttpTransport + Send>>,
+    pub(super) pending_http: BTreeMap<crate::execution::ObjectId, HttpRequestHandle>,
     pub(super) socket_transport: Option<Box<dyn SocketTransport>>,
     pub(super) platform_request_policy: Option<Box<dyn PlatformRequestPolicy + Send>>,
     pub(super) device_feedback: Option<Box<dyn kilox_host::DeviceFeedback>>,
@@ -95,6 +98,7 @@ macro_rules! service_state {
             timeline: &mut $s.timeline,
             wall_clock: $s.wall_clock,
             http_transport: $s.http_transport.as_deref_mut(),
+            pending_http: &mut $s.pending_http,
             socket_transport: $s.socket_transport.as_deref_mut(),
             platform_request_policy: $s.platform_request_policy.as_deref(),
             device_feedback: $s.device_feedback.as_deref(),
@@ -313,6 +317,7 @@ impl HeadlessSession {
             wall_clock,
             streams: ResourceStreams::default(),
             http_transport: None,
+            pending_http: BTreeMap::new(),
             socket_transport: None,
             platform_request_policy: None,
             device_feedback: None,

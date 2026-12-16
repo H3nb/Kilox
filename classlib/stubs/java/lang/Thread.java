@@ -17,4 +17,5 @@ public class Thread implements Runnable {
     public final String getName() { return null; }
     public String toString() { return ""; }
     public static Thread currentThread() { return null; }
+    public static void sleep(long millis) throws InterruptedException {}
 }

@@ -14,6 +14,7 @@ class KiloxSocketConnection implements SocketConnection {
     private static final int MODE_READ = 1;
     private static final int MODE_WRITE = 2;
     private static final int MODE_READ_WRITE = 3;
+    static final int IO_WOULD_BLOCK = -2;
 
     final long handle;
     private final int mode;
@@ -32,12 +33,42 @@ class KiloxSocketConnection implements SocketConnection {
         }
     }
 
+    static long openHandle(String name, boolean timeouts) throws IOException {
+        long handle = nativeOpen(name, timeouts);
+        try {
+            while (nativePollOpen(handle) == 0) {
+                sleepShort();
+            }
+            return handle;
+        } catch (IOException e) {
+            try {
+                nativeClose(handle);
+            } catch (IOException ignored) {
+            }
+            throw e;
+        } catch (RuntimeException e) {
+            try {
+                nativeClose(handle);
+            } catch (IOException ignored) {
+            }
+            throw e;
+        }
+    }
+
+    static void sleepShort() throws IOException {
+        try {
+            Thread.sleep(2);
+        } catch (InterruptedException e) {
+            throw new IOException("Interrupted");
+        }
+    }
+
     static SocketConnection open(String name, int mode, boolean timeouts) throws IOException {
         if (name == null) {
             throw new NullPointerException();
         }
         validateMode(mode);
-        long handle = nativeOpen(name, timeouts);
+        long handle = openHandle(name, timeouts);
         return new KiloxSocketConnection(handle, mode);
     }
 
@@ -134,9 +165,10 @@ class KiloxSocketConnection implements SocketConnection {
     }
 
     static native long nativeOpen(String url, boolean timeouts) throws IOException;
+    static native int nativePollOpen(long handle) throws IOException;
     static native int nativeRead(long handle, byte[] b, int off, int len) throws IOException;
     static native int nativeWrite(long handle, byte[] b, int off, int len) throws IOException;
-    static native void nativeFlush(long handle) throws IOException;
+    static native boolean nativeFlush(long handle) throws IOException;
     static native int nativeAvailable(long handle) throws IOException;
     static native void nativeShutdownInput(long handle) throws IOException;
     static native void nativeShutdownOutput(long handle) throws IOException;

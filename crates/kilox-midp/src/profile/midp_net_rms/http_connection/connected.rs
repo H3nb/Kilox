@@ -5,7 +5,10 @@
 use crate::profile::extensions::*;
 use crate::profile::native_api::NativeFault;
 use crate::profile::vm::MidpClass;
-use kilox_host::{HttpRequest, HttpTransportError};
+use kilox_host::{HttpPollResult, HttpRequest, HttpTransportError};
+use kilox_vm::execution::MAX_VIRTUAL_NANOS;
+
+const HTTP_POLL_INTERVAL_NANOS: u64 = 2_000_000;
 
 use crate::profile::vm::{
     decode_int_field, decode_ref_field, decode_ref_value, encode_int_field, encode_ref_field,
@@ -37,21 +40,39 @@ pub(super) fn ensure_connected_fault(
     machine: &mut IntMachine,
     id: ObjectId,
     services: Option<&mut dyn SessionServiceHandler>,
-) -> Result<(), NativeFault> {
-    match connection_state(machine, id)? {
-        STATE_CONNECTED => return Ok(()),
-        STATE_CLOSED | STATE_FAILED | STATE_CONNECTING => {
+) -> Result<bool, NativeFault> {
+    let state = connection_state(machine, id)?;
+    match state {
+        STATE_CONNECTED => return Ok(true),
+        STATE_CLOSED | STATE_FAILED => {
             return Err(NativeFault::Guest(ClassId::IoException));
         }
-        STATE_SETUP => {}
+        STATE_SETUP | STATE_CONNECTING => {}
         _ => return Err(ExecutionError::InvalidHeapState.into()),
+    }
+    let Some(services) = services else {
+        let _ = set_connection_state(machine, id, STATE_FAILED);
+        return Err(NativeFault::Guest(SECURITY));
+    };
+    if state == STATE_CONNECTING {
+        return poll_connecting_http(machine, id, services);
     }
     let request = build_http_request(machine, id)?;
     set_connection_state(machine, id, STATE_CONNECTING)?;
-    let response = match services
-        .ok_or(HttpTransportError::Denied)
-        .and_then(|services| services.http_request(&request))
-    {
+    if services.http_supports_async() {
+        match services.http_start(id, &request) {
+            Ok(()) => return poll_connecting_http(machine, id, services),
+            Err(HttpTransportError::Denied) => {
+                let _ = set_connection_state(machine, id, STATE_FAILED);
+                return Err(NativeFault::Guest(SECURITY));
+            }
+            Err(_) => {
+                let _ = set_connection_state(machine, id, STATE_FAILED);
+                return Err(NativeFault::Guest(ClassId::IoException));
+            }
+        }
+    }
+    let response = match services.http_request(&request) {
         Ok(response) => response,
         Err(HttpTransportError::Denied) => {
             let _ = set_connection_state(machine, id, STATE_FAILED);
@@ -62,7 +83,30 @@ pub(super) fn ensure_connected_fault(
             return Err(NativeFault::Guest(ClassId::IoException));
         }
     };
-    install_http_response(machine, id, response, request.max_response_bytes)
+    install_http_response(machine, id, response, request.max_response_bytes)?;
+    Ok(true)
+}
+
+fn poll_connecting_http(
+    machine: &mut IntMachine,
+    id: ObjectId,
+    services: &mut dyn SessionServiceHandler,
+) -> Result<bool, NativeFault> {
+    match services.http_poll(id) {
+        HttpPollResult::Pending => Ok(false),
+        HttpPollResult::Ready(Ok(response)) => {
+            install_http_response(machine, id, response, MAX_RESPONSE_BYTES)?;
+            Ok(true)
+        }
+        HttpPollResult::Ready(Err(HttpTransportError::Denied)) => {
+            let _ = set_connection_state(machine, id, STATE_FAILED);
+            Err(NativeFault::Guest(SECURITY))
+        }
+        HttpPollResult::Ready(Err(_)) | _ => {
+            let _ = set_connection_state(machine, id, STATE_FAILED);
+            Err(NativeFault::Guest(ClassId::IoException))
+        }
+    }
 }
 
 pub(super) fn ensure_connected(
@@ -72,8 +116,20 @@ pub(super) fn ensure_connected(
     pc: usize,
     owns_monitor: bool,
 ) -> Result<(), Step> {
+    let now = services
+        .as_deref()
+        .map_or(0, SessionServiceHandler::now_nanos);
     match ensure_connected_fault(machine, id, services) {
-        Ok(()) => Ok(()),
+        Ok(true) => Ok(()),
+        Ok(false) => {
+            let deadline = now
+                .saturating_add(HTTP_POLL_INTERVAL_NANOS)
+                .min(MAX_VIRTUAL_NANOS);
+            Err(Step::TimerBlocked {
+                deadline,
+                sequence: id.0,
+            })
+        }
         Err(NativeFault::Guest(class)) => {
             Err(machine.throw_implicit_exception(class, pc, owns_monitor))
         }

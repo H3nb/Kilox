@@ -48,7 +48,13 @@ public final class KiloxHttpOutputStream extends OutputStream {
     public void close() throws IOException {
         if (!closed) {
             closed = true;
-            nativeClose(owner);
+            while (!nativeClose(owner)) {
+                try {
+                    Thread.sleep(2);
+                } catch (InterruptedException e) {
+                    throw new IOException("Interrupted");
+                }
+            }
         }
     }
 
@@ -60,5 +66,5 @@ public final class KiloxHttpOutputStream extends OutputStream {
         int len
     ) throws IOException;
     private static native void nativeFlush(HttpConnection owner) throws IOException;
-    private static native void nativeClose(HttpConnection owner) throws IOException;
+    private static native boolean nativeClose(HttpConnection owner) throws IOException;
 }

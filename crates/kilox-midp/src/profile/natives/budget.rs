@@ -62,7 +62,8 @@ pub(super) fn allocation_need(
         | NativeId::SocketGetAddress
         | NativeId::SocketGetLocalAddress
         | NativeId::SocketGetSecurityInfo
-        | NativeId::HttpsPerform => delegated_need(id, machine, stack, frame, services),
+        | NativeId::HttpsPerform
+        | NativeId::HttpsPoll => delegated_need(id, machine, stack, frame, services),
         NativeId::MediaToneSetSequence => Some(AllocationNeed::Audio(16_000 * 8 * 2)),
         NativeId::MediaMetaDataValue => Some(AllocationNeed::String(
             kilox_host::audio::MAX_METADATA_VALUE_BYTES * 2,
@@ -168,6 +169,7 @@ pub(super) fn allocation_need(
         | NativeId::VfsWriteAt
         | NativeId::VfsSync
         | NativeId::SocketOpen
+        | NativeId::SocketPollOpen
         | NativeId::SocketRead
         | NativeId::SocketWrite
         | NativeId::SocketFlush
@@ -179,7 +181,9 @@ pub(super) fn allocation_need(
         | NativeId::SocketGetOption
         | NativeId::SocketGetPort
         | NativeId::SocketGetLocalPort
-        | NativeId::HttpsCheckOpen => Some(AllocationNeed::Object),
+        | NativeId::HttpsCheckOpen
+        | NativeId::HttpsStart
+        | NativeId::HttpsCancel => Some(AllocationNeed::Object),
     }
 }
 
@@ -209,7 +213,7 @@ fn delegated_need(
         NativeId::SocketGetAddress
         | NativeId::SocketGetLocalAddress
         | NativeId::SocketGetSecurityInfo => Some(socket::address_allocation_need()),
-        NativeId::HttpsPerform => Some(https::perform_allocation_need()),
+        NativeId::HttpsPerform | NativeId::HttpsPoll => Some(https::perform_allocation_need()),
         _ => mascot::allocation_need(id, machine, stack, frame)
             .or_else(|| platform::allocation_need(id, machine, stack, frame, services)),
     }

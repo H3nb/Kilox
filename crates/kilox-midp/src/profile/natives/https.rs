@@ -4,7 +4,9 @@
 use std::time::Duration;
 
 use crate::profile::native_api::{self, AllocationNeed, ClassId, NativeFault, NativeId};
-use kilox_host::{HttpRequest, HttpResponse, HttpTransportError};
+use kilox_host::{
+    HttpPollResult, HttpRequest, HttpRequestHandle, HttpResponse, HttpTransportError,
+};
 use kilox_vm::execution::{ExecutionError, IntMachine, SessionServiceHandler, Value};
 
 const HTTPS_CONN_CLASS: &[u8] = b"javax/microedition/io/KiloxHttpsConnection";
@@ -25,6 +27,11 @@ pub(super) fn resolve(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<Na
         (b"nativePerform", b"(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[BI)[B") => {
             Some(NativeId::HttpsPerform)
         }
+        (b"nativeStart", b"(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[BI)J") => {
+            Some(NativeId::HttpsStart)
+        }
+        (b"nativePoll", b"(J)[B") => Some(NativeId::HttpsPoll),
+        (b"nativeCancel", b"(J)V") => Some(NativeId::HttpsCancel),
         _ => None,
     }
 }
@@ -42,6 +49,9 @@ pub(in crate::profile) fn invoke(
     match id {
         NativeId::HttpsCheckOpen => check_open(machine, frame_index, services),
         NativeId::HttpsPerform => perform(machine, frame_index, services),
+        NativeId::HttpsStart => start_async(machine, frame_index, services),
+        NativeId::HttpsPoll => poll_async(machine, frame_index, services),
+        NativeId::HttpsCancel => cancel_async(machine, frame_index, services),
         _ => Err(ExecutionError::InvalidHeapState.into()),
     }
 }
@@ -61,11 +71,10 @@ fn check_open(
     }
 }
 
-fn perform(
-    machine: &mut IntMachine,
+fn build_https_request(
+    machine: &IntMachine,
     frame_index: usize,
-    services: Option<&mut dyn SessionServiceHandler>,
-) -> Result<Option<Value>, NativeFault> {
+) -> Result<HttpRequest, NativeFault> {
     let method_str = read_guest_string(machine, frame_index, 0, 16)?;
     let method: &'static str = match method_str.as_str() {
         "GET" => "GET",
@@ -80,28 +89,24 @@ fn perform(
     let headers_raw = read_optional_guest_string(machine, frame_index, 2, MAX_REQ_HEADERS_BYTES)?;
     let headers = parse_request_headers(&headers_raw);
     let body = read_request_body(machine, frame_index, 3, 4)?;
-
-    let Some(services) = services else {
-        return Err(NativeFault::Guest(connection_not_found(machine)));
-    };
-    match services.http_supports_https() {
-        Some(true) => {}
-        Some(false) | None => return Err(NativeFault::Guest(connection_not_found(machine))),
-    }
-
-    let request = HttpRequest {
+    Ok(HttpRequest {
         method,
         url,
         headers,
         body,
         max_response_bytes: MAX_RESPONSE_BYTES,
         timeout: REQUEST_TIMEOUT,
-    };
-    let response = services.http_request(&request).map_err(map_http_error)?;
+    })
+}
+
+fn install_response_envelope(
+    machine: &mut IntMachine,
+    response: &HttpResponse,
+) -> Result<Option<Value>, NativeFault> {
     if response.body.len() > MAX_RESPONSE_BYTES {
         return Err(NativeFault::Guest(ClassId::IoException));
     }
-    let envelope = encode_response_envelope(&response)?;
+    let envelope = encode_response_envelope(response)?;
     let id = machine
         .allocate_array(ClassId::ByteArray, envelope.len())
         .map_err(NativeFault::Host)?;
@@ -110,6 +115,81 @@ fn perform(
         *slot = b as i8;
     }
     Ok(Some(Value::Object(id)))
+}
+
+fn perform(
+    machine: &mut IntMachine,
+    frame_index: usize,
+    services: Option<&mut dyn SessionServiceHandler>,
+) -> Result<Option<Value>, NativeFault> {
+    let request = build_https_request(machine, frame_index)?;
+    let Some(services) = services else {
+        return Err(NativeFault::Guest(connection_not_found(machine)));
+    };
+    match services.http_supports_https() {
+        Some(true) => {}
+        Some(false) | None => return Err(NativeFault::Guest(connection_not_found(machine))),
+    }
+    let response = services.http_request(&request).map_err(map_http_error)?;
+    install_response_envelope(machine, &response)
+}
+
+fn start_async(
+    machine: &IntMachine,
+    frame_index: usize,
+    services: Option<&mut dyn SessionServiceHandler>,
+) -> Result<Option<Value>, NativeFault> {
+    let request = build_https_request(machine, frame_index)?;
+    let Some(services) = services else {
+        return Err(NativeFault::Guest(connection_not_found(machine)));
+    };
+    match services.http_supports_https() {
+        Some(true) => {}
+        Some(false) | None => return Err(NativeFault::Guest(connection_not_found(machine))),
+    }
+    if !services.http_supports_async() {
+        return Ok(Some(Value::Long(0)));
+    }
+    let transport = services
+        .http_transport_mut()
+        .ok_or(NativeFault::Guest(ClassId::SecurityException))?;
+    let handle = transport.start(&request).map_err(map_http_error)?;
+    Ok(Some(Value::Long(handle.0 as i64)))
+}
+
+fn poll_async(
+    machine: &mut IntMachine,
+    frame_index: usize,
+    services: Option<&mut dyn SessionServiceHandler>,
+) -> Result<Option<Value>, NativeFault> {
+    let handle = match native_api::local(machine, frame_index, 0) {
+        Some(Value::Long(raw)) => HttpRequestHandle(raw as u64),
+        _ => return Err(ExecutionError::InvalidHeapState.into()),
+    };
+    let transport = services
+        .and_then(SessionServiceHandler::http_transport_mut)
+        .ok_or(NativeFault::Guest(ClassId::SecurityException))?;
+    match transport.poll(handle) {
+        HttpPollResult::Pending => Ok(Some(Value::Null)),
+        HttpPollResult::Ready(Ok(response)) => install_response_envelope(machine, &response),
+        HttpPollResult::Ready(Err(err)) => Err(map_http_error(err)),
+        _ => Err(NativeFault::Guest(ClassId::IoException)),
+    }
+}
+
+fn cancel_async(
+    machine: &IntMachine,
+    frame_index: usize,
+    services: Option<&mut dyn SessionServiceHandler>,
+) -> Result<Option<Value>, NativeFault> {
+    let handle = match native_api::local(machine, frame_index, 0) {
+        Some(Value::Long(raw)) => HttpRequestHandle(raw as u64),
+        _ => return Err(ExecutionError::InvalidHeapState.into()),
+    };
+    if let Some(transport) = services.and_then(SessionServiceHandler::http_transport_mut) {
+        transport.cancel(handle);
+    }
+    Ok(None)
 }
 
 fn encode_response_envelope(response: &HttpResponse) -> Result<Vec<u8>, NativeFault> {

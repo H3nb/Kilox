@@ -314,6 +314,9 @@ fn step_connection(
         Err(reason) => return fail_machine(machine, reason),
     };
     if call == Call::Close {
+        if let Some(services) = services {
+            services.http_cancel(receiver);
+        }
         if state != STATE_CLOSED {
             if let Err(reason) = set_connection_state(machine, receiver, STATE_CLOSED) {
                 return fail_machine(machine, reason);

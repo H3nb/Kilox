@@ -458,17 +458,21 @@ pub(super) fn result(id: NativeId, environment: &ClassEnvironment) -> Option<Val
         NativeId::HttpOutputWriteByte
         | NativeId::HttpOutputWriteBytes
         | NativeId::HttpOutputFlush
-        | NativeId::HttpOutputClose
-        | NativeId::SocketFlush
         | NativeId::SocketShutdownInput
         | NativeId::SocketShutdownOutput
         | NativeId::SocketClose
         | NativeId::SocketSetOption
-        | NativeId::HttpsCheckOpen => None,
-        NativeId::HttpsPerform => Some(ValueType::Reference(ClassId::ByteArray)),
-        NativeId::SocketOpen => Some(ValueType::Long),
-        NativeId::SocketRead
+        | NativeId::HttpsCheckOpen
+        | NativeId::HttpsCancel => None,
+        NativeId::HttpsPerform | NativeId::HttpsPoll => {
+            Some(ValueType::Reference(ClassId::ByteArray))
+        }
+        NativeId::SocketOpen | NativeId::HttpsStart => Some(ValueType::Long),
+        NativeId::HttpOutputClose
+        | NativeId::SocketPollOpen
+        | NativeId::SocketRead
         | NativeId::SocketWrite
+        | NativeId::SocketFlush
         | NativeId::SocketAvailable
         | NativeId::SocketGetOption
         | NativeId::SocketGetPort

@@ -129,6 +129,7 @@ pub(super) const BINDINGS: NativeBindings = NativeBindings {
                 )
             }
             NativeId::SocketOpen
+            | NativeId::SocketPollOpen
             | NativeId::SocketRead
             | NativeId::SocketWrite
             | NativeId::SocketFlush
@@ -143,9 +144,11 @@ pub(super) const BINDINGS: NativeBindings = NativeBindings {
             | NativeId::SocketGetLocalAddress
             | NativeId::SocketGetLocalPort
             | NativeId::SocketGetSecurityInfo => socket::invoke(id, machine, frame, services),
-            NativeId::HttpsCheckOpen | NativeId::HttpsPerform => {
-                https::invoke(id, machine, frame, services)
-            }
+            NativeId::HttpsCheckOpen
+            | NativeId::HttpsPerform
+            | NativeId::HttpsStart
+            | NativeId::HttpsPoll
+            | NativeId::HttpsCancel => https::invoke(id, machine, frame, services),
             _ => platform::invoke(id, machine, frame, feedback),
         }
     },

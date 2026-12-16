@@ -15,6 +15,7 @@ const MAX_SOCKET_URL_BYTES: usize = 4_096;
 const MAX_SOCKET_IO_BYTES: usize = 16_384;
 const MAX_SOCKET_ADDRESS_BYTES: usize = 512;
 const SOCKET_OPEN_TIMEOUT: Duration = Duration::from_secs(10);
+const IO_WOULD_BLOCK: i32 = -2;
 
 pub(super) fn resolve(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<NativeId> {
     if owner != SOCKET_CONN_CLASS {
@@ -22,9 +23,10 @@ pub(super) fn resolve(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<Na
     }
     match (name, descriptor) {
         (b"nativeOpen", b"(Ljava/lang/String;Z)J") => Some(NativeId::SocketOpen),
+        (b"nativePollOpen", b"(J)I") => Some(NativeId::SocketPollOpen),
         (b"nativeRead", b"(J[BII)I") => Some(NativeId::SocketRead),
         (b"nativeWrite", b"(J[BII)I") => Some(NativeId::SocketWrite),
-        (b"nativeFlush", b"(J)V") => Some(NativeId::SocketFlush),
+        (b"nativeFlush", b"(J)Z") => Some(NativeId::SocketFlush),
         (b"nativeAvailable", b"(J)I") => Some(NativeId::SocketAvailable),
         (b"nativeShutdownInput", b"(J)V") => Some(NativeId::SocketShutdownInput),
         (b"nativeShutdownOutput", b"(J)V") => Some(NativeId::SocketShutdownOutput),
@@ -52,14 +54,23 @@ pub(in crate::profile) fn invoke(
 ) -> Result<Option<Value>, NativeFault> {
     match id {
         NativeId::SocketOpen => socket_open(machine, frame_index, services),
+        NativeId::SocketPollOpen => {
+            let handle = local_handle(machine, frame_index, 0)?;
+            match require_socket_mut(services)?.poll_open(handle) {
+                Ok(()) => Ok(Some(Value::Int(1))),
+                Err(SocketTransportError::WouldBlock) => Ok(Some(Value::Int(0))),
+                Err(err) => Err(map_socket_error(err)),
+            }
+        }
         NativeId::SocketRead => socket_read(machine, frame_index, services),
         NativeId::SocketWrite => socket_write(machine, frame_index, services),
         NativeId::SocketFlush => {
             let handle = local_handle(machine, frame_index, 0)?;
-            require_socket_mut(services)?
-                .flush(handle)
-                .map_err(map_socket_error)?;
-            Ok(None)
+            match require_socket_mut(services)?.flush(handle) {
+                Ok(()) => Ok(Some(Value::Int(1))),
+                Err(SocketTransportError::WouldBlock) => Ok(Some(Value::Int(0))),
+                Err(err) => Err(map_socket_error(err)),
+            }
         }
         NativeId::SocketAvailable => {
             let handle = local_handle(machine, frame_index, 0)?;
@@ -209,9 +220,11 @@ fn socket_read(
     temp.try_reserve_exact(clamped)
         .map_err(|_| ExecutionError::AllocationFailed)?;
     temp.resize(clamped, 0);
-    let n = require_socket_mut(services)?
-        .read(handle, &mut temp)
-        .map_err(map_socket_error)?;
+    let n = match require_socket_mut(services)?.read(handle, &mut temp) {
+        Ok(n) => n,
+        Err(SocketTransportError::WouldBlock) => return Ok(Some(Value::Int(IO_WOULD_BLOCK))),
+        Err(err) => return Err(map_socket_error(err)),
+    };
     if n > clamped {
         return Err(NativeFault::Guest(ClassId::IoException));
     }
@@ -252,9 +265,11 @@ fn socket_write(
     temp.try_reserve_exact(clamped)
         .map_err(|_| ExecutionError::AllocationFailed)?;
     temp.extend(src[start..start + clamped].iter().map(|&b| b as u8));
-    let written = require_socket_mut(services)?
-        .write(handle, &temp)
-        .map_err(map_socket_error)?;
+    let written = match require_socket_mut(services)?.write(handle, &temp) {
+        Ok(n) => n,
+        Err(SocketTransportError::WouldBlock) => return Ok(Some(Value::Int(IO_WOULD_BLOCK))),
+        Err(err) => return Err(map_socket_error(err)),
+    };
     if written > clamped {
         return Err(NativeFault::Guest(ClassId::IoException));
     }

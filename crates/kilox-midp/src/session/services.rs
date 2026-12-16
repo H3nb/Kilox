@@ -3,19 +3,20 @@
 #[allow(unused_imports)]
 use crate::profile::extensions::*;
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 
 use crate::records::SessionRecords;
 use kilox_host::{
-    HttpRequest, HttpResponse, HttpTransport, HttpTransportError, InputEvent, PlatformRequest,
-    PlatformRequestDisposition, PlatformRequestPolicy, RecordStorage, SocketPermission,
-    SocketTransport,
+    HttpPollResult, HttpRequest, HttpRequestHandle, HttpResponse, HttpTransport,
+    HttpTransportError, InputEvent, PlatformRequest, PlatformRequestDisposition,
+    PlatformRequestPolicy, RecordStorage, SocketPermission, SocketTransport,
 };
 
 use crate::archive::{ArchiveError, PackageArchive};
 use crate::descriptor::AppProperties;
 use crate::execution::{
-    ExecutionError, MidletNotification, SessionCallOutcome, SessionService, SessionServiceHandler,
-    MAX_VIRTUAL_NANOS,
+    ExecutionError, MidletNotification, ObjectId, SessionCallOutcome, SessionService,
+    SessionServiceHandler, MAX_VIRTUAL_NANOS,
 };
 use crate::surface::{Point, Rect, Surface};
 
@@ -53,6 +54,7 @@ pub(super) struct ServiceState<'a, 'jar, 'transport> {
     pub(super) timeline: &'a mut SessionTimeline,
     pub(super) wall_clock: Option<WallClock>,
     pub(super) http_transport: Option<&'transport mut (dyn HttpTransport + Send + 'static)>,
+    pub(super) pending_http: &'a mut BTreeMap<ObjectId, HttpRequestHandle>,
     pub(super) socket_transport: Option<&'transport mut (dyn SocketTransport + 'static)>,
     pub(super) platform_request_policy: Option<&'a (dyn PlatformRequestPolicy + Send + 'static)>,
     pub(super) device_feedback: Option<&'a (dyn kilox_host::DeviceFeedback + 'static)>,
@@ -231,6 +233,59 @@ impl SessionServiceHandler for ServiceState<'_, '_, '_> {
             .as_deref_mut()
             .ok_or(HttpTransportError::Denied)?
             .perform(request)
+    }
+
+    fn http_supports_async(&self) -> bool {
+        self.http_transport
+            .as_deref()
+            .is_some_and(HttpTransport::supports_async)
+    }
+
+    fn http_start(
+        &mut self,
+        connection: ObjectId,
+        request: &HttpRequest,
+    ) -> Result<(), HttpTransportError> {
+        let transport = self
+            .http_transport
+            .as_deref_mut()
+            .ok_or(HttpTransportError::Denied)?;
+        let handle = transport.start(request)?;
+        if let Some(previous) = self.pending_http.insert(connection, handle) {
+            transport.cancel(previous);
+        }
+        Ok(())
+    }
+
+    fn http_poll(&mut self, connection: ObjectId) -> HttpPollResult {
+        let Some(&handle) = self.pending_http.get(&connection) else {
+            return HttpPollResult::Ready(Err(HttpTransportError::Failed));
+        };
+        let Some(transport) = self.http_transport.as_deref_mut() else {
+            self.pending_http.remove(&connection);
+            return HttpPollResult::Ready(Err(HttpTransportError::Denied));
+        };
+        match transport.poll(handle) {
+            HttpPollResult::Pending => HttpPollResult::Pending,
+            ready => {
+                self.pending_http.remove(&connection);
+                ready
+            }
+        }
+    }
+
+    fn http_cancel(&mut self, connection: ObjectId) {
+        if let Some(handle) = self.pending_http.remove(&connection) {
+            if let Some(transport) = self.http_transport.as_deref_mut() {
+                transport.cancel(handle);
+            }
+        }
+    }
+
+    fn http_transport_mut(&mut self) -> Option<&mut dyn HttpTransport> {
+        self.http_transport
+            .as_deref_mut()
+            .map(|t| t as &mut dyn HttpTransport)
     }
 
     fn http_supports_https(&self) -> Option<bool> {

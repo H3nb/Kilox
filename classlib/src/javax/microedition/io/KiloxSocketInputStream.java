@@ -24,11 +24,18 @@ final class KiloxSocketInputStream extends InputStream {
 
     public int read() throws IOException {
         ensureOpen();
-        int n = KiloxSocketConnection.nativeRead(handle, oneByte, 0, 1);
-        if (n <= 0) {
-            return -1;
+        while (true) {
+            int n = KiloxSocketConnection.nativeRead(handle, oneByte, 0, 1);
+            if (n == KiloxSocketConnection.IO_WOULD_BLOCK) {
+                KiloxSocketConnection.sleepShort();
+                ensureOpen();
+                continue;
+            }
+            if (n <= 0) {
+                return -1;
+            }
+            return oneByte[0] & 0xFF;
         }
-        return oneByte[0] & 0xFF;
     }
 
     public int read(byte[] b, int off, int len) throws IOException {
@@ -43,8 +50,15 @@ final class KiloxSocketInputStream extends InputStream {
             return 0;
         }
         int chunk = len > MAX_CHUNK ? MAX_CHUNK : len;
-        int n = KiloxSocketConnection.nativeRead(handle, b, off, chunk);
-        return n <= 0 ? -1 : n;
+        while (true) {
+            int n = KiloxSocketConnection.nativeRead(handle, b, off, chunk);
+            if (n == KiloxSocketConnection.IO_WOULD_BLOCK) {
+                KiloxSocketConnection.sleepShort();
+                ensureOpen();
+                continue;
+            }
+            return n <= 0 ? -1 : n;
+        }
     }
 
     public int available() throws IOException {
