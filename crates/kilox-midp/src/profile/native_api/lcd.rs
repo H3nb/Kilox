@@ -42,43 +42,56 @@ pub fn graphics_state_mut_at(machine: &mut IntMachine, index: usize) -> Option<&
     Some(&mut machine.profile_graphics_mut(id)?.state)
 }
 
-pub fn with_screen_shape(
+pub fn with_shape(
     machine: &mut IntMachine,
     graphics_index: usize,
     shape: Shape2d,
     argb: u32,
 ) -> Result<bool, NativeFault> {
     let graphics_id = machine.objects[graphics_index].id;
-    if !machine
+    let target = machine
         .profile_graphics(graphics_id)
-        .is_some_and(|graphics| matches!(graphics.target, GraphicsTarget::Screen { .. }))
-    {
-        return Ok(false);
-    }
-    let graphics_slot =
-        match crate::profile::vm::profile_handle(&machine.objects[graphics_index].body) {
-            Some((crate::profile::vm::TAG_GRAPHICS, slot)) => slot,
-            _ => return Err(ExecutionError::InvalidHeapState.into()),
-        };
-    let profile = machine
-        .profile
-        .midp_mut()
-        .ok_or(ExecutionError::InvalidHeapState)?;
-    let graphics = profile
-        .arena
-        .graphics_mut(graphics_slot)
-        .ok_or(ExecutionError::InvalidHeapState)?;
-    profile
-        .ui
-        .as_mut()
         .ok_or(ExecutionError::InvalidHeapState)?
-        .draw_screen_shape(
-            profile.renderer_3d.as_deref_mut(),
-            &mut graphics.state,
-            shape,
-            Some(argb),
-        )?;
-    Ok(true)
+        .target
+        .clone();
+    match target {
+        GraphicsTarget::Screen { .. } => {
+            let graphics_slot =
+                match crate::profile::vm::profile_handle(&machine.objects[graphics_index].body) {
+                    Some((crate::profile::vm::TAG_GRAPHICS, slot)) => slot,
+                    _ => return Err(ExecutionError::InvalidHeapState.into()),
+                };
+            let profile = machine
+                .profile
+                .midp_mut()
+                .ok_or(ExecutionError::InvalidHeapState)?;
+            let graphics = profile
+                .arena
+                .graphics_mut(graphics_slot)
+                .ok_or(ExecutionError::InvalidHeapState)?;
+            profile
+                .ui
+                .as_mut()
+                .ok_or(ExecutionError::InvalidHeapState)?
+                .draw_screen_shape(
+                    profile.renderer_3d.as_deref_mut(),
+                    &mut graphics.state,
+                    shape,
+                    Some(argb),
+                )?;
+            Ok(true)
+        }
+        GraphicsTarget::Image(target_id) => {
+            let target_idx =
+                machine.lcdui_index(Value::Object(target_id), machine.midp_id(MidpClass::Image))?;
+            let state_copy = machine
+                .profile_graphics(graphics_id)
+                .ok_or(ExecutionError::InvalidHeapState)?
+                .state
+                .clone();
+            machine.try_draw_image_shape_hd(target_idx, target_id, &state_copy, shape, Some(argb))
+        }
+    }
 }
 
 pub fn with_image_blit(

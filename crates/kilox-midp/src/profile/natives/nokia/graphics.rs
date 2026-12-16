@@ -147,7 +147,7 @@ pub(in crate::profile::natives) fn draw_triangle(
     } else {
         kilox_host::Shape2d::DrawTriangle([a, b, c])
     };
-    if lcd::with_screen_shape(machine, g_idx, shape, argb)? {
+    if lcd::with_shape(machine, g_idx, shape, argb)? {
         return Ok(None);
     }
     with_graphics(machine, g_idx, false, |graphics| {
