@@ -128,11 +128,31 @@ public abstract class Node extends Transformable {
             transform.setIdentity();
             return true;
         }
-        // Compute transforms from both nodes to their roots; fail if roots differ.
+        // Fast descendant path: walk up from this to target without traversing to root or inverting.
+        Node probe = this.parent;
+        while (probe != null && probe != target) {
+            probe = probe.parent;
+        }
+        if (probe == target) {
+            this.getCompositeTransform(transform);
+            Node cur = this.parent;
+            if (cur != target) {
+                Transform local = new Transform();
+                while (cur != target) {
+                    cur.getCompositeTransform(local);
+                    local.postMultiply(transform);
+                    transform.set(local);
+                    cur = cur.parent;
+                }
+            }
+            return true;
+        }
+        // General fallback: compute transforms from both nodes to their roots; fail if roots differ.
         Transform toRoot = new Transform();
-        Node rootA = accumulateToRoot(this, toRoot);
+        Transform local = new Transform();
+        Node rootA = accumulateToRoot(this, toRoot, local);
         Transform targetToRoot = new Transform();
-        Node rootB = accumulateToRoot(target, targetToRoot);
+        Node rootB = accumulateToRoot(target, targetToRoot, local);
         if (rootA != rootB) {
             return false;
         }
@@ -142,10 +162,33 @@ public abstract class Node extends Transformable {
         return true;
     }
 
-    private static Node accumulateToRoot(Node node, Transform out) {
+    /** Zero-allocation descendant fast path used by SkinnedMesh skeletal evaluation. */
+    boolean getDescendantTransformTo(Node ancestor, Transform out, Transform scratchLocal) {
+        if (this == ancestor) {
+            out.setIdentity();
+            return true;
+        }
+        Node probe = this.parent;
+        while (probe != null && probe != ancestor) {
+            probe = probe.parent;
+        }
+        if (probe != ancestor) {
+            return false;
+        }
+        this.getCompositeTransform(out);
+        Node cur = this.parent;
+        while (cur != ancestor) {
+            cur.getCompositeTransform(scratchLocal);
+            scratchLocal.postMultiply(out);
+            out.set(scratchLocal);
+            cur = cur.parent;
+        }
+        return true;
+    }
+
+    private static Node accumulateToRoot(Node node, Transform out, Transform local) {
         out.setIdentity();
         Node cur = node;
-        Transform local = new Transform();
         while (cur.parent != null) {
             cur.getCompositeTransform(local);
             local.postMultiply(out);

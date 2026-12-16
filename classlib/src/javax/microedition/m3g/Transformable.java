@@ -212,10 +212,47 @@ public abstract class Transformable extends Object3D {
                 setScale(values[0], values[0], values[0]);
             }
         } else if (property == AnimationTrack.ORIENTATION && values.length >= 4) {
-            // Convert unit quaternion (qx, qy, qz, qw) to axis-angle orientation.
-            Transform r = new Transform();
-            r.postRotateQuat(values[0], values[1], values[2], values[3]);
-            extractAxisAngle(r);
+            // Convert quaternion (qx, qy, qz, qw) directly to axis-angle without allocating a Transform.
+            double qx = values[0];
+            double qy = values[1];
+            double qz = values[2];
+            double qw = values[3];
+            double len = Math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
+            if (len == 0.0) {
+                rotAngle = 0.0f;
+                rotX = 0.0f;
+                rotY = 0.0f;
+                rotZ = 1.0f;
+                return;
+            }
+            double invLen = 1.0 / len;
+            double x = qx * invLen;
+            double y = qy * invLen;
+            double z = qz * invLen;
+            double w = qw * invLen;
+            if (w < 0.0) {
+                x = -x;
+                y = -y;
+                z = -z;
+                w = -w;
+            }
+            double sinHalf = Math.sqrt(x * x + y * y + z * z);
+            if (sinHalf < 1e-7) {
+                rotAngle = 0.0f;
+                rotX = 0.0f;
+                rotY = 0.0f;
+                rotZ = 1.0f;
+            } else {
+                // Keep acosApprox away from cos'(0)=0 by switching to pi/2 - acos(sin) for small angles.
+                double halfRad = w > 0.7071067811865476
+                    ? (Math.PI * 0.5 - acosApprox(sinHalf))
+                    : acosApprox(w);
+                double invSin = 1.0 / sinHalf;
+                rotAngle = (float) Math.toDegrees(2.0 * halfRad);
+                rotX = (float) (x * invSin);
+                rotY = (float) (y * invSin);
+                rotZ = (float) (z * invSin);
+            }
         }
     }
 }

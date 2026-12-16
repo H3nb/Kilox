@@ -45,6 +45,9 @@ public class Graphics3D {
     private final Transform scratchModelView = new Transform();
     private final Transform scratchTexTransform = new Transform();
     private final float[] scratchVec = new float[4];
+    private final VertexArray[] scratchUvArrs = new VertexArray[MAX_TEX_UNITS];
+    private int[] scratchTriIndices = new int[0];
+    private int lastTriIndexCount;
 
     private Graphics3D() {}
 
@@ -569,8 +572,15 @@ public class Graphics3D {
         if (triIndexCount <= 0) {
             return;
         }
-        int[] triIndices = new int[triIndexCount];
-        triangles.getIndices(triIndices);
+        if (scratchTriIndices.length < triIndexCount) {
+            scratchTriIndices = new int[triIndexCount];
+        } else if (triIndexCount < lastTriIndexCount) {
+            for (int i = triIndexCount; i < lastTriIndexCount; i++) {
+                scratchTriIndices[i] = -1;
+            }
+        }
+        lastTriIndexCount = triIndexCount;
+        triangles.getIndices(scratchTriIndices);
 
         PolygonMode pm = appearance.getPolygonMode();
         CompositingMode cm = appearance.getCompositingMode();
@@ -693,7 +703,7 @@ public class Graphics3D {
         }
 
         // Texture units [0..MAX_TEX_UNITS]
-        VertexArray[] uvArrs = new VertexArray[MAX_TEX_UNITS];
+        VertexArray[] uvArrs = scratchUvArrs;
         byte[] texture0 = null, texture1 = null;
         for (int u = 0; u < MAX_TEX_UNITS; u++) {
             int iBase = 15 + u * 13;
@@ -727,6 +737,7 @@ public class Graphics3D {
                 stateFloats[fBase + 22] = vertices.texBias[u][1];
                 stateFloats[fBase + 23] = vertices.texBias[u][2];
             } else {
+                uvArrs[u] = null;
                 stateInts[iBase] = 0;
             }
         }
@@ -797,18 +808,13 @@ public class Graphics3D {
         stateInts[14] = activeLights;
 
         nativeDrawBatch(
-            stateInts,
-            stateFloats,
-            posArr.byteValues,
-            posArr.shortValues,
-            normArr != null ? normArr.byteValues : null,
-            normArr != null ? normArr.shortValues : null,
+            stateInts, stateFloats,
+            posArr.byteValues, posArr.shortValues,
+            normArr != null ? normArr.byteValues : null, normArr != null ? normArr.shortValues : null,
             colBytes,
-            uvArrs[0] != null ? uvArrs[0].byteValues : null,
-            uvArrs[0] != null ? uvArrs[0].shortValues : null,
-            uvArrs[1] != null ? uvArrs[1].byteValues : null,
-            uvArrs[1] != null ? uvArrs[1].shortValues : null,
-            triIndices, texture0, texture1
+            uvArrs[0] != null ? uvArrs[0].byteValues : null, uvArrs[0] != null ? uvArrs[0].shortValues : null,
+            uvArrs[1] != null ? uvArrs[1].byteValues : null, uvArrs[1] != null ? uvArrs[1].shortValues : null,
+            scratchTriIndices, texture0, texture1
         );
     }
 
@@ -820,56 +826,22 @@ public class Graphics3D {
     }
 
     private static native void nativeBindTarget(
-        Graphics graphics,
-        int imgWidth,
-        int imgHeight,
-        int imgFormat,
-        byte[] imgPixels,
-        boolean depthBuffer,
-        int hints,
-        int[] outDims
+        Graphics graphics, int imgWidth, int imgHeight, int imgFormat, byte[] imgPixels,
+        boolean depthBuffer, int hints, int[] outDims
     );
 
-    private static native void nativeReleaseTarget(
-        Graphics graphics,
-        int imgFormat,
-        byte[] imgPixels
-    );
+    private static native void nativeReleaseTarget(Graphics graphics, int imgFormat, byte[] imgPixels);
 
     private static native void nativeClear(
-        int vpX,
-        int vpY,
-        int vpW,
-        int vpH,
-        boolean clearColor,
-        int argb,
-        boolean clearDepth,
-        int bgFormat,
-        int bgW,
-        int bgH,
-        byte[] bgPixels,
-        int cropX,
-        int cropY,
-        int cropW,
-        int cropH,
-        int modeX,
-        int modeY
+        int vpX, int vpY, int vpW, int vpH, boolean clearColor, int argb, boolean clearDepth,
+        int bgFormat, int bgW, int bgH, byte[] bgPixels,
+        int cropX, int cropY, int cropW, int cropH, int modeX, int modeY
     );
 
     private static native void nativeDrawBatch(
-        int[] stateInts,
-        float[] stateFloats,
-        byte[] posBytes,
-        short[] posShorts,
-        byte[] normBytes,
-        short[] normShorts,
-        byte[] colorBytes,
-        byte[] uv0Bytes,
-        short[] uv0Shorts,
-        byte[] uv1Bytes,
-        short[] uv1Shorts,
-        int[] triIndices,
-        byte[] texture0,
-        byte[] texture1
+        int[] stateInts, float[] stateFloats,
+        byte[] posBytes, short[] posShorts, byte[] normBytes, short[] normShorts, byte[] colorBytes,
+        byte[] uv0Bytes, short[] uv0Shorts, byte[] uv1Bytes, short[] uv1Shorts,
+        int[] triIndices, byte[] texture0, byte[] texture1
     );
 }

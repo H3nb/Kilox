@@ -58,7 +58,6 @@ LEGACY_TEST_CEILINGS: dict[str, int] = {
 # Frozen legacy ceilings for clean-room Java classlib sources (> 850).
 LEGACY_JAVA_CEILINGS: dict[str, int] = {
     "classlib/src/javax/microedition/m3g/Loader.java": 919,
-    "classlib/src/javax/microedition/m3g/Graphics3D.java": 875,
 }
 
 # Frozen legacy ceilings for Python helper scripts in tools/ (> 600).

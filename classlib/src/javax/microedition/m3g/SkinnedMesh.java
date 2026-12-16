@@ -9,7 +9,26 @@ public class SkinnedMesh extends Mesh {
     private int[] boneFirstVertex = new int[8];
     private int[] boneVertexCount = new int[8];
     private Transform[] invBindPoses = new Transform[8];
+    private int[] entryBoneIdx = new int[8];
     private int boneEntryCount;
+
+    private Node[] uniqueBones = new Node[8];
+    private int uniqueBoneCount;
+
+    // Reusable per-instance evaluation scratch & output cache (never aliased by duplicateImpl).
+    private Transform[] uniqueBoneMats;
+    private boolean[] uniqueBoneValid;
+    private final Transform scratchLocal = new Transform();
+    private final Transform scratchSkinMat = new Transform();
+    private final float[] scratchNm = new float[9];
+    private float[] accPos;
+    private float[] accNorm;
+    private float[] accWeight;
+    private VertexBuffer cachedOut;
+    private VertexArray cachedPosArr;
+    private VertexArray cachedNormArr;
+    private int cachedVertexCount;
+    private boolean cachedHasNormals;
 
     public SkinnedMesh(VertexBuffer vertices, IndexBuffer[] submeshes, Appearance[] appearances, Group skeleton) {
         super(vertices, submeshes, appearances);
@@ -102,22 +121,42 @@ public class SkinnedMesh extends Mesh {
             int[] nf = new int[next];
             int[] nc = new int[next];
             Transform[] ni = new Transform[next];
+            int[] nbi = new int[next];
             System.arraycopy(bones, 0, nb, 0, boneEntryCount);
             System.arraycopy(boneWeights, 0, nw, 0, boneEntryCount);
             System.arraycopy(boneFirstVertex, 0, nf, 0, boneEntryCount);
             System.arraycopy(boneVertexCount, 0, nc, 0, boneEntryCount);
             System.arraycopy(invBindPoses, 0, ni, 0, boneEntryCount);
+            System.arraycopy(entryBoneIdx, 0, nbi, 0, boneEntryCount);
             bones = nb;
             boneWeights = nw;
             boneFirstVertex = nf;
             boneVertexCount = nc;
             invBindPoses = ni;
+            entryBoneIdx = nbi;
+        }
+        int uIdx = -1;
+        for (int u = 0; u < uniqueBoneCount; u++) {
+            if (uniqueBones[u] == bone) {
+                uIdx = u;
+                break;
+            }
+        }
+        if (uIdx < 0) {
+            if (uniqueBoneCount == uniqueBones.length) {
+                Node[] nu = new Node[uniqueBones.length * 2];
+                System.arraycopy(uniqueBones, 0, nu, 0, uniqueBoneCount);
+                uniqueBones = nu;
+            }
+            uIdx = uniqueBoneCount++;
+            uniqueBones[uIdx] = bone;
         }
         bones[boneEntryCount] = bone;
         boneWeights[boneEntryCount] = weight;
         boneFirstVertex[boneEntryCount] = first;
         boneVertexCount[boneEntryCount] = count;
         invBindPoses[boneEntryCount] = new Transform(invBind);
+        entryBoneIdx[boneEntryCount] = uIdx;
         boneEntryCount++;
     }
 
@@ -226,51 +265,141 @@ public class SkinnedMesh extends Mesh {
         nm[8] = (m00 * m11 - m01 * m10) * invDet;
     }
 
+    private static boolean sameMatrix(Transform a, Transform b) {
+        if (a == b) {
+            return true;
+        }
+        if (a == null || b == null) {
+            return false;
+        }
+        float[] am = a.m;
+        float[] bm = b.m;
+        for (int k = 0; k < 16; k++) {
+            if (am[k] != bm[k]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /** Evaluates current skeletal pose into a renderable VertexBuffer. */
     VertexBuffer evaluateSkinnedBuffer() {
         if (boneEntryCount == 0 || vertices.positions == null) {
             return vertices;
         }
         int vCount = vertices.positions.vertexCount;
+        int vLen3 = vCount * 3;
         boolean hasNormals = vertices.normals != null && vertices.normals.vertexCount >= vCount;
-        float[] accPos = new float[vCount * 3];
-        float[] accNorm = hasNormals ? new float[vCount * 3] : null;
-        float[] accWeight = new float[vCount];
 
-        Transform boneToMesh = new Transform();
-        Transform skinMat = new Transform();
-        float[] pt = new float[4];
-        float[] nm = hasNormals ? new float[9] : null;
+        if (uniqueBoneMats == null || uniqueBoneMats.length < uniqueBoneCount) {
+            Transform[] prev = uniqueBoneMats;
+            uniqueBoneMats = new Transform[uniqueBoneCount];
+            uniqueBoneValid = new boolean[uniqueBoneCount];
+            if (prev != null) {
+                System.arraycopy(prev, 0, uniqueBoneMats, 0, prev.length);
+            }
+        }
+        for (int u = 0; u < uniqueBoneCount; u++) {
+            Transform mat = uniqueBoneMats[u];
+            if (mat == null) {
+                mat = new Transform();
+                uniqueBoneMats[u] = mat;
+            }
+            Node bone = uniqueBones[u];
+            boolean ok = bone.getDescendantTransformTo(this, mat, scratchLocal);
+            if (!ok) {
+                ok = bone.getTransformTo(this, mat);
+            }
+            uniqueBoneValid[u] = ok;
+        }
+
+        if (accPos == null || accPos.length < vLen3) {
+            accPos = new float[vLen3];
+            accWeight = new float[vCount];
+        } else {
+            for (int i = 0; i < vLen3; i++) accPos[i] = 0.0f;
+            for (int i = 0; i < vCount; i++) accWeight[i] = 0.0f;
+        }
+        if (hasNormals) {
+            if (accNorm == null || accNorm.length < vLen3) {
+                accNorm = new float[vLen3];
+            } else {
+                for (int i = 0; i < vLen3; i++) accNorm[i] = 0.0f;
+            }
+        }
+
+        byte[] posBytes = vertices.positions.byteValues;
+        short[] posShorts = vertices.positions.shortValues;
+        float posScale = vertices.posScale;
+        float posBiasX = vertices.posBias[0];
+        float posBiasY = vertices.posBias[1];
+        float posBiasZ = vertices.posBias[2];
+        byte[] normBytes = hasNormals ? vertices.normals.byteValues : null;
+        short[] normShorts = hasNormals ? vertices.normals.shortValues : null;
+
+        float[] sm = scratchSkinMat.m;
+        float[] nm = scratchNm;
+        int prevBoneIdx = -1;
+        Transform prevInvBind = null;
 
         for (int i = 0; i < boneEntryCount; i++) {
-            if (!bones[i].getTransformTo(this, boneToMesh)) {
+            int bIdx = entryBoneIdx[i];
+            if (!uniqueBoneValid[bIdx]) {
                 continue;
             }
-            skinMat.set(boneToMesh);
-            skinMat.postMultiply(invBindPoses[i]);
+            Transform invBind = invBindPoses[i];
+            if (bIdx != prevBoneIdx || !sameMatrix(invBind, prevInvBind)) {
+                scratchSkinMat.set(uniqueBoneMats[bIdx]);
+                scratchSkinMat.postMultiply(invBind);
+                if (hasNormals) {
+                    computeNormalMatrix3x3(sm, nm);
+                }
+                prevBoneIdx = bIdx;
+                prevInvBind = invBind;
+            }
+            float m0 = sm[0], m1 = sm[1], m2 = sm[2], m3 = sm[3];
+            float m4 = sm[4], m5 = sm[5], m6 = sm[6], m7 = sm[7];
+            float m8 = sm[8], m9 = sm[9], m10 = sm[10], m11 = sm[11];
+            float nm0 = 0.0f, nm1 = 0.0f, nm2 = 0.0f;
+            float nm3 = 0.0f, nm4 = 0.0f, nm5 = 0.0f;
+            float nm6 = 0.0f, nm7 = 0.0f, nm8 = 0.0f;
             if (hasNormals) {
-                computeNormalMatrix3x3(skinMat.m, nm);
+                nm0 = nm[0]; nm1 = nm[1]; nm2 = nm[2];
+                nm3 = nm[3]; nm4 = nm[4]; nm5 = nm[5];
+                nm6 = nm[6]; nm7 = nm[7]; nm8 = nm[8];
             }
             float w = (float) boneWeights[i];
             int first = boneFirstVertex[i];
             int end = Math.min(vCount, first + boneVertexCount[i]);
             for (int v = first; v < end; v++) {
-                pt[0] = vertices.positions.getComponentAsFloat(v, 0) * vertices.posScale + vertices.posBias[0];
-                pt[1] = vertices.positions.getComponentAsFloat(v, 1) * vertices.posScale + vertices.posBias[1];
-                pt[2] = vertices.positions.getComponentAsFloat(v, 2) * vertices.posScale + vertices.posBias[2];
-                pt[3] = 1.0f;
-                skinMat.transform(pt);
                 int o = v * 3;
-                accPos[o] += pt[0] * w;
-                accPos[o + 1] += pt[1] * w;
-                accPos[o + 2] += pt[2] * w;
+                float px, py, pz;
+                if (posBytes != null) {
+                    px = posBytes[o] * posScale + posBiasX;
+                    py = posBytes[o + 1] * posScale + posBiasY;
+                    pz = posBytes[o + 2] * posScale + posBiasZ;
+                } else {
+                    px = posShorts[o] * posScale + posBiasX;
+                    py = posShorts[o + 1] * posScale + posBiasY;
+                    pz = posShorts[o + 2] * posScale + posBiasZ;
+                }
+                accPos[o]     += (m0 * px + m1 * py + m2 * pz + m3) * w;
+                accPos[o + 1] += (m4 * px + m5 * py + m6 * pz + m7) * w;
+                accPos[o + 2] += (m8 * px + m9 * py + m10 * pz + m11) * w;
                 if (hasNormals) {
-                    float nx = vertices.normals.getComponentAsFloat(v, 0);
-                    float ny = vertices.normals.getComponentAsFloat(v, 1);
-                    float nz = vertices.normals.getComponentAsFloat(v, 2);
-                    accNorm[o] += (nm[0] * nx + nm[1] * ny + nm[2] * nz) * w;
-                    accNorm[o + 1] += (nm[3] * nx + nm[4] * ny + nm[5] * nz) * w;
-                    accNorm[o + 2] += (nm[6] * nx + nm[7] * ny + nm[8] * nz) * w;
+                    float nx, ny, nz;
+                    if (normBytes != null) {
+                        nx = normBytes[o];
+                        ny = normBytes[o + 1];
+                        nz = normBytes[o + 2];
+                    } else {
+                        nx = normShorts[o];
+                        ny = normShorts[o + 1];
+                        nz = normShorts[o + 2];
+                    }
+                    accNorm[o]     += (nm0 * nx + nm1 * ny + nm2 * nz) * w;
+                    accNorm[o + 1] += (nm3 * nx + nm4 * ny + nm5 * nz) * w;
+                    accNorm[o + 2] += (nm6 * nx + nm7 * ny + nm8 * nz) * w;
                 }
                 accWeight[v] += w;
             }
@@ -280,38 +409,74 @@ public class SkinnedMesh extends Mesh {
         float maxAbs = 0.001f;
         for (int v = 0; v < vCount; v++) {
             int o = v * 3;
-            if (accWeight[v] > 0.0f) {
-                float inv = 1.0f / accWeight[v];
+            float aw = accWeight[v];
+            if (aw > 0.0f) {
+                float inv = 1.0f / aw;
                 accPos[o] *= inv;
                 accPos[o + 1] *= inv;
                 accPos[o + 2] *= inv;
+            } else if (posBytes != null) {
+                accPos[o] = posBytes[o] * posScale + posBiasX;
+                accPos[o + 1] = posBytes[o + 1] * posScale + posBiasY;
+                accPos[o + 2] = posBytes[o + 2] * posScale + posBiasZ;
             } else {
-                accPos[o] = vertices.positions.getComponentAsFloat(v, 0) * vertices.posScale + vertices.posBias[0];
-                accPos[o + 1] = vertices.positions.getComponentAsFloat(v, 1) * vertices.posScale + vertices.posBias[1];
-                accPos[o + 2] = vertices.positions.getComponentAsFloat(v, 2) * vertices.posScale + vertices.posBias[2];
+                accPos[o] = posShorts[o] * posScale + posBiasX;
+                accPos[o + 1] = posShorts[o + 1] * posScale + posBiasY;
+                accPos[o + 2] = posShorts[o + 2] * posScale + posBiasZ;
             }
-            maxAbs = Math.max(maxAbs, Math.abs(accPos[o]));
-            maxAbs = Math.max(maxAbs, Math.abs(accPos[o + 1]));
-            maxAbs = Math.max(maxAbs, Math.abs(accPos[o + 2]));
+            float ax = accPos[o];
+            float ay = accPos[o + 1];
+            float az = accPos[o + 2];
+            if (ax < 0.0f) ax = -ax;
+            if (ay < 0.0f) ay = -ay;
+            if (az < 0.0f) az = -az;
+            if (ax > maxAbs) maxAbs = ax;
+            if (ay > maxAbs) maxAbs = ay;
+            if (az > maxAbs) maxAbs = az;
+        }
+
+        if (cachedOut == null || cachedVertexCount != vCount || cachedHasNormals != hasNormals) {
+            cachedOut = new VertexBuffer();
+            cachedPosArr = new VertexArray(vCount, 3, 2);
+            cachedOut.positions = cachedPosArr;
+            if (hasNormals) {
+                cachedNormArr = new VertexArray(vCount, 3, 1);
+                cachedOut.normals = cachedNormArr;
+            } else {
+                cachedNormArr = null;
+                cachedOut.normals = null;
+            }
+            cachedVertexCount = vCount;
+            cachedHasNormals = hasNormals;
         }
 
         float scale = maxAbs / 32767.0f;
         float invScale = 1.0f / scale;
-        short[] packed = new short[vCount * 3];
-        for (int i = 0; i < packed.length; i++) {
+        short[] packed = cachedPosArr.shortValues;
+        for (int i = 0; i < vLen3; i++) {
             int q = (int) Math.floor(accPos[i] * invScale + 0.5f);
             if (q < -32767) q = -32767;
-            if (q > 32767) q = 32767;
+            else if (q > 32767) q = 32767;
             packed[i] = (short) q;
         }
+        cachedOut.posScale = scale;
+        cachedOut.posBias[0] = 0.0f;
+        cachedOut.posBias[1] = 0.0f;
+        cachedOut.posBias[2] = 0.0f;
 
-        VertexArray skinnedPos = new VertexArray(vCount, 3, 2);
-        skinnedPos.set(0, vCount, packed);
+        // Sync non-skinned attributes from source VertexBuffer without allocating a duplicate.
+        cachedOut.defaultColor = vertices.defaultColor;
+        cachedOut.colors = vertices.colors;
+        for (int t = 0; t < VertexBuffer.MAX_TEX_UNITS; t++) {
+            cachedOut.texCoords[t] = vertices.texCoords[t];
+            cachedOut.texScale[t] = vertices.texScale[t];
+            cachedOut.texBias[t][0] = vertices.texBias[t][0];
+            cachedOut.texBias[t][1] = vertices.texBias[t][1];
+            cachedOut.texBias[t][2] = vertices.texBias[t][2];
+        }
 
-        VertexBuffer out = (VertexBuffer) vertices.duplicate();
-        out.setPositions(skinnedPos, scale, null);
         if (hasNormals) {
-            byte[] packedNorm = new byte[vCount * 3];
+            byte[] packedNorm = cachedNormArr.byteValues;
             for (int v = 0; v < vCount; v++) {
                 int o = v * 3;
                 float nx, ny, nz;
@@ -319,10 +484,14 @@ public class SkinnedMesh extends Mesh {
                     nx = accNorm[o];
                     ny = accNorm[o + 1];
                     nz = accNorm[o + 2];
+                } else if (normBytes != null) {
+                    nx = normBytes[o];
+                    ny = normBytes[o + 1];
+                    nz = normBytes[o + 2];
                 } else {
-                    nx = vertices.normals.getComponentAsFloat(v, 0);
-                    ny = vertices.normals.getComponentAsFloat(v, 1);
-                    nz = vertices.normals.getComponentAsFloat(v, 2);
+                    nx = normShorts[o];
+                    ny = normShorts[o + 1];
+                    nz = normShorts[o + 2];
                 }
                 double len = Math.sqrt((double) nx * nx + (double) ny * ny + (double) nz * nz);
                 if (len > 1e-12) {
@@ -336,12 +505,13 @@ public class SkinnedMesh extends Mesh {
                     packedNorm[o] = (byte) qx;
                     packedNorm[o + 1] = (byte) qy;
                     packedNorm[o + 2] = (byte) qz;
+                } else {
+                    packedNorm[o] = 0;
+                    packedNorm[o + 1] = 0;
+                    packedNorm[o + 2] = 0;
                 }
             }
-            VertexArray skinnedNorm = new VertexArray(vCount, 3, 1);
-            skinnedNorm.set(0, vCount, packedNorm);
-            out.setNormals(skinnedNorm);
         }
-        return out;
+        return cachedOut;
     }
 }

@@ -58,52 +58,57 @@ public class Transform {
 
     public void invert() {
         float[] a = this.m;
-        float[] inv = new float[16];
+        float a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3];
+        float a4 = a[4], a5 = a[5], a6 = a[6], a7 = a[7];
+        float a8 = a[8], a9 = a[9], a10 = a[10], a11 = a[11];
+        float a12 = a[12], a13 = a[13], a14 = a[14], a15 = a[15];
 
-        inv[0] = a[5] * a[10] * a[15] - a[5] * a[11] * a[14] - a[9] * a[6] * a[15]
-            + a[9] * a[7] * a[14] + a[13] * a[6] * a[11] - a[13] * a[7] * a[10];
-        inv[4] = -a[4] * a[10] * a[15] + a[4] * a[11] * a[14] + a[8] * a[6] * a[15]
-            - a[8] * a[7] * a[14] - a[12] * a[6] * a[11] + a[12] * a[7] * a[10];
-        inv[8] = a[4] * a[9] * a[15] - a[4] * a[11] * a[13] - a[8] * a[5] * a[15]
-            + a[8] * a[7] * a[13] + a[12] * a[5] * a[11] - a[12] * a[7] * a[9];
-        inv[12] = -a[4] * a[9] * a[14] + a[4] * a[10] * a[13] + a[8] * a[5] * a[14]
-            - a[8] * a[6] * a[13] - a[12] * a[5] * a[10] + a[12] * a[6] * a[9];
+        float c00 = a5 * a10 * a15 - a5 * a11 * a14 - a9 * a6 * a15
+            + a9 * a7 * a14 + a13 * a6 * a11 - a13 * a7 * a10;
+        float c10 = -a4 * a10 * a15 + a4 * a11 * a14 + a8 * a6 * a15
+            - a8 * a7 * a14 - a12 * a6 * a11 + a12 * a7 * a10;
+        float c20 = a4 * a9 * a15 - a4 * a11 * a13 - a8 * a5 * a15
+            + a8 * a7 * a13 + a12 * a5 * a11 - a12 * a7 * a9;
+        float c30 = -a4 * a9 * a14 + a4 * a10 * a13 + a8 * a5 * a14
+            - a8 * a6 * a13 - a12 * a5 * a10 + a12 * a6 * a9;
 
-        inv[1] = -a[1] * a[10] * a[15] + a[1] * a[11] * a[14] + a[9] * a[2] * a[15]
-            - a[9] * a[3] * a[14] - a[13] * a[2] * a[11] + a[13] * a[3] * a[10];
-        inv[5] = a[0] * a[10] * a[15] - a[0] * a[11] * a[14] - a[8] * a[2] * a[15]
-            + a[8] * a[3] * a[14] + a[12] * a[2] * a[11] - a[12] * a[3] * a[10];
-        inv[9] = -a[0] * a[9] * a[15] + a[0] * a[11] * a[13] + a[8] * a[1] * a[15]
-            - a[8] * a[3] * a[13] - a[12] * a[1] * a[11] + a[12] * a[3] * a[9];
-        inv[13] = a[0] * a[9] * a[14] - a[0] * a[10] * a[13] - a[8] * a[1] * a[14]
-            + a[8] * a[2] * a[13] + a[12] * a[1] * a[10] - a[12] * a[2] * a[9];
-
-        inv[2] = a[1] * a[6] * a[15] - a[1] * a[7] * a[14] - a[5] * a[2] * a[15]
-            + a[5] * a[3] * a[14] + a[13] * a[2] * a[7] - a[13] * a[3] * a[6];
-        inv[6] = -a[0] * a[6] * a[15] + a[0] * a[7] * a[14] + a[4] * a[2] * a[15]
-            - a[4] * a[3] * a[14] - a[12] * a[2] * a[7] + a[12] * a[3] * a[6];
-        inv[10] = a[0] * a[5] * a[15] - a[0] * a[7] * a[13] - a[4] * a[1] * a[15]
-            + a[4] * a[3] * a[13] + a[12] * a[1] * a[7] - a[12] * a[3] * a[5];
-        inv[14] = -a[0] * a[5] * a[14] + a[0] * a[6] * a[13] + a[4] * a[1] * a[14]
-            - a[4] * a[2] * a[13] - a[12] * a[1] * a[6] + a[12] * a[2] * a[5];
-
-        inv[3] = -a[1] * a[6] * a[11] + a[1] * a[7] * a[10] + a[5] * a[2] * a[11]
-            - a[5] * a[3] * a[10] - a[9] * a[2] * a[7] + a[9] * a[3] * a[6];
-        inv[7] = a[0] * a[6] * a[11] - a[0] * a[7] * a[10] - a[4] * a[2] * a[11]
-            + a[4] * a[3] * a[10] + a[8] * a[2] * a[7] - a[8] * a[3] * a[6];
-        inv[11] = -a[0] * a[5] * a[11] + a[0] * a[7] * a[9] + a[4] * a[1] * a[11]
-            - a[4] * a[3] * a[9] - a[8] * a[1] * a[7] + a[8] * a[3] * a[5];
-        inv[15] = a[0] * a[5] * a[10] - a[0] * a[6] * a[9] - a[4] * a[1] * a[10]
-            + a[4] * a[2] * a[9] + a[8] * a[1] * a[6] - a[8] * a[2] * a[5];
-
-        float det = a[0] * inv[0] + a[1] * inv[4] + a[2] * inv[8] + a[3] * inv[12];
+        float det = a0 * c00 + a1 * c10 + a2 * c20 + a3 * c30;
         if (det == 0.0f) {
             throw new ArithmeticException();
         }
+
+        float c01 = -a1 * a10 * a15 + a1 * a11 * a14 + a9 * a2 * a15
+            - a9 * a3 * a14 - a13 * a2 * a11 + a13 * a3 * a10;
+        float c11 = a0 * a10 * a15 - a0 * a11 * a14 - a8 * a2 * a15
+            + a8 * a3 * a14 + a12 * a2 * a11 - a12 * a3 * a10;
+        float c21 = -a0 * a9 * a15 + a0 * a11 * a13 + a8 * a1 * a15
+            - a8 * a3 * a13 - a12 * a1 * a11 + a12 * a3 * a9;
+        float c31 = a0 * a9 * a14 - a0 * a10 * a13 - a8 * a1 * a14
+            + a8 * a2 * a13 + a12 * a1 * a10 - a12 * a2 * a9;
+
+        float c02 = a1 * a6 * a15 - a1 * a7 * a14 - a5 * a2 * a15
+            + a5 * a3 * a14 + a13 * a2 * a7 - a13 * a3 * a6;
+        float c12 = -a0 * a6 * a15 + a0 * a7 * a14 + a4 * a2 * a15
+            - a4 * a3 * a14 - a12 * a2 * a7 + a12 * a3 * a6;
+        float c22 = a0 * a5 * a15 - a0 * a7 * a13 - a4 * a1 * a15
+            + a4 * a3 * a13 + a12 * a1 * a7 - a12 * a3 * a5;
+        float c32 = -a0 * a5 * a14 + a0 * a6 * a13 + a4 * a1 * a14
+            - a4 * a2 * a13 - a12 * a1 * a6 + a12 * a2 * a5;
+
+        float c03 = -a1 * a6 * a11 + a1 * a7 * a10 + a5 * a2 * a11
+            - a5 * a3 * a10 - a9 * a2 * a7 + a9 * a3 * a6;
+        float c13 = a0 * a6 * a11 - a0 * a7 * a10 - a4 * a2 * a11
+            + a4 * a3 * a10 + a8 * a2 * a7 - a8 * a3 * a6;
+        float c23 = -a0 * a5 * a11 + a0 * a7 * a9 + a4 * a1 * a11
+            - a4 * a3 * a9 - a8 * a1 * a7 + a8 * a3 * a5;
+        float c33 = a0 * a5 * a10 - a0 * a6 * a9 - a4 * a1 * a10
+            + a4 * a2 * a9 + a8 * a1 * a6 - a8 * a2 * a5;
+
         float invDet = 1.0f / det;
-        for (int i = 0; i < 16; i++) {
-            a[i] = inv[i] * invDet;
-        }
+        a[0] = c00 * invDet;  a[1] = c01 * invDet;  a[2] = c02 * invDet;  a[3] = c03 * invDet;
+        a[4] = c10 * invDet;  a[5] = c11 * invDet;  a[6] = c12 * invDet;  a[7] = c13 * invDet;
+        a[8] = c20 * invDet;  a[9] = c21 * invDet;  a[10] = c22 * invDet; a[11] = c23 * invDet;
+        a[12] = c30 * invDet; a[13] = c31 * invDet; a[14] = c32 * invDet; a[15] = c33 * invDet;
     }
 
     public void transpose() {
@@ -126,18 +131,54 @@ public class Transform {
     }
 
     void postMultiplyRaw(float[] rhs) {
-        float[] res = new float[16];
-        for (int r = 0; r < 4; r++) {
-            int rowOff = r * 4;
-            float a0 = m[rowOff];
-            float a1 = m[rowOff + 1];
-            float a2 = m[rowOff + 2];
-            float a3 = m[rowOff + 3];
-            for (int c = 0; c < 4; c++) {
-                res[rowOff + c] = a0 * rhs[c] + a1 * rhs[4 + c] + a2 * rhs[8 + c] + a3 * rhs[12 + c];
-            }
+        float[] a = this.m;
+        float b0 = rhs[0], b1 = rhs[1], b2 = rhs[2], b3 = rhs[3];
+        float b4 = rhs[4], b5 = rhs[5], b6 = rhs[6], b7 = rhs[7];
+        float b8 = rhs[8], b9 = rhs[9], b10 = rhs[10], b11 = rhs[11];
+        float b12 = rhs[12], b13 = rhs[13], b14 = rhs[14], b15 = rhs[15];
+
+        float a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3];
+        float r0 = a0 * b0 + a1 * b4 + a2 * b8 + a3 * b12;
+        float r1 = a0 * b1 + a1 * b5 + a2 * b9 + a3 * b13;
+        float r2 = a0 * b2 + a1 * b6 + a2 * b10 + a3 * b14;
+        float r3 = a0 * b3 + a1 * b7 + a2 * b11 + a3 * b15;
+
+        a0 = a[4]; a1 = a[5]; a2 = a[6]; a3 = a[7];
+        float r4 = a0 * b0 + a1 * b4 + a2 * b8 + a3 * b12;
+        float r5 = a0 * b1 + a1 * b5 + a2 * b9 + a3 * b13;
+        float r6 = a0 * b2 + a1 * b6 + a2 * b10 + a3 * b14;
+        float r7 = a0 * b3 + a1 * b7 + a2 * b11 + a3 * b15;
+
+        a0 = a[8]; a1 = a[9]; a2 = a[10]; a3 = a[11];
+        float r8 = a0 * b0 + a1 * b4 + a2 * b8 + a3 * b12;
+        float r9 = a0 * b1 + a1 * b5 + a2 * b9 + a3 * b13;
+        float r10 = a0 * b2 + a1 * b6 + a2 * b10 + a3 * b14;
+        float r11 = a0 * b3 + a1 * b7 + a2 * b11 + a3 * b15;
+
+        a0 = a[12]; a1 = a[13]; a2 = a[14]; a3 = a[15];
+        float r12 = a0 * b0 + a1 * b4 + a2 * b8 + a3 * b12;
+        float r13 = a0 * b1 + a1 * b5 + a2 * b9 + a3 * b13;
+        float r14 = a0 * b2 + a1 * b6 + a2 * b10 + a3 * b14;
+        float r15 = a0 * b3 + a1 * b7 + a2 * b11 + a3 * b15;
+
+        a[0] = r0;   a[1] = r1;   a[2] = r2;   a[3] = r3;
+        a[4] = r4;   a[5] = r5;   a[6] = r6;   a[7] = r7;
+        a[8] = r8;   a[9] = r9;   a[10] = r10; a[11] = r11;
+        a[12] = r12; a[13] = r13; a[14] = r14; a[15] = r15;
+    }
+
+    private void postMultiply3x3(
+        float r00, float r01, float r02,
+        float r10, float r11, float r12,
+        float r20, float r21, float r22
+    ) {
+        float[] a = this.m;
+        for (int o = 0; o < 16; o += 4) {
+            float a0 = a[o], a1 = a[o + 1], a2 = a[o + 2];
+            a[o]     = a0 * r00 + a1 * r10 + a2 * r20;
+            a[o + 1] = a0 * r01 + a1 * r11 + a2 * r21;
+            a[o + 2] = a0 * r02 + a1 * r12 + a2 * r22;
         }
-        System.arraycopy(res, 0, m, 0, 16);
     }
 
     public void postScale(float sx, float sy, float sz) {
@@ -172,13 +213,11 @@ public class Transform {
         float c = (float) Math.cos(rad);
         float t = 1.0f - c;
 
-        float[] rot = new float[] {
-            t * x * x + c,     t * x * y - s * z, t * x * z + s * y, 0.0f,
-            t * x * y + s * z, t * y * y + c,     t * y * z - s * x, 0.0f,
-            t * x * z - s * y, t * y * z + s * x, t * z * z + c,     0.0f,
-            0.0f,              0.0f,              0.0f,              1.0f
-        };
-        postMultiplyRaw(rot);
+        postMultiply3x3(
+            t * x * x + c,     t * x * y - s * z, t * x * z + s * y,
+            t * x * y + s * z, t * y * y + c,     t * y * z - s * x,
+            t * x * z - s * y, t * y * z + s * x, t * z * z + c
+        );
     }
 
     public void postRotateQuat(float qx, float qy, float qz, float qw) {
@@ -194,13 +233,11 @@ public class Transform {
         float xy = x * y, xz = x * z, yz = y * z;
         float wx = w * x, wy = w * y, wz = w * z;
 
-        float[] rot = new float[] {
-            1.0f - 2.0f * (yy + zz), 2.0f * (xy - wz),        2.0f * (xz + wy),        0.0f,
-            2.0f * (xy + wz),        1.0f - 2.0f * (xx + zz), 2.0f * (yz - wx),        0.0f,
-            2.0f * (xz - wy),        2.0f * (yz + wx),        1.0f - 2.0f * (xx + yy), 0.0f,
-            0.0f,                    0.0f,                    0.0f,                    1.0f
-        };
-        postMultiplyRaw(rot);
+        postMultiply3x3(
+            1.0f - 2.0f * (yy + zz), 2.0f * (xy - wz),        2.0f * (xz + wy),
+            2.0f * (xy + wz),        1.0f - 2.0f * (xx + zz), 2.0f * (yz - wx),
+            2.0f * (xz - wy),        2.0f * (yz + wx),        1.0f - 2.0f * (xx + yy)
+        );
     }
 
     public void transform(float[] vectors) {

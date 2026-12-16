@@ -336,3 +336,57 @@ MIDlet-1: M3G Spec Fixes, , M3gSpecFixesProbe\n\n";
     assert_eq!(static_int(&vm, b"loaderExtRefOk"), 1);
     assert_eq!(static_int(&vm, b"allOk"), 42);
 }
+
+#[test]
+fn m3g_perf_opt_transform_node_orientation_and_skinned_mesh_regressions() {
+    use std::io::Write;
+
+    let manifest = b"Manifest-Version: 1.0\n\
+MIDlet-Name: M3G Perf Opt Probe\n\
+MIDlet-Version: 1.0\n\
+MIDlet-Vendor: Kilox Tests\n\
+MicroEdition-Configuration: CLDC-1.1\n\
+MicroEdition-Profile: MIDP-2.0\n\
+MIDlet-1: M3G Perf Opt, , M3gPerfOptProbe\n\n";
+    let entries: &[(&str, &[u8])] = &[
+        ("META-INF/MANIFEST.MF", manifest),
+        (
+            "M3gPerfOptProbe.class",
+            include_bytes!("../fixtures/compiled/M3gPerfOptProbe.class"),
+        ),
+    ];
+    let mut zip = rawzip::ZipArchiveWriter::new(Vec::new());
+    for &(name, data) in entries {
+        let (entry, config) = zip.new_file(name).start().unwrap();
+        let mut writer = config.wrap(entry);
+        writer.write_all(data).unwrap();
+        let (entry, descriptor) = writer.finish().unwrap();
+        entry.finish(descriptor).unwrap();
+    }
+    let suite = zip.finish().unwrap();
+
+    let mut vm = MidletRuntime::new_from_package_with_limits(
+        &suite,
+        None,
+        1,
+        Surface::new(32, 32, 0).unwrap(),
+        MidletHeapProfile::Large.into(),
+    )
+    .unwrap();
+    assert_eq!(vm.run(2_000), Ok(SchedulerRunStop::Complete));
+    vm.request_start().unwrap();
+    let mut stop = Ok(SchedulerRunStop::BudgetExhausted);
+    for _ in 0..30 {
+        stop = vm.run(200_000);
+        if stop != Ok(SchedulerRunStop::BudgetExhausted) {
+            break;
+        }
+    }
+    assert_eq!(stop, Ok(SchedulerRunStop::Complete));
+    assert_eq!(static_int(&vm, b"transformOk"), 1);
+    assert_eq!(static_int(&vm, b"nodeTransformOk"), 1);
+    assert_eq!(static_int(&vm, b"orientAnimOk"), 1);
+    assert_eq!(static_int(&vm, b"skinnedMultiEntryOk"), 1);
+    assert_eq!(static_int(&vm, b"skinnedDuplicateOk"), 1);
+    assert_eq!(static_int(&vm, b"allOk"), 42);
+}
