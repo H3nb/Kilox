@@ -240,6 +240,39 @@ pub fn with_image_blit(
             let target_idx =
                 machine.lcdui_index(Value::Object(target_id), machine.midp_id(MidpClass::Image))?;
             if target_idx == img_idx {
+                if machine.is_hd_image(target_id) {
+                    let (w, h) = {
+                        let Some(img) = machine.profile_image(target_id) else {
+                            return Err(ExecutionError::InvalidHeapState.into());
+                        };
+                        img.surface().dimensions()
+                    };
+                    let state_copy = {
+                        let graphics_id = machine.objects[g_idx].id;
+                        let Some(graphics) = machine.profile_graphics(graphics_id) else {
+                            return Err(ExecutionError::InvalidHeapState.into());
+                        };
+                        graphics.state.clone()
+                    };
+                    if machine.try_draw_image_blit_hd(
+                        target_idx,
+                        target_id,
+                        img_idx,
+                        target_id,
+                        &state_copy,
+                        kilox_graphics::graphics::Region {
+                            x: 0,
+                            y: 0,
+                            width: w as i32,
+                            height: h as i32,
+                        },
+                        transform,
+                        origin,
+                        anchor,
+                    )? {
+                        return Ok(());
+                    }
+                }
                 machine.sync_hd_image_for_cpu_write(target_id)?;
                 let source_snapshot = {
                     let source_id = machine.objects[img_idx].id;

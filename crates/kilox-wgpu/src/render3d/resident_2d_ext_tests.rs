@@ -168,3 +168,85 @@ fn resident_partial_draw_arc_and_dotted_round_rect_render_in_hd() {
     assert_eq!(at(7 * scale + 1, 18 * scale + 1), black);
     assert_eq!(at(8 * scale + 1, 18 * scale + 1), green);
 }
+
+#[test]
+fn resident_offscreen_copy_area_and_self_blit_preserve_hd_pixels() {
+    let Some((_serial, device, queue)) = crate::tests::test_device() else {
+        return;
+    };
+    let (width, height, scale) = (24, 16, 4);
+    let mut gpu = WgpuRenderer3d::with_screen_scale(device.clone(), queue.clone(), scale).unwrap();
+    let published = gpu.enable_resident_screen().unwrap();
+    let screen_cpu = Surface::new(width, height, 0xff00_0000).unwrap();
+    let off_cpu = Surface::new(width, height, 0x0000_0000).unwrap();
+    let full = rect(0, 0, width, height);
+    let owner = 42u64;
+
+    // Draw a diagonal HD line in the left half of the offscreen image (0..8, 0..8).
+    assert!(gpu
+        .submit_offscreen_2d(
+            owner,
+            &off_cpu,
+            &DrawCommand2d::Shape {
+                shape: Shape2d::DrawLine {
+                    from: Point { x: 1, y: 1 },
+                    to: Point { x: 6, y: 6 },
+                },
+                translation: Point { x: 0, y: 0 },
+                clip: full,
+                color: 0xffff_2020,
+                stroke_dotted: false,
+            }
+        )
+        .unwrap());
+
+    // Overlapping copyArea: copy (0, 0, 8, 8) -> (4, 0) on the same HD offscreen image.
+    assert!(gpu
+        .copy_offscreen_area(owner, rect(0, 0, 8, 8), Point { x: 4, y: 0 })
+        .unwrap());
+
+    // Self-blit: draw (4, 0, 8, 8) onto (12, 0) with horizontal mirror on the same HD offscreen image.
+    assert!(gpu
+        .blit_offscreen_to_offscreen(
+            owner,
+            &off_cpu,
+            owner,
+            rect(4, 0, 8, 8),
+            kilox_host::ImageTransform2d::Mirror,
+            Point { x: 12, y: 0 },
+            full,
+        )
+        .unwrap());
+
+    // Blit offscreen to screen in HD and verify both copies retained HD subpixel diagonal detail.
+    assert!(gpu
+        .blit_offscreen_to_screen(
+            &screen_cpu,
+            owner,
+            full,
+            kilox_host::ImageTransform2d::Identity,
+            Point { x: 0, y: 0 },
+            full,
+        )
+        .unwrap());
+    gpu.publish(&screen_cpu).unwrap();
+
+    let pixels = crate::tests::readback(&device, &queue, &published.texture().unwrap().unwrap());
+    let stride = width * scale;
+    let at = |px: u32, py: u32| pixels[(py * stride + px) as usize];
+    let red = [0xff, 0x20, 0x20, 0xff];
+
+    // Copied diagonal at logical (5+4, 5) = (9, 5) must have red ink.
+    assert_eq!(at(9 * scale + 2, 5 * scale + 2), red);
+    // Mirrored self-blit of (5, 5) inside (4..12) -> local x=1 mirrored to local x=6 -> x=12+6=18, y=5.
+    // Wait: (1,1)->(6,6) shifted +4 is (5,1)->(10,6); at y=5 x=9 -> local x=5 -> mirrored local x=2 -> x=14.
+    assert_eq!(at(14 * scale + 2, 5 * scale + 2), red);
+    // Subpixel check on mirrored diagonal cell (15, 4): mix of red and black subpixels (true HD!).
+    let subpixels: Vec<_> = (0..scale)
+        .flat_map(|dy| (0..scale).map(move |dx| at(15 * scale + dx, 4 * scale + dy)))
+        .collect();
+    assert!(
+        subpixels.contains(&red) && subpixels.contains(&[0, 0, 0, 0xff]),
+        "copyArea + self-blit must preserve HD subpixel detail"
+    );
+}

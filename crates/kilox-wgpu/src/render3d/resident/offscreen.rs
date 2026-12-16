@@ -103,3 +103,183 @@ impl OffscreenPool {
         Ok(self.entries.get(&owner).map(|entry| &entry.attachments))
     }
 }
+
+pub(super) fn copy_within_hd(
+    gpu: &Gpu,
+    encoder: &mut wgpu::CommandEncoder,
+    target: &Attachments,
+    composite: &mut super::composite::Composite,
+    source: kilox_host::Rect,
+    dest_origin: kilox_host::Point,
+) -> Result<(), RenderError3d> {
+    if source.width == 0 || source.height == 0 {
+        return Ok(());
+    }
+    let scale = target.size.scale;
+    let extent = wgpu::Extent3d {
+        width: source.width.saturating_mul(scale),
+        height: source.height.saturating_mul(scale),
+        depth_or_array_layers: 1,
+    };
+    let (Ok(sx), Ok(sy), Ok(dx), Ok(dy)) = (
+        u32::try_from(source.origin.x),
+        u32::try_from(source.origin.y),
+        u32::try_from(dest_origin.x),
+        u32::try_from(dest_origin.y),
+    ) else {
+        return Ok(());
+    };
+    let (pw, ph) = target.size.physical;
+    let src_x = sx.saturating_mul(scale);
+    let src_y = sy.saturating_mul(scale);
+    let dst_x = dx.saturating_mul(scale);
+    let dst_y = dy.saturating_mul(scale);
+    if src_x + extent.width > pw
+        || src_y + extent.height > ph
+        || dst_x + extent.width > pw
+        || dst_y + extent.height > ph
+    {
+        return Ok(());
+    }
+    let scratch = composite.destination(gpu, target.size)?.clone();
+    let mut from_src = target.color.as_image_copy();
+    from_src.origin = wgpu::Origin3d {
+        x: src_x,
+        y: src_y,
+        z: 0,
+    };
+    encoder.copy_texture_to_texture(from_src, scratch.as_image_copy(), extent);
+    let mut to_dst = target.color.as_image_copy();
+    to_dst.origin = wgpu::Origin3d {
+        x: dst_x,
+        y: dst_y,
+        z: 0,
+    };
+    encoder.copy_texture_to_texture(scratch.as_image_copy(), to_dst, extent);
+    Ok(())
+}
+
+pub(super) fn snapshot_full_for_self_blit(
+    gpu: &Gpu,
+    encoder: &mut wgpu::CommandEncoder,
+    target: &Attachments,
+    composite: &mut super::composite::Composite,
+) -> Result<wgpu::Texture, RenderError3d> {
+    let scratch = composite.destination(gpu, target.size)?.clone();
+    let extent = wgpu::Extent3d {
+        width: target.size.physical.0,
+        height: target.size.physical.1,
+        depth_or_array_layers: 1,
+    };
+    encoder.copy_texture_to_texture(
+        target.color.as_image_copy(),
+        scratch.as_image_copy(),
+        extent,
+    );
+    Ok(scratch)
+}
+
+impl super::super::WgpuRenderer3d {
+    pub(super) fn copy_offscreen_area_hd(
+        &mut self,
+        owner: u64,
+        source: kilox_host::Rect,
+        dest_origin: kilox_host::Point,
+    ) -> Result<bool, RenderError3d> {
+        use kilox_host::render3d::ResidentScreen;
+        if !self.supports_2d_commands() {
+            return Ok(false);
+        }
+        self.flush_resident_3d_draws()?;
+        self.flush_2d_batches()?;
+        let screen = self
+            .resident
+            .as_mut()
+            .ok_or(RenderError3d::BackendFailure)?;
+        let Some(target) = screen.offscreen.get(owner) else {
+            return Ok(false);
+        };
+        let encoder = screen.encoder.get_or_insert_with(|| self.gpu.encoder());
+        copy_within_hd(
+            &self.gpu,
+            encoder,
+            target,
+            &mut screen.composite,
+            source,
+            dest_origin,
+        )?;
+        Ok(true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn blit_offscreen_to_offscreen_hd(
+        &mut self,
+        dst_owner: u64,
+        dst_cpu: &Surface,
+        src_owner: u64,
+        source_rect: kilox_host::Rect,
+        transform: kilox_host::ImageTransform2d,
+        top_left: kilox_host::Point,
+        clip: kilox_host::Rect,
+    ) -> Result<bool, RenderError3d> {
+        use kilox_host::render3d::ResidentScreen;
+        if !self.supports_2d_commands() {
+            return Ok(false);
+        }
+        self.flush_resident_3d_draws()?;
+        self.flush_2d_batches()?;
+        let self_blit = dst_owner == src_owner;
+        {
+            let screen = self
+                .resident
+                .as_mut()
+                .ok_or(RenderError3d::BackendFailure)?;
+            if screen.offscreen.get(src_owner).is_none() {
+                return Ok(false);
+            }
+            if !self_blit
+                && screen
+                    .offscreen
+                    .ensure(
+                        &self.gpu,
+                        &mut self.rescale,
+                        &mut self.transfers,
+                        &mut self.stats,
+                        dst_owner,
+                        dst_cpu,
+                        self.screen_scale,
+                    )?
+                    .is_none()
+            {
+                return Ok(false);
+            }
+        }
+        self.run_batched(|gpu, screen| {
+            let Some(dst) = screen.offscreen.get(dst_owner) else {
+                return Ok(super::draw2d::SubmitOutcome::Fallback);
+            };
+            let encoder = screen.encoder.get_or_insert_with(|| gpu.encoder());
+            let (src_tex, src_logical) = if self_blit {
+                let tex = snapshot_full_for_self_blit(gpu, encoder, dst, &mut screen.composite)?;
+                (tex, dst.size.logical)
+            } else {
+                let Some(src) = screen.offscreen.get(src_owner) else {
+                    return Ok(super::draw2d::SubmitOutcome::Fallback);
+                };
+                (src.color.clone(), src.size.logical)
+            };
+            screen.draw2d.blit_hd(
+                gpu,
+                encoder,
+                dst,
+                &mut screen.composite,
+                &src_tex,
+                src_logical,
+                source_rect,
+                transform,
+                top_left,
+                clip,
+            )
+        })
+    }
+}

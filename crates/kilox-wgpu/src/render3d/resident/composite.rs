@@ -224,7 +224,7 @@ impl Composite {
                     physical,
                     1,
                     COLOR,
-                    usage,
+                    usage | wgpu::TextureUsages::COPY_SRC,
                     "Kilox screen source-over destination",
                 );
                 let overlay_view = overlay.create_view(&Default::default());

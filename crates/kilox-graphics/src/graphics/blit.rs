@@ -88,37 +88,13 @@ impl<'a> Graphics<'a> {
         destination: Point,
         anchor: ImageAnchor,
     ) -> Result<(), GraphicsError> {
-        let source_x = i64::from(region.x) + i64::from(self.state.translation.x);
-        let source_y = i64::from(region.y) + i64::from(self.state.translation.y);
-        let (target_width, target_height) = self.target.dimensions();
-        if region.width < 0
-            || region.height < 0
-            || source_x < 0
-            || source_y < 0
-            || source_x + i64::from(region.width) > i64::from(target_width)
-            || source_y + i64::from(region.height) > i64::from(target_height)
-        {
-            return Err(GraphicsError::InvalidRegion);
-        }
-        let size = (region.width as u32, region.height as u32);
-        let (anchor_x, anchor_y) = anchor.offsets(size.0, size.1);
-        let origin = (
-            i64::from(destination.x) + i64::from(self.state.translation.x) - anchor_x,
-            i64::from(destination.y) + i64::from(self.state.translation.y) - anchor_y,
-        );
-        let area = intersect_bounds(origin, size, self.state.clip);
-        if area.width == 0 || area.height == 0 {
+        let Some((source, dest_origin)) =
+            self.state
+                .copy_area_rects(self.target.dimensions(), region, destination, anchor)?
+        else {
             return Ok(());
-        }
-        let source = Rect {
-            origin: Point {
-                x: (source_x + i64::from(area.origin.x) - origin.0) as i32,
-                y: (source_y + i64::from(area.origin.y) - origin.1) as i32,
-            },
-            width: area.width,
-            height: area.height,
         };
-        self.target.copy_within(source, area.origin);
+        self.target.copy_within(source, dest_origin);
         Ok(())
     }
 

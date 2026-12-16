@@ -149,7 +149,7 @@ impl WgpuRenderer3d {
         Ok(())
     }
 
-    fn flush_2d_batches(&mut self) -> Result<(), RenderError3d> {
+    pub(super) fn flush_2d_batches(&mut self) -> Result<(), RenderError3d> {
         let needs_submit = self
             .resident
             .as_ref()
@@ -277,69 +277,6 @@ impl WgpuRenderer3d {
                 gpu,
                 encoder,
                 working,
-                &mut screen.composite,
-                &src.color,
-                src.size.logical,
-                source_rect,
-                transform,
-                top_left,
-                clip,
-            )
-        })
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn blit_offscreen_to_offscreen_hd(
-        &mut self,
-        dst_owner: u64,
-        dst_cpu: &Surface,
-        src_owner: u64,
-        source_rect: Rect,
-        transform: ImageTransform2d,
-        top_left: Point,
-        clip: Rect,
-    ) -> Result<bool, RenderError3d> {
-        if !self.supports_2d_commands() || dst_owner == src_owner {
-            return Ok(false);
-        }
-        self.flush_resident_3d_draws()?;
-        self.flush_2d_batches()?;
-        {
-            let screen = self
-                .resident
-                .as_mut()
-                .ok_or(RenderError3d::BackendFailure)?;
-            if screen.offscreen.get(src_owner).is_none() {
-                return Ok(false);
-            }
-            if screen
-                .offscreen
-                .ensure(
-                    &self.gpu,
-                    &mut self.rescale,
-                    &mut self.transfers,
-                    &mut self.stats,
-                    dst_owner,
-                    dst_cpu,
-                    self.screen_scale,
-                )?
-                .is_none()
-            {
-                return Ok(false);
-            }
-        }
-        self.run_batched(|gpu, screen| {
-            let Some(src) = screen.offscreen.get(src_owner) else {
-                return Ok(SubmitOutcome::Fallback);
-            };
-            let Some(dst) = screen.offscreen.get(dst_owner) else {
-                return Ok(SubmitOutcome::Fallback);
-            };
-            let encoder = screen.encoder.get_or_insert_with(|| gpu.encoder());
-            screen.draw2d.blit_hd(
-                gpu,
-                encoder,
-                dst,
                 &mut screen.composite,
                 &src.color,
                 src.size.logical,

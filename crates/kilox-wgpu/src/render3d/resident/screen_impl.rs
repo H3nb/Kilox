@@ -168,6 +168,15 @@ impl ResidentScreen for WgpuRenderer3d {
         )
     }
 
+    fn copy_offscreen_area(
+        &mut self,
+        owner: u64,
+        source: Rect,
+        dest_origin: Point,
+    ) -> Result<bool, RenderError3d> {
+        self.copy_offscreen_area_hd(owner, source, dest_origin)
+    }
+
     fn flush_hd_game_buffer(
         &mut self,
         cpu: &Surface,

@@ -85,4 +85,58 @@ impl GraphicsState {
             cache_key: None,
         }))
     }
+
+    /// Validates `copyArea` bounds and resolves the clipped `(source, dest_origin)`
+    /// pair in logical target coordinates. Returns `Ok(None)` when clipped empty.
+    pub fn copy_area_rects(
+        &self,
+        target_size: (u32, u32),
+        region: Region,
+        destination: Point,
+        anchor: ImageAnchor,
+    ) -> Result<Option<(Rect, Point)>, GraphicsError> {
+        let source_x = i64::from(region.x) + i64::from(self.translation.x);
+        let source_y = i64::from(region.y) + i64::from(self.translation.y);
+        let (target_width, target_height) = target_size;
+        if region.width < 0
+            || region.height < 0
+            || source_x < 0
+            || source_y < 0
+            || source_x + i64::from(region.width) > i64::from(target_width)
+            || source_y + i64::from(region.height) > i64::from(target_height)
+        {
+            return Err(GraphicsError::InvalidRegion);
+        }
+        let size = (region.width as u32, region.height as u32);
+        let (anchor_x, anchor_y) = anchor.offsets(size.0, size.1);
+        let origin = (
+            i64::from(destination.x) + i64::from(self.translation.x) - anchor_x,
+            i64::from(destination.y) + i64::from(self.translation.y) - anchor_y,
+        );
+        let clip = self.physical_clip();
+        let x0 = origin.0.max(i64::from(clip.origin.x));
+        let y0 = origin.1.max(i64::from(clip.origin.y));
+        let x1 =
+            (origin.0 + i64::from(size.0)).min(i64::from(clip.origin.x) + i64::from(clip.width));
+        let y1 =
+            (origin.1 + i64::from(size.1)).min(i64::from(clip.origin.y) + i64::from(clip.height));
+        if x0 >= x1 || y0 >= y1 {
+            return Ok(None);
+        }
+        let source = Rect {
+            origin: Point {
+                x: (source_x + x0 - origin.0) as i32,
+                y: (source_y + y0 - origin.1) as i32,
+            },
+            width: (x1 - x0) as u32,
+            height: (y1 - y0) as u32,
+        };
+        Ok(Some((
+            source,
+            Point {
+                x: x0 as i32,
+                y: y0 as i32,
+            },
+        )))
+    }
 }

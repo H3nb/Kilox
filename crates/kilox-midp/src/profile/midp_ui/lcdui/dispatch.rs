@@ -470,42 +470,14 @@ impl LcduiDispatchExt for IntMachine {
                 };
                 if let Some((target_id, target)) = target {
                     if target == source {
-                        // MIDP requires drawRegion to throw IllegalArgumentException on self-draw,
-                        // while drawImage self-drawing is undefined and used by real MIDlets.
-                        if call == LcduiCall::DrawRegion {
-                            return Err(NativeFault::Guest(ClassId::IllegalArgumentException));
-                        }
-                        self.sync_hd_image_for_cpu_write(target_id)?;
-                        let source_id = self.objects[source].id;
-                        let snapshot = {
-                            let Some(img) = self.profile_image(source_id) else {
-                                unreachable!("validated image source")
-                            };
-                            img.immutable_copy().map_err(surface_error)?
-                        };
-                        let graphics_slot = match profile_handle(&self.objects[receiver].body) {
-                            Some((TAG_GRAPHICS, slot)) => slot,
-                            _ => unreachable!("validated Graphics target"),
-                        };
-                        let image_slot = match profile_handle(&self.objects[source].body) {
-                            Some((TAG_IMAGE, slot)) => slot,
-                            _ => unreachable!("validated Graphics target"),
-                        };
-                        let Some((state, image)) = self
-                            .profile
-                            .arena_mut()?
-                            .bind_graphics_and_image_mut(graphics_slot, image_slot)
-                        else {
-                            unreachable!("validated Graphics target")
-                        };
-                        let mut graphics = image.bind_graphics(state).map_err(graphics_error)?;
-                        blit(
+                        return self.self_blit_image(
                             call,
-                            &mut graphics,
-                            draw::DrawSource::Image(&snapshot),
-                            &arguments[1..],
-                        )?;
-                        return Ok(None);
+                            receiver,
+                            receiver_id,
+                            target_id,
+                            target,
+                            arguments,
+                        );
                     }
                     if call != LcduiCall::DrawRgb {
                         let source_id = self.objects[source].id;

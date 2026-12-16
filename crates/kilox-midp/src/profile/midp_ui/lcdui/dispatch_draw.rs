@@ -3,7 +3,7 @@
 
 use super::call::LcduiCall;
 use super::draw;
-use super::image::{graphics_error, int, region};
+use super::image::{graphics_error, int, region, surface_error};
 use crate::graphics::ImageAnchor;
 #[allow(unused_imports)]
 use crate::profile::extensions::*;
@@ -34,6 +34,15 @@ pub(crate) trait GraphicsDrawingExt {
         source: usize,
         arguments: &[Value],
     ) -> Result<Option<Value>, NativeFault>;
+    fn self_blit_image(
+        &mut self,
+        call: LcduiCall,
+        receiver: usize,
+        receiver_id: ObjectId,
+        target_id: ObjectId,
+        target: usize,
+        arguments: &[Value],
+    ) -> Result<Option<Value>, NativeFault>;
 }
 
 impl GraphicsDrawingExt for IntMachine {
@@ -56,6 +65,27 @@ impl GraphicsDrawingExt for IntMachine {
             }
         };
         let anchor = ImageAnchor::try_from(int(arguments[7])).map_err(graphics_error)?;
+        let copy_region = region(&arguments[1..]);
+        let copy_dest = Point {
+            x: int(arguments[5]),
+            y: int(arguments[6]),
+        };
+        let state_copy = {
+            let Some(graphics) = self.profile_graphics(receiver_id) else {
+                unreachable!("validated Graphics");
+            };
+            graphics.state.clone()
+        };
+        if self.try_copy_image_area_hd(
+            target,
+            target_id,
+            &state_copy,
+            copy_region,
+            copy_dest,
+            anchor,
+        )? {
+            return Ok(None);
+        }
         self.sync_hd_image_for_cpu_write(target_id)?;
         let graphics_slot = match profile_handle(&self.objects[receiver].body) {
             Some((TAG_GRAPHICS, slot)) => slot,
@@ -75,14 +105,7 @@ impl GraphicsDrawingExt for IntMachine {
         image
             .bind_graphics(state)
             .map_err(graphics_error)?
-            .copy_image_area(
-                region(&arguments[1..]),
-                Point {
-                    x: int(arguments[5]),
-                    y: int(arguments[6]),
-                },
-                anchor,
-            )
+            .copy_image_area(copy_region, copy_dest, anchor)
             .map_err(graphics_error)?;
         Ok(None)
     }
@@ -203,6 +226,84 @@ impl GraphicsDrawingExt for IntMachine {
             LcduiCall::DrawRgb,
             &mut graphics,
             draw::DrawSource::IntArray(data),
+            &arguments[1..],
+        )?;
+        Ok(None)
+    }
+    fn self_blit_image(
+        &mut self,
+        call: LcduiCall,
+        receiver: usize,
+        receiver_id: ObjectId,
+        target_id: ObjectId,
+        target: usize,
+        arguments: &[Value],
+    ) -> Result<Option<Value>, NativeFault> {
+        // MIDP requires drawRegion to throw IllegalArgumentException on self-draw,
+        // while drawImage self-drawing is undefined and used by real MIDlets.
+        if call == LcduiCall::DrawRegion {
+            return Err(NativeFault::Guest(ClassId::IllegalArgumentException));
+        }
+        if self.is_hd_image(target_id) {
+            let (region, transform, destination, anchor) = {
+                let Some(source_image) = self.profile_image(target_id) else {
+                    unreachable!("validated image source")
+                };
+                let img_blit = draw::image_blit(call, source_image, &arguments[1..])?;
+                (
+                    img_blit.region,
+                    img_blit.transform,
+                    img_blit.destination,
+                    img_blit.anchor,
+                )
+            };
+            let state_copy = {
+                let Some(graphics) = self.profile_graphics(receiver_id) else {
+                    unreachable!("validated Graphics")
+                };
+                graphics.state.clone()
+            };
+            if self.try_draw_image_blit_hd(
+                target,
+                target_id,
+                target,
+                target_id,
+                &state_copy,
+                region,
+                transform,
+                destination,
+                anchor,
+            )? {
+                return Ok(None);
+            }
+        }
+        self.sync_hd_image_for_cpu_write(target_id)?;
+        let snapshot = {
+            let Some(img) = self.profile_image(target_id) else {
+                unreachable!("validated image source")
+            };
+            img.immutable_copy().map_err(surface_error)?
+        };
+        let graphics_slot = match profile_handle(&self.objects[receiver].body) {
+            Some((TAG_GRAPHICS, slot)) => slot,
+            _ => unreachable!("validated Graphics target"),
+        };
+        let image_slot = match profile_handle(&self.objects[target].body) {
+            Some((TAG_IMAGE, slot)) => slot,
+            _ => unreachable!("validated Graphics target"),
+        };
+        let Some((state, image)) = self
+            .profile
+            .arena_mut()?
+            .bind_graphics_and_image_mut(graphics_slot, image_slot)
+        else {
+            unreachable!("validated Graphics target")
+        };
+        let mut graphics = image.bind_graphics(state).map_err(graphics_error)?;
+        draw::blit(
+            call,
+            &mut graphics,
+            draw::DrawSource::Image(&snapshot),
             &arguments[1..],
         )?;
         Ok(None)

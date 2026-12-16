@@ -86,6 +86,15 @@ pub(crate) trait HdImageExt {
         destination: Point,
         anchor: ImageAnchor,
     ) -> Result<bool, NativeFault>;
+    fn try_copy_image_area_hd(
+        &mut self,
+        target_index: usize,
+        target_id: ObjectId,
+        state: &GraphicsState,
+        region: Region,
+        destination: Point,
+        anchor: ImageAnchor,
+    ) -> Result<bool, NativeFault>;
 }
 
 impl HdImageExt for IntMachine {
@@ -601,5 +610,50 @@ impl HdImageExt for IntMachine {
             return Ok(true);
         }
         Ok(false)
+    }
+    fn try_copy_image_area_hd(
+        &mut self,
+        target_index: usize,
+        target_id: ObjectId,
+        state: &GraphicsState,
+        region: Region,
+        destination: Point,
+        anchor: ImageAnchor,
+    ) -> Result<bool, NativeFault> {
+        if !self.is_hd_image(target_id) {
+            return Ok(false);
+        }
+        let Some(profile) = self.profile.midp_mut() else {
+            return Ok(false);
+        };
+        let Some(screen) = profile
+            .renderer_3d
+            .as_deref_mut()
+            .and_then(Renderer3d::resident_screen)
+            .filter(|screen| screen.supports_2d_commands())
+        else {
+            return Ok(false);
+        };
+        let Some((crate::profile::vm::TAG_IMAGE, slot)) =
+            crate::profile::vm::profile_handle(&self.objects[target_index].body)
+        else {
+            return Ok(false);
+        };
+        let Some(img) = profile.arena.image(slot) else {
+            return Ok(false);
+        };
+        if !img.is_mutable() {
+            return Ok(false);
+        }
+        let Some((source, dest_origin)) = state
+            .copy_area_rects(img.surface().dimensions(), region, destination, anchor)
+            .map_err(graphics_error)?
+        else {
+            return Ok(true);
+        };
+        screen
+            .copy_offscreen_area(target_id.0, source, dest_origin)
+            .map_err(ExecutionError::from)
+            .map_err(Into::into)
     }
 }

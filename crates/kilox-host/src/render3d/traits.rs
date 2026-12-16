@@ -159,7 +159,7 @@ pub trait ResidentScreen: Send {
         Ok(false)
     }
 
-    /// Blits a region of one resident HD offscreen image onto another HD offscreen image.
+    /// Blits a region of one resident HD offscreen image onto another (or the same) HD offscreen image.
     #[allow(clippy::too_many_arguments)]
     fn blit_offscreen_to_offscreen(
         &mut self,
@@ -170,6 +170,17 @@ pub trait ResidentScreen: Send {
         _transform: crate::ImageTransform2d,
         _top_left: crate::Point,
         _clip: Rect,
+    ) -> Result<bool, RenderError3d> {
+        Ok(false)
+    }
+
+    /// Copies a logical rectangle within a resident HD offscreen image, replacing
+    /// destination pixels (including alpha) and handling overlapping regions safely.
+    fn copy_offscreen_area(
+        &mut self,
+        _owner: u64,
+        _source: Rect,
+        _dest_origin: crate::Point,
     ) -> Result<bool, RenderError3d> {
         Ok(false)
     }
