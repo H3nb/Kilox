@@ -18,16 +18,16 @@ use super::reg_ir::helpers::{
     exec_aload_ref_inline, exec_array_copy_inline, exec_astore_byte_inline, exec_astore_int_inline,
     exec_get_field_inline, exec_put_field_prim_inline, exec_string_char_at_inline,
     exec_string_get_chars_inline, exec_string_length_inline, write_int_reg, write_wide_reg,
-    write_word_reg, TAG_EMPTY, TAG_INT, TAG_LONG, TAG_NULL, TAG_OBJ, TAG_WIDE_TAIL,
+    write_word_reg, TAG_EMPTY, TAG_FLOAT, TAG_INT, TAG_LONG, TAG_NULL, TAG_OBJ, TAG_WIDE_TAIL,
 };
-use super::reg_ir::ops_extra::exec_long_op;
+use super::reg_ir::ops_extra::{exec_float_bin, exec_float_unary, exec_long_op};
 use super::reg_ir::ops_misc::{
     exec_aload_other_fast, exec_astore_other_fast, exec_rare_reg_op, exec_static_op_inline,
 };
 use super::reg_ir::{self, CompiledMethod, IntUnaryOp, RegOp, NO_INIT_CLASS, NO_REG_PC};
 use super::{
-    decode_int_field, encode_int_field, encode_long_field, uses_implicit_monitor, IntFrame,
-    IntMachine, ObjectId, SlotTag, MAX_FRAMES,
+    decode_int_field, encode_float_field, encode_int_field, encode_long_field,
+    uses_implicit_monitor, IntFrame, IntMachine, ObjectId, SlotTag, MAX_FRAMES,
 };
 
 impl IntMachine {
@@ -786,11 +786,22 @@ impl IntMachine {
                     | RegOp::ShiftLImm { .. }
                     | RegOp::I2L { .. }
                     | RegOp::L2I { .. } => step_reg!(weight, exec_long_op(op)),
-                    RegOp::LoadConstF32 { .. }
-                    | RegOp::LoadConstD { .. }
-                    | RegOp::FloatBin { .. }
+                    RegOp::LoadConstF32 { dst, bits } => {
+                        set_word!(dst, encode_float_field(bits), TAG_FLOAT);
+                        reg_pc += 1;
+                        remaining -= weight;
+                    }
+                    RegOp::FloatBin {
+                        op: fop,
+                        dst,
+                        lhs,
+                        rhs,
+                    } => step_reg!(weight, exec_float_bin(fop, dst, lhs, rhs)),
+                    RegOp::FloatUnary { op: uop, dst, src } => {
+                        step_reg!(weight, exec_float_unary(uop, dst, src))
+                    }
+                    RegOp::LoadConstD { .. }
                     | RegOp::DoubleBin { .. }
-                    | RegOp::FloatUnary { .. }
                     | RegOp::Pop2 { .. }
                     | RegOp::Dup2 { .. }
                     | RegOp::DupX1 { .. }

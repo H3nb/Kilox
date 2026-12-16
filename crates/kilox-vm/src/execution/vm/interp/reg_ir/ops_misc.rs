@@ -312,11 +312,7 @@ pub(in crate::execution::vm) fn exec_rare_reg_op(
     monitor_ctx: Option<&mut HotMonitorContext<'_>>,
 ) -> bool {
     match op {
-        RegOp::LoadConstF32 { .. }
-        | RegOp::LoadConstD { .. }
-        | RegOp::FloatBin { .. }
-        | RegOp::DoubleBin { .. }
-        | RegOp::FloatUnary { .. } => exec_float_op(
+        RegOp::LoadConstD { .. } | RegOp::DoubleBin { .. } => exec_float_op(
             op,
             wide_consts,
             vals,

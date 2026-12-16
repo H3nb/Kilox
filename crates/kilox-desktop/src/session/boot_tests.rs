@@ -349,6 +349,7 @@ fn drive_runtime_frame_budgeted_sleeps_on_clock_spin_without_burning_steps() {
 
     let steps_before = runtime.session().scheduler().executed_steps();
     let mut last_tick = Instant::now();
+    let started = Instant::now();
     drive_runtime_frame_budgeted(
         &mut runtime,
         50_000,
@@ -357,12 +358,17 @@ fn drive_runtime_frame_budgeted_sleeps_on_clock_spin_without_burning_steps() {
         1.0,
     )
     .expect("budgeted frame drive should succeed");
+    let elapsed = started.elapsed();
     let steps_ran = runtime.session().scheduler().executed_steps() - steps_before;
 
     assert!(runtime.last_run_spin_yielded());
     assert!(
+        elapsed < Duration::from_millis(5),
+        "1x spin-yield should return immediately without sleeping (took {elapsed:?})"
+    );
+    assert!(
         steps_ran < 5_000,
-        "spin-yield sleep should avoid burning full slices (ran {steps_ran} steps)"
+        "spin-yield early return should avoid burning full slices (ran {steps_ran} steps)"
     );
     assert_eq!(
         runtime

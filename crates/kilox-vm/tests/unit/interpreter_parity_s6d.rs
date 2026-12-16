@@ -536,3 +536,84 @@ fn method_exceeding_255_slots_falls_back_to_slow_interpreter_with_full_parity() 
         assert!(hot > 0, "hot caller should execute hot at budget={budget}");
     }
 }
+
+#[test]
+fn f32_fast_path_load_bin_unary_lockstep_parity() {
+    let cls = ClassId::User(0);
+    let method = synthetic_method(
+        cls,
+        b"floatFastPath",
+        b"()I",
+        true,
+        vec![],
+        ReturnType::Int,
+        6,
+        4,
+        vec![
+            // a = 1.5f + 2.5f = 4.0f; b = (4.0f * 3.0f - 2.0f) / 2.0f = 5.0f; c = 5.0f % 3.0f = 2.0f
+            Op::PushFloat(1.5f32.to_bits()),
+            Op::PushFloat(2.5f32.to_bits()),
+            Op::AddFloat,
+            Op::PushFloat(3.0f32.to_bits()),
+            Op::MultiplyFloat,
+            Op::PushFloat(2.0f32.to_bits()),
+            Op::SubtractFloat,
+            Op::PushFloat(2.0f32.to_bits()),
+            Op::DivideFloat,
+            Op::PushFloat(3.0f32.to_bits()),
+            Op::RemainderFloat,
+            Op::NegateFloat,   // -2.0f
+            Op::FloatToDouble, // -2.0d
+            Op::DoubleToFloat, // -2.0f
+            Op::FloatToLong,   // -2L
+            Op::LongToFloat,   // -2.0f
+            Op::Push(10),      // 10
+            Op::IntToFloat,    // 10.0f
+            Op::AddFloat,      // 8.0f
+            Op::StoreFloat(0), // local 0 = 8.0f
+            Op::LoadFloat(0),
+            Op::FloatToInt, // 8
+            // fcmpl(8.0f, NaN) == -1, fcmpg(8.0f, NaN) == +1, fcmpl(8.0f, 3.0f) == +1
+            Op::LoadFloat(0),
+            Op::PushFloat(f32::NAN.to_bits()),
+            Op::CompareFloat { nan_result: -1 }, // -1
+            Op::Add,                             // 7
+            Op::LoadFloat(0),
+            Op::PushFloat(f32::NAN.to_bits()),
+            Op::CompareFloat { nan_result: 1 }, // +1
+            Op::Add,                            // 8
+            Op::LoadFloat(0),
+            Op::PushFloat(3.0f32.to_bits()),
+            Op::CompareFloat { nan_result: -1 }, // +1
+            Op::Add,                             // 9
+            Op::ReturnInt,
+        ],
+        vec![],
+    );
+    let program = synthetic_program(vec![method], 0);
+    let compiled = reg_ir::compile_program(&program);
+    let reg = compiled[0]
+        .reg
+        .as_ref()
+        .expect("method must compile to RegMethod");
+    assert!(reg
+        .ops
+        .iter()
+        .any(|o| matches!(o, reg_ir::RegOp::LoadConstF32 { .. })));
+    assert!(reg
+        .ops
+        .iter()
+        .any(|o| matches!(o, reg_ir::RegOp::FloatBin { .. })));
+    assert!(reg
+        .ops
+        .iter()
+        .any(|o| matches!(o, reg_ir::RegOp::FloatUnary { .. })));
+
+    for budget in [1, 2, 3, 64] {
+        let hot = run_lockstep_with_budget(&program, budget, 9, 256);
+        assert!(
+            hot >= 30,
+            "expected f32 ops to run in hot loop at budget={budget}, got {hot}"
+        );
+    }
+}

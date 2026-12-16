@@ -228,20 +228,6 @@ pub(in crate::execution::vm) fn exec_float_op(
     clean: &mut bool,
 ) -> bool {
     match op {
-        RegOp::LoadConstF32 { dst, bits } => {
-            write_word_reg(
-                vals,
-                tags,
-                local_end,
-                dst as usize,
-                encode_float_field(bits),
-                TAG_FLOAT,
-                check_incomplete,
-                objects,
-                clean,
-            );
-            true
-        }
         RegOp::LoadConstD { dst, idx } => {
             write_wide_reg(
                 vals,
@@ -256,23 +242,6 @@ pub(in crate::execution::vm) fn exec_float_op(
             );
             true
         }
-        RegOp::FloatBin {
-            op: fop,
-            dst,
-            lhs,
-            rhs,
-        } => exec_float_bin(
-            fop,
-            dst as usize,
-            lhs as usize,
-            rhs as usize,
-            vals,
-            tags,
-            local_end,
-            check_incomplete,
-            objects,
-            clean,
-        ),
         RegOp::DoubleBin {
             op: fop,
             dst,
@@ -290,28 +259,17 @@ pub(in crate::execution::vm) fn exec_float_op(
             objects,
             clean,
         ),
-        RegOp::FloatUnary { op: uop, dst, src } => exec_float_unary(
-            uop,
-            dst as usize,
-            src as usize,
-            vals,
-            tags,
-            local_end,
-            check_incomplete,
-            objects,
-            clean,
-        ),
         _ => false,
     }
 }
 
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
-fn exec_float_bin(
+pub(in crate::execution::vm) fn exec_float_bin(
     op: FloatBinOp,
-    dst: usize,
-    lhs: usize,
-    rhs: usize,
+    dst: u8,
+    lhs: u8,
+    rhs: u8,
     vals: &mut [u64],
     tags: &mut [u8],
     local_end: usize,
@@ -319,6 +277,7 @@ fn exec_float_bin(
     objects: &[ObjectRecord],
     clean: &mut bool,
 ) -> bool {
+    let (dst, lhs, rhs) = (dst as usize, lhs as usize, rhs as usize);
     if tags[lhs] != TAG_FLOAT || tags[rhs] != TAG_FLOAT {
         return false;
     }
@@ -429,10 +388,10 @@ fn exec_double_bin(
 
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
-fn exec_float_unary(
+pub(in crate::execution::vm) fn exec_float_unary(
     op: FloatUnaryOp,
-    dst: usize,
-    src: usize,
+    dst: u8,
+    src: u8,
     vals: &mut [u64],
     tags: &mut [u8],
     local_end: usize,
@@ -440,6 +399,7 @@ fn exec_float_unary(
     objects: &[ObjectRecord],
     clean: &mut bool,
 ) -> bool {
+    let (dst, src) = (dst as usize, src as usize);
     let (raw, tag, wide) = match op {
         FloatUnaryOp::NegF if tags[src] == TAG_FLOAT => (
             encode_float_field(decode_float_field(vals[src]) ^ 0x8000_0000),

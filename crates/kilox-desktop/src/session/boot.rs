@@ -281,6 +281,12 @@ pub fn drive_runtime_frame_budgeted(
         match stop {
             SchedulerRunStop::BudgetExhausted => {
                 if runtime.last_run_spin_yielded() {
+                    // On Windows, `sleep(1ms)` typically overshoots to ~15.6 ms and causes
+                    // 60 Hz event loops to miss VSync. At normal speed (<= 1x), return
+                    // immediately so the host finishes presenting and waits for VSync cleanly.
+                    if speed_multiplier <= 1.0 + f32::EPSILON {
+                        return Ok(());
+                    }
                     let remaining = work_until.saturating_duration_since(now);
                     let mut wait = Duration::from_millis(1).min(remaining);
                     if let Some(host_delay) = next_timer_host_delay(runtime, speed_multiplier) {
