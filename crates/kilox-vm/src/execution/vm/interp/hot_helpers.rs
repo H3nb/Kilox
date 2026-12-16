@@ -8,8 +8,8 @@ use super::heap::ObjectHeap;
 use super::hot_calls::ObjIdxCache;
 use super::{
     byte_input, byte_io, decode_int_field, distinct_objects_mut, invalidate_local_word,
-    is_array_class, CallKind, ClassEnvironment, ClassId, ExecutionError, FieldProgram, IntMachine,
-    MethodProgram, MonitorRecord, ObjectBody, ObjectId, ObjectRecord, SlotTag, Value, ValueType,
+    is_array_class, CallKind, ClassEnvironment, ClassId, FieldProgram, MethodProgram,
+    MonitorRecord, ObjectBody, ObjectId, ObjectRecord, SlotTag, Value, ValueType,
 };
 
 #[allow(clippy::too_many_arguments)]
@@ -87,26 +87,6 @@ pub(super) fn store_wide_fast(
     tags[index] = tag;
     vals[index + 1] = 0;
     tags[index + 1] = SlotTag::WideTail as u8;
-}
-
-impl IntMachine {
-    #[inline]
-    pub(super) fn finish_hot_return(&mut self, value: Option<Value>) -> Result<(), ExecutionError> {
-        let returning = self.frames.pop().ok_or(ExecutionError::InternalInvariant(
-            "hot return has no active frame",
-        ))?;
-        self.finish_exited_frame_inner(returning, false);
-        if let Some(value) = value {
-            let caller = self
-                .frames
-                .last_mut()
-                .ok_or(ExecutionError::InternalInvariant(
-                    "hot return has no caller frame",
-                ))?;
-            self.thread_stack.push_value(caller, value)?;
-        }
-        Ok(())
-    }
 }
 
 /// Mutable scheduler monitor state threaded into `IntMachine::run_hot_burst`.

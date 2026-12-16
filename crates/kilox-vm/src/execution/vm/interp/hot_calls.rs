@@ -7,6 +7,7 @@ use std::sync::OnceLock;
 
 use super::heap::ObjectHeap;
 use super::hot_helpers::{self, HotMonitorContext};
+use super::hot_static::HotReturnVal;
 use super::reg_ir::{self, CompiledMethod, LeafPattern, NO_INIT_CLASS};
 use super::{
     decode_int_field, decode_ref_field, distinct_objects_mut, encode_int_field, encode_slot_value,
@@ -306,7 +307,7 @@ fn exec_sync_byte_buf_write(
 }
 
 /// Outcome of attempting to inline a virtual call directly inside `reg_loop`.
-pub(super) enum LeafCallOutcome {
+pub(super) enum LeafCallOutcome<'a> {
     /// Call executed completely in-place; value is the exact guest step count.
     Inlined(usize),
     /// Resolved to a fast-virtual-callable Java method that needs a frame push.
@@ -315,6 +316,7 @@ pub(super) enum LeafCallOutcome {
         obj_idx: usize,
         receiver_id: ObjectId,
         has_ref_params: bool,
+        compiled: &'a CompiledMethod,
     },
     /// Cannot execute in the hot tier; bail directly to `interpreter.rs`.
     SlowFallback,
@@ -327,9 +329,9 @@ pub(super) enum LeafCallOutcome {
 /// frame setup does not repeat call-site or object-cache lookups.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-pub(super) fn try_inline_leaf_call(
+pub(super) fn try_inline_leaf_call<'a>(
     program: &IntProgram,
-    hot_methods: &[OnceLock<CompiledMethod>],
+    hot_methods: &'a [OnceLock<CompiledMethod>],
     call_site_ic: &mut [CallSiteIc],
     user_class_initialized: &[bool],
     objects: &mut ObjectHeap,
@@ -342,7 +344,7 @@ pub(super) fn try_inline_leaf_call(
     arg_slots: usize,
     remaining: usize,
     monitor_ctx: Option<&HotMonitorContext<'_>>,
-) -> LeafCallOutcome {
+) -> LeafCallOutcome<'a> {
     use LeafCallOutcome::{Inlined, PushFrame, SlowFallback};
     let Some(site) = program.call_sites.get(site_id) else {
         return SlowFallback;
@@ -375,6 +377,7 @@ pub(super) fn try_inline_leaf_call(
         obj_idx,
         receiver_id,
         has_ref_params: callee_hot.has_ref_params,
+        compiled: callee_hot,
     };
     if !objects[obj_idx].construction_complete {
         return if callee_hot.leaf == LeafPattern::PackageInput {
@@ -384,7 +387,10 @@ pub(super) fn try_inline_leaf_call(
         };
     }
     match callee_hot.leaf {
-        LeafPattern::None => push_frame,
+        LeafPattern::None
+        | LeafPattern::StaticCurrentTimeMillis
+        | LeafPattern::StaticGetField { .. }
+        | LeafPattern::StaticConstInt(_) => push_frame,
         LeafPattern::PackageInput => {
             let callee = &program.methods[target];
             let Some(val) = hot_helpers::try_package_input_call(
@@ -544,20 +550,6 @@ pub(super) fn try_inline_leaf_call(
 }
 
 impl IntMachine {
-    #[inline(always)]
-    pub(super) fn execute_hot_call_static(
-        &mut self,
-        current: usize,
-        method_id: usize,
-        pos: usize,
-        target: usize,
-        arg_slots: usize,
-    ) -> bool {
-        let call_pc = self.program.methods[method_id].instructions[pos].pc;
-        self.push_zero_copy_frame(current, target, arg_slots, None, Some(call_pc))
-            .is_ok()
-    }
-
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
     pub(super) fn execute_hot_call_virtual_resolved(
@@ -662,7 +654,7 @@ impl IntMachine {
     pub(super) fn execute_hot_return_sync(
         &mut self,
         current: usize,
-        ret_val: Option<Value>,
+        ret_val: Option<HotReturnVal>,
         obj_cache: &mut ObjIdxCache,
         monitor_ctx: Option<&mut HotMonitorContext<'_>>,
         sync_frame_count: &mut usize,

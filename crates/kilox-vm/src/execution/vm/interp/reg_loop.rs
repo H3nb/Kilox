@@ -7,10 +7,13 @@
 //! shortage or trapping precondition exits cleanly to `interpreter.rs` at
 //! `(pc_map[reg_pc], stack_base + entry_depths[reg_pc])` before any mutation.
 
+use std::sync::Arc;
+
 use super::hot_calls::{self, LeafCallOutcome, ObjIdxCache};
 use super::hot_helpers::{
     self, is_incomplete_slot, read_byte_array_elem, read_int_array_elem, HotMonitorContext,
 };
+use super::hot_static::{self, return_action, FrameAction, HotReturnVal, StaticLeafOutcome};
 use super::reg_ir::helpers::{
     exec_aload_ref_inline, exec_array_copy_inline, exec_astore_byte_inline, exec_astore_int_inline,
     exec_get_field_inline, exec_put_field_prim_inline, exec_string_char_at_inline,
@@ -21,27 +24,11 @@ use super::reg_ir::ops_extra::exec_long_op;
 use super::reg_ir::ops_misc::{
     exec_aload_other_fast, exec_astore_other_fast, exec_rare_reg_op, exec_static_op_inline,
 };
-use super::reg_ir::{self, FastReturnKind, IntUnaryOp, RegOp, NO_INIT_CLASS, NO_REG_PC};
+use super::reg_ir::{self, CompiledMethod, IntUnaryOp, RegOp, NO_INIT_CLASS, NO_REG_PC};
 use super::{
-    decode_int_field, decode_slot_value, encode_int_field, encode_long_field,
-    uses_implicit_monitor, IntFrame, IntMachine, ObjectId, SlotTag, Value, MAX_FRAMES,
+    decode_int_field, encode_int_field, encode_long_field, uses_implicit_monitor, IntFrame,
+    IntMachine, ObjectId, SlotTag, MAX_FRAMES,
 };
-
-#[inline(always)]
-fn return_action(
-    return_kind: FastReturnKind,
-    has_monitor_ctx: bool,
-    val: Option<Value>,
-    weight: usize,
-) -> Option<FrameAction> {
-    match return_kind {
-        FastReturnKind::Plain => Some(FrameAction::Return(val, weight)),
-        FastReturnKind::SyncInstance if has_monitor_ctx => {
-            Some(FrameAction::ReturnSync(val, weight))
-        }
-        _ => None,
-    }
-}
 
 impl IntMachine {
     /// Returns true if the current top frame's next instruction can enter `run_hot_burst`.
@@ -88,6 +75,8 @@ impl IntMachine {
             0
         };
         let mut obj_cache = ObjIdxCache::new();
+        let hot_methods = Arc::clone(&self.hot_methods);
+        let mut next_compiled: Option<&CompiledMethod> = None;
 
         'method_loop: while remaining > 0 && self.incomplete_clean {
             let current = self.frames.len() - 1;
@@ -100,15 +89,17 @@ impl IntMachine {
             };
             if abs_sp < stack_base
                 || abs_sp > stack_end
-                || self.thread_stack.ensure_len(stack_end).is_err()
+                || (self.thread_stack.vals.len() < stack_end
+                    && self.thread_stack.ensure_len(stack_end).is_err())
             {
                 break 'method_loop;
             }
             let local_end = stack_base - base;
 
             let program = &self.program;
-            let hot_methods = &self.hot_methods;
-            let compiled = reg_ir::get_or_compile(hot_methods, program, method_id);
+            let compiled = next_compiled
+                .take()
+                .unwrap_or_else(|| reg_ir::get_or_compile(&hot_methods, program, method_id));
             let Some(reg) = compiled.reg.as_ref() else {
                 break 'method_loop;
             };
@@ -631,18 +622,33 @@ impl IntMachine {
                         remaining -= weight;
                     }
                     RegOp::CallStatic {
-                        target, arg_slots, ..
-                    } => {
-                        let callee = reg_ir::get_or_compile(hot_methods, program, target as usize);
-                        if (callee.owner_class != NO_INIT_CLASS
-                            && !user_class_initialized[callee.owner_class as usize])
-                            || current + 1 + reserved_frames >= MAX_FRAMES
-                        {
+                        target,
+                        arg_end,
+                        arg_slots,
+                    } => match hot_static::try_inline_static_leaf(
+                        program,
+                        &hot_methods,
+                        user_class_initialized,
+                        static_fields,
+                        vals,
+                        tags,
+                        arg_end as usize,
+                        target as usize,
+                        remaining,
+                        current + 1 + reserved_frames >= MAX_FRAMES,
+                        monitor_ctx.as_deref_mut(),
+                    ) {
+                        StaticLeafOutcome::Inlined(steps) => {
+                            reg_pc += 1;
+                            remaining -= steps;
+                            continue;
+                        }
+                        StaticLeafOutcome::PushFrame(callee) => {
+                            frame_action = FrameAction::CallStatic(target, arg_slots, callee);
                             break;
                         }
-                        frame_action = FrameAction::CallStatic(target, arg_slots);
-                        break;
-                    }
+                        StaticLeafOutcome::SlowFallback => break,
+                    },
                     RegOp::CallVirtual {
                         site_id,
                         arg_end,
@@ -654,7 +660,7 @@ impl IntMachine {
                         let mut call_sp = arg_end as usize;
                         match hot_calls::try_inline_leaf_call(
                             program,
-                            hot_methods,
+                            &hot_methods,
                             call_site_ic,
                             user_class_initialized,
                             objects,
@@ -678,6 +684,7 @@ impl IntMachine {
                                 obj_idx,
                                 receiver_id,
                                 has_ref_params,
+                                compiled: callee,
                             } => {
                                 if let (Ok(t32), Ok(o32)) =
                                     (u32::try_from(target), u32::try_from(obj_idx))
@@ -688,6 +695,7 @@ impl IntMachine {
                                         target: t32,
                                         obj_idx: o32,
                                         receiver_id,
+                                        compiled: callee,
                                     };
                                 }
                                 break;
@@ -697,14 +705,11 @@ impl IntMachine {
                     }
                     RegOp::ReturnWord { src } => {
                         let (s, t) = (src as usize, tags[src as usize]);
-                        if current > 0
-                            && t != TAG_EMPTY
-                            && t != TAG_WIDE_TAIL
-                            && !SlotTag::is_wide_head(t)
-                        {
-                            if let Some(act) = decode_slot_value(vals[s], t).and_then(|v| {
-                                return_action(return_kind, has_monitor_ctx, Some(v), weight)
-                            }) {
+                        if current > 0 && matches!(t, 1 | 4 | 6 | 7 | 8) {
+                            let val = Some(HotReturnVal::word(vals[s], t));
+                            if let Some(act) =
+                                return_action(return_kind, has_monitor_ctx, val, weight)
+                            {
                                 frame_action = act;
                             }
                         }
@@ -713,9 +718,10 @@ impl IntMachine {
                     RegOp::ReturnWide { src } => {
                         let (s, t) = (src as usize, tags[src as usize]);
                         if current > 0 && SlotTag::is_wide_head(t) && tags[s + 1] == TAG_WIDE_TAIL {
-                            if let Some(act) = decode_slot_value(vals[s], t).and_then(|v| {
-                                return_action(return_kind, has_monitor_ctx, Some(v), weight)
-                            }) {
+                            let val = Some(HotReturnVal::wide(vals[s], t));
+                            if let Some(act) =
+                                return_action(return_kind, has_monitor_ctx, val, weight)
+                            {
                                 frame_action = act;
                             }
                         }
@@ -852,7 +858,7 @@ impl IntMachine {
 
             match frame_action {
                 FrameAction::Done => break 'method_loop,
-                FrameAction::CallStatic(target, arg_slots) => {
+                FrameAction::CallStatic(target, arg_slots, callee) => {
                     if !self.execute_hot_call_static(
                         current,
                         method_id,
@@ -862,6 +868,7 @@ impl IntMachine {
                     ) {
                         break 'method_loop;
                     }
+                    next_compiled = Some(callee);
                     remaining -= 1;
                 }
                 FrameAction::CallVirtual {
@@ -870,6 +877,7 @@ impl IntMachine {
                     target,
                     obj_idx,
                     receiver_id,
+                    compiled: callee,
                 } => {
                     if !self.execute_hot_call_virtual_resolved(
                         current,
@@ -885,6 +893,7 @@ impl IntMachine {
                     ) {
                         break 'method_loop;
                     }
+                    next_compiled = Some(callee);
                     remaining -= 1;
                 }
                 FrameAction::Return(..) | FrameAction::ReturnSync(..) => break 'method_loop,
@@ -893,18 +902,4 @@ impl IntMachine {
 
         max_steps - remaining
     }
-}
-
-enum FrameAction {
-    Done,
-    CallStatic(u32, u8),
-    CallVirtual {
-        arg_slots: u8,
-        has_ref_params: bool,
-        target: u32,
-        obj_idx: u32,
-        receiver_id: ObjectId,
-    },
-    Return(Option<Value>, usize),
-    ReturnSync(Option<Value>, usize),
 }

@@ -8,7 +8,7 @@
 use super::{
     byte_io, class_init, protected_field_receiver, uses_implicit_monitor, ArrayKind, ClassId,
     Comparison, FastReturnKind, FieldStorageKind, IntProgram, MethodProgram, Op, ReturnType,
-    ValueType,
+    ValueType, NO_INIT_CLASS,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,6 +48,70 @@ pub enum LeafPattern {
         closed_slot: u16,
         owner_class: u16,
     },
+    /// Static 0-arg `[CurrentTimeMillis, ReturnLong]` wrapper (3 steps).
+    StaticCurrentTimeMillis,
+    /// Static 0-arg `[GetStatic(slot), Return*]` getter (3 steps).
+    StaticGetField {
+        slot: u16,
+        owner_class: u16,
+    },
+    /// Static 0-arg `[Push(val), ReturnInt]` constant getter (3 steps).
+    StaticConstInt(i32),
+}
+
+fn detect_static_leaf_pattern(program: &IntProgram, method: &MethodProgram) -> LeafPattern {
+    let ops = &method.instructions;
+    if !method.parameters.is_empty() || ops.len() != 2 {
+        return LeafPattern::None;
+    }
+    match (ops[0].op, ops[1].op) {
+        (Op::CurrentTimeMillis, Op::ReturnLong) if method.return_type == ReturnType::Long => {
+            LeafPattern::StaticCurrentTimeMillis
+        }
+        (Op::Push(val), Op::ReturnInt) if method.return_type == ReturnType::Int => {
+            LeafPattern::StaticConstInt(val)
+        }
+        (
+            Op::GetStatic(fid),
+            ret @ (Op::ReturnInt
+            | Op::ReturnLong
+            | Op::ReturnFloat
+            | Op::ReturnDouble
+            | Op::ReturnReference),
+        ) => {
+            let Some(field) = program.fields.get(fid) else {
+                return LeafPattern::None;
+            };
+            let ret_matches = matches!(
+                (ret, field.value_type),
+                (Op::ReturnInt, ValueType::Int)
+                    | (Op::ReturnLong, ValueType::Long)
+                    | (Op::ReturnFloat, ValueType::Float)
+                    | (Op::ReturnDouble, ValueType::Double)
+                    | (Op::ReturnReference, ValueType::Reference(_))
+            );
+            if !field.is_static || !ret_matches || program.profile_static_text(field).is_some() {
+                return LeafPattern::None;
+            }
+            let Ok(slot) = u16::try_from(field.slot) else {
+                return LeafPattern::None;
+            };
+            let owner_class = if program
+                .class_environment
+                .initializers
+                .contains_key(&field.owner)
+            {
+                match field.owner {
+                    ClassId::User(idx) if idx != NO_INIT_CLASS => idx,
+                    _ => return LeafPattern::None,
+                }
+            } else {
+                NO_INIT_CLASS
+            };
+            LeafPattern::StaticGetField { slot, owner_class }
+        }
+        _ => LeafPattern::None,
+    }
 }
 
 fn fast_user_field_slot(
@@ -104,8 +168,7 @@ pub(super) fn detect_leaf_pattern(
     ) {
         return LeafPattern::PackageInput;
     }
-    if method.is_static
-        || method.constructor
+    if method.constructor
         || method.native_hook.is_some()
         || !method.exception_handlers.is_empty()
         || class_init::driver(method)
@@ -113,6 +176,12 @@ pub(super) fn detect_leaf_pattern(
         || byte_io::native_call(method).is_some()
     {
         return LeafPattern::None;
+    }
+    if method.is_static {
+        if uses_implicit_monitor(method) || return_kind != FastReturnKind::Plain {
+            return LeafPattern::None;
+        }
+        return detect_static_leaf_pattern(program, method);
     }
     let sync = uses_implicit_monitor(method);
     if sync && return_kind != FastReturnKind::SyncInstance {

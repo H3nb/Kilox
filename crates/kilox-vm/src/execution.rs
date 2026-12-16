@@ -34,6 +34,9 @@ mod interpreter_parity_s6c;
 #[path = "../tests/unit/interpreter_parity_s6d.rs"]
 mod interpreter_parity_s6d;
 #[cfg(test)]
+#[path = "../tests/unit/interpreter_parity_static_leaf.rs"]
+mod interpreter_parity_static_leaf;
+#[cfg(test)]
 #[path = "../tests/unit/execution.rs"]
 mod tests;
 

@@ -56,6 +56,8 @@ mod heap_limits;
 mod hot_calls;
 #[path = "vm/interp/hot_helpers.rs"]
 mod hot_helpers;
+#[path = "vm/interp/hot_static.rs"]
+mod hot_static;
 #[path = "vm/debug/inspect.rs"]
 mod inspect;
 #[path = "vm/interp/interpreter.rs"]
