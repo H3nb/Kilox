@@ -17,11 +17,13 @@ use super::{
 };
 
 mod blit;
+mod polygon;
 mod quads;
 mod shapes;
 mod sprite_cache;
 
 use blit::{prepare_blit, submit_image, Blit, Image};
+use polygon::{prepare_polygon, Polygon2d};
 use quads::Quads;
 use shapes::shape_command;
 pub(super) use shapes::Bounds;
@@ -40,6 +42,7 @@ pub(super) struct Draw2d {
     blit: Blit,
     sprites: SpriteCache,
     text: Option<Text>,
+    polygon: Option<Polygon2d>,
 }
 
 pub(super) enum Prepared<'a> {
@@ -56,6 +59,13 @@ pub(super) enum Prepared<'a> {
         origin: Point,
         color: u32,
     },
+    Polygon {
+        area: Area,
+        vertices: &'a [Point],
+        translation: Point,
+        color: u32,
+        filled: bool,
+    },
 }
 
 impl<'a> Prepared<'a> {
@@ -66,7 +76,8 @@ impl<'a> Prepared<'a> {
         let clip = match command {
             DrawCommand2d::Shape { clip, .. }
             | DrawCommand2d::BlitSurface { clip, .. }
-            | DrawCommand2d::DrawText { clip, .. } => clip,
+            | DrawCommand2d::DrawText { clip, .. }
+            | DrawCommand2d::Polygon { clip, .. } => clip,
             _ => return Ok(None),
         };
         let Some(area) = geometry::area(size, clip, Viewport3d::full(size.0, size.1), None) else {
@@ -105,6 +116,13 @@ impl<'a> Prepared<'a> {
                     color,
                 }
             }),
+            DrawCommand2d::Polygon {
+                vertices,
+                filled,
+                translation,
+                color,
+                ..
+            } => prepare_polygon(area, vertices, filled, translation, color),
             _ => None,
         })
     }
@@ -164,11 +182,17 @@ impl Draw2d {
         self.quads.invalidate();
         self.sprites.clear();
         self.blit.reset_shelf();
+        if let Some(polygon) = &mut self.polygon {
+            polygon.invalidate();
+        }
     }
 
     pub(super) fn upload_pending(&mut self, gpu: &Gpu) {
         if let Some(text) = &mut self.text {
             text.upload_pending(gpu);
+        }
+        if let Some(polygon) = &mut self.polygon {
+            polygon.upload_pending(gpu);
         }
         self.quads.upload_pending(gpu);
         self.blit.reset_shelf();
@@ -265,6 +289,29 @@ impl Draw2d {
                         TextOutcome::Fallback => SubmitOutcome::Fallback,
                         TextOutcome::NeedsFlush => SubmitOutcome::NeedsFlush,
                     },
+                );
+            }
+            Prepared::Polygon {
+                area,
+                vertices,
+                translation,
+                color,
+                filled,
+            } => {
+                if self.polygon.is_none() {
+                    self.polygon = Some(Polygon2d::new(gpu)?);
+                }
+                let polygon = self.polygon.as_mut().ok_or(RenderError3d::BackendFailure)?;
+                return polygon.draw(
+                    gpu,
+                    encoder,
+                    working,
+                    composite,
+                    *area,
+                    vertices,
+                    *translation,
+                    *color,
+                    *filled,
                 );
             }
         }

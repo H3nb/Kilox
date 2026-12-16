@@ -644,3 +644,94 @@ fn batched_mixed_2d_shapes_blits_and_outlined_text_preserve_order_across_frames(
         "expected batched 9-pass outlined HD text to render bright fill pixels"
     );
 }
+
+#[test]
+fn resident_polygon_renders_hd_even_odd_fill_and_single_pass_translucent_outline() {
+    let Some((_serial, device, queue)) = crate::tests::test_device() else {
+        return;
+    };
+    let (width, height, scale) = (24, 24, 4);
+    let mut gpu = WgpuRenderer3d::with_screen_scale(device.clone(), queue.clone(), scale).unwrap();
+    let published = gpu.enable_resident_screen().unwrap();
+    let cpu = Surface::new(width, height, 0xff00_0000).unwrap();
+    let full = rect(0, 0, width, height);
+
+    // Concave L-shape translucent fill: must fill inside once (no double-blend) and leave cutout black.
+    let l_shape = [
+        Point { x: 2, y: 2 },
+        Point { x: 10, y: 2 },
+        Point { x: 10, y: 6 },
+        Point { x: 6, y: 6 },
+        Point { x: 6, y: 10 },
+        Point { x: 2, y: 10 },
+    ];
+    assert!(gpu
+        .submit_2d(
+            &cpu,
+            &DrawCommand2d::Polygon {
+                vertices: &l_shape,
+                filled: true,
+                translation: Point { x: 0, y: 0 },
+                clip: full,
+                color: 0x80ff_ffff,
+            }
+        )
+        .unwrap());
+
+    // Diagonal closed outline on the right half: must produce smooth subpixel steps at 4x HD.
+    let diamond = [
+        Point { x: 17, y: 12 },
+        Point { x: 22, y: 17 },
+        Point { x: 17, y: 22 },
+        Point { x: 12, y: 17 },
+    ];
+    assert!(gpu
+        .submit_2d(
+            &cpu,
+            &DrawCommand2d::Polygon {
+                vertices: &diamond,
+                filled: false,
+                translation: Point { x: 0, y: 0 },
+                clip: full,
+                color: 0x8000_ff00,
+            }
+        )
+        .unwrap());
+
+    // Oversized polygon (>254 vertices) must cleanly decline GPU path for CPU fallback.
+    let huge = vec![Point { x: 1, y: 1 }; 255];
+    assert!(!gpu
+        .submit_2d(
+            &cpu,
+            &DrawCommand2d::Polygon {
+                vertices: &huge,
+                filled: true,
+                translation: Point { x: 0, y: 0 },
+                clip: full,
+                color: 0xffff_ffff,
+            }
+        )
+        .unwrap());
+
+    gpu.publish(&cpu).unwrap();
+    let pixels = crate::tests::readback(&device, &queue, &published.texture().unwrap().unwrap());
+    let stride = width * scale;
+    let at = |px: u32, py: u32| pixels[(py * stride + px) as usize];
+
+    // Inside top-left of L-shape (logical (4, 4) -> physical (16, 16)): blended once (0x80).
+    assert_eq!(at(4 * scale + 2, 4 * scale + 2), [0x80, 0x80, 0x80, 0xff]);
+    // Inside concave cutout (logical (8, 8) -> physical (32, 32)): untouched black.
+    assert_eq!(at(8 * scale + 2, 8 * scale + 2), [0, 0, 0, 0xff]);
+    // Shared vertex of diamond (logical (17, 12)): blended once with green (0x80), never double-blended!
+    assert_eq!(at(17 * scale + 2, 12 * scale + 2), [0, 0x80, 0, 0xff]);
+    // Interior of outlined diamond (logical (17, 17)): untouched black.
+    assert_eq!(at(17 * scale + 2, 17 * scale + 2), [0, 0, 0, 0xff]);
+    // Subpixel diagonal smoothness: within logical cell (18, 13), not all 4x4 subpixels are identical.
+    let cell_colors: Vec<_> = (0..scale)
+        .flat_map(|dy| (0..scale).map(move |dx| at(18 * scale + dx, 13 * scale + dy)))
+        .collect();
+    assert!(
+        cell_colors.contains(&[0, 0x80, 0, 0xff]) && cell_colors.contains(&[0, 0, 0, 0xff]),
+        "diagonal polygon edge should rasterize at HD subpixel resolution"
+    );
+}

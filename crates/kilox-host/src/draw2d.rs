@@ -113,4 +113,12 @@ pub enum DrawCommand2d<'a> {
         clip: Rect,
         color: u32,
     },
+    Polygon {
+        vertices: &'a [Point],
+        filled: bool,
+        /// Add to vertex coordinates with wide arithmetic before clipping.
+        translation: Point,
+        clip: Rect,
+        color: u32,
+    },
 }

@@ -108,6 +108,42 @@ impl UiState {
         )
     }
 
+    pub(crate) fn draw_screen_polygon(
+        &mut self,
+        renderer: Option<&mut (dyn Renderer3d + Send + 'static)>,
+        state: &mut GraphicsState,
+        vertices: &[Point],
+        filled: bool,
+        argb: u32,
+    ) -> Result<(), NativeFault> {
+        self.draw_screen_2d(
+            renderer,
+            state,
+            |state| {
+                Ok(Some(DrawCommand2d::Polygon {
+                    vertices,
+                    filled,
+                    translation: state.translation(),
+                    clip: state.physical_clip(),
+                    color: argb,
+                }))
+            },
+            |mut graphics| {
+                let res = if filled {
+                    graphics.fill_nokia_polygon(vertices, argb)
+                } else {
+                    graphics.draw_nokia_polygon(vertices, argb)
+                };
+                res.map_err(|err| match err {
+                    crate::surface::SurfaceError::AllocationFailed => {
+                        ExecutionError::AllocationFailed.into()
+                    }
+                    _ => NativeFault::Guest(crate::profile::vm::ClassId::IllegalArgumentException),
+                })
+            },
+        )
+    }
+
     pub(crate) fn draw_screen_blit(
         &mut self,
         renderer: Option<&mut (dyn Renderer3d + Send + 'static)>,

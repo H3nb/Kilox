@@ -94,6 +94,67 @@ pub fn with_shape(
     }
 }
 
+pub fn with_polygon(
+    machine: &mut IntMachine,
+    graphics_index: usize,
+    vertices: &[Point],
+    filled: bool,
+    argb: u32,
+) -> Result<bool, NativeFault> {
+    let graphics_id = machine.objects[graphics_index].id;
+    let target = machine
+        .profile_graphics(graphics_id)
+        .ok_or(ExecutionError::InvalidHeapState)?
+        .target
+        .clone();
+    match target {
+        GraphicsTarget::Screen { .. } => {
+            let graphics_slot =
+                match crate::profile::vm::profile_handle(&machine.objects[graphics_index].body) {
+                    Some((crate::profile::vm::TAG_GRAPHICS, slot)) => slot,
+                    _ => return Err(ExecutionError::InvalidHeapState.into()),
+                };
+            let profile = machine
+                .profile
+                .midp_mut()
+                .ok_or(ExecutionError::InvalidHeapState)?;
+            let graphics = profile
+                .arena
+                .graphics_mut(graphics_slot)
+                .ok_or(ExecutionError::InvalidHeapState)?;
+            profile
+                .ui
+                .as_mut()
+                .ok_or(ExecutionError::InvalidHeapState)?
+                .draw_screen_polygon(
+                    profile.renderer_3d.as_deref_mut(),
+                    &mut graphics.state,
+                    vertices,
+                    filled,
+                    argb,
+                )?;
+            Ok(true)
+        }
+        GraphicsTarget::Image(target_id) => {
+            let target_idx =
+                machine.lcdui_index(Value::Object(target_id), machine.midp_id(MidpClass::Image))?;
+            let state_copy = machine
+                .profile_graphics(graphics_id)
+                .ok_or(ExecutionError::InvalidHeapState)?
+                .state
+                .clone();
+            machine.try_draw_image_polygon_hd(
+                target_idx,
+                target_id,
+                &state_copy,
+                vertices,
+                filled,
+                argb,
+            )
+        }
+    }
+}
+
 pub fn with_image_blit(
     machine: &mut IntMachine,
     g_idx: usize,

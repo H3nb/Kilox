@@ -19,6 +19,8 @@ use kilox_host::{
 enum HdEvent {
     ScreenShape(Shape2d, u32),
     OffscreenShape(u64, Shape2d, u32),
+    ScreenPolygon(Vec<Point>, bool, u32),
+    OffscreenPolygon(u64, Vec<Point>, bool, u32),
     ScreenText(Vec<u16>, u32),
     OffscreenCompose(u64, Rect),
     OffscreenBlitToScreen(u64),
@@ -112,6 +114,15 @@ impl ResidentScreen for RecordingResident {
                 self.record(HdEvent::ScreenText(units.to_vec(), color));
                 Ok(true)
             }
+            DrawCommand2d::Polygon {
+                vertices,
+                filled,
+                color,
+                ..
+            } => {
+                self.record(HdEvent::ScreenPolygon(vertices.to_vec(), filled, color));
+                Ok(true)
+            }
             DrawCommand2d::BlitSurface { .. } => Ok(true),
             _ => Ok(false),
         }
@@ -125,6 +136,20 @@ impl ResidentScreen for RecordingResident {
         match *command {
             DrawCommand2d::Shape { shape, color, .. } => {
                 self.record(HdEvent::OffscreenShape(owner, shape, color));
+                Ok(true)
+            }
+            DrawCommand2d::Polygon {
+                vertices,
+                filled,
+                color,
+                ..
+            } => {
+                self.record(HdEvent::OffscreenPolygon(
+                    owner,
+                    vertices.to_vec(),
+                    filled,
+                    color,
+                ));
                 Ok(true)
             }
             DrawCommand2d::DrawText { .. } | DrawCommand2d::BlitSurface { .. } => Ok(true),
@@ -566,5 +591,148 @@ fn nokia_offscreen_triangle_submits_hd_shape_and_blits_hd_to_screen() {
     assert!(
         !events.contains(&HdEvent::OffscreenInvalidate(owner)),
         "offscreen triangle draws must not invalidate HD mirror: {events:?}"
+    );
+}
+
+#[test]
+fn nokia_polygons_submit_hd_commands_on_screen_and_offscreen() {
+    let mut cp = CpBuilder::new();
+    let super_init = cp.method("javax/microedition/lcdui/Canvas", "<init>", "()V");
+    let create_img = cp.method(
+        "javax/microedition/lcdui/Image",
+        "createImage",
+        "(II)Ljavax/microedition/lcdui/Image;",
+    );
+    let get_graphics = cp.method(
+        "javax/microedition/lcdui/Image",
+        "getGraphics",
+        "()Ljavax/microedition/lcdui/Graphics;",
+    );
+    let get_dg = cp.method(
+        "com/nokia/mid/ui/DirectUtils",
+        "getDirectGraphics",
+        "(Ljavax/microedition/lcdui/Graphics;)Lcom/nokia/mid/ui/DirectGraphics;",
+    );
+    let fill_poly = cp.iface_method(
+        "com/nokia/mid/ui/DirectGraphics",
+        "fillPolygon",
+        "([II[IIII)V",
+    );
+    let draw_poly = cp.iface_method(
+        "com/nokia/mid/ui/DirectGraphics",
+        "drawPolygon",
+        "([II[IIII)V",
+    );
+    let fill_color = cp.int(0xffaa_bbccu32 as i32);
+    let stroke_color = cp.int(0x8011_9922u32 as i32);
+
+    let ctor = [0x2a, 0xb7, (super_init >> 8) as u8, super_init as u8, 0xb1];
+    let mut paint = Vec::new();
+    // xs = new int[]{1, 9, 5}; local 2
+    paint.extend_from_slice(&[
+        0x06, 0xbc, 10, // iconst_3, newarray int
+        0x59, 0x03, 0x04, 0x4f, // dup, 0, 1, iastore
+        0x59, 0x04, 0x10, 9, 0x4f, // dup, 1, 9, iastore
+        0x59, 0x05, 0x08, 0x4f, // dup, 2, 5, iastore
+        0x4d, // astore_2
+    ]);
+    // ys = new int[]{2, 2, 8}; local 3
+    paint.extend_from_slice(&[
+        0x06, 0xbc, 10, 0x59, 0x03, 0x05, 0x4f, 0x59, 0x04, 0x05, 0x4f, 0x59, 0x05, 0x10, 8, 0x4f,
+        0x4e, // astore_3
+    ]);
+    // dg_screen = DirectUtils.getDirectGraphics(g); dg_screen.fillPolygon(xs, 0, ys, 0, 3, fill_color)
+    paint.extend_from_slice(&[
+        0x2b,
+        0xb8,
+        (get_dg >> 8) as u8,
+        get_dg as u8,
+        0x2c,
+        0x03,
+        0x2d,
+        0x03,
+        0x06,
+        0x13,
+        (fill_color >> 8) as u8,
+        fill_color as u8,
+        0xb9,
+        (fill_poly >> 8) as u8,
+        fill_poly as u8,
+        7,
+        0,
+    ]);
+    // img = Image.createImage(16, 16); dg_img = DirectUtils.getDirectGraphics(img.getGraphics());
+    // dg_img.drawPolygon(xs, 0, ys, 0, 3, stroke_color)
+    paint.extend_from_slice(&[
+        0x10,
+        16,
+        0x10,
+        16,
+        0xb8,
+        (create_img >> 8) as u8,
+        create_img as u8,
+        0xb6,
+        (get_graphics >> 8) as u8,
+        get_graphics as u8,
+        0xb8,
+        (get_dg >> 8) as u8,
+        get_dg as u8,
+        0x2c,
+        0x03,
+        0x2d,
+        0x03,
+        0x06,
+        0x13,
+        (stroke_color >> 8) as u8,
+        stroke_color as u8,
+        0xb9,
+        (draw_poly >> 8) as u8,
+        draw_poly as u8,
+        7,
+        0,
+        0xb1,
+    ]);
+
+    let canvas = cp.build_class(
+        "PolyCanvas",
+        "javax/microedition/lcdui/Canvas",
+        &[
+            ("<init>", "()V", 2, 1, &ctor),
+            (
+                "paint",
+                "(Ljavax/microedition/lcdui/Graphics;)V",
+                10,
+                4,
+                &paint,
+            ),
+        ],
+    );
+    let midlet = build_canvas_midlet("PolyMidlet", "PolyCanvas");
+    let jar = pack_jar(
+        "PolyMidlet",
+        &[("PolyMidlet.class", midlet), ("PolyCanvas.class", canvas)],
+    );
+    let (_runtime, events) = run_with_recorder(&jar, b"PolyMidlet", (32, 32));
+    let events = events.lock().unwrap();
+
+    let expected_verts = vec![
+        Point { x: 1, y: 2 },
+        Point { x: 9, y: 2 },
+        Point { x: 5, y: 8 },
+    ];
+    assert!(
+        events.contains(&HdEvent::ScreenPolygon(
+            expected_verts.clone(),
+            true,
+            0xffaa_bbcc
+        )),
+        "fillPolygon on screen should submit HD polygon: {events:?}"
+    );
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            HdEvent::OffscreenPolygon(_, verts, false, 0x8011_9922) if verts == &expected_verts
+        )),
+        "drawPolygon on offscreen image should submit HD offscreen polygon: {events:?}"
     );
 }

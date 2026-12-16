@@ -207,6 +207,9 @@ fn raster_polygon(
         .try_reserve_exact(count)
         .map_err(|_| ExecutionError::AllocationFailed)?;
     vertices.extend(xs.iter().zip(ys).map(|(&x, &y)| Point { x, y }));
+    if lcd::with_polygon(machine, graphics, &vertices, fill, argb)? {
+        return Ok(None);
+    }
     with_graphics(machine, graphics, false, |graphics| {
         if fill {
             graphics.fill_nokia_polygon(&vertices, argb)

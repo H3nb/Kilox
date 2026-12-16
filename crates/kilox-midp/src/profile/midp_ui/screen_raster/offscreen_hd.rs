@@ -39,6 +39,15 @@ pub(crate) trait HdImageExt {
         shape: Shape2d,
         triangle_color: Option<u32>,
     ) -> Result<bool, NativeFault>;
+    fn try_draw_image_polygon_hd(
+        &mut self,
+        target_index: usize,
+        target_id: ObjectId,
+        state: &GraphicsState,
+        vertices: &[Point],
+        filled: bool,
+        argb: u32,
+    ) -> Result<bool, NativeFault>;
     #[allow(clippy::too_many_arguments)]
     fn try_draw_image_blit_hd(
         &mut self,
@@ -229,6 +238,58 @@ impl HdImageExt for IntMachine {
             color: triangle_color.unwrap_or_else(|| argb(state)),
             stroke_dotted: triangle_color.is_none()
                 && state.stroke_style() == kilox_graphics::graphics::StrokeStyle::Dotted,
+        };
+        if screen
+            .submit_offscreen_2d(target_id.0, image.surface(), &cmd)
+            .map_err(ExecutionError::from)?
+        {
+            if let Some(ui) = self.profile.ui_mut() {
+                ui.raster.hd_images.insert(target_id);
+            }
+            return Ok(true);
+        }
+        Ok(false)
+    }
+    fn try_draw_image_polygon_hd(
+        &mut self,
+        target_index: usize,
+        target_id: ObjectId,
+        state: &GraphicsState,
+        vertices: &[Point],
+        filled: bool,
+        argb: u32,
+    ) -> Result<bool, NativeFault> {
+        let Some(profile) = self.profile.midp_mut() else {
+            return Ok(false);
+        };
+        let Some(screen) = profile
+            .renderer_3d
+            .as_deref_mut()
+            .and_then(Renderer3d::resident_screen)
+            .filter(|screen| screen.supports_2d_commands())
+        else {
+            return Ok(false);
+        };
+        let Some((tag, image_slot)) =
+            crate::profile::vm::profile_handle(&self.objects[target_index].body)
+        else {
+            return Ok(false);
+        };
+        if tag != crate::profile::vm::TAG_IMAGE {
+            return Ok(false);
+        }
+        let Some(image) = profile.arena.image(image_slot) else {
+            return Ok(false);
+        };
+        if !image.is_mutable() {
+            return Ok(false);
+        }
+        let cmd = DrawCommand2d::Polygon {
+            vertices,
+            filled,
+            translation: state.translation(),
+            clip: state.physical_clip(),
+            color: argb,
         };
         if screen
             .submit_offscreen_2d(target_id.0, image.surface(), &cmd)
