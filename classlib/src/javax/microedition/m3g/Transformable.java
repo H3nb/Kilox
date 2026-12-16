@@ -3,10 +3,10 @@ package javax.microedition.m3g;
 
 /** Clean-room JSR-184 M3G 1.1 Transformable base class. */
 public abstract class Transformable extends Object3D {
-    private float tx, ty, tz;
+    float tx, ty, tz;
     private float sx = 1.0f, sy = 1.0f, sz = 1.0f;
-    private float rotAngle;
-    private float rotX = 0.0f, rotY = 0.0f, rotZ = 1.0f;
+    float rotAngle;
+    float rotX = 0.0f, rotY = 0.0f, rotZ = 1.0f;
     private Transform genericTransform;
 
     Transformable() {}
@@ -61,39 +61,89 @@ public abstract class Transformable extends Object3D {
 
     private void extractAxisAngle(Transform r) {
         float[] m = r.m;
-        double trace = m[0] + m[5] + m[10];
-        double cosAngle = (trace - 1.0) * 0.5;
-        if (cosAngle >= 1.0) {
+        setOrientationFromMatrix3x3(
+            m[0], m[1], m[2],
+            m[4], m[5], m[6],
+            m[8], m[9], m[10]
+        );
+    }
+
+    void setOrientationFromMatrix3x3(
+        double m00, double m01, double m02,
+        double m10, double m11, double m12,
+        double m20, double m21, double m22
+    ) {
+        // Shepperd's method: singularity-free 3x3 rotation matrix to unit quaternion.
+        double trace = m00 + m11 + m22;
+        double qx, qy, qz, qw;
+        if (trace > 0.0) {
+            double s = 2.0 * Math.sqrt(trace + 1.0);
+            qw = 0.25 * s;
+            qx = (m21 - m12) / s;
+            qy = (m02 - m20) / s;
+            qz = (m10 - m01) / s;
+        } else if (m00 >= m11 && m00 >= m22) {
+            double s = 2.0 * Math.sqrt(Math.max(0.0, 1.0 + m00 - m11 - m22));
+            qw = (m21 - m12) / s;
+            qx = 0.25 * s;
+            qy = (m01 + m10) / s;
+            qz = (m02 + m20) / s;
+        } else if (m11 >= m22) {
+            double s = 2.0 * Math.sqrt(Math.max(0.0, 1.0 + m11 - m00 - m22));
+            qw = (m02 - m20) / s;
+            qx = (m01 + m10) / s;
+            qy = 0.25 * s;
+            qz = (m12 + m21) / s;
+        } else {
+            double s = 2.0 * Math.sqrt(Math.max(0.0, 1.0 + m22 - m00 - m11));
+            qw = (m10 - m01) / s;
+            qx = (m02 + m20) / s;
+            qy = (m12 + m21) / s;
+            qz = 0.25 * s;
+        }
+        setOrientationFromQuat(qx, qy, qz, qw);
+    }
+
+    void setOrientationFromQuat(double qx, double qy, double qz, double qw) {
+        double len = Math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
+        if (len == 0.0) {
             rotAngle = 0.0f;
             rotX = 0.0f;
             rotY = 0.0f;
             rotZ = 1.0f;
             return;
         }
-        if (cosAngle <= -1.0) {
-            rotAngle = 180.0f;
-            double xx = Math.max(0.0, (m[0] + 1.0) * 0.5);
-            double yy = Math.max(0.0, (m[5] + 1.0) * 0.5);
-            double zz = Math.max(0.0, (m[10] + 1.0) * 0.5);
-            rotX = (float) Math.sqrt(xx);
-            rotY = (float) Math.sqrt(yy);
-            rotZ = (float) Math.sqrt(zz);
-            return;
+        double invLen = 1.0 / len;
+        double x = qx * invLen;
+        double y = qy * invLen;
+        double z = qz * invLen;
+        double w = qw * invLen;
+        if (w < 0.0) {
+            x = -x;
+            y = -y;
+            z = -z;
+            w = -w;
         }
-        double sinAngle = Math.sqrt(Math.max(0.0, 1.0 - cosAngle * cosAngle));
-        double ax = (m[9] - m[6]) / (2.0 * sinAngle);
-        double ay = (m[2] - m[8]) / (2.0 * sinAngle);
-        double az = (m[4] - m[1]) / (2.0 * sinAngle);
-        // Approximate acos using atan2-free series via half-angle identity:
-        // angle = 2 * atan(sin / (1 + cos)) not needed since sin & cos give exact quadrant.
-        double rad = acosApprox(cosAngle);
-        rotAngle = (float) Math.toDegrees(rad);
-        rotX = (float) ax;
-        rotY = (float) ay;
-        rotZ = (float) az;
+        double sinHalf = Math.sqrt(x * x + y * y + z * z);
+        if (sinHalf < 1e-7) {
+            rotAngle = 0.0f;
+            rotX = 0.0f;
+            rotY = 0.0f;
+            rotZ = 1.0f;
+        } else {
+            // Keep acosApprox away from cos'(0)=0 by switching to pi/2 - acos(sin) for small angles.
+            double halfRad = w > 0.7071067811865476
+                ? (Math.PI * 0.5 - acosApprox(sinHalf))
+                : acosApprox(w);
+            double invSin = 1.0 / sinHalf;
+            rotAngle = (float) Math.toDegrees(2.0 * halfRad);
+            rotX = (float) (x * invSin);
+            rotY = (float) (y * invSin);
+            rotZ = (float) (z * invSin);
+        }
     }
 
-    private static double acosApprox(double x) {
+    static double acosApprox(double x) {
         // CLDC 1.1 Math omits acos; compute via Newton iteration on cos(t) = x.
         double clamped = Math.max(-1.0, Math.min(1.0, x));
         double t = Math.PI * 0.5 * (1.0 - clamped);
@@ -212,47 +262,7 @@ public abstract class Transformable extends Object3D {
                 setScale(values[0], values[0], values[0]);
             }
         } else if (property == AnimationTrack.ORIENTATION && values.length >= 4) {
-            // Convert quaternion (qx, qy, qz, qw) directly to axis-angle without allocating a Transform.
-            double qx = values[0];
-            double qy = values[1];
-            double qz = values[2];
-            double qw = values[3];
-            double len = Math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
-            if (len == 0.0) {
-                rotAngle = 0.0f;
-                rotX = 0.0f;
-                rotY = 0.0f;
-                rotZ = 1.0f;
-                return;
-            }
-            double invLen = 1.0 / len;
-            double x = qx * invLen;
-            double y = qy * invLen;
-            double z = qz * invLen;
-            double w = qw * invLen;
-            if (w < 0.0) {
-                x = -x;
-                y = -y;
-                z = -z;
-                w = -w;
-            }
-            double sinHalf = Math.sqrt(x * x + y * y + z * z);
-            if (sinHalf < 1e-7) {
-                rotAngle = 0.0f;
-                rotX = 0.0f;
-                rotY = 0.0f;
-                rotZ = 1.0f;
-            } else {
-                // Keep acosApprox away from cos'(0)=0 by switching to pi/2 - acos(sin) for small angles.
-                double halfRad = w > 0.7071067811865476
-                    ? (Math.PI * 0.5 - acosApprox(sinHalf))
-                    : acosApprox(w);
-                double invSin = 1.0 / sinHalf;
-                rotAngle = (float) Math.toDegrees(2.0 * halfRad);
-                rotX = (float) (x * invSin);
-                rotY = (float) (y * invSin);
-                rotZ = (float) (z * invSin);
-            }
+            setOrientationFromQuat(values[0], values[1], values[2], values[3]);
         }
     }
 }

@@ -17,6 +17,7 @@ public final class M3gPerfOptProbe extends MIDlet {
     static int orientAnimOk;
     static int skinnedMultiEntryOk;
     static int skinnedDuplicateOk;
+    static int nodeAlignOk;
     static int allOk;
 
     private static boolean approxEq(float a, float b, float eps) {
@@ -55,11 +56,13 @@ public final class M3gPerfOptProbe extends MIDlet {
         testNodeGetTransformTo();
         testOrientationAnimation();
         testSkinnedMesh();
+        testNodeAlign();
         if (transformOk == 1
             && nodeTransformOk == 1
             && orientAnimOk == 1
             && skinnedMultiEntryOk == 1
-            && skinnedDuplicateOk == 1) {
+            && skinnedDuplicateOk == 1
+            && nodeAlignOk == 1) {
             allOk = 42;
         }
         notifyDestroyed();
@@ -338,6 +341,99 @@ public final class M3gPerfOptProbe extends MIDlet {
         int origPx2 = renderCenterPixel(w1) & 0xff;
         if (origPx1 == 0 && dupPx >= 245 && origPx2 == 0) {
             skinnedDuplicateOk = 1;
+        }
+    }
+
+    private static void testNodeAlign() {
+        // 1) 2-axis billboard alignment via World.align(cam) with null zRef/yRef.
+        World w = new World();
+        Camera cam = new Camera();
+        cam.setParallel(4.0f, 1.0f, 0.1f, 20.0f);
+        cam.setTranslation(0.0f, 3.0f, 5.0f);
+        w.addChild(cam);
+        w.setActiveCamera(cam);
+
+        Group billboard = new Group();
+        billboard.setAlignment(null, Node.ORIGIN, null, Node.Y_AXIS);
+        w.addChild(billboard);
+        w.align(cam);
+
+        Transform bt = new Transform();
+        billboard.getCompositeTransform(bt);
+        float[] bm = new float[16];
+        bt.get(bm);
+        double invLen = 1.0 / Math.sqrt(3.0 * 3.0 + 5.0 * 5.0);
+        boolean twoAxisOk = approxEq(bm[2], 0.0f, 1e-4f)
+            && approxEq(bm[6], (float) (3.0 * invLen), 1e-4f)
+            && approxEq(bm[10], (float) (5.0 * invLen), 1e-4f)
+            && approxEq(bm[0], 1.0f, 1e-4f);
+
+        // 2) Single-axis Z-only alignment (90 deg and 180 deg anti-parallel).
+        Group refRot = new Group();
+        refRot.setOrientation(90.0f, 0.0f, 1.0f, 0.0f); // +Z becomes (+1, 0, 0)
+        w.addChild(refRot);
+        Group zOnly = new Group();
+        zOnly.setAlignment(refRot, Node.Z_AXIS, null, Node.NONE);
+        w.addChild(zOnly);
+        zOnly.align(null);
+        Transform zt = new Transform();
+        zOnly.getCompositeTransform(zt);
+        float[] zm = new float[16];
+        zt.get(zm);
+        boolean z90Ok = approxEq(zm[2], 1.0f, 1e-4f)
+            && approxEq(zm[6], 0.0f, 1e-4f)
+            && approxEq(zm[10], 0.0f, 1e-4f);
+
+        refRot.setOrientation(-90.0f, 0.0f, 1.0f, 0.0f); // +Z becomes (-1, 0, 0) -> 180 deg from current (+1, 0, 0)
+        zOnly.align(null);
+        zOnly.getCompositeTransform(zt);
+        zt.get(zm);
+        boolean z180Ok = approxEq(zm[2], -1.0f, 1e-4f)
+            && approxEq(zm[6], 0.0f, 1e-4f)
+            && approxEq(zm[10], 0.0f, 1e-4f);
+
+        // 3) Single-axis Y-only alignment.
+        Group yRef = new Group();
+        yRef.setOrientation(90.0f, 1.0f, 0.0f, 0.0f); // +Y becomes (0, 0, +1)
+        w.addChild(yRef);
+        Group yOnly = new Group();
+        yOnly.setAlignment(null, Node.NONE, yRef, Node.Y_AXIS);
+        w.addChild(yOnly);
+        yOnly.align(null);
+        Transform yt = new Transform();
+        yOnly.getCompositeTransform(yt);
+        float[] ym = new float[16];
+        yt.get(ym);
+        boolean yOnlyOk = approxEq(ym[1], 0.0f, 1e-4f)
+            && approxEq(ym[5], 0.0f, 1e-4f)
+            && approxEq(ym[9], 1.0f, 1e-4f);
+
+        // 4) Error contracts: same target on null/null, disconnected reference arg, disconnected stored ref.
+        Group outsider = new Group();
+        boolean dupNullTargetErr = false;
+        try {
+            yOnly.setAlignment(null, Node.ORIGIN, null, Node.ORIGIN);
+        } catch (IllegalArgumentException expected) {
+            dupNullTargetErr = true;
+        }
+        boolean disconnArgErr = false;
+        try {
+            w.align(outsider);
+        } catch (IllegalArgumentException expected) {
+            disconnArgErr = true;
+        }
+        Group badNode = new Group();
+        w.addChild(badNode);
+        badNode.setAlignment(outsider, Node.ORIGIN, null, Node.NONE);
+        boolean disconnRefErr = false;
+        try {
+            badNode.align(null);
+        } catch (IllegalStateException expected) {
+            disconnRefErr = true;
+        }
+
+        if (twoAxisOk && z90Ok && z180Ok && yOnlyOk && dupNullTargetErr && disconnArgErr && disconnRefErr) {
+            nodeAlignOk = 1;
         }
     }
 

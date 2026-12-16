@@ -388,5 +388,6 @@ MIDlet-1: M3G Perf Opt, , M3gPerfOptProbe\n\n";
     assert_eq!(static_int(&vm, b"orientAnimOk"), 1);
     assert_eq!(static_int(&vm, b"skinnedMultiEntryOk"), 1);
     assert_eq!(static_int(&vm, b"skinnedDuplicateOk"), 1);
+    assert_eq!(static_int(&vm, b"nodeAlignOk"), 1);
     assert_eq!(static_int(&vm, b"allOk"), 42);
 }
