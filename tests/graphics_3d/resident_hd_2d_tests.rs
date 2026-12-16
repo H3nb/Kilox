@@ -736,3 +736,160 @@ fn nokia_polygons_submit_hd_commands_on_screen_and_offscreen() {
         "drawPolygon on offscreen image should submit HD offscreen polygon: {events:?}"
     );
 }
+
+#[test]
+fn offscreen_draw_rgb_composes_without_invalidating_hd_mirror() {
+    let mut cp = CpBuilder::new();
+    let super_init = cp.method("javax/microedition/lcdui/Canvas", "<init>", "()V");
+    let create_img = cp.method(
+        "javax/microedition/lcdui/Image",
+        "createImage",
+        "(II)Ljavax/microedition/lcdui/Image;",
+    );
+    let get_graphics = cp.method(
+        "javax/microedition/lcdui/Image",
+        "getGraphics",
+        "()Ljavax/microedition/lcdui/Graphics;",
+    );
+    let set_color = cp.method("javax/microedition/lcdui/Graphics", "setColor", "(I)V");
+    let fill_rect = cp.method("javax/microedition/lcdui/Graphics", "fillRect", "(IIII)V");
+    let draw_rgb = cp.method(
+        "javax/microedition/lcdui/Graphics",
+        "drawRGB",
+        "([IIIIIIIZ)V",
+    );
+    let draw_img = cp.method(
+        "javax/microedition/lcdui/Graphics",
+        "drawImage",
+        "(Ljavax/microedition/lcdui/Image;III)V",
+    );
+    let bg_color = cp.int(0x0010_2030);
+    let px_color = cp.int(0xffff_0000u32 as i32);
+
+    let ctor = [0x2a, 0xb7, (super_init >> 8) as u8, super_init as u8, 0xb1];
+    let mut paint = Vec::new();
+    // img = Image.createImage(16, 16); local 2
+    paint.extend_from_slice(&[
+        0x10,
+        16,
+        0x10,
+        16,
+        0xb8,
+        (create_img >> 8) as u8,
+        create_img as u8,
+        0x4d,
+    ]);
+    // ig = img.getGraphics(); local 3
+    paint.extend_from_slice(&[
+        0x2c,
+        0xb6,
+        (get_graphics >> 8) as u8,
+        get_graphics as u8,
+        0x4e,
+    ]);
+    // ig.setColor(0x102030); ig.fillRect(0, 0, 16, 16) -> promotes img to HD mirror
+    paint.extend_from_slice(&[
+        0x2d,
+        0x13,
+        (bg_color >> 8) as u8,
+        bg_color as u8,
+        0xb6,
+        (set_color >> 8) as u8,
+        set_color as u8,
+        0x2d,
+        0x03,
+        0x03,
+        0x10,
+        16,
+        0x10,
+        16,
+        0xb6,
+        (fill_rect >> 8) as u8,
+        fill_rect as u8,
+    ]);
+    // rgb = new int[]{0xffff0000}; ig.drawRGB(rgb, 0, 1, 4, 5, 1, 1, true)
+    paint.extend_from_slice(&[
+        0x2d,
+        0x04,
+        0xbc,
+        10, // iconst_1, newarray int
+        0x59,
+        0x03,
+        0x13,
+        (px_color >> 8) as u8,
+        px_color as u8,
+        0x4f,
+        0x03,
+        0x04,
+        0x07,
+        0x08,
+        0x04,
+        0x04,
+        0x04,
+        0xb6,
+        (draw_rgb >> 8) as u8,
+        draw_rgb as u8,
+    ]);
+    // g.drawImage(img, 0, 0, 20)
+    paint.extend_from_slice(&[
+        0x2b,
+        0x2c,
+        0x03,
+        0x03,
+        0x10,
+        20,
+        0xb6,
+        (draw_img >> 8) as u8,
+        draw_img as u8,
+        0xb1,
+    ]);
+
+    let canvas = cp.build_class(
+        "RgbCanvas",
+        "javax/microedition/lcdui/Canvas",
+        &[
+            ("<init>", "()V", 2, 1, &ctor),
+            (
+                "paint",
+                "(Ljavax/microedition/lcdui/Graphics;)V",
+                12,
+                4,
+                &paint,
+            ),
+        ],
+    );
+    let midlet = build_canvas_midlet("RgbMidlet", "RgbCanvas");
+    let jar = pack_jar(
+        "RgbMidlet",
+        &[("RgbMidlet.class", midlet), ("RgbCanvas.class", canvas)],
+    );
+    let (_runtime, events) = run_with_recorder(&jar, b"RgbMidlet", (32, 32));
+    let events = events.lock().unwrap();
+
+    let owner = events
+        .iter()
+        .find_map(|e| match *e {
+            HdEvent::OffscreenShape(id, Shape2d::FillRect(_), 0xff10_2030) => Some(id),
+            _ => None,
+        })
+        .expect("fillRect should promote offscreen image to HD mirror");
+    assert!(
+        events.contains(&HdEvent::OffscreenCompose(
+            owner,
+            Rect {
+                origin: Point { x: 4, y: 5 },
+                width: 1,
+                height: 1,
+            }
+        )),
+        "drawRGB on HD offscreen image should compose 1x layer non-destructively: {events:?}"
+    );
+    assert!(
+        !events.contains(&HdEvent::OffscreenInvalidate(owner)),
+        "drawRGB must not invalidate the HD offscreen mirror: {events:?}"
+    );
+    assert!(
+        events.contains(&HdEvent::OffscreenBlitToScreen(owner)),
+        "HD offscreen image should still blit in HD to screen after drawRGB: {events:?}"
+    );
+}

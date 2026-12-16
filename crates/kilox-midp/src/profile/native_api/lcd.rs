@@ -347,7 +347,43 @@ pub fn with_graphics_and_objects(
             if read {
                 machine.sync_hd_image_for_read(image_id)?;
             } else {
+                let mut action = Some(action);
+                if machine.try_compose_hd_image_cpu_write(
+                    image_id,
+                    graphics_slot,
+                    |graphics, objects| {
+                        if let Some(run) = action.take() {
+                            run(graphics, objects)
+                        } else {
+                            Ok(())
+                        }
+                    },
+                )? {
+                    return Ok(());
+                }
                 machine.sync_hd_image_for_cpu_write(image_id)?;
+                let img_idx = machine
+                    .lcdui_index(Value::Object(image_id), machine.midp_id(MidpClass::Image))?;
+                let image_slot =
+                    match crate::profile::vm::profile_handle(&machine.objects[img_idx].body) {
+                        Some((crate::profile::vm::TAG_IMAGE, slot)) => slot,
+                        _ => return Err(ExecutionError::InvalidHeapState.into()),
+                    };
+                let IntMachine {
+                    objects, profile, ..
+                } = machine;
+                let Some((state, image)) = profile
+                    .arena_mut()?
+                    .bind_graphics_and_image_mut(graphics_slot, image_slot)
+                else {
+                    return Err(ExecutionError::InvalidHeapState.into());
+                };
+                let mut graphics = image.bind_graphics(state).map_err(graphics_error)?;
+                return if let Some(run) = action.take() {
+                    run(&mut graphics, objects)
+                } else {
+                    Ok(())
+                };
             }
             let img_idx =
                 machine.lcdui_index(Value::Object(image_id), machine.midp_id(MidpClass::Image))?;

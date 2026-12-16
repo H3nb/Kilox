@@ -597,6 +597,16 @@ impl FontDispatchExt for IntMachine {
                     return Ok(None);
                 }
             }
+            if self.try_compose_hd_image_with_state(image_id, &mut state, |graphics, objects| {
+                let units = source
+                    .map(|i| text_units(&objects[i]))
+                    .unwrap_or(&character);
+                graphics
+                    .draw_text(bitmap, &units[selection.clone()], point, anchor)
+                    .map_err(text_error)
+            })? {
+                return Ok(None);
+            }
             self.sync_hd_image_for_cpu_write(image_id)?;
             let (_, image_slot) = profile_handle(&self.objects[image].body)
                 .filter(|(tag, _)| *tag == TAG_IMAGE)

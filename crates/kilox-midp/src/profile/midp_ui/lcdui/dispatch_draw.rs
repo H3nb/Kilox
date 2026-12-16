@@ -123,11 +123,16 @@ impl GraphicsDrawingExt for IntMachine {
         if self.try_draw_image_shape_hd(target, target_id, &state_copy, shape, None)? {
             return Ok(None);
         }
-        self.sync_hd_image_for_cpu_write(target_id)?;
         let graphics_slot = match profile_handle(&self.objects[receiver].body) {
             Some((TAG_GRAPHICS, slot)) => slot,
             _ => unreachable!("validated Graphics target"),
         };
+        if self.try_compose_hd_image_cpu_write(target_id, graphics_slot, |graphics, _| {
+            super::super::screen_raster::raster_shape(graphics, shape, None).map_err(Into::into)
+        })? {
+            return Ok(None);
+        }
+        self.sync_hd_image_for_cpu_write(target_id)?;
         let image_slot = match profile_handle(&self.objects[target].body) {
             Some((TAG_IMAGE, slot)) => slot,
             _ => unreachable!("validated Graphics target"),

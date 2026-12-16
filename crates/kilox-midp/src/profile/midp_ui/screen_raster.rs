@@ -23,6 +23,7 @@ pub(crate) struct ScreenRaster {
     layer: Option<Surface>,
     pending_layer: Option<Surface>,
     pending_area: Option<Rect>,
+    pub(crate) offscreen_layer: Option<Surface>,
     pub(crate) cpu_stale: bool,
     pub(crate) depth_owner: Option<ObjectId>,
     pending_publish: bool,
@@ -35,6 +36,7 @@ impl ScreenRaster {
         self.layer = None;
         self.pending_layer = None;
         self.pending_area = None;
+        self.offscreen_layer = None;
         self.cpu_stale = false;
         self.pending_publish = false;
         self.published_gpu = false;
@@ -334,7 +336,7 @@ fn union(a: Rect, b: Rect) -> Rect {
     }
 }
 
-fn layer_bounds(layer: &Surface, clip: Rect) -> Option<Rect> {
+pub(super) fn layer_bounds(layer: &Surface, clip: Rect) -> Option<Rect> {
     let stride = layer.dimensions().0 as usize;
     let x = clip.origin.x as usize;
     let right = x.saturating_add(clip.width as usize).min(stride);

@@ -542,6 +542,29 @@ impl LcduiDispatchExt for IntMachine {
                         }
                         self.sync_hd_image_for_read(source_id)?;
                     }
+                    if call == LcduiCall::DrawRgb {
+                        let graphics_slot = match profile_handle(&self.objects[receiver].body) {
+                            Some((TAG_GRAPHICS, slot)) => slot,
+                            _ => unreachable!("validated Graphics target"),
+                        };
+                        if self.try_compose_hd_image_cpu_write(
+                            target_id,
+                            graphics_slot,
+                            |graphics, objects| {
+                                let ObjectBody::IntArray(data) = &objects[source].body else {
+                                    unreachable!("validated Graphics target")
+                                };
+                                blit(
+                                    call,
+                                    graphics,
+                                    draw::DrawSource::IntArray(data),
+                                    &arguments[1..],
+                                )
+                            },
+                        )? {
+                            return Ok(None);
+                        }
+                    }
                     self.sync_hd_image_for_cpu_write(target_id)?;
                     let graphics_slot = match profile_handle(&self.objects[receiver].body) {
                         Some((TAG_GRAPHICS, slot)) => slot,
