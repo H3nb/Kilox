@@ -456,6 +456,15 @@ impl SchedulerMachine {
             {
                 let (ran, burst_saw_clock) = self.try_run_hot_burst(limit - steps, &*services);
                 if ran > 0 {
+                    let ran_u64 = ran as u64;
+                    self.execution_stats.hot_burst_entries =
+                        self.execution_stats.hot_burst_entries.saturating_add(1);
+                    self.execution_stats.hot_burst_steps =
+                        self.execution_stats.hot_burst_steps.saturating_add(ran_u64);
+                    if self.is_painting() {
+                        self.execution_stats.paint_steps =
+                            self.execution_stats.paint_steps.saturating_add(ran_u64);
+                    }
                     steps += ran;
                     if detect_spin {
                         spin.record_burst(ran, burst_saw_clock);
@@ -535,11 +544,28 @@ impl SchedulerMachine {
                 | SchedulerStep::MonitorBlocked { .. }
                 | SchedulerStep::ClassInitializationBlocked { .. } => {
                     steps += 1;
+                    self.execution_stats.slow_steps =
+                        self.execution_stats.slow_steps.saturating_add(1);
+                    if matches!(
+                        executed_op,
+                        Some(Op::JavaThread(java_thread::ThreadCall::Yield))
+                    ) {
+                        self.execution_stats.yield_count =
+                            self.execution_stats.yield_count.saturating_add(1);
+                    }
+                    if self.is_painting() {
+                        self.execution_stats.paint_steps =
+                            self.execution_stats.paint_steps.saturating_add(1);
+                    }
                     if detect_spin {
                         let idle_others =
                             self.ready.is_empty() && !self.engine.profile.has_work(self);
                         if spin.record_slow_step(step, executed_op, idle_others) {
                             self.last_run_spin_yielded = true;
+                            self.execution_stats.spin_yield_early_stops = self
+                                .execution_stats
+                                .spin_yield_early_stops
+                                .saturating_add(1);
                             return SchedulerRunStop::BudgetExhausted;
                         }
                     }

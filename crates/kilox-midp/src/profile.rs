@@ -6,7 +6,7 @@ pub(crate) mod extensions;
 mod midp_arena;
 pub(crate) mod midp_media;
 mod midp_net_rms;
-mod midp_profile;
+pub(crate) mod midp_profile;
 pub(crate) mod midp_ui;
 mod native_api;
 mod natives;

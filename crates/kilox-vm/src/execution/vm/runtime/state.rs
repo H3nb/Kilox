@@ -21,8 +21,9 @@ pub use object::{
     ObjectRecord,
 };
 pub use scheduler::{
-    SchedulerActivationError, SchedulerFailure, SchedulerHostPrecondition, SchedulerMachine,
-    SchedulerRunStop, SchedulerStep, SchedulerTerminalOutcome, SchedulerThreadState,
+    ExecutionStats, SchedulerActivationError, SchedulerFailure, SchedulerHostPrecondition,
+    SchedulerMachine, SchedulerRunStop, SchedulerStep, SchedulerTerminalOutcome,
+    SchedulerThreadState,
 };
 pub use scheduler::{SchedulerBlock, SchedulerContext, SchedulerInstructionContext};
 pub use thread_stack::{

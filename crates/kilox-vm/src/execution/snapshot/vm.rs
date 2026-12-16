@@ -311,5 +311,6 @@ impl SchedulerMachine {
         self.failure = staged.failure;
         self.executed_steps = staged.executed_steps;
         self.last_run_spin_yielded = false;
+        self.execution_stats = super::super::vm::ExecutionStats::default();
     }
 }

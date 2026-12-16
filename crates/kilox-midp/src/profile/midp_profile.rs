@@ -22,6 +22,8 @@ use crate::profile::vm::{
     SessionServiceHandler, ThreadStack, VmProfile,
 };
 
+pub use access::MidpPerfStats;
+
 #[derive(Debug, Default)]
 pub(crate) struct MidpProfileState {
     pub(crate) ui: Option<UiState>,
@@ -31,6 +33,7 @@ pub(crate) struct MidpProfileState {
     pub(crate) renderer_3d: Option<Renderer3dSlot>,
     pub(crate) ui_foreground_override: Option<bool>,
     pub(crate) arena: MidpObjectArena,
+    pub(crate) perf_stats: MidpPerfStats,
 }
 
 impl VmProfile for MidpProfileState {
@@ -379,6 +382,7 @@ impl VmProfile for MidpProfileState {
             renderer_3d: None,
             ui_foreground_override: self.ui_foreground_override,
             arena: self.arena.clone(),
+            perf_stats: MidpPerfStats::default(),
         })
     }
 

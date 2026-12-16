@@ -11,6 +11,15 @@ use crate::profile::native_api::m3g_pass::M3gRuntime;
 use crate::profile::natives::{self, Renderer3dSlot};
 use crate::profile::vm::{ExecutionError, IntMachine, MidletNotification, ObjectId, VmProfile};
 
+/// Transient, deterministic 2D/3D native call counters for MIDP diagnostics.
+/// Not serialized into snapshots; reset to defaults on snapshot restore.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MidpPerfStats {
+    pub get_rgb_calls: u64,
+    pub draw_rgb_calls: u64,
+    pub m3g_render_calls: u64,
+}
+
 pub(crate) trait MidpStateExt {
     fn midp(&self) -> Option<&MidpProfileState>;
     fn midp_mut(&mut self) -> Option<&mut MidpProfileState>;

@@ -16,6 +16,7 @@ use crate::session::{write_png, FaultSummary};
 
 use super::cli::DiagnoseConfig;
 use super::contact_sheet::write_contact_sheet;
+use super::perf_summary::{append_human_performance, PerformanceSummary};
 use super::trace_summary::{append_human_trace, TraceSummary};
 
 const API_NAMESPACE_PREFIXES: &[(&str, &str)] = &[
@@ -128,6 +129,8 @@ pub struct DiagnosisReport {
     pub stdout_tail: Vec<String>,
     pub stderr_tail: Vec<String>,
     pub trace: TraceSummary,
+    #[serde(default)]
+    pub performance: PerformanceSummary,
     pub artifacts: TriageArtifacts,
 }
 
@@ -472,6 +475,7 @@ pub(super) fn format_human_report(r: &DiagnosisReport) -> String {
             );
         }
     }
+    append_human_performance(&mut out, &r.performance);
     append_human_trace(&mut out, &r.trace);
     if let Some(fault) = &r.fault {
         let _ = writeln!(out, "\nFault:\n{}", fault.message);

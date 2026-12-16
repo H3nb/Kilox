@@ -430,6 +430,18 @@ impl LcduiStepExt for IntMachine {
         services: Option<&dyn SessionServiceHandler>,
     ) -> Step {
         let count = call.parameters().len() + usize::from(!call.is_static());
+        if let Some(midp) = self.profile.midp_mut() {
+            match call {
+                LcduiCall::GetRgb => {
+                    midp.perf_stats.get_rgb_calls = midp.perf_stats.get_rgb_calls.saturating_add(1);
+                }
+                LcduiCall::DrawRgb => {
+                    midp.perf_stats.draw_rgb_calls =
+                        midp.perf_stats.draw_rgb_calls.saturating_add(1);
+                }
+                _ => {}
+            }
+        }
         let mut arguments = [Value::Null; 64];
         let start = match self.frame_stack_args(current, count, &mut arguments) {
             Ok(start) => start,

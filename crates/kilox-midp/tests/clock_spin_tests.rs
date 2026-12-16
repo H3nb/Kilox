@@ -278,13 +278,21 @@ fn clock_spin_yield_stops_early_preserves_50ms_wait_and_matches_off_mode() {
         );
     }
 
-    // Snapshot restore must clear transient `last_run_spin_yielded`.
+    // Snapshot restore must clear transient `last_run_spin_yielded` and perf counters.
+    let pre_snap_stats = opt_in.execution_stats();
+    assert!(pre_snap_stats.hot_burst_entries > 0);
+    assert!(pre_snap_stats.hot_burst_steps > 0);
+    assert!(pre_snap_stats.slow_steps > 0);
+    assert!(pre_snap_stats.yield_count > 0);
+    assert!(pre_snap_stats.spin_yield_early_stops >= 6);
     let snap = opt_in.save_snapshot().unwrap();
     let mut restored =
         MidletRuntime::new(&jar, b"ClockSpinMidlet", Surface::new(16, 16, 0).unwrap()).unwrap();
     restored.set_stop_on_clock_spin(true);
     restored.restore_snapshot(&snap).unwrap();
     assert!(!restored.last_run_spin_yielded());
+    assert_eq!(restored.execution_stats(), Default::default());
+    assert_eq!(restored.midp_perf_stats(), Default::default());
 
     // Final 1 ms reaches exact 50 ms virtual time and completes.
     let stop = opt_in.drive(1_000_000, 50_000).unwrap();

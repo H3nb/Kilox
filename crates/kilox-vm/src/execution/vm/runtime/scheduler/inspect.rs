@@ -198,6 +198,11 @@ impl SchedulerMachine {
         self.last_run_spin_yielded
     }
 
+    /// Transient deterministic execution counters for hot/slow path diagnostics.
+    pub fn execution_stats(&self) -> ExecutionStats {
+        self.execution_stats
+    }
+
     /// Total mark-sweep garbage collections completed by this machine.
     pub fn gc_collections(&self) -> u64 {
         self.engine.gc_collections

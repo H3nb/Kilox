@@ -21,6 +21,13 @@ pub(in crate::profile::natives) fn draw_batch(
     machine: &mut IntMachine,
     frame_index: usize,
 ) -> Result<Option<Value>, NativeFault> {
+    if let Some(midp) = machine
+        .profile
+        .as_any_mut()
+        .downcast_mut::<crate::profile::midp_profile::MidpProfileState>()
+    {
+        midp.perf_stats.m3g_render_calls = midp.perf_stats.m3g_render_calls.saturating_add(1);
+    }
     let mut rt = m3g_pass::exchange_runtime(machine, None)?.unwrap_or_default();
     let mut renderer = native_api::take_renderer(machine)?;
     let result = draw_batch_with_runtime(machine, frame_index, &mut rt, &mut *renderer);

@@ -113,6 +113,7 @@ pub(super) fn commit(
         if let Some(renderer) = state.renderer_3d.as_mut() {
             renderer.invalidate_caches();
         }
+        state.perf_stats = super::MidpPerfStats::default();
     }
 }
 

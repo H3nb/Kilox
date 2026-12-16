@@ -24,6 +24,7 @@ pub mod execution {
     pub use crate::profile::midp_media::{
         LiveMidiEvent, PlayingAac, PlayingAudio, PlayingLiveMidi, PlayingMidi, PlayingMp3,
     };
+    pub use crate::profile::midp_profile::MidpPerfStats;
     pub use crate::profile::midp_ui::{
         ChoiceGroupKind, DisplayChoiceElement, DisplayChoiceGroup, DisplayCommand, DisplayList,
         DisplayListKind, DisplayTextField,

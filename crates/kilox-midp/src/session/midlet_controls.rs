@@ -390,4 +390,21 @@ impl MidletRuntime {
     pub fn last_run_spin_yielded(&self) -> bool {
         self.session.last_run_spin_yielded()
     }
+
+    /// Transient deterministic VM execution counters for hot/slow path diagnostics.
+    pub fn execution_stats(&self) -> crate::execution::ExecutionStats {
+        self.session.scheduler().execution_stats()
+    }
+
+    /// Transient deterministic MIDP 2D/3D native call counters for diagnostics.
+    pub fn midp_perf_stats(&self) -> crate::profile::midp_profile::MidpPerfStats {
+        self.session
+            .scheduler()
+            .engine
+            .profile
+            .as_any()
+            .downcast_ref::<crate::profile::midp_profile::MidpProfileState>()
+            .map(|midp| midp.perf_stats)
+            .unwrap_or_default()
+    }
 }

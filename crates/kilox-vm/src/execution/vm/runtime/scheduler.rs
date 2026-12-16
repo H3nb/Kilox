@@ -154,6 +154,7 @@ impl SchedulerMachine {
             failure: None,
             executed_steps: 0,
             last_run_spin_yielded: false,
+            execution_stats: ExecutionStats::default(),
         };
         machine.set_foreground_override(Some(false));
         Ok(machine)

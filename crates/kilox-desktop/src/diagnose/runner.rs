@@ -22,6 +22,7 @@ use super::analysis::{
     TriageArtifacts,
 };
 use super::cli::DiagnoseConfig;
+use super::perf_summary::{summarize_performance, PerformanceSummary};
 use super::trace_summary::summarize_trace;
 use super::{DiagnosisReport, TraceSummary};
 
@@ -95,6 +96,7 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
                 stdout_tail: Vec::new(),
                 stderr_tail: Vec::new(),
                 trace: TraceSummary::default(),
+                performance: PerformanceSummary::default(),
                 artifacts: TriageArtifacts::default(),
             };
             write_artifacts_if_requested(config, &mut report, &[])?;
@@ -164,6 +166,7 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
                 .diagnostics()
                 .tail_channel(ConsoleChannel::Stderr, TAIL_LINES),
             trace: summarize_trace(config.trace_mask, &collected_trace, trace_dropped),
+            performance: summarize_performance(session.runtime(), 0),
             artifacts: TriageArtifacts::default(),
         };
         write_artifacts_if_requested(config, &mut report, &[])?;
@@ -181,6 +184,7 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
     let mut captured_frames: Vec<(u32, Surface)> = Vec::new();
     let mut hotspot_counts: BTreeMap<String, u32> = BTreeMap::new();
     let mut budget_exhausted_ticks = 0u32;
+    let mut spin_yield_ticks = 0u32;
     let mut runtime_fault = crate::session::lifecycle_fault(session.runtime());
     let failed_during_boot = runtime_fault.is_some();
     let mut timed_out = false;
@@ -202,9 +206,13 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
         match session.drive_detailed(frame_nanos, config.step_budget, tick) {
             Ok(stop) => {
                 if stop == SchedulerRunStop::BudgetExhausted {
-                    budget_exhausted_ticks = budget_exhausted_ticks.saturating_add(1);
-                    if let Some(loc) = sample_active_frame(session.runtime()) {
-                        *hotspot_counts.entry(loc).or_insert(0) += 1;
+                    if session.runtime().last_run_spin_yielded() {
+                        spin_yield_ticks = spin_yield_ticks.saturating_add(1);
+                    } else {
+                        budget_exhausted_ticks = budget_exhausted_ticks.saturating_add(1);
+                        if let Some(loc) = sample_active_frame(session.runtime()) {
+                            *hotspot_counts.entry(loc).or_insert(0) += 1;
+                        }
                     }
                 }
             }
@@ -324,6 +332,7 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
             .diagnostics()
             .tail_channel(ConsoleChannel::Stderr, TAIL_LINES),
         trace: summarize_trace(config.trace_mask, &collected_trace, trace_dropped),
+        performance: summarize_performance(session.runtime(), spin_yield_ticks),
         artifacts: TriageArtifacts::default(),
     };
 

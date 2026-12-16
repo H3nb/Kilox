@@ -137,10 +137,10 @@ pub use inspect::{
 };
 pub use program_inspection::supported_standard_classes;
 pub use state::{
-    ExecutionError, HostObjectHandle, IntFrame, IntMachine, ObjectId, SchedulerActivationError,
-    SchedulerFailure, SchedulerHostPrecondition, SchedulerMachine, SchedulerRunStop, SchedulerStep,
-    SchedulerTerminalOutcome, SchedulerThreadState, SlotTag, Step, ThreadStack,
-    ThrowableTraceFrame, Value,
+    ExecutionError, ExecutionStats, HostObjectHandle, IntFrame, IntMachine, ObjectId,
+    SchedulerActivationError, SchedulerFailure, SchedulerHostPrecondition, SchedulerMachine,
+    SchedulerRunStop, SchedulerStep, SchedulerTerminalOutcome, SchedulerThreadState, SlotTag, Step,
+    ThreadStack, ThrowableTraceFrame, Value,
 };
 pub use trace::{TraceCategory, TraceEvent, TraceMask, DEFAULT_TRACE_CAPACITY};
 pub use types::{

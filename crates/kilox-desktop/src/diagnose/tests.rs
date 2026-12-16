@@ -261,3 +261,42 @@ fn diagnose_replay_uses_recorded_clock_and_reads_once() {
     );
     assert_eq!(run_diagnose(&cfg).unwrap().replay_hash_match, Some(true));
 }
+
+#[test]
+fn diagnose_populates_performance_summary_and_human_report() {
+    let jar = fixture_path("wall-clock-midlet.jar")
+        .to_string_lossy()
+        .into_owned();
+    let cfg = parse_diagnose_config([jar, "--ticks".to_owned(), "6".to_owned()])
+        .unwrap()
+        .unwrap();
+    let report = run_diagnose(&cfg).unwrap();
+    let perf = &report.performance;
+    assert!(perf.hot_burst_entries > 0 || perf.slow_steps > 0);
+    assert!(perf.slow_steps_per_1k >= 0.0 && perf.slow_steps_per_1k <= 1000.0);
+    let human = super::analysis::format_human_report(&report);
+    assert!(human.contains("Performance:"));
+    assert!(human.contains("2D/3D: getRGB="));
+
+    let synthetic = super::perf_summary::from_stats(
+        kilox::execution::ExecutionStats {
+            hot_burst_entries: 10,
+            hot_burst_steps: 900,
+            slow_steps: 100,
+            yield_count: 5,
+            spin_yield_early_stops: 2,
+            paint_steps: 250,
+        },
+        kilox::execution::MidpPerfStats {
+            get_rgb_calls: 3,
+            draw_rgb_calls: 7,
+            m3g_render_calls: 11,
+        },
+        2,
+    );
+    assert!((synthetic.slow_steps_per_1k - 100.0).abs() < 0.01);
+    assert_eq!(synthetic.spin_yield_ticks, 2);
+    assert_eq!(synthetic.get_rgb_calls, 3);
+    assert_eq!(synthetic.draw_rgb_calls, 7);
+    assert_eq!(synthetic.m3g_render_calls, 11);
+}

@@ -215,6 +215,18 @@ pub enum SchedulerBlock {
     Host(PendingHostCall),
 }
 
+/// Transient, deterministic execution counters for diagnosing VM hot/slow path balance.
+/// Not serialized into snapshots; reset to defaults on snapshot restore.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ExecutionStats {
+    pub hot_burst_entries: u64,
+    pub hot_burst_steps: u64,
+    pub slow_steps: u64,
+    pub yield_count: u64,
+    pub spin_yield_early_stops: u64,
+    pub paint_steps: u64,
+}
+
 /// Deterministic equal-priority scheduler for a single shared program and heap.
 #[derive(Debug)]
 pub struct SchedulerMachine {
@@ -235,6 +247,8 @@ pub struct SchedulerMachine {
     /// Transient host pacing hint set when `run_with_session` stopped early on
     /// a detected `currentTimeMillis()` + `Thread.yield()` clock spin.
     pub last_run_spin_yielded: bool,
+    /// Transient, deterministic execution counters (not serialized in snapshots).
+    pub execution_stats: ExecutionStats,
 }
 
 impl PartialEq for SchedulerMachine {

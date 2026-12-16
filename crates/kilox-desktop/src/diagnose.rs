@@ -8,6 +8,7 @@
 mod analysis;
 mod cli;
 mod contact_sheet;
+mod perf_summary;
 mod runner;
 mod trace_summary;
 

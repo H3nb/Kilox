@@ -47,17 +47,17 @@ pub use snapshot::{
 pub use vm::{
     last_prepare_error_detail, last_runtime_error_detail, supported_standard_classes,
     ApplicationNotification, CallbackArgument, CallbackEntry, ClasslibBundle, ExecutionError,
-    HeapObjectDetail, HeapObjectKind, HeapObjectSummary, HostBindingError, HostEventError,
-    HostIdentity, HostIdentityError, HostIdentityProvider, HostObjectHandle, HostOperation,
-    HostPreconditionFailure, HostRequest, HostTerminalOutcome, HostToken, InspectError,
-    InspectedField, InspectedValue, IntFrame, IntMachine, IntProgram, MidletHeapLimits,
-    MidletHeapProfile, ObjectId, OwnedCallbackArgument, PackageProgramError, PrepareError,
-    PrepareErrorKind, PrimitiveScanHit, PrimitiveScanQuery, PrimitiveValue, ReferenceProgramError,
-    SchedulerActivationError, SchedulerFailure, SchedulerHostPrecondition, SchedulerMachine,
-    SchedulerRunStop, SchedulerStep, SchedulerTerminalOutcome, SchedulerThreadState,
-    SessionCallOutcome, SessionService, SessionServiceHandler, SlotTag, StaticFieldEntry, Step,
-    ThreadStack, ThrowableTraceFrame, TraceCategory, TraceEvent, TraceMask, Value, WatchAddress,
-    DEFAULT_TRACE_CAPACITY,
+    ExecutionStats, HeapObjectDetail, HeapObjectKind, HeapObjectSummary, HostBindingError,
+    HostEventError, HostIdentity, HostIdentityError, HostIdentityProvider, HostObjectHandle,
+    HostOperation, HostPreconditionFailure, HostRequest, HostTerminalOutcome, HostToken,
+    InspectError, InspectedField, InspectedValue, IntFrame, IntMachine, IntProgram,
+    MidletHeapLimits, MidletHeapProfile, ObjectId, OwnedCallbackArgument, PackageProgramError,
+    PrepareError, PrepareErrorKind, PrimitiveScanHit, PrimitiveScanQuery, PrimitiveValue,
+    ReferenceProgramError, SchedulerActivationError, SchedulerFailure, SchedulerHostPrecondition,
+    SchedulerMachine, SchedulerRunStop, SchedulerStep, SchedulerTerminalOutcome,
+    SchedulerThreadState, SessionCallOutcome, SessionService, SessionServiceHandler, SlotTag,
+    StaticFieldEntry, Step, ThreadStack, ThrowableTraceFrame, TraceCategory, TraceEvent, TraceMask,
+    Value, WatchAddress, DEFAULT_TRACE_CAPACITY,
 };
 
 // Host policy: one run call cannot monopolize the caller indefinitely.
