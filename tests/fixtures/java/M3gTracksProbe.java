@@ -32,6 +32,7 @@ public final class M3gTracksProbe extends MIDlet {
         spline();
         squad();
         checksum();
+        palette();
         notifyDestroyed();
     }
 
@@ -252,6 +253,31 @@ public final class M3gTracksProbe extends MIDlet {
         try { Loader.load(file, 0); return; }
         catch (java.io.IOException expected) {}
         checksumOk = 1;
+    }
+
+    static int paletteOk;
+    private static void palette() {
+        byte[] indices = {(byte) 255};
+        byte[] palette = new byte[769];
+        palette[765] = -1;
+        palette[768] = 42;
+        Image2D img = new Image2D(Image2D.RGB, 1, 1, indices, palette);
+        Background bg = new Background();
+        bg.setImage(img);
+        javax.microedition.lcdui.Image dst = javax.microedition.lcdui.Image.createImage(1, 1);
+        Graphics3D g = Graphics3D.getInstance();
+        g.bindTarget(dst.getGraphics());
+        g.clear(bg);
+        g.releaseTarget();
+        int[] pixel = new int[1];
+        dst.getRGB(pixel, 0, 1, 0, 0, 1, 1);
+        if (pixel[0] != 0xffff0000) return;
+        new Image2D(Image2D.RGB, 1, 1, indices, new byte[0]);
+        try { new Image2D(Image2D.RGB, 1, 1, indices, new byte[767]); return; }
+        catch (IllegalArgumentException expected) {}
+        try { new Image2D(Image2D.RGB, 65536, 65536, indices, palette); return; }
+        catch (IllegalArgumentException expected) {}
+        paletteOk = 1;
     }
 
     protected void pauseApp() {}

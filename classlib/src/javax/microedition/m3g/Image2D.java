@@ -73,10 +73,11 @@ public class Image2D extends Object3D {
         if (image == null || palette == null) {
             throw new NullPointerException();
         }
-        if (width <= 0 || height <= 0 || image.length < width * height) {
+        if (width <= 0 || height <= 0 || (long) width * height > image.length
+                || (long) width * height > Integer.MAX_VALUE / bpp) {
             throw new IllegalArgumentException();
         }
-        if (palette.length < bpp || (palette.length % bpp) != 0) {
+        if (palette.length < 256 * bpp && (palette.length % bpp) != 0) {
             throw new IllegalArgumentException();
         }
         int entries = palette.length / bpp;
@@ -87,6 +88,8 @@ public class Image2D extends Object3D {
         int count = width * height;
         byte[] dst = new byte[count * bpp];
         this.pixels = dst;
+        // Missing entries are undefined. An empty palette has no fallback entry.
+        if (entries == 0) return;
         if (bpp == 3) {
             int dstOff = 0;
             for (int i = 0; i < count; i++) {
