@@ -20,6 +20,8 @@ public class KeyframeSequence extends Object3D {
     private int validLast;
     private final int[] times;
     private final float[] values;
+    private final float[] controlA;
+    private final float[] controlB;
 
     public KeyframeSequence(int numKeyframes, int numComponents, int interpolation) {
         if (numKeyframes < 1 || numComponents < 1) {
@@ -36,6 +38,8 @@ public class KeyframeSequence extends Object3D {
         this.interpolation = interpolation;
         this.validFirst = 0;
         this.validLast = numKeyframes - 1;
+        controlA = interpolation == SQUAD ? new float[4] : null;
+        controlB = interpolation == SQUAD ? new float[4] : null;
         this.times = new int[numKeyframes];
         this.values = new float[numKeyframes * numComponents];
     }
@@ -62,7 +66,18 @@ public class KeyframeSequence extends Object3D {
             throw new IllegalArgumentException();
         }
         times[index] = time;
-        System.arraycopy(value, 0, values, index * componentCount, componentCount);
+        int offset = index * componentCount;
+        System.arraycopy(value, 0, values, offset, componentCount);
+        if (interpolation == SLERP || interpolation == SQUAD) {
+            double norm = 0;
+            for (int i = 0; i < 4; i++) norm += (double) value[i] * value[i];
+            if (norm > 0) {
+                double inv = 1 / Math.sqrt(norm);
+                for (int i = 0; i < 4; i++) values[offset + i] = (float) (value[i] * inv);
+            } else {
+                values[offset + 3] = 1;
+            }
+        }
     }
 
     public int getKeyframe(int index, float[] value) {
@@ -216,6 +231,14 @@ public class KeyframeSequence extends Object3D {
                 values[o1], values[o1 + 1], values[o1 + 2], values[o1 + 3],
                 s, out
             );
+            if (interpolation == SQUAD) {
+                control(k0, true, controlA);
+                control(k1, false, controlB);
+                slerp(controlA[0], controlA[1], controlA[2], controlA[3],
+                      controlB[0], controlB[1], controlB[2], controlB[3], s, controlA);
+                slerp(out[0], out[1], out[2], out[3],
+                      controlA[0], controlA[1], controlA[2], controlA[3], 2 * s * (1 - s), out);
+            }
             return;
         }
         if (interpolation == SPLINE) {
@@ -245,6 +268,44 @@ public class KeyframeSequence extends Object3D {
         for (int c = 0; c < componentCount; c++) {
             out[c] = values[o0 + c] * inv + values[o1 + c] * s;
         }
+    }
+
+    // Accumulate weight * log(inverse(q) * neighbor) on the shorter arc.
+    private void addLog(int q, int neighbor, double weight, float[] out) {
+        if (weight == 0) return;
+        double x = values[q], y = values[q + 1], z = values[q + 2], w = values[q + 3];
+        double a = values[neighbor], b = values[neighbor + 1];
+        double c = values[neighbor + 2], d = values[neighbor + 3];
+        double dot = x*a + y*b + z*c + w*d;
+        double angle = acosApprox(Math.abs(dot));
+        if (angle > 1e-8) weight *= angle / Math.sin(angle);
+        if (dot < 0) weight = -weight;
+        out[0] += (float) (weight * (w*a - x*d - y*c + z*b));
+        out[1] += (float) (weight * (w*b - y*d - z*a + x*c));
+        out[2] += (float) (weight * (w*c - z*d - x*b + y*a));
+    }
+
+    private void control(int key, boolean outgoing, float[] out) {
+        int q = key * 4;
+        double scale = tangentScale(key, outgoing);
+        out[0] = out[1] = out[2] = 0;
+        // JSR-184 SQUAD uses opposite directions for the two neighboring logs.
+        addLog(q, previousKey(key) * 4, 0.5 * (outgoing ? -scale : scale - 1), out);
+        addLog(q, nextKey(key) * 4, 0.5 * (outgoing ? scale - 1 : -scale), out);
+
+        // Multiply q by the quaternion exponential of the resulting vector.
+        double a = out[0], b = out[1], c = out[2];
+        double len = Math.sqrt(a*a + b*b + c*c);
+        double factor = len > 0 ? Math.sin(len) / len : 1;
+        a *= factor;
+        b *= factor;
+        c *= factor;
+        double d = Math.cos(len);
+        double x = values[q], y = values[q + 1], z = values[q + 2], w = values[q + 3];
+        out[0] = (float) (w*a + x*d + y*c - z*b);
+        out[1] = (float) (w*b + y*d + z*a - x*c);
+        out[2] = (float) (w*c + z*d + x*b - y*a);
+        out[3] = (float) (w*d - x*a - y*b - z*c);
     }
 
     private static void slerp(
@@ -291,7 +352,7 @@ public class KeyframeSequence extends Object3D {
 
     private static double acosApprox(double x) {
         double clamped = Math.max(-1.0, Math.min(1.0, x));
-        double t = Math.PI * 0.5 * (1.0 - clamped);
+        double t = Math.sqrt(2.0 * (1.0 - clamped));
         for (int i = 0; i < 6; i++) {
             double s = Math.sin(t);
             if (Math.abs(s) < 1e-12) {

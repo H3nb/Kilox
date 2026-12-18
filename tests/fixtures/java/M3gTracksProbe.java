@@ -30,6 +30,7 @@ public final class M3gTracksProbe extends MIDlet {
         lighting();
         crop();
         spline();
+        squad();
         notifyDestroyed();
     }
 
@@ -199,6 +200,33 @@ public final class M3gTracksProbe extends MIDlet {
         l.animate(-5);
         if (l.getIntensity() != 3.0625f) return;
         splineOk = 1;
+    }
+
+    static int squadOk;
+    private static void squad() {
+        KeyframeSequence s = new KeyframeSequence(2, 4, KeyframeSequence.SQUAD);
+        s.setDuration(100);
+        s.setKeyframe(0, 0, new float[] {0, 0, 0, 2});
+        s.setKeyframe(1, 100, new float[] {0, 0, -1, -1});
+        AnimationTrack a = new AnimationTrack(s, AnimationTrack.ORIENTATION);
+        a.setController(new AnimationController());
+        Light light = new Light();
+        light.addAnimationTrack(a);
+        float[] axis = new float[4];
+        s.getKeyframe(1, axis);
+        if (Math.abs(axis[2] + 0.70710678f) > 0.00001f) return;
+        // With zero endpoint tangents, a single-axis rotation follows 90 * (3t^2 - 2t^3).
+        light.animate(25);
+        light.getOrientation(axis);
+        if (Math.abs(axis[0] - 14.0625f) > 0.01f || axis[3] < 0.999f) return;
+        s.setKeyframe(1, 100, new float[] {0, 0, 1, 1});
+        light.animate(25);
+        light.getOrientation(axis);
+        if (Math.abs(axis[0] - 14.0625f) > 0.01f) return;
+        light.animate(100);
+        light.getOrientation(axis);
+        if (Math.abs(axis[0] - 90) > 0.01f) return;
+        squadOk = 1;
     }
 
     protected void pauseApp() {}

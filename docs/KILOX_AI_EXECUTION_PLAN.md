@@ -177,7 +177,7 @@ Take the first ready row per session. Skip blocked rows. Read only its source se
 | C1 | Ready | Figure.java and MascotV5Probe. Compare one-slot skin switching with two-slot MBAC v5 before selection, after selectTexture(1), and after reselecting 0. Record getTexture and both pixels. Current red/green becomes green/green. Require version-matched evidence for intended mapping before changing payload or native bridge. |
 | C2 | Evidence required | Figure.setPattern, MascotActionProbe and MascotV5Probe. Trace the base state, explicit mask and setPosture reset into mascot/primitive/model.rs. Test counts 1, 2, 3, 32 and 33 where representable, highest bit and first unused bit. Preserve the two-pattern mask 3 regression. Separate visibility from exception policy. |
 | D1 | Done | [KeyframeSequence](https://nikita36078.github.io/J2ME_Docs/docs/jsr184/javax/microedition/m3g/KeyframeSequence.html). D1 implements time-scaled SPLINE with nonuniform times and LOOP seam. |
-| D2 | D1 | Done |
+| D2 | Done | SQUAD with normalized quaternions, sign-equivalent keys, independent interior samples and endpoint controls. |
 | E1 / E2 | Independent | E1 checks section Adler-32 requirements and existing fixture writers before changing M3gFile. Test compressed and plain sections with one corrupted checksum each. E2 follows [Image2D](https://nikita36078.github.io/J2ME_Docs/docs/jsr184/javax/microedition/m3g/Image2D.html) palette rules. Accept RGB 769 bytes, reject incomplete short entries, avoid assertions on undefined colors. |
 
 ### Mascot evidence for C1 and C2
