@@ -428,6 +428,8 @@ mod tests {
         .unwrap();
 
         let (width, _) = screen.dimensions();
+        assert!(screen.pixels().iter().all(|pixel| pixel >> 24 == 255));
+        assert_eq!(screen.pixels()[0], WHITE);
         let title_pixels = &screen.pixels()
             [..width as usize * (title_row_height(BitmapFont::system()) - 1) as usize];
         assert!(title_pixels.iter().any(|pixel| *pixel != WHITE));

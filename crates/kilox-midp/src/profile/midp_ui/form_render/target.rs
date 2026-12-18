@@ -50,7 +50,8 @@ impl ScreenTarget<'_> {
         match self {
             #[cfg(test)]
             Self::Cpu(surface) => {
-                Graphics::bind(surface, state)
+                // The initial background fill makes a fresh transparent surface opaque.
+                Graphics::bind_screen_layer(surface, state)
                     .map_err(|_| ExecutionError::InvalidHeapState)?
                     .fill_rect(region);
                 Ok(())
