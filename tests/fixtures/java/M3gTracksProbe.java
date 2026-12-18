@@ -27,6 +27,7 @@ public final class M3gTracksProbe extends MIDlet {
         if (light.getAnimationTrackCount() == 2 && light.getAnimationTrack(0) == first) validationOk = 1;
         interval();
         colors();
+        lighting();
         notifyDestroyed();
     }
 
@@ -101,6 +102,42 @@ public final class M3gTracksProbe extends MIDlet {
         img.getRGB(rgb, 0, 1, 0, 0, 1, 1);
         if (rgb[0] != 0xffff00ff) return;
         colorsOk = 1;
+    }
+
+    static int lightingOk;
+    private static void lighting() {
+        Light l = new Light();
+        AnimationTrack intensity = track(AnimationTrack.INTENSITY, 1);
+        KeyframeSequence s = intensity.getKeyframeSequence();
+        s.setDuration(100);
+        s.setKeyframe(0, 0, new float[] {0});
+        s.setKeyframe(1, 100, new float[] {1});
+        intensity.setController(new AnimationController());
+        l.addAnimationTrack(intensity);
+        attach(l, AnimationTrack.SPOT_ANGLE, 100);
+        attach(l, AnimationTrack.SPOT_EXPONENT, 150);
+        l.animate(25);
+        if (l.getIntensity() != 0.25f || l.getSpotAngle() != 90 || l.getSpotExponent() != 128) return;
+        Fog f = new Fog();
+        attach(f, AnimationTrack.DENSITY, -1);
+        attach(f, AnimationTrack.NEAR_DISTANCE, -5);
+        attach(f, AnimationTrack.FAR_DISTANCE, -2);
+        f.animate(0);
+        if (f.getDensity() != 0 || f.getNearDistance() != -5 || f.getFarDistance() != -2) return;
+        Camera c = new Camera();
+        attach(c, AnimationTrack.FIELD_OF_VIEW, 200);
+        attach(c, AnimationTrack.NEAR_DISTANCE, -2);
+        attach(c, AnimationTrack.FAR_DISTANCE, 4);
+        float[] p = new float[4];
+        c.setPerspective(60, 1, 1, 2);
+        c.animate(0);
+        c.getProjection(p);
+        if (p[0] >= 180 || p[0] < 179 || p[2] != Float.MIN_VALUE || p[3] != 4) return;
+        c.setParallel(60, 1, 1, 2);
+        c.animate(0);
+        c.getProjection(p);
+        if (p[0] != 200 || p[2] != -2 || p[3] != 4) return;
+        lightingOk = 1;
     }
 
     protected void pauseApp() {}

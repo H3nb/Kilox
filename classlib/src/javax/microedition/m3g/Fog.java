@@ -16,7 +16,9 @@ public class Fog extends Object3D {
 
     void applyAnimatedProperty(int property, float[] values) {
         if (property == AnimationTrack.COLOR) color = animatedRgb(values);
-        else super.applyAnimatedProperty(property, values);
+        else if (property == AnimationTrack.DENSITY) density = Math.max(0f, values[0]);
+        else if (property == AnimationTrack.NEAR_DISTANCE) near = values[0];
+        else if (property == AnimationTrack.FAR_DISTANCE) far = values[0];
     }
 
     Object3D duplicateImpl() {

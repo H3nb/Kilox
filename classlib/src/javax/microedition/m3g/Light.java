@@ -21,6 +21,9 @@ public class Light extends Node {
 
     void applyAnimatedProperty(int property, float[] values) {
         if (property == AnimationTrack.COLOR) color = animatedRgb(values);
+        else if (property == AnimationTrack.INTENSITY) intensity = values[0];
+        else if (property == AnimationTrack.SPOT_ANGLE) spotAngle = Math.max(0f, Math.min(90f, values[0]));
+        else if (property == AnimationTrack.SPOT_EXPONENT) spotExponent = Math.max(0f, Math.min(128f, values[0]));
         else super.applyAnimatedProperty(property, values);
     }
 

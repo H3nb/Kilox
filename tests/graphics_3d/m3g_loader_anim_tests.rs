@@ -344,6 +344,7 @@ fn m3g_animation_contracts() {
         include_bytes!("../fixtures/compiled/M3gTracksProbe.class"),
     );
     assert_eq!(static_int(&vm, b"validationOk"), 1);
+    assert_eq!(static_int(&vm, b"lightingOk"), 1);
     assert_eq!(static_int(&vm, b"colorsOk"), 1);
     assert_eq!(static_int(&vm, b"intervalOk"), 1);
 }

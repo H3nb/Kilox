@@ -16,6 +16,23 @@ public class Camera extends Node {
 
     public Camera() {}
 
+    void applyAnimatedProperty(int property, float[] values) {
+        // Distances can cross during a single animation update.
+        float v = values[0];
+        if (projectionType == PERSPECTIVE || property == AnimationTrack.FIELD_OF_VIEW) {
+            v = Math.max(Float.MIN_VALUE, v);
+        }
+        switch (property) {
+            case AnimationTrack.FIELD_OF_VIEW:
+                // Largest float strictly below 180 degrees.
+                fovy = projectionType == PERSPECTIVE ? Math.min(179.99998f, v) : v;
+                break;
+            case AnimationTrack.NEAR_DISTANCE: near = v; break;
+            case AnimationTrack.FAR_DISTANCE: far = v; break;
+            default: super.applyAnimatedProperty(property, values);
+        }
+    }
+
     Object3D duplicateImpl() {
         Camera copy = new Camera();
         copyNodeTo(copy);
