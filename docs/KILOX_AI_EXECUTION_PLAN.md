@@ -163,6 +163,35 @@ Atomic, single-session increments targeting release throughput, RAM/cache effici
 
 ---
 
+## P4.3 follow-up — M3G 1.1 and Mascot Capsule V3
+
+Take the first ready row per session. Skip blocked rows. Read only its source section, affected methods and closest guest fixture. Reuse a failing guest case as the permanent regression. Keep the baseline, expected result and source locator together in the test. Update the row status after verification.
+
+| ID | Depends on | Scope and acceptance |
+| --- | --- | --- |
+| A1 | Ready | [AnimationTrack](https://nikita36078.github.io/J2ME_Docs/docs/jsr184/javax/microedition/m3g/AnimationTrack.html) constructor and [Object3D](https://nikita36078.github.io/J2ME_Docs/docs/jsr184/javax/microedition/m3g/Object3D.html) attachment. Share property metadata where useful. Reject scalar TRANSLATION, SHININESS on Light, duplicate attachment and mixed sizes for the same property without changing the track list. Accept distinct compatible tracks and both legal SCALE sizes separately. |
+| A2 | A1 | Object3D.animate and AnimationController. Propagate a conservative minimum through references. Test a parent with only an animated child, linear alpha 0.25 → 0.50 at times 25 → 50, inactive and boundary times, and a shared target. Zero is safe for changing values. Avoid a new persistent traversal cache. |
+| B1 | A1 | Material, Background, VertexBuffer, Texture2D, Fog and Light color targets. Cover all four material colors, SHININESS, COLOR including texture blend, and ALPHA including Background. Check clamping, independent RGB/alpha updates and one rendered pixel. |
+| B2 | A1 | Light intensity and spot parameters, Fog density, Fog/Camera near and far, Camera field of view. Exercise simultaneous changes, projection modes and specified limits. Verify intensity 0.25 at time 25 on the A2 ramp. |
+| B3 | A1 | Background and Sprite3D CROP. Test two- and four-component keys, unchanged dimensions for two, negative sizes, flipping and visible pixels. Recheck existing transform, node and morph targets. |
+| C1 | Ready | Figure.java and MascotV5Probe. Compare one-slot skin switching with two-slot MBAC v5 before selection, after selectTexture(1), and after reselecting 0. Record getTexture and both pixels. Current red/green becomes green/green. Require version-matched evidence for intended mapping before changing payload or native bridge. |
+| C2 | Evidence required | Figure.setPattern, MascotActionProbe and MascotV5Probe. Trace the base state, explicit mask and setPosture reset into mascot/primitive/model.rs. Test counts 1, 2, 3, 32 and 33 where representable, highest bit and first unused bit. Preserve the two-pattern mask 3 regression. Separate visibility from exception policy. |
+| D1 / D2 | A1 | [KeyframeSequence](https://nikita36078.github.io/J2ME_Docs/docs/jsr184/javax/microedition/m3g/KeyframeSequence.html). D1 implements time-scaled SPLINE with nonuniform times and LOOP seam. D2 implements SQUAD with normalized quaternions, sign-equivalent keys and a curve distinguishable from SLERP. Use independently calculated interior samples and endpoint controls. |
+| E1 / E2 | Independent | E1 checks section Adler-32 requirements and existing fixture writers before changing M3gFile. Test compressed and plain sections with one corrupted checksum each. E2 follows [Image2D](https://nikita36078.github.io/J2ME_Docs/docs/jsr184/javax/microedition/m3g/Image2D.html) palette rules. Accept RGB 769 bytes, reject incomplete short entries, avoid assertions on undefined colors. |
+
+### Mascot evidence for C1 and C2
+
+- Local root `D:\Personal\J2ME_Docs\J2ME-Documentation-References\Documentation\MascotCapsule`. Verify the selected file against `SOURCE-MANIFEST.json`. This checks mirror integrity only. Prefer HI CORPORATION's Japanese `Programming-Manual/man_pg_comdot_v3_j_102.pdf` v1.0.2. Check original table headings, units and footnotes. Use `Javadoc/com/mascotcapsule/micro3d/v3/` for exact identifiers and method contracts. Retain published spellings.
+- C1 uses §§4.3.1 and 4.4.3 (PDF 14, 17) and Figure.html. Multiple textures can be associated with Figure. These sections alone do not settle slot remapping. C2 uses §4.3.3 (PDF 15). It includes the base in 32 states and refers to Javadoc, which says 33. Keep the conflict explicit. BAC6 and TRA4 cannot by themselves establish MBAC v5 or MTRA v5 behavior.
+- §4.4.1 (PDF 16–17) requires one shared color or one per point/line and eight integers per point sprite. The Japanese second corner is 右下 (lower right). Check with asymmetric UVs before changing coordinates. Do not infer flag exceptions from array sizes.
+- For conflicting evidence record version, page, short original term and observable result. Keep uncertain behavior unchanged pending a matching vendor source or reproducible device observation. Distinguish inferred compatibility from specification requirements.
+
+### Focused verification and deferred work
+
+Rebuild changed classlib with `python tools/build_classlib.py` and regenerate any edited guest fixture. Run `cargo test --locked -p kilox --test graphics_3d m3g_` or the same target with `mascot_`. Check that the intended test ran. Follow the gate below. Recheck a relevant local MIDlet when available. Report only the changed behavior, test results and remaining blockers.
+
+Defer MorphingMesh scratch reuse and shared traversal optimization until measured. Require a failing asset for BMP/MBAC extensions. For renderer-specific changes compare CPU and WGPU on identical inputs, including explicit GPU tests where available.
+
 ## Verification Gate
 
 Use the single source of truth in [AGENTS.md](../AGENTS.md#6-verification-gate-single-source-of-truth) (`python tools/verify.py --fast` during iteration, `python tools/verify.py --full` before completing any task).
