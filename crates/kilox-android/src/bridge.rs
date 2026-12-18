@@ -346,6 +346,30 @@ extern "system" fn Java_org_kilox_android_NativeEngine_drawGpu<'local>(
     })
 }
 
+// SAFETY: The JNI symbol and ABI match org.kilox.android.NativeEngine.takeGpuWarning.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_kilox_android_NativeEngine_takeGpuWarning<'local>(
+    env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    token: jlong,
+) -> jstring {
+    with_env(env, |env| {
+        with_session(token, |session| {
+            #[cfg(all(target_os = "android", feature = "wgpu"))]
+            if let Some(message) = session
+                .gpu
+                .as_ref()
+                .and_then(AndroidGpu::take_offscreen_warning)
+            {
+                return Ok(env.new_string(message)?.into_raw());
+            }
+            let _ = (env, session);
+            Ok(std::ptr::null_mut())
+        })
+    })
+}
+
 // SAFETY: The JNI symbol and ABI match org.kilox.android.NativeEngine.gpuStats.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]

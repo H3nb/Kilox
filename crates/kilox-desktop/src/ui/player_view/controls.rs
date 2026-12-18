@@ -253,15 +253,20 @@ impl ActivePlayer {
 
     pub(super) fn show_status_banner(&mut self, ui: &mut egui::Ui) {
         let now = Instant::now();
+        if self.notice.as_ref().is_some_and(|(_, until)| *until <= now) {
+            self.notice = None;
+        }
+        if self.notice.is_none() && self.status_toast.is_none() && self.fault_banner.is_none() {
+            self.status_toast = self
+                .resident_screen
+                .as_ref()
+                .and_then(|screen| screen.take_offscreen_warning());
+        }
         if let Some(message) = self.status_toast.take() {
             self.notice = Some((message, now + Duration::from_secs(5)));
         }
         if let Some((_, until)) = &self.notice {
-            if *until <= now {
-                self.notice = None;
-            } else {
-                ui.ctx().request_repaint_after(*until - now);
-            }
+            ui.ctx().request_repaint_after(*until - now);
         }
         let (text, color) = if let Some(fault) = &self.fault_banner {
             (fault, egui::Color32::LIGHT_RED)

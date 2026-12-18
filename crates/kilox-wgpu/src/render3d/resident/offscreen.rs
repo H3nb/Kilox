@@ -2,6 +2,10 @@
 //! Bounded GPU HD mirrors for mutable offscreen images and GameCanvas buffers.
 
 use std::collections::BTreeMap;
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
 
 use kilox_host::{RenderError3d, RenderTarget3d, Surface};
 
@@ -14,10 +18,48 @@ use super::super::{
 use super::composite::Composite;
 
 const MAX_SURFACES: usize = 16;
-const MAX_OFFSCREEN_BYTES: u64 = 256 * 1024 * 1024;
+const DEFAULT_POOL_BYTES: u64 = 256 * 1024 * 1024;
+// Four 240x320 RGBA8 mirrors at 16x. See the resident memory measurements in docs/benchmarks.md.
+const DISCRETE_POOL_BYTES: u64 = 300 * 1024 * 1024;
 
+// Each reason goes from zero to its limit, then to DELIVERED. Host polling
+// never blocks the draw path, including when several frames pass between polls.
 #[derive(Default)]
+pub(super) struct PoolWarnings {
+    slots: AtomicUsize,
+    mib: AtomicUsize,
+}
+
+impl PoolWarnings {
+    const DELIVERED: usize = usize::MAX;
+
+    fn report(reason: &AtomicUsize, limit: usize) {
+        if reason.load(Ordering::Relaxed) == 0 {
+            reason.store(limit, Ordering::Relaxed);
+        }
+    }
+
+    pub(super) fn take(&self) -> Option<String> {
+        for (reason, unit) in [(&self.slots, "images"), (&self.mib, "MiB")] {
+            let limit = reason.load(Ordering::Relaxed);
+            if limit != 0
+                && limit != Self::DELIVERED
+                && reason
+                    .compare_exchange(limit, Self::DELIVERED, Ordering::Relaxed, Ordering::Relaxed)
+                    .is_ok()
+            {
+                return Some(format!(
+                    "HD offscreen limit ({limit} {unit}). Using 1x CPU rendering for this image."
+                ));
+            }
+        }
+        None
+    }
+}
+
 pub(super) struct OffscreenPool {
+    pub(super) warnings: Arc<PoolWarnings>,
+    limit_bytes: u64,
     entries: BTreeMap<u64, Entry>,
     total_bytes: u64,
 }
@@ -28,6 +70,29 @@ struct Entry {
 }
 
 impl OffscreenPool {
+    pub(super) fn new(device_type: wgpu::DeviceType) -> Self {
+        Self {
+            limit_bytes: if device_type == wgpu::DeviceType::DiscreteGpu {
+                DISCRETE_POOL_BYTES
+            } else {
+                DEFAULT_POOL_BYTES
+            },
+            warnings: Arc::default(),
+            entries: BTreeMap::new(),
+            total_bytes: 0,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_test_budget(&mut self, bytes: u64) {
+        self.limit_bytes = bytes;
+    }
+
+    pub(super) fn can_fit(&self, bytes: u64) -> bool {
+        self.entries.len() < MAX_SURFACES
+            && bytes <= self.limit_bytes.saturating_sub(self.total_bytes)
+    }
+
     pub(super) fn get(&self, owner: u64) -> Option<&Attachments> {
         self.entries.get(&owner).map(|entry| &entry.attachments)
     }
@@ -90,9 +155,15 @@ impl OffscreenPool {
             self.remove(owner, composite);
         }
         let bytes = u64::from(size.physical.0) * u64::from(size.physical.1) * 4;
-        if self.entries.len() >= MAX_SURFACES
-            || self.total_bytes.saturating_add(bytes) > MAX_OFFSCREEN_BYTES
-        {
+        if !self.can_fit(bytes) {
+            if self.entries.len() >= MAX_SURFACES {
+                PoolWarnings::report(&self.warnings.slots, MAX_SURFACES);
+            } else {
+                PoolWarnings::report(
+                    &self.warnings.mib,
+                    (self.limit_bytes / (1024 * 1024)) as usize,
+                );
+            }
             return Ok(None);
         }
         let attachments = gpu.checked(|| Attachments::new(gpu, size, false, rescale.as_ref()))?;

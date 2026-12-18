@@ -15,7 +15,10 @@ use super::{
 /// Presentation handle for the last completed frame on the renderer's device.
 /// The frontend submits presentation on the same queue as the VM.
 #[derive(Clone, Default)]
-pub struct PublishedScreen(pub(super) Arc<Mutex<Option<PublishedFrame>>>);
+pub struct PublishedScreen {
+    pub(super) latest: Arc<Mutex<Option<PublishedFrame>>>,
+    pub(super) warnings: Arc<super::offscreen::PoolWarnings>,
+}
 
 pub(super) struct PublishedFrame {
     pub(super) color: wgpu::Texture,
@@ -24,15 +27,20 @@ pub(super) struct PublishedFrame {
 }
 
 impl PublishedScreen {
+    /// Returns each offscreen capacity warning once across all clones of this handle.
+    pub fn take_offscreen_warning(&self) -> Option<String> {
+        self.warnings.take()
+    }
+
     pub fn transfer_stats(&self) -> Result<Option<TransferStats3d>, RenderError3d> {
-        self.0
+        self.latest
             .lock()
             .map_err(|_| RenderError3d::BackendFailure)
             .map(|frame| frame.as_ref().map(|frame| frame.transfers))
     }
 
     pub fn texture(&self) -> Result<Option<wgpu::Texture>, RenderError3d> {
-        self.0
+        self.latest
             .lock()
             .map_err(|_| RenderError3d::BackendFailure)
             .map(|frame| frame.as_ref().map(|frame| frame.color.clone()))
@@ -41,7 +49,7 @@ impl PublishedScreen {
     /// Logical bytes of live 3D targets and resident compositor textures at
     /// publication. Excludes driver padding, swapchain and transfer staging.
     pub fn attachment_bytes(&self) -> Result<Option<u64>, RenderError3d> {
-        self.0
+        self.latest
             .lock()
             .map_err(|_| RenderError3d::BackendFailure)
             .map(|frame| frame.as_ref().map(|frame| frame.attachment_bytes))
@@ -76,7 +84,7 @@ impl Screen {
         self.seeded = false;
         self.depth_owner = None;
         self.published = None;
-        if let Ok(mut frame) = self.frame.0.lock() {
+        if let Ok(mut frame) = self.frame.latest.lock() {
             *frame = None;
         }
     }

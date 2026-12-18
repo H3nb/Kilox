@@ -442,7 +442,7 @@ impl ResidentScreen for WgpuRenderer3d {
             + screen.offscreen.attachment_bytes();
         *screen
             .frame
-            .0
+            .latest
             .lock()
             .map_err(|_| RenderError3d::BackendFailure)? = Some(PublishedFrame {
             color: published.color.clone(),

@@ -40,13 +40,26 @@ impl WgpuRenderer3d {
     /// Opts in before installing this renderer in a native runtime. The host
     /// presents the returned handle and requests CPU pixels at observation boundaries.
     pub fn enable_resident_screen(&mut self) -> Result<PublishedScreen, RenderError3d> {
+        self.enable_resident_screen_for_adapter(wgpu::DeviceType::Other)
+    }
+
+    /// Uses a 300 MiB offscreen pool for a known discrete GPU and 256 MiB otherwise.
+    /// The first enable call selects the pool for the lifetime of this renderer.
+    pub fn enable_resident_screen_for_adapter(
+        &mut self,
+        device_type: wgpu::DeviceType,
+    ) -> Result<PublishedScreen, RenderError3d> {
         if let Some(screen) = &self.resident {
             return Ok(screen.frame.clone());
         }
         if cfg!(target_arch = "wasm32") {
             return Err(RenderError3d::BackendFailure);
         }
-        let frame = PublishedScreen::default();
+        let offscreen = OffscreenPool::new(device_type);
+        let frame = PublishedScreen {
+            latest: Default::default(),
+            warnings: offscreen.warnings.clone(),
+        };
         let composite = self.gpu.checked(|| Composite::new(&self.gpu))?;
         let mipmaps = self.gpu.checked(|| MipmapGenerator::new(&self.gpu))?;
         self.resident = Some(Screen {
@@ -59,7 +72,7 @@ impl WgpuRenderer3d {
             published_center: false,
             composite,
             draw2d: Draw2d::default(),
-            offscreen: OffscreenPool::default(),
+            offscreen,
             batch_owner: None,
             fills_used: false,
             encoder: None,

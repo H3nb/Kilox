@@ -192,7 +192,7 @@ impl KiloxGuiApp {
                     }
                 };
                 renderer.prefer_cpu_immediate_images();
-                match renderer.enable_resident_screen() {
+                match renderer.enable_resident_screen_for_adapter(gpu.device_type) {
                     Ok(published) => {
                         resident_screen = Some(published);
                     }

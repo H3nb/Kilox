@@ -36,6 +36,7 @@ internal class Emulation(
     private var windowWidth = 0
     private var windowHeight = 0
     private var gpuFrameReported = false
+    private var lastWarningPoll = 0L
     private var previous = 0L
     private var deadline = 0L
     private var bitmap: Bitmap? = null
@@ -247,6 +248,13 @@ internal class Emulation(
             }
             val posted = if (useGpu) {
                 val presented = NativeEngine.drawGpu(handle)
+                if (lastWarningPoll == 0L || now - lastWarningPoll >= 1_000_000_000L) {
+                    lastWarningPoll = now
+                    NativeEngine.takeGpuWarning(handle)?.let { message ->
+                        Log.w(KILOX_LOG, message)
+                        reportStatus(message)
+                    }
+                }
                 if (presented && !gpuFrameReported) {
                     Log.i(KILOX_LOG, "GPU frame posted: ${NativeEngine.gpuStats(handle)}")
                     gpuFrameReported = true

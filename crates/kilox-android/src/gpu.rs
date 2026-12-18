@@ -157,6 +157,10 @@ impl AndroidGpu {
         )
     }
 
+    pub(super) fn take_offscreen_warning(&self) -> Option<String> {
+        self.published.take_offscreen_warning()
+    }
+
     pub(super) fn stats(&self) -> Result<String> {
         let texture = self
             .published

@@ -30,6 +30,7 @@ internal object NativeEngine {
     @JvmStatic external fun rendererInfo(handle: Long): String
     @JvmStatic external fun setSurface(handle: Long, surface: Surface?, width: Int, height: Int)
     @JvmStatic external fun drawGpu(handle: Long): Boolean
+    @JvmStatic external fun takeGpuWarning(handle: Long): String?
     @JvmStatic external fun gpuStats(handle: Long): String
     @JvmStatic external fun destroyGpuForTest(handle: Long)
     @JvmStatic external fun boot(handle: Long, elapsedNs: Long): Boolean

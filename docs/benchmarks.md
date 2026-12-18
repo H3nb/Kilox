@@ -139,6 +139,30 @@ Guest `m3g-hd-screen.jar` (`240x320` logical, 8 M3G draws/frame, 20 warmup / 120
 | 4x CPU logical resolve + upload | 1.040 | 1.431 | 140 |
 | 4x Direct GPU presentation | **0.658** | 0.858 | **0** |
 
+### HD offscreen pool memory (2026-12-18)
+
+Windows 11, RTX 4050 Laptop GPU, Vulkan, driver 617.42. Each fresh release process publishes a translucent 240×320 screen, then draws and blits one additional full-screen RGBA8 image per step until the renderer declines a mirror. The mixed run also retains a 3D color and depth target. The test releases one image, reuses its space and clears the pool.
+
+| Scale and workload | Pool cap (MiB) | Images accepted | Mirror texels (MiB) | Dedicated GPU memory (MiB) | Shared GPU memory (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 4× 2D | 256 / 300 | 16 | 75 | 202 | 19 |
+| 8× 2D | 256 | 13 | 243.75 | 458 | 19 |
+| 8× 2D | 300 | 16 | 300 | 458 | 19 |
+| 16× 2D | 256 | 3 | 225 | 714 | 17 |
+| 16× 2D | 300 | 4 | 300 | 714 | 17 |
+| 16× 2D, experimental | 375 | 5 | 375 | 970 | 19 |
+| 16× with 3D | 300 | 4 | 300 | 972 | 19 |
+
+At 16× the fourth image fit within the same measured dedicated memory as the third in both workloads. The fifth added 256 MiB in 2D. The discrete desktop cap therefore fits four images. After releasing all mirrors the 300 MiB run returned to about 458 MiB dedicated in 2D and 716 MiB with 3D. These process counters include driver allocations and other renderer resources. Allocation steps vary by adapter and workload.
+
+To reproduce, set `KILOX_REQUIRE_GPU_TESTS=1`, `KILOX_VRAM_SCALE` to 4, 8 or 16, and `KILOX_VRAM_MIB` to 256, 300 or 375 (test only). Set `KILOX_VRAM_3D=1` only for the mixed pass.
+
+```sh
+cargo test --locked --release -p kilox-wgpu --lib offscreen_pool_memory -- --ignored --nocapture --test-threads=1
+```
+
+Set `KILOX_VRAM_STEP=1` to wait for Enter after each GPU completion. For each printed PID, sum Windows `GPU Process Memory` counters `Dedicated Usage` and `Shared Usage` across matching `pid_<PID>_*` instances. Take three samples 100 ms apart and select the middle sample by dedicated usage. The table reports medians across three processes at first rejection, rounded to MiB. The test prints the pool and Kilox attachment estimates separately in bytes. The attachment estimate counts base texture levels and excludes driver overhead.
+
 ---
 
 ## 6. Audio Mixer Pull Latency (`44.1 kHz` Stereo `f32`)

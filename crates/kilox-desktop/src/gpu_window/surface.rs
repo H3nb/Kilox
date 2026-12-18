@@ -85,6 +85,7 @@ impl WindowSurface {
         let on_lost = move |reason, message| {
             let _ = lost_sender.send(format!("{reason:?}: {message}"));
         };
+        let info = adapter.get_info();
         let mut resident = None;
         let renderer = if let Some(scale) = scale {
             let mut renderer = WgpuRenderer3d::with_screen_scale_and_device_lost_handler(
@@ -99,15 +100,18 @@ impl WindowSurface {
             crate::gpu_3d::check_scale(&renderer, options.logical, scale)
                 .map_err(SurfaceError::Renderer3d)?;
             renderer.prefer_cpu_immediate_images();
-            resident = Some(renderer.enable_resident_screen().map_err(|err| {
-                SurfaceError::Renderer3d(format!("GPU screen initialization failed: {err}"))
-            })?);
+            resident = Some(
+                renderer
+                    .enable_resident_screen_for_adapter(info.device_type)
+                    .map_err(|err| {
+                        SurfaceError::Renderer3d(format!("GPU screen initialization failed: {err}"))
+                    })?,
+            );
             Some(renderer)
         } else {
             device.set_device_lost_callback(on_lost);
             None
         };
-        let info = adapter.get_info();
         eprintln!(
             "GPU presentation adapter: {} ({:?})",
             info.name, info.backend
@@ -239,6 +243,13 @@ impl WindowSurface {
         let (Some(surface), Some(viewport)) = (&self.surface, self.viewport) else {
             return Ok(());
         };
+        if let Some(message) = self
+            .resident
+            .as_ref()
+            .and_then(PublishedScreen::take_offscreen_warning)
+        {
+            eprintln!("Kilox GPU warning: {message}");
+        }
         let resident = self
             .resident
             .as_ref()

@@ -24,6 +24,7 @@ pub(super) struct GpuHostContext {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pub adapter_name: String,
+    pub device_type: wgpu::DeviceType,
     pub adapter_backend: String,
 }
 
@@ -55,6 +56,7 @@ struct GpuSurfaceState {
     device: wgpu::Device,
     queue: wgpu::Queue,
     adapter_name: String,
+    device_type: wgpu::DeviceType,
     adapter_backend: String,
     config: wgpu::SurfaceConfiguration,
     egui_renderer: EguiRenderer,
@@ -171,6 +173,7 @@ impl GpuSurfaceState {
             device,
             queue,
             adapter_name,
+            device_type: adapter_info.device_type,
             adapter_backend,
             config,
             egui_renderer,
@@ -188,6 +191,7 @@ impl GpuSurfaceState {
             device: self.device.clone(),
             queue: self.queue.clone(),
             adapter_name: self.adapter_name.clone(),
+            device_type: self.device_type,
             adapter_backend: self.adapter_backend.clone(),
         }
     }
