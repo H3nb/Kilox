@@ -57,6 +57,15 @@ public abstract class Object3D {
         if (animationTrack == null) {
             throw new NullPointerException();
         }
+        if (!animationTrack.supports(this)) throw new IllegalArgumentException();
+        for (int i = 0; i < trackCount; i++) {
+            AnimationTrack other = tracks[i];
+            if (other == animationTrack || (other.getTargetProperty() == animationTrack.getTargetProperty()
+                    && other.getKeyframeSequence().getComponentCount()
+                        != animationTrack.getKeyframeSequence().getComponentCount())) {
+                throw new IllegalArgumentException();
+            }
+        }
         if (tracks == null) {
             tracks = new AnimationTrack[4];
         } else if (trackCount == tracks.length) {

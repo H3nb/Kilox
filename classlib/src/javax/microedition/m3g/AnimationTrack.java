@@ -33,11 +33,47 @@ public class AnimationTrack extends Object3D {
         if (sequence == null) {
             throw new NullPointerException();
         }
-        if (property < ALPHA || property > VISIBILITY) {
+        if (!validSize(property, sequence.getComponentCount())) {
             throw new IllegalArgumentException();
         }
         this.sequence = sequence;
         this.property = property;
+    }
+
+    private static boolean validSize(int property, int size) {
+        switch (property) {
+            case AMBIENT_COLOR: case COLOR: case DIFFUSE_COLOR: case EMISSIVE_COLOR:
+            case SPECULAR_COLOR: case TRANSLATION:
+                return size == 3;
+            case SCALE: return size == 1 || size == 3;
+            case CROP: return size == 2 || size == 4;
+            case ORIENTATION: return size == 4;
+            case MORPH_WEIGHTS: return size > 0;
+            default: return property >= ALPHA && property <= VISIBILITY && size == 1;
+        }
+    }
+
+    boolean supports(Object3D target) {
+        switch (property) {
+            case ALPHA:
+                return target instanceof Node || target instanceof Background
+                    || target instanceof Material || target instanceof VertexBuffer;
+            case COLOR:
+                return target instanceof Background || target instanceof Fog || target instanceof Light
+                    || target instanceof Texture2D || target instanceof VertexBuffer;
+            case AMBIENT_COLOR: case DIFFUSE_COLOR: case EMISSIVE_COLOR:
+            case SPECULAR_COLOR: case SHININESS:
+                return target instanceof Material;
+            case CROP: return target instanceof Background || target instanceof Sprite3D;
+            case DENSITY: return target instanceof Fog;
+            case NEAR_DISTANCE: case FAR_DISTANCE: return target instanceof Fog || target instanceof Camera;
+            case FIELD_OF_VIEW: return target instanceof Camera;
+            case INTENSITY: case SPOT_ANGLE: case SPOT_EXPONENT: return target instanceof Light;
+            case MORPH_WEIGHTS: return target instanceof MorphingMesh;
+            case PICKABILITY: case VISIBILITY: return target instanceof Node;
+            case ORIENTATION: case SCALE: case TRANSLATION: return target instanceof Transformable;
+            default: return false;
+        }
     }
 
     Object3D duplicateImpl() {

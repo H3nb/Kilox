@@ -338,22 +338,22 @@ MIDlet-1: M3G Spec Fixes, , M3gSpecFixesProbe\n\n";
 }
 
 #[test]
-fn m3g_perf_opt_transform_node_orientation_and_skinned_mesh_regressions() {
+fn m3g_animation_contracts() {
+    let vm = run_probe(
+        "M3gTracksProbe",
+        include_bytes!("../fixtures/compiled/M3gTracksProbe.class"),
+    );
+    assert_eq!(static_int(&vm, b"validationOk"), 1);
+}
+
+fn run_probe(name: &str, class: &[u8]) -> MidletRuntime {
     use std::io::Write;
 
-    let manifest = b"Manifest-Version: 1.0\n\
-MIDlet-Name: M3G Perf Opt Probe\n\
-MIDlet-Version: 1.0\n\
-MIDlet-Vendor: Kilox Tests\n\
-MicroEdition-Configuration: CLDC-1.1\n\
-MicroEdition-Profile: MIDP-2.0\n\
-MIDlet-1: M3G Perf Opt, , M3gPerfOptProbe\n\n";
+    let manifest = format!("Manifest-Version: 1.0\nMIDlet-Name: {name}\nMIDlet-Version: 1.0\nMIDlet-Vendor: Kilox Tests\nMicroEdition-Configuration: CLDC-1.1\nMicroEdition-Profile: MIDP-2.0\nMIDlet-1: {name}, , {name}\n\n");
+    let filename = format!("{name}.class");
     let entries: &[(&str, &[u8])] = &[
-        ("META-INF/MANIFEST.MF", manifest),
-        (
-            "M3gPerfOptProbe.class",
-            include_bytes!("../fixtures/compiled/M3gPerfOptProbe.class"),
-        ),
+        ("META-INF/MANIFEST.MF", manifest.as_bytes()),
+        (&filename, class),
     ];
     let mut zip = rawzip::ZipArchiveWriter::new(Vec::new());
     for &(name, data) in entries {
@@ -383,6 +383,15 @@ MIDlet-1: M3G Perf Opt, , M3gPerfOptProbe\n\n";
         }
     }
     assert_eq!(stop, Ok(SchedulerRunStop::Complete));
+    vm
+}
+
+#[test]
+fn m3g_perf_opt_transform_node_orientation_and_skinned_mesh_regressions() {
+    let vm = run_probe(
+        "M3gPerfOptProbe",
+        include_bytes!("../fixtures/compiled/M3gPerfOptProbe.class"),
+    );
     assert_eq!(static_int(&vm, b"transformOk"), 1);
     assert_eq!(static_int(&vm, b"nodeTransformOk"), 1);
     assert_eq!(static_int(&vm, b"orientAnimOk"), 1);
