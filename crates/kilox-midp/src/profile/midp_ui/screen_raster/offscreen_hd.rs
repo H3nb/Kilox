@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Host-resident HD 2D/text mirrors for mutable offscreen images and GameCanvas buffers.
+//! Host-resident HD 2D/text mirrors for offscreen images and GameCanvas buffers.
 
 #[allow(unused_imports)]
 use crate::profile::extensions::*;
@@ -15,6 +15,55 @@ use crate::profile::vm::{
 
 fn argb(state: &GraphicsState) -> u32 {
     state.color() | (u32::from(state.alpha()) << 24)
+}
+
+// Composition clears every written span before returning, including on error.
+// The same transparent storage can seed a new HD copy without blending twice.
+pub(in crate::profile::midp_ui) fn transparent_layer(
+    slot: &mut Option<Surface>,
+    size: (u32, u32),
+) -> Result<&mut Surface, ExecutionError> {
+    if slot.as_ref().map(Surface::dimensions) != Some(size) {
+        *slot =
+            Some(Surface::new(size.0, size.1, 0).map_err(|_| ExecutionError::AllocationFailed)?);
+    }
+    slot.as_mut().ok_or(ExecutionError::InvalidHeapState)
+}
+
+fn compose_offscreen_layer(
+    screen: &mut dyn kilox_host::render3d::ResidentScreen,
+    slot: &mut Option<Surface>,
+    owner: u64,
+    cpu: &Surface,
+    state: &mut GraphicsState,
+    rasterize: impl FnOnce(&mut Graphics<'_>) -> Result<(), NativeFault>,
+) -> Result<(), NativeFault> {
+    let layer = transparent_layer(slot, cpu.dimensions())?;
+    let clip = state.physical_clip();
+    let result = {
+        let mut graphics = Graphics::bind_screen_layer(layer, state).map_err(graphics_error)?;
+        rasterize(&mut graphics)
+    };
+    let area = super::layer_bounds(layer, clip);
+    let composed = if result.is_ok() {
+        if let Some(area) = area {
+            screen
+                .compose_offscreen(owner, cpu, layer, area)
+                .map_err(ExecutionError::from)
+        } else {
+            Ok(())
+        }
+    } else {
+        Ok(())
+    };
+    if let Some(area) = area {
+        layer.fill(area, 0);
+    } else if result.is_err() {
+        layer.pixels_mut().fill(0);
+    }
+    result?;
+    composed?;
+    Ok(())
 }
 
 pub(crate) trait HdImageExt {
@@ -201,37 +250,14 @@ impl HdImageExt for IntMachine {
         else {
             return Ok(false);
         };
-        let size = image.surface().dimensions();
-        let layer = match &mut ui.raster.offscreen_layer {
-            Some(layer) if layer.dimensions() == size => layer,
-            slot => slot.insert(
-                Surface::new(size.0, size.1, 0).map_err(|_| ExecutionError::AllocationFailed)?,
-            ),
-        };
-        let clip = state.physical_clip();
-        let result = {
-            let mut graphics = Graphics::bind_screen_layer(layer, state).map_err(graphics_error)?;
-            rasterize(&mut graphics, objects)
-        };
-        let area = super::layer_bounds(layer, clip);
-        let composed = if result.is_ok() {
-            if let Some(area) = area {
-                screen
-                    .compose_offscreen(target_id.0, image.surface(), layer, area)
-                    .map_err(ExecutionError::from)
-            } else {
-                Ok(())
-            }
-        } else {
-            Ok(())
-        };
-        if let Some(area) = area {
-            layer.fill(area, 0);
-        } else if result.is_err() {
-            layer.pixels_mut().fill(0);
-        }
-        result?;
-        composed?;
+        compose_offscreen_layer(
+            screen,
+            &mut ui.raster.offscreen_layer,
+            target_id.0,
+            image.surface(),
+            state,
+            |graphics| rasterize(graphics, objects),
+        )?;
         Ok(true)
     }
     fn try_compose_hd_image_with_state(
@@ -270,37 +296,14 @@ impl HdImageExt for IntMachine {
         let Some(image) = profile.arena.image(image_slot) else {
             return Ok(false);
         };
-        let size = image.surface().dimensions();
-        let layer = match &mut ui.raster.offscreen_layer {
-            Some(layer) if layer.dimensions() == size => layer,
-            slot => slot.insert(
-                Surface::new(size.0, size.1, 0).map_err(|_| ExecutionError::AllocationFailed)?,
-            ),
-        };
-        let clip = state.physical_clip();
-        let result = {
-            let mut graphics = Graphics::bind_screen_layer(layer, state).map_err(graphics_error)?;
-            rasterize(&mut graphics, objects)
-        };
-        let area = super::layer_bounds(layer, clip);
-        let composed = if result.is_ok() {
-            if let Some(area) = area {
-                screen
-                    .compose_offscreen(target_id.0, image.surface(), layer, area)
-                    .map_err(ExecutionError::from)
-            } else {
-                Ok(())
-            }
-        } else {
-            Ok(())
-        };
-        if let Some(area) = area {
-            layer.fill(area, 0);
-        } else if result.is_err() {
-            layer.pixels_mut().fill(0);
-        }
-        result?;
-        composed?;
+        compose_offscreen_layer(
+            screen,
+            &mut ui.raster.offscreen_layer,
+            target_id.0,
+            image.surface(),
+            state,
+            |graphics| rasterize(graphics, objects),
+        )?;
         Ok(true)
     }
     fn try_draw_image_text_hd(

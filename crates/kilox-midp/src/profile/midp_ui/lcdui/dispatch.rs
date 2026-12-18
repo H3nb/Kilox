@@ -2,9 +2,9 @@
 use super::call::LcduiCall;
 use super::draw::{self, blit};
 use super::image::{
-    encoded_image_dimensions, encoded_image_source, graphics_error, int, named_image_decode_error,
-    named_image_dimensions, named_image_resource, png_error, region, region_image_request,
-    surface_error,
+    commit_image_copy, encoded_image_dimensions, encoded_image_source, graphics_error, int,
+    named_image_decode_error, named_image_dimensions, named_image_resource, png_error, region,
+    region_image_request, surface_error,
 };
 use crate::graphics::{
     image::{ImageRegionCopyError, RasterImage},
@@ -227,7 +227,20 @@ impl LcduiDispatchExt for IntMachine {
                 unreachable!("validated image copy source")
             };
             let image = source.immutable_copy().map_err(surface_error)?;
-            return Ok(Some(self.commit_lcdui_image(image)?));
+            let full = crate::graphics::Region {
+                x: 0,
+                y: 0,
+                width: width as i32,
+                height: height as i32,
+            };
+            return commit_image_copy(
+                self,
+                image,
+                source_id,
+                full,
+                crate::graphics::ImageTransform::None,
+            )
+            .map(Some);
         }
         if call == LcduiCall::CreateImageRegion {
             let request = region_image_request(
@@ -251,7 +264,8 @@ impl LcduiDispatchExt for IntMachine {
                     }
                     ImageRegionCopyError::Surface(error) => surface_error(error),
                 })?;
-            return Ok(Some(self.commit_lcdui_image(image)?));
+            return commit_image_copy(self, image, source_id, request.region, request.transform)
+                .map(Some);
         }
         if call.is_static() {
             let (width, height) = if call == LcduiCall::CreateImage {

@@ -250,3 +250,97 @@ fn resident_offscreen_copy_area_and_self_blit_preserve_hd_pixels() {
         "copyArea + self-blit must preserve HD subpixel detail"
     );
 }
+
+#[test]
+fn frozen_hd_copy_and_rotated_crop_survive_source_overwrite() {
+    use kilox_host::ImageTransform2d::{Identity, Rotate90};
+    let Some((_serial, device, queue)) = crate::tests::test_device() else {
+        return;
+    };
+    let scale = 4;
+    let mut gpu = WgpuRenderer3d::with_screen_scale(device.clone(), queue.clone(), scale).unwrap();
+    let published = gpu.enable_resident_screen().unwrap();
+    let screen = Surface::new(34, 8, 0xff00_0000).unwrap();
+    let blank = Surface::new(10, 8, 0).unwrap();
+    let crop = Surface::new(4, 6, 0).unwrap();
+    let origin = Point { x: 0, y: 0 };
+    let full = rect(0, 0, 10, 8);
+    let rotated = rect(0, 0, 4, 6);
+    let shape = |shape, color| DrawCommand2d::Shape {
+        shape,
+        color,
+        translation: origin,
+        clip: full,
+        stroke_dotted: false,
+    };
+    let diagonal = shape(
+        Shape2d::DrawLine {
+            from: Point { x: 2, y: 1 },
+            to: Point { x: 7, y: 6 },
+        },
+        0x80ff_0000,
+    );
+    assert!(gpu.submit_offscreen_2d(1, &blank, &diagonal).unwrap());
+    // Capture the original on black, then resolve logical pixels as createImage does.
+    assert!(gpu
+        .blit_offscreen_to_screen(&screen, 1, full, Identity, origin, rect(0, 0, 34, 8))
+        .unwrap());
+    let mut logical = Surface::new(10, 8, 0).unwrap();
+    assert!(gpu.read_offscreen(1, &mut logical).unwrap());
+    assert!(gpu
+        .blit_offscreen_to_offscreen(2, &blank, 1, full, Identity, origin, full)
+        .unwrap());
+    let overwrite = shape(
+        Shape2d::FillRect(Region {
+            x: 0,
+            y: 0,
+            width: 10,
+            height: 8,
+        }),
+        0xff00_ff00,
+    );
+    assert!(gpu.submit_offscreen_2d(1, &blank, &overwrite).unwrap());
+    assert!(gpu
+        .blit_offscreen_to_offscreen(3, &crop, 2, rect(2, 1, 6, 4), Rotate90, origin, rotated)
+        .unwrap());
+    for (owner, area, x) in [(2, full, 10), (3, rotated, 20), (1, full, 24)] {
+        assert!(gpu
+            .blit_offscreen_to_screen(
+                &screen,
+                owner,
+                area,
+                Identity,
+                Point { x, y: 0 },
+                rect(0, 0, 34, 8)
+            )
+            .unwrap());
+    }
+    gpu.publish(&screen).unwrap();
+    let pixels = crate::tests::readback(&device, &queue, &published.texture().unwrap().unwrap());
+    let at = |x: u32, y: u32| pixels[(y * 34 * scale + x) as usize];
+    let red = [128, 0, 0, 255];
+    let black = [0, 0, 0, 255];
+    assert_eq!(at(26 * scale, scale), [0, 255, 0, 255]);
+    let mut mixed = false;
+    for y in 0..8 * scale {
+        for x in 0..10 * scale {
+            assert_eq!(at(10 * scale + x, y), at(x, y), "frozen pixel ({x},{y})");
+        }
+    }
+    for y in 0..6 * scale {
+        for x in 0..4 * scale {
+            let pixel = at(20 * scale + x, y);
+            assert_eq!(
+                pixel,
+                at(2 * scale + y, 5 * scale - 1 - x),
+                "rotated pixel ({x},{y})"
+            );
+            let first = at(20 * scale + x / scale * scale, y / scale * scale);
+            mixed |= (pixel == red && first == black) || (pixel == black && first == red);
+        }
+    }
+    assert!(
+        mixed,
+        "rotated crop should retain translucent subpixel edges"
+    );
+}

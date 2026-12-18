@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::graphics::{
     image::{PngDecodeError, RasterImage, MAX_ENCODED_PNG_BYTES},
-    GraphicsError, ImageTransform, Region,
+    GraphicsError, GraphicsState, ImageAnchor, ImageTransform, Region,
 };
 use crate::profile::vm::NativeFault;
 use crate::profile::vm::{
     class_reflection, gc, heap_object, object_index, ClassId, ExecutionError, IntMachine,
-    MidpObjectArena, ObjectBody, ObjectRecord, SessionServiceHandler, Value,
+    MidpObjectArena, ObjectBody, ObjectId, ObjectRecord, SessionServiceHandler, Value,
 };
 use crate::surface::SurfaceError;
 use kilox_vm::execution::cldc::strings;
@@ -191,6 +191,76 @@ pub(super) fn region_image_request(
         width,
         height,
     })
+}
+
+/// The immutable CPU pixels are authoritative for getRGB, snapshots and hosts
+/// that decline a mirror. Only the presentation copy retains subpixel detail.
+pub(super) fn commit_image_copy(
+    machine: &mut IntMachine,
+    image: RasterImage,
+    source_id: ObjectId,
+    region: Region,
+    transform: ImageTransform,
+) -> Result<Value, NativeFault> {
+    use super::super::screen_raster::offscreen_hd::transparent_layer;
+    use kilox_host::{DrawCommand2d, Point, Renderer3d};
+
+    if !machine.is_hd_image(source_id) {
+        return Ok(machine.commit_lcdui_image(image)?);
+    }
+    let size = image.surface().dimensions();
+    let state = GraphicsState::new(image.surface());
+    let src = machine
+        .profile_image(source_id)
+        .ok_or(ExecutionError::UnsupportedClassOperation)?;
+    let cmd = state
+        .region_command(
+            src.surface(),
+            region,
+            transform,
+            Point { x: 0, y: 0 },
+            ImageAnchor::TOP_LEFT,
+        )
+        .map_err(graphics_error)?;
+    let Some(DrawCommand2d::BlitSurface {
+        source,
+        transform,
+        top_left,
+        clip,
+        ..
+    }) = cmd
+    else {
+        return Ok(machine.commit_lcdui_image(image)?);
+    };
+    let committed = machine.commit_lcdui_image(image)?;
+    let (Value::Object(dst), Some(profile)) = (committed, machine.profile.midp_mut()) else {
+        return Ok(committed);
+    };
+    let screen = profile
+        .renderer_3d
+        .as_deref_mut()
+        .and_then(Renderer3d::resident_screen)
+        .filter(|screen| screen.supports_2d_commands());
+    if let (Some(screen), Some(ui)) = (screen, profile.ui.as_mut()) {
+        let Ok(blank) = transparent_layer(&mut ui.raster.offscreen_layer, size) else {
+            return Ok(committed);
+        };
+        if screen
+            .blit_offscreen_to_offscreen(
+                dst.0,
+                blank,
+                source_id.0,
+                source,
+                transform,
+                top_left,
+                clip,
+            )
+            .map_err(ExecutionError::from)?
+        {
+            ui.raster.hd_images.insert(dst);
+        }
+    }
+    Ok(committed)
 }
 
 pub(crate) fn copy_image_allocation(
