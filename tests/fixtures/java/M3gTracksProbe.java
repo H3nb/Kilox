@@ -29,6 +29,7 @@ public final class M3gTracksProbe extends MIDlet {
         colors();
         lighting();
         crop();
+        spline();
         notifyDestroyed();
     }
 
@@ -174,6 +175,30 @@ public final class M3gTracksProbe extends MIDlet {
         large.animate(0);
         if (large.getCropWidth() != -1024 || large.getCropHeight() != 1024) return;
         cropOk = 1;
+    }
+
+    static int splineOk;
+    private static void spline() {
+        KeyframeSequence s = new KeyframeSequence(3, 1, KeyframeSequence.SPLINE);
+        s.setDuration(40);
+        s.setKeyframe(0, 0, new float[] {0});
+        s.setKeyframe(1, 10, new float[] {3});
+        s.setKeyframe(2, 30, new float[] {6});
+        AnimationTrack a = new AnimationTrack(s, AnimationTrack.INTENSITY);
+        a.setController(new AnimationController());
+        Light l = new Light();
+        l.addAnimationTrack(a);
+        // Hermite midpoint = average + (start tangent - end tangent) / 8.
+        l.animate(5);
+        if (l.getIntensity() != 1.25f) return;
+        l.animate(20);
+        if (l.getIntensity() != 5) return;
+        s.setRepeatMode(KeyframeSequence.LOOP);
+        l.animate(35);
+        if (l.getIntensity() != 3.0625f) return;
+        l.animate(-5);
+        if (l.getIntensity() != 3.0625f) return;
+        splineOk = 1;
     }
 
     protected void pauseApp() {}

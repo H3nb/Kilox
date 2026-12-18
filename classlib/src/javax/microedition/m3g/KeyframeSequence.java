@@ -182,6 +182,23 @@ public class KeyframeSequence extends Object3D {
         System.arraycopy(values, lastIdx * componentCount, out, 0, componentCount);
     }
 
+    private int previousKey(int key) {
+        return key == validFirst ? validLast : (key + keyframeCount - 1) % keyframeCount;
+    }
+
+    private int nextKey(int key) {
+        return key == validLast ? validFirst : (key + 1) % keyframeCount;
+    }
+
+    // Half the JSR-184 tangent scale, including the centered difference factor.
+    private float tangentScale(int key, boolean outgoing) {
+        if (repeatMode == CONSTANT && (key == validFirst || key == validLast)) return 0;
+        long before = (long) times[key] - times[previousKey(key)] + (key == validFirst ? duration : 0);
+        long after = (long) times[nextKey(key)] - times[key] + (key == validLast ? duration : 0);
+        if (before + after <= 0) return 0;
+        return (float) (outgoing ? after : before) / (before + after);
+    }
+
     private void interpolatePair(int k0, int k1, float s, float[] out) {
         int o0 = k0 * componentCount;
         int o1 = k1 * componentCount;
@@ -202,9 +219,10 @@ public class KeyframeSequence extends Object3D {
             return;
         }
         if (interpolation == SPLINE) {
-            // Smooth cubic Hermite (Catmull-Rom) fallback using neighbor keyframes.
-            int km = k0 == validFirst ? k0 : (k0 + keyframeCount - 1) % keyframeCount;
-            int kp = k1 == validLast ? k1 : (k1 + 1) % keyframeCount;
+            int km = previousKey(k0);
+            int kp = nextKey(k1);
+            float startScale = tangentScale(k0, true);
+            float endScale = tangentScale(k1, false);
             int om = km * componentCount;
             int op = kp * componentCount;
             float s2 = s * s;
@@ -216,8 +234,8 @@ public class KeyframeSequence extends Object3D {
             for (int c = 0; c < componentCount; c++) {
                 float p0 = values[o0 + c];
                 float p1 = values[o1 + c];
-                float t0 = 0.5f * (p1 - values[om + c]);
-                float t1 = 0.5f * (values[op + c] - p0);
+                float t0 = startScale * (p1 - values[om + c]);
+                float t1 = endScale * (values[op + c] - p0);
                 out[c] = h00 * p0 + h10 * t0 + h01 * p1 + h11 * t1;
             }
             return;
