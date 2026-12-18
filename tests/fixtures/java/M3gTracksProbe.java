@@ -31,6 +31,7 @@ public final class M3gTracksProbe extends MIDlet {
         crop();
         spline();
         squad();
+        checksum();
         notifyDestroyed();
     }
 
@@ -227,6 +228,30 @@ public final class M3gTracksProbe extends MIDlet {
         light.getOrientation(axis);
         if (Math.abs(axis[0] - 90) > 0.01f) return;
         squadOk = 1;
+    }
+
+    static int checksumOk;
+    private static void checksum() {
+        // Plain header ending at byte 41, then a zlib section with one empty Group.
+        byte[] file = {
+            -85, 74, 83, 82, 49, 56, 52, -69, 13, 10, 26, 10, 0, 30,
+            0, 0, 0, 17, 0, 0, 0, 0, 12, 0, 0, 0, 1, 0,
+            0, 78, 0, 0, 0, 78, 0, 0, 0, 0, -39, 0, 125, 9,
+            1, 36, 0, 0, 0, 31, 0, 0, 0, 120, -100, -29, -108, 98,
+            96, 96, 96, 103, 64, 6, -116, -116, -1, 65, 0, -52, 1, 0,
+            44, -25, 5, 40, 100, 9, -127, -124
+        };
+        try {
+            if (Loader.load(file, 0)[0].getUserID() != 7) return;
+        } catch (java.io.IOException unexpected) { return; }
+        file[41] ^= 1;
+        try { Loader.load(file, 0); return; }
+        catch (java.io.IOException expected) {}
+        file[41] ^= 1;
+        file[file.length - 1] ^= 1;
+        try { Loader.load(file, 0); return; }
+        catch (java.io.IOException expected) {}
+        checksumOk = 1;
     }
 
     protected void pauseApp() {}

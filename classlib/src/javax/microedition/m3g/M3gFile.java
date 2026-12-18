@@ -73,6 +73,19 @@ final class M3gFile {
         if (compression == 0 && payloadLength != uncompressedLength) {
             throw new IOException("Invalid M3G uncompressed length");
         }
+        // JSR-184 covers the section header and stored bytes, before decompression.
+        int checksum = start + sectionLength - 4;
+        int a = 1;
+        int b = 0;
+        for (int i = start; i < checksum; i++) {
+            a += bytes[i] & 255;
+            if (a >= 65521) a -= 65521;
+            b += a;
+            if (b >= 65521) b -= 65521;
+        }
+        if (((b << 16) | a) != readInt(bytes, checksum)) {
+            throw new IOException("Invalid M3G section checksum");
+        }
         return start + sectionLength;
     }
 
