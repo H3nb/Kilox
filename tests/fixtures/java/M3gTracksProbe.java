@@ -25,7 +25,33 @@ public final class M3gTracksProbe extends MIDlet {
         light.addAnimationTrack(track(AnimationTrack.SCALE, 1));
         new Light().addAnimationTrack(xyz);
         if (light.getAnimationTrackCount() == 2 && light.getAnimationTrack(0) == first) validationOk = 1;
+        interval();
         notifyDestroyed();
+    }
+
+    static int intervalOk;
+    private static void interval() {
+        Group root = new Group();
+        Image2D image = new Image2D(Image2D.RGB, 2, 2);
+        Appearance shared = new Appearance();
+        Sprite3D child = new Sprite3D(false, image, shared);
+        root.addChild(child);
+        root.addChild(new Sprite3D(false, image, shared));
+        if (root.animate(0) != Integer.MAX_VALUE) return;
+        AnimationTrack a = track(AnimationTrack.ALPHA, 1);
+        KeyframeSequence s = a.getKeyframeSequence();
+        s.setKeyframe(0, 0, new float[] {0});
+        s.setKeyframe(1, 100, new float[] {1});
+        s.setDuration(100);
+        AnimationController ctrl = new AnimationController();
+        ctrl.setActiveInterval(25, 75);
+        a.setController(ctrl);
+        child.addAnimationTrack(a);
+        if (root.animate(10) != 15 || child.getAlphaFactor() != 1) return;
+        if (root.animate(25) != 0 || child.getAlphaFactor() != 0.25f) return;
+        if (root.animate(50) != 0 || child.getAlphaFactor() != 0.5f) return;
+        if (root.animate(75) != Integer.MAX_VALUE || child.getAlphaFactor() != 0.5f) return;
+        intervalOk = 1;
     }
 
     protected void pauseApp() {}

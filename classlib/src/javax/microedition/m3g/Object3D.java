@@ -104,6 +104,7 @@ public abstract class Object3D {
     }
 
     public final int animate(int time) {
+        int validity = Integer.MAX_VALUE;
         // Animate own tracks with JSR-184 AnimationController weight accumulation.
         if (trackCount > 0) {
             boolean[] visited = new boolean[trackCount];
@@ -123,9 +124,16 @@ public abstract class Object3D {
                     }
                     visited[j] = true;
                     AnimationController ctrl = track.getController();
-                    if (ctrl == null || !ctrl.isActive(time)) {
+                    if (ctrl == null) continue;
+                    if (!ctrl.isActive(time)) {
+                        long untilStart = (long) ctrl.getActiveIntervalStart() - time;
+                        if (ctrl.getWeight() > 0 && untilStart > 0 && untilStart < validity) {
+                            validity = (int) untilStart;
+                        }
                         continue;
                     }
+                    // A changing track can invalidate the result on the very next tick.
+                    validity = 0;
                     float weight = ctrl.getWeight();
                     if (weight <= 0.0f) {
                         continue;
@@ -182,11 +190,11 @@ public abstract class Object3D {
             int filled = getReferences(refs);
             for (int i = 0; i < filled; i++) {
                 if (refs[i] != null) {
-                    refs[i].animate(time);
+                    validity = Math.min(validity, refs[i].animate(time));
                 }
             }
         }
-        return 0x7fffffff;
+        return validity;
     }
 
     void applyAnimatedProperty(int property, float[] values) {}
