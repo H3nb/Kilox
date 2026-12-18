@@ -270,4 +270,14 @@ fn mascot_v5_multi_pattern_multi_texture_flat_and_mtra_v5_dynamic_polygons_work(
     expect(&rt, b"pat2Tex1Frame1", 0xff00_ff00);
     expect(&rt, b"overridePat1", 0xffff_0000);
     expect(&rt, b"overridePat2", 0xff00_ff00);
+    expect(&rt, b"selectionOk", 1);
+    for field in [b"selectedCenter".as_slice(), b"selectedRight"] {
+        let Some(Value::Int(pixel)) = rt.session().scheduler().static_field(field, b"I") else {
+            panic!("missing selection pixel");
+        };
+        eprintln!(
+            "two-slot selectTexture(1) {} = {pixel:08x}",
+            String::from_utf8_lossy(field)
+        );
+    }
 }

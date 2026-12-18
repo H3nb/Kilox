@@ -22,6 +22,9 @@ public final class MascotV5Probe extends MIDlet {
     static int pat2Tex1Frame1;
     static int overridePat1;
     static int overridePat2;
+    static int selectionOk;
+    static int selectedCenter;
+    static int selectedRight;
 
     private static void putU16(ByteArrayOutputStream out, int v) {
         out.write(v & 0xff);
@@ -71,8 +74,8 @@ public final class MascotV5Probe extends MIDlet {
         bitPos[0] += width;
     }
 
-    private static byte[] buildPackedMbacV5() {
-        // 12 vertices (ib=4), 3 patterns, 2 textures, 1 flat quad (pat 0, blue, left),
+    private static byte[] buildPackedMbacV5(int slots) {
+        // 12 vertices (ib=4), 3 patterns, one or two texture slots, 1 flat quad (pat 0, blue, left),
         // 1 tex quad on tex 0 (pat 1, red, center), 1 tex quad on tex 1 (pat 2, green, right).
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         out.write('M'); out.write('B');
@@ -84,15 +87,18 @@ public final class MascotV5Probe extends MIDlet {
         putU16(out, 1);  // bones
         putU16(out, 0);  // flat_tris
         putU16(out, 1);  // flat_quads
-        putU16(out, 2);  // num_textures
+        putU16(out, slots);  // num_textures
         putU16(out, 3);  // num_patterns
         putU16(out, 1);  // num_colors
-        // Pattern 0: flat(0,1), tex0(0,0), tex1(0,0)
-        putU16(out, 0); putU16(out, 1); putU16(out, 0); putU16(out, 0); putU16(out, 0); putU16(out, 0);
-        // Pattern 1: flat(0,0), tex0(0,1), tex1(0,0)
-        putU16(out, 0); putU16(out, 0); putU16(out, 0); putU16(out, 1); putU16(out, 0); putU16(out, 0);
-        // Pattern 2: flat(0,0), tex0(0,0), tex1(0,1)
-        putU16(out, 0); putU16(out, 0); putU16(out, 0); putU16(out, 0); putU16(out, 0); putU16(out, 1);
+        // Pattern 0 is flat. Each other pattern contains one textured quad.
+        for (int pattern = 0; pattern < 3; pattern++) {
+            putU16(out, 0);
+            putU16(out, pattern == 0 ? 1 : 0);
+            for (int slot = 0; slot < slots; slot++) {
+                putU16(out, 0);
+                putU16(out, pattern > 0 && slot == (pattern - 1) % slots ? 1 : 0);
+            }
+        }
 
         // 12 vertices in 1 run (run=11, 8-bit signed)
         out.write(11);
@@ -188,7 +194,7 @@ public final class MascotV5Probe extends MIDlet {
     }
 
     protected void startApp() {
-        Figure fig = new Figure(buildPackedMbacV5());
+        Figure fig = new Figure(buildPackedMbacV5(2));
         Texture tRed = new Texture(makeSolidBmp(255, 0, 0), true);
         Texture tGreen = new Texture(makeSolidBmp(0, 255, 0), true);
         fig.setTexture(new Texture[] { tRed, tGreen });
@@ -227,6 +233,29 @@ public final class MascotV5Probe extends MIDlet {
         overridePat1 = rgb[16 * 32 + 16];
         overridePat2 = rgb[16 * 32 + 25];
 
+        for (int slots = 1; slots <= 2; slots++) {
+            Figure model = slots == 2 ? fig : new Figure(buildPackedMbacV5(1));
+            model.setTexture(new Texture[] {tRed, tGreen});
+            model.setPattern(3);
+            for (int step = 0; step < 3; step++) {
+                int index = step == 1 ? 1 : 0;
+                model.selectTexture(index);
+                if (model.getTexture() != (index == 0 ? tRed : tGreen)) return;
+                renderFigure(model, img, g3d, layout, effect);
+                img.getRGB(rgb, 0, 32, 0, 0, 32, 32);
+                int center = rgb[16 * 32 + 16];
+                int right = rgb[16 * 32 + 25];
+                if (slots == 2 && index == 1) {
+                    // The V3 manual does not specify remapping of packed v5 slots.
+                    selectedCenter = center;
+                    selectedRight = right;
+                } else {
+                    if (center != (index == 0 ? 0xffff0000 : 0xff00ff00)) return;
+                    if (right != (slots == 1 ? center : 0xff00ff00)) return;
+                }
+            }
+        }
+        selectionOk = 1;
         done = 1;
         notifyDestroyed();
     }
