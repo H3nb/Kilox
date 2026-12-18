@@ -28,6 +28,7 @@ public final class M3gTracksProbe extends MIDlet {
         interval();
         colors();
         lighting();
+        crop();
         notifyDestroyed();
     }
 
@@ -138,6 +139,41 @@ public final class M3gTracksProbe extends MIDlet {
         c.getProjection(p);
         if (p[0] != 200 || p[2] != -2 || p[3] != 4) return;
         lightingOk = 1;
+    }
+
+    static int cropOk;
+    private static void crop() {
+        Background bg = new Background();
+        bg.setCrop(0, 0, 5, 6);
+        attach(bg, AnimationTrack.CROP, 2, -3);
+        bg.animate(0);
+        if (bg.getCropX() != 2 || bg.getCropY() != -3 || bg.getCropWidth() != 5 || bg.getCropHeight() != 6) return;
+        Background clipped = new Background();
+        attach(clipped, AnimationTrack.CROP, 0, 0, -4, 7);
+        clipped.animate(0);
+        if (clipped.getCropWidth() != 0 || clipped.getCropHeight() != 7) return;
+        Image2D image = new Image2D(Image2D.RGB, 2, 2, new byte[] {-1, 0, 0, 0, -1, 0, -1, 0, 0, 0, -1, 0});
+        Sprite3D sprite = new Sprite3D(false, image, new Appearance());
+        attach(sprite, AnimationTrack.CROP, 0, 0, -2, 2);
+        sprite.animate(0);
+        if (sprite.getCropWidth() != -2 || sprite.getCropHeight() != 2) return;
+        javax.microedition.lcdui.Image dst = javax.microedition.lcdui.Image.createImage(2, 2);
+        Graphics3D g = Graphics3D.getInstance();
+        g.bindTarget(dst.getGraphics());
+        Camera camera = new Camera();
+        camera.setParallel(2, 1, -1, 1);
+        g.setCamera(camera, null);
+        g.clear(null);
+        g.render(sprite, null);
+        g.releaseTarget();
+        int[] pixels = new int[2];
+        dst.getRGB(pixels, 0, 2, 0, 0, 2, 1);
+        if (pixels[0] != 0xff00ff00 || pixels[1] != 0xffff0000) return;
+        Sprite3D large = new Sprite3D(false, image, new Appearance());
+        attach(large, AnimationTrack.CROP, 0, 0, -5000, 5000);
+        large.animate(0);
+        if (large.getCropWidth() != -1024 || large.getCropHeight() != 1024) return;
+        cropOk = 1;
     }
 
     protected void pauseApp() {}

@@ -20,7 +20,16 @@ public class Background extends Object3D {
     public Background() {}
 
     void applyAnimatedProperty(int property, float[] values) {
-        color = animatedArgb(color, property, values);
+        if (property == AnimationTrack.CROP) {
+            cropX = (int) Math.floor(values[0] + 0.5);
+            cropY = (int) Math.floor(values[1] + 0.5);
+            if (values.length == 4) {
+                cropWidth = Math.max(0, (int) Math.floor(values[2] + 0.5));
+                cropHeight = Math.max(0, (int) Math.floor(values[3] + 0.5));
+            }
+        } else {
+            color = animatedArgb(color, property, values);
+        }
     }
 
     Object3D duplicateImpl() {

@@ -75,6 +75,24 @@ public class Sprite3D extends Node {
         return image;
     }
 
+    void applyAnimatedProperty(int property, float[] values) {
+        if (property != AnimationTrack.CROP) {
+            super.applyAnimatedProperty(property, values);
+            return;
+        }
+        cropX = (int) Math.floor(values[0] + 0.5);
+        cropY = (int) Math.floor(values[1] + 0.5);
+        if (values.length == 4) {
+            cropWidth = cropSize(values[2]);
+            cropHeight = cropSize(values[3]);
+        }
+    }
+
+    private static int cropSize(float value) {
+        int size = (int) Math.floor(value + 0.5);
+        return Math.max(-MAX_CROP_DIMENSION, Math.min(MAX_CROP_DIMENSION, size));
+    }
+
     public void setCrop(int cropX, int cropY, int width, int height) {
         if (width < -MAX_CROP_DIMENSION || width > MAX_CROP_DIMENSION
             || height < -MAX_CROP_DIMENSION || height > MAX_CROP_DIMENSION) {
