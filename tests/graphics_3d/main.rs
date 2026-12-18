@@ -2,6 +2,7 @@
 
 mod gles_guest_tests;
 mod hd_2d_harness;
+mod hd_image_lifecycle_tests;
 mod immutable_hd_tests;
 mod m3g_immediate_tests;
 mod m3g_loader_anim_tests;

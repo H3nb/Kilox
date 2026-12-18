@@ -11,6 +11,7 @@ use super::super::{
     target::{Attachments, Transfers},
     upload_color, Gpu, TransferStats3d,
 };
+use super::composite::Composite;
 
 const MAX_SURFACES: usize = 16;
 const MAX_OFFSCREEN_BYTES: u64 = 256 * 1024 * 1024;
@@ -35,23 +36,21 @@ impl OffscreenPool {
         self.total_bytes
     }
 
-    pub(super) fn clear(&mut self) {
-        self.entries.clear();
-        self.total_bytes = 0;
-    }
-
-    pub(super) fn remove(&mut self, owner: u64) {
+    pub(super) fn remove(&mut self, owner: u64, composite: &mut Composite) {
         if let Some(entry) = self.entries.remove(&owner) {
+            composite.forget_source(&entry.attachments.color);
             self.total_bytes = self.total_bytes.saturating_sub(entry.bytes);
         }
     }
 
-    pub(super) fn retain(&mut self, live: &mut dyn FnMut(u64) -> bool) {
+    pub(super) fn retain(&mut self, composite: &mut Composite, live: &mut dyn FnMut(u64) -> bool) {
         let mut retained_bytes = 0u64;
         self.entries.retain(|&owner, entry| {
             let keep = live(owner);
             if keep {
                 retained_bytes += entry.bytes;
+            } else {
+                composite.forget_source(&entry.attachments.color);
             }
             keep
         });
@@ -69,6 +68,7 @@ impl OffscreenPool {
         rescale: &mut Option<Rescale>,
         transfers: &mut Transfers,
         stats: &mut TransferStats3d,
+        composite: &mut Composite,
         owner: u64,
         cpu: &Surface,
         scale: u32,
@@ -87,7 +87,7 @@ impl OffscreenPool {
             if matches {
                 return Ok(self.entries.get(&owner).map(|entry| &entry.attachments));
             }
-            self.remove(owner);
+            self.remove(owner, composite);
         }
         let bytes = u64::from(size.physical.0) * u64::from(size.physical.1) * 4;
         if self.entries.len() >= MAX_SURFACES
@@ -159,26 +159,6 @@ pub(super) fn copy_within_hd(
     Ok(())
 }
 
-pub(super) fn snapshot_full_for_self_blit(
-    gpu: &Gpu,
-    encoder: &mut wgpu::CommandEncoder,
-    target: &Attachments,
-    composite: &mut super::composite::Composite,
-) -> Result<wgpu::Texture, RenderError3d> {
-    let scratch = composite.destination(gpu, target.size)?.clone();
-    let extent = wgpu::Extent3d {
-        width: target.size.physical.0,
-        height: target.size.physical.1,
-        depth_or_array_layers: 1,
-    };
-    encoder.copy_texture_to_texture(
-        target.color.as_image_copy(),
-        scratch.as_image_copy(),
-        extent,
-    );
-    Ok(scratch)
-}
-
 impl super::super::WgpuRenderer3d {
     pub(super) fn copy_offscreen_area_hd(
         &mut self,
@@ -245,6 +225,7 @@ impl super::super::WgpuRenderer3d {
                         &mut self.rescale,
                         &mut self.transfers,
                         &mut self.stats,
+                        &mut screen.composite,
                         dst_owner,
                         dst_cpu,
                         self.screen_scale,
@@ -259,22 +240,16 @@ impl super::super::WgpuRenderer3d {
                 return Ok(super::draw2d::SubmitOutcome::Fallback);
             };
             let encoder = screen.encoder.get_or_insert_with(|| gpu.encoder());
-            let (src_tex, src_logical) = if self_blit {
-                let tex = snapshot_full_for_self_blit(gpu, encoder, dst, &mut screen.composite)?;
-                (tex, dst.size.logical)
-            } else {
-                let Some(src) = screen.offscreen.get(src_owner) else {
-                    return Ok(super::draw2d::SubmitOutcome::Fallback);
-                };
-                (src.color.clone(), src.size.logical)
+            let Some(src) = screen.offscreen.get(src_owner) else {
+                return Ok(super::draw2d::SubmitOutcome::Fallback);
             };
             screen.draw2d.blit_hd(
                 gpu,
                 encoder,
                 dst,
                 &mut screen.composite,
-                &src_tex,
-                src_logical,
+                &src.color,
+                src.size.logical,
                 source_rect,
                 transform,
                 top_left,

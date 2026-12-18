@@ -70,7 +70,12 @@ impl ResidentScreen for WgpuRenderer3d {
             return Ok(false);
         };
         if matches!(command, Prepared::Empty) {
-            return Ok(true);
+            // MIDP treats acceptance as proof that later CPU layers can be composed.
+            return Ok(self
+                .resident
+                .as_ref()
+                .and_then(|screen| screen.offscreen.get(owner))
+                .is_some_and(|target| target.size.logical == cpu.dimensions()));
         }
         self.flush_resident_3d_draws()?;
         if self
@@ -92,6 +97,7 @@ impl ResidentScreen for WgpuRenderer3d {
                     &mut self.rescale,
                     &mut self.transfers,
                     &mut self.stats,
+                    &mut screen.composite,
                     owner,
                     cpu,
                     self.screen_scale,
@@ -245,7 +251,7 @@ impl ResidentScreen for WgpuRenderer3d {
                 screen.draw2d.discard_pending_batches();
                 screen.batch_owner = None;
             }
-            screen.offscreen.remove(owner);
+            screen.offscreen.remove(owner, &mut screen.composite);
             screen.draw2d.remove_sprite(owner);
         }
     }
@@ -253,7 +259,7 @@ impl ResidentScreen for WgpuRenderer3d {
     fn retain_offscreen(&mut self, live: &mut dyn FnMut(u64) -> bool) {
         let _ = self.submit_batch();
         if let Some(screen) = &mut self.resident {
-            screen.offscreen.retain(live);
+            screen.offscreen.retain(&mut screen.composite, live);
             screen.draw2d.retain_sprites(live);
         }
     }

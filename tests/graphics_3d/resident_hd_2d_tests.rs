@@ -242,6 +242,14 @@ fn nokia_polygons_submit_hd_commands_on_screen_and_offscreen() {
         7,
         0,
     ]);
+    // A shorter outline using offset 1 must not reuse stale points from the fill.
+    paint.extend([0x2b, 0xb8]);
+    paint.extend(get_dg.to_be_bytes());
+    paint.extend([0x2c, 0x04, 0x2d, 0x04, 0x05, 0x13]);
+    paint.extend(stroke_color.to_be_bytes());
+    paint.push(0xb9);
+    paint.extend(draw_poly.to_be_bytes());
+    paint.extend([7, 0]);
     // img = Image.createImage(16, 16); dg_img = DirectUtils.getDirectGraphics(img.getGraphics());
     // dg_img.drawPolygon(xs, 0, ys, 0, 3, stroke_color)
     paint.extend_from_slice(&[
@@ -309,6 +317,11 @@ fn nokia_polygons_submit_hd_commands_on_screen_and_offscreen() {
         )),
         "fillPolygon on screen should submit HD polygon: {events:?}"
     );
+    assert!(events.contains(&HdEvent::ScreenPolygon(
+        expected_verts[1..].to_vec(),
+        false,
+        0x8011_9922
+    )));
     assert!(
         events.iter().any(|e| matches!(
             e,

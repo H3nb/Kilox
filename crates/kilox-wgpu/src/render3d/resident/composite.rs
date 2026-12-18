@@ -138,6 +138,22 @@ impl Composite {
         }
     }
 
+    // A bind group owns its texture view even after the pool drops the owner.
+    pub(super) fn forget_source(&mut self, texture: &wgpu::Texture) {
+        if self
+            .source_cache
+            .as_ref()
+            .is_some_and(|(cached, _)| cached == texture)
+        {
+            self.source_cache = None;
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_cached_source(&self) -> bool {
+        self.source_cache.is_some()
+    }
+
     pub(super) fn needs_flush(&self) -> bool {
         self.slot_count >= RING_SLOTS
     }

@@ -221,13 +221,23 @@ pub(in crate::profile::natives) fn orientation_set_app(
         return Err(NativeFault::Guest(ClassId::IllegalArgumentException));
     }
     let new_orientation = requested as u8;
-    let mut resized = false;
+    // Renderer invalidation also releases offscreen textures, including GameCanvas.
+    let want_landscape = matches!(new_orientation, 3 | 4);
+    let resized = machine.profile.ui().is_some_and(|ui| {
+        let (width, height) = ui.screen.dimensions();
+        if want_landscape {
+            width < height
+        } else {
+            width > height
+        }
+    });
+    if resized {
+        machine.sync_all_hd_images()?;
+    }
     if let Some(ui) = machine.profile.ui_mut() {
         let changed = ui.orientation != new_orientation;
         let (width, height) = ui.screen.dimensions();
-        let want_landscape = matches!(new_orientation, 3 | 4);
-        let should_swap = (want_landscape && width < height) || (!want_landscape && width > height);
-        if should_swap {
+        if resized {
             let new_surface = kilox_host::Surface::new(height, width, 0xff00_0000)
                 .map_err(|_| NativeFault::Host(ExecutionError::AllocationFailed))?;
             ui.screen = new_surface;
@@ -249,7 +259,7 @@ pub(in crate::profile::natives) fn orientation_set_app(
                 screen.dirty = true;
                 screen.painted_key = None;
             }
-            resized = true;
+            ui.raster.hd_images.clear();
         }
         ui.orientation = new_orientation;
         if changed {

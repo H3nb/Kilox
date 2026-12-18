@@ -27,6 +27,7 @@ pub use access::MidpPerfStats;
 #[derive(Debug, Default)]
 pub(crate) struct MidpProfileState {
     pub(crate) ui: Option<UiState>,
+    pub(crate) polygon_vertices: Vec<kilox_host::Point>,
     pub(crate) player_objects: Vec<ObjectId>,
     pub(crate) uses_media: bool,
     pub(crate) m3g_runtime: Option<M3gRuntime>,
@@ -374,6 +375,7 @@ impl VmProfile for MidpProfileState {
     fn fork_detached(&self) -> Box<dyn VmProfile> {
         Box::new(Self {
             ui: self.ui.clone(),
+            polygon_vertices: Vec::new(),
             player_objects: self.player_objects.clone(),
             uses_media: self.uses_media,
             // Detached forks start without a bound 3D runtime or renderer,

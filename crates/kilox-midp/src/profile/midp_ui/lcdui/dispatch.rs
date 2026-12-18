@@ -153,6 +153,7 @@ impl LcduiDispatchExt for IntMachine {
         let (width, height) = image.surface().dimensions();
         self.check_image_budget(width as i32, height as i32)?;
         self.reserve_lcdui_object()?;
+        self.sync_hd_image_for_read(id)?;
         let snapshot = self
             .image(id)
             .ok_or(ExecutionError::InvalidHeapState)?

@@ -71,7 +71,7 @@ impl Screen {
         self.batch_owner = None;
         self.fills_used = false;
         self.encoder = None;
-        self.offscreen.clear();
+        self.offscreen.retain(&mut self.composite, &mut |_| false);
         self.mipmaps.invalidate();
         self.seeded = false;
         self.depth_owner = None;

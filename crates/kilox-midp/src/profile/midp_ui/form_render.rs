@@ -305,7 +305,7 @@ pub(super) fn render_with_slots<'a>(
                         .min(reserved_h)
                         .min(screen_height.saturating_sub(origin.y as u32));
                     if draw_w > 0 && draw_h > 0 {
-                        let _ = target.draw_region(
+                        target.draw_region(
                             &mut state,
                             surface,
                             Region {
@@ -315,7 +315,7 @@ pub(super) fn render_with_slots<'a>(
                                 height: draw_h as i32,
                             },
                             origin,
-                        );
+                        )?;
                     }
                 }
                 WidgetLine::Spacer | WidgetLine::CustomCont => {}

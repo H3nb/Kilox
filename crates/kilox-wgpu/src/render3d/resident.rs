@@ -6,6 +6,8 @@ mod draw2d;
 mod fills;
 mod immediate_3d;
 mod offscreen;
+#[cfg(test)]
+mod offscreen_tests;
 mod screen;
 mod screen_impl;
 mod text_atlas;
@@ -231,9 +233,10 @@ impl WgpuRenderer3d {
             .resident
             .as_mut()
             .ok_or(RenderError3d::BackendFailure)?;
-        let Some(target) = screen.offscreen.get(owner) else {
-            return Ok(());
-        };
+        let target = screen
+            .offscreen
+            .get(owner)
+            .ok_or(RenderError3d::TargetMismatch)?;
         screen
             .composite
             .layer(&self.gpu, target, layer, area, false)?;

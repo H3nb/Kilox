@@ -27,9 +27,12 @@ pub(crate) enum HdEvent {
     CpuBlit((u32, u32), u32),
     OffscreenInvalidate(u64),
     ScreenCompose(Rect),
+    Read(u64),
+    InvalidateCaches,
 }
 
 struct RecordingResident {
+    fail_screen_blit: bool,
     accept_copies: bool,
     events: Arc<Mutex<Vec<HdEvent>>>,
 }
@@ -95,7 +98,9 @@ impl Renderer3d for RecordingResident {
     ) -> Result<(), RenderError3d> {
         Err(RenderError3d::BackendFailure)
     }
-    fn invalidate_caches(&mut self) {}
+    fn invalidate_caches(&mut self) {
+        self.record(HdEvent::InvalidateCaches);
+    }
 }
 
 impl ResidentScreen for RecordingResident {
@@ -127,6 +132,9 @@ impl ResidentScreen for RecordingResident {
             }
             DrawCommand2d::BlitSurface { image, .. } => {
                 self.record(HdEvent::CpuBlit(image.dimensions(), image.pixels()[0]));
+                if self.fail_screen_blit {
+                    return Err(RenderError3d::BackendFailure);
+                }
                 Ok(true)
             }
             _ => Ok(false),
@@ -203,7 +211,8 @@ impl ResidentScreen for RecordingResident {
         ));
         Ok(self.accept_copies)
     }
-    fn read_offscreen(&mut self, _: u64, output: &mut Surface) -> Result<bool, RenderError3d> {
+    fn read_offscreen(&mut self, owner: u64, output: &mut Surface) -> Result<bool, RenderError3d> {
+        self.record(HdEvent::Read(owner));
         for (i, pixel) in output.pixels_mut().iter_mut().enumerate() {
             *pixel = 0xff00_0000 | i as u32;
         }
@@ -450,6 +459,18 @@ pub(crate) fn run_with_copy_support(
     size: (u32, u32),
     accept_copies: bool,
 ) -> (MidletRuntime, Arc<Mutex<Vec<HdEvent>>>) {
+    let (mut runtime, events) = start_with_recorder(jar, class, size, accept_copies, false);
+    runtime.drive(0, 65_536).unwrap();
+    (runtime, events)
+}
+
+pub(crate) fn start_with_recorder(
+    jar: &[u8],
+    class: &[u8],
+    size: (u32, u32),
+    accept_copies: bool,
+    fail_screen_blit: bool,
+) -> (MidletRuntime, Arc<Mutex<Vec<HdEvent>>>) {
     let mut runtime = MidletRuntime::new_with_limits(
         jar,
         class,
@@ -460,10 +481,10 @@ pub(crate) fn run_with_copy_support(
     let events = Arc::new(Mutex::new(Vec::new()));
     runtime.set_renderer_3d(Box::new(RecordingResident {
         events: events.clone(),
+        fail_screen_blit,
         accept_copies,
     }));
     assert_eq!(runtime.run(4_000), Ok(SchedulerRunStop::Complete));
     runtime.request_start().unwrap();
-    runtime.drive(0, 65_536).unwrap();
     (runtime, events)
 }

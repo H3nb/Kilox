@@ -4,6 +4,7 @@ use crate::graphics::nokia::{
     ByteMaskDest, BytePixelFormat, IntPixelFormat, Manipulation, NokiaError, ShortPixelFormat,
 };
 use crate::graphics::{ImageAnchor, Region, RgbLayout};
+use crate::profile::midp_profile::access::MidpStateExt;
 use crate::profile::midp_ui::font::{FontDispatchExt, FontSpec};
 use crate::profile::midp_ui::lcdui::{self, dispatch::LcduiDispatchExt};
 use crate::profile::native_api::{
@@ -180,6 +181,25 @@ fn raster_polygon(
     frame: usize,
     fill: bool,
 ) -> Result<Option<Value>, NativeFault> {
+    let profile = machine
+        .profile
+        .midp_mut()
+        .ok_or(ExecutionError::InvalidHeapState)?;
+    let mut vertices = std::mem::take(&mut profile.polygon_vertices);
+    let result = draw_polygon_arrays(machine, frame, fill, &mut vertices);
+    vertices.clear();
+    if let Some(profile) = machine.profile.midp_mut() {
+        profile.polygon_vertices = vertices;
+    }
+    result
+}
+
+fn draw_polygon_arrays(
+    machine: &mut IntMachine,
+    frame: usize,
+    fill: bool,
+    vertices: &mut Vec<Point>,
+) -> Result<Option<Value>, NativeFault> {
     let graphics = local_graphics(machine, frame, 0)?;
     let x = local_array(machine, frame, 1, ClassId::IntArray)?;
     let y = local_array(machine, frame, 3, ClassId::IntArray)?;
@@ -202,19 +222,18 @@ fn raster_polygon(
     if count < min_points || argb >> 24 == 0 {
         return Ok(None);
     }
-    let mut vertices = Vec::new();
     vertices
         .try_reserve_exact(count)
         .map_err(|_| ExecutionError::AllocationFailed)?;
     vertices.extend(xs.iter().zip(ys).map(|(&x, &y)| Point { x, y }));
-    if lcd::with_polygon(machine, graphics, &vertices, fill, argb)? {
+    if lcd::with_polygon(machine, graphics, vertices, fill, argb)? {
         return Ok(None);
     }
     with_graphics(machine, graphics, false, |graphics| {
         if fill {
-            graphics.fill_nokia_polygon(&vertices, argb)
+            graphics.fill_nokia_polygon(vertices, argb)
         } else {
-            graphics.draw_nokia_polygon(&vertices, argb)
+            graphics.draw_nokia_polygon(vertices, argb)
         }
         .map_err(surface_fault)
     })?;

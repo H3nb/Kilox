@@ -338,8 +338,42 @@ pub(super) fn blit_hd(
         ],
     );
     params[0] = dest.size.scale;
+    // The same scratch texture holds the pre-draw destination for alpha blending.
+    // Overlapping pixels in both snapshots have identical original values.
+    let scratch;
+    let source_tex = if source_tex == &dest.color {
+        let visible = visible_source(area, top_left, source_rect, code);
+        scratch = composite.destination(gpu, dest.size)?.clone();
+        super::super::composite::snapshot(encoder, dest, &scratch, dest.size.scissor(visible));
+        &scratch
+    } else {
+        source_tex
+    };
     composite.command(gpu, encoder, dest, area, Some(source_tex), true, params)?;
     Ok(SubmitOutcome::Drawn)
+}
+
+// Invert the shader's rotation, then the source mirror. The destination has
+// already been intersected with the transformed image bounds and target clip.
+fn visible_source(area: Area, origin: Point, source: Rect, code: u32) -> Area {
+    let x = (i64::from(area.x) - i64::from(origin.x)) as u32;
+    let y = (i64::from(area.y) - i64::from(origin.y)) as u32;
+    let (w, h) = (area.width, area.height);
+    let (mut sx, sy, width, height) = match code & 3 {
+        0 => (x, y, w, h),
+        1 => (y, source.height - x - w, h, w),
+        2 => (source.width - x - w, source.height - y - h, w, h),
+        _ => (source.width - y - h, x, h, w),
+    };
+    if code >= 4 {
+        sx = source.width - sx - width;
+    }
+    Area {
+        x: source.origin.x as u32 + sx,
+        y: source.origin.y as u32 + sy,
+        width,
+        height,
+    }
 }
 
 pub(super) fn prepare_blit<'a>(

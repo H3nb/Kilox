@@ -692,3 +692,42 @@ fn offscreen_and_screen_target_switching_flushes_pending_quads_cleanly() {
     assert_eq!(out_b.pixels()[7 * 12 + 7], 0xffff_cc00);
     assert_eq!(out_b.pixels()[2 * 12 + 2], 0xff30_3030);
 }
+
+#[test]
+fn clipped_self_blits_match_pre_draw_pixels_for_all_transforms() {
+    use ImageTransform2d::*;
+    let Some((_serial, device, queue)) = crate::tests::test_device() else {
+        return;
+    };
+    let mut gpu = WgpuRenderer3d::with_screen_scale(device, queue, 4).unwrap();
+    gpu.enable_resident_screen().unwrap();
+    let mut seed = Surface::new(20, 16, 0xff00_0000).unwrap();
+    for (i, pixel) in seed.pixels_mut().iter_mut().enumerate() {
+        *pixel = 0xff00_0000 | (i as u32 * 7919);
+    }
+    let src = rect(2, 3, 12, 8);
+    let dst = Point { x: 5, y: 2 };
+    let clip = rect(6, 4, 6, 5);
+    for transform in [
+        Identity,
+        Rotate90,
+        Rotate180,
+        Rotate270,
+        Mirror,
+        MirrorRotate90,
+        MirrorRotate180,
+        MirrorRotate270,
+    ] {
+        let mut expected = seed.clone();
+        cpu_blit(&mut expected, &seed, src, transform, dst, clip);
+        let first = fill_cmd(0, 0, 1, 1, 0xff00_0000, rect(0, 0, 20, 16));
+        assert!(gpu.submit_offscreen_2d(1, &seed, &first).unwrap());
+        assert!(gpu
+            .blit_offscreen_to_offscreen(1, &seed, 1, src, transform, dst, clip)
+            .unwrap());
+        let mut pixels = seed.clone();
+        assert!(gpu.read_offscreen(1, &mut pixels).unwrap());
+        assert_eq!(pixels.pixels(), expected.pixels(), "{transform:?}");
+        gpu.invalidate_offscreen(1);
+    }
+}

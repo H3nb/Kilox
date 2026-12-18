@@ -344,3 +344,134 @@ fn frozen_hd_copy_and_rotated_crop_survive_source_overwrite() {
         "rotated crop should retain translucent subpixel edges"
     );
 }
+
+#[test]
+fn clipped_first_draw_does_not_claim_a_missing_mirror() {
+    let Some((_serial, device, queue)) = crate::tests::test_device() else {
+        return;
+    };
+    let mut gpu = WgpuRenderer3d::with_screen_scale(device, queue, 4).unwrap();
+    gpu.enable_resident_screen().unwrap();
+    let mut cpu = Surface::new(16, 16, 0xffffffff).unwrap();
+    let full = rect(0, 0, 16, 16);
+    let fill = |x| DrawCommand2d::Shape {
+        shape: Shape2d::FillRect(Region {
+            x,
+            y: 0,
+            width: 16,
+            height: 16,
+        }),
+        color: 0xff000000,
+        stroke_dotted: false,
+        clip: full,
+        translation: full.origin,
+    };
+    assert!(!gpu.submit_offscreen_2d(1, &cpu, &fill(25)).unwrap());
+    assert!(!gpu.read_offscreen(1, &mut cpu).unwrap());
+    let red = Surface::new(16, 16, 0xffff0000).unwrap();
+    assert!(gpu.compose_offscreen(1, &cpu, &red, full).is_err());
+    assert!(gpu.submit_offscreen_2d(1, &cpu, &fill(0)).unwrap());
+    assert!(gpu.submit_offscreen_2d(1, &cpu, &fill(25)).unwrap());
+    gpu.compose_offscreen(1, &cpu, &red, rect(4, 5, 1, 1))
+        .unwrap();
+    assert!(gpu.read_offscreen(1, &mut cpu).unwrap());
+    assert_eq!(cpu.pixels()[5 * 16 + 4], 0xffff0000);
+    assert_eq!(cpu.pixels()[0], 0xff000000);
+}
+
+#[test]
+fn dotted_curves_use_cpu_stroke_phase_on_shared_outline_pixels() {
+    use kilox_graphics::graphics::{Graphics, GraphicsState, StrokeStyle};
+    let Some((_serial, device, queue)) = crate::tests::test_device() else {
+        return;
+    };
+    let scale = 4;
+    let mut gpu = WgpuRenderer3d::with_screen_scale(device.clone(), queue.clone(), scale).unwrap();
+    let published = gpu.enable_resident_screen().unwrap();
+    let clip = rect(4, 2, 36, 32);
+    let bounds = Region {
+        x: 2,
+        y: 2,
+        width: 34,
+        height: 12,
+    };
+    let origin = Point { x: 0, y: 0 };
+    for arc in [true, false] {
+        let raster = |style| {
+            let mut cpu = Surface::new(42, 36, 0xff00_0000).unwrap();
+            let mut state =
+                GraphicsState::from_parts(cpu.dimensions(), origin, clip, 0xffff_ffff).unwrap();
+            state.set_stroke_style(style);
+            let mut g = Graphics::bind(&mut cpu, &mut state).unwrap();
+            if arc {
+                g.draw_arc(bounds, 0, 360);
+            } else {
+                g.draw_round_rect(bounds, 22, 12);
+            }
+            cpu
+        };
+        let solid = raster(StrokeStyle::Solid);
+        let dotted = raster(StrokeStyle::Dotted);
+        let shape = if arc {
+            Shape2d::DrawArc {
+                region: bounds,
+                start_angle: 0,
+                arc_angle: 360,
+            }
+        } else {
+            Shape2d::DrawRoundRect {
+                region: bounds,
+                arc_width: 22,
+                arc_height: 12,
+            }
+        };
+        let cpu = Surface::new(42, 36, 0xff00_0000).unwrap();
+        let mut render = |stroke_dotted| {
+            assert!(gpu
+                .submit_2d(
+                    &cpu,
+                    &DrawCommand2d::Shape {
+                        shape: Shape2d::FillRect(Region {
+                            x: 0,
+                            y: 0,
+                            width: 42,
+                            height: 36
+                        }),
+                        translation: origin,
+                        clip: rect(0, 0, 42, 36),
+                        color: 0xff00_0000,
+                        stroke_dotted: false
+                    }
+                )
+                .unwrap());
+            assert!(gpu
+                .submit_2d(
+                    &cpu,
+                    &DrawCommand2d::Shape {
+                        shape,
+                        translation: origin,
+                        clip,
+                        color: 0xffff_ffff,
+                        stroke_dotted
+                    }
+                )
+                .unwrap());
+            gpu.publish(&cpu).unwrap();
+            crate::tests::readback(&device, &queue, &published.texture().unwrap().unwrap())
+        };
+        let gpu_solid = render(false);
+        let gpu_dotted = render(true);
+        let mut hits = [0; 2];
+        for (i, &pixel) in gpu_solid.iter().enumerate() {
+            let x = (i as u32 % (42 * scale)) / scale;
+            let y = i as u32 / (42 * scale * scale);
+            let pos = (y * 42 + x) as usize;
+            if pixel[0] == 255 && solid.pixels()[pos] == 0xffff_ffff {
+                let on = dotted.pixels()[pos] == 0xffff_ffff;
+                assert_eq!(gpu_dotted[i][0] == 255, on, "arc={arc} ({x},{y})");
+                hits[usize::from(on)] += 1;
+            }
+        }
+        assert!(hits.iter().all(|&count| count > 0));
+    }
+}
