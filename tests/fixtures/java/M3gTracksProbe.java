@@ -26,6 +26,7 @@ public final class M3gTracksProbe extends MIDlet {
         new Light().addAnimationTrack(xyz);
         if (light.getAnimationTrackCount() == 2 && light.getAnimationTrack(0) == first) validationOk = 1;
         interval();
+        colors();
         notifyDestroyed();
     }
 
@@ -52,6 +53,54 @@ public final class M3gTracksProbe extends MIDlet {
         if (root.animate(50) != 0 || child.getAlphaFactor() != 0.5f) return;
         if (root.animate(75) != Integer.MAX_VALUE || child.getAlphaFactor() != 0.5f) return;
         intervalOk = 1;
+    }
+
+    private static void attach(Object3D target, int property, float... values) {
+        AnimationTrack a = track(property, values.length);
+        KeyframeSequence s = a.getKeyframeSequence();
+        s.setDuration(100);
+        s.setKeyframe(0, 0, values);
+        s.setKeyframe(1, 100, values);
+        a.setController(new AnimationController());
+        target.addAnimationTrack(a);
+    }
+
+    static int colorsOk;
+    private static void colors() {
+        Material m = new Material();
+        attach(m, AnimationTrack.ALPHA, 0.5f);
+        attach(m, AnimationTrack.DIFFUSE_COLOR, -1, 0.5f, 2);
+        attach(m, AnimationTrack.AMBIENT_COLOR, 1, 0, 0);
+        attach(m, AnimationTrack.EMISSIVE_COLOR, 0, 1, 0);
+        attach(m, AnimationTrack.SPECULAR_COLOR, 0, 0, 1);
+        attach(m, AnimationTrack.SHININESS, 150);
+        m.animate(0);
+        if (m.getColor(Material.DIFFUSE) != 0x800080ff || m.getShininess() != 128
+                || m.getColor(Material.AMBIENT) != 0xff0000 || m.getColor(Material.EMISSIVE) != 0xff00
+                || m.getColor(Material.SPECULAR) != 255) return;
+        Background bg = new Background();
+        VertexBuffer vb = new VertexBuffer();
+        Light light = new Light();
+        Fog fog = new Fog();
+        Texture2D tex = new Texture2D(new Image2D(Image2D.RGB, 2, 2));
+        Object3D[] targets = {bg, vb, light, fog, tex};
+        for (int i = 0; i < targets.length; i++) {
+            attach(targets[i], AnimationTrack.COLOR, 1, 0, 1);
+            if (i < 2) attach(targets[i], AnimationTrack.ALPHA, i == 0 ? 1 : 0);
+            targets[i].animate(0);
+        }
+        if (bg.getColor() != 0xffff00ff || vb.getDefaultColor() != 0xff00ff
+                || light.getColor() != 0xff00ff || fog.getColor() != 0xff00ff
+                || tex.getBlendColor() != 0xff00ff) return;
+        javax.microedition.lcdui.Image img = javax.microedition.lcdui.Image.createImage(2, 2);
+        Graphics3D g = Graphics3D.getInstance();
+        g.bindTarget(img.getGraphics());
+        g.clear(bg);
+        g.releaseTarget();
+        int[] rgb = new int[1];
+        img.getRGB(rgb, 0, 1, 0, 0, 1, 1);
+        if (rgb[0] != 0xffff00ff) return;
+        colorsOk = 1;
     }
 
     protected void pauseApp() {}

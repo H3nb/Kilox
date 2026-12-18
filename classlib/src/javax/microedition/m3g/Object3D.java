@@ -197,6 +197,21 @@ public abstract class Object3D {
         return validity;
     }
 
+    static int channel(float value) {
+        return (int) (Math.max(0f, Math.min(1f, value)) * 255f + 0.5f);
+    }
+
+    static int animatedRgb(float[] values) {
+        return (channel(values[0]) << 16) | (channel(values[1]) << 8) | channel(values[2]);
+    }
+
+    static int animatedArgb(int current, int property, float[] values) {
+        if (property == AnimationTrack.ALPHA) {
+            return (current & 0xffffff) | (channel(values[0]) << 24);
+        }
+        return (current & 0xff000000) | animatedRgb(values);
+    }
+
     void applyAnimatedProperty(int property, float[] values) {}
 
     public void setUserID(int userID) {

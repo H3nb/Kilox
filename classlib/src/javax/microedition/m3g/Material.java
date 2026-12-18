@@ -17,6 +17,18 @@ public class Material extends Object3D {
 
     public Material() {}
 
+    void applyAnimatedProperty(int property, float[] values) {
+        switch (property) {
+            case AnimationTrack.ALPHA: case AnimationTrack.DIFFUSE_COLOR:
+                diffuseColor = animatedArgb(diffuseColor, property, values);
+                break;
+            case AnimationTrack.AMBIENT_COLOR: ambientColor = animatedRgb(values); break;
+            case AnimationTrack.EMISSIVE_COLOR: emissiveColor = animatedRgb(values); break;
+            case AnimationTrack.SPECULAR_COLOR: specularColor = animatedRgb(values); break;
+            case AnimationTrack.SHININESS: shininess = Math.max(0f, Math.min(128f, values[0])); break;
+        }
+    }
+
     Object3D duplicateImpl() {
         Material copy = new Material();
         copy.ambientColor = this.ambientColor;

@@ -35,6 +35,11 @@ public class Texture2D extends Transformable {
 
     private Texture2D() {}
 
+    void applyAnimatedProperty(int property, float[] values) {
+        if (property == AnimationTrack.COLOR) blendColor = animatedRgb(values);
+        else super.applyAnimatedProperty(property, values);
+    }
+
     Object3D duplicateImpl() {
         Texture2D copy = new Texture2D(image);
         copyTransformableTo(copy);

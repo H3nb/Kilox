@@ -19,6 +19,10 @@ public class Background extends Object3D {
 
     public Background() {}
 
+    void applyAnimatedProperty(int property, float[] values) {
+        color = animatedArgb(color, property, values);
+    }
+
     Object3D duplicateImpl() {
         Background copy = new Background();
         copy.color = this.color;

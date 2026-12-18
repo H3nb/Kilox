@@ -14,6 +14,11 @@ public class Fog extends Object3D {
 
     public Fog() {}
 
+    void applyAnimatedProperty(int property, float[] values) {
+        if (property == AnimationTrack.COLOR) color = animatedRgb(values);
+        else super.applyAnimatedProperty(property, values);
+    }
+
     Object3D duplicateImpl() {
         Fog copy = new Fog();
         copy.mode = this.mode;

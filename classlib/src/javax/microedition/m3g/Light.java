@@ -19,6 +19,11 @@ public class Light extends Node {
 
     public Light() {}
 
+    void applyAnimatedProperty(int property, float[] values) {
+        if (property == AnimationTrack.COLOR) color = animatedRgb(values);
+        else super.applyAnimatedProperty(property, values);
+    }
+
     Object3D duplicateImpl() {
         Light copy = new Light();
         copyNodeTo(copy);

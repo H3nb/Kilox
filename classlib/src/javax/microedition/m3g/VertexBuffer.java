@@ -19,6 +19,10 @@ public class VertexBuffer extends Object3D {
 
     public VertexBuffer() {}
 
+    void applyAnimatedProperty(int property, float[] values) {
+        defaultColor = animatedArgb(defaultColor, property, values);
+    }
+
     Object3D duplicateImpl() {
         VertexBuffer copy = new VertexBuffer();
         copy.positions = this.positions;
