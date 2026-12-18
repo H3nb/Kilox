@@ -23,6 +23,7 @@ public final class MascotV5Probe extends MIDlet {
     static int overridePat1;
     static int overridePat2;
     static int selectionOk;
+    static int patternLimitsOk;
     static int selectedCenter;
     static int selectedRight;
 
@@ -74,8 +75,8 @@ public final class MascotV5Probe extends MIDlet {
         bitPos[0] += width;
     }
 
-    private static byte[] buildPackedMbacV5(int slots) {
-        // 12 vertices (ib=4), 3 patterns, one or two texture slots, 1 flat quad (pat 0, blue, left),
+    private static byte[] buildPackedMbacV5(int slots, int patterns) {
+        // 12 vertices (ib=4), variable pattern count and one or two texture slots, 1 flat quad (pat 0, blue, left),
         // 1 tex quad on tex 0 (pat 1, red, center), 1 tex quad on tex 1 (pat 2, green, right).
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         out.write('M'); out.write('B');
@@ -88,15 +89,18 @@ public final class MascotV5Probe extends MIDlet {
         putU16(out, 0);  // flat_tris
         putU16(out, 1);  // flat_quads
         putU16(out, slots);  // num_textures
-        putU16(out, 3);  // num_patterns
+        putU16(out, patterns);  // num_patterns
         putU16(out, 1);  // num_colors
-        // Pattern 0 is flat. Each other pattern contains one textured quad.
-        for (int pattern = 0; pattern < 3; pattern++) {
+        // Place the right quad in the last pattern to exercise the highest bit.
+        int centerPattern = Math.min(1, patterns - 1);
+        for (int pattern = 0; pattern < patterns; pattern++) {
             putU16(out, 0);
             putU16(out, pattern == 0 ? 1 : 0);
             for (int slot = 0; slot < slots; slot++) {
                 putU16(out, 0);
-                putU16(out, pattern > 0 && slot == (pattern - 1) % slots ? 1 : 0);
+                int count = pattern == centerPattern && slot == 0 ? 1 : 0;
+                if (pattern == patterns - 1 && slot == slots - 1) count++;
+                putU16(out, count);
             }
         }
 
@@ -194,7 +198,7 @@ public final class MascotV5Probe extends MIDlet {
     }
 
     protected void startApp() {
-        Figure fig = new Figure(buildPackedMbacV5(2));
+        Figure fig = new Figure(buildPackedMbacV5(2, 3));
         Texture tRed = new Texture(makeSolidBmp(255, 0, 0), true);
         Texture tGreen = new Texture(makeSolidBmp(0, 255, 0), true);
         fig.setTexture(new Texture[] { tRed, tGreen });
@@ -234,7 +238,7 @@ public final class MascotV5Probe extends MIDlet {
         overridePat2 = rgb[16 * 32 + 25];
 
         for (int slots = 1; slots <= 2; slots++) {
-            Figure model = slots == 2 ? fig : new Figure(buildPackedMbacV5(1));
+            Figure model = slots == 2 ? fig : new Figure(buildPackedMbacV5(1, 3));
             model.setTexture(new Texture[] {tRed, tGreen});
             model.setPattern(3);
             for (int step = 0; step < 3; step++) {
@@ -256,6 +260,35 @@ public final class MascotV5Probe extends MIDlet {
             }
         }
         selectionOk = 1;
+        fig.setPosture(act, 0, 0);
+        renderFigure(fig, img, g3d, layout, effect);
+        img.getRGB(rgb, 0, 32, 0, 0, 32, 32);
+        if (rgb[16 * 32 + 16] != 0xffff0000 || rgb[16 * 32 + 25] != 0xff000000) return;
+
+        // Exercise representable counts without treating either published maximum as normative.
+        int[] counts = {1, 2, 3, 32, 33};
+        for (int i = 0; i < counts.length; i++) {
+            int n = counts[i];
+            Figure model = new Figure(buildPackedMbacV5(2, n));
+            if (model.getNumPattern() != n) return;
+            model.setTexture(new Texture[] {tRed, tGreen});
+            model.setPattern(n == 1 ? 0 : 1 << (n - 2));
+            renderFigure(model, img, g3d, layout, effect);
+            img.getRGB(rgb, 0, 32, 0, 0, 32, 32);
+            if (rgb[16 * 32 + 7] != 0xff0000ff || rgb[16 * 32 + 25] != 0xff00ff00) return;
+            if (n <= 32) {
+                // An unused bit must not activate any optional polygon.
+                model.setPattern(0);
+                try { model.setPattern(1 << (n - 1)); }
+                catch (IllegalArgumentException unusedBitRejected) {}
+                renderFigure(model, img, g3d, layout, effect);
+                img.getRGB(rgb, 0, 32, 0, 0, 32, 32);
+                if (rgb[16 * 32 + 7] != 0xff0000ff) return;
+                if (rgb[16 * 32 + 25] != (n == 1 ? 0xff00ff00 : 0xff000000)) return;
+                if (rgb[16 * 32 + 16] != (n == 1 ? 0xffff0000 : 0xff000000)) return;
+            }
+        }
+        patternLimitsOk = 1;
         done = 1;
         notifyDestroyed();
     }

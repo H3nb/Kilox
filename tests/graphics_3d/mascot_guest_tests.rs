@@ -254,8 +254,16 @@ fn mascot_v5_multi_pattern_multi_texture_flat_and_mtra_v5_dynamic_polygons_work(
     .unwrap_or_else(|error| panic!("{error:?}, {:?}", last_prepare_error_detail()));
     assert_eq!(rt.run(2_000).unwrap(), SchedulerRunStop::Complete);
     rt.request_start().unwrap();
+    // The expanded guest also builds and renders five pattern boundary models.
+    let mut stop = rt.drive(5_000_000, 100_000);
+    for _ in 0..9 {
+        if stop != Ok(SchedulerRunStop::BudgetExhausted) {
+            break;
+        }
+        stop = rt.drive(5_000_000, 100_000);
+    }
     assert_eq!(
-        rt.drive(5_000_000, 100_000),
+        stop,
         Ok(SchedulerRunStop::Complete),
         "{:?}",
         last_runtime_error_detail()
@@ -271,6 +279,7 @@ fn mascot_v5_multi_pattern_multi_texture_flat_and_mtra_v5_dynamic_polygons_work(
     expect(&rt, b"overridePat1", 0xffff_0000);
     expect(&rt, b"overridePat2", 0xff00_ff00);
     expect(&rt, b"selectionOk", 1);
+    expect(&rt, b"patternLimitsOk", 1);
     for field in [b"selectedCenter".as_slice(), b"selectedRight"] {
         let Some(Value::Int(pixel)) = rt.session().scheduler().static_field(field, b"I") else {
             panic!("missing selection pixel");
