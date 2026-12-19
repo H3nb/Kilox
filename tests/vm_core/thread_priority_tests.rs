@@ -237,6 +237,41 @@ MIDlet-1: Shown Worker Test, , CanvasShownWorkerMidlet\n\n";
             include_bytes!("../fixtures/compiled/ShownCheckCanvas.class"),
         ),
     ];
+    let vm = run_canvas_probe(entries);
+    assert_field(&vm, b"sizeChangedBeforeRun", 1);
+    assert_field(&vm, b"showNotifyBeforeRun", 1);
+    assert_field(&vm, b"shownOnFirstRun", 1);
+    assert_field(&vm, b"paintCount", 1);
+    assert_eq!(vm.session().surface().pixels(), &[0xff00_ff00; 4]);
+}
+
+#[test]
+fn yielding_start_app_can_wait_for_initial_canvas_notification() {
+    let manifest = b"Manifest-Version: 1.0\n\
+MIDlet-Name: Canvas Yield Test\n\
+MIDlet-Version: 1.0\n\
+MIDlet-Vendor: Kilox Tests\n\
+MicroEdition-Configuration: CLDC-1.1\n\
+MicroEdition-Profile: MIDP-2.1\n\
+MIDlet-1: Yield Test, , CanvasYieldMidlet\n\n";
+    let entries: &[(&str, &[u8])] = &[
+        ("META-INF/MANIFEST.MF", manifest),
+        (
+            "CanvasYieldMidlet.class",
+            include_bytes!("../fixtures/compiled/CanvasYieldMidlet.class"),
+        ),
+        (
+            "YieldCanvas.class",
+            include_bytes!("../fixtures/compiled/YieldCanvas.class"),
+        ),
+    ];
+    let vm = run_canvas_probe(entries);
+    assert_field(&vm, b"shown", 1);
+    assert_field(&vm, b"resumed", 1);
+    assert_eq!(vm.session().surface().pixels(), &[0xff12_3456; 4]);
+}
+
+fn run_canvas_probe(entries: &[(&str, &[u8])]) -> MidletRuntime {
     let mut zip = rawzip::ZipArchiveWriter::new(Vec::new());
     for &(name, data) in entries {
         let (entry, config) = zip.new_file(name).start().unwrap();
@@ -253,9 +288,5 @@ MIDlet-1: Shown Worker Test, , CanvasShownWorkerMidlet\n\n";
     vm.request_start().unwrap();
     assert_eq!(vm.run(2_000).unwrap(), SchedulerRunStop::Complete);
     assert_eq!(vm.state(), Some(MidletState::Active));
-    assert_field(&vm, b"sizeChangedBeforeRun", 1);
-    assert_field(&vm, b"showNotifyBeforeRun", 1);
-    assert_field(&vm, b"shownOnFirstRun", 1);
-    assert_field(&vm, b"paintCount", 1);
-    assert_eq!(vm.session().surface().pixels(), &[0xff00_ff00; 4]);
+    vm
 }

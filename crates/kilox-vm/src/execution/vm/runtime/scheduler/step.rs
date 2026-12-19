@@ -550,6 +550,7 @@ impl SchedulerMachine {
                         executed_op,
                         Some(Op::JavaThread(java_thread::ThreadCall::Yield))
                     ) {
+                        need_ui_pump |= self.engine.profile.has_presentation();
                         self.execution_stats.yield_count =
                             self.execution_stats.yield_count.saturating_add(1);
                     }

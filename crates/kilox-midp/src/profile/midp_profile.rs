@@ -307,10 +307,11 @@ impl VmProfile for MidpProfileState {
     }
 
     fn priority_context(&self, machine: &crate::profile::vm::SchedulerMachine) -> Option<u64> {
-        let ui = self.ui.as_ref()?;
-        ui.active
-            .map(|active| active.context)
-            .or_else(|| machine.initial_canvas_startup(ui))
+        events::priority_context(self, machine)
+    }
+
+    fn on_priority_yield(&mut self) {
+        events::on_priority_yield(self);
     }
 
     fn isolates_stack_overflow(&self, thread_id: u64) -> bool {

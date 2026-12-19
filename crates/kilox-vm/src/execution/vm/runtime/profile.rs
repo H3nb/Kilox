@@ -195,6 +195,9 @@ pub trait VmProfile: Send + Any + Debug {
         None
     }
 
+    /// A priority context voluntarily handed control back to the scheduler.
+    fn on_priority_yield(&mut self) {}
+
     fn isolates_stack_overflow(&self, _thread_id: u64) -> bool {
         false
     }

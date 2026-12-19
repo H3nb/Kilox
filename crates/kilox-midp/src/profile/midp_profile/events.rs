@@ -17,6 +17,24 @@ pub(super) fn pump(
 
 use crate::profile::vm::ObjectId;
 
+pub(super) fn priority_context(
+    state: &super::MidpProfileState,
+    machine: &SchedulerMachine,
+) -> Option<u64> {
+    let ui = state.ui.as_ref()?;
+    ui.active
+        .map(|active| active.context)
+        .or_else(|| machine.initial_canvas_startup(ui))
+}
+
+pub(super) fn on_priority_yield(state: &mut super::MidpProfileState) {
+    // Only startApp holds priority outside an active callback. It may be
+    // waiting for showNotify, so release the same deferral as an isShown poll.
+    if let Some(ui) = state.ui.as_mut().filter(|ui| ui.active.is_none()) {
+        ui.startup_polled_shown = true;
+    }
+}
+
 pub(super) fn pending_repaint_context(
     state: &super::MidpProfileState,
     context: u64,

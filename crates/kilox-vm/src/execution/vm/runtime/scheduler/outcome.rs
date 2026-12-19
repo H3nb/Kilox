@@ -76,6 +76,9 @@ impl SchedulerMachine {
             Step::Advanced { .. } => {
                 self.engine.outcome = MachineOutcome::Running;
                 if yielded {
+                    if self.engine.profile.priority_context(self) == Some(thread_id) {
+                        self.engine.profile.on_priority_yield();
+                    }
                     self.finish_selected(thread_id);
                     if self.selected.is_some() {
                         self.ready.push_back(thread_id);
