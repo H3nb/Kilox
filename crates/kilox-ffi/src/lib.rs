@@ -38,12 +38,24 @@ mod engine;
 mod types;
 
 pub use engine::KiloxEngine;
-pub use kilox::session::DeviceProfile;
+pub use kilox::archive::{ArchiveError, ArchiveLimits, ManifestError};
+pub use kilox::descriptor::{DescriptorError, PackageMatchError};
+pub use kilox::execution::{
+    ExecutionError, PackageProgramError, PrepareError, SchedulerActivationError, SchedulerFailure,
+    SchedulerHostPrecondition,
+};
+pub use kilox::session::{
+    DeviceProfile, MidletError, MidletFault, MidletHeapLimits, MidletHeapProfile, MidletLimits,
+    MidletPackageError, MidletState, RecordError, RecordLimits, RecordSlotError, SessionError,
+    TimelineError,
+};
 pub use kilox::snapshot::{SnapshotError, SNAPSHOT_SCHEMA_VERSION};
-pub use kilox_audio::SoundBank;
+pub use kilox_audio::{AudioError, SoundBank};
 pub use kilox_host::{
-    DeviceFeedback, HostClipboard, MemoryVfs, MultiPointerInput, VfsAccess, VfsLimits, VfsRoot,
-    VirtualFileSystem, DEFAULT_ROOT_QUOTA_BYTES,
+    net, render3d, vfs, DeviceFeedback, HostClipboard, HttpTransport, MemoryVfs, MultiPointerInput,
+    PlatformRequest, PlatformRequestDisposition, PlatformRequestError, PlatformRequestPolicy,
+    RecordStorage, RecordStorageError, Rect, Renderer3d, SocketTransport, Surface, SurfaceError,
+    VfsAccess, VfsLimits, VfsRoot, VirtualFileSystem, DEFAULT_ROOT_QUOTA_BYTES,
 };
 pub use types::{EngineConfig, EngineState, FfiError, FrameStep, PointerAction, RunStatus};
 
