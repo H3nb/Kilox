@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Native JSR 239 draw commands. Context, buffer, and depth lifetimes are Java-owned.
 
 pub(crate) mod target;

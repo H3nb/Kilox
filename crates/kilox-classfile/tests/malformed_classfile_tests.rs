@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Hostile and malformed input regression suite for `kilox-classfile`.
 
 use kilox_classfile::archive::{ArchiveError, ArchiveLimits, PackageArchive};

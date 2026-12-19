@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 package javax.microedition.lcdui;
 
 /** Clean-room MIDP 2.0 AlertType implementation. */

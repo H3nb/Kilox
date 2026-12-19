@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Inspection, formatting, layout slot tracking, and callback helpers for
 //! classlib LCDUI `Item` subclasses (`Gauge`, `DateField`, `ImageItem`, `Spacer`,
 //! and `CustomItem`).

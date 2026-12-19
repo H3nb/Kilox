@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Bounded MPEG audio (MP3/MP2/MP1) validation and metadata extraction.
 //! Compressed MP3 bytes stay compact in the VM heap and stream-decode in `kilox-audio`.
 

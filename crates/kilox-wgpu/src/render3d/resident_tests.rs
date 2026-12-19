@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 
 use kilox_host::{
     draw2d::Region, render3d::ResidentScreen, Clear3d, CompareFunc, CullMode, DrawCommand2d, Point,

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 use super::sampling::{
     compose_tra4_matrix, read_i16, read_mat3x4, read_scalar_keys, read_u16, read_u32, read_u8,
     read_vec3, read_vec3_keys, sample_scalar, sample_step_u32, sample_vec3, skip_key_stream,

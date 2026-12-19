@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Core CLDC 1.0/1.1 virtual machine engine: verifier, bytecode preparation,
 //! heap/GC, dual-path interpreter, cooperative thread scheduler, monitors,
 //! and runtime inspection.

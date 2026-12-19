@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! CLDC exception constructors and Throwable message/description methods.
 
 use super::*;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 
 use super::bits::{
     accumulate_normal, bind_normals_to_local, compute_decoded_words, parse_and_validate_bones,

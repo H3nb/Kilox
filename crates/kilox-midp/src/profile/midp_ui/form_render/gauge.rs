@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 use super::target::ScreenTarget;
 use super::{
     GAUGE_BORDER_INTERACTIVE, GAUGE_BORDER_STATIC, GAUGE_FILL_INTERACTIVE, GAUGE_FILL_STATIC,

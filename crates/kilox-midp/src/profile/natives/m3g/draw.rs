@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 
 use kilox_host::{
     BlendFunc, CompareFunc, CullMode, DrawBatch3d, FilterMode, FogMode, FogState, Light3d,

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! MIDP Image.createImage(InputStream) as resumable guest reads and bounded decoding.
 
 #[allow(unused_imports)]

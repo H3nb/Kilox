@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Immutable UTF-16 storage and value operations for the CLDC 1.1
 //! `java.lang.String` API. Authority: Oracle-hosted CLDC 1.1 String member
 //! contracts, and JVMS Second Edition §4.4.7 for modified UTF-8.

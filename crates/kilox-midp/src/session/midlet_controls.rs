@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Host, UI/input, and inspection controls for `MidletRuntime`.
 
 use super::midlet::{MidletRuntime, MidletState};

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Opt-in, zero-overhead VM diagnostic tracer for surfacing swallowed exceptions,
 //! handset/JSR capability probes (`System.getProperty`, `MIDlet.getAppProperty`,
 //! `Class.forName`), and host/API boundary events (LCDUI, MMAPI, RMS, GCF, 3D).

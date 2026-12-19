@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Bounded, panic-free JSR-135 `MetaDataControl` tag extraction for supported audio formats.
 #![cfg_attr(
     not(test),

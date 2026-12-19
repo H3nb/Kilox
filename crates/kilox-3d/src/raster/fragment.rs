@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Fragment post-processing: fog, alpha test, depth write, blending, and color conversion.
 
 use super::RasterTarget;

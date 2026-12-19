@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 use super::graphics::{local_int, local_value};
 use crate::profile::extensions::*;
 use crate::profile::midp_ui::{form, form_items};

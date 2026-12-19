@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Bounded CPU drawing primitives used by the LCDUI bindings.
 //!
 //! These are Rust operations, not guest `Graphics` or `Image` objects. Targets

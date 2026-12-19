@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Focused regression tests for S6c: unified SoA `ThreadStack`, 2-slot wide
 //! alignment, zero-copy calls, category-2 stack op parity, GC dead-slot
 //! exclusion, active-prefix `PartialEq`, and lossless wide snapshot round-trip.

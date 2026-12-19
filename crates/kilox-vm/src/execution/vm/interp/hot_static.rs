@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Fast static call/return helpers and bytecode-verified static leaf inlining
 //! for `reg_loop`, preserving exact step-for-step parity with `interpreter.rs`.
 

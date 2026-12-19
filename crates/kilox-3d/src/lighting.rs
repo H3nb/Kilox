@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Fixed-function OpenGL ES 1.1 / M3G 1.1 vertex lighting + Mascot v3 toon quantization.
 
 use crate::math::{clamp01, vec3_add, vec3_dot, vec3_length, vec3_normalize, vec3_sub};

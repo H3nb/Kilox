@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Safe, deterministic heap inspection, primitive scanning, and typed primitive
 //! editing for debuggers, Heap Explorers, and TAS RAM Watch tools.
 //!

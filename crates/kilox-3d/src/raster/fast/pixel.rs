@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Fixed-point pixel arithmetic, depth testing, linear fog, and blending helpers for fast paths.
 
 use crate::math::clamp01;

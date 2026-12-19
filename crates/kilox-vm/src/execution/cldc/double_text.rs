@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! CLDC 1.1 decimal text conversion for floating-point values.
 //!
 //! The input grammar follows CLDC 1.1 `Double.valueOf`: boundary whitespace is

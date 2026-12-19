@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! VM lifecycle hooks for the MIDP UI, media, renderer, and object arena.
 
 #[allow(unused_imports)]

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 use super::{
     advance_next, next_after_max_record, next_id_after, record_position, valid_legacy_name,
     validate_guest_name, Record, RecordError, RecordLimits, Store, LEGACY_MAX_NAME_BYTES,

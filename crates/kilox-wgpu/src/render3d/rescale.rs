@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! GPU seed/resolve between logical storage and HD attachments.
 
 use kilox_host::{RenderError3d, Surface};

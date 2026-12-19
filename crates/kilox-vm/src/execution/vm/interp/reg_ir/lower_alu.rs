@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Arithmetic, shift, float/double, and compare-branch lowering helpers for `Lowerer`.
 
 use super::lower::{Deferred, Lowerer, SlotKind};

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! MIDP Player clock and recoverable PCM state.
 
 #[allow(unused_imports)]

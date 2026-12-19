@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Shared image geometry for CPU drawing and resident-screen submission.
 
 use super::{validate_region, GraphicsError, GraphicsState, ImageAnchor, ImageTransform, Region};

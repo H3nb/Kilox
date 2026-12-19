@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! CLDC 1.1 `java.lang.Thread` metadata and typed guest bindings.
 
 use crate::classfile::{ClassFile, Constant};

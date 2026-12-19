@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 use super::{byte_input, standard_streams};
 use crate::execution::vm::{
     bootstrap_super_constructor, enqueue_bundle_method, error, object_methods,

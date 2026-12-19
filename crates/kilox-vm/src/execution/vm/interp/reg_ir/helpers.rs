@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Register write helpers, `StoreNarrow`, and monitor-claim helper for `reg_loop`.
 
 use super::super::heap::ObjectHeap;

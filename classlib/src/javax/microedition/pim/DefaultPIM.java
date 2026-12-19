@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 package javax.microedition.pim;
 
 /** Default host-neutral JSR-75 PIM implementation (no host contacts/events exposed). */

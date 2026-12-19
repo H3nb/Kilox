@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Bounded AMR-NB (RFC 4867 `.amr` storage format) decoder to 8 kHz mono 16-bit PCM.
 
 use amr_nb::{rfc4867, Decoder, L_FRAME};

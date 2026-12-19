@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Cached 3D textures, mipmap generation, texcoord generation, and fixed-function texenv combine.
 
 use crate::math::{clamp01, mat4_mul_vec4, vec3_normalize};

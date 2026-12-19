@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Runtime native hooks for optional host-provided MIDP 2.0 `HttpsConnection` (`https://`).
 
 use std::time::Duration;

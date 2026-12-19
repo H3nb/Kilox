@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! MIDP 2.0 GCF HTTP networking and RMS RecordStore execution bindings.
 
 #[allow(unused_imports)]

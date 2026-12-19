@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Host-neutral virtual filesystem contracts for sandboxed JSR-75 `FileConnection`.
 //!
 //! Core VM crates never touch OS paths or `std::fs`. Guest `file://` URLs are

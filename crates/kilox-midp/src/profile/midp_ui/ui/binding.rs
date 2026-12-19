@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 
 use super::super::{alert, form, form_binding, game_canvas_binding, lcdui::LcduiCall};
 pub(super) use super::callbacks::{callback_signature, is_canvas_callback, is_pointer};

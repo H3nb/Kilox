@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Bounded, explicitly hosted MIDP 2.0 HTTP GET/HEAD/POST over CLDC GCF.
 
 #[allow(unused_imports)]

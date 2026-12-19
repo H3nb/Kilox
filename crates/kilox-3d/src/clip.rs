@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Homogeneous clip-space Sutherland-Hodgman frustum clipping for triangles and lines.
 
 use kilox_host::MAX_TEX_UNITS;

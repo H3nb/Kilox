@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 
 use super::compile::{compile_queued_methods, BundleCompileState};
 use super::*;

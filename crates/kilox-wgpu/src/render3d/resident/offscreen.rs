@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Bounded GPU HD mirrors for mutable offscreen images and GameCanvas buffers.
 
 use std::collections::BTreeMap;

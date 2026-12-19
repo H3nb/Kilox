@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Secondary and fast-path register execution helpers (static fields, short/char
 //! arrays, category-2 stack shuffles, type checks, monitors, and cached strings)
 //! for `reg_loop`.

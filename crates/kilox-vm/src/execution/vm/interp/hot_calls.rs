@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Focused hot call/return dispatch and bytecode-verified leaf inlining used
 //! by `reg_loop` to eliminate frame/monitor churn while preserving exact
 //! step-for-step parity with `interpreter.rs`.

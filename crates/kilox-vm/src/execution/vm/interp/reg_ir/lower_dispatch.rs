@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Per-instruction lowering dispatch table from JVM `Op` to `RegOp`.
 
 use super::super::{boxed_integral, StringCall};

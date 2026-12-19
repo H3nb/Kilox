@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Pixel expectations shared by software and GPU backend tests.
 //! Include this module by path and pass a fresh renderer to each case.
 //! Probes avoid subpixel coverage ties except for the shared-edge ownership check.

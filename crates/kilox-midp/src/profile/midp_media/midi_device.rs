@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! VM-owned real-time MIDIControl channel state and undelivered messages.
 
 #[allow(unused_imports)]

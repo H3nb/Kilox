@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 use super::integer;
 use kilox_host::Surface;
 use kilox_vm::execution::{ExecutionError, IntMachine, Value};

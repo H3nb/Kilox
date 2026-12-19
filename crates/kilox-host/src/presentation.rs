@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Reconstructable host presentation; no guest clock or drawing state.
 
 use crate::surface::{pixel_count, Point, Surface, SurfaceError};

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Shared bounded Standard MIDI File (SMF) parser used by both media validation
 //! (`decode::midi`) and playback synthesis (`smf_sequencer`).
 

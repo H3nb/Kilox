@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Pure-Rust, deterministic, quota-enforced in-memory [`VirtualFileSystem`].
 //!
 //! Zero `std::fs`, zero OS handles, and deterministic `BTreeMap` ordering make

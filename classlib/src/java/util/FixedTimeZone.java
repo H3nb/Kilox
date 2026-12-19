@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 package java.util;
 
 /** Package-private fixed-offset TimeZone backing CLDC 1.1 TimeZone. */

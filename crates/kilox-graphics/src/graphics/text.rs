@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Bitmap text rendering independent of guest Font identity and saved state.
 //! Layout uses MIDP 2.0 Font metrics and Graphics text-anchor contracts. Literal
 //! UTF-16 traversal and control/fallback behavior below are project policy,

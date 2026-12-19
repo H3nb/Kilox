@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Outlined float, double, and secondary array execution helpers for `reg_loop`.
 
 use super::super::heap::ObjectHeap;

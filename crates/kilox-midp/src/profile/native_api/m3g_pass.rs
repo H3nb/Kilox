@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Access to LCDUI attachments during a bound native rendering pass.
 
 use super::{NativeFault, Renderer3dSlot};

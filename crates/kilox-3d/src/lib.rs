@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Clean-room, pure-Rust 3D software rasterizer and fixed-function math for Kilox.
 //!
 //! `SoftwareRenderer3d` is the default, deterministic, `#![forbid(unsafe_code)]`

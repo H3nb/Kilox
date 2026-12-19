@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Logical Unifont coverage for CPU drawing. The binary row API remains
 //! available to callers that need masks rather than composited pixels.
 

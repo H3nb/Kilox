@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MIT
 //! Native bitmap/metric QA, not a guest MIDlet or a shaping demonstration.
 use kilox::graphics::text::BitmapFont;
 use kilox::graphics::{Graphics, GraphicsState, Region};

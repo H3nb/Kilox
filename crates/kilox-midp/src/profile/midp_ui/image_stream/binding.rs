@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 
 use super::{Call, CHUNK_HEADER_BYTES, PNG_HEADER_BYTES, SEGMENT_BYTES, SEGMENT_COUNT};
 #[allow(unused_imports)]

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Runtime native hooks for optional host-provided MIDP 2.0 `SocketConnection` (`socket://host:port`).
 
 use core::net::Ipv6Addr;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Libretro keyboard callback (`RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK`) for
 //! 1:1 physical keyboard input and direct J2ME touch overlays.
 

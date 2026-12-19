@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 /// Evaluates local 4x4 column-major bone transforms for `(action, frame_fixed_16_16)`
 /// from a decoded `ActionTable` `int[]` buffer.
 pub fn evaluate_action_bones(

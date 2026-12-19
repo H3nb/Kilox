@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Headless pixel-level verification for `kilox_3d::SoftwareRenderer3d`.
 
 use kilox_3d::math::{mat4_mul, mat4_ortho, mat4_perspective, mat4_rotate, mat4_translate};

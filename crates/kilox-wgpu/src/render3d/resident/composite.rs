@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Straight-ARGB composition into the resident GPU screen with dynamic-offset batching.
 
 use std::num::NonZeroU64;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Kilox: clean-room, host-neutral Java ME (CLDC 1.1 / MIDP 2.0-2.1) VM facade.
 //!
 //! Re-exports the modular workspace crates (`kilox-classfile`, `kilox-host`,

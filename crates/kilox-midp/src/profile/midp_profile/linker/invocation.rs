@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 
 use super::lifecycle::{is_midlet_app_property, is_midlet_platform_request, resolve_notification};
 use super::*;

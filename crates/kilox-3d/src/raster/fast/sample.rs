@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Fixed-point power-of-two texture sampling and TexEnv modulation for fast paths 1 & 2.
 
 use super::{f32_to_u8, mul_u8, TexColorMode};

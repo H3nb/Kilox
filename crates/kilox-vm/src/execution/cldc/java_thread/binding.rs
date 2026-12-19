@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 use crate::execution::vm::prepare_invariant;
 use crate::execution::vm::{
     error, rebuild_instance_layouts, ClassEnvironment, ClassId, ClassInfo, FieldConstantValue,

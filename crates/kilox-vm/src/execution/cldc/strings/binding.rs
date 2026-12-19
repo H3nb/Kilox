@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 use super::super::byte_io;
 use super::{BUFFER_CLASS, BUFFER_CONSTRUCTOR, MAX_STRING_BYTES, OBJECT_VALUE_DESCRIPTOR};
 use crate::class_library::string::{CaseConversion, JavaString};

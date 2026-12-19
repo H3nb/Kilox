@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Zero-copy batched immediate 3D rendering on the resident working target.
 
 use kilox_host::{Clear3d, DrawBatch3d, PipelineState3d, Rect, RenderError3d, Surface, Viewport3d};

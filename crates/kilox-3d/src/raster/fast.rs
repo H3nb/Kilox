@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Focused fixed-point/integer fast paths for common J2ME 3D triangle states.
 //!
 //! State is classified once per triangle without combinatorial const-generic bloat:

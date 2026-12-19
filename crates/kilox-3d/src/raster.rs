@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Watertight half-space triangle, line, and point software rasterizer.
 
 mod fast;

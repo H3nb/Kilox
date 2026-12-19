@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Optional legacy StackMap cross-checks for closed-bundle methods.
 
 use super::{

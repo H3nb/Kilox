@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Instanced quad batching for consecutive Opaque / BinaryAlpha 2D blits.
 
 use std::num::NonZeroU64;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Shared Displayable (`title`, `ticker`), Canvas key-name, and pure-Java `Screen` helpers.
 
 use super::super::{form, form_render, text_field_value};

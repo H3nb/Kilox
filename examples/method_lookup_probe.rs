@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MIT
 // Original raw class-file experiment for issue #28; JVMS Second Edition chapter 4.
 // Generates only project-authored bytecode, without a Java compiler or API classes.
 use kilox::classfile::parse_class;

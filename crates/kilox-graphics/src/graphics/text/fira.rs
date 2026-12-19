@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Reader for the committed `tools/convert_fira.py` 4-bit AA strikes.
 
 use std::sync::OnceLock;

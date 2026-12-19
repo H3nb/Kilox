@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Clean-room Java ME classfile, ZIP/JAR package archive, manifest, and JAD parser.
 
 #![forbid(unsafe_code)]

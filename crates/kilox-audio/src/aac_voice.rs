@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Optional real-time streaming AAC (MP4/M4A/3GPP/ADTS) voice backed by `symphonia` (`feature = "aac"`).
 
 use crate::AacVoiceInput;

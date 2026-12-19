@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Regression tests for opt-in `currentTimeMillis()` + `Thread.yield()` spin
 //! detection, determinism parity when disabled, and non-false-positive loops.
 

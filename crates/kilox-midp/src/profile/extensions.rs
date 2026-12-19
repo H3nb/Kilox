@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Extension methods used by the MIDP profile.
 
 #[allow(unused_imports)]

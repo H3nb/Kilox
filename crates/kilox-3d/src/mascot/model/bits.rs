@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 
 use crate::math::{mat4_mul, mat4_mul_point3, vec3_normalize, vec3_sub};
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Owned image pixels with an enforced mutable/immutable drawing boundary.
 //! Guest object identity and session checkpoint encoding remain separate.
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Real-time mixer state, Catmull-Rom PCM resampler with 8 kHz LPF, streaming MP3,
 //! smooth gain ramping, and unified SF2 MIDI voice management.
 

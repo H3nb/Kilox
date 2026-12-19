@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Data and rendering inputs for Mascot Capsule Micro3D.
 
 mod action;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Fixed-point untextured flat/Gouraud triangle fast path (`UntexturedGouraud`).
 
 use super::{

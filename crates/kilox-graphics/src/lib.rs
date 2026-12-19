@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Host-neutral 2D CPU graphics rasterizer, PNG decoder, bitmap text, and Nokia graphics.
 
 #![forbid(unsafe_code)]

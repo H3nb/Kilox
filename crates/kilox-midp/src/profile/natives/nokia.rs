@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! NativeRegistry bindings for Nokia UI 1.1 `DirectUtils` and `DirectGraphics`,
 //! backed directly by `kilox-graphics::nokia`.
 

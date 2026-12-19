@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Preparation and dispatch for MIDP profile call sites.
 
 #[allow(unused_imports)]

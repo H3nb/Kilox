@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Nokia UI `DirectGraphics` byte pixel formats (`TYPE_BYTE_*`), decoded and
 //! encoded directly against guest `byte[]` slices with atomic bounds checks.
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 use std::fmt;
 
 /// Stable logical address of a watchable or editable VM slot.

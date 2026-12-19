@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 use super::{MidletHeapLimits, MidletHeapProfile, SessionError, TimelineError};
 use crate::archive::ArchiveLimits;
 use crate::descriptor::{DescriptorError, PackageMatchError};

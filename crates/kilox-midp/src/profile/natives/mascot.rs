@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 
 use crate::profile::native_api::{
     self, AllocationNeed, ArrayKind, ArrayView, NativeFault, NativeId, RenderTarget, Renderer3dSlot,

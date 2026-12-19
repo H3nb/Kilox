@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 
 fn line_hit(p: vec2f, a: vec2f, b: vec2f, dotted: bool) -> bool {
     let steep = abs(b.y - a.y) > abs(b.x - a.x);

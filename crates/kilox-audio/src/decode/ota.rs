@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Clean-room Nokia Smart Messaging 2.0/3.0 OTA ringtone bitstream decoder
 //! synthesizing monophonic 16 kHz 16-bit PCM.
 

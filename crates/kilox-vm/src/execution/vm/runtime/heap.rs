@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! O(1)-indexed deterministic heap storage for VM `ObjectRecord`s.
 //!
 //! Records remain dense in monotonic `ObjectId` order, preserving deterministic

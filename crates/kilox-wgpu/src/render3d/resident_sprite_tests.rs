@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Regression tests for S4c: static GPU sprite caching and instanced 2D quad batching.
 
 use kilox_graphics::graphics::{

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Core Java ME (CLDC 1.0/1.1) bytecode verifier, GC, interpreter, cooperative
 //! thread scheduler, and pluggable profile integration hooks for Kilox.
 //!

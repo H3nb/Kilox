@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Routes high-level LCDUI painting to either the HD resident screen or a CPU surface.
 
 use super::super::{font::FontSpec, screen_raster::SurfaceBlit, ui::UiState};

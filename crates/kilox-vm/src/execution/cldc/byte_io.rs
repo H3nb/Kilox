@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! OutputStream defaults and the bounded host diagnostics sink.
 
 use super::{byte_input, standard_streams};

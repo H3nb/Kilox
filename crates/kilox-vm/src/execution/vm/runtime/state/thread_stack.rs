@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Unified Structure-of-Arrays (SoA) per-thread slot storage (`9 B/slot`).
 //!
 //! Stores both local variables and operand stacks for every frame of a guest

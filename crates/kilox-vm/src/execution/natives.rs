@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Generic native method registry for clean-room Java `classlib/` classes.
 //!
 //! Pure-Java standard library classes in `classlib/` declare `native` hooks for

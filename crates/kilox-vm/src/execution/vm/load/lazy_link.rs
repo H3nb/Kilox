@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Deferred / lazy class linking helpers for `BundleMode::MidletSession`.
 //!
 //! Per JVMS §5.4 (Linking) and CLDC 1.1, commercial MIDlets frequently ship

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Decode switch payloads into immutable, validated branch destinations.
 
 use super::{error, operand, PrepareError, PrepareErrorKind};

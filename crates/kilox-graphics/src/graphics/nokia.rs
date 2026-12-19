@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Nokia UI drawing operations over the same logical Graphics context.
 //! This is an unpublished Rust backend, with no guest DirectGraphics object.
 

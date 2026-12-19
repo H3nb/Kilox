@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Fixed-point 1-texture triangle fast paths (`OpaqueTextured` and `AlphaBlendedTextured`).
 
 use super::sample::{combine_tex_color, resolve_pixel_lod, resolve_tile_mip, sample_tile_mip};

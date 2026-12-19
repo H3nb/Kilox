@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Bytecode-verified leaf method recognizers for in-loop virtual call execution.
 //!
 //! Each matched pattern records exact field slots and has an exact, verified

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! On-demand loader for clean-room Java classlib profile archives.
 //!
 //! `kilox-vm` embeds only the pure CLDC 1.1 bundle (`kilox-classlib-cldc.jar`).

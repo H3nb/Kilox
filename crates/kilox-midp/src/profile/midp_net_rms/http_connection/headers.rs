@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Bounded, deterministic HTTP header storage and RFC 2616 header/date parsing.
 
 use super::{MAX_HEADER_BLOCK_BYTES, MAX_REQUEST_HEADERS, MAX_RESPONSE_HEADERS};

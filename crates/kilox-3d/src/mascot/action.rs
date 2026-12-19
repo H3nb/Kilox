@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Clean-room Mascot Capsule Micro3D v3 MTRA (`ActionTable`) binary parser and posture evaluator.
 //!
 //! Supports both the real HI Corporation MTRA v4/v5 7-track animation stream (with v5 dynamic

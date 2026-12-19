@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 use super::binding::{StringCall, StringConstructor};
 use super::charset::{
     decode_bytes_with_charset, encode_units_with_charset, parse_charset, Charset,

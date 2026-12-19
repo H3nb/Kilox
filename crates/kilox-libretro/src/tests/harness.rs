@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 
 use std::cell::RefCell;
 use std::ffi::{c_int, CStr, CString};

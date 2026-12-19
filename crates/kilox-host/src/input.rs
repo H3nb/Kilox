@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Logical guest key and pointer input events supplied by a host frontend.
 
 use crate::surface::Point;

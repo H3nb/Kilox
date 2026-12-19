@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Clean-room JSR-135 ToneControl sequence parser and PCM tone synthesizer.
 
 #[allow(unused_imports)]

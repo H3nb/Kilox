@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: MPL-2.0
 """Run the clean-room fixture suite through a built x86-64 Libretro library."""
 
 import ctypes as c

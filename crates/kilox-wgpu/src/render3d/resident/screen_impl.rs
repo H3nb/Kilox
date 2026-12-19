@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 
 use kilox_host::{
     render3d::ResidentScreen, DrawBatch3d, DrawCommand2d, ImageTransform2d, PipelineState3d, Point,

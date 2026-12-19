@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Snapshot wire codec for the profile object arena payloads.
 //!
 //! Heap records carry only `ObjectBody::ProfileHandle { tag, slot }`; the

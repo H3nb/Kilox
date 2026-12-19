@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 use crate::profile::midp_profile::MidpOperand;
 use crate::profile::vm::MidpClass;
 use crate::profile::vm::{ClassEnvironment, ClassId, ValueType};

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Pre-flight allocation policy for the MIDP native registry.
 
 use super::{https, mascot, platform, socket, vfs, NativeId};

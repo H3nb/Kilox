@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! VM-side handlers for JSR-135 RateControl, TempoControl, PitchControl, MIDIControl,
 //! StopTimeControl, and MetaDataControl.
 

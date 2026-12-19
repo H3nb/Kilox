@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 use super::*;
 use crate::{
     render3d::ResidentScreen, DrawBatch3d, PipelineState3d, RenderError3d, RenderTarget3d,

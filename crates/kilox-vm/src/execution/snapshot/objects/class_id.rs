@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 
 use crate::execution::vm::{ClassEnvironment, ClassId, IntProgram, ObjectId, Value};
 use crate::snapshot::{Decoder, Encoder, Sha256Hasher, SnapshotError};

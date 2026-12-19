@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Register-hoisted hot execution loop over compact 8-byte `RegOp` streams.
 //!
 //! Operates directly over S6c's unified SoA `ThreadStack` `(vals, tags)` slices

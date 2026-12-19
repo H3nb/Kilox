@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! HTTP request execution (Setup -> Connected) and Connected-state response inspection.
 
 #[allow(unused_imports)]

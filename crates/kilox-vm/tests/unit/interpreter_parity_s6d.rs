@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Focused regression tests for S6d: 8-byte `RegOp` register IR, single-pass
 //! symbolic-stack lowering, local-store/`iinc` aliasing flushes, budget-1 and
 //! partial-weight bailout parity, trapping ops with live deferred locals,

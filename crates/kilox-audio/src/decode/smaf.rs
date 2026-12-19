@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Clean-room Yamaha SMAF (`.mmf`) decoder supporting:
 //! - Audio tracks (`ATR`, `Awa`, `Mwa`) with Yamaha 4-bit ADPCM or PCM
 //! - Handyphone and Mobile Standard score tracks (`MTR`, `MMMG`, `SEQU`) converted to SMF

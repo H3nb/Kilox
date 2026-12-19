@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 
 use super::super::{alert, form, form_render, game_canvas, list, nokia_touch, nokia_ui};
 use super::binding::{callback_signature, is_pointer};

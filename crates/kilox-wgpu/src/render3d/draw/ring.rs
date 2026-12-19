@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Dynamic-offset uniform ring and growable vertex staging/ring buffers for 3D batches.
 
 use kilox_host::RenderError3d;

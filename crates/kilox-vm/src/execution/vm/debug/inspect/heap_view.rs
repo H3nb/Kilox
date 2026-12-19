@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 use super::super::*;
 
 use super::format::{array_len, class_name_string, describe_object_body};

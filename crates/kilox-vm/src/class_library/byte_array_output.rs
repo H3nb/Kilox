@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! ByteArrayOutputStream buffer operations derived from the CLDC 1.1 API
 //! (12/17/01), including OutputStream.write's low-eight-bit contract.
 //!

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! GPU attachments and the explicit transfer boundaries of Renderer3d.
 
 use std::{sync::mpsc, time::Duration};

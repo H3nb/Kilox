@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Column-major 4x4 matrix and 3D vector math following OpenGL / M3G conventions.
 
 use kilox_host::IDENTITY_MATRIX;

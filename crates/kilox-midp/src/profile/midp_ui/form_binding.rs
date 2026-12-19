@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! MIDP Form and item declarations and their prepared synthetic frames.
 
 use super::ui;

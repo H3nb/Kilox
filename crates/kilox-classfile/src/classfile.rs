@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Bounded class-file structural reader for the CLDC 1.1 research baseline.
 //!
 //! Format: JVMS Second Edition, chapter 4 (u1/u2/u4, constant pool,

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Compact lossless built-in General MIDI SoundBank derived from AOSP
 //! `platform/external/sonivox` (`wt_22khz.c`, Apache-2.0).
 

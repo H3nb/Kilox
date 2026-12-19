@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 use super::super::{form, form_binding, form_render, ui};
 use crate::graphics::GraphicsState;
 use crate::profile::natives;

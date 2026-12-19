@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Deterministic analog-stick decoding (4-way, 8-way keypad, radial 3x3, virtual pointer).
 
 pub(crate) const DEVICE_ANALOG: u32 = 5;

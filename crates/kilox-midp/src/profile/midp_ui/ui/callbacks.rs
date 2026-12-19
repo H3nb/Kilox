@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Canvas, pointer, and listener callback preparation helpers.
 
 use super::super::{command, form_binding};

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Logical guest coordinates and physical render attachment dimensions.
 
 use kilox_host::{RenderError3d, RenderTarget3d};

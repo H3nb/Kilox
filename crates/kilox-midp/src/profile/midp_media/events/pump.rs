@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Delivers MMAPI events through the guest scheduler.
 
 use super::super::{finish_due, player_mut, uses_listeners, UPDATE};

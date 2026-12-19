@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Libretro API v1 declarations used by this core.
 
 use std::ffi::{c_char, c_int, c_uint, c_void, CStr};

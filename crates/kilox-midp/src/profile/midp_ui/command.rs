@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! MIDP command metadata and immutable guest bindings: the base API is 1.0;
 //! long labels and `getLongLabel` are from MIDP 2.0.
 

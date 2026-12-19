@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Independently authored class-library backends. These helpers alone do not
 //! bind guest classes, establish object identity, or provide Java ME conformance.
 

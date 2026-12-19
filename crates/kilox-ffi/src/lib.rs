@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Safe, host-neutral embedding facade for Kilox.
 //!
 //! Designed as a thin, `'static + Send`, zero-filesystem boundary ready to be

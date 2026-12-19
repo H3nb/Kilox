@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 use crate::graphics::{
     image::{PngDecodeError, RasterImage, MAX_ENCODED_PNG_BYTES},
     GraphicsError, GraphicsState, ImageAnchor, ImageTransform, Region,

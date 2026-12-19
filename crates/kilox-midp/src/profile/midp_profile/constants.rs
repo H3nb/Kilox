@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Public `static final int` constants defined by MIDP 2.0/2.1 (JSR-118) built-in classes.
 //!
 //! Standard `javac` usually inlines compile-time constants, but obfuscators,

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Clean-room ETSI GSM 06.10 (RPE-LTP) decoder for Microsoft WAVE GSM 6.10 (`0x0031`).
 //!
 //! Each 65-byte MS-GSM 6.10 block packs two 260-bit frames (520 bits total, LSB-first)

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Integer tags stored in guest Class mirrors.
 
 use super::{ClassEnvironment, ClassId};

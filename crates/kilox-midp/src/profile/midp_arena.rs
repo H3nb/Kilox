@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Deterministic arena for profile (MIDP) object payloads.
 //!
 //! Guest objects whose payload belongs to the MIDP profile are stored in

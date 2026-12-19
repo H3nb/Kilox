@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Focused regression tests for S6b: compact `Box<[u64]>` instance fields,
 //! precomputed `ref_slots` GC marking, and lossless snapshot wire compatibility.
 

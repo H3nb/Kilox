@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Libretro Core Options v2 (with legacy SET_VARIABLES fallback) and live updates.
 
 use std::ffi::{c_char, c_uint, CStr};

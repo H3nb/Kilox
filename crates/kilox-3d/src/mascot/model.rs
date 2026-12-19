@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Clean-room Mascot Capsule Micro3D v3 MBAC model parser (v2–v5, textured and flat-colored,
 //! multi-pattern, authored or reconstructed normals, and preserved bone hierarchy for MTRA).
 

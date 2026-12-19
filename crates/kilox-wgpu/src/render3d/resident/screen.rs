@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Resident screen state, publication handle, and texture-copy helpers.
 
 use std::sync::{Arc, Mutex};

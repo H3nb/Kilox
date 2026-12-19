@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! MIDP 2.0-2.1 session, lifecycle (`MidletRuntime`), input timeline, pacing,
 //! resource streams, and durable RMS storage boundary for Kilox.
 

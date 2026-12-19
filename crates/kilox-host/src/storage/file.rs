@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Filesystem-backed RecordStorage for hosts that opt into `std-fs`.
 
 use std::fs::{self, File, TryLockError};

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 use super::binding::native_call;
 use super::standard_streams;
 use super::{closed_slot, integer, stream_slots, IoCall, IoFault};

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Exhaustive pre-flight GC allocation budgets for every `NativeId`.
 //!
 //! Keeping this `match` exhaustive (no `_ =>` wildcard) guarantees at compile

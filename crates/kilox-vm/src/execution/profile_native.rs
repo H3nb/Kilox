@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Interfaces for native bindings supplied alongside a classlib profile.
 
 use super::vm::{ClassEnvironment, ValueType};

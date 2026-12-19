@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Single-MIDlet lifecycle control for the local bootstrap subset.
 
 use super::{CallbackArgument, HeadlessSession, MidletHeapProfile};

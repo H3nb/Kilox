@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Nokia UI 1.6 `DisplayStateListener` and `OrientationListener` callback dispatch.
 
 use super::ui;

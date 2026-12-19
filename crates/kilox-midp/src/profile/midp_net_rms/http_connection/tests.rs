@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 use super::{
     parse_http_url, unsupported_member, UrlError, CONTENT_CONNECTION_NAME, HTTP_CONNECTION_NAME,
 };

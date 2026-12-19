@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Host-resident HD 2D/text mirrors for offscreen images and GameCanvas buffers.
 
 #[allow(unused_imports)]

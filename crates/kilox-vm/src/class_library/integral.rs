@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Integral formatting and signed parsing for the CLDC 1.1 Byte/Integer/Long APIs.
 
 use super::string::{JavaString, StringError};

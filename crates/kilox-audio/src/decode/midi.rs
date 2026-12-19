@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Bounded Standard MIDI File (SMF) validation and tempo-exact duration calculation.
 
 use crate::smf;

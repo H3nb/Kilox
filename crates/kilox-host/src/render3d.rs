@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Host-neutral fixed-function 3D rendering contract.
 //!
 //! This module defines the logical 3D state vocabulary shared between guest APIs

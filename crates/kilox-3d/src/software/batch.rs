@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 use super::ActivePass;
 use crate::clip::{clip_line, clip_triangle, point_in_frustum, ClipVertex};
 use crate::lighting::{shade_vertex, PreparedLighting};

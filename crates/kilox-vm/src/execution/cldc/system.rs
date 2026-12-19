@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! CLDC System calls whose results follow from VM state and profile policy.
 
 use super::strings::StringFault;

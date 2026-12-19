@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Batch opaque rectangles without a framebuffer upload or per-rect submission.
 
 use kilox_host::RenderError3d;

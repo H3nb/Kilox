@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Compact 8-byte orthogonal register IR (`RegOp`) compiled lazily per method.
 //!
 //! Registers `0..max_locals` alias frame locals (`base_slot + r`) and

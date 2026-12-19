@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Fast physical-slot stack depth and basic-block boundary analysis for `RegOp` lowering.
 //!
 //! Because S6c's `ThreadStack` gives every category-2 value (`Long`/`Double`)

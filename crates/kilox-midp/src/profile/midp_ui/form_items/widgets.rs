@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 use super::super::form;
 use crate::profile::vm::{
     heap_object, heap_object_mut, ClassEnvironment, ClassId, ExecutionError, IntMachine,

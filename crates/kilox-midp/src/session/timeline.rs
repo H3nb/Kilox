@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 use std::collections::VecDeque;
 
 use crate::execution::MAX_VIRTUAL_NANOS;

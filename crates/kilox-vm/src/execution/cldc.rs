@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! CLDC 1.0/1.1 standard-library native execution bindings (Strings, Math,
 //! boxed integrals, streams, readers/writers, charsets, System, and Thread).
 

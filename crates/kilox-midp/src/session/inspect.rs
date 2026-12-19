@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Host-safe heap inspection, primitive scanning, and typed primitive editing
 //! forwarded through `HeadlessSession` and `MidletRuntime`.
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Pure-Rust CPU implementation of `kilox_host::Renderer3d`.
 
 use crate::clip::ClipVertex;

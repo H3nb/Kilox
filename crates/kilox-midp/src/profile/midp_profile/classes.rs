@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 use crate::profile::midp_net_rms::http_connection;
 
 #[allow(unused_imports)]

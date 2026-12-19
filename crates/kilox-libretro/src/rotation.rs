@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Screen rotation (`RETRO_ENVIRONMENT_SET_ROTATION`) and inverse directional input rotation.
 
 use std::ffi::c_uint;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Bounded, deterministic LRU GPU texture cache for static 2D sprites.
 
 use std::collections::BTreeMap;

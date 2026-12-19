@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Pure-Rust ISO-BMFF (MP4/M4A/3GPP) and ADTS AAC metadata parser + 3GPP `samr` extractor.
 //!
 use super::amr;

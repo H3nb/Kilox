@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Collection at VM-owned instruction boundaries; no host handles are roots.
 
 #[allow(unused_imports)]

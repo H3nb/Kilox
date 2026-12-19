@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! MIDP List inspection, navigation, and rasterization helpers for classlib
 //! `javax.microedition.lcdui.List` instances (`ObjectBody::Instance`).
 

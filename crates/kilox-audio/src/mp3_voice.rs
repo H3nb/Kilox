@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Real-time streaming MPEG audio (MP3/MP2/MP1) voice backed by `nanomp3`.
 
 use std::io::{Cursor, Read, Seek};

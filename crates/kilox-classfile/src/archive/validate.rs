@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! ZIP header, extra-field, data-descriptor, and entry-range validation helpers.
 
 use std::ops::Range;

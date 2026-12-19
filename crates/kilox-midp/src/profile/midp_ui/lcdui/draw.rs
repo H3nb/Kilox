@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Decodes LCDUI draw arguments before choosing a screen or image target.
 
 use super::super::screen_raster::SurfaceBlit;

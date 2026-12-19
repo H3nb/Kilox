@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 package java.util;
 
 /** Package-private proleptic Gregorian Calendar backing CLDC 1.1 Calendar. */

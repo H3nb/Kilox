@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Pure host policy for TextField capacity, constraints, and programmatic text.
 //!
 //! The API basis is the MIDP 2.0 / JSR 118

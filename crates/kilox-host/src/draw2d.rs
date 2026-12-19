@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Borrowed, synchronous 2D commands for a resident logical screen.
 
 use crate::{Point, Rect, Surface};

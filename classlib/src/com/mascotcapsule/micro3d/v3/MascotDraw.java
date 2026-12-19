@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 package com.mascotcapsule.micro3d.v3;
 
 import static com.mascotcapsule.micro3d.v3.Graphics3D.*;

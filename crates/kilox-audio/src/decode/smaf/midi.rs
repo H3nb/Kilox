@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 use super::super::midi;
 use super::super::{AudioDecodeError, MidiClip};
 use super::MAX_SMF_EVENTS;

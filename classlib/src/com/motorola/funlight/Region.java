@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 package com.motorola.funlight;
 
 /** The vendor API's blank region for a missing light. */

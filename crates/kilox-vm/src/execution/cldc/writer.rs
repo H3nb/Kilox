@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! CLDC 1.1 Writer's guest-owned lock and convenience methods.
 
 use super::{byte_io, strings::StringCall};

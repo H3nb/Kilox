@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 use super::extensions::*;
 use super::midp_net_rms::http_connection;
 use super::midp_profile::MidpProfileState;

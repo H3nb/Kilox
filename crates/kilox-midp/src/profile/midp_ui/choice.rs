@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! MIDP Choice inspection and selection mutation helpers for classlib
 //! `ChoiceGroup` and `List` instances (`ObjectBody::Instance`).
 

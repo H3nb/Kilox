@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! GPU 2x2 box-filter mipmap chain generation for supersampled HD presentation.
 
 use kilox_host::RenderError3d;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 
 @group(0) @binding(0) var<uniform> params: array<vec4u, 4>;
 @group(0) @binding(1) var source: texture_2d<f32>;

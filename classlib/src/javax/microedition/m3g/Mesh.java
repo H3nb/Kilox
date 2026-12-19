@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 package javax.microedition.m3g;
 
 /** Clean-room JSR-184 M3G 1.1 Mesh scene-graph geometry node. */

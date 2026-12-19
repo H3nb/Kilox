@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Typed access for MIDP and its native bindings.
 
 use super::{calls::MidpCall, MidpClass, MidpProfileState};

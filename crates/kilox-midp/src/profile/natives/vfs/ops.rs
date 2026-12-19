@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 
 use crate::profile::native_api::{self, alloc_string_array, ClassId, NativeFault};
 use kilox_host::vfs::{wildcard_match, MAX_VFS_DEPTH};

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 
 use super::rewrite_static::{rewrite_invoke_special, rewrite_invoke_static};
 use super::rewrite_virtual::rewrite_invoke_virtual;

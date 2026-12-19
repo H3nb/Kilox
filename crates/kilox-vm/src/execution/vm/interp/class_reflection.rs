@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! CLDC 1.1 Class and Object.getClass, with MIDP suite resource lookup.
 
 use super::*;

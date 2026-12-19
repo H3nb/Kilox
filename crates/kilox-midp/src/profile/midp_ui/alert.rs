@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! MIDP 2.0 Alert layout, timeout, raster, and thin native bridge helpers.
 //!
 //! Guest `Alert` and `AlertType` state live in `classlib/src/javax/microedition/lcdui/`

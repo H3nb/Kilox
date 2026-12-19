@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Session-scoped JSR-75 `VirtualFileSystem` holder and cached system properties.
 
 #[allow(unused_imports)]

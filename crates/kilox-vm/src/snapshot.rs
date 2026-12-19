@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Compact, deterministic, zero-dependency binary snapshot wire format.
 //!
 //! Pre-1.0 policy: snapshots carry a fixed magic header, a single

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! MIDP 2.0 LCDUI, Canvas, GameCanvas, Form, Alert, List, Command, Font,
 //! Nokia touch, and 2D screen rasterizer execution bindings.
 

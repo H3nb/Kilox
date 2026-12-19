@@ -4,7 +4,7 @@ authors = "Kilox Contributors"
 supported_extensions = "jar"
 corename = "Kilox"
 categories = "Emulator"
-license = "GPLv3"
+license = "MPL-2.0"
 permissions = ""
 display_version = "0.1.0"
 

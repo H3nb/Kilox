@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 package com.nokia.mid.sound;
 
 /** Clean-room Nokia UI 1.1 SoundListener interface. */

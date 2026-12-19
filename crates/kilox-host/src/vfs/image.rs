@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Deterministic, CRC-32-verified binary image codec for [`MemoryVfs`].
 
 use super::{

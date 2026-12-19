@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Focused regression tests for S3b: watertight 4x4 tile half-space rasterization,
 //! small-bbox scanline early-break, per-tile perspective mipmap LOD, and scissor clipping.
 

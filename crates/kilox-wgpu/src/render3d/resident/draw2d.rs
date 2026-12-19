@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Prepare logical LCDUI commands for the HD resident compositor.
 
 use kilox_host::{

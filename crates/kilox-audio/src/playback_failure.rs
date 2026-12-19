@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Terminal compressed-audio failures reported to the host by the mixer.
 
 use std::fmt;

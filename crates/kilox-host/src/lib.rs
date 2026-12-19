@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Host-neutral contracts shared between the Kilox VM runtime and platform frontends
 //! (desktop, mobile, and CLI hosts).
 

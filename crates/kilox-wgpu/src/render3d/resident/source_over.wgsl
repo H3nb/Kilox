@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 
 fn source_over(src: vec4u, dst: vec4u) -> vec4f {
     // Straight ARGB with the same integer rounding as the CPU compositor.

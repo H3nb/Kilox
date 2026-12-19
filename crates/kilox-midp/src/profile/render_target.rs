@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Borrow VM-owned LCDUI color and depth attachments for immediate 3D draws.
 
 #[allow(unused_imports)]

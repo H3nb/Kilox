@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Profile state and its VM-facing lifecycle.
 
 use std::any::{Any, TypeId};

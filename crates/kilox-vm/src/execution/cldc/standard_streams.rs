@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Guest System.out and System.err bindings for the VM diagnostics sink.
 
 use crate::class_library::byte_array_output;

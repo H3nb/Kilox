@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! CLDC 1.1 String bindings. UTF-16 values and canonical identities are VM state.
 
 use crate::class_library::string::{JavaString, StringError};

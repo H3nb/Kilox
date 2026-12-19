@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! M3G light state as carried by the native draw packet.
 
 use kilox_host::{Light3d, LightKind};

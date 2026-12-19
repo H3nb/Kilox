@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 use super::{intersect, intersect_bounds, source_over, Graphics, Region, StrokeStyle};
 
 const RAY_SCALE: i128 = 1 << 52;

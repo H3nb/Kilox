@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! CLDC 1.1 Byte, Integer and Long bindings backed by ordinary immutable instance fields.
 
 use super::strings::StringFault;

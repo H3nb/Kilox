@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Bounded RIFF/WAVE decoding (PCM 8/16-bit, IMA ADPCM, A-law, µ-law, IEEE float).
 //! Decoded samples are interleaved signed 16-bit PCM.
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Host-neutral media decoding, audio mixing, and SoundFont SF2 MIDI synthesis.
 #![forbid(unsafe_code)]
 #![cfg_attr(

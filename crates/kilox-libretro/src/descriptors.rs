@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Libretro input descriptor registration for RetroArch's Controls menu.
 
 use std::ffi::{c_char, c_uint};

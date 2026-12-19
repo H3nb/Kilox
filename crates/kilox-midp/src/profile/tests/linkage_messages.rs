@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Focused regressions for universal missing class / linkage detail messages
 //! on `NoClassDefFoundError` and `ClassNotFoundException`.
 

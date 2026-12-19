@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Lazy per-method table and core symbolic-stack lowerer state for `RegOp`.
 
 use std::sync::{Arc, OnceLock};

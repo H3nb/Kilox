@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Serializes the fixed-function state into WGSL's uniform layout.
 
 use kilox_host::{

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 use crate::classfile::{ClassFile, Constant};
 
 pub fn references(classes: &[ClassFile<'_>], names: &[&[u8]]) -> bool {

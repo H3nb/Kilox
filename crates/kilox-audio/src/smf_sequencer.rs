@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Clean-room Standard MIDI File (SMF) sequencer directly driving `rustysynth::Synthesizer`.
 //!
 //! Direct synthesizer ownership enables:

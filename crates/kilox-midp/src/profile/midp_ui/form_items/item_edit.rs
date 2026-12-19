@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Host-initiated edits for `Gauge` and `DateField` items on a foreground `Form`.
 
 use super::super::form;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 use super::{float_array, integer, intersect, pipeline, raster_state, rectangle};
 use super::{target, texture};
 use crate::profile::native_api::{self, ArrayView};

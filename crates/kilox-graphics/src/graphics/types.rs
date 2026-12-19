@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 pub use kilox_host::draw2d::Region;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

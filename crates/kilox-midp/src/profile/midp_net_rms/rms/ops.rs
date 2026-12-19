@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 use super::super::rms_binding::{RmsCall, EVENTS_CLASS_NAME};
 use crate::profile::vm::MidpClass;
 use crate::profile::vm::{

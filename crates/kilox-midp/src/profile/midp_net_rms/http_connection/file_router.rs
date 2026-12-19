@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Route Connector.open calls into the installed classlib adapter (`file:` / `socket:`)
 //! and enqueue `KiloxHttpOutputStream` methods when HTTP output streams are referenced.
 

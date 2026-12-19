@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MIT
 //! Original Nokia UI CPU backend probe; no guest classes or vendor assets.
 use std::io::Write;
 

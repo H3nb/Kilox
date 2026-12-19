@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 package javax.microedition.m3g;
 
 /** Maps the visible portion of a Sprite3D to a screen-aligned quad. */

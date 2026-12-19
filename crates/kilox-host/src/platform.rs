@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Host ingress and authorization contracts for MIDlet platform requests.
 
 /// Whether the platform may handle a request while the MIDlet suite remains active.

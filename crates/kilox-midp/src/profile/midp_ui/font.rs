@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! MIDP Font and Graphics text on the deterministic bitmap renderer.
 
 use super::lcdui;

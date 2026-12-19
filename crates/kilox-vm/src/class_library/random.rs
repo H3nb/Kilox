@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Seeded integral backend for CLDC 1.1 java.util.Random.
 //!
 //! The primary Random API mandates the 48-bit seed transformation, recurrence

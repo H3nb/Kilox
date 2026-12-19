@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Configurable bounded RMS quota ceilings for `SessionRecords`.
 
 pub(super) const LEGACY_MAX_NAME_BYTES: usize = 64;

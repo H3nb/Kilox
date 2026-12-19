@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Unified bounded decoding for PNG, JPEG, and GIF images into straight ARGB.
 
 use super::{PngDecodeError, RasterImage, MAX_ENCODED_PNG_BYTES};

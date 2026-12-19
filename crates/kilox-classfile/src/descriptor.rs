@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Experimental bounded UTF-8 JAD metadata reader.
 
 use std::collections::{btree_map::Entry, BTreeMap};

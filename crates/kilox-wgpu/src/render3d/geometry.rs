@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Guest primitive assembly and conversion to WebGPU clip coordinates.
 
 use kilox_host::{

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! LCDUI CopyArea and shape drawing dispatched from `dispatch.rs`.
 
 use super::call::LcduiCall;

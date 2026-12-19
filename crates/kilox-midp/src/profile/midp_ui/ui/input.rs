@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 
 use super::super::{alert, form, form_render, list};
 use super::binding::{callback_signature, is_pointer, uses_ui};

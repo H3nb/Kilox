@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 package javax.microedition.midlet;
 
 /** Compile-time stub matching Kilox VM's built-in javax.microedition.midlet.MIDlet. */

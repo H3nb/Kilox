@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! VM-owned logical display state. Host presentation never owns these pixels.
 
 #[allow(unused_imports)]

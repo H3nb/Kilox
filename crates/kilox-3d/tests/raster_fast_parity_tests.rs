@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Differential parity tests for S3c's 3 integer/fixed-point triangle fast paths
 //! (`OpaqueTextured`, `AlphaBlendedTextured`, `UntexturedGouraud`) against the
 //! generic S3b reference rasterizer.

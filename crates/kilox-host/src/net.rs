@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Explicit host-provided HTTP and socket transport contracts (no ambient networking in VM core).
 
 use std::time::Duration;

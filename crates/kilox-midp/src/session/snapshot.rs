@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Session- and MIDlet-level binary snapshots over `kilox-vm`'s wire codec.
 
 #[allow(unused_imports)]

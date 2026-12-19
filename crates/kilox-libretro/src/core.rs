@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MPL-2.0
 //! Libretro host boundary for the single-owner Kilox embedding facade.
 
 use std::ffi::c_uint;
