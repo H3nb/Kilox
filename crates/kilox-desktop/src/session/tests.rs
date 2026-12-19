@@ -595,6 +595,7 @@ fn desktop_snapshot_exchange() {
             );
         }
     } else {
+        session.enqueue_key(KeyInput::Pressed(53));
         fs::write(dir.join("desktop"), session.save_snapshot_bytes().unwrap()).unwrap();
         session.drive_scaled(16_666_667, 500_000).unwrap();
         fs::write(dir.join("next"), session.save_snapshot_bytes().unwrap()).unwrap();
@@ -605,6 +606,7 @@ fn desktop_snapshot_exchange() {
             .unwrap()
             .pixels();
         assert!(pixels.iter().any(|&p| p & 0xffffff != 0));
+        assert!(pixels.iter().any(|&p| p & 0xffffff == 0xeabe33));
         fs::write(
             dir.join("pixels"),
             pixels

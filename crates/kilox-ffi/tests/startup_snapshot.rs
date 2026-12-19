@@ -26,7 +26,7 @@ fn startup_continuations_roundtrip_and_reject_damaged_envelopes() {
     let saved = engine.save_state().unwrap();
     let n = saved.len() - 4;
     // Recompute CRC to exercise kind, package, layout, dimensions and phase validation.
-    for offset in [12, 13, 45, 77, n - 1] {
+    for offset in [8, 12, 13, 45, 77, 81, n - 1] {
         let mut bad = saved.clone();
         bad[offset] ^= 0xff;
         let crc = kilox::snapshot::crc32_ieee(&bad[..n]);
