@@ -7,7 +7,7 @@ Copyright (c) 2026 Hendra Bara'langi'.
 | Kilox-authored material | License |
 | --- | --- |
 | Root facade, workspace crates except Desktop, classlib sources, stubs and resulting JARs, Libretro core, Android JNI and `NativeEngine.kt` | [MPL-2.0](../LICENSES/MPL-2.0.txt) |
-| Desktop and Android Players, other project code and documentation outside the migration (including tools, fixtures and the FFI benchmark) | [GPL-3.0-only](../LICENSE) |
+| Desktop Player, other project code and documentation outside the migration (including tools, fixtures and the FFI benchmark) | [GPL-3.0-only](../LICENSE) |
 | Standalone SDK consumers in the root `examples/` directory | [MIT](../LICENSES/MIT.txt) |
 
 The MPL grant covers original Kilox files. The project applies no Exhibit B notice. When distributing binaries, provide access to the corresponding MPL source and preserve notices. The license of the shipped combination also depends on its assets and dependencies. [Mozilla MPL sections 3.1–3.4](https://www.mozilla.org/en-US/MPL/2.0/).

@@ -17,7 +17,7 @@ It is architected as a deterministic, memory-safe VM core (`#![forbid(unsafe_cod
 - **Audio & Media (`kilox-audio`):** Buffered mixer with nonblocking callback reads (try_lock) with built-in lossless AOSP SONiVOX GM SoundBank + custom SoundFont SF2 MIDI synthesis (`rustysynth`), real-time `MIDIControl`, WAV/PCM, AMR-NB, MP3, optional AAC, iMelody, SMAF, and JSR-135 tone sequences.
 - **Vendor Extensions & Device Profiles:** Configurable profiles (`k800i`, `generic`, `nokia-s40`, `nokia-touch`, `siemens`) including **Nokia UI 1.0–2.0 (non-OS)**, `DirectGraphics`, multi-touch, and gesture recognition.
 - **Modern Save/Load State & Developer Workbench:** Atomic binary snapshots (`KiloxEngine::save_state` / `load_state` & Libretro `retro_serialize`), default `egui` + `wgpu` desktop GUI (Library, Player, Save Slots, Dev Console, Heap Inspector / Value Scanner / RAM Watch, Visual Batch Sweep), deterministic TAS replay, `--trace`, `diagnose`, `audit`, and parallel `sweep`.
-- **Cross-Platform Embedding:** Owned `'static + Send`, zero-`std::fs` `KiloxEngine` (`kilox-ffi`), ARM64 **Android** JNI + Vulkan host (`android/`), and **Libretro** C ABI core (`kilox-libretro`).
+- **Cross-Platform Embedding:** Owned `'static + Send`, zero-`std::fs` `KiloxEngine` (`kilox-ffi`), ARM64 **Android** JNI + Vulkan adapter (`kilox-android`), and **Libretro** C ABI core (`kilox-libretro`).
 
 ---
 
@@ -130,4 +130,4 @@ Copyright (c) 2026 Hendra Bara'langi'.
 
 Kilox is an independent, clean-room implementation authored from public JVM, CLDC, MIDP, JSR, and vendor specifications. **Never submit copyrighted games/ROMs, proprietary JDK/SDK binaries, or code derived from other Java ME emulators.**
 
-Kilox-authored core and SDK sources use MPL-2.0. The desktop and Android Players use GPL-3.0-only. Standalone Rust probes in `examples/` use MIT. See [component licensing and bundled assets](docs/licensing.md).
+Kilox-authored core and SDK sources use MPL-2.0. The desktop Player uses GPL-3.0-only. Standalone Rust probes in `examples/` use MIT. See [component licensing and bundled assets](docs/licensing.md).
