@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 mod controls;
+mod exchange;
 mod harness;
 
 use super::*;

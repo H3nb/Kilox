@@ -548,3 +548,54 @@ fn lifecycle_exception_and_fault_summary_include_linkage_detail_message() {
         expected_msg
     );
 }
+#[cfg(feature = "gui")]
+#[test]
+#[ignore = "run via python tools/test_snapshot_exchange.py"]
+fn desktop_snapshot_exchange() {
+    let dir = PathBuf::from(std::env::var_os("KILOX_EXCHANGE").unwrap());
+    let runtime = open_runtime(&OpenRuntimeParams {
+        jar_bytes: include_bytes!("../../../../tests/fixtures/android-embedding.jar"),
+        jad_bytes: None,
+        jar_display_name: "android-embedding.jar",
+        midlet_number: 1,
+        main_class: None,
+        width: 240,
+        height: 320,
+        limits: kilox::session::MidletLimits::frontend_defaults(),
+        device_profile: kilox::session::DeviceProfile::SonyEricssonK800i,
+    })
+    .unwrap();
+    let mut session = DesktopSession::from_runtime(runtime, false);
+    session.boot_detailed(500_000, 1234).unwrap();
+    if dir.join("retro").exists() {
+        for name in ["retro", "ffi"] {
+            let payload = fs::read(dir.join(name)).unwrap();
+            session.restore_snapshot_bytes(&payload, None).unwrap();
+            assert_eq!(session.save_snapshot_bytes().unwrap(), payload);
+            session.drive_scaled(16_666_667, 500_000).unwrap();
+            assert_eq!(
+                session.save_snapshot_bytes().unwrap(),
+                fs::read(dir.join("next")).unwrap()
+            );
+        }
+    } else {
+        fs::write(dir.join("desktop"), session.save_snapshot_bytes().unwrap()).unwrap();
+        session.drive_scaled(16_666_667, 500_000).unwrap();
+        fs::write(dir.join("next"), session.save_snapshot_bytes().unwrap()).unwrap();
+        let pixels = session
+            .runtime()
+            .session()
+            .presented_surface()
+            .unwrap()
+            .pixels();
+        assert!(pixels.iter().any(|&p| p & 0xffffff != 0));
+        fs::write(
+            dir.join("pixels"),
+            pixels
+                .iter()
+                .flat_map(|p| p.to_le_bytes())
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+    }
+}
