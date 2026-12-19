@@ -73,7 +73,18 @@ impl SoundBank {
     }
 
     /// Parses one RIFF bank of at most 256 MiB, ignoring any following bytes.
+    /// Custom imports require unwinding because the external parser can panic.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, AudioError> {
+        if cfg!(panic = "abort") {
+            return Err(AudioError::Io(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "custom SoundFonts require panic unwinding",
+            )));
+        }
+        Self::validate_and_parse(bytes)
+    }
+
+    fn validate_and_parse(bytes: &[u8]) -> Result<Self, AudioError> {
         let bank = soundfont::validate(bytes)
             .map_err(|err| AudioError::SoundFont(SoundFontError::IoError(err)))?;
         std::panic::catch_unwind(|| Self::parse_validated(bank)).map_err(|_| {

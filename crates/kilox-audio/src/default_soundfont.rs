@@ -2,7 +2,7 @@
 //! Compact lossless built-in General MIDI SoundBank derived from AOSP
 //! `platform/external/sonivox` (`wt_22khz.c`, Apache-2.0).
 
-use std::io::{self, Cursor};
+use std::io;
 
 use miniz_oxide::inflate::core::{
     decompress, inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF, DecompressorOxide,
@@ -190,7 +190,7 @@ impl SoundBank {
     /// (AOSP SONiVOX EAS 22 kHz, Apache-2.0).
     pub fn builtin() -> Result<Self, AudioError> {
         let sf2 = expand_kxsf_to_sf2(BUILTIN_KXSF)?;
-        Self::from_seekable_reader(&mut Cursor::new(sf2))
+        Self::validate_and_parse(&sf2)
     }
 }
 
