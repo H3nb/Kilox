@@ -12,7 +12,7 @@
     }
   ],
   "converter": "tools/convert_unifont.py",
-  "converter_sha256_lf": "aa27fa22c91425f34e76c7aaf196a84d6378d53bf7a65f01b8483c10fc384c61",
+  "converter_sha256_lf": "fd84de39cc2382e4fa75ee6b9429ffe5cf08b0b3bcd090d1e92db67013c2c136",
   "output": "bitmap.bin.zlib",
   "bytes": 728879,
   "sha256": "0f270e18282b42ac52fe8ca2e29028b02e09a39dfc73ee5bbcfbb4ebcccd4b52",

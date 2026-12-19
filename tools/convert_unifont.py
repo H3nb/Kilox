@@ -18,12 +18,16 @@ BDF_HASHES = ('db0111c066edfe7583f0d77adbecbba463f00643a37dc3b9651ae9349543487f'
 def read_input(name, hashes):
     with (FONT / name).open('rb') as stream:
         compressed = stream.read(3 * 1024 * 1024 + 1)
-    assert len(compressed) <= 3 * 1024 * 1024
-    assert hashlib.sha256(compressed).hexdigest() == hashes[0], name
+    if not (len(compressed) <= 3 * 1024 * 1024):
+        raise ValueError("Compressed input exceeds size limit")
+    if not (hashlib.sha256(compressed).hexdigest() == hashes[0]):
+        raise ValueError("Compressed SHA-256 mismatch")
     with gzip.GzipFile(fileobj=io.BytesIO(compressed)) as stream:
         data = stream.read(10 * 1024 * 1024 + 1)
-    assert len(data) <= 10 * 1024 * 1024
-    assert hashlib.sha256(data).hexdigest() == hashes[1], name
+    if not (len(data) <= 10 * 1024 * 1024):
+        raise ValueError("BDF exceeds size limit")
+    if not (hashlib.sha256(data).hexdigest() == hashes[1]):
+        raise ValueError("BDF SHA-256 mismatch")
     return data
 
 
@@ -57,20 +61,29 @@ def convert(check=False):
             glyph['rows'] = []
         elif key == b'ENDCHAR':
             code = glyph['code']
-            assert 0 <= code <= 65535 and not 0xd800 <= code <= 0xdfff
-            assert code not in glyphs
+            if not (0 <= code <= 65535 and not 0xd800 <= code <= 0xdfff):
+                raise ValueError("Invalid code point")
+            if not (code not in glyphs):
+                raise ValueError("Duplicate code point")
             width = glyph['advance'][0]
-            assert width in (8, 16)
-            assert glyph['advance'] == (width, 0)
-            assert glyph['box'] == (width, 16, 0, -2)
-            assert len(glyph['rows']) == 16
-            assert all(len(row) == width // 8 for row in glyph['rows'])
+            if not (width in (8, 16)):
+                raise ValueError("Invalid width")
+            if not (glyph['advance'] == (width, 0)):
+                raise ValueError("Invalid advance")
+            if not (glyph['box'] == (width, 16, 0, -2)):
+                raise ValueError("Invalid bounding box")
+            if not (len(glyph['rows']) == 16):
+                raise ValueError("Invalid row count")
+            if not (all(len(row) == width // 8 for row in glyph['rows'])):
+                raise ValueError("Invalid row width")
             glyphs[code] = b''.join(glyph['rows'])
             bitmap = False
         elif bitmap:
             glyph['rows'].append(bytes.fromhex(line.decode('ascii')))
-    assert len(glyphs) == 57086 and len(glyphs[65533]) == 16
-    assert metadata == {'FONT_ASCENT': 14, 'FONT_DESCENT': 2, 'DEFAULT_CHAR': 65533}
+    if not (len(glyphs) == 57086 and len(glyphs[65533]) == 16):
+        raise ValueError("Unexpected glyph coverage")
+    if not (metadata == {'FONT_ASCENT': 14, 'FONT_DESCENT': 2, 'DEFAULT_CHAR': 65533}):
+        raise ValueError("Unexpected font metrics")
     # One width byte and sixteen left-aligned big-endian row masks per code unit.
     output = bytearray(b'J2MEBF01' + struct.pack('>HHHH', 16, 14, 65533, 0))
     output.extend(bytes(65536 * 33))
