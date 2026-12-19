@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 mod audio;
+mod video;
 pub use audio::AudioPuller;
 mod boot;
 
@@ -289,23 +290,6 @@ impl KiloxEngine {
     /// Resumes VM execution after [`pause`](Self::pause).
     pub fn resume(&mut self) {
         self.runtime.resume();
-    }
-
-    /// Returns the current logical framebuffer pixels in row-major `0xAARRGGBB` format.
-    pub fn framebuffer_argb(&self) -> &[u32] {
-        self.framebuffer_surface()
-            .map(Surface::pixels)
-            .unwrap_or(&[])
-    }
-
-    /// Borrows the last completed CPU frame when available without a readback.
-    pub fn framebuffer_surface(&self) -> Option<&Surface> {
-        self.runtime.session().presented_surface()
-    }
-
-    /// Guest display dimensions even while pixels are resident on the GPU.
-    pub fn logical_size(&self) -> (u32, u32) {
-        self.runtime.session().surface().dimensions()
     }
 
     /// Effective stereo output rate after clamping to 8,000..=192,000 Hz.

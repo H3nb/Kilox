@@ -43,7 +43,7 @@ impl FfiError {
             Self::Surface(_) => InvalidInput,
             Self::NotBooted => InvalidState,
             Self::BootWaiting | Self::BootIncomplete => StartupPending,
-            Self::HostPrecondition(_) => Host,
+            Self::HostPrecondition(_) | Self::Readback(_) => Host,
             Self::Audio(_) | Self::PlaybackReport(_) => Audio,
             Self::Snapshot(SnapshotError::RecordStorageCommit) => Storage,
             Self::Snapshot(SnapshotError::LimitExceeded | SnapshotError::AllocationFailed) => Limit,

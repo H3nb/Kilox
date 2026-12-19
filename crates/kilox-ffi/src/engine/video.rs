@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: MPL-2.0
+use crate::{FfiError, KiloxEngine, Surface};
+
+impl KiloxEngine {
+    /// Borrows the last published CPU pixels without GPU readback. Rows are
+    /// tightly packed logical-width u32 words in 0xAARRGGBB order. Finish using
+    /// the slice before mutating the engine. None denotes a resident frame.
+    pub fn cpu_frame(&self) -> Option<&[u32]> {
+        self.framebuffer_surface().map(Surface::pixels)
+    }
+
+    /// Same layout and lifetime as [Self::cpu_frame]. May synchronize the GPU
+    /// and block. A read does not transfer ownership away from the host renderer.
+    pub fn read_cpu_frame(&mut self) -> Result<Option<&[u32]>, FfiError> {
+        self.runtime
+            .read_presented_surface()
+            .map(|s| s.map(Surface::pixels))
+            .map_err(FfiError::Readback)
+    }
+
+    /// Returns the current logical framebuffer pixels in row-major `0xAARRGGBB` format.
+    pub fn framebuffer_argb(&self) -> &[u32] {
+        self.cpu_frame().unwrap_or(&[])
+    }
+
+    /// Borrows the last completed CPU frame when available without a readback.
+    pub fn framebuffer_surface(&self) -> Option<&Surface> {
+        self.runtime.session().presented_surface()
+    }
+
+    /// Guest display dimensions even while pixels are resident on the GPU.
+    pub fn logical_size(&self) -> (u32, u32) {
+        self.runtime.session().surface().dimensions()
+    }
+}

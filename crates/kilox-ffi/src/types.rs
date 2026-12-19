@@ -183,6 +183,8 @@ pub enum FfiError {
     Audio(AudioError),
     /// The VM could not queue a terminal audio playback failure for the guest.
     PlaybackReport(ExecutionError),
+    /// Explicit CPU readback failed. The host can retry or present the resident frame.
+    Readback(ExecutionError),
     /// Convenience startup used its execution budget before finishing.
     BootIncomplete,
     /// Convenience startup needs another host call to continue.
@@ -205,6 +207,7 @@ impl fmt::Display for FfiError {
             Self::InvalidLocale => f.write_str("invalid MIDP locale"),
             Self::Storage(err) => write!(f, "record storage error: {err:?}"),
             Self::Audio(err) => write!(f, "audio error: {err}"),
+            Self::Readback(err) => write!(f, "frame readback failed: {err:?}"),
             Self::PlaybackReport(err) => {
                 write!(f, "could not deliver audio playback failure: {err:?}")
             }

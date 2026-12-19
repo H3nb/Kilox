@@ -14,3 +14,6 @@ kilox-graphics = { path = "../kilox-graphics" }
 kilox-host = { path = "../kilox-host" }
 miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
 wgpu = { version = "=29.0.4", default-features = false, features = ["std", "wgsl", "dx12", "metal", "vulkan", "gles"] }
+
+[dev-dependencies]
+kilox-ffi = { path = "../kilox-ffi", default-features = false }
