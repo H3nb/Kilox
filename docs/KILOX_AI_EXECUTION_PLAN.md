@@ -4,7 +4,7 @@
 
 **Long-term target:** Cross-platform Java ME VM (Desktop, Android/iOS, Console, Web/WASM, Libretro/RetroArch) with a pure **CLDC 1.0/1.1** core and pluggable profiles (**MIDP 2.0/2.1** first, followed by **DoJa/Star** and **WIPI-Java** after MIDP matures; CLDC 8 and native WIPI-C are out of scope).
 
-**Document role:** Active execution queue of open tasks, triggers, dependencies, and acceptance criteria for AI agents and contributors. Historical audit closure evidence is archived in `docs/archive/AUDIT_EXECUTION_PLAN.md`. Clean-room, `GPL-3.0-only`, `unsafe`, and test rules follow [AGENTS.md](../AGENTS.md).
+**Document role:** Active execution queue of open tasks, triggers, dependencies, and acceptance criteria for AI agents and contributors. Historical audit closure evidence is archived in `docs/archive/AUDIT_EXECUTION_PLAN.md`. See [licensing.md](licensing.md) for per-component licenses. Clean-room, `unsafe`, and test rules follow [AGENTS.md](../AGENTS.md).
 
 ---
 

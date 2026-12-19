@@ -7,7 +7,7 @@ Keep documentation lean, LF-terminated, and up to date.
 | [AGENTS.md](../AGENTS.md) | Contributor & AI agent rules, engineering discipline, invariants, and verification gate |
 | [architecture.md](architecture.md) | Current workspace layout, host boundary contract, profile boundary target, and known tech debt |
 | [roadmap.md](roadmap.md) | Concise phased milestones from desktop vertical slice to cross-platform hosts |
-| [licensing.md](licensing.md) | `GPL-3.0-only` license terms, clean-room provenance, and crate admission rules |
+| [licensing.md](licensing.md) | Per-component license terms, clean-room provenance, and crate admission rules |
 | [KILOX_AI_EXECUTION_PLAN.md](KILOX_AI_EXECUTION_PLAN.md) | Active task sequence, dependencies, and implementation handoffs |
 | [benchmarks.md](benchmarks.md) | Reproducible release-mode CPU, GC, 2D/3D, and audio performance baseline |
 
