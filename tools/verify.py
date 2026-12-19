@@ -156,6 +156,21 @@ def _spdx_is_compatible(expr: str, allowed: set[str]) -> bool:
     return result and pos == len(tokens)
 
 
+def release_dependencies(meta: dict, roots: list[str]) -> set[str]:
+    nodes = {node["id"]: node for node in meta["resolve"]["nodes"]}
+    visited = set()
+    stack = roots.copy()
+    while stack:
+        current = stack.pop()
+        if current in visited:
+            continue
+        visited.add(current)
+        for dep in nodes[current]["deps"]:
+            if any(edge["kind"] in (None, "build") for edge in dep["dep_kinds"]):
+                stack.append(dep["pkg"])
+    return visited
+
+
 def project_license_errors(meta: dict) -> list[str]:
     errors = []
     members = set(meta["workspace_members"])
@@ -166,9 +181,18 @@ def project_license_errors(meta: dict) -> list[str]:
         expected = "GPL-3.0-only" if desktop else "MPL-2.0"
         if pkg["license"] != expected:
             errors.append(f"{pkg['name']} must declare {expected}")
-        if not desktop and any(dep["name"] == "kilox-desktop" and dep["kind"] != "dev"
-                               for dep in pkg["dependencies"]):
-            errors.append(f"{pkg['name']} depends on GPL Player code")
+
+    packages = {pkg["id"]: pkg for pkg in meta["packages"]}
+    sdk = [pid for pid in members if packages[pid]["name"] != "kilox-desktop"]
+    for pid in sorted(release_dependencies(meta, sdk)):
+        pkg = packages[pid]
+        if pid in members:
+            if pid not in sdk:
+                errors.append("SDK depends on GPL Player code")
+        elif pkg["source"] is None:
+            license_id = pkg.get("license") or ""
+            if not _spdx_is_compatible(license_id, ALLOWED_SPDX_IDS):
+                errors.append(f"SDK path dependency {pkg['name']} has unapproved license {license_id!r}")
 
     sources = [("src", "*.rs", "MPL-2.0"), ("classlib", "*.java", "MPL-2.0"),
                ("examples", "*.rs", "MIT"), ("android/app/src", "*.kt", "GPL-3.0-only")]
@@ -188,6 +212,7 @@ def project_license_errors(meta: dict) -> list[str]:
 
 
 def check_licenses() -> None:
+    run_cmd([sys.executable, str(ROOT / "tools/test_licenses.py")])
     run_cmd([sys.executable, str(ROOT / "tools/convert_unifont.py"), "--check"])
     raw = subprocess.check_output(
         ["cargo", "metadata", "--locked", "--all-features", "--format-version", "1"],
@@ -196,7 +221,6 @@ def check_licenses() -> None:
     )
     meta = json.loads(raw)
     packages_by_id = {pkg["id"]: pkg for pkg in meta["packages"]}
-    resolve_nodes = {node["id"]: node for node in meta["resolve"]["nodes"]}
 
     external = [pkg for pkg in meta["packages"] if pkg.get("source") is not None]
     errors = project_license_errors(meta)
@@ -217,32 +241,16 @@ def check_licenses() -> None:
             )
 
     # Verify kilox-vm does not transitively pull in any MPL-2.0 crate.
-    vm_pkg = next((p for p in meta["packages"] if p["name"] == "kilox-vm"), None)
-    if vm_pkg is not None:
-        visited: set[str] = set()
-        stack = [vm_pkg["id"]]
-        while stack:
-            cur = stack.pop()
-            if cur in visited:
-                continue
-            visited.add(cur)
-            node = resolve_nodes.get(cur)
-            if not node:
-                continue
-            for dep in node.get("deps", []):
-                # Only inspect normal/build deps (exclude dev-dependencies).
-                kinds = {dk.get("kind") for dk in dep.get("dep_kinds", [])}
-                if None in kinds or "build" in kinds:
-                    stack.append(dep["pkg"])
-        for pid in visited:
-            dep_pkg = packages_by_id.get(pid)
-            if dep_pkg and dep_pkg.get("source") is not None:
-                lic = dep_pkg.get("license") or ""
-                if not _spdx_is_compatible(lic, ALLOWED_SPDX_IDS):
-                    errors.append(
-                        f"kilox-vm transitively depends on non-permissive crate "
-                        f"{dep_pkg['name']} {dep_pkg['version']} ({lic})"
-                    )
+    members = set(meta["workspace_members"])
+    vm = [pid for pid in members if packages_by_id[pid]["name"] == "kilox-vm"]
+    for pid in sorted(release_dependencies(meta, vm) - members):
+        dep_pkg = packages_by_id[pid]
+        lic = dep_pkg.get("license") or ""
+        if not _spdx_is_compatible(lic, ALLOWED_SPDX_IDS):
+            errors.append(
+                f"kilox-vm transitively depends on non-permissive crate "
+                f"{dep_pkg['name']} {dep_pkg['version']} ({lic})"
+            )
 
     if errors:
         for err in errors:
