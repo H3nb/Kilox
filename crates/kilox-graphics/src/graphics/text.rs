@@ -9,6 +9,7 @@ use crate::surface::Point;
 
 mod fira;
 mod metrics;
+mod unifont;
 
 use metrics::{selected, unifont_native_baseline, Glyph};
 pub use metrics::{GlyphLayout, UnifontGlyph, MAX_TEXT_UNITS};
@@ -332,16 +333,15 @@ impl Graphics<'_> {
                     let last = end.min(right);
                     if first < last {
                         for row in top..bottom {
-                            let mask = font.unifont_row_mask(glyph, (row - y) as u32);
-                            let is_underline = underline == Some(row);
-                            let row_base = row as usize * stride;
-                            for column in first..last {
-                                let col = (column - x) as u32;
-                                if is_underline || (col < 128 && (mask & (1u128 << col) != 0)) {
-                                    let index = row_base + column as usize;
-                                    pixels[index] = source_over(color, pixels[index]);
-                                }
-                            }
+                            let base = row as usize * stride;
+                            font.draw_unifont_row(
+                                glyph,
+                                (row - y) as u32,
+                                (first - x) as usize,
+                                &mut pixels[base + first as usize..base + last as usize],
+                                color,
+                                underline == Some(row),
+                            );
                         }
                     }
                 }

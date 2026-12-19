@@ -215,7 +215,7 @@ impl BitmapFont {
         native * self.height() / unifont_native_height()
     }
 
-    fn italic_shift(self, row: u32) -> u32 {
+    pub(super) fn italic_shift(self, row: u32) -> u32 {
         if self.style & 2 != 0 {
             (self.height().saturating_sub(1).saturating_sub(row)) / 6
         } else {
