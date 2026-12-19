@@ -73,13 +73,17 @@ Keep documentation lean, LF-terminated (`.gitattributes`), and non-overlapping�
 
 ## 6. Verification Gate (Single Source of Truth)
 
-Local development and GitHub Actions CI share the exact same verification entrypoint ([tools/verify.py](tools/verify.py)). Work in small, atomic increments (1–2 sub-tasks per session) and run:
+Local development and GitHub Actions CI share [tools/verify.py](tools/verify.py). Plan one assigned stage or coherent group of related tasks per session. Keep the increment size guidance in section 2. Respect narrower assignments and approval boundaries.
+
+- **Each increment** — Run focused tests for the changed behavior and check that the intended cases ran. Fix regressions promptly. When commits are authorized, commit each coherent, tested increment separately after reviewing the staged diff. Exclude unrelated changes.
+- **Integration** — Run the full gate early for high-risk changes such as shared serialization or execution semantics. Continue the assigned stage after each increment.
+- **Stage close** — Review the combined diff, perform scoped cleanup, run both gates below and independently audit the final result against the acceptance criteria. Fix findings and rerun affected tests and the full gate after changes. Report any unverified requirements. The same closing gate applies to a standalone assignment.
 
 ```sh
 # Fast iteration loop (guardrails, fmt, clippy, crate unit tests):
 python tools/verify.py --fast
 
-# Mandatory full CI-equivalent gate before completing any task:
+# Mandatory full CI-equivalent gate before closing the stage or standalone assignment:
 # (classlib reproducibility, file-sizes, SPDX licenses, doc links, fmt, clippy,
 #  isolated feature builds, wasm32 + aarch64-linux-android checks, cargo doc, workspace tests)
 python tools/verify.py --full

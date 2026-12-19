@@ -10,14 +10,15 @@
 
 ## Working With This Plan
 
-Hand off **one atomic sub-task per session**—never an entire phase at once:
+Hand off **one stage or a coherent group of related tasks per session**. Each ID remains an acceptance checkpoint. Use the [verification gate](#verification-gate) for test and commit cadence.
 
 ```text
 Read AGENTS.md and docs/KILOX_AI_EXECUTION_PLAN.md.
-Complete ONLY sub-task [ID] end to end.
-Follow all constraints, verify guest-visible semantics against the cited primary specs, and run the verification gate in AGENTS.md before finishing.
-Do not refactor outside the scope of this sub-task.
-Report: (1) modified files, (2) exact commands and actual verification results, and (3) residual technical notes.
+Complete the assigned range [first ID through last ID] in this session.
+Check prerequisites and guest-visible semantics against the cited primary specs.
+Run focused tests per increment and make regular scoped commits when authorized.
+Keep cleanup within the assignment. Close with integration checks, full verification and independent audit.
+Report IDs, commit hashes, test commands and results, audit findings, blockers and next eligible work.
 ```
 
 ---
@@ -73,7 +74,7 @@ SOTA Performance & Maintainability Track (sequential in single workspace):
 
 ## Public API stabilization for kilox-ffi
 
-**Status** — Planned. Start with `SDK1A`. Each row is a separate handoff. Treat all proposed names and examples below as design targets until verified in the public API. Recheck HEAD, local changes and the relevant contracts before editing. Preserve unrelated work, especially changes to Libretro and WGPU. Split a large row into independently tested increments under the same ID.
+**Status** — SDK1 in progress. Complete `SDK1A` through `SDK1F` in one session. Treat proposed names and examples as design targets until verified in the public API. Recheck HEAD, local changes and relevant contracts before editing. Preserve unrelated work, especially changes to Libretro and WGPU. Split large rows into independently tested increments under the same ID.
 
 **Goal** — A frontend can inspect a package, run a MIDlet, present video, play audio, handle input and exchange saves through the safe Rust facade. Native and browser adapters translate that contract. Keep one engine per running game, including the Desktop F11 workbench.
 
@@ -86,7 +87,9 @@ SOTA Performance & Maintainability Track (sequential in single workspace):
 
 **Scope** — Use existing crates and dependencies for SDK1–SDK3. Preserve existing entry points while migrating consumers. Document replacements and compatibility impact before deprecating anything. Defer a builder, parallel state enums, separate build/session capability types and snapshot inspection until a consumer demonstrates a need. Keep SDK release numbers independent of snapshot, RMS, replay and ABI compatibility decisions.
 
-**Handoff rule** — Unless listed otherwise, work in row order within a stage. SDK2 follows SDK1, SDK3 follows SDK2. SDK4 splits into two independently scheduled tracks with explicit entry criteria. SDK5 validates each adapter on its target. For each row, reproduce the gap, add focused observable tests, run the [verification gate](#verification-gate), then report the ID, changed files, commands, actual results, untested targets and next eligible ID. Mark a row complete only when its acceptance checks pass. Record blockers on the affected row and continue independent work. A passing build alone establishes compilation.
+**Handoff rule** — Work in row order unless dependencies allow otherwise. SDK2 follows SDK1, SDK3 follows SDK2. Schedule SDK4A and SDK4B separately using their entry criteria. Group SDK5 work by target. For each row reproduce the gap, add observable regression tests and check acceptance before marking it complete. Record blockers against the affected ID and continue independent work. A passing build alone establishes compilation.
+
+**SDK1 checkpoints** — Group 1A–1B for SoundFont validation, 1C for restore outcomes, 1D–1E for snapshot exchange and 1F for RMS. Commit smaller verified changes as needed. At stage close, audit all six rows against the cumulative diff and test results, including malformed inputs, rollback, legacy data, cross-consumer behavior and storage ownership. Resolve findings before declaring SDK1 complete. Leave SDK2 for its own assignment.
 
 ### SDK1 — Input safety and portable saves (P0)
 
