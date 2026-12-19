@@ -21,7 +21,7 @@ mod smf_sequencer;
 mod soundfont;
 
 use std::fmt;
-use std::io::{self, Cursor, Read};
+use std::io::{self, Read};
 use std::sync::{Arc, Mutex};
 #[cfg(feature = "std-fs")]
 use std::{fs::File, io::BufReader, path::Path};
@@ -82,24 +82,6 @@ impl SoundBank {
             )));
         }
         Self::validate_and_parse(bytes)
-    }
-
-    fn validate_and_parse(bytes: &[u8]) -> Result<Self, AudioError> {
-        let bank = soundfont::validate(bytes)
-            .map_err(|err| AudioError::SoundFont(SoundFontError::IoError(err)))?;
-        std::panic::catch_unwind(|| Self::parse_validated(bank)).map_err(|_| {
-            AudioError::Io(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "SoundFont parser rejected malformed data",
-            ))
-        })?
-    }
-
-    fn parse_validated(bytes: &[u8]) -> Result<Self, AudioError> {
-        let font = SoundFont::new(&mut Cursor::new(bytes)).map_err(AudioError::SoundFont)?;
-        Ok(Self {
-            font: Arc::new(font),
-        })
     }
 
     /// Opens and parses a `.sf2` SoundFont file from disk.

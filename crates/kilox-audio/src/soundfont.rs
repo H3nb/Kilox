@@ -1,5 +1,26 @@
 // SPDX-License-Identifier: MPL-2.0
-use std::io;
+use super::{AudioError, SoundBank, SoundFont, SoundFontError};
+use std::io::{self, Cursor};
+use std::sync::Arc;
+impl SoundBank {
+    pub(super) fn validate_and_parse(bytes: &[u8]) -> Result<Self, AudioError> {
+        let bank =
+            validate(bytes).map_err(|err| AudioError::SoundFont(SoundFontError::IoError(err)))?;
+        std::panic::catch_unwind(|| Self::parse_validated(bank)).map_err(|_| {
+            AudioError::Io(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "SoundFont parser rejected malformed data",
+            ))
+        })?
+    }
+
+    fn parse_validated(bytes: &[u8]) -> Result<Self, AudioError> {
+        let font = SoundFont::new(&mut Cursor::new(bytes)).map_err(AudioError::SoundFont)?;
+        Ok(Self {
+            font: Arc::new(font),
+        })
+    }
+}
 
 const MAX_BYTES: usize = 256 * 1024 * 1024;
 
