@@ -391,7 +391,15 @@ impl MidletRuntime {
             };
             let consistent = match phase {
                 BootPhase::Construct => lifecycle.pending == Some(MidletOperation::Construct),
-                BootPhase::Start => lifecycle.pending == Some(MidletOperation::Start),
+                BootPhase::Start => {
+                    lifecycle.pending == Some(MidletOperation::Start)
+                        || (lifecycle.state == Some(MidletState::Destroyed)
+                            && lifecycle.pending
+                                == Some(MidletOperation::Destroy {
+                                    unconditional: true,
+                                })
+                            && lifecycle.notified_state.is_none())
+                }
                 BootPhase::Ready => {
                     lifecycle.state.is_some()
                         && lifecycle.pending != Some(MidletOperation::Construct)

@@ -35,3 +35,44 @@ fn startup_continuations_roundtrip_and_reject_damaged_envelopes() {
         assert_eq!(engine.save_state().unwrap(), saved);
     }
 }
+
+#[test]
+fn start_fault_cleanup_resumes_at_every_instruction() {
+    fn prepare() -> KiloxEngine {
+        let mut engine = KiloxEngine::prepare_runtime_for_class(
+            include_bytes!("../../../tests/fixtures/midlet-faults.jar"),
+            b"MidletStartFaultProof",
+            16,
+            24,
+            EngineConfig::default(),
+        )
+        .unwrap();
+        engine.set_boot_budget(1);
+        engine
+    }
+    let mut original = prepare();
+    let mut checkpoints = Vec::new();
+    for _ in 0..100 {
+        original.boot(0).unwrap();
+        let bytes = original.save_state().unwrap();
+        if bytes[bytes.len() - 10..bytes.len() - 4] == [3, 5, 0, 0, 0, 1] {
+            checkpoints.push(bytes);
+        }
+        if !original.is_booting() {
+            break;
+        }
+    }
+    assert!(!original.is_booting());
+    assert!(checkpoints.len() > 1);
+    let end = original.save_state().unwrap();
+    for (i, bytes) in checkpoints.iter().enumerate() {
+        let mut copy = prepare();
+        copy.load_state(bytes).unwrap();
+        for expected in &checkpoints[i..] {
+            assert_eq!(&copy.save_state().unwrap(), expected);
+            copy.boot(0).unwrap();
+        }
+        assert!(!copy.is_booting());
+        assert_eq!(copy.save_state().unwrap(), end);
+    }
+}
