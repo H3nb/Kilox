@@ -37,6 +37,16 @@ fn corpus() -> Vec<Vec<u8>> {
 }
 
 fn main() {
+    if let Ok(strategy) = env::var("KILOX_PROBE_PANIC") {
+        assert_eq!(
+            strategy,
+            if cfg!(panic = "abort") {
+                "abort"
+            } else {
+                "unwind"
+            }
+        );
+    }
     let cases = corpus();
     if let Some(arg) = env::args().nth(1) {
         let index = arg.parse::<usize>().unwrap();

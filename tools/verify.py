@@ -454,6 +454,16 @@ def check_tests() -> None:
     run_cmd(["cargo", "test", "--locked", "--workspace", "--no-fail-fast"])
 
 
+def check_sdk1() -> None:
+    run_cmd([sys.executable, str(ROOT / "tools" / "test_snapshot_exchange.py")])
+    audio = ["--locked", "-p", "kilox-audio", "--features", "std-fs,default-soundfont"]
+    run_cmd(["cargo", "test", *audio, "--lib", "soundfont_entry_points_agree"])
+    for strategy in ("unwind", "abort"):
+        run_cmd(["cargo", "run", *audio, "--example", "sf2_probe"],
+                env_extra={"CARGO_PROFILE_DEV_PANIC": strategy,
+                           "KILOX_PROBE_PANIC": strategy})
+
+
 def check_fast_tests() -> None:
     run_cmd(
         [
@@ -496,6 +506,7 @@ CHECKS = {
     "cross": check_cross,
     "doc": check_doc,
     "tests": check_tests,
+    "sdk1": check_sdk1,
     "fast-tests": check_fast_tests,
 }
 
@@ -511,6 +522,7 @@ FULL_SEQUENCE = (
     "cross",
     "doc",
     "tests",
+    "sdk1",
 )
 
 
