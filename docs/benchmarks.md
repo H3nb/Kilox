@@ -191,6 +191,27 @@ Active mix of 4 resampled PCM voices (8 kHz, 11.025 kHz pitch-shifted, 22.05 kHz
 
 ---
 
+## 8. Lossless Fira Bitmap Compression
+
+Run `python tools/bench_fira_compression.py` from the repository root. The script checks the manifest digests and verifies that every encoding restores all 2,267,900 bytes of the original 4-bit bitmap file. Compact layouts store glyph metrics and pixels in separate streams, ordered by strike or code point.
+
+Measured on Windows 11 x64, Ryzen 7 7445HS, Python 3.14.4 and zlib 1.3.1.zlib-ng. Decode time is the median of seven batches of three decodes and includes rebuilding the original file for compact layouts. Timings cover Python decoding and reconstruction of the bitmap only.
+
+| Encoding | Layout | Bytes | Savings vs. bundled | Decode (ms) |
+| --- | --- | ---: | ---: | ---: |
+| Bundled zlib | Original | 923,162 | 0.00% | 8.45 |
+| zlib 9 | Original | 923,162 | 0.00% | 8.45 |
+| bzip2 9 | Original | 1,027,903 | -11.35% | 106.80 |
+| XZ 6 | Original | 690,540 | 25.20% | 60.52 |
+| zlib 9 | Compact by strike | 725,923 | 21.37% | 60.70 |
+| bzip2 9 | Compact by strike | 814,776 | 11.74% | 145.29 |
+| XZ 6 | Compact by strike | 584,208 | 36.72% | 105.01 |
+| zlib 9 | Compact by code point | 894,687 | 3.08% | 83.08 |
+| bzip2 9 | Compact by code point | 836,641 | 9.37% | 171.27 |
+| XZ 6 | Compact by code point | 565,388 | 38.76% | 124.24 |
+
+---
+
 ## Limitations & Measurement Notes
 
 - **OS jitter on Windows:** Occasional scheduler preemption spikes appear in `Max` and `CV%` for sub-millisecond workloads (e.g., `256-frame` audio/MIDI pulls and bounded GC churn); use **median** and **p95** for regression comparisons.
