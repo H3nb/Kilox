@@ -35,6 +35,8 @@
 )]
 
 mod engine;
+mod error;
+pub use error::ErrorKind;
 mod package;
 mod types;
 pub use package::KiloxPackage;
@@ -43,8 +45,8 @@ pub use engine::KiloxEngine;
 pub use kilox::archive::{ArchiveError, ArchiveLimits, ManifestError};
 pub use kilox::descriptor::{DescriptorError, PackageMatchError};
 pub use kilox::execution::{
-    ExecutionError, PackageProgramError, PrepareError, SchedulerActivationError, SchedulerFailure,
-    SchedulerHostPrecondition,
+    ExecutionError, HostPreconditionFailure, PackageProgramError, PrepareError, PrepareErrorKind,
+    ReferenceProgramError, SchedulerActivationError, SchedulerFailure, SchedulerHostPrecondition,
 };
 pub use kilox::session::{
     DeviceProfile, MidletEntry, MidletError, MidletFault, MidletHeapLimits, MidletHeapProfile,
