@@ -276,3 +276,40 @@ fn unsupported_checked_throw_after_self_destruction_remains_an_explicit_fault() 
     assert_eq!(field(&vm, b"destroyCalls"), 0);
     assert!(vm.fault().is_some());
 }
+
+#[test]
+fn frontend_resumes_guest_notifications_and_ams_restart() {
+    use kilox::session::BootPhase;
+    let class = b"MidletNotifyProof";
+    let mut source = open(class);
+    finish(&mut source);
+    for (phase, state, trace) in [
+        (BootPhase::Start, MidletState::Paused, 712),
+        (BootPhase::Ready, MidletState::Destroyed, 71213),
+    ] {
+        source.request_start().unwrap();
+        for _ in 0..100 {
+            source.step().unwrap();
+            if source.state() == Some(state) {
+                break;
+            }
+        }
+        assert_eq!(source.state(), Some(state));
+        assert_eq!(source.pending_operation(), Some(MidletOperation::Start));
+        let mut bytes = Vec::new();
+        source
+            .save_frontend_snapshot_into(phase, &mut bytes)
+            .unwrap();
+        let mut restored = open(class);
+        restored
+            .restore_frontend_snapshot(&bytes, |p| p == phase)
+            .unwrap();
+        finish(&mut source);
+        finish(&mut restored);
+        assert_eq!(field(&restored, b"trace"), trace);
+        assert_eq!(
+            restored.save_snapshot().unwrap(),
+            source.save_snapshot().unwrap()
+        );
+    }
+}
