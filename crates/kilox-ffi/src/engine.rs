@@ -5,8 +5,8 @@ mod boot;
 
 use kilox::execution::midp::*;
 use kilox::execution::{HostObjectHandle, SchedulerActivationError};
+use kilox::session::BootPhase;
 use kilox::session::{MidletError, MidletRuntime, RecordStorage};
-use kilox::snapshot::SnapshotError;
 use kilox_audio::{AudioMixer, AudioRenderer, PlaybackFailure};
 use kilox_host::{
     DeviceFeedback, HostClipboard, HttpTransport, KeyInput, MultiPointerInput, PlatformRequest,
@@ -28,32 +28,6 @@ pub struct KiloxEngine {
     paused_audio_failures: Vec<PlaybackFailure>,
     boot_phase: BootPhase,
     restore_audio_warning: Option<FfiError>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum BootPhase {
-    Construct,
-    Start,
-    Ready,
-}
-
-impl BootPhase {
-    fn to_byte(self) -> u8 {
-        match self {
-            Self::Construct => 0,
-            Self::Start => 1,
-            Self::Ready => 2,
-        }
-    }
-
-    fn from_byte(byte: u8) -> Option<Self> {
-        match byte {
-            0 => Some(Self::Construct),
-            1 => Some(Self::Start),
-            2 => Some(Self::Ready),
-            _ => None,
-        }
-    }
 }
 
 impl KiloxEngine {
@@ -320,7 +294,7 @@ impl KiloxEngine {
     /// Captures a complete binary save state into a caller-reusable buffer.
     pub fn save_state_into(&mut self, out: &mut Vec<u8>) -> Result<(), FfiError> {
         self.runtime
-            .save_engine_snapshot_into(self.boot_phase.to_byte(), out)
+            .save_frontend_snapshot_into(self.boot_phase, out)
             .map_err(FfiError::Snapshot)
     }
 
@@ -345,13 +319,10 @@ impl KiloxEngine {
         bytes: &[u8],
         sync: impl FnOnce(&mut Self) -> Result<bool, FfiError>,
     ) -> Result<(), FfiError> {
-        let tag = self
+        self.boot_phase = self
             .runtime
-            .restore_engine_snapshot(bytes, |byte| BootPhase::from_byte(byte).is_some())
+            .restore_frontend_snapshot(bytes, |_| true)
             .map_err(FfiError::Snapshot)?;
-        let phase =
-            BootPhase::from_byte(tag).ok_or(FfiError::Snapshot(SnapshotError::CorruptData))?;
-        self.boot_phase = phase;
         self.mixer.reset_voices();
         self.audio_players.clear();
         self.paused_audio_failures.clear();

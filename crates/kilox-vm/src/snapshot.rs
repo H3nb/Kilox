@@ -48,6 +48,8 @@ pub enum SnapshotError {
     MissingResource,
     /// Snapshot heap, frame, monitor, or UI invariants failed validation.
     InvalidState,
+    /// Missing, inconsistent or unsupported startup continuation.
+    IncompatibleBootPhase,
     /// Durable RMS storage rejected persisting the restored session records.
     RecordStorageCommit,
     /// Underlying VM execution error during surface sync or resource read.
@@ -81,6 +83,9 @@ impl fmt::Display for SnapshotError {
             Self::LimitExceeded => f.write_str("snapshot exceeds configured resource limits"),
             Self::MissingResource => {
                 f.write_str("open package resource stream could not be reopened")
+            }
+            Self::IncompatibleBootPhase => {
+                f.write_str("snapshot boot phase is ambiguous or unsupported")
             }
             Self::InvalidState => f.write_str("snapshot failed VM state validation"),
             Self::RecordStorageCommit => {

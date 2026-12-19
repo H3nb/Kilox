@@ -252,9 +252,12 @@ impl DesktopSession {
 
     /// Captures an atomic binary snapshot of the entire runtime.
     pub fn save_snapshot_bytes(&mut self) -> Result<Vec<u8>, String> {
-        let bytes = self
-            .runtime
-            .save_snapshot()
+        if self.runtime.state().is_none() {
+            return Err("cannot save before Desktop startup completes".into());
+        }
+        let mut bytes = Vec::new();
+        self.runtime
+            .save_frontend_snapshot_into(kilox::session::BootPhase::Ready, &mut bytes)
             .map_err(|err| format!("failed to save state snapshot: {err:?}"))?;
         let now_ms = self.runtime.session().timeline().now_nanos() / 1_000_000;
         self.diagnostics.push(
@@ -273,7 +276,7 @@ impl DesktopSession {
         audio: Option<&mut DesktopAudio>,
     ) -> Result<(), String> {
         self.runtime
-            .restore_snapshot(bytes)
+            .restore_frontend_snapshot(bytes, |phase| phase == kilox::session::BootPhase::Ready)
             .map_err(|err| format!("failed to restore state snapshot: {err:?}"))?;
         if let Some(sink) = audio {
             sink.reset_voices();

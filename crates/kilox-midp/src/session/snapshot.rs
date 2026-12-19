@@ -17,8 +17,8 @@ use super::resource_streams::ResourceStreams;
 use super::services::MAX_PLATFORM_REQUEST_UNITS;
 use super::wall_clock::WallClock;
 use super::{
-    record_slot, HeadlessSession, MidletFault, MidletOperation, MidletRuntime, MidletState,
-    SessionTimeline,
+    record_slot, BootPhase, HeadlessSession, MidletFault, MidletOperation, MidletRuntime,
+    MidletState, SessionTimeline,
 };
 use crate::archive::ArchiveError;
 
@@ -65,7 +65,7 @@ impl HeadlessSession {
     /// program, or durable RMS commit error leaves the live session untouched.
     pub fn restore_snapshot(&mut self, bytes: &[u8]) -> Result<(), SnapshotError> {
         let mut dec = Decoder::new_checked_crc32(bytes)?;
-        self.read_envelope_header(&mut dec, KIND_SESSION)?;
+        self.read_envelope_header(&mut dec, &[KIND_SESSION])?;
         let staged = self.stage_session_payload(&mut dec)?;
         dec.expect_eof()?;
         self.commit_staged_session(staged)
@@ -86,8 +86,8 @@ impl HeadlessSession {
     fn read_envelope_header(
         &self,
         dec: &mut Decoder<'_>,
-        expected_kind: u8,
-    ) -> Result<(), SnapshotError> {
+        expected: &[u8],
+    ) -> Result<u8, SnapshotError> {
         let magic = dec.read_array::<8>()?;
         if magic != SESSION_SNAPSHOT_MAGIC {
             return Err(SnapshotError::InvalidMagic);
@@ -100,7 +100,7 @@ impl HeadlessSession {
             });
         }
         let kind = dec.read_u8()?;
-        if kind != expected_kind {
+        if !expected.contains(&kind) {
             return Err(SnapshotError::InvalidState);
         }
         let pkg = dec.read_array::<32>()?;
@@ -122,7 +122,7 @@ impl HeadlessSession {
         if !dims_match {
             return Err(SnapshotError::ProgramMismatch);
         }
-        Ok(())
+        Ok(kind)
     }
 
     fn surface_dimensions(&self) -> (u32, u32) {
@@ -320,7 +320,8 @@ impl MidletRuntime {
     /// Restores a MIDlet runtime snapshot atomically.
     pub fn restore_snapshot(&mut self, bytes: &[u8]) -> Result<(), SnapshotError> {
         let mut dec = Decoder::new_checked_crc32(bytes)?;
-        self.session.read_envelope_header(&mut dec, KIND_MIDLET)?;
+        self.session
+            .read_envelope_header(&mut dec, &[KIND_MIDLET])?;
         let staged = self.session.stage_session_payload(&mut dec)?;
         let (lifecycle, fault) = read_midlet_tail(&mut dec)?;
         dec.expect_eof()?;
@@ -355,14 +356,69 @@ impl MidletRuntime {
         bytes: &[u8],
         validate_tag: impl FnOnce(u8) -> bool,
     ) -> Result<u8, SnapshotError> {
+        self.restore_tagged(bytes, &[KIND_ENGINE], |tag, _| {
+            tag.filter(|&value| validate_tag(value))
+                .ok_or(SnapshotError::CorruptData)
+        })
+    }
+
+    /// Writes the shared v4 frontend format with its explicit startup continuation.
+    pub fn save_frontend_snapshot_into(
+        &mut self,
+        phase: BootPhase,
+        out: &mut Vec<u8>,
+    ) -> Result<(), SnapshotError> {
+        self.save_engine_snapshot_into(phase.to_byte(), out)
+    }
+
+    /// Checks the continuation before durable commit. Legacy Desktop saves
+    /// without a tag are unambiguous only after activation has completed.
+    pub fn restore_frontend_snapshot(
+        &mut self,
+        bytes: &[u8],
+        accept: impl FnOnce(BootPhase) -> bool,
+    ) -> Result<BootPhase, SnapshotError> {
+        self.restore_tagged(bytes, &[KIND_ENGINE, KIND_MIDLET], |tag, lifecycle| {
+            let phase = match tag {
+                Some(value) => BootPhase::from_byte(value).ok_or(SnapshotError::CorruptData)?,
+                None if lifecycle.state == Some(MidletState::Active)
+                    && lifecycle.pending.is_none() =>
+                {
+                    BootPhase::Ready
+                }
+                None => return Err(SnapshotError::IncompatibleBootPhase),
+            };
+            let consistent = match phase {
+                BootPhase::Construct => lifecycle.pending == Some(MidletOperation::Construct),
+                BootPhase::Start => lifecycle.pending == Some(MidletOperation::Start),
+                BootPhase::Ready => {
+                    lifecycle.state.is_some()
+                        && lifecycle.pending != Some(MidletOperation::Construct)
+                }
+            };
+            if !consistent || !accept(phase) {
+                return Err(SnapshotError::IncompatibleBootPhase);
+            }
+            Ok(phase)
+        })
+    }
+
+    fn restore_tagged<T>(
+        &mut self,
+        bytes: &[u8],
+        kinds: &[u8],
+        decode: impl FnOnce(Option<u8>, Lifecycle) -> Result<T, SnapshotError>,
+    ) -> Result<T, SnapshotError> {
         let mut dec = Decoder::new_checked_crc32(bytes)?;
-        self.session.read_envelope_header(&mut dec, KIND_ENGINE)?;
+        let kind = self.session.read_envelope_header(&mut dec, kinds)?;
         let staged = self.session.stage_session_payload(&mut dec)?;
         let (lifecycle, fault) = read_midlet_tail(&mut dec)?;
-        let engine_tag = dec.read_u8()?;
-        if !validate_tag(engine_tag) {
-            return Err(SnapshotError::CorruptData);
-        }
+        let tag = if kind == KIND_ENGINE {
+            Some(dec.read_u8()?)
+        } else {
+            None
+        };
+        let engine_tag = decode(tag, lifecycle)?;
         dec.expect_eof()?;
         self.session.commit_staged_session(staged)?;
         self.lifecycle = lifecycle;

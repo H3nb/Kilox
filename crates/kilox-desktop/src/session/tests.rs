@@ -31,7 +31,19 @@ fn speed_scaling_and_quick_checkpoint_rewind_virtual_time() {
     .expect("fixture runtime should open");
 
     let mut session = DesktopSession::from_runtime(runtime, false);
+    let partial = session.runtime_mut().save_snapshot().unwrap();
     session.boot(50_000).expect("fixture should boot");
+    let legacy = session.runtime_mut().save_snapshot().unwrap();
+    let ready = session.save_snapshot_bytes().unwrap();
+    assert_ne!(ready, legacy);
+    assert!(session
+        .restore_snapshot_bytes(&partial, None)
+        .unwrap_err()
+        .contains("IncompatibleBootPhase"));
+    assert_eq!(session.save_snapshot_bytes().unwrap(), ready);
+    session.drive_scaled(1_000_000, 50_000).unwrap();
+    session.restore_snapshot_bytes(&legacy, None).unwrap();
+    assert_eq!(session.save_snapshot_bytes().unwrap(), ready);
 
     let t0 = session.runtime().session().timeline().now_nanos();
     session.set_speed_multiplier(2.0);

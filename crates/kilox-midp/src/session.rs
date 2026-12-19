@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Experimental session state for a closed package and deterministic host boundary.
 
+mod boot_phase;
 mod device;
 mod headless;
 mod headless_controls;
@@ -14,6 +15,7 @@ mod record_slot;
 mod resource_streams;
 mod services;
 mod snapshot;
+pub use boot_phase::BootPhase;
 mod timeline;
 mod trace;
 mod vfs_slot;
