@@ -12,7 +12,7 @@ Embedding Exception for compiled fonts. The BDF header also offers OFL 1.1.
 [upstream/COPYING](upstream/COPYING) and
 [upstream/OFL-1.1.txt](upstream/OFL-1.1.txt) retain those terms verbatim. The
 integration uses the GPLv3 option permitted by the upstream grant, alongside
-the independently authored GPL-3.0-only project code. It does not rely on OFL
+the independently authored MPL-2.0 graphics code. It does not rely on OFL
 relicensing or treat font embedding as an exception for the executable's license.
 Other original upstream options and permissions remain intact.
 

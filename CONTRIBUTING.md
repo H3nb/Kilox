@@ -1,10 +1,10 @@
 # Contributing to Kilox
 
-Thank you for your interest in contributing to **Kilox**! Because Kilox is a clean-room `GPL-3.0-only` Java ME virtual machine, please follow the rules below before opening an issue or pull request.
+Thank you for your interest in contributing to **Kilox**! Because Kilox is a clean-room Java ME virtual machine, please follow the rules below before opening an issue or pull request.
 
 ## 1. Clean-Room & Licensing Rules (Non-Negotiable)
 
-- **License:** All original code and documentation contributed to Kilox is licensed under **`GPL-3.0-only`** (see [LICENSE](LICENSE) and [docs/licensing.md](docs/licensing.md)).
+- **License:** License contributions under the applicable [component terms](docs/licensing.md).
 - **Clean-room engineering only:** Implement features and bug fixes independently from public primary specifications (JVMS, CLDC 1.0/1.1 JSR-139, MIDP 2.0/2.1 JSR-118, JSR-135, JSR-184, JSR-239, Nokia UI SDK docs, HI Corporation Micro3D V3 specs).
 - **Prohibited sources:** **Never** copy, translate, or adapt source code, decompilations, or internals from other Java/J2ME VMs or emulators (including KEmulator, FreeJ2ME, MicroEmulator, or JL-Mod Plus).
 - **No copyrighted binaries:** Never commit or attach commercial MIDlet JARs/ROMs, proprietary JDK/SDK binaries, or TCK/RI assets to issues, pull requests, or git history. Always reproduce bugs with minimal, original clean-room Java fixtures in `tests/`.

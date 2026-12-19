@@ -1,10 +1,10 @@
 # Kilox
 
 [![CI](https://github.com/H3nb/Kilox/actions/workflows/rust.yml/badge.svg)](https://github.com/H3nb/Kilox/actions/workflows/rust.yml)
-[![License: GPL-3.0-only](https://img.shields.io/badge/License-GPL--3.0--only-blue.svg)](LICENSE)
+[Component licenses](docs/licensing.md)
 [![Rust MSRV](https://img.shields.io/badge/MSRV-1.95%2B-orange.svg)](Cargo.toml)
 
-**Kilox** is an experimental, clean-room, host-neutral **Java ME (CLDC 1.1 / MIDP 2.0–2.1) virtual machine** written in Rust (`GPL-3.0-only`).
+**Kilox** is an experimental, clean-room, host-neutral **Java ME (CLDC 1.1 / MIDP 2.0–2.1) virtual machine** written in Rust.
 
 It is architected as a deterministic, memory-safe VM core (`#![forbid(unsafe_code)]` across all core crates) that powers **Desktop, Android, Libretro/RetroArch, CLI, and WebAssembly-ready FFI** frontends from one shared runtime.
 
@@ -120,7 +120,7 @@ See [docs/README.md](docs/README.md) for the full documentation index:
 - [docs/roadmap.md](docs/roadmap.md) — Phased product roadmap
 - [docs/benchmarks.md](docs/benchmarks.md) — Reproducible release-mode performance baselines
 - [docs/KILOX_AI_EXECUTION_PLAN.md](docs/KILOX_AI_EXECUTION_PLAN.md) — Active task sequence and handoffs
-- [docs/licensing.md](docs/licensing.md) — `GPL-3.0-only` terms, clean-room provenance, and dependency audit
+- [docs/licensing.md](docs/licensing.md) — component licenses, clean-room provenance, and dependency audit
 
 ---
 
@@ -130,4 +130,4 @@ Copyright (c) 2026 Hendra Bara'langi'.
 
 Kilox is an independent, clean-room implementation authored from public JVM, CLDC, MIDP, JSR, and vendor specifications. **Never submit copyrighted games/ROMs, proprietary JDK/SDK binaries, or code derived from other Java ME emulators.**
 
-Original code and documentation in Kilox are licensed under **GNU General Public License v3.0 only (`GPL-3.0-only`)** — see [LICENSE](LICENSE). Bundled third-party font assets under `assets/fonts/` retain their upstream licenses and notices.
+Kilox-authored core and SDK sources use MPL-2.0. The desktop and Android Players use GPL-3.0-only. Standalone Rust probes in `examples/` use MIT. See [component licensing and bundled assets](docs/licensing.md).

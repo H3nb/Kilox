@@ -156,9 +156,40 @@ def _spdx_is_compatible(expr: str, allowed: set[str]) -> bool:
     return result and pos == len(tokens)
 
 
+def project_license_errors(meta: dict) -> list[str]:
+    errors = []
+    members = set(meta["workspace_members"])
+    for pkg in meta["packages"]:
+        if pkg["id"] not in members:
+            continue
+        desktop = pkg["name"] == "kilox-desktop"
+        expected = "GPL-3.0-only" if desktop else "MPL-2.0"
+        if pkg["license"] != expected:
+            errors.append(f"{pkg['name']} must declare {expected}")
+        if not desktop and any(dep["name"] == "kilox-desktop" and dep["kind"] != "dev"
+                               for dep in pkg["dependencies"]):
+            errors.append(f"{pkg['name']} depends on GPL Player code")
+
+    sources = [("src", "*.rs", "MPL-2.0"), ("classlib", "*.java", "MPL-2.0"),
+               ("examples", "*.rs", "MIT"), ("android/app/src", "*.kt", "GPL-3.0-only")]
+    for crate in (ROOT / "crates").glob("kilox-*"):
+        license_id = "GPL-3.0-only" if crate.name == "kilox-desktop" else "MPL-2.0"
+        for pattern in ("*.rs", "*.wgsl"):
+            sources.append((crate / "src", pattern, license_id))
+    binding = ROOT / "android/app/src/main/java/org/kilox/android/NativeEngine.kt"
+    for directory, pattern, license_id in sources:
+        for path in (ROOT / directory).rglob(pattern):
+            expected = "MPL-2.0" if path == binding else license_id
+            with path.open(encoding="utf-8") as source:
+                header = source.readline().strip()
+            if header != f"// SPDX-License-Identifier: {expected}":
+                errors.append(f"{path.relative_to(ROOT)} must declare {expected}")
+    return errors
+
+
 def check_licenses() -> None:
     raw = subprocess.check_output(
-        ["cargo", "metadata", "--locked", "--format-version", "1"],
+        ["cargo", "metadata", "--locked", "--all-features", "--format-version", "1"],
         cwd=ROOT,
         text=True,
     )
@@ -167,7 +198,7 @@ def check_licenses() -> None:
     resolve_nodes = {node["id"]: node for node in meta["resolve"]["nodes"]}
 
     external = [pkg for pkg in meta["packages"] if pkg.get("source") is not None]
-    errors: list[str] = []
+    errors = project_license_errors(meta)
 
     for pkg in external:
         name = pkg["name"]
@@ -219,7 +250,7 @@ def check_licenses() -> None:
 
     print(
         f"  OK: {len(external)} external registry crates verified GPL-3.0-only-compatible "
-        "(kilox-vm free of MPL-2.0)"
+        "(kilox-vm external dependencies permissively licensed)"
     )
 
 

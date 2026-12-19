@@ -1,12 +1,12 @@
 # Kilox — Contributor & AI Agent Guidelines
 
-Kilox is an independent, clean-room, host-neutral **Java ME (CLDC 1.1 / MIDP 2.0–2.1) virtual machine** in Rust (`GPL-3.0-only`), built so desktop, mobile (Android/iOS), and Web frontends—authored by maintainers or third-party developers—can embed the same high-performance core.
+Kilox is an independent, clean-room, host-neutral **Java ME (CLDC 1.1 / MIDP 2.0–2.1) virtual machine** in Rust, built so desktop, mobile (Android/iOS), and Web frontends—authored by maintainers or third-party developers—can embed the same high-performance core.
 
 Start with this file and only the specific document in [docs/README.md](docs/README.md) relevant to your task. **Do not read `docs/archive/` or `tests/fixtures/README.md`** unless explicitly investigating historical provenance.
 
 ## 1. Mandatory Rules (Non-Negotiable)
 
-1. **Clean-room & `GPL-3.0-only`:** All authored code is `GPL-3.0-only` and written independently from public JVM/CLDC/MIDP/JSR/vendor specifications and original reasoning. **Never** read, copy, translate, or adapt source code, decompilations, or internals from other VMs/emulators (including KEmulator, FreeJ2ME, MicroEmulator, or JL-Mod Plus). Never commit copyrighted games, proprietary JDK/SDK binaries, or TCK/RI assets.
+1. **Clean-room and component licenses:** Apply the component-specific SPDX identifiers in [docs/licensing.md](docs/licensing.md). All authored code is written independently from public JVM/CLDC/MIDP/JSR/vendor specifications and original reasoning. **Never** read, copy, translate, or adapt source code, decompilations, or internals from other VMs/emulators (including KEmulator, FreeJ2ME, MicroEmulator, or JL-Mod Plus). Never commit copyrighted games, proprietary JDK/SDK binaries, or TCK/RI assets.
 2. **Memory safety & panic-free library boundary:** Keep `#![forbid(unsafe_code)]` outside the `kilox-android` and `kilox-libretro` host crates. These use `#![deny(unsafe_code)]` with per-item opt-ins for JNI exports, Android native-window and surface ownership, or Libretro C exports, frontend pointers, and callbacks, respectively. Each exception requires a `// SAFETY:` comment. Keep the VM single-owner and do not require `Sync`. Validate untrusted guest inputs (JARs, class files, descriptors, array bounds, division/NaN/projection guards) explicitly. Do not introduce new `.unwrap()`, `.expect()`, or `panic!()` in production paths (all 13 workspace library/host crates, including `kilox-vm`, deny `clippy::unwrap_used`, `clippy::expect_used`, and `clippy::panic`). Return typed errors (`Result` / `ExecutionError`).
 3. **Minimal, license-compatible dependencies (explicit approval required):** Prefer `std` and existing workspace crates. Never duplicate crate responsibilities (e.g., do not pull archive/ZIP crates into `kilox-graphics` or root `kilox` when `kilox-classfile` owns them). **Never add a new external crate to `Cargo.toml` without explicit user approval.** Every direct and transitive dependency must pass `python tools/verify.py --only licenses` (`GPL-3.0-only`-compatible; never `GPL-2.0-only`, `Ubuntu-font-1.0`, or unaudited `MPL-2.0`), preserve `Cargo.lock`, and update `docs/licensing.md` in the same commit.
 4. **Publication & branch boundary:** Work directly on `dev` in a single workspace (no extra Git worktrees unless explicitly requested). Do **not** merge into `main`, push to GitHub, or publish releases without explicit user approval.
@@ -67,7 +67,7 @@ Keep documentation lean, LF-terminated (`.gitattributes`), and non-overlapping�
 | `README.md` | Quickstart, current crate count/capabilities, CLI examples | Public crates, CLI flags, or major user-facing capabilities change |
 | `docs/architecture.md` | Accurate current module map, host boundary contract, and target architecture | Crate/module boundaries or core contracts change |
 | `docs/roadmap.md` | Concise milestone bullets (max 1 line per capability, no paragraph logs) | A milestone starts or completes |
-| `docs/licensing.md` | `GPL-3.0-only`, clean-room rules, dependency license policy | Legal/licensing policy changes |
+| `docs/licensing.md` | Component licenses, clean-room rules, dependency license policy | Legal/licensing policy changes |
 | [AI execution plan](docs/KILOX_AI_EXECUTION_PLAN.md) | Task sequence, dependencies, and implementation handoffs | A task is completed or the execution sequence changes |
 | [Benchmarks](docs/benchmarks.md) | Reproducible release-mode CPU, GC, 2D/3D, and audio baselines | Performance baseline is re-measured |
 

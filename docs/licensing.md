@@ -4,7 +4,15 @@
 
 Copyright (c) 2026 Hendra Bara'langi'.
 
-Original code and documentation in Kilox are published under **GNU General Public License version 3.0 only (`GPL-3.0-only`)**. See [LICENSE](../LICENSE).
+| Kilox-authored material | License |
+| --- | --- |
+| Root facade, workspace crates except Desktop, classlib sources, stubs and resulting JARs, Libretro core, Android JNI and `NativeEngine.kt` | [MPL-2.0](../LICENSES/MPL-2.0.txt) |
+| Desktop and Android Players, other project code and documentation outside the migration (including tools, fixtures and the FFI benchmark) | [GPL-3.0-only](../LICENSE) |
+| Standalone SDK consumers in the root `examples/` directory | [MIT](../LICENSES/MIT.txt) |
+
+The MPL grant covers original Kilox files. The project applies no Exhibit B notice. When distributing binaries, provide access to the corresponding MPL source and preserve notices. The license of the shipped combination also depends on its assets and dependencies. [Mozilla MPL sections 3.1–3.4](https://www.mozilla.org/en-US/MPL/2.0/).
+
+The repository copyright declaration and clean-room policy identify the project's original work. Imported assets, dependency code and their generated representations retain upstream terms. Review separately attributed contributions before any future license change.
 
 Third-party bundled assets (such as GNU Unifont under `assets/fonts/`) remain under their own upstream licenses and notices.
 
@@ -20,27 +28,18 @@ Third-party bundled assets (such as GNU Unifont under `assets/fonts/`) remain un
 Before adding any new crate to `Cargo.toml`:
 1. Confirm the Rust standard library or existing workspace crates are not sufficient.
 2. Verify all direct and transitive dependencies pass `python tools/verify.py --only licenses` (`GPL-3.0-only`-compatible: `MIT`, `Apache-2.0`, `Zlib`, `BSD-2-Clause`, `BSD-3-Clause`, `BSL-1.0`, `0BSD`, `ISC`, `CC0-1.0`, `Unlicense`, or explicitly approved weak copyleft `MPL-2.0`). **Do not add `GPL-2.0-only` crates or incompatible third-party font crates (such as `epaint_default_fonts` / `Ubuntu-font-1.0`).**
-   - Current `MPL-2.0` exception: optional `symphonia` (`isomp4` + `aac` only, gated behind `kilox-audio`'s `aac` feature) for streaming MP4/M4A/3GPP/ADTS AAC decoding; `kilox-vm` remains free of `symphonia`/`MPL-2.0`.
+   - Current `MPL-2.0` exception: optional `symphonia` (`isomp4` + `aac` only, gated behind `kilox-audio`'s `aac` feature) for streaming MP4/M4A/3GPP/ADTS AAC decoding; `kilox-vm` remains free of external MPL-only dependencies.
 3. Commit `Cargo.lock` so builds stay reproducible.
 
 ## Locked release inputs
 
-Every external registry crate in `Cargo.lock` is automatically verified for `GPL-3.0-only` compatibility by `python tools/verify.py --only licenses` (run in CI and locally). Release dependency counts below use `cargo metadata --locked --format-version 1` and `cargo tree --locked -p <package> --target <triple> -e normal,build` (distinct external registry package-version pairs, including build dependencies):
-
-| Cargo configuration | Windows x64 | Linux x64 | macOS arm64 | Android arm64 |
-| --- | ---: | ---: | ---: | ---: |
-| `kilox-desktop --no-default-features` (headless CLI) | 53 | 53 | 53 | |
-| `kilox-desktop` default (`gui` + `wgpu`) | 182 | 212 | 179 | |
-| `kilox-ffi` default | 42 | 42 | 42 | |
-| `kilox-android --features wgpu` | | | | 117 |
-
-The union across these release graphs contains 284 distinct external registry packages (353 across all targets/dev dependencies in `Cargo.lock`). Declared SPDX expressions provide a GPLv3-compatible path across every graph (`MIT`, `Apache-2.0`, `Zlib`, `BSD-2-Clause`, `BSD-3-Clause`, `BSL-1.0`, `ISC`, `0BSD`, `CC0-1.0`, `Unlicense`, `Unicode-3.0`, and the audited `MPL-2.0` path below). Keep the chosen license text and copyright/attribution notices for each shipped component. The `AND` clauses in `encoding_rs 0.8.44` and `unicode-ident 1.0.27` require `LICENSE-WHATWG` (BSD-3-Clause, with `COPYRIGHT`) and `LICENSE-UNICODE` (Unicode-3.0), respectively, in addition to the chosen MIT or Apache terms. Preserve Khronos attribution in the `khronos_api 3.1.0` XML inputs. [FSF license compatibility list](https://www.gnu.org/licenses/license-list.html).
+Every external registry crate in `Cargo.lock` is automatically verified for `GPL-3.0-only` compatibility by `python tools/verify.py --only licenses` (run in CI and locally). Inspect each current release graph with `cargo tree --locked -p <package> --target <triple> -e normal,build` and the features used by that build. Declared SPDX expressions provide a GPLv3-compatible path across every graph (`MIT`, `Apache-2.0`, `Zlib`, `BSD-2-Clause`, `BSD-3-Clause`, `BSL-1.0`, `ISC`, `0BSD`, `CC0-1.0`, `Unlicense`, `Unicode-3.0`, and the audited `MPL-2.0` path below). Keep the chosen license text and copyright/attribution notices for each shipped component. The `AND` clauses in `encoding_rs 0.8.44` and `unicode-ident 1.0.27` require `LICENSE-WHATWG` (BSD-3-Clause, with `COPYRIGHT`) and `LICENSE-UNICODE` (Unicode-3.0), respectively, in addition to the chosen MIT or Apache terms. Preserve Khronos attribution in the `khronos_api 3.1.0` XML inputs. [FSF license compatibility list](https://www.gnu.org/licenses/license-list.html).
 
 `kilox-desktop` enables `egui 0.35.0` with `default-features = false` (omitting `epaint_default_fonts` and its `Ubuntu-font-1.0` / third-party font bundle) and reuses Kilox's own audited SIL OFL 1.1 Fira Sans/Mono outlines via `kilox-wgpu`. `kilox-desktop`'s optional `tls` feature (enabled by default in desktop builds; omitted from `kilox-vm`, `kilox-midp`, `kilox-ffi`, `kilox-android`, and `kilox-libretro`) adds `native-tls 0.2.18` (`MIT OR Apache-2.0`) over platform TLS backends (`schannel`, `security-framework`, and `openssl`, all `MIT` and/or `Apache-2.0`). `wgpu` and `naga` 29.0.4 ship MIT and Apache-2.0 texts; `winit 0.30.13`, `cpal 0.18.2`, `egui 0.35.0`, `rfd 0.17.2`, and `serde 1.0.229` offer MIT and/or Apache-2.0 paths. Where an upstream `.crate` archive omits standalone license files, recover required texts and notices from the exact upstream revision in `.cargo_vcs_info.json` (e.g., `jni 0.22.4`, `ndk-sys 0.6.0+11769913`, and `rustysynth 1.3.8`, which credits MeltySynth). [JNI license](https://github.com/jni-rs/jni-rs/blob/5ae9458a4ec44c5318f37ddc7569c1d4ae8a69e7/LICENSE-MIT), [NDK license](https://github.com/rust-mobile/ndk/blob/49bbbba16c58ff63cb8a0ad0eca5a9fb7ecaec25/LICENSE-MIT), [RustySynth license](https://github.com/sinshu/rustysynth/blob/8aa60afb3c14be0fd53d3ef40ef44a7ff8b72a45/LICENSE.txt).
 
 ### AMR-NB
 
-All four configurations select `amr-nb 0.2.2` under `Apache-2.0`, with `LICENSE` and `NOTICE` in the published archive. Redistribute both files and preserve applicable source headers under Apache-2.0 §4. The `NOTICE` covers the Rust port from `opencore-amr 0.1.6`, identifies PacketVideo (1998–2009), and preserves the permission and 2004 attribution for code derived from 3GPP TS 26.073 to ARIB, ATIS, CCSA, ETSI, TTA and TTC. The original AMR source headers in `opencore-amr 0.1.6` corroborate that permission. The published Rust package incorporates codec code, tables and encoder homing parameter data. The separate C library, test oracles and test vectors are outside the published crate. [Pinned AMR NOTICE](https://github.com/jj2218/amr-rs/blob/91335b17b00dca418d93d40a577244e8d830ff62/crates/amr-nb/NOTICE), [opencore-amr 0.1.6 source release](https://sourceforge.net/projects/opencore-amr/files/opencore-amr/opencore-amr-0.1.6.tar.gz/), [Apache-2.0 §§3–4](https://www.apache.org/licenses/LICENSE-2.0).
+The desktop, FFI and Android configurations select `amr-nb 0.2.2` under `Apache-2.0`, with `LICENSE` and `NOTICE` in the published archive. Redistribute both files and preserve applicable source headers under Apache-2.0 §4. The `NOTICE` covers the Rust port from `opencore-amr 0.1.6`, identifies PacketVideo (1998–2009), and preserves the permission and 2004 attribution for code derived from 3GPP TS 26.073 to ARIB, ATIS, CCSA, ETSI, TTA and TTC. The original AMR source headers in `opencore-amr 0.1.6` corroborate that permission. The published Rust package incorporates codec code, tables and encoder homing parameter data. The separate C library, test oracles and test vectors are outside the published crate. [Pinned AMR NOTICE](https://github.com/jj2218/amr-rs/blob/91335b17b00dca418d93d40a577244e8d830ff62/crates/amr-nb/NOTICE), [opencore-amr 0.1.6 source release](https://sourceforge.net/projects/opencore-amr/files/opencore-amr/opencore-amr-0.1.6.tar.gz/), [Apache-2.0 §§3–4](https://www.apache.org/licenses/LICENSE-2.0).
 
 ### Symphonia
 
@@ -54,7 +53,7 @@ The optional GPU renderer uses `ab_glyph 0.2.32`, `ab_glyph_rasterizer 0.1.10` a
 
 ### Bundled fonts
 
-GNU Unifont 17.0.05 is integrated under its upstream GPLv2-or-later grant using the GPLv3 option. Keep `COPYRIGHT.font` and the entire pinned `upstream/` notice set, including `COPYING`, the GNU Font Embedding Exception, the BDF's OFL-1.1 option, Wen Quan Yi permissions and the Hangul provenance. Retain the exact HEX and BDF inputs, the manifest and the bitmap converter as the editable inputs and regeneration path for the packed bitmap. [Pinned font source and notices](../assets/fonts/unifont-17.0.05/README.md).
+The graphics crate embeds the packed Unifont bitmap in its binary. The font embedding exception and the BDF's OFL option have not been established as a proprietary redistribution path for the combined HEX/BDF input and executable. Proprietary distribution of SDK builds carrying this bitmap remains unresolved. GNU Unifont 17.0.05 is integrated under its upstream GPLv2-or-later grant using the GPLv3 option. Keep `COPYRIGHT.font` and the entire pinned `upstream/` notice set, including `COPYING`, the GNU Font Embedding Exception, the BDF's OFL-1.1 option, Wen Quan Yi permissions and the Hangul provenance. Retain the exact HEX and BDF inputs, the manifest and the bitmap converter as the editable inputs and regeneration path for the packed bitmap. [Pinned font source and notices](../assets/fonts/unifont-17.0.05/README.md).
 
 Fira Sans and Fira Mono 4.202 and their derived 4-bit anti-aliased bitmap strikes retain the upstream SIL Open Font License 1.1 terms, including their attribution, reserved font name and standalone-sale conditions. Distribute the upstream `LICENSE` with the bitmap or TTFs and retain the pinned TTFs and generator for regeneration. The Pillow, FreeType and fontTools tooling runs only when regenerating the strikes. [Pinned font source and notices](../assets/fonts/fira-4.202/README.md), [SIL OFL 1.1](https://openfontlicense.org/open-font-license-official-text/).
 
@@ -68,4 +67,4 @@ Before merging `dev` into public `main` or publishing releases, close the follow
 
 - Assemble and inspect the actual release archives and APK. Include the applicable third-party license texts and notices above, the GPLv3 license and the exact Corresponding Source and build scripts or the applicable access mechanism. Check the final APK's managed/runtime and native contents as well as the Rust graph. The A.3 inventory covers Cargo inputs and the pinned font, while final packages and their notice bundles remain unverified. Confirm the font Corresponding Source scope for the final distribution, including any upstream generation layers needed to modify the shipped font. [GNU GPLv3 §§1, 4–6](https://www.gnu.org/licenses/gpl-3.0.en.html).
 - Resolve AMR-NB and, for AAC-enabled builds, AAC patent and distribution questions for the intended territories and distribution channel. Apache-2.0 §3 and MPL-2.0 §2.1 grant certain contributor-licensable patent claims. This audit establishes copyright provenance and leaves third-party patent coverage, expiration and any distribution obligations unverified. [ETSI IPR policy and declaration database](https://www.etsi.org/resources/intellectual-property-rights/).
-- Review any remaining trademark or specification-implementation claims for the release. Retain provenance and `GPL-3.0-only` headers for Kilox-authored source.
+- Review any remaining trademark or specification-implementation claims for the release. Retain provenance and component-specific SPDX headers for Kilox-authored source.

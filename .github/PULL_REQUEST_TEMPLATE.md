@@ -17,6 +17,6 @@
 
 ## Clean-Room & Licensing Checklist
 
-- [ ] All authored code is original clean-room work under `GPL-3.0-only` (no code derived from other Java ME emulators).
+- [ ] All authored code is original clean-room work under the applicable component license (no code derived from other Java ME emulators).
 - [ ] No copyrighted ROMs/JARs, proprietary JDK/SDK binaries, or secrets are included.
 - [ ] Core crates preserve `#![forbid(unsafe_code)]`, zero OS handles, and deterministic virtual time.
