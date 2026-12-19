@@ -50,12 +50,29 @@ fn word(bytes: &[u8]) -> u16 {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct UnifontGlyph {
+/// The original Unifont bitmap, before logical sizing and style transforms.
+pub struct UnifontGlyph {
     width: u8,
     rows: &'static [u8],
 }
 
 impl UnifontGlyph {
+    pub fn width(self) -> u32 {
+        u32::from(self.width)
+    }
+
+    pub fn height(self) -> u32 {
+        (self.rows.len() / 2) as u32
+    }
+
+    /// Returns the native row with its leftmost pixel in the low bit.
+    pub fn row_mask(self, row: u32) -> u16 {
+        if row >= self.height() {
+            return 0;
+        }
+        self.row_bits(row as usize).reverse_bits()
+    }
+
     pub(super) fn lookup(unit: u16, replacement: u16) -> Self {
         let data = unifont_data();
         let mut offset = HEADER_BYTES + usize::from(unit) * RECORD_BYTES;
@@ -118,6 +135,14 @@ impl GlyphLayout {
         match self.glyph {
             Glyph::Fira(_) => Some(self.font.outline_face()),
             Glyph::Unifont(_) => None,
+        }
+    }
+
+    /// Returns the native bitmap when this glyph resolves to Unifont.
+    pub fn unifont_bitmap(self) -> Option<UnifontGlyph> {
+        match self.glyph {
+            Glyph::Unifont(glyph) => Some(glyph),
+            Glyph::Fira(_) => None,
         }
     }
 

@@ -261,6 +261,91 @@ fn hd_outline_and_unifont_share_logical_advances_and_use_distinct_sampling() {
 }
 
 #[test]
+fn hd_unifont_keeps_native_strokes_inside_styled_logical_cells() {
+    let native = BitmapFont::unifont();
+    let units = [0xff76, 0x6f22];
+    let glyphs = units.map(|unit| native.glyph_layout(unit));
+    let Some((_serial, device, queue)) = crate::tests::test_device() else {
+        return;
+    };
+    let (width, height, scale) = (32, 14, 8);
+    let cpu = Surface::new(width, height, 0xff10_2030).unwrap();
+    let background = [16, 32, 48, 255];
+    let ink = [255; 4];
+    for (mono, style) in [(false, 0), (true, 0), (true, 3)] {
+        let bitmap = BitmapFont::with_appearance(10, mono, style);
+        assert!(units
+            .iter()
+            .all(|&unit| bitmap.glyph_layout(unit).outline_face().is_none()));
+        let mut gpu =
+            WgpuRenderer3d::with_screen_scale(device.clone(), queue.clone(), scale).unwrap();
+        let published = gpu.enable_resident_screen().unwrap();
+        let font = FontSpec {
+            face: if mono {
+                FontFace2d::Monospace
+            } else {
+                FontFace2d::System
+            },
+            height: 10,
+            baseline: bitmap.baseline() as u8,
+            bold: style & 1 != 0,
+            italic: style & 2 != 0,
+            underlined: false,
+        };
+        assert!(gpu
+            .submit_2d(
+                &cpu,
+                &DrawCommand2d::DrawText {
+                    units: &units,
+                    font,
+                    top_left: Point { x: 1, y: 2 },
+                    clip: rect(2, 3, 25, 8),
+                    color: 0xffff_ffff,
+                },
+            )
+            .unwrap());
+        gpu.publish(&cpu).unwrap();
+        let pixels =
+            crate::tests::readback(&device, &queue, &published.texture().unwrap().unwrap());
+        for y in 0..height * scale {
+            for x in 0..width * scale {
+                let mut expected = background;
+                if (2 * scale..27 * scale).contains(&x) && (3 * scale..11 * scale).contains(&y) {
+                    let row = y - 2 * scale;
+                    let shear = if font.italic {
+                        (9 - row / scale) / 6
+                    } else {
+                        0
+                    };
+                    let starts = [
+                        1 + if mono { 2 } else { 0 },
+                        1 + bitmap.char_width(units[0]),
+                    ];
+                    for (glyph, start) in glyphs.into_iter().zip(starts) {
+                        let left = (start + shear) * scale;
+                        if let Some(col) = x.checked_sub(left) {
+                            let bold = if font.bold { scale } else { 0 };
+                            if (col.saturating_sub(bold)..=col).any(|source_x| {
+                                let source_x = source_x / 5;
+                                source_x < glyph.advance()
+                                    && glyph.row_mask(row / 5) & (1 << source_x) != 0
+                            }) {
+                                expected = ink;
+                            }
+                        }
+                    }
+                }
+                assert_eq!(
+                    pixels[(y * width * scale + x) as usize],
+                    expected,
+                    "({x}, {y}), mono {mono}, style {style}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn hd_monospace_and_italic_render_antialiased_vectors_within_clip() {
     let Some((_serial, device, queue)) = crate::tests::test_device() else {
         return;

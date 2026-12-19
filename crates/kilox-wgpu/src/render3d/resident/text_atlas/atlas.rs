@@ -263,26 +263,7 @@ impl Atlas {
     ) -> Result<(u32, i32), RenderError3d> {
         let scale = height / u32::from(key.logical_height);
         let Some(face) = layout.outline_face() else {
-            let width = layout.advance() * scale;
-            if width > self.page_size {
-                return Ok((width, 0));
-            }
-            self.pixels.clear();
-            let len = width as usize * height as usize;
-            geometry::reserve(&mut self.pixels, len)?;
-            self.pixels.resize(len, 0);
-            for (row, output) in self.pixels.chunks_exact_mut(width as usize).enumerate() {
-                let mask = layout.row_mask_wide(row as u32 / scale);
-                for (x, pixel) in output.iter_mut().enumerate() {
-                    let col = x as u32 / scale;
-                    *pixel = if col < 128 && mask & (1u128 << col) != 0 {
-                        255
-                    } else {
-                        0
-                    };
-                }
-            }
-            return Ok((width, 0));
+            return self.bake_unifont(key, layout, scale);
         };
         let (font_index, shear) = match face {
             OutlineFace::SansRegular => (0, false),
@@ -346,6 +327,66 @@ impl Atlas {
             }
         });
         Ok((width, left_px))
+    }
+
+    fn bake_unifont(
+        &mut self,
+        key: Key,
+        layout: GlyphLayout,
+        scale: u32,
+    ) -> Result<(u32, i32), RenderError3d> {
+        let width = layout.advance() * scale;
+        if width == 0 || width > self.page_size {
+            return Ok((width, 0));
+        }
+        let bitmap = layout
+            .unifont_bitmap()
+            .ok_or(RenderError3d::BackendFailure)?;
+        self.pixels.clear();
+        let len = width as usize * key.height as usize;
+        geometry::reserve(&mut self.pixels, len)?;
+        self.pixels.resize(len, 0);
+        let logical_height = u32::from(key.logical_height);
+        let ink_width = bitmap.width() * logical_height / bitmap.height();
+        let inset = if key.mono {
+            (logical_height - ink_width) / 2
+        } else {
+            0
+        };
+        let bold = if key.style & 1 != 0 { scale } else { 0 };
+        for (row, output) in self.pixels.chunks_exact_mut(width as usize).enumerate() {
+            if scale == 1 {
+                let mask = layout.row_mask_wide(row as u32);
+                for (x, pixel) in output.iter_mut().enumerate() {
+                    *pixel = if x < 128 && mask & (1u128 << x) != 0 {
+                        255
+                    } else {
+                        0
+                    };
+                }
+                continue;
+            }
+            let logical_row = row as u32 / scale;
+            let shear = if key.style & 2 != 0 {
+                (logical_height - 1 - logical_row) / 6
+            } else {
+                0
+            };
+            let left = (inset + shear) * scale;
+            let scaled_width = ink_width * scale;
+            let mask = bitmap.row_mask(row as u32 * bitmap.height() / key.height);
+            // A logical-pixel bold offset is a dilation so narrow native strokes stay connected.
+            let mut end = 0;
+            for x in 0..scaled_width + bold {
+                if x < scaled_width && mask & (1u16 << (x * bitmap.width() / scaled_width)) != 0 {
+                    end = x + bold + 1;
+                }
+                if x < end {
+                    output[(left + x) as usize] = 255;
+                }
+            }
+        }
+        Ok((width, 0))
     }
 }
 

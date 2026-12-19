@@ -10,10 +10,8 @@ use crate::surface::Point;
 mod fira;
 mod metrics;
 
-#[cfg(test)]
-use metrics::UnifontGlyph;
 use metrics::{selected, unifont_native_baseline, Glyph};
-pub use metrics::{GlyphLayout, MAX_TEXT_UNITS};
+pub use metrics::{GlyphLayout, UnifontGlyph, MAX_TEXT_UNITS};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextError {
