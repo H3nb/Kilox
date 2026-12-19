@@ -32,6 +32,12 @@ fn speed_scaling_and_quick_checkpoint_rewind_virtual_time() {
 
     let mut session = DesktopSession::from_runtime(runtime, false);
     let partial = session.runtime_mut().save_snapshot().unwrap();
+    session.runtime_mut().run(50_000).unwrap();
+    assert!(session.save_snapshot_bytes().is_err());
+    session.runtime_mut().request_start().unwrap();
+    assert!(session.runtime().state().is_some());
+    assert!(session.save_snapshot_bytes().is_err());
+    session.runtime_mut().restore_snapshot(&partial).unwrap();
     session.boot(50_000).expect("fixture should boot");
     let legacy = session.runtime_mut().save_snapshot().unwrap();
     let ready = session.save_snapshot_bytes().unwrap();

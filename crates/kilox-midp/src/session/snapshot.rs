@@ -369,6 +369,9 @@ impl MidletRuntime {
         phase: BootPhase,
         out: &mut Vec<u8>,
     ) -> Result<(), SnapshotError> {
+        if !phase.accepts(self.lifecycle) {
+            return Err(SnapshotError::IncompatibleBootPhase);
+        }
         self.save_engine_snapshot_into(phase.to_byte(), out)
     }
 
@@ -389,23 +392,7 @@ impl MidletRuntime {
                 }
                 None => return Err(SnapshotError::IncompatibleBootPhase),
             };
-            let consistent = match phase {
-                BootPhase::Construct => lifecycle.pending == Some(MidletOperation::Construct),
-                BootPhase::Start => {
-                    lifecycle.pending == Some(MidletOperation::Start)
-                        || (lifecycle.state == Some(MidletState::Destroyed)
-                            && lifecycle.pending
-                                == Some(MidletOperation::Destroy {
-                                    unconditional: true,
-                                })
-                            && lifecycle.notified_state.is_none())
-                }
-                BootPhase::Ready => {
-                    lifecycle.state.is_some()
-                        && lifecycle.pending != Some(MidletOperation::Construct)
-                }
-            };
-            if !consistent || !accept(phase) {
+            if !phase.accepts(lifecycle) || !accept(phase) {
                 return Err(SnapshotError::IncompatibleBootPhase);
             }
             Ok(phase)
@@ -428,6 +415,32 @@ impl MidletRuntime {
             None
         };
         let engine_tag = decode(tag, lifecycle)?;
+        let matches = |name: &[u8], descriptor: &[u8]| {
+            self.session.scheduler().staged_launch_matches(
+                &staged.scheduler,
+                name,
+                descriptor,
+                lifecycle.pending.is_none(),
+            )
+        };
+        let valid_root = match lifecycle.pending {
+            Some(MidletOperation::Construct) => matches(b"<init>", b"()V"),
+            Some(MidletOperation::Start) => matches(b"startApp", b"()V"),
+            Some(MidletOperation::Pause) => matches(b"pauseApp", b"()V"),
+            Some(MidletOperation::Destroy { .. }) => matches(b"destroyApp", b"(Z)V"),
+            None => {
+                matches(b"startApp", b"()V")
+                    || matches(b"destroyApp", b"(Z)V")
+                    || (lifecycle.state != Some(MidletState::Active)
+                        && matches(b"pauseApp", b"()V"))
+                    || (lifecycle.state == Some(MidletState::Destroyed)
+                        && matches(b"<init>", b"()V"))
+            }
+        };
+        if !valid_root {
+            return Err(SnapshotError::IncompatibleBootPhase);
+        }
+
         dec.expect_eof()?;
         self.session.commit_staged_session(staged)?;
         self.fresh = false;

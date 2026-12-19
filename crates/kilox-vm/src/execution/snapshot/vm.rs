@@ -69,6 +69,28 @@ pub struct StagedSchedulerSnapshot {
 }
 
 impl SchedulerMachine {
+    /// Checks the staged launch root against a profile callback before commit.
+    pub fn staged_launch_matches(
+        &self,
+        staged: &StagedSchedulerSnapshot,
+        name: &[u8],
+        descriptor: &[u8],
+        terminal: bool,
+    ) -> bool {
+        let Some(root) = staged.contexts.first() else {
+            return false;
+        };
+        root.terminal.is_some() == terminal
+            && self
+                .engine
+                .program
+                .methods
+                .get(root.root_method)
+                .is_some_and(|method| {
+                    method.name.as_slice() == name && method.descriptor.as_slice() == descriptor
+                })
+    }
+
     /// Deterministic structural SHA-256 digest of the prepared program layout.
     pub fn program_layout_digest(&self) -> [u8; 32] {
         self.engine.program.layout_digest()

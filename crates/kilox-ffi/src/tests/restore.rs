@@ -43,3 +43,52 @@ fn restore_reports_audio_failure_after_commit_and_recovers() {
     engine.load_state(&saved).unwrap();
     assert!(engine.take_restore_audio_warning().is_none());
 }
+
+#[test]
+fn impossible_lifecycle_preserves_live_engine_and_durable_records() {
+    let storage = MemoryStorage::default();
+    let resets = Arc::new(AtomicUsize::new(0));
+    let config = EngineConfig {
+        renderer_3d: Some(Box::new(BootRenderer(Arc::default(), resets.clone()))),
+        record_storage: Some(Box::new(storage.clone())),
+        ..EngineConfig::default()
+    };
+    let jar = include_bytes!("../../../../tests/fixtures/android-embedding.jar");
+    let mut engine = KiloxEngine::prepare_runtime(jar, None, 1, 240, 320, config).unwrap();
+    let fresh = engine.save_state().unwrap();
+    let n = fresh.len() - 4;
+    assert_eq!(&fresh[n - 6..n], &[0, 1, 0, 0, 0, 0]);
+    engine.boot(0).unwrap();
+    engine.step_frame(20_000_000).unwrap();
+    let live = engine.save_state().unwrap();
+    let records = engine.export_rms_bytes().unwrap();
+    assert_eq!(storage.load().unwrap().unwrap(), records);
+    let pixels = engine.framebuffer_argb().to_vec();
+    let clock = engine.runtime.session().timeline().now_nanos();
+    let before = resets.load(Ordering::Relaxed);
+    for (source, tail) in [
+        (&fresh, [2, 1, 0, 0, 0, 0]),
+        (&fresh, [2, 2, 0, 0, 0, 1]),
+        (&fresh, [2, 0, 0, 0, 0, 2]),
+        (&fresh, [3, 5, 0, 0, 0, 1]),
+        (&live, [2, 2, 0, 0, 0, 1]),
+        (&live, [2, 0, 1, 0, 0, 2]),
+        (&live, [3, 0, 3, 1, 0, 2]),
+        (&live, [2, 0, 2, 0, 0, 2]),
+    ] {
+        let mut bad = source.clone();
+        let n = bad.len() - 4;
+        bad[n - 6..n].copy_from_slice(&tail);
+        let crc = kilox::snapshot::crc32_ieee(&bad[..n]);
+        bad[n..].copy_from_slice(&crc.to_le_bytes());
+        assert!(engine
+            .restore_with_audio(&bad, |_| panic!("audio reset for {tail:?}"))
+            .is_err());
+        assert_eq!(engine.save_state().unwrap(), live);
+        assert_eq!(engine.runtime.session().timeline().now_nanos(), clock);
+        assert_eq!(engine.framebuffer_argb(), pixels);
+        assert_eq!(engine.export_rms_bytes().unwrap(), records);
+        assert_eq!(storage.load().unwrap().unwrap(), records);
+        assert_eq!(resets.load(Ordering::Relaxed), before);
+    }
+}

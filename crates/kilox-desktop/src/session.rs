@@ -252,12 +252,12 @@ impl DesktopSession {
 
     /// Captures an atomic binary snapshot of the entire runtime.
     pub fn save_snapshot_bytes(&mut self) -> Result<Vec<u8>, String> {
-        if self.runtime.state().is_none() {
-            return Err("cannot save before Desktop startup completes".into());
-        }
+        let phase = self.runtime.completed_boot_phase().map_err(|err| {
+            format!("cannot save during startup or lifecycle transition: {err:?}")
+        })?;
         let mut bytes = Vec::new();
         self.runtime
-            .save_frontend_snapshot_into(kilox::session::BootPhase::Ready, &mut bytes)
+            .save_frontend_snapshot_into(phase, &mut bytes)
             .map_err(|err| format!("failed to save state snapshot: {err:?}"))?;
         let now_ms = self.runtime.session().timeline().now_nanos() / 1_000_000;
         self.diagnostics.push(
