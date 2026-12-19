@@ -2,6 +2,7 @@
 //! Bounded resident text atlas with dynamic-offset batching and scale-invariant HD layout.
 
 mod atlas;
+mod unifont;
 
 use std::num::NonZeroU64;
 

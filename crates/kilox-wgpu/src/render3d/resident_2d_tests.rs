@@ -346,6 +346,71 @@ fn hd_unifont_keeps_native_strokes_inside_styled_logical_cells() {
 }
 
 #[test]
+fn hd_unifont_fractional_coverage_matches_subpixel_reference() {
+    let Some((_serial, device, queue)) = crate::tests::test_device() else {
+        return;
+    };
+    let (width, height, scale) = (16, 12, 3);
+    let unit = 0x6f22;
+    let bitmap = BitmapFont::with_appearance(12, false, 3);
+    let native = BitmapFont::unifont().glyph_layout(unit);
+    let cpu = Surface::new(width, height, 0xff00_0000).unwrap();
+    let mut gpu = WgpuRenderer3d::with_screen_scale(device.clone(), queue.clone(), scale).unwrap();
+    let published = gpu.enable_resident_screen().unwrap();
+    assert!(gpu
+        .submit_2d(
+            &cpu,
+            &DrawCommand2d::DrawText {
+                units: &[unit],
+                font: FontSpec {
+                    face: FontFace2d::System,
+                    height: 12,
+                    baseline: bitmap.baseline() as u8,
+                    bold: true,
+                    italic: true,
+                    underlined: false,
+                },
+                top_left: Point { x: 0, y: 0 },
+                clip: rect(0, 0, width, height),
+                color: 0xffff_ffff,
+            },
+        )
+        .unwrap());
+    gpu.publish(&cpu).unwrap();
+    let pixels = crate::tests::readback(&device, &queue, &published.texture().unwrap().unwrap());
+    let mut found_partial = false;
+    for y in 0..height * scale {
+        for x in 0..width * scale {
+            // At 36/16 each native pixel spans 9 quarter-pixels. Sample the
+            // entire destination pixel and test occupancy after bold and shear.
+            let shear = (11 - y / scale) / 6 * scale * 4;
+            let mut hits = 0;
+            for sub_y in y * 4..y * 4 + 4 {
+                let mask = native.row_mask(sub_y / 9);
+                for sub_x in x * 4..x * 4 + 4 {
+                    if let Some(local_x) = sub_x.checked_sub(shear) {
+                        let bold = scale * 4;
+                        if (local_x.saturating_sub(bold)..=local_x)
+                            .any(|src| src / 9 < 16 && mask & (1 << (src / 9)) != 0)
+                        {
+                            hits += 1;
+                        }
+                    }
+                }
+            }
+            found_partial |= (1..16).contains(&hits);
+            let alpha = ((hits * 255 + 8) / 16) as u8;
+            assert_eq!(
+                pixels[(y * width * scale + x) as usize],
+                [alpha, alpha, alpha, 255],
+                "pixel ({x}, {y})"
+            );
+        }
+    }
+    assert!(found_partial);
+}
+
+#[test]
 fn hd_monospace_and_italic_render_antialiased_vectors_within_clip() {
     let Some((_serial, device, queue)) = crate::tests::test_device() else {
         return;

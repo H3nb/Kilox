@@ -17,7 +17,7 @@ use super::super::composite::snapshot;
 use super::{Text, INSTANCE_BYTES, RING_STRIDE};
 
 const MIN_PAGE: u32 = 512;
-const MAX_PAGE: u32 = 2048;
+pub(super) const MAX_PAGE: u32 = 2048;
 pub(super) const PAGES: usize = 4;
 
 pub(super) fn desired_page_size(scale: u32, max_dim: u32) -> u32 {
@@ -346,46 +346,7 @@ impl Atlas {
         let len = width as usize * key.height as usize;
         geometry::reserve(&mut self.pixels, len)?;
         self.pixels.resize(len, 0);
-        let logical_height = u32::from(key.logical_height);
-        let ink_width = bitmap.width() * logical_height / bitmap.height();
-        let inset = if key.mono {
-            (logical_height - ink_width) / 2
-        } else {
-            0
-        };
-        let bold = if key.style & 1 != 0 { scale } else { 0 };
-        for (row, output) in self.pixels.chunks_exact_mut(width as usize).enumerate() {
-            if scale == 1 {
-                let mask = layout.row_mask_wide(row as u32);
-                for (x, pixel) in output.iter_mut().enumerate() {
-                    *pixel = if x < 128 && mask & (1u128 << x) != 0 {
-                        255
-                    } else {
-                        0
-                    };
-                }
-                continue;
-            }
-            let logical_row = row as u32 / scale;
-            let shear = if key.style & 2 != 0 {
-                (logical_height - 1 - logical_row) / 6
-            } else {
-                0
-            };
-            let left = (inset + shear) * scale;
-            let scaled_width = ink_width * scale;
-            let mask = bitmap.row_mask(row as u32 * bitmap.height() / key.height);
-            // A logical-pixel bold offset is a dilation so narrow native strokes stay connected.
-            let mut end = 0;
-            for x in 0..scaled_width + bold {
-                if x < scaled_width && mask & (1u16 << (x * bitmap.width() / scaled_width)) != 0 {
-                    end = x + bold + 1;
-                }
-                if x < end {
-                    output[(left + x) as usize] = 255;
-                }
-            }
-        }
+        super::unifont::rasterize(&mut self.pixels, key, layout, bitmap, scale);
         Ok((width, 0))
     }
 }
