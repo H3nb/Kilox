@@ -40,6 +40,8 @@ pub struct LifecycleException {
 /// This is not a complete AMS or MIDP API.
 pub struct MidletRuntime {
     pub(super) session: HeadlessSession,
+    // Host ownership boundary, never reopened by snapshot restore.
+    pub(super) fresh: bool,
     pub(super) lifecycle: Lifecycle,
     pub(super) fault: Option<MidletFault>,
     pub(super) lifecycle_exception: Option<LifecycleException>,
@@ -226,6 +228,7 @@ impl MidletRuntime {
             },
             fault: None,
             lifecycle_exception: None,
+            fresh: true,
         }
     }
 
@@ -302,6 +305,7 @@ impl MidletRuntime {
 
     /// Pauses VM execution independently of the MIDlet's lifecycle state.
     pub fn pause(&mut self) {
+        self.fresh = false;
         self.session.pause();
     }
 
@@ -310,6 +314,7 @@ impl MidletRuntime {
     }
 
     pub fn step(&mut self) -> Result<SchedulerStep, MidletError> {
+        self.fresh = false;
         self.check_fault()?;
         if self.session.is_paused() {
             return Ok(SchedulerStep::Paused);
@@ -332,6 +337,7 @@ impl MidletRuntime {
     }
 
     pub fn run(&mut self, budget: usize) -> Result<SchedulerRunStop, MidletError> {
+        self.fresh = false;
         self.check_fault()?;
         if self.session.is_paused() {
             return Ok(SchedulerRunStop::Paused);
@@ -348,6 +354,7 @@ impl MidletRuntime {
         elapsed_nanos: u64,
         budget: usize,
     ) -> Result<SchedulerRunStop, MidletError> {
+        self.fresh = false;
         self.check_fault()?;
         if self.finished() && !self.session.is_paused() {
             return Ok(SchedulerRunStop::Complete);

@@ -124,6 +124,20 @@ impl KiloxEngine {
         self.frame_budget = budget.max(1);
     }
 
+    /// Exports committed records in the package-bound host storage format.
+    /// A lowercase package digest plus .rms is a host filename convention.
+    pub fn export_rms_bytes(&self) -> Result<Vec<u8>, FfiError> {
+        self.runtime.export_rms_bytes().map_err(FfiError::Storage)
+    }
+
+    /// Replaces records only on a freshly prepared, unattached engine before
+    /// boot, pause or restore. Invalid imports leave current records intact.
+    pub fn import_rms_bytes(&mut self, bytes: &[u8]) -> Result<(), FfiError> {
+        self.runtime
+            .import_rms_bytes(bytes)
+            .map_err(FfiError::Storage)
+    }
+
     /// Attaches a host-provided durable RMS record storage backend.
     pub fn set_record_storage(
         &mut self,

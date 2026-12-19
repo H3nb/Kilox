@@ -251,6 +251,11 @@ fn host_configuration_is_installed_before_constructor_and_start() {
     drop(seed);
 
     let mut engine = KiloxEngine::prepare_runtime(CONFIG_JAR, None, 1, 4, 4, config).unwrap();
+    assert!(matches!(
+        engine.import_rms_bytes(&committed),
+        Err(FfiError::Storage(RecordSlotError::AlreadyAttached))
+    ));
+    assert_eq!(engine.export_rms_bytes().unwrap(), committed);
     engine.set_platform_request_policy(StartupPolicy);
     assert!(matches!(engine.step_frame(0), Err(FfiError::NotBooted)));
     assert_eq!(renders.load(Ordering::Relaxed), 0);

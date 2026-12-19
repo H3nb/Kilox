@@ -566,6 +566,22 @@ fn desktop_snapshot_exchange() {
     })
     .unwrap();
     let mut session = DesktopSession::from_runtime(runtime, false);
+    let slot = kilox::session::RecordSlot::open_with_limits(
+        &dir,
+        session.runtime().session().records().limits(),
+    )
+    .unwrap();
+    let returning = dir.join("retro").exists();
+    assert_eq!(
+        session.runtime_mut().attach_record_slot(slot).unwrap(),
+        returning
+    );
+    if returning {
+        assert_eq!(
+            session.runtime().session().records().get("launches", 1),
+            Some([2].as_slice())
+        );
+    }
     session.boot_detailed(500_000, 1234).unwrap();
     if dir.join("retro").exists() {
         for name in ["retro", "ffi"] {

@@ -31,6 +31,8 @@ pub enum RecordSlotError {
     PackageMismatch,
     AllocationFailed,
     RecordsInUse,
+    /// An import requires a fresh runtime before execution or restore.
+    NotFresh,
     AlreadyAttached,
     Records(RecordError),
 }
@@ -103,6 +105,15 @@ pub(super) fn save_to_storage(
 ) -> Result<(), RecordSlotError> {
     // Refuse to overwrite a damaged blob or a slot belonging to another package.
     load_from_storage(storage, digest, records.limits())?;
+    storage
+        .save(&encode(digest, records)?)
+        .map_err(RecordSlotError::from)
+}
+
+pub(super) fn encode(
+    digest: &[u8; 32],
+    records: &SessionRecords,
+) -> Result<Vec<u8>, RecordSlotError> {
     let mut bytes = Vec::new();
     bytes
         .try_reserve_exact(HEADER_BYTES + records.wire_len() + 4)
@@ -112,10 +123,10 @@ pub(super) fn save_to_storage(
     bytes.extend_from_slice(digest);
     records.encode_into(&mut bytes);
     bytes.extend_from_slice(&crate::crc32_ieee(&bytes).to_be_bytes());
-    storage.save(&bytes).map_err(RecordSlotError::from)
+    Ok(bytes)
 }
 
-fn decode(
+pub(super) fn decode(
     bytes: &[u8],
     digest: &[u8; 32],
     limits: RecordLimits,

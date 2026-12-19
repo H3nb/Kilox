@@ -178,6 +178,30 @@ impl MidletRuntime {
         self.session.set_renderer_3d(renderer);
     }
 
+    /// Encodes committed RMS records with their package digest and checksum.
+    pub fn export_rms_bytes(&self) -> Result<Vec<u8>, RecordSlotError> {
+        super::record_slot::encode(self.package_digest(), self.session.records())
+    }
+
+    /// Atomically seeds a fresh runtime before execution, without taking a storage lease.
+    pub fn import_rms_bytes(&mut self, bytes: &[u8]) -> Result<(), RecordSlotError> {
+        if self.session.record_storage.is_some() {
+            return Err(RecordSlotError::AlreadyAttached);
+        }
+        if self.session.scheduler.has_open_record_stores() {
+            return Err(RecordSlotError::RecordsInUse);
+        }
+        if !self.fresh {
+            return Err(RecordSlotError::NotFresh);
+        }
+        self.session.records = super::record_slot::decode(
+            bytes,
+            self.package_digest(),
+            self.session.records().limits(),
+        )?;
+        Ok(())
+    }
+
     /// Attaches a durable host record storage backend to this MIDlet session.
     pub fn attach_record_storage(
         &mut self,

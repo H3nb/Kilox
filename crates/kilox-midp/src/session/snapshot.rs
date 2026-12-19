@@ -326,6 +326,7 @@ impl MidletRuntime {
         let (lifecycle, fault) = read_midlet_tail(&mut dec)?;
         dec.expect_eof()?;
         self.session.commit_staged_session(staged)?;
+        self.fresh = false;
         self.lifecycle = lifecycle;
         self.lifecycle_exception = None;
         self.fault = fault;
@@ -421,6 +422,7 @@ impl MidletRuntime {
         let engine_tag = decode(tag, lifecycle)?;
         dec.expect_eof()?;
         self.session.commit_staged_session(staged)?;
+        self.fresh = false;
         self.lifecycle = lifecycle;
         self.lifecycle_exception = None;
         self.fault = fault;
