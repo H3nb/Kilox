@@ -415,12 +415,18 @@ impl MidletRuntime {
             None
         };
         let engine_tag = decode(tag, lifecycle)?;
-        let valid_root = self
-            .session
-            .scheduler()
-            .staged_launch_matches(&staged.scheduler, |name, descriptor, outcome| {
-                lifecycle.matches_callback(name, descriptor, outcome)
-            });
+        let valid_root = self.session.scheduler().staged_launch_matches(
+            &staged.scheduler,
+            |name, descriptor, outcome| {
+                lifecycle.matches_callback(
+                    self.session.scheduler(),
+                    &staged.scheduler,
+                    name,
+                    descriptor,
+                    outcome,
+                )
+            },
+        );
         if !valid_root {
             return Err(SnapshotError::IncompatibleBootPhase);
         }

@@ -94,3 +94,42 @@ fn impossible_lifecycle_preserves_live_engine_and_durable_records() {
         assert_eq!(resets.load(Ordering::Relaxed), before);
     }
 }
+
+#[test]
+fn destroy_runtime_exception_cannot_restore_as_a_refusal() {
+    let storage = MemoryStorage::default();
+    let prepare = || {
+        KiloxEngine::prepare_runtime_for_class(
+            include_bytes!("../../../../tests/fixtures/midlet-faults.jar"),
+            b"MidletDestroyFaultProof",
+            16,
+            24,
+            EngineConfig::default(),
+        )
+        .unwrap()
+    };
+    let mut source = prepare();
+    source.boot(0).unwrap();
+    source.request_midlet_destroy(true).unwrap();
+    assert_eq!(source.step_frame(0).unwrap().state, EngineState::Destroyed);
+    let saved = source.save_state().unwrap();
+    let mut target = prepare();
+    target
+        .set_record_storage(Box::new(storage.clone()))
+        .unwrap();
+    let before = target.save_state().unwrap();
+    let n = saved.len() - 4;
+    assert_eq!(&saved[n - 6..n], &[3, 0, 0, 0, 0, 2]);
+    for state in [1, 2] {
+        let mut bad = saved.clone();
+        bad[n - 6] = state;
+        let crc = kilox::snapshot::crc32_ieee(&bad[..n]);
+        bad[n..].copy_from_slice(&crc.to_le_bytes());
+        assert!(target.load_state(&bad).is_err());
+        assert_eq!(target.save_state().unwrap(), before);
+        assert!(storage.load().unwrap().is_none());
+    }
+    target.load_state(&saved).unwrap();
+    assert_eq!(target.step_frame(0).unwrap().state, EngineState::Destroyed);
+    assert!(target.request_midlet_pause().is_err());
+}

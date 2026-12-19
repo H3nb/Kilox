@@ -222,7 +222,14 @@ fn self_pause_during_conditional_destroy_survives_refusal_and_retry() {
     assert_eq!(source.state(), Some(MidletState::Paused));
     assert!(source.resume_requested());
     assert_eq!(field(&source, b"trace"), 14);
-    let mut target = source;
+    let mut bytes = Vec::new();
+    source
+        .save_frontend_snapshot_into(kilox::session::BootPhase::Ready, &mut bytes)
+        .unwrap();
+    let mut target = open(class);
+    target.restore_frontend_snapshot(&bytes, |_| true).unwrap();
+    assert_eq!(target.state(), Some(MidletState::Paused));
+    assert!(target.resume_requested());
     target.request_start().unwrap();
     assert!(!target.resume_requested());
     finish(&mut target);

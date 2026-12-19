@@ -10,10 +10,10 @@ use std::collections::{BTreeMap, VecDeque};
 
 use super::objects::{write_class_id, write_heap, write_opt_object_id, write_value, RestoredHeap};
 use crate::execution::vm::{
-    class_init, CallSiteIc, ExecutionError, HostBindingState, IntFrame, MachineOutcome,
-    MonitorRecord, ObjectId, ProfileSnapshotSection, SchedulerBlock, SchedulerContext,
-    SchedulerFailure, SchedulerMachine, SnapshotEncodeContext, StagedProfileSnapshot, ThreadStack,
-    Value,
+    class_init, heap_object, CallSiteIc, ClassId, ExecutionError, HostBindingState, IntFrame,
+    MachineOutcome, MonitorRecord, ObjectId, ProfileSnapshotSection, SchedulerBlock,
+    SchedulerContext, SchedulerFailure, SchedulerMachine, SnapshotEncodeContext,
+    StagedProfileSnapshot, ThreadStack, Value,
 };
 use crate::snapshot::{
     Decoder, Encoder, SnapshotError, SNAPSHOT_SCHEMA_VERSION, VM_SNAPSHOT_MAGIC,
@@ -66,6 +66,13 @@ pub struct StagedSchedulerSnapshot {
     ui_foreground_override: Option<bool>,
     failure: Option<SchedulerFailure>,
     executed_steps: u64,
+}
+
+impl StagedSchedulerSnapshot {
+    /// Resolves a profile exception against the candidate heap before installation.
+    pub fn object_class(&self, id: ObjectId) -> Option<ClassId> {
+        heap_object(&self.heap.heap, id).map(|object| object.class)
+    }
 }
 
 impl SchedulerMachine {

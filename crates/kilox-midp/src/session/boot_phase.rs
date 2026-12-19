@@ -82,17 +82,43 @@ impl MidletRuntime {
     }
 }
 
+use crate::profile::{extensions::MidpClassLookupExt, midp_profile::MidpClass};
+use kilox_vm::execution::vm::ClassId;
+use kilox_vm::execution::{SchedulerMachine, SchedulerTerminalOutcome, StagedSchedulerSnapshot};
+
 impl Lifecycle {
     pub(super) fn matches_callback(
         self,
+        scheduler: &SchedulerMachine,
+        staged: &StagedSchedulerSnapshot,
         name: &[u8],
         descriptor: &[u8],
-        outcome: Option<crate::execution::SchedulerTerminalOutcome>,
+        outcome: Option<SchedulerTerminalOutcome>,
     ) -> bool {
         use crate::execution::SchedulerTerminalOutcome::{ReturnedVoid, Uncaught};
         use MidletOperation::{Construct, Destroy, Pause, Start};
         use MidletState::{Active, Destroyed, Paused};
         let ended = self.notified_state == Some(Destroyed);
+        let (runtime, refusal) = if let Some(Uncaught(id)) = outcome {
+            let Some(class) = staged.object_class(id) else {
+                return false;
+            };
+            let env = &scheduler.engine.program.class_environment;
+            if !env.is_throwable(class) {
+                return false;
+            }
+            (
+                env.is_class_assignable(class, ClassId::RuntimeException),
+                env.is_class_assignable(
+                    class,
+                    scheduler
+                        .engine
+                        .midp_id(MidpClass::MidletStateChangeException),
+                ),
+            )
+        } else {
+            (false, false)
+        };
         match (name, descriptor, self.pending, outcome) {
             (b"<init>", b"()V", Some(Construct), None)
             | (b"startApp", b"()V", Some(Start), None)
@@ -103,13 +129,17 @@ impl Lifecycle {
             (b"startApp", b"()V", None, Some(ReturnedVoid)) => {
                 self.state == Some(Active) || self.notified_state.is_some()
             }
-            (b"startApp" | b"pauseApp", b"()V", None, Some(Uncaught(_))) => {
-                self.state == Some(Paused) || ended
+            (b"startApp", b"()V", None, Some(Uncaught(_))) => {
+                refusal && (self.state == Some(Paused) || ended) || runtime && ended
             }
+            (b"pauseApp", b"()V", None, Some(Uncaught(_))) => runtime && ended,
             (b"pauseApp", b"()V", None, Some(ReturnedVoid)) => self.state == Some(Paused) || ended,
             (b"destroyApp", b"(Z)V", None, Some(ReturnedVoid)) => self.state == Some(Destroyed),
-            // Conditional refusal can retain either prior state.
-            (b"destroyApp", b"(Z)V", None, Some(Uncaught(_))) => true,
+            // v4 drops the unconditional flag on completion. Only a refusal
+            // can preserve the prior state, never a RuntimeException.
+            (b"destroyApp", b"(Z)V", None, Some(Uncaught(_))) => {
+                refusal || runtime && self.state == Some(Destroyed)
+            }
             _ => false,
         }
     }
