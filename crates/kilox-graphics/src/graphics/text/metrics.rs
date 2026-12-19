@@ -14,7 +14,14 @@ const UNIFONT_ZLIB: &[u8] = include_bytes!(concat!(
 ));
 static EMPTY_ROWS: [u8; RECORD_BYTES - 1] = [0; RECORD_BYTES - 1];
 
+#[cfg(test)]
+std::thread_local! {
+    static UNIFONT_ACCESSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 fn unifont_data() -> &'static [u8] {
+    #[cfg(test)]
+    UNIFONT_ACCESSED.set(true);
     static UNIFONT: OnceLock<Box<[u8]>> = OnceLock::new();
     UNIFONT
         .get_or_init(|| {
@@ -301,27 +308,22 @@ impl BitmapFont {
     }
 
     pub(super) fn resolve_glyph(self, unit: u16) -> (u16, Glyph) {
+        let unit = match unit {
+            0..=0x1f | 0x7f..=0x9f | 0xd800..=0xdfff => 0xfffd,
+            _ => unit,
+        };
+        if let Some(glyph) = self.fira.and_then(|strike| strike.glyph(unit)) {
+            return (unit, Glyph::Fira(glyph));
+        }
+
+        // Only a Fira miss needs the compressed Unifont table.
         let data = unifont_data();
         let replacement = unifont_replacement();
-        let unit =
-            if unit <= 0x1f || (0x7f..=0x9f).contains(&unit) || (0xd800..=0xdfff).contains(&unit) {
-                replacement
-            } else {
-                unit
-            };
-        if let Some(strike) = self.fira {
-            if let Some(glyph) = strike.glyph(unit) {
-                return (unit, Glyph::Fira(glyph));
-            }
-            let offset = HEADER_BYTES + usize::from(unit) * RECORD_BYTES;
-            if data.get(offset).copied().unwrap_or(0) == 0 {
-                if let Some(glyph) = strike.glyph(replacement) {
-                    return (replacement, Glyph::Fira(glyph));
-                }
-            }
-        }
         let offset = HEADER_BYTES + usize::from(unit) * RECORD_BYTES;
         let unit = if data.get(offset).copied().unwrap_or(0) == 0 {
+            if let Some(glyph) = self.fira.and_then(|strike| strike.glyph(replacement)) {
+                return (replacement, Glyph::Fira(glyph));
+            }
             replacement
         } else {
             unit
@@ -351,4 +353,37 @@ pub(super) fn selected(units: &[u16], offset: i32, length: i32) -> Result<&[u16]
     let count = usize::try_from(length).map_err(|_| TextError::InvalidRange)?;
     let end = start.checked_add(count).ok_or(TextError::InvalidRange)?;
     units.get(start..end).ok_or(TextError::InvalidRange)
+}
+
+#[test]
+fn fira_measurement_and_masks_defer_unifont_until_a_miss() {
+    // Track this thread's requests even if a parallel test warmed the global cache.
+    UNIFONT_ACCESSED.set(false);
+    for mono in [false, true] {
+        let font = BitmapFont::with_appearance(12, mono, 0);
+        let a = u16::from(b'A');
+        let glyph = font.glyph_layout(a);
+        assert!(glyph.outline_face().is_some());
+        assert_eq!(font.measure(&[a]), Ok(glyph.advance()));
+        assert!((0..font.height()).any(|row| glyph.row_mask_wide(row) != 0));
+    }
+    assert!(!UNIFONT_ACCESSED.get());
+
+    let font = BitmapFont::with_appearance(12, false, 0);
+    let han = font.glyph_layout(0x6f22);
+    assert!(UNIFONT_ACCESSED.get());
+    assert_eq!(han.code_unit(), 0x6f22);
+    assert!(han.outline_face().is_none());
+    assert!((0..font.height()).any(|row| han.row_mask_wide(row) != 0));
+    for font in [font, BitmapFont::unifont()] {
+        let replacement = font.glyph_layout(0xfffd);
+        for unit in [9, 0x80, 0xd800, 0xffff] {
+            let glyph = font.glyph_layout(unit);
+            assert_eq!(glyph.code_unit(), 0xfffd);
+            assert_eq!(glyph.advance(), replacement.advance());
+            for row in 0..font.height() {
+                assert_eq!(glyph.row_mask_wide(row), replacement.row_mask_wide(row));
+            }
+        }
+    }
 }
