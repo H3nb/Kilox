@@ -1,4 +1,5 @@
 /target
+/examples/rust-sdk/target/
 __pycache__/
 *.pyc/
 *.swp

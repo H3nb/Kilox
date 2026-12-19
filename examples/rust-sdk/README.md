@@ -1,0 +1,36 @@
+# Kilox Rust embedding example
+
+Run from the repository root with Rust 1.95 or newer.
+
+```sh
+cargo run --locked --manifest-path examples/rust-sdk/Cargo.toml
+cargo run --locked --manifest-path examples/rust-sdk/Cargo.toml --no-default-features
+python tools/verify.py --only sdk2
+```
+
+This [independent Cargo project](Cargo.toml) uses a single local path dependency on `../../crates/kilox-ffi`. The [headless example](src/main.rs) drives a clean-room MIDlet with a simulated clock. The [integration test](tests/embedding.rs) checks input, pixels, PCM and checkpoints. The fixture belongs to this checkout. For a separate app, pass your own JAR bytes and adjust the dependency path. Registry distribution has not been tested.
+
+## Run a session
+
+1. Call `KiloxPackage::inspect(jar, jad)` for a library view. Missing standalone identity fields return `None`. Entries start at 1 and stop at the first gap. Inspection rejects malformed entries in that sequence. It checks metadata without preparing classes or proving playability. For custom archive budgets use `inspect_with_limits` and pass the same limits at startup. Request encoded icons with `read_icon(jar, number, max_bytes)`. Also bound image dimensions in your decoder.
+2. Start with `EngineConfig::default()`, choose a device profile and install only permitted services. Pass it to `KiloxEngine::prepare_runtime` with the original bytes and selected number. Keep one owner. You can move the engine between threads and must serialize access. Keep UI and audio devices outside the engine. Use `capabilities()` to check the effective profile, codec features and current attachments. A transport may refuse a request even when installed.
+3. Submit input in logical coordinates and call `advance(elapsed_ns)` once per host tick. Use elapsed monotonic time in a real host. During startup, constructor and first activation have separate budgets. `is_booting()` stays true through waits even when the MIDlet reports Active. Return to the host on `Quiescent` or `BudgetExhausted`. The tick finishing startup does not spend a frame budget. Hosts needing explicit phases may still use `boot` followed by `step_frame`. Never submit the same elapsed interval twice.
+4. Use `logical_size()` or the tick dimensions for layout. With GPU residency, tick dimensions now remain logical while `framebuffer_dimensions()` can return (0, 0). Check `framebuffer_surface()` before uploading pixels. Borrowed row-major `0xAARRGGBB` words are valid until the next mutable call. Use a host renderer for resident frames.
+5. Schedule stereo i16 pulls at `audio_sample_rate()`, default 44,100 Hz. Requests are clamped to 8,000–192,000 Hz, including a new upper bound. Preserve fractional sample credit when pacing video and audio at different rates. The return value counts stereo frames. Supply an even buffer length and queue the returned samples on the host. `has_active_audio` can be true during silence. The example uses a generated tone.
+6. `pause()` suspends emulation. `request_midlet_pause()` and `request_midlet_start()` schedule guest hooks and need further ticks. To shut down, resume emulation if paused, finish any pending activation, request unconditional destruction and drive until `is_finished()` or a host deadline. A destroyed state can still have cleanup pending. Stop device delivery before dropping the engine.
+
+## Persistence and failures
+
+Attach a `RecordStorage` before startup or import a package-bound RMS image into a fresh unattached engine. Export committed data using `export_rms_bytes()`. Use `package_digest()` as the JAR identity. Checkpoints from `save_state()` include guest execution and require compatible program layout and geometry. A rejected `load_state()` leaves the session and durable RMS unchanged. Successful restore replaces RMS too. Inspect `take_restore_audio_warning()` after success and discard any pre-restore PCM queued by the host.
+
+Branch on `FfiError::kind()` and keep the original typed cause. Handle future variants with a fallback. Correct invalid input or lifecycle ordering before retrying. For a host or storage error check permissions, attachments and backend status. Reduce work on a limit error. Guest faults require restoring a valid checkpoint or replacing the engine. Audio reporting can fail after a tick made progress, so avoid replaying elapsed time blindly. See [recovery guidance by category](../../crates/kilox-ffi/src/error.rs).
+
+## Verified scope
+
+| Target | Features | Evidence |
+|---|---|---|
+| Windows x86-64 MSVC | Default and defaults disabled | Headless execution and external integration test |
+| Android ARM64 | Default | Cargo cross-check only |
+| wasm32-unknown-unknown | Defaults disabled | Cargo cross-check only |
+
+Default features enable AAC and bundle a SoundFont. Neither configuration selects a MIDI bank automatically. Set `config.sound_bank` before preparation. `SoundBank::builtin()` requires the bundled feature and custom SF2 import requires unwind support. The example forwards the facade defaults through its own `default` feature. Mobile device behavior, browser presentation, foreign-language bindings and registry packaging are outside these checks.

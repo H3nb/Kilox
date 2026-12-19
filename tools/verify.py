@@ -8,7 +8,7 @@ Usage:
     python tools/verify.py --only a,b,c    # Run specific checks by name
 
 Available checks:
-    classlib, file-sizes, licenses, links, fmt, clippy, isolated, cross, doc, tests
+    classlib, file-sizes, licenses, links, fmt, clippy, isolated, cross, doc, tests, sdk1, sdk2
 """
 
 from __future__ import annotations
@@ -464,6 +464,13 @@ def check_sdk1() -> None:
                            "KILOX_PROBE_PANIC": strategy})
 
 
+def check_sdk2() -> None:
+    manifest = ["--manifest-path", "examples/rust-sdk/Cargo.toml"]
+    run_cmd(["cargo", "fmt", *manifest, "--", "--check"])
+    for features in ([], ["--no-default-features"]):
+        run_cmd(["cargo", "test", "--locked", *manifest, *features, "--test", "embedding"])
+
+
 def check_fast_tests() -> None:
     run_cmd(
         [
@@ -507,6 +514,7 @@ CHECKS = {
     "doc": check_doc,
     "tests": check_tests,
     "sdk1": check_sdk1,
+    "sdk2": check_sdk2,
     "fast-tests": check_fast_tests,
 }
 
@@ -523,6 +531,7 @@ FULL_SEQUENCE = (
     "doc",
     "tests",
     "sdk1",
+    "sdk2",
 )
 
 

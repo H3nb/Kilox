@@ -1,0 +1,18 @@
+[package]
+name = "kilox-sdk-example"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+# Keep this consumer independent of workspace dependency and feature unification.
+[workspace]
+
+[features]
+default = ["kilox-ffi/default"]
+
+[dependencies]
+kilox-ffi = { path = "../../crates/kilox-ffi", default-features = false }
+
+[profile.test]
+debug = 0

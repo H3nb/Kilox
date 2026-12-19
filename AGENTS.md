@@ -85,7 +85,8 @@ python tools/verify.py --fast
 
 # Mandatory full CI-equivalent gate before closing the stage or standalone assignment:
 # (classlib reproducibility, file-sizes, SPDX licenses, doc links, fmt, clippy,
-#  isolated feature builds, wasm32 + aarch64-linux-android checks, cargo doc, workspace tests)
+#  isolated feature builds, wasm32 + aarch64-linux-android checks, cargo doc, workspace tests,
+#  SDK1 exchange/SF2 probes and the standalone SDK2 consumer in both feature modes)
 python tools/verify.py --full
 ```
 
