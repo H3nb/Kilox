@@ -6,7 +6,7 @@
 
 **Kilox** is an experimental, clean-room, host-neutral **Java ME (CLDC 1.1 / MIDP 2.0–2.1) virtual machine** written in Rust.
 
-It is architected as a deterministic, memory-safe VM core (`#![forbid(unsafe_code)]` across all core crates) that powers **Desktop, Android, Libretro/RetroArch, CLI, and WebAssembly-ready FFI** frontends from one shared runtime.
+It is architected as a deterministic, memory-safe VM core (`#![forbid(unsafe_code)]` across all core crates) that powers **Desktop, Libretro/RetroArch, CLI, and WebAssembly-ready FFI** frontends from one shared runtime.
 
 ---
 
@@ -17,11 +17,13 @@ It is architected as a deterministic, memory-safe VM core (`#![forbid(unsafe_cod
 - **Audio & Media (`kilox-audio`):** Buffered mixer with nonblocking callback reads (try_lock) with built-in lossless AOSP SONiVOX GM SoundBank + custom SoundFont SF2 MIDI synthesis (`rustysynth`), real-time `MIDIControl`, WAV/PCM, AMR-NB, MP3, optional AAC, iMelody, SMAF, and JSR-135 tone sequences.
 - **Vendor Extensions & Device Profiles:** Configurable profiles (`k800i`, `generic`, `nokia-s40`, `nokia-touch`, `siemens`) including **Nokia UI 1.0–2.0 (non-OS)**, `DirectGraphics`, multi-touch, and gesture recognition.
 - **Modern Save/Load State & Developer Workbench:** Atomic binary snapshots (`KiloxEngine::save_state` / `load_state` & Libretro `retro_serialize`), default `egui` + `wgpu` desktop GUI (Library, Player, Save Slots, Dev Console, Heap Inspector / Value Scanner / RAM Watch, Visual Batch Sweep), deterministic TAS replay, `--trace`, `diagnose`, `audit`, and parallel `sweep`.
-- **Cross-Platform Embedding:** Owned `'static + Send`, zero-`std::fs` `KiloxEngine` (`kilox-ffi`), ARM64 **Android** JNI + Vulkan adapter (`kilox-android`), and **Libretro** C ABI core (`kilox-libretro`).
+- **Cross-Platform Embedding:** Owned `'static + Send`, zero-`std::fs` `KiloxEngine` (`kilox-ffi`), ARM64 Android cross-checks, and **Libretro** C ABI core (`kilox-libretro`).
 
 ---
 
-## Workspace Architecture (13 Crates)
+The Android Player will be developed separately against a future `kilox-ffi` API. This workspace provides no Kotlin binding or APK build.
+
+## Workspace Architecture (12 Crates)
 
 | Crate / Directory | Role |
 | --- | --- |
@@ -36,7 +38,6 @@ It is architected as a deterministic, memory-safe VM core (`#![forbid(unsafe_cod
 | `kilox-wgpu` | Optional WGSL presentation and scalable HD 2D/3D GPU backend |
 | `kilox-desktop` | Interactive `egui` + `wgpu` desktop GUI, CLI runner, `diagnose`, `audit`, and parallel `sweep` |
 | `kilox-libretro` | Libretro C ABI v1 core with video, audio, input, RMS, SoundFont, and `retro_serialize` |
-| `kilox-android` | Single-owner Android JNI boundary and app-private RMS adapter (paired with [`android/`](android/README.md)) |
 | `kilox` (`src/lib.rs`) | Thin root facade re-exporting core workspace crates |
 | `classlib/` | Clean-room Java sources built reproducibly into `cldc`, `midp`, and `shared-3d` JARs |
 
@@ -91,7 +92,7 @@ Replay v2 seeds the guest clock before construction. Use the same JAR, effective
 - **Device Profiles:** `--device k800i|generic|nokia-s40|nokia-touch|siemens` (default: `k800i`).
 - **Renderers:** Defaults to `--renderer software --3d software`. Combining `--renderer gpu --3d gpu` presents the composited HD frame directly without per-frame readbacks; `--3d-scale N` above `1` also enables native HD 2D shapes and text on the resident screen.
 - **Embedding & RMS:** `kilox` and `kilox-midp` default to host-supplied `RecordStorage` with zero `std::fs`; enable feature `fs` for disk-backed `RecordSlot`.
-- **Android & Libretro Guides:** See [android/README.md](android/README.md) and [crates/kilox-libretro/README.md](crates/kilox-libretro/README.md).
+- **Libretro guide:** See [crates/kilox-libretro/README.md](crates/kilox-libretro/README.md).
 
 ---
 

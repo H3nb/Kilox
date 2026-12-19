@@ -12,7 +12,7 @@
 - [ ] `cargo fmt --all -- --check`
 - [ ] `cargo clippy --locked --workspace --all-targets -- -D warnings`
 - [ ] `cargo check --locked --target wasm32-unknown-unknown -p kilox-ffi --no-default-features`
-- [ ] `cargo check --locked --target aarch64-linux-android -p kilox-android`
+- [ ] `cargo check --locked --target aarch64-linux-android -p kilox-ffi -p kilox-libretro`
 - [ ] `cargo test --locked --workspace --no-fail-fast`
 
 ## Clean-Room & Licensing Checklist

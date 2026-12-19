@@ -167,7 +167,7 @@ Set `KILOX_VRAM_STEP=1` to wait for Enter after each GPU completion. For each pr
 
 ## 6. Audio Mixer Pull Latency (`44.1 kHz` Stereo `f32`)
 
-Active mix of 4 resampled PCM voices (8 kHz, 11.025 kHz pitch-shifted, 22.05 kHz pitch-shifted, 44.1 kHz) plus 1 looping MP3 voice (`sine-440.mp3`). Buffered mode refills compressed rings outside the audio callback timing window, matching real-time `cpal`/Android/Libretro callbacks.
+Active mix of 4 resampled PCM voices (8 kHz, 11.025 kHz pitch-shifted, 22.05 kHz pitch-shifted, 44.1 kHz) plus 1 looping MP3 voice (`sine-440.mp3`). Buffered mode refills compressed rings outside the audio callback timing window, matching real-time `cpal`/Libretro callbacks.
 
 | Mixer Mode & Block | Warmup / N | Real-Time Budget (ms) | Median (us) | Mean (us) | p95 (us) | Max (us) | CV% | % Budget (p95) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -217,4 +217,4 @@ Measured on Windows 11 x64, Ryzen 7 7445HS, Python 3.14.4 and zlib 1.3.1.zlib-ng
 - **OS jitter on Windows:** Occasional scheduler preemption spikes appear in `Max` and `CV%` for sub-millisecond workloads (e.g., `256-frame` audio/MIDI pulls and bounded GC churn); use **median** and **p95** for regression comparisons.
 - **Software vs GPU 1x in `hd_screen_frame_cost`:** After `S3a`–`S3c`, software 1x (`0.791 ms`) is slightly faster than GPU 1x (`0.845 ms`) on this 8-draw logical workload because `hd_screen_frame_cost` resolves the GPU framebuffer back to CPU memory each frame; on the direct GPU presentation path (0 readbacks), GPU 1x drops to `0.305 ms` and GPU 4x (`960x1280`) runs at `0.658 ms`.
 - **Individual GC pause measurement:** Per-collection safepoint pauses are timed across single-step `SchedulerStep::GarbageCollected` returns (adding ~15 ns of host dispatch overhead, negligible vs 26–116 us sweep duration).
-- **Platform scope:** Numbers above reflect Windows x86_64 + RTX 4050 Vulkan; Android ARM64 hardware smoke methodology is documented in [android/README.md](../android/README.md).
+- **Platform scope:** Numbers above reflect Windows x86_64 + RTX 4050 Vulkan.

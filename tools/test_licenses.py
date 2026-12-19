@@ -66,7 +66,6 @@ class LicenseTests(unittest.TestCase):
             "tools/generate_libretro_overlay.py": gpl,
             "crates/kilox-libretro/tests/release_smoke.py": mpl,
             "crates/kilox-ffi/examples/bench_baseline.rs": gpl,
-            "android/app/src/main/java/org/kilox/android/NativeEngine.kt": mpl,
             "examples/demo.rs": "MIT",
         }
         meta = {"workspace_members": [], "packages": [], "resolve": {"nodes": []}}

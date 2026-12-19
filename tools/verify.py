@@ -58,7 +58,6 @@ ACTIVE_MARKDOWN_DOCS: tuple[str, ...] = (
     "README.md",
     "CONTRIBUTING.md",
     "crates/kilox-libretro/README.md",
-    "android/README.md",
 )
 
 
@@ -197,14 +196,12 @@ def project_license_errors(meta: dict) -> list[str]:
     mpl, gpl = "MPL-2.0", "GPL-3.0-only"
     sources = {
         "src/**/*.rs": mpl, "classlib/**/*.java": mpl, "examples/**/*.rs": "MIT",
-        "android/app/src/**/*.kt": gpl, "android/smoke.py": gpl,
-        "android/*.kts": gpl, "android/app/*.kts": gpl, "tools/**/*.py": gpl,
+        "tools/**/*.py": gpl,
         "tests/**/*.py": gpl, "tests/**/*.rs": gpl,
         "crates/kilox-libretro/overlays/**/*.cfg": mpl,
         "crates/kilox-libretro/kilox_libretro.info": mpl,
     }
     exceptions = {
-        "android/app/src/main/java/org/kilox/android/NativeEngine.kt": mpl,
         "crates/kilox-ffi/examples/bench_baseline.rs": gpl,
     }
     for crate in (ROOT / "crates").glob("*"):
@@ -431,7 +428,9 @@ def check_cross() -> None:
             "--target",
             "aarch64-linux-android",
             "-p",
-            "kilox-android",
+            "kilox-ffi",
+            "-p",
+            "kilox-libretro",
         ]
     )
 

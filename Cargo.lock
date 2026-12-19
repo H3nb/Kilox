@@ -1238,19 +1238,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kilox-android"
-version = "0.1.0"
-dependencies = [
- "jni",
- "kilox-audio",
- "kilox-ffi",
- "kilox-host",
- "kilox-wgpu",
- "pollster",
- "raw-window-handle",
-]
-
-[[package]]
 name = "kilox-audio"
 version = "0.1.0"
 dependencies = [

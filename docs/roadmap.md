@@ -12,7 +12,7 @@ Development is organized around concrete, observable milestones. Use the [AI exe
 - Built `crates/kilox-desktop` with `egui` + `winit`/`wgpu` GUI (Library, Player, Dev Workbench, RAM Watch, Visual Sweep) and headless `--no-default-features` CLI (`--smoke-ticks`, `diagnose`, `audit`, `sweep`).
 
 ## Phase 3 — Modular Workspace & Monolith Split (Done)
-- Extracted `kilox-classfile`, `kilox-host`, `kilox-graphics`, `kilox-3d`, `kilox-audio`, `kilox-vm`, `kilox-midp`, `kilox-ffi`, `kilox-wgpu`, `kilox-android`, and `kilox-libretro` with `#![forbid(unsafe_code)]` across all core crates.
+- Extracted `kilox-classfile`, `kilox-host`, `kilox-graphics`, `kilox-3d`, `kilox-audio`, `kilox-vm`, `kilox-midp`, `kilox-ffi`, `kilox-wgpu`, and `kilox-libretro` with `#![forbid(unsafe_code)]` across all core crates.
 
 ## Phase 4 — Scalable Runtime: `classlib/` Java + `NativeRegistry` (Done)
 - Built reproducible split profile JARs (`cldc`, `midp`, `shared-3d`) via `tools/build_classlib.py` and generic `Op::NativeCall` dispatch with compiler-exhaustive GC pre-flight budgets.
@@ -24,9 +24,9 @@ Development is organized around concrete, observable milestones. Use the [AI exe
   - Durable RMS saves (`RecordStorage` / `RecordSlot`) and host-neutral audio (`kilox-audio`: built-in AOSP SONiVOX GM SoundBank + SF2 MIDI, WAV, MP3, AMR-NB, optional AAC, iMelody, SMAF, JSR-135 `MetaDataControl` & `StopTimeControl`).
   - Shared `kilox-3d` software rasterizer powering JSR-184 M3G 1.1, JSR-239 OpenGL ES 1.1/EGL, and Mascot Capsule Micro3D V3 (full packed MBAC v5 + MTRA v4/v5).
   - Clean-room `classlib/src/` migration for `StringBuffer`, `java.io` streams, `Timer`, `RecordEnumeration`, all high-level LCDUI widgets, Nokia UI 1.0–2.0 (non-OS, `DirectGraphics`, `DeviceFeedback`, `HostClipboard`, multi-touch, and gestures), Vodafone v10 Sound (`com.vodafone.v10.sound.*`), Siemens Audio/Feedback (`MelodyComposer`/`Melody`/`Light`/`Vibrator`), and sandboxed JSR-75 `FileConnection` (`VirtualFileSystem: Send` + deterministic `MemoryVfs`).
-  - Owned `'static + Send` `kilox-ffi` embedding facade (`wasm32`-clean), ARM64 Android JNI + Vulkan host (validated on hardware), Libretro C ABI core (Core Options v2, touch overlays, rumble, rotation), and atomic binary save/load state (`kilox-vm/src/snapshot.rs` + `retro_serialize`).
+  - Owned `'static + Send` `kilox-ffi` embedding facade (`wasm32`-clean), ARM64 Android cross-checks for FFI and Libretro, Libretro C ABI core (Core Options v2, touch overlays, rumble, rotation), and atomic binary save/load state (`kilox-vm/src/snapshot.rs` + `retro_serialize`).
   - SOTA Performance & Maintainability Track (`S1`–`S6e`): ThinLTO release/dist profiles, 3-state `SurfaceAlpha` + SWAR 2D, modular tile/fixed-point `kilox-3d`, batched/zero-copy `kilox-wgpu` 2D/3D, wait-free SPSC `ReadyPcm` + `MidiSynthConfig`, and `RegOp` register-tier VM ([docs/benchmarks.md](benchmarks.md)).
 - **Next:** On-demand catalog/frontend APIs (`P4.1`, `P4.2b`, `P4.5b`) as needed, and new CLDC profiles (`P5.4` DoJa/WIPI-Java) once MIDP matures.
 
 ## Phase 6 — Optional Host GPU Backend (Done / Ongoing Polish)
-- Shipped `kilox-wgpu` for WGSL presentation (nearest/linear, CRT), native/HD 3D and 2D vector/Fira text rasterization (up to 16× with SSAA mipmaps and HD offscreen pool), and validated Vulkan surface lifecycle on desktop and Android.
+- Shipped `kilox-wgpu` for WGSL presentation (nearest/linear, CRT), native/HD 3D and 2D vector/Fira text rasterization (up to 16× with SSAA mipmaps and HD offscreen pool), and validated Vulkan surface lifecycle on desktop.
