@@ -24,6 +24,7 @@ pub struct KiloxEngine {
     boot_budget: usize,
     frame_budget: usize,
     sample_rate_hz: u32,
+    custom_renderer_3d: bool,
     audio_players: Vec<HostObjectHandle>,
     paused_audio_failures: Vec<PlaybackFailure>,
     boot_phase: BootPhase,
@@ -177,7 +178,7 @@ impl KiloxEngine {
 
     fn finish_tick(&mut self, execution: crate::RunStatus) -> Result<FrameStep, FfiError> {
         let has_active_audio = self.sync_audio()?;
-        let (width, height) = self.framebuffer_dimensions();
+        let (width, height) = self.logical_size();
         Ok(FrameStep {
             state: EngineState::from(self.runtime.state()),
             execution,
@@ -300,7 +301,31 @@ impl KiloxEngine {
         self.runtime.session().presented_surface()
     }
 
-    /// Returns the logical framebuffer `(width, height)` in pixels.
+    /// Guest display dimensions even while pixels are resident on the GPU.
+    pub fn logical_size(&self) -> (u32, u32) {
+        self.runtime.session().surface().dimensions()
+    }
+
+    /// Effective stereo output rate after clamping to 8,000..=192,000 Hz.
+    pub fn audio_sample_rate(&self) -> u32 {
+        self.sample_rate_hz
+    }
+
+    /// Reports host attachments and selected features without triggering a readback.
+    pub fn capabilities(&self) -> crate::Capabilities {
+        crate::Capabilities {
+            device_profile: self.runtime.device_profile(),
+            aac: cfg!(feature = "aac"),
+            bundled_soundfont: cfg!(feature = "default-soundfont"),
+            sound_bank_selected: self.mixer.has_sound_bank(),
+            custom_renderer_3d: self.custom_renderer_3d,
+            cpu_frame_available: self.framebuffer_surface().is_some(),
+            services: self.runtime.session().host_services(),
+        }
+    }
+
+    /// CPU frame dimensions, or (0, 0) when unavailable. Use [Self::logical_size]
+    /// for layout and input mapping.
     pub fn framebuffer_dimensions(&self) -> (u32, u32) {
         self.runtime
             .session()

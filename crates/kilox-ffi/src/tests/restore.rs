@@ -6,7 +6,11 @@ fn restore_reports_audio_failure_after_commit_and_recovers() {
     let storage = MemoryStorage::default();
     let resets = Arc::new(AtomicUsize::new(0));
     let config = EngineConfig {
-        renderer_3d: Some(Box::new(BootRenderer(Arc::default(), resets.clone()))),
+        renderer_3d: Some(Box::new(BootRenderer(
+            Arc::default(),
+            resets.clone(),
+            false,
+        ))),
         record_storage: Some(Box::new(storage.clone())),
         sound_bank: Some(SoundBank::from_bytes(SOUNDFONT).unwrap()),
         ..EngineConfig::default()
@@ -49,7 +53,11 @@ fn impossible_lifecycle_preserves_live_engine_and_durable_records() {
     let storage = MemoryStorage::default();
     let resets = Arc::new(AtomicUsize::new(0));
     let config = EngineConfig {
-        renderer_3d: Some(Box::new(BootRenderer(Arc::default(), resets.clone()))),
+        renderer_3d: Some(Box::new(BootRenderer(
+            Arc::default(),
+            resets.clone(),
+            false,
+        ))),
         record_storage: Some(Box::new(storage.clone())),
         ..EngineConfig::default()
     };

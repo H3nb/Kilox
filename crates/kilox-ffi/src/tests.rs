@@ -143,9 +143,14 @@ impl PlatformRequestPolicy for StartupPolicy {
     fn cancel_pending_requests(&self) {}
 }
 
-struct BootRenderer(Arc<AtomicUsize>, Arc<AtomicUsize>);
+mod resident;
+struct BootRenderer(Arc<AtomicUsize>, Arc<AtomicUsize>, bool);
 
 impl Renderer3d for BootRenderer {
+    fn resident_screen(&mut self) -> Option<&mut dyn kilox_host::render3d::ResidentScreen> {
+        self.2.then_some(self)
+    }
+
     fn begin_target(
         &mut self,
         target: RenderTarget3d,
@@ -219,7 +224,11 @@ fn host_configuration_is_installed_before_constructor_and_start() {
         device_profile: DeviceProfile::SonyEricssonK800i,
         record_storage: Some(Box::new(storage.clone())),
         sound_bank: Some(SoundBank::from_bytes(SOUNDFONT).unwrap()),
-        renderer_3d: Some(Box::new(BootRenderer(renders.clone(), Arc::default()))),
+        renderer_3d: Some(Box::new(BootRenderer(
+            renders.clone(),
+            Arc::default(),
+            false,
+        ))),
         ..EngineConfig::default()
     };
     assert_eq!(config.limits.heap, MidletHeapProfile::Large.into());
@@ -748,8 +757,12 @@ fn engine_config_wires_optional_http_socket_transports_and_record_limits() {
         engine.runtime.session().records().limits(),
         kilox::session::RecordLimits::default()
     );
+    let services = engine.capabilities().services;
+    assert!(services.http_transport && services.socket_transport);
     engine.clear_http_transport();
     engine.clear_socket_transport();
+    let services = engine.capabilities().services;
+    assert!(!services.http_transport && !services.socket_transport);
 }
 
 mod restore;

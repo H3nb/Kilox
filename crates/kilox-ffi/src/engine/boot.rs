@@ -124,6 +124,7 @@ impl KiloxEngine {
                 .attach_record_storage(storage)
                 .map_err(FfiError::Storage)?;
         }
+        let custom_renderer_3d = config.renderer_3d.is_some();
         if let Some(renderer) = config.renderer_3d {
             runtime.set_renderer_3d(renderer);
         }
@@ -142,7 +143,7 @@ impl KiloxEngine {
         if let Some(socket_transport) = config.socket_transport {
             runtime.set_socket_transport_box(socket_transport);
         }
-        let sample_rate_hz = config.audio_sample_rate_hz.max(8_000);
+        let sample_rate_hz = config.audio_sample_rate_hz.clamp(8_000, 192_000);
         let mixer = AudioMixer::new_buffered(sample_rate_hz, config.sound_bank);
         let renderer = mixer.renderer();
         Ok(Self {
@@ -152,6 +153,7 @@ impl KiloxEngine {
             boot_budget: DEFAULT_BOOT_BUDGET,
             frame_budget: DEFAULT_FRAME_BUDGET,
             sample_rate_hz,
+            custom_renderer_3d,
             audio_players: Vec::new(),
             paused_audio_failures: Vec::new(),
             boot_phase: BootPhase::Construct,

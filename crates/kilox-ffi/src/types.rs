@@ -31,7 +31,7 @@ pub struct EngineConfig {
     /// hyphens and language/country codes use MIDP casing. Malformed values
     /// return [`FfiError::InvalidLocale`] during preparation.
     pub locale: Option<String>,
-    /// Mixer output rate in Hz, with a minimum of 8,000.
+    /// Requested output rate in Hz, clamped to 8,000..=192,000 (default 44,100).
     pub audio_sample_rate_hz: u32,
     /// Optional durable storage to load before startup.
     pub record_storage: Option<Box<dyn RecordStorage>>,
@@ -72,6 +72,24 @@ impl Default for EngineConfig {
             socket_transport: None,
         }
     }
+}
+
+/// Current SDK features and host configuration. Query again after changing services.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Capabilities {
+    pub device_profile: DeviceProfile,
+    /// AAC playback advertised to the guest by this build.
+    pub aac: bool,
+    /// This build includes an optional SoundFont.
+    pub bundled_soundfont: bool,
+    /// The mixer has a bank selected. This does not guarantee audible samples.
+    pub sound_bank_selected: bool,
+    /// A host renderer was installed instead of the default software renderer.
+    pub custom_renderer_3d: bool,
+    /// A completed CPU surface is currently borrowable without readback.
+    pub cpu_frame_available: bool,
+    pub services: crate::HostServices,
 }
 
 /// Pointer transition kind forwarded from a host frontend.

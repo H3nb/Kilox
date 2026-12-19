@@ -5,6 +5,7 @@ mod boot_phase;
 mod device;
 mod headless;
 mod headless_controls;
+pub use headless_controls::HostServices;
 mod inspect;
 mod locale;
 mod midlet;

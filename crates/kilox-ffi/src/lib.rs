@@ -54,19 +54,22 @@ pub use kilox::execution::{
     ReferenceProgramError, SchedulerActivationError, SchedulerFailure, SchedulerHostPrecondition,
 };
 pub use kilox::session::{
-    DeviceProfile, MidletEntry, MidletError, MidletFault, MidletHeapLimits, MidletHeapProfile,
-    MidletLimits, MidletPackageError, MidletState, RecordError, RecordLimits, RecordSlotError,
-    SessionError, TimelineError,
+    DeviceProfile, HostServices, MidletEntry, MidletError, MidletFault, MidletHeapLimits,
+    MidletHeapProfile, MidletLimits, MidletPackageError, MidletState, RecordError, RecordLimits,
+    RecordSlotError, SessionError, TimelineError,
 };
 pub use kilox::snapshot::{SnapshotError, SNAPSHOT_SCHEMA_VERSION};
 pub use kilox_audio::{AudioError, SoundBank};
 pub use kilox_host::{
-    net, render3d, vfs, DeviceFeedback, HostClipboard, HttpTransport, MemoryVfs, MultiPointerInput,
-    PlatformRequest, PlatformRequestDisposition, PlatformRequestError, PlatformRequestPolicy,
-    RecordStorage, RecordStorageError, Rect, Renderer3d, SocketTransport, Surface, SurfaceError,
-    VfsAccess, VfsLimits, VfsRoot, VirtualFileSystem, DEFAULT_ROOT_QUOTA_BYTES,
+    draw2d, net, render3d, vfs, DeviceFeedback, HostClipboard, HttpTransport, MemoryVfs,
+    MultiPointerInput, PlatformRequest, PlatformRequestDisposition, PlatformRequestError,
+    PlatformRequestPolicy, Point, RecordStorage, RecordStorageError, Rect, Renderer3d,
+    SocketTransport, Surface, SurfaceError, VfsAccess, VfsLimits, VfsRoot, VirtualFileSystem,
+    DEFAULT_ROOT_QUOTA_BYTES,
 };
-pub use types::{EngineConfig, EngineState, FfiError, FrameStep, PointerAction, RunStatus};
+pub use types::{
+    Capabilities, EngineConfig, EngineState, FfiError, FrameStep, PointerAction, RunStatus,
+};
 
 #[cfg(test)]
 mod tests;

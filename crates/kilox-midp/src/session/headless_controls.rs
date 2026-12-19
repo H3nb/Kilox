@@ -18,7 +18,33 @@ use super::pacing::SpeedError;
 use super::timeline::{SessionTimeline, TimelineError};
 use super::wall_clock::WallClock;
 
+/// Installed adapters. Presence does not imply permission for a given request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct HostServices {
+    pub record_storage: bool,
+    pub http_transport: bool,
+    pub socket_transport: bool,
+    pub platform_request_policy: bool,
+    pub device_feedback: bool,
+    pub clipboard: bool,
+    pub vfs: bool,
+}
+
 impl HeadlessSession {
+    /// Reads live attachments, including changes after preparation.
+    pub fn host_services(&self) -> HostServices {
+        HostServices {
+            record_storage: self.record_storage.is_some(),
+            http_transport: self.http_transport.is_some(),
+            socket_transport: self.socket_transport.is_some(),
+            platform_request_policy: self.platform_request_policy.is_some(),
+            device_feedback: self.device_feedback.is_some(),
+            clipboard: self.host_clipboard.is_some(),
+            vfs: self.vfs.is_some(),
+        }
+    }
+
     /// Updates the session's RMS quota ceilings if all currently stored records fit.
     pub fn set_record_limits(&mut self, limits: RecordLimits) -> Result<(), RecordError> {
         self.records.set_limits(limits)
