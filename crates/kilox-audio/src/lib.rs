@@ -54,6 +54,7 @@ impl fmt::Debug for SoundBank {
 impl SoundBank {
     /// Reads one RIFF bank (up to 256 MiB) without consuming a following stream.
     pub fn from_reader<R: Read>(reader: &mut R) -> Result<Self, AudioError> {
+        Self::check_custom_import()?;
         let mut header = [0; 8];
         reader.read_exact(&mut header).map_err(AudioError::Io)?;
         let size = soundfont::bank_size(&header).map_err(AudioError::Io)?;
@@ -63,7 +64,7 @@ impl SoundBank {
             .take((size - 8) as u64)
             .read_to_end(&mut data)
             .map_err(AudioError::Io)?;
-        Self::from_bytes(&data)
+        Self::validate_and_parse(&data)
     }
 
     /// Reads one bounded bank from the current offset. Snapshot the input once
@@ -75,13 +76,18 @@ impl SoundBank {
     /// Parses one RIFF bank of at most 256 MiB, ignoring any following bytes.
     /// Custom imports require unwinding because the external parser can panic.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, AudioError> {
+        Self::check_custom_import()?;
+        Self::validate_and_parse(bytes)
+    }
+
+    fn check_custom_import() -> Result<(), AudioError> {
         if cfg!(panic = "abort") {
             return Err(AudioError::Io(io::Error::new(
                 io::ErrorKind::Unsupported,
                 "custom SoundFonts require panic unwinding",
             )));
         }
-        Self::validate_and_parse(bytes)
+        Ok(())
     }
 
     /// Opens and parses a `.sf2` SoundFont file from disk.

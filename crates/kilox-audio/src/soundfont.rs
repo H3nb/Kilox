@@ -2,6 +2,7 @@
 use super::{AudioError, SoundBank, SoundFont, SoundFontError};
 use std::io::{self, Cursor};
 use std::sync::Arc;
+
 impl SoundBank {
     pub(super) fn validate_and_parse(bytes: &[u8]) -> Result<Self, AudioError> {
         let bank =

@@ -48,7 +48,7 @@ fn main() {
         ] {
             if index == 0 && cfg!(panic = "unwind") {
                 assert!(result.is_ok());
-            } else if cfg!(panic = "abort") && data.len() >= 8 && data[4..8] == BANK[4..8] {
+            } else if cfg!(panic = "abort") {
                 assert!(
                     matches!(result,Err(AudioError::Io(e)) if e.kind()==io::ErrorKind::Unsupported)
                 );
