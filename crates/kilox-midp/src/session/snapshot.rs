@@ -415,28 +415,12 @@ impl MidletRuntime {
             None
         };
         let engine_tag = decode(tag, lifecycle)?;
-        let matches = |name: &[u8], descriptor: &[u8]| {
-            self.session.scheduler().staged_launch_matches(
-                &staged.scheduler,
-                name,
-                descriptor,
-                lifecycle.pending.is_none(),
-            )
-        };
-        let valid_root = match lifecycle.pending {
-            Some(MidletOperation::Construct) => matches(b"<init>", b"()V"),
-            Some(MidletOperation::Start) => matches(b"startApp", b"()V"),
-            Some(MidletOperation::Pause) => matches(b"pauseApp", b"()V"),
-            Some(MidletOperation::Destroy { .. }) => matches(b"destroyApp", b"(Z)V"),
-            None => {
-                matches(b"startApp", b"()V")
-                    || matches(b"destroyApp", b"(Z)V")
-                    || (lifecycle.state != Some(MidletState::Active)
-                        && matches(b"pauseApp", b"()V"))
-                    || (lifecycle.state == Some(MidletState::Destroyed)
-                        && matches(b"<init>", b"()V"))
-            }
-        };
+        let valid_root = self
+            .session
+            .scheduler()
+            .staged_launch_matches(&staged.scheduler, |name, descriptor, outcome| {
+                lifecycle.matches_callback(name, descriptor, outcome)
+            });
         if !valid_root {
             return Err(SnapshotError::IncompatibleBootPhase);
         }

@@ -73,22 +73,16 @@ impl SchedulerMachine {
     pub fn staged_launch_matches(
         &self,
         staged: &StagedSchedulerSnapshot,
-        name: &[u8],
-        descriptor: &[u8],
-        terminal: bool,
+        check: impl FnOnce(&[u8], &[u8], Option<crate::execution::SchedulerTerminalOutcome>) -> bool,
     ) -> bool {
         let Some(root) = staged.contexts.first() else {
             return false;
         };
-        root.terminal.is_some() == terminal
-            && self
-                .engine
-                .program
-                .methods
-                .get(root.root_method)
-                .is_some_and(|method| {
-                    method.name.as_slice() == name && method.descriptor.as_slice() == descriptor
-                })
+        self.engine
+            .program
+            .methods
+            .get(root.root_method)
+            .is_some_and(|method| check(&method.name, &method.descriptor, root.terminal))
     }
 
     /// Deterministic structural SHA-256 digest of the prepared program layout.

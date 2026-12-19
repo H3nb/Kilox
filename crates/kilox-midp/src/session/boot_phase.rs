@@ -81,3 +81,36 @@ impl MidletRuntime {
         Ok(BootPhase::Ready)
     }
 }
+
+impl Lifecycle {
+    pub(super) fn matches_callback(
+        self,
+        name: &[u8],
+        descriptor: &[u8],
+        outcome: Option<crate::execution::SchedulerTerminalOutcome>,
+    ) -> bool {
+        use crate::execution::SchedulerTerminalOutcome::{ReturnedVoid, Uncaught};
+        use MidletOperation::{Construct, Destroy, Pause, Start};
+        use MidletState::{Active, Destroyed, Paused};
+        let ended = self.notified_state == Some(Destroyed);
+        match (name, descriptor, self.pending, outcome) {
+            (b"<init>", b"()V", Some(Construct), None)
+            | (b"startApp", b"()V", Some(Start), None)
+            | (b"pauseApp", b"()V", Some(Pause), None)
+            | (b"destroyApp", b"(Z)V", Some(Destroy { .. }), None) => true,
+            (b"<init>", b"()V", None, Some(ReturnedVoid)) => ended,
+            (b"<init>", b"()V", None, Some(Uncaught(_))) => self.state == Some(Destroyed),
+            (b"startApp", b"()V", None, Some(ReturnedVoid)) => {
+                self.state == Some(Active) || self.notified_state.is_some()
+            }
+            (b"startApp" | b"pauseApp", b"()V", None, Some(Uncaught(_))) => {
+                self.state == Some(Paused) || ended
+            }
+            (b"pauseApp", b"()V", None, Some(ReturnedVoid)) => self.state == Some(Paused) || ended,
+            (b"destroyApp", b"(Z)V", None, Some(ReturnedVoid)) => self.state == Some(Destroyed),
+            // Conditional refusal can retain either prior state.
+            (b"destroyApp", b"(Z)V", None, Some(Uncaught(_))) => true,
+            _ => false,
+        }
+    }
+}

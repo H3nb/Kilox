@@ -71,6 +71,8 @@ fn impossible_lifecycle_preserves_live_engine_and_durable_records() {
         (&fresh, [2, 2, 0, 0, 0, 1]),
         (&fresh, [2, 0, 0, 0, 0, 2]),
         (&fresh, [3, 5, 0, 0, 0, 1]),
+        (&live, [1, 0, 0, 0, 0, 2]),
+        (&live, [3, 0, 0, 0, 0, 2]),
         (&live, [2, 2, 0, 0, 0, 1]),
         (&live, [2, 0, 1, 0, 0, 2]),
         (&live, [3, 0, 3, 1, 0, 2]),
