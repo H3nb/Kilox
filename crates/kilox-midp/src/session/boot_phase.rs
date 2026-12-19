@@ -92,7 +92,7 @@ impl Lifecycle {
         scheduler: &SchedulerMachine,
         staged: &StagedSchedulerSnapshot,
         fault: Option<MidletFault>,
-        untagged: bool,
+        allow_pre_start: bool,
     ) -> bool {
         let execution = match fault {
             Some(MidletFault::Execution(failure)) => Some(failure),
@@ -102,20 +102,13 @@ impl Lifecycle {
             return false;
         }
         scheduler.staged_launch_matches(staged, |name, descriptor, outcome| {
-            let callback = match (name, descriptor) {
-                (b"<init>", b"()V") => MidletOperation::Construct,
-                (b"startApp", b"()V") => MidletOperation::Start,
-                (b"pauseApp", b"()V") => MidletOperation::Pause,
-                (b"destroyApp", b"(Z)V") => match self.pending {
-                    Some(op @ MidletOperation::Destroy { .. }) => op,
-                    _ => MidletOperation::Destroy {
-                        unconditional: true,
-                    },
-                },
+            use MidletOperation::{Construct, Destroy, Pause, Start};
+            match (name, descriptor, self.pending) {
+                (b"<init>", b"()V", None | Some(Construct))
+                | (b"startApp", b"()V", None | Some(Start))
+                | (b"pauseApp", b"()V", None | Some(Pause))
+                | (b"destroyApp", b"(Z)V", None | Some(Destroy { .. })) => {}
                 _ => return false,
-            };
-            if self.pending.is_some_and(|op| op != callback) {
-                return false;
             }
             let exception = match outcome {
                 Some(SchedulerTerminalOutcome::Uncaught(id)) => {
@@ -141,19 +134,18 @@ impl Lifecycle {
                 }
                 _ => Exception::None,
             };
-            self.matches_callback(callback, outcome, exception, fault, untagged)
+            self.matches_callback(name, outcome, exception, fault, allow_pre_start)
         })
     }
 
     fn matches_callback(
         self,
-        callback: MidletOperation,
+        callback: &[u8],
         outcome: Option<SchedulerTerminalOutcome>,
         exception: Exception,
         fault: Option<MidletFault>,
-        untagged: bool,
+        allow_pre_start: bool,
     ) -> bool {
-        use MidletOperation::{Construct, Destroy, Pause, Start};
         use MidletState::{Active, Destroyed, Paused};
         use SchedulerTerminalOutcome::{HostTerminated, Returned, ReturnedVoid, Uncaught};
         let ended = self.notified_state == Some(Destroyed);
@@ -167,12 +159,12 @@ impl Lifecycle {
                 None => outcome.is_none(),
                 Some(MidletFault::UnsupportedException(id)) => {
                     outcome == Some(Uncaught(id))
-                        && callback != Construct
+                        && callback != b"<init>"
                         && !runtime
-                        && (!refusal || callback == Pause)
+                        && (!refusal || callback == b"pauseApp")
                 }
                 Some(MidletFault::Activation(_)) => {
-                    matches!(callback, Start | Pause)
+                    matches!(callback, b"startApp" | b"pauseApp")
                         && runtime
                         && !ended
                         && self.state == Some(Destroyed)
@@ -186,20 +178,22 @@ impl Lifecycle {
             return false;
         }
         match (callback, outcome) {
-            (Construct, Some(ReturnedVoid)) => ended || (untagged && self.state == Some(Paused)),
-            (Construct, Some(Uncaught(_))) => self.state == Some(Destroyed),
-            (Start, Some(ReturnedVoid)) => {
+            (b"<init>", Some(ReturnedVoid)) => {
+                ended || (allow_pre_start && self.state == Some(Paused))
+            }
+            (b"<init>", Some(Uncaught(_))) => self.state == Some(Destroyed),
+            (b"startApp", Some(ReturnedVoid)) => {
                 self.state == Some(Active) || self.notified_state.is_some()
             }
-            (Start, Some(Uncaught(_))) => {
+            (b"startApp", Some(Uncaught(_))) => {
                 refusal && (self.state == Some(Paused) || ended) || runtime && ended
             }
-            (Pause, Some(Uncaught(_))) => runtime && ended,
-            (Pause, Some(ReturnedVoid)) => self.state == Some(Paused) || ended,
-            (Destroy { .. }, Some(ReturnedVoid)) => self.state == Some(Destroyed),
+            (b"pauseApp", Some(Uncaught(_))) => runtime && ended,
+            (b"pauseApp", Some(ReturnedVoid)) => self.state == Some(Paused) || ended,
+            (b"destroyApp", Some(ReturnedVoid)) => self.state == Some(Destroyed),
             // v4 drops the unconditional flag on completion. Only a refusal
             // can preserve the prior state, never a RuntimeException.
-            (Destroy { .. }, Some(Uncaught(_))) => {
+            (b"destroyApp", Some(Uncaught(_))) => {
                 refusal || runtime && self.state == Some(Destroyed)
             }
             _ => false,

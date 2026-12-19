@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use kilox::{
     execution::{SchedulerRunStop, Value},
-    session::{MidletOperation, MidletRuntime, MidletState},
+    session::{BootPhase, MidletOperation, MidletRuntime, MidletState},
     surface::Surface,
 };
 
@@ -10,6 +10,21 @@ const CLASS: &[u8] = b"MidletRefusalProof";
 
 fn open() -> MidletRuntime {
     MidletRuntime::new(JAR, CLASS, Surface::new(1, 1, 0).unwrap()).unwrap()
+}
+
+fn roundtrip(source: &mut MidletRuntime) -> MidletRuntime {
+    let mut bytes = Vec::new();
+    source
+        .save_frontend_snapshot_into(BootPhase::Ready, &mut bytes)
+        .unwrap();
+    let mut target = open();
+    target
+        .restore_frontend_snapshot(&bytes, |phase| phase == BootPhase::Ready)
+        .unwrap();
+    assert_eq!(target.state(), source.state());
+    assert_eq!(target.pending_operation(), source.pending_operation());
+    assert_eq!(trace(&target), trace(source));
+    target
 }
 
 fn trace(vm: &MidletRuntime) -> i32 {
@@ -53,6 +68,7 @@ fn transient_start_refusal_retry_uses_the_existing_receiver() {
         );
         assert_eq!(vm.fault(), None);
     }
+    target = roundtrip(&mut target);
     target.request_start().unwrap();
     run(&mut target);
     assert_eq!(target.state(), Some(MidletState::Active));
@@ -112,6 +128,7 @@ fn conditional_destroy_refusal_retains_each_prior_state_and_unconditional_ignore
                 Some(Value::Int(1))
             );
         }
+        target = roundtrip(&mut target);
         target.pause();
         target.set_speed_percent(200).unwrap();
         assert!(target.session().is_paused());
@@ -137,6 +154,7 @@ fn conditional_destroy_refusal_retains_each_prior_state_and_unconditional_ignore
             scheduler.instance_field(scheduler.launch_receiver().unwrap(), b"changedFlag", b"I"),
             Some(Value::Int(0))
         );
+        target = roundtrip(&mut target);
         assert_eq!(target.state(), Some(MidletState::Destroyed));
     }
 }

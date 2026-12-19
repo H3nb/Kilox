@@ -3,7 +3,8 @@ use kilox::{
     archive::PackageArchive,
     execution::{SchedulerActivationError, SchedulerRunStop, SchedulerStep, Value},
     session::{
-        HeadlessSession, MidletError, MidletFault, MidletOperation, MidletRuntime, MidletState,
+        BootPhase, HeadlessSession, MidletError, MidletFault, MidletOperation, MidletRuntime,
+        MidletState,
     },
     surface::Surface,
 };
@@ -143,6 +144,23 @@ fn runtime_failures_in_start_or_pause_schedule_budgeted_unconditional_cleanup() 
         };
         let mut source = pending();
         let mut target = pending();
+        let mut checkpoint = Vec::new();
+        let phase = if pause {
+            BootPhase::Ready
+        } else {
+            BootPhase::Start
+        };
+        source
+            .save_frontend_snapshot_into(phase, &mut checkpoint)
+            .unwrap();
+        let mut resumed = runtime(FAULTS, class);
+        resumed
+            .restore_frontend_snapshot(&checkpoint, |p| p == phase)
+            .unwrap();
+        assert_eq!(resumed.pending_operation(), source.pending_operation());
+        assert_eq!(resumed.run(100), Ok(SchedulerRunStop::Complete));
+        assert_eq!(resumed.state(), Some(MidletState::Destroyed));
+        assert_eq!(trace(&resumed), after);
         for vm in [&mut source, &mut target] {
             assert_eq!(vm.run(100), Ok(SchedulerRunStop::Complete));
             assert_eq!(vm.pending_operation(), None);
@@ -314,5 +332,52 @@ fn checked_destroy_faults_even_when_unconditional() {
         ));
         assert_eq!(vm.state(), Some(MidletState::Paused));
         assert!(vm.fault().is_some());
+        let mut saved = Vec::new();
+        vm.save_frontend_snapshot_into(BootPhase::Ready, &mut saved)
+            .unwrap();
+        let mut target = runtime(&jar, b"MidletDestroyFaultProof");
+        target.restore_frontend_snapshot(&saved, |_| true).unwrap();
+        assert_eq!(target.fault(), vm.fault());
+        assert_eq!(target.run(100), vm.run(100));
+        // A checked exception outside the lifecycle subset cannot complete
+        // destroy, even if the tail reports a plausible final state.
+        let end = saved.len() - 4;
+        assert_eq!(saved[end - 3], 2);
+        saved.splice(end - 7..end, [3, 0, 0, 0, 0, 2]);
+        let end = saved.len() - 4;
+        let crc = kilox::snapshot::crc32_ieee(&saved[..end]);
+        saved[end..].copy_from_slice(&crc.to_le_bytes());
+        assert!(target.restore_frontend_snapshot(&saved, |_| true).is_err());
+        assert_eq!(target.fault(), vm.fault());
     }
+}
+
+#[test]
+fn raw_midlet_and_custom_tags_preserve_the_gap_between_construction_and_start() {
+    let mut source = open();
+    assert_eq!(source.run(100), Ok(SchedulerRunStop::Complete));
+    let mut target = open();
+    let raw = source.save_snapshot().unwrap();
+    target.restore_snapshot(&raw).unwrap();
+    assert_eq!(target.state(), Some(MidletState::Paused));
+    assert!(target.restore_frontend_snapshot(&raw, |_| true).is_err());
+    let mut tagged = Vec::new();
+    source.save_engine_snapshot_into(42, &mut tagged).unwrap();
+    assert_eq!(target.restore_engine_snapshot(&tagged, |v| v == 42), Ok(42));
+    for mut bad in [raw, tagged] {
+        let end = bad.len() - 4;
+        let custom = bad[end - 1] == 42;
+        bad[end - 1 - usize::from(custom)] = 4;
+        let crc = kilox::snapshot::crc32_ieee(&bad[..end]);
+        bad[end..].copy_from_slice(&crc.to_le_bytes());
+        if custom {
+            assert!(target.restore_engine_snapshot(&bad, |_| true).is_err());
+        } else {
+            assert!(target.restore_snapshot(&bad).is_err());
+        }
+        assert_eq!(target.fault(), None);
+    }
+    target.request_start().unwrap();
+    assert_eq!(target.run(100), Ok(SchedulerRunStop::Complete));
+    assert_eq!(trace(&target), 1);
 }

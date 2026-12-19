@@ -319,7 +319,7 @@ impl MidletRuntime {
 
     /// Restores a MIDlet runtime snapshot atomically.
     pub fn restore_snapshot(&mut self, bytes: &[u8]) -> Result<(), SnapshotError> {
-        self.restore_tagged(bytes, &[KIND_MIDLET], |_, _, _| Ok(()))
+        self.restore_tagged(bytes, &[KIND_MIDLET], |_, _| Ok(((), None)))
     }
 
     /// Captures a snapshot carrying one host-defined engine state byte (used by `kilox-ffi`).
@@ -346,8 +346,9 @@ impl MidletRuntime {
         bytes: &[u8],
         validate_tag: impl FnOnce(u8) -> bool,
     ) -> Result<u8, SnapshotError> {
-        self.restore_tagged(bytes, &[KIND_ENGINE], |tag, _, _| {
+        self.restore_tagged(bytes, &[KIND_ENGINE], |tag, _| {
             tag.filter(|&value| validate_tag(value))
+                .map(|value| (value, None))
                 .ok_or(SnapshotError::CorruptData)
         })
     }
@@ -371,32 +372,28 @@ impl MidletRuntime {
         bytes: &[u8],
         accept: impl FnOnce(BootPhase) -> bool,
     ) -> Result<BootPhase, SnapshotError> {
-        self.restore_tagged(
-            bytes,
-            &[KIND_ENGINE, KIND_MIDLET],
-            |tag, lifecycle, fault| {
-                let phase = match tag {
-                    Some(value) => BootPhase::from_byte(value).ok_or(SnapshotError::CorruptData)?,
-                    None if lifecycle.state == Some(MidletState::Active)
-                        && lifecycle.pending.is_none() =>
-                    {
-                        BootPhase::Ready
-                    }
-                    None => return Err(SnapshotError::IncompatibleBootPhase),
-                };
-                if !phase.accepts(lifecycle, fault) || !accept(phase) {
-                    return Err(SnapshotError::IncompatibleBootPhase);
+        self.restore_tagged(bytes, &[KIND_ENGINE, KIND_MIDLET], |tag, lifecycle| {
+            let phase = match tag {
+                Some(value) => BootPhase::from_byte(value).ok_or(SnapshotError::CorruptData)?,
+                None if lifecycle.state == Some(MidletState::Active)
+                    && lifecycle.pending.is_none() =>
+                {
+                    BootPhase::Ready
                 }
-                Ok(phase)
-            },
-        )
+                None => return Err(SnapshotError::IncompatibleBootPhase),
+            };
+            if !accept(phase) {
+                return Err(SnapshotError::IncompatibleBootPhase);
+            }
+            Ok((phase, Some(phase)))
+        })
     }
 
     fn restore_tagged<T>(
         &mut self,
         bytes: &[u8],
         kinds: &[u8],
-        decode: impl FnOnce(Option<u8>, Lifecycle, Option<MidletFault>) -> Result<T, SnapshotError>,
+        decode: impl FnOnce(Option<u8>, Lifecycle) -> Result<(T, Option<BootPhase>), SnapshotError>,
     ) -> Result<T, SnapshotError> {
         let mut dec = Decoder::new_checked_crc32(bytes)?;
         let kind = self.session.read_envelope_header(&mut dec, kinds)?;
@@ -407,16 +404,22 @@ impl MidletRuntime {
         } else {
             None
         };
-        let engine_tag = decode(tag, lifecycle, fault)?;
-        // Untagged snapshots and custom engine tags still require a coherent
-        // lifecycle, even when the caller does not use BootPhase.
-        if !(BootPhase::Construct.accepts(lifecycle, fault)
-            || BootPhase::Ready.accepts(lifecycle, fault))
+        let (engine_tag, phase) = decode(tag, lifecycle)?;
+        // Raw MIDlet saves and opaque host tags have no frontend boot contract.
+        // They may also capture the interval between construction and start.
+        let coherent = match phase {
+            Some(phase) => phase.accepts(lifecycle, fault),
+            None => {
+                BootPhase::Construct.accepts(lifecycle, fault)
+                    || BootPhase::Ready.accepts(lifecycle, fault)
+            }
+        };
+        if !coherent
             || !lifecycle.matches_staged(
                 self.session.scheduler(),
                 &staged.scheduler,
                 fault,
-                tag.is_none(),
+                phase.is_none(),
             )
         {
             return Err(SnapshotError::IncompatibleBootPhase);
