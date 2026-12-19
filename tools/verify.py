@@ -194,25 +194,45 @@ def project_license_errors(meta: dict) -> list[str]:
             if not _spdx_is_compatible(license_id, ALLOWED_SPDX_IDS):
                 errors.append(f"SDK path dependency {pkg['name']} has unapproved license {license_id!r}")
 
-    sources = [("src", "*.rs", "MPL-2.0"), ("classlib", "*.java", "MPL-2.0"),
-               ("examples", "*.rs", "MIT"), ("android/app/src", "*.kt", "GPL-3.0-only")]
-    for crate in (ROOT / "crates").glob("kilox-*"):
-        license_id = "GPL-3.0-only" if crate.name == "kilox-desktop" else "MPL-2.0"
-        for pattern in ("*.rs", "*.wgsl"):
-            sources.append((crate / "src", pattern, license_id))
-    binding = ROOT / "android/app/src/main/java/org/kilox/android/NativeEngine.kt"
-    for directory, pattern, license_id in sources:
-        for path in (ROOT / directory).rglob(pattern):
-            expected = "MPL-2.0" if path == binding else license_id
+    mpl, gpl = "MPL-2.0", "GPL-3.0-only"
+    sources = {
+        "src/**/*.rs": mpl, "classlib/**/*.java": mpl, "examples/**/*.rs": "MIT",
+        "android/app/src/**/*.kt": gpl, "android/smoke.py": gpl,
+        "android/*.kts": gpl, "android/app/*.kts": gpl, "tools/**/*.py": gpl,
+        "tests/**/*.py": gpl, "tests/**/*.rs": gpl,
+        "crates/kilox-libretro/overlays/**/*.cfg": mpl,
+        "crates/kilox-libretro/kilox_libretro.info": mpl,
+    }
+    exceptions = {
+        "android/app/src/main/java/org/kilox/android/NativeEngine.kt": mpl,
+        "crates/kilox-ffi/examples/bench_baseline.rs": gpl,
+    }
+    for crate in (ROOT / "crates").glob("*"):
+        if crate.is_dir():
+            for pattern in ("src/**/*.rs", "src/**/*.wgsl", "tests/**/*.rs",
+                            "tests/**/*.py", "examples/**/*.rs", "build.rs"):
+                sources[f"crates/{crate.name}/{pattern}"] = gpl if crate.name == "kilox-desktop" else mpl
+    for pattern, license_id in sources.items():
+        for path in ROOT.glob(pattern):
+            relative = path.relative_to(ROOT).as_posix()
+            expected = exceptions.get(relative, license_id)
+            prefix = "#" if path.suffix in (".py", ".cfg", ".info") else "//"
             with path.open(encoding="utf-8") as source:
                 header = source.readline().strip()
-            if header != f"// SPDX-License-Identifier: {expected}":
-                errors.append(f"{path.relative_to(ROOT)} must declare {expected}")
+                if path.suffix == ".py" and header.startswith("#!"):
+                    header = source.readline().strip()
+                if path.suffix == ".info":
+                    licenses = [line.strip() for line in source if re.match(r"^\s*license\s*=", line)]
+                    if licenses != [f'license = "{expected}"']:
+                        errors.append(f"{relative} must advertise {expected}")
+            if header != f"{prefix} SPDX-License-Identifier: {expected}":
+                errors.append(f"{relative} must declare {expected}")
     return errors
 
 
 def check_licenses() -> None:
     run_cmd([sys.executable, str(ROOT / "tools/test_licenses.py")])
+    run_cmd([sys.executable, str(ROOT / "tools/test_unifont.py")])
     run_cmd([sys.executable, str(ROOT / "tools/convert_unifont.py"), "--check"])
     raw = subprocess.check_output(
         ["cargo", "metadata", "--locked", "--all-features", "--format-version", "1"],
