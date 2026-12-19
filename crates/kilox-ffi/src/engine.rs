@@ -148,12 +148,34 @@ impl KiloxEngine {
             .map_err(FfiError::Storage)
     }
 
+    /// Runs one host tick. During startup this performs one [Self::boot] call,
+    /// otherwise one [Self::step_frame]. The tick completing startup does not
+    /// also step a frame. Inspect [Self::is_booting] even when the state is Active.
+    /// After a wait, return to the host and supply elapsed time on the next tick.
+    pub fn advance(&mut self, dt_nanos: u64) -> Result<FrameStep, FfiError> {
+        if self.is_booting() {
+            self.advance_boot(dt_nanos)
+        } else {
+            self.step_frame(dt_nanos)
+        }
+    }
+
+    /// True after destruction and any pending cleanup hook have both finished.
+    pub fn is_finished(&self) -> bool {
+        self.runtime.state() == Some(kilox::session::MidletState::Destroyed)
+            && self.runtime.pending_operation().is_none()
+    }
+
     /// Advances the virtual clock by `dt_nanos`, runs within the frame budget,
     /// and synchronizes active audio voices into the software mixer.
     pub fn step_frame(&mut self, dt_nanos: u64) -> Result<FrameStep, FfiError> {
         self.check_booted()?;
         self.flush_audio_failures()?;
         let execution = self.run_slices(dt_nanos, self.frame_budget, false)?;
+        self.finish_tick(execution)
+    }
+
+    fn finish_tick(&mut self, execution: crate::RunStatus) -> Result<FrameStep, FfiError> {
         let has_active_audio = self.sync_audio()?;
         let (width, height) = self.framebuffer_dimensions();
         Ok(FrameStep {

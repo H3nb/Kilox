@@ -17,11 +17,16 @@
 //! config.sound_bank = Some(SoundBank::from_bytes(sf2)?);
 //! config.audio_sample_rate_hz = 48_000;
 //! let mut engine = KiloxEngine::prepare_runtime(jar, None, 1, 240, 320, config)?;
-//! engine.boot(0)?;
 //! let mut stereo = [0i16; 1600];
-//! engine.step_frame(16_666_667)?;
-//! let frames = engine.pull_audio_pcm(&mut stereo);
-//! // Deliver stereo[..frames * 2] to the host output.
+//! // Call once per host tick, including while startup is waiting.
+//! let mut tick = |elapsed_ns| -> Result<(), kilox_ffi::FfiError> {
+//!     let _step = engine.advance(elapsed_ns)?;
+//!     let _frames = engine.pull_audio_pcm(&mut stereo);
+//!     // Deliver stereo[.._frames * 2] and present available pixels.
+//!     Ok(())
+//! };
+//! tick(0)?;
+//! tick(16_666_667)?;
 //! # Ok(()) }
 //! ```
 //!

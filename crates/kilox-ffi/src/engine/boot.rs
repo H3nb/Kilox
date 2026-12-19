@@ -176,6 +176,10 @@ impl KiloxEngine {
         if self.boot_phase == BootPhase::Ready {
             return Ok(RunStatus::Complete);
         }
+        self.advance_boot(dt_nanos).map(|tick| tick.execution)
+    }
+
+    pub(super) fn advance_boot(&mut self, dt_nanos: u64) -> Result<crate::FrameStep, FfiError> {
         self.flush_audio_failures()?;
         let mut status = self.run_slices(dt_nanos, self.boot_budget, true)?;
         if self.boot_phase == BootPhase::Construct
@@ -186,11 +190,11 @@ impl KiloxEngine {
             self.boot_phase = BootPhase::Start;
             status = self.run_slices(0, self.boot_budget, true)?;
         }
-        self.sync_audio()?;
+        let tick = self.finish_tick(status)?;
         if status == RunStatus::Complete {
             self.boot_phase = BootPhase::Ready;
         }
-        Ok(status)
+        Ok(tick)
     }
 
     /// Sets the instruction budget per startup hook per [`Self::boot`] call, at least one step.

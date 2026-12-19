@@ -126,7 +126,7 @@ pub enum RunStatus {
     Paused,
 }
 
-/// Summary returned by [`crate::KiloxEngine::step_frame`].
+/// Summary returned by [`crate::KiloxEngine::advance`] or [`crate::KiloxEngine::step_frame`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FrameStep {
     /// Current MIDlet lifecycle state after stepping.
