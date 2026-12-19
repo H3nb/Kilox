@@ -325,6 +325,7 @@ impl GameCanvasDispatchExt for IntMachine {
                             }
                         } else {
                             ui.screen.blit(image.surface(), rect, rect.origin);
+                            ui.raster.generation = ui.raster.generation.wrapping_add(1);
                         }
                         if painting && !ui.raster.published_gpu {
                             if let Some(presented) = &mut ui.last_completed_screen {

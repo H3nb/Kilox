@@ -476,6 +476,7 @@ impl DisplayTimingExt for SchedulerMachine {
 pub trait CanvasInputExt {
     fn configure_ui(&mut self, surface: Surface) -> Option<Surface>;
     fn ui_surface(&self) -> Option<&Surface>;
+    fn frame_generation(&self) -> u64;
     fn presented_ui_surface(&self) -> Option<&Surface>;
     fn has_active_pointer(&self) -> bool;
     fn current_canvas(&self) -> Option<HostObjectHandle>;
@@ -506,6 +507,12 @@ impl CanvasInputExt for SchedulerMachine {
     }
     fn ui_surface(&self) -> Option<&Surface> {
         self.engine.profile.ui().map(|ui| &ui.screen)
+    }
+    fn frame_generation(&self) -> u64 {
+        self.engine
+            .profile
+            .ui()
+            .map_or(0, |ui| ui.raster.generation)
     }
     fn presented_ui_surface(&self) -> Option<&Surface> {
         let ui = self.engine.profile.ui()?;

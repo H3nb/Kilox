@@ -374,6 +374,11 @@ pub(super) fn render_with_slots<'a>(
             )?;
         }
     }
+    match target {
+        ScreenTarget::Resident { ui, .. } => ui.raster.pending_cpu = true,
+        #[cfg(test)]
+        ScreenTarget::Cpu(_) => {}
+    }
     Ok((scroll as u32, custom_slots))
 }
 

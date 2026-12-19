@@ -159,6 +159,7 @@ impl KiloxEngine {
             frame_budget: DEFAULT_FRAME_BUDGET,
             sample_rate_hz,
             custom_renderer_3d,
+            generation_base: 1,
             audio_players: Vec::new(),
             paused_audio_failures: Vec::new(),
             boot_phase: BootPhase::Construct,

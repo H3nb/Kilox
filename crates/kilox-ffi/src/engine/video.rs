@@ -1,7 +1,21 @@
 // SPDX-License-Identifier: MPL-2.0
 use crate::{FfiError, KiloxEngine, Surface};
 
+use kilox::execution::midp::CanvasInputExt;
+
 impl KiloxEngine {
+    /// Compare for inequality with the last uploaded generation. Changes on
+    /// publication, resize, successful restore or explicit invalidation. May wrap.
+    pub fn frame_generation(&self) -> u64 {
+        self.generation_base
+            .wrapping_add(self.runtime.session().scheduler().frame_generation())
+    }
+
+    /// Force the next host upload after losing a texture or presentation surface.
+    pub fn invalidate_presentation(&mut self) {
+        self.generation_base = self.generation_base.wrapping_add(1);
+    }
+
     /// Borrows the last published CPU pixels without GPU readback. Rows are
     /// tightly packed logical-width u32 words in 0xAARRGGBB order. Finish using
     /// the slice before mutating the engine. None denotes a resident frame.

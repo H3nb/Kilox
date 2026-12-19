@@ -226,6 +226,7 @@ impl UiState {
             self.current = None;
             self.alert = None;
             self.foreground = false;
+            self.raster.pending_cpu = true;
             self.screen.pixels_mut().fill(0xffff_ffff);
         }
         Ok(())

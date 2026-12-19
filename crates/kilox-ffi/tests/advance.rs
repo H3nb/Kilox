@@ -82,3 +82,45 @@ fn constructor_waits_for_host_time_and_ams_requests_are_independent() {
     assert_eq!(engine.advance(0).unwrap().state, EngineState::Destroyed);
     assert!(engine.is_finished());
 }
+
+#[test]
+fn publication_skips_partial_paints_and_refreshes_after_restore() {
+    let mut e = KiloxEngine::prepare_runtime(
+        include_bytes!("../../../tests/fixtures/embedding-budget-48_0.jar"),
+        None,
+        1,
+        16,
+        24,
+        EngineConfig::default(),
+    )
+    .unwrap();
+    for dt in [0, 10_000_000, 0] {
+        e.advance(dt).unwrap();
+    }
+    let old = e.save_state().unwrap();
+    let generation = e.frame_generation();
+    assert_eq!(e.read_cpu_frame().unwrap().unwrap()[0], 0xff11_2233);
+    e.advance(0).unwrap();
+    assert_eq!(e.frame_generation(), generation);
+    e.set_frame_budget(65536);
+    e.send_key(49, true).unwrap();
+    assert_eq!(
+        e.advance(5_000_000).unwrap().execution,
+        RunStatus::BudgetExhausted
+    );
+    assert_eq!(e.cpu_frame().unwrap()[0], 0xff11_2233);
+    assert_eq!(e.frame_generation(), generation);
+    e.advance(0).unwrap();
+    let painted = e.frame_generation();
+    assert_ne!(painted, generation);
+    assert_eq!(e.cpu_frame().unwrap()[0], 0xff44_5566);
+    assert!(e.load_state(b"invalid").is_err());
+    assert_eq!(painted, e.frame_generation());
+    e.load_state(&old).unwrap();
+    let restored = e.frame_generation();
+    assert_ne!(painted, restored);
+    assert_eq!(e.cpu_frame().unwrap()[0], 0xff11_2233);
+    e.invalidate_presentation();
+    assert_ne!(restored, e.frame_generation());
+    assert_eq!(e.save_state().unwrap(), old);
+}

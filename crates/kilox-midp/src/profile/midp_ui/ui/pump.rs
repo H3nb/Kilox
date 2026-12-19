@@ -179,6 +179,7 @@ impl DisplayEventsExt for SchedulerMachine {
                 active.kind,
                 2 | CUSTOM_ITEM_PAINT_EVENT | nokia_ui::NOKIA_OVERLAY_PAINT_EVENT
             ) {
+                ui.raster.pending_cpu = true;
                 ui.publish_raster(
                     self.engine
                         .profile

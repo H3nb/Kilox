@@ -28,6 +28,7 @@ pub struct KiloxEngine {
     frame_budget: usize,
     sample_rate_hz: u32,
     custom_renderer_3d: bool,
+    generation_base: u64,
     audio_players: Vec<HostObjectHandle>,
     paused_audio_failures: Vec<PlaybackFailure>,
     boot_phase: BootPhase,
@@ -366,10 +367,12 @@ impl KiloxEngine {
         bytes: &[u8],
         sync: impl FnOnce(&mut Self) -> Result<bool, FfiError>,
     ) -> Result<(), FfiError> {
+        let next_generation = self.frame_generation().wrapping_add(1);
         self.boot_phase = self
             .runtime
             .restore_frontend_snapshot(bytes, |_| true)
             .map_err(FfiError::Snapshot)?;
+        self.generation_base = next_generation;
         self.mixer.reset_voices();
         self.audio_players.clear();
         self.paused_audio_failures.clear();

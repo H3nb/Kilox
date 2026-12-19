@@ -27,12 +27,18 @@ pub(crate) struct ScreenRaster {
     pub(crate) cpu_stale: bool,
     pub(crate) depth_owner: Option<ObjectId>,
     pending_publish: bool,
+    // Presentation metadata stays outside the deterministic snapshot codec.
+    pub(crate) generation: u64,
+    pub(crate) pending_cpu: bool,
+
     pub(crate) published_gpu: bool,
     pub(crate) hd_images: BTreeSet<ObjectId>,
 }
 
 impl ScreenRaster {
     pub(crate) fn reset_for_resize(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.pending_cpu = false;
         self.layer = None;
         self.pending_layer = None;
         self.pending_area = None;
@@ -205,6 +211,7 @@ impl UiState {
         &mut self,
         renderer: Option<&mut (dyn Renderer3d + Send + 'static)>,
     ) -> Result<(), ExecutionError> {
+        let publish = self.raster.pending_publish || self.raster.pending_cpu;
         if self.raster.pending_publish {
             if let Some(screen) = renderer.and_then(Renderer3d::resident_screen) {
                 self.flush_screen_layer(screen)?;
@@ -212,6 +219,10 @@ impl UiState {
                 self.raster.published_gpu = true;
             }
             self.raster.pending_publish = false;
+        }
+        if publish {
+            self.raster.pending_cpu = false;
+            self.raster.generation = self.raster.generation.wrapping_add(1);
         }
         Ok(())
     }
