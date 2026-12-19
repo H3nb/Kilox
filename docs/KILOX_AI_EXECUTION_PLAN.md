@@ -1,6 +1,6 @@
 # Kilox AI Execution Plan
 
-**Version:** 2.5 (2026-12-14)
+**Version:** 2.6 (2026-12-19)
 
 **Long-term target:** Cross-platform Java ME VM (Desktop, Android/iOS, Console, Web/WASM, Libretro/RetroArch) with a pure **CLDC 1.0/1.1** core and pluggable profiles (**MIDP 2.0/2.1** first, followed by **DoJa/Star** and **WIPI-Java** after MIDP matures; CLDC 8 and native WIPI-C are out of scope).
 
@@ -31,6 +31,10 @@ Completed Foundation & MIDP Baseline (Phases 1–3, P4.2a/P4.3/P4.4/P4.5a/P4.5c,
 
 Open Release Verification:
   P2.3 (RetroArch GUI smoke on a local RetroArch installation; C ABI harness DONE)
+
+Public API stabilization for kilox-ffi (planned independently of profile expansion):
+  SDK1 → SDK2 → SDK3 → SDK4A (Libretro and Desktop)
+                  └──→ SDK4B (native adapter after SDK3B and SDK3D) → SDK5
 
 Phase 4 On-Demand (Triggered only by real game or frontend needs):
   P4.1  (JSR-120/205 SMS & JSR-82 Bluetooth host traits)
@@ -64,6 +68,96 @@ SOTA Performance & Maintainability Track (sequential in single workspace):
 ## Open Release Verification
 
 - **RetroArch GUI smoke (`P2.3`):** Load the release `kilox_libretro` library in a local RetroArch GUI installation to complement the verified C ABI host harness ([Libretro guide](../crates/kilox-libretro/README.md)).
+
+---
+
+## Public API stabilization for kilox-ffi
+
+**Status** — Planned. Start with `SDK1A`. Each row is a separate handoff. Treat all proposed names and examples below as design targets until verified in the public API. Recheck HEAD, local changes and the relevant contracts before editing. Preserve unrelated work, especially changes to Libretro and WGPU. Split a large row into independently tested increments under the same ID.
+
+**Goal** — A frontend can inspect a package, run a MIDlet, present video, play audio, handle input and exchange saves through the safe Rust facade. Native and browser adapters translate that contract. Keep one engine per running game, including the Desktop F11 workbench.
+
+| Owner | Responsibility |
+|---|---|
+| [kilox-ffi](../crates/kilox-ffi/src/lib.rs) | Public configuration, orchestration, status, presentation access, errors and host integration. Preserve single ownership, `Send`, safe Rust and host-driven time. |
+| [kilox-midp](../crates/kilox-midp/src/session/headless.rs) and [kilox-vm](../crates/kilox-vm/src/snapshot.rs) | Guest lifecycle, LCDUI semantics, timeline, RMS, execution and snapshot validation. Reuse existing codecs and package loading. |
+| [kilox-audio](../crates/kilox-audio/src/lib.rs) and [kilox-host](../crates/kilox-host/src/platform.rs) | Mixer, synthesis and host service contracts. Hosts own devices, OS resources and presentation handles. |
+| Desktop, Libretro and future adapters | Pacing, UI, permissions, platform packaging and transport-specific framing. Keep platform types and foreign pointers outside the facade. |
+
+**Scope** — Use existing crates and dependencies for SDK1–SDK3. Preserve existing entry points while migrating consumers. Document replacements and compatibility impact before deprecating anything. Defer a builder, parallel state enums, separate build/session capability types and snapshot inspection until a consumer demonstrates a need. Keep SDK release numbers independent of snapshot, RMS, replay and ABI compatibility decisions.
+
+**Handoff rule** — Unless listed otherwise, work in row order within a stage. SDK2 follows SDK1, SDK3 follows SDK2. SDK4 splits into two independently scheduled tracks with explicit entry criteria. SDK5 validates each adapter on its target. For each row, reproduce the gap, add focused observable tests, run the [verification gate](#verification-gate), then report the ID, changed files, commands, actual results, untested targets and next eligible ID. Mark a row complete only when its acceptance checks pass. Record blockers on the affected row and continue independent work. A passing build alone establishes compilation.
+
+### SDK1 — Input safety and portable saves (P0)
+
+Start in [SoundBank](../crates/kilox-audio/src/lib.rs), [SF2 validation](../crates/kilox-audio/src/soundfont.rs), [engine restore](../crates/kilox-ffi/src/engine.rs) and [MIDP snapshots](../crates/kilox-midp/src/session/snapshot.rs). Preserve the shipped [P5.3 contract](#p53--modern-saveload-state-retro_serialize). SDK1C can proceed independently of the SF2 work.
+
+| ID | Work and dependencies | Acceptance evidence |
+|---|---|---|
+| SDK1A | Route `from_bytes`, `from_file`, `from_seekable_reader` and public `from_reader` through consistent bounded validation. Separate the private parser from public entry points. Define bounded handling for non-seekable readers. Check RIFF bounds, SF2 table sizes, indices and relationships before expensive work. | Exercise valid built-in and custom banks, malformed lengths, truncation, bad indices, nonzero reader offsets and limits through applicable entry points. Return typed errors and preserve the old bank and playback on failure. Test the file path with its filesystem feature enabled. |
+| SDK1B | After 1A, add a reproducible clean-room malformed SF2 corpus. Run isolated processes under unwind and abort and review remaining parser failure paths. | Verify errors and process survival per case. Keep unwind containment where useful until independent evidence supports removal. Corpus success alone cannot prove panic freedom. Gate untrusted SF2 import on targets lacking safe rejection. Preserve the S1 build profile. Any change to global panic strategy requires separate review. |
+| SDK1C | Trace `load_state` through staged decode, durable RMS commit, runtime swap and fallible audio resynchronization. Inject a failure after commit to verify the reported outcome. | A rejected restore preserves live state, clock, frame and durable records. If post-commit audio recovery can fail, explicitly report a successful restore with a host warning or complete fallible work before commit. Verify mixer and GPU cache reset and failure recovery. |
+| SDK1D | After 1C, use existing `KLOXST` schema v4 `KIND_ENGINE` for frontend exchange. Keep session and MIDlet codecs. Centralize boot-phase handling. Migrate [Desktop saves](../crates/kilox-desktop/src/session.rs) without hardcoded tag bytes. | Round-trip construct, start and ready where supported. Read legacy Desktop `KIND_MIDLET` only when phase is provable, otherwise return a precise incompatibility error. Reject malformed tags, CRC, version, package, layout and dimension mismatches. Preserve valid v4 fixtures. Reassess schema only for an actual format change. |
+| SDK1E | After 1D, test both directions between Desktop, FFI and [Libretro](../crates/kilox-libretro/src/content.rs). Keep Libretro's little-endian u32 length and optional padding in the adapter. | Compare the extracted payload for identical state and compare resumed execution with an uninterrupted run using identical inputs, clock, observable guest state, pixels and RMS. Test truncated lengths, padding and stale input latches. Distinguish core serialization from a RetroArch-managed file. Claim architecture portability only for tested pairs. |
+| SDK1F | Reuse the existing package-bound RMS codec for `export_rms_bytes` and `import_rms_bytes`. Export committed records. Allow import only into a fresh prepared session before the first guest instruction, with no attached storage or open stores. | Test Desktop and Libretro storage exchange with FFI, empty and populated records, wrong digest, corruption, quota failure and atomic rejection. Reject partial boot, running, paused, restored and attached sessions. `is_booting()` alone is insufficient. Treat lowercase digest plus `.rms` as a host convention. |
+
+### SDK2 — Minimal public Rust contract (P0)
+
+Use [configuration and results](../crates/kilox-ffi/src/types.rs), [startup](../crates/kilox-ffi/src/engine/boot.rs) and the crate root. Keep `EngineConfig::default()` → `prepare_runtime(...)` → `advance(dt_nanos)` as the documented path. Retain `prepare_runtime_for_class`, `boot` and `step_frame` for advanced hosts. Avoid duplicating scheduler logic.
+
+| ID | Work | Acceptance evidence |
+|---|---|---|
+| SDK2A | Inventory types required by public signatures. Re-export the supported configuration, error and host service types through `kilox_ffi`. Keep internals private and new extensible public results non-exhaustive. | An external Rust consumer can configure a profile, limits, storage and optional services with only `kilox-ffi` as a direct dependency. Check existing callers before changing public struct construction or matching. |
+| SDK2B | Add package inspection using existing bounded JAR/JAD and manifest handling. Return package digest, name, vendor, version and numbered MIDlet entries. Retrieve icons on demand with resource limits. | Inspect a multi-entry suite without running guest code or creating audio, display or VM state. Check missing metadata, JAD handling, malformed archives, missing or oversized icons and agreement with the loader's chosen entry and digest. Declared metadata does not certify playability. |
+| SDK2C | Add stable `ErrorKind` classification while retaining typed Rust causes. Document whether each failure preserves the session, requires host intervention or ends execution. | Consumers handle invalid input, guest faults, host refusal, limits, storage and snapshot errors without parsing messages. Add a recovery predicate only where the operation and session state determine it reliably. |
+| SDK2D | Add `advance` over the existing boot and frame paths. Preserve AMS requests independently of emulator pause. Correct the crate example that assumes one `boot(0)` completes startup. | Check sleeping constructors, budget exhaustion, quiescence, pause/resume, first activation, first frame and destruction. Apply elapsed time at most once per call, avoid spinning on waits and compare with manual stepping. |
+| SDK2E | Expose `logical_size()`, effective `audio_sample_rate()` and one minimal capability query. Document rate bounds, feature selection, host availability and effective device profile. | Check default and minimal builds, negotiated sample rate, unavailable CPU pixels, optional services and MIDI with and without a selected bank. Distinguish a bundled bank from an active bank and voice activity from audible PCM. |
+| SDK2F | Provide a runnable minimal consumer and an external integration test using only public APIs. Document initialization, ownership, frame pacing, errors, saves and shutdown. | Run a clean-room MIDlet in a separate Cargo consumer with default features and with defaults disabled. Assert startup, input, pixels, audio behavior and save/restore. Record the dependency source used. A local path consumer does not prove registry distribution. |
+
+**Rust SDK Preview candidate** — SDK1 and SDK2 accepted with the supported target and feature matrix documented. No release or publication is implied.
+
+### SDK3 — Audio, video and frontend interaction (P0–P1)
+
+Audio, video and LCDUI can progress independently after SDK2. Preserve the single-owner engine. Put device callbacks on a separate handle. Keep GPU objects in the host.
+
+| ID | Work and dependencies | Acceptance evidence |
+|---|---|---|
+| SDK3A | Replace the bank in [AudioMixer](../crates/kilox-audio/src/lib.rs) while preserving the shared renderer state. Validate and prepare off the callback. Update [voice reuse](../crates/kilox-audio/src/mixer/sync.rs) for active, paused and live MIDI. Define position, controller and delivered-message behavior. | Verify the new instruments through the original renderer, failed replacement preserving playback, removal, pause/resume and live message continuity. Keep PCM and compressed streams playing without restarting them. |
+| SDK3B | After 3A, add exclusive `take_audio_puller()` for a single logical consumer. Specify how to release or reacquire it after device restart. Prevent simultaneous consumption via `pull_audio_pcm`. | Drive callback and engine concurrently. Test stereo i16 frame counts, odd tails, silence under contention and pause, restore, bank swap, engine drop and callback shutdown. Verify no stale audio or double advancement. |
+| SDK3C | After 3B, expose existing MIDI configuration including the low-spec preset. Measure callback allocations, lock contention, underruns and synchronization cost before optimizing. | Test default and low-spec playback, live MIDI and buffered streams. Require nonblocking callbacks without allocation, decoding or I/O. Check silence on busy mixer. The compressed PCM handoff uses SPSC while the renderer uses `try_lock`. Report comparable release measurements. |
+| SDK3D | Expose borrowed CPU pixels without readback and explicit fallible CPU readback through `cpu_frame()` and `read_cpu_frame()` or equivalent existing methods. Specify row layout, ARGB u32, dimensions and borrow lifetime. | Compare software frames and explicit GPU readback on the same fixture. A missing CPU raster preserves logical dimensions. Host-owned GPU presentation remains usable without implicit CPU readback or a concrete WGPU type in the facade. |
+| SDK3E | After 3D, expose a publication generation so hosts can skip redundant uploads. Define invalidation on restore and presentation resource changes. | Test repeated reads, skipped frames, unpublished paints and restore of an older frame. Force refresh after invalidation without comparing entire pixel buffers per frame. |
+| SDK3F | Add on-demand `UiSnapshot` with title, displayable kind, visible commands, labels, types, priority, slots and a screen revision. Reuse MIDP command ordering. | Test absent display, Canvas, Form, List and Alert. Activate the intended command and reject stale revisions after screen changes or restore. Keep guest handles private. |
+| SDK3G | Add bounded hybrid `HostEvent` delivery with caller-reusable draining during boot and normal frames. Keep synchronous capability, foreground, refusal and platform request decisions in the host service contract. | Exercise queue and payload limits, explicit overflow, cancellation, sequence matching, restore invalidation and no reentrant engine calls. Preserve vibration frequency, duration and stop, light ID and level, clipboard copy and concurrent versus after-exit requests. Never silently discard a required response. |
+| SDK3H | After 3F and 3G, integrate native TextBox and TextField requests with request identity, accept/cancel, UTF-16 length and constraints. Deliver results through deterministic guest input and [Desktop replay](../crates/kilox-desktop/src/replay.rs). | Test Unicode, invalid constraints, same-tick ordering, pause, cancellation and stale responses after restore. Compare replay in a fresh process. Exclude sensitive text from logs and default recordings and explicitly flag any resulting replay limitation. |
+
+### SDK4 — Consumer validation and consolidation
+
+**Track A (P1)** starts with SDK2F and the relevant SDK3 rows. **Track B (P0 for native consumers)** can start after SDK2F, SDK3B and SDK3D. It does not depend on F11 migration or the full LCDUI surface. Expose later features only after their Rust contracts pass. Keep each change isolated in the shared workspace.
+
+| ID | Work and dependencies | Acceptance evidence |
+|---|---|---|
+| SDK4A1 | Use [Libretro](../crates/kilox-libretro/src/content.rs) as the reference consumer. Adopt shared stepping, input and presentation contracts while retaining host callbacks, pacing, storage paths and serialization framing. | Run the ABI harness for boot, controls, audio, video, saves and unload/reload. Preserve input reset and size handling. Track actual RetroArch GUI smoke under P2.3 separately. |
+| SDK4A2 | Inventory [Desktop controller](../crates/kilox-desktop/src/ui/controller.rs) and [session](../crates/kilox-desktop/src/session.rs) access. Add narrowly scoped telemetry, tracing, console, heap inspection and validated watch edits for F11. | Toggle F11 during play on the same engine. Verify trace draining, frozen values and invalidation or revalidation of stale watches after restore. Keep unrestricted `runtime_mut()` out of the SDK. Documentation hiding alone provides no access control. Check release features and adapter exports. |
+| SDK4A3 | After 4A2, migrate Desktop Player one subsystem per increment. Cover startup and pacing, input, state, mixer, presentation and replay. Require corresponding SDK3 rows before switching consumers. Retain lower-level tooling where justified. | Compare GUI and CLI behavior, virtual time, pixels, PCM, RMS, checkpoint recovery and replay with the pre-migration baseline. Verify GPU presentation and F11 together. Remove duplicate logic only after parity and comparable release measurements. |
+| SDK4B1 | Obtain architectural approval for `kilox-cabi` and its narrowly scoped unsafe boundary before creating it. Design a manual `kilox.h`, opaque handles, fixed-width statuses, `struct_size`, `kilox_abi_version()` and creation errors via `out_error`. | Document buffer units, string encoding, handle ownership, destruction order, pointer invalidation, thread affinity, callback exclusion and panic behavior. Use explicit ABI values independent of Rust enum layout. Keep unsafe operations confined to reviewed adapter items with safety comments. |
+| SDK4B2 | After 4B1, deliver a minimal `staticlib` and `cdylib` with C and C++ consumers. Cover creation, advance, input, frame access, audio, portable saves and teardown. | Compile and link both consumers against packaged headers and libraries. Check layout, ABI mismatch, invalid creation before a handle exists, null and capacity checks, repeated create/destroy, stale frame avoidance and audio shutdown. Use caller-owned buffers or explicit matching deallocators. |
+| SDK4B3 | After 4B2, build and link an Android ARM64 native consumer. Keep the retired Android Player and JNI host out of this migration. | Exercise a clean-room JAR from a separate frontend. Record toolchain, target, features, actual device or emulator, pixels, controls, audio output, lifecycle, RMS and reload. Distinguish compilation, linking and device evidence. |
+
+**SDK Beta candidate** — Require a working external native consumer and cross-consumer evidence for every advertised operation. Track Desktop parity gaps independently. Preview ABI changes remain explicit until the stable contract is approved.
+
+### SDK5 — Distribution and target validation
+
+| ID | Work and dependencies | Acceptance evidence |
+|---|---|---|
+| SDK5A | After SDK4B, assemble local Android ARM64 and desktop native SDK packages per supported target. Include headers, libraries, minimal consumers, API and ABI documentation, source access and the [release licensing checklist](licensing.md#public-release-checklist). | Build a fresh consumer from the package without workspace paths. Inspect shipped binaries, assets, notices and enabled codecs. Record OS, architecture, compiler, linkage and features for each passing combination. |
+| SDK5B | Validate Swift/iOS and additional native consumers on demand after the corresponding C ABI is exercised. Treat consoles as individually qualified targets. | Exercise creation, input, frame and audio delivery, suspend/resume, storage and teardown on each claimed platform. Report unavailable toolchains or devices as unverified. |
+| SDK5C | After the relevant SDK3 contracts and native ABI experience, obtain approval for `kilox-wasm` and any new dependencies. Use reusable RGBA conversion or shader swizzle for little-endian ARGB bytes. Refresh typed views after memory growth or frame invalidation. Design buffered AudioWorklet delivery and browser persistence. | Test red/blue channel correctness, memory growth, worker communication, audio underruns, storage reload and unsupported capabilities in a browser. A wasm32 compile check alone cannot qualify the Web SDK. |
+| SDK5D | Run the same clean-room conformance cases through Rust, native and browser adapters for their advertised capabilities. Document supported versions, deprecations and migration rules. | Compare observable behavior for valid and invalid packages, budgeted startup, ordered input, frame output, audio, resource limits, restore and repeated shutdown. Record actual platform coverage and outstanding limitations. |
+
+**SDK Stable candidate** — Require tested consumers, documented compatibility commitments, reproducible package checks and explicit release approval. Keep unsupported targets out of the support matrix. Follow [AGENTS.md](../AGENTS.md) for dependency, licensing, branch and publication decisions.
+
+**Independent backlog** — Schedule RMS file reservation, Desktop checkpoint cloning, strict UTF-8 validation and benchmark text repair separately. Prioritize guest-reachable panic paths and give each confirmed failure a regression. Keep blanket lint cleanup, interpreter merging, extension-trait refactors, 3D extraction and local directory cleanup outside SDK stabilization. Require measurements for hot-path changes. Preserve on-demand profile and Mascot triggers.
 
 ---
 
