@@ -11,3 +11,6 @@
 /assets/soundfonts/aosp-sonivox-eas-22k/wt_22khz.c.gz -text
 /assets/soundfonts/aosp-sonivox-eas-22k/LICENSE -text -whitespace
 /assets/soundfonts/aosp-sonivox-eas-22k/NOTICE -text -whitespace
+
+# Preserve the official Mozilla license text verbatim.
+/LICENSES/MPL-2.0.txt -text -whitespace
