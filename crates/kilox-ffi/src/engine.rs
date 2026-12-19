@@ -27,6 +27,7 @@ pub struct KiloxEngine {
     audio_players: Vec<HostObjectHandle>,
     paused_audio_failures: Vec<PlaybackFailure>,
     boot_phase: BootPhase,
+    restore_audio_warning: Option<FfiError>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -328,7 +329,22 @@ impl KiloxEngine {
     /// Rejects corrupt, truncated, mismatched-version, mismatched-package, or
     /// mismatched-program snapshots without modifying the live engine. On
     /// success, resets derived host audio/3D caches and re-synchronizes audio.
+    /// A host audio failure after commit leaves the restore successful. Check
+    /// [Self::take_restore_audio_warning] before the next successful restore.
     pub fn load_state(&mut self, bytes: &[u8]) -> Result<(), FfiError> {
+        self.restore_with_audio(bytes, Self::sync_audio)
+    }
+
+    /// Takes any audio resynchronization error from the last committed restore.
+    pub fn take_restore_audio_warning(&mut self) -> Option<FfiError> {
+        self.restore_audio_warning.take()
+    }
+
+    pub(super) fn restore_with_audio(
+        &mut self,
+        bytes: &[u8],
+        sync: impl FnOnce(&mut Self) -> Result<bool, FfiError>,
+    ) -> Result<(), FfiError> {
         let tag = self
             .runtime
             .restore_engine_snapshot(bytes, |byte| BootPhase::from_byte(byte).is_some())
@@ -339,7 +355,7 @@ impl KiloxEngine {
         self.mixer.reset_voices();
         self.audio_players.clear();
         self.paused_audio_failures.clear();
-        let _ = self.sync_audio()?;
+        self.restore_audio_warning = sync(self).err();
         Ok(())
     }
 }

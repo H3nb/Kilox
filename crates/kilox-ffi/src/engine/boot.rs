@@ -155,6 +155,7 @@ impl KiloxEngine {
             audio_players: Vec::new(),
             paused_audio_failures: Vec::new(),
             boot_phase: BootPhase::Construct,
+            restore_audio_warning: None,
         })
     }
 
