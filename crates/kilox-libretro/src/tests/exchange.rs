@@ -34,12 +34,16 @@ fn snapshot_exchange() {
     }
     let mut pressed = [None; crate::input::MAX_TOUCH_POINTERS];
     pressed[0] = Some((1, 1));
-    game.input.pointers(pressed, |_, _, _, _| Ok(())).unwrap();
+    game.input
+        .pointers(pressed, (240, 320), |_, _, _, _| Ok(()))
+        .unwrap();
     game.unserialize(&padded).unwrap();
     game.input
-        .pointers([None; crate::input::MAX_TOUCH_POINTERS], |_, _, _, _| {
-            panic!("stale pointer")
-        })
+        .pointers(
+            [None; crate::input::MAX_TOUCH_POINTERS],
+            (240, 320),
+            |_, _, _, _| panic!("stale pointer"),
+        )
         .unwrap();
     let mut data = vec![0xaa; game.serialize_size().unwrap() + 32];
     assert!(game.serialize_into(&mut data).unwrap());
