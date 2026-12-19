@@ -38,3 +38,29 @@ fn live_midi_uses_builtin_bank_when_selected() {
     eprintln!("live MIDI peak with built-in bank={builtin}");
     assert!(builtin > 0);
 }
+
+#[test]
+fn soundfont_rejected_replacement_preserves_live_pcm() {
+    fn render(replace: bool) -> Vec<i16> {
+        let mut config = EngineConfig::default();
+        config.sound_bank = Some(SoundBank::from_bytes(SINE).unwrap());
+        let mut engine = KiloxEngine::prepare_runtime(LIVE_MIDI, None, 1, 8, 8, config).unwrap();
+        engine.boot(0).unwrap();
+        engine.step_frame(0).unwrap();
+        let mut pcm = vec![0; 2048];
+        assert_eq!(engine.pull_audio_pcm(&mut pcm), 1024);
+        assert!(pcm.iter().any(|&v| v != 0));
+        if replace {
+            let mut bad = SINE.to_vec();
+            bad[4..8].copy_from_slice(&4u32.to_le_bytes());
+            assert!(matches!(
+                engine.set_sound_bank_bytes(&bad),
+                Err(kilox_ffi::FfiError::Audio(_))
+            ));
+        }
+        assert_eq!(engine.pull_audio_pcm(&mut pcm), 1024);
+        assert!(pcm.iter().any(|&v| v != 0));
+        pcm
+    }
+    assert_eq!(render(true), render(false));
+}

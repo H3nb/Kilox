@@ -52,39 +52,43 @@ impl fmt::Debug for SoundBank {
 }
 
 impl SoundBank {
-    /// Parses a SoundFont SF2 asset from any reader.
+    /// Reads one RIFF bank (up to 256 MiB) without consuming a following stream.
     pub fn from_reader<R: Read>(reader: &mut R) -> Result<Self, AudioError> {
-        let font = SoundFont::new(reader).map_err(AudioError::SoundFont)?;
+        let mut header = [0; 8];
+        reader.read_exact(&mut header).map_err(AudioError::Io)?;
+        let size = soundfont::bank_size(&header).map_err(AudioError::Io)?;
+        // Grow with actual input, never reserve the declared size on a short stream.
+        let mut data = header.to_vec();
+        reader
+            .take((size - 8) as u64)
+            .read_to_end(&mut data)
+            .map_err(AudioError::Io)?;
+        Self::from_bytes(&data)
+    }
+
+    /// Reads one bounded bank from the current offset. Snapshot the input once
+    /// so even a changing file cannot substitute bytes after validation.
+    pub fn from_seekable_reader(reader: &mut (impl Read + io::Seek)) -> Result<Self, AudioError> {
+        Self::from_reader(reader)
+    }
+
+    /// Parses one RIFF bank of at most 256 MiB, ignoring any following bytes.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, AudioError> {
+        let bank = soundfont::validate(bytes)
+            .map_err(|err| AudioError::SoundFont(SoundFontError::IoError(err)))?;
+        std::panic::catch_unwind(|| Self::parse_validated(bank)).map_err(|_| {
+            AudioError::Io(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "SoundFont parser rejected malformed data",
+            ))
+        })?
+    }
+
+    fn parse_validated(bytes: &[u8]) -> Result<Self, AudioError> {
+        let font = SoundFont::new(&mut Cursor::new(bytes)).map_err(AudioError::SoundFont)?;
         Ok(Self {
             font: Arc::new(font),
         })
-    }
-
-    /// Checks the SoundFont's declared chunk bounds before parsing a host file.
-    pub fn from_seekable_reader(reader: &mut (impl Read + io::Seek)) -> Result<Self, AudioError> {
-        let start = reader.stream_position().map_err(AudioError::Io)?;
-        let end = reader.seek(io::SeekFrom::End(0)).map_err(AudioError::Io)?;
-        reader
-            .seek(io::SeekFrom::Start(start))
-            .map_err(AudioError::Io)?;
-        soundfont::validate(reader, end).map_err(AudioError::Io)?;
-        reader
-            .seek(io::SeekFrom::Start(start))
-            .map_err(AudioError::Io)?;
-        // The locked RustySynth parser can unwind on out-of-range SF2 table indexes.
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Self::from_reader(reader)))
-            .map_err(|_| {
-                AudioError::Io(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "SoundFont parser rejected malformed data",
-                ))
-            })?
-    }
-
-    /// Parses a SoundFont SF2 asset from memory.
-    pub fn from_bytes(bytes: &[u8]) -> Result<Self, AudioError> {
-        let mut cursor = Cursor::new(bytes);
-        Self::from_reader(&mut cursor)
     }
 
     /// Opens and parses a `.sf2` SoundFont file from disk.
