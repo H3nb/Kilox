@@ -49,6 +49,64 @@ pub(crate) fn set_midi_config(state: &Mutex<MixerState>, config: MidiSynthConfig
     lock_unpoisoned(state).midi_config = config;
 }
 
+// The caller owns &mut AudioMixer. Renderers may move playback forward
+// during preparation, but cannot change the number of staged instruments.
+pub(crate) fn replace_bank(
+    state: &Mutex<MixerState>,
+    bank: Option<&SoundBank>,
+) -> Result<(), crate::AudioError> {
+    let Some(bank) = bank else {
+        let mut guard = lock_unpoisoned(state);
+        let removed = (
+            std::mem::take(&mut guard.midi),
+            std::mem::take(&mut guard.paused_midi),
+            std::mem::take(&mut guard.live_midi),
+        );
+        drop(guard);
+        drop(removed);
+        return Ok(());
+    };
+    let (count, settings) = {
+        let g = lock_unpoisoned(state);
+        (
+            g.midi.len() + g.paused_midi.len() + g.live_midi.len(),
+            g.midi_config
+                .to_synthesizer_settings(g.output_sample_rate_hz.clamp(16_000, 192_000)),
+        )
+    };
+    let mut prepared = (0..count)
+        .map(|_| {
+            rustysynth::Synthesizer::new(&bank.font, &settings)
+                .map_err(crate::AudioError::Synthesizer)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut guard = lock_unpoisoned(state);
+    let MixerState {
+        midi,
+        paused_midi,
+        live_midi,
+        ..
+    } = &mut *guard;
+    let files = midi.iter_mut().chain(paused_midi).map(|v| {
+        (
+            &mut v.sequencer.synth,
+            &v.sequencer.live_messages,
+            &mut v.source,
+        )
+    });
+    let live = live_midi
+        .iter_mut()
+        .map(|v| (&mut v.synth, &v.messages, &mut v.source));
+    for ((old, messages, phase), new) in files.chain(live).zip(&mut prepared) {
+        new.set_master_volume(old.get_master_volume());
+        messages.channels.restore(new);
+        std::mem::swap(old, new);
+        *phase = Default::default();
+    }
+    drop(guard);
+    Ok(())
+}
+
 pub(crate) fn reset_voices(state: &Mutex<MixerState>, buffered: Option<&Mutex<BufferedStreams>>) {
     let mut producer = buffered.map(lock_unpoisoned);
     if let Some(producer) = &mut producer {

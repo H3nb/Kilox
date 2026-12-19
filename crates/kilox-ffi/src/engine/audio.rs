@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 use kilox::execution::HostObjectHandle;
-use kilox_audio::{AudioMixer, MidiVoiceInput, PcmVoiceInput, PlaybackFailure, SoundBank};
+use kilox_audio::{MidiVoiceInput, PcmVoiceInput, PlaybackFailure, SoundBank};
 
 use super::KiloxEngine;
 use crate::types::FfiError;
@@ -10,10 +10,14 @@ impl KiloxEngine {
     /// Loads an in-memory SoundFont SF2 bank for MIDI synthesis.
     pub fn set_sound_bank_bytes(&mut self, sf2_bytes: &[u8]) -> Result<(), FfiError> {
         let bank = SoundBank::from_bytes(sf2_bytes).map_err(FfiError::Audio)?;
+        self.set_sound_bank(Some(bank))
+    }
+
+    /// Selects or removes a bank without replacing the device renderer.
+    /// Existing MIDI keys retrigger. With no bank, MIDI resumes on a later sync.
+    pub fn set_sound_bank(&mut self, bank: Option<SoundBank>) -> Result<(), FfiError> {
         self.flush_audio_failures()?;
-        self.mixer = AudioMixer::new_buffered(self.sample_rate_hz, Some(bank));
-        self.renderer = self.mixer.renderer();
-        Ok(())
+        self.mixer.set_sound_bank(bank).map_err(FfiError::Audio)
     }
 
     /// Renders interleaved stereo `i16` PCM audio into `out_interleaved_stereo`.

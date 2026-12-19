@@ -30,7 +30,14 @@ impl ParsedSmf {
     }
 }
 
-fn dispatch_channel_event(synth: &mut Synthesizer, channel: u8, command: u8, data1: u8, data2: u8) {
+fn dispatch_channel_event(
+    messages: &mut LiveMidiQueue,
+    synth: &mut Synthesizer,
+    channel: u8,
+    command: u8,
+    data1: u8,
+    data2: u8,
+) {
     let data2 = if command == 0xB0 && data1 == 0x00 {
         match (channel, data2) {
             // GM2/SP-MIDI rhythm bank MSB 0x78 maps to SF2 percussion bank 128 (+0 in rustysynth).
@@ -42,6 +49,7 @@ fn dispatch_channel_event(synth: &mut Synthesizer, channel: u8, command: u8, dat
     } else {
         data2
     };
+    messages.channels.record(channel, command, data1, data2);
     synth.process_midi_message(
         i32::from(channel),
         i32::from(command),
@@ -50,15 +58,16 @@ fn dispatch_channel_event(synth: &mut Synthesizer, channel: u8, command: u8, dat
     );
 }
 
-fn dispatch_event(synth: &mut Synthesizer, kind: EventKind) {
+fn dispatch_event(messages: &mut LiveMidiQueue, synth: &mut Synthesizer, kind: EventKind) {
     match kind {
         EventKind::Channel {
             channel,
             command,
             data1,
             data2,
-        } => dispatch_channel_event(synth, channel, command, data1, data2),
+        } => dispatch_channel_event(messages, synth, channel, command, data1, data2),
         EventKind::SystemReset => {
+            *messages.channels = Default::default();
             synth.reset();
             synth.set_master_volume(DEFAULT_MASTER_VOLUME);
         }
@@ -70,7 +79,7 @@ fn dispatch_event(synth: &mut Synthesizer, kind: EventKind) {
 }
 
 pub(crate) struct SmfSequencer {
-    synth: Synthesizer,
+    pub(crate) synth: Synthesizer,
     smf: Arc<ParsedSmf>,
     sample_rate_hz: u32,
     event_index: usize,
@@ -130,6 +139,7 @@ impl SmfSequencer {
     /// decay naturally instead of being hard-cut.
     pub(crate) fn begin_tail(&mut self) {
         if !self.tail_started {
+            self.live_messages.channels.release();
             self.synth.note_off_all(false);
             self.tail_started = true;
             self.tail_done = false;
@@ -144,6 +154,7 @@ impl SmfSequencer {
     /// Instant O(events) seek to `target_nanos`, replaying only non-note control/program/SysEx
     /// state without rendering discarded audio blocks.
     pub(crate) fn seek_nanos(&mut self, target_nanos: u64) {
+        *self.live_messages.channels = Default::default();
         self.synth.reset();
         self.synth.set_master_volume(DEFAULT_MASTER_VOLUME);
         self.event_index = 0;
@@ -163,7 +174,9 @@ impl SmfSequencer {
                     ..
                 }
                 | EventKind::SystemReset
-                | EventKind::MasterVolume(_) => dispatch_event(&mut self.synth, ev.kind),
+                | EventKind::MasterVolume(_) => {
+                    dispatch_event(&mut self.live_messages, &mut self.synth, ev.kind)
+                }
                 EventKind::Channel { .. } => {}
             }
             self.event_index += 1;
@@ -176,6 +189,7 @@ impl SmfSequencer {
     }
 
     fn restart_with_overshoot(&mut self, overshoot_nanos: f64) {
+        *self.live_messages.channels = Default::default();
         self.synth.reset();
         self.synth.set_master_volume(DEFAULT_MASTER_VOLUME);
         self.event_index = 0;
@@ -216,7 +230,7 @@ impl SmfSequencer {
                     if (ev.time_nanos as f64) > self.current_nanos {
                         break;
                     }
-                    dispatch_event(&mut self.synth, ev.kind);
+                    dispatch_event(&mut self.live_messages, &mut self.synth, ev.kind);
                     self.event_index += 1;
                 }
             }

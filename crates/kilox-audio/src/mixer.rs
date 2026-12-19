@@ -19,8 +19,8 @@ use streams::Streams;
 pub(crate) use self::dsp::{cubic_hermite, pitch_ratio, soft_clip, speed_pitch_ratio, GainRamp};
 use self::dsp::{mono_i16, to_i16};
 pub(crate) use self::sync::{
-    delivered_midi_sequence, reset_voices, set_midi_config, sync_voices, take_playback_failures,
-    SyncBatch,
+    delivered_midi_sequence, replace_bank, reset_voices, set_midi_config, sync_voices,
+    take_playback_failures, SyncBatch,
 };
 use self::voices::{ActiveMidi, ActivePcm};
 

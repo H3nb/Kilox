@@ -13,6 +13,7 @@ mod default_soundfont;
 mod live_midi;
 mod metadata;
 mod midi_config;
+mod midi_state;
 mod mixer;
 mod mp3_voice;
 mod playback_failure;
@@ -266,6 +267,15 @@ impl AudioMixer {
         mixer
     }
 
+    /// Revoices active and parked MIDI in place. Held keys attack again at the
+    /// current sequence position. Release tails and effects are discarded.
+    /// Removal drops MIDI voices. Reselecting a bank starts at the next sync.
+    pub fn set_sound_bank(&mut self, bank: Option<SoundBank>) -> Result<(), AudioError> {
+        mixer::replace_bank(&self.state, bank.as_ref())?;
+        self.sound_bank = bank;
+        Ok(())
+    }
+
     /// Updates SF2 MIDI synthesizer settings for subsequently created MIDI voices.
     pub fn set_midi_config(&self, config: MidiSynthConfig) {
         mixer::set_midi_config(&self.state, config);
@@ -390,5 +400,7 @@ impl AudioMixer {
     }
 }
 
+#[cfg(test)]
+mod bank_tests;
 #[cfg(test)]
 mod tests;

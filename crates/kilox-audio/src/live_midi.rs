@@ -13,6 +13,7 @@ const MAX_MESSAGES_PER_RENDER: usize = 256;
 
 #[derive(Default)]
 pub(crate) struct LiveMidiQueue {
+    pub(crate) channels: Box<crate::midi_state::Channels>,
     last_seq: u64,
     pub(crate) delivered_seq: u64,
     pending: VecDeque<LiveMidiEvent>,
@@ -43,15 +44,19 @@ impl LiveMidiQueue {
         for event in self.pending.drain(..count) {
             if event.is_stream_reset() {
                 if standalone {
+                    *self.channels = Default::default();
                     synth.reset();
                     reset = true;
                 } else {
+                    self.channels.release();
                     synth.note_off_all(true);
                     for channel in 0..16 {
                         synth.process_midi_message(channel, 0xB0, 64, 0);
                     }
                 }
             } else {
+                self.channels
+                    .record(event.channel, event.command, event.data1, event.data2);
                 synth.process_midi_message(
                     i32::from(event.channel),
                     i32::from(event.command),
@@ -67,12 +72,12 @@ impl LiveMidiQueue {
 
 pub(crate) struct ActiveLiveMidi {
     pub(crate) handle: u64,
-    synth: Synthesizer,
+    pub(crate) synth: Synthesizer,
     synth_sample_rate: u32,
     pub(crate) messages: LiveMidiQueue,
     gain: GainRamp,
     pitch_milli: i32,
-    source: SourcePhase,
+    pub(crate) source: SourcePhase,
 }
 
 impl ActiveLiveMidi {
