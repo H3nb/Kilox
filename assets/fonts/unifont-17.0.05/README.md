@@ -7,28 +7,17 @@ copyrights, license choices and notices; do not relabel them GPL-3.0-only.
 Wen Quan Yi permissions and the replacement of older Hangul glyphs. The other
 retained upstream notices document the source collection and its variants.
 
-The README grants GPL version 2 or later for source, and adds the GNU Font
-Embedding Exception for compiled fonts. The BDF header also offers OFL 1.1.
-[upstream/COPYING](upstream/COPYING) and
-[upstream/OFL-1.1.txt](upstream/OFL-1.1.txt) retain those terms verbatim. The
-integration uses the GPLv3 option permitted by the upstream grant, alongside
-the independently authored MPL-2.0 graphics code. It does not rely on OFL
-relicensing or treat font embedding as an exception for the executable's license.
-Other original upstream options and permissions remain intact.
+Kilox uses the [SIL OFL 1.1](upstream/OFL-1.1.txt) option explicitly
+offered by the BDF copyright property. The packed bitmap is a format
+conversion and remains under OFL-1.1. No Reserved Font Name is specified
+in that property. Ship the copyright notice and full OFL text with each
+copy. Preserve the upstream notices, including [COPYING](upstream/COPYING).
 
 ## Inputs and regeneration
 
-The exact `unifont-17.0.05.hex.gz` is editable aggregate bitmap source. The
-paired `unifont-17.0.05.bdf.gz` supplies the same glyphs and their original
-advance, bounding-box, ascent, descent and fallback metrics. Upstream identifies
-HEX as glyph source. Both complete inputs are retained so edits to any packed
-glyph or metric have a corresponding editable representation. The aggregate
-HEX is supplied by upstream; regeneration of that upstream aggregate from its
-earlier component/design layers is not performed by this project. See the
-upstream notices and archive URL for that provenance. Reassess the source
-requirements before modifying those earlier generation layers. The font-source
-scope remains subject to the project's release review, not a legal-clearance
-claim from successful conversion.
+The pinned `unifont-17.0.05.bdf.gz` alone supplies the glyphs and metrics.
+The original HEX file is retained only for historical provenance under
+its upstream terms and is excluded from the conversion and runtime.
 
 Run from the repository root:
 
@@ -40,7 +29,7 @@ python tools/convert_unifont.py --check
 The independently authored converter uses Python's standard library, no
 upstream utility code, font installation, Rust crate, build script or download.
 Its input reads/decompression are bounded. It checks the pinned compressed and
-decoded hashes, all 57,086 glyphs, bitmap equality between HEX and BDF, and the
+decoded hashes, all 57,086 glyphs, the reference bitmap hash, and the
 supported 8/16-pixel advances and 16-row boxes before generating `bitmap.bin.zlib`.
 The source and metrics, not an operating-system font, determine the output.
 Python 3.14.4 was used for validation; conversion does not recompress inputs.

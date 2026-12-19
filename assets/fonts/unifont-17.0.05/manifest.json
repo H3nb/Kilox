@@ -9,15 +9,10 @@
       "path": "unifont-17.0.05.bdf.gz",
       "sha256": "db0111c066edfe7583f0d77adbecbba463f00643a37dc3b9651ae9349543487f",
       "decoded_sha256": "b091329695a70ab5f44e940d43bdc0e6204b03671df96b08c53bcf0ac85fde46"
-    },
-    {
-      "path": "unifont-17.0.05.hex.gz",
-      "sha256": "2ae5311c8e123e9e85f5331cd012aa99757071df23243f1487fdbf8f3acd86be",
-      "decoded_sha256": "fd79af3613ec1b984a98d33428fdd43fcf06018d18059960d78edeb63d958622"
     }
   ],
   "converter": "tools/convert_unifont.py",
-  "converter_sha256_lf": "4533540af7d64067a3a21bd928d3692935f09be3b31df7d22100762cacd08a76",
+  "converter_sha256_lf": "aa27fa22c91425f34e76c7aaf196a84d6378d53bf7a65f01b8483c10fc384c61",
   "output": "bitmap.bin.zlib",
   "bytes": 728879,
   "sha256": "0f270e18282b42ac52fe8ca2e29028b02e09a39dfc73ee5bbcfbb4ebcccd4b52",
@@ -28,7 +23,8 @@
   "baseline": 14,
   "fallback": 65533,
   "format": "zlib(J2MEBF01; u16be height,baseline,fallback,reserved; 65536 records of width:u8 + 16 left-aligned u16be rows; width0 means absent)",
-  "license": "Upstream font: GPL-2.0-or-later with GNU Font Embedding Exception; compiled font also offers OFL-1.1; original notices and options retained. Project converter is GPL-3.0-only.",
+  "license": "OFL-1.1",
+  "license_file": "upstream/OFL-1.1.txt",
   "font_copyright": {
     "path": "COPYRIGHT.font",
     "sha256": "2cda4009364feab3375529c0e219f3059f04b55d2c5fe4559f3ec4a20a142398"

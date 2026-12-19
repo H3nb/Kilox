@@ -188,6 +188,7 @@ def project_license_errors(meta: dict) -> list[str]:
 
 
 def check_licenses() -> None:
+    run_cmd([sys.executable, str(ROOT / "tools/convert_unifont.py"), "--check"])
     raw = subprocess.check_output(
         ["cargo", "metadata", "--locked", "--all-features", "--format-version", "1"],
         cwd=ROOT,
