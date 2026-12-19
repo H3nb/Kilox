@@ -154,3 +154,61 @@ fn bank_swap_keeps_pcm_and_mp3_cursors() {
         assert_eq!(next, pull(&reference.renderer()));
     }
 }
+
+#[test]
+fn busy_renderer_zeroes_without_consuming() {
+    let m = AudioMixer::new_buffered(48000, None);
+    let r = m.renderer();
+    let _busy = m.state.lock().unwrap();
+    let mut pcm = [1; 513];
+    r.render_interleaved_i16(&mut pcm, 2);
+    assert_eq!(pcm, [0; 513]);
+}
+
+#[test]
+#[ignore = "release measurement, run with --ignored --nocapture"]
+fn callback_cost() {
+    use std::time::Instant;
+    for preset in [MidiSynthConfig::default(), MidiSynthConfig::low_spec()] {
+        let mixer = AudioMixer::new_buffered_with_midi_config(48000, Some(bank(false)), preset);
+        let r = mixer.renderer();
+        let events: Vec<_> = (0..16)
+            .map(|n| LiveMidiEvent {
+                seq: n + 1,
+                channel: 0,
+                command: 0x90,
+                data1: 55 + n as u8,
+                data2: 100,
+            })
+            .collect();
+        let live = [LiveMidiVoiceInput {
+            handle: 1,
+            events: &events,
+            volume: 100,
+            pitch_milli: 0,
+        }];
+        let mut sync = || mixer.sync_voices_extended(&[], &[], &[], &live);
+        sync();
+        let mut pcm = [0; 512];
+        let mut pull = || {
+            r.render_interleaved_i16(&mut pcm, 2);
+            std::hint::black_box(&pcm);
+        };
+        pull();
+        let time = |action: &mut dyn FnMut()| {
+            let start = Instant::now();
+            for _ in 0..2000 {
+                action();
+            }
+            start.elapsed().as_nanos() / 2000
+        };
+        let callback = time(&mut pull);
+        let sync_time = time(&mut sync);
+        let _lock = mixer.state.lock().unwrap();
+        let busy = time(&mut pull);
+        println!(
+            "polyphony={} callback_ns={callback} sync_ns={sync_time} busy_ns={busy}",
+            preset.maximum_polyphony
+        );
+    }
+}
