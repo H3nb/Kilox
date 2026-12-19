@@ -69,6 +69,11 @@ pub struct StagedSchedulerSnapshot {
 }
 
 impl StagedSchedulerSnapshot {
+    /// Failure recorded by the scheduler before the outer profile reconciles it.
+    pub fn failure(&self) -> Option<SchedulerFailure> {
+        self.failure
+    }
+
     /// Resolves a profile exception against the candidate heap before installation.
     pub fn object_class(&self, id: ObjectId) -> Option<ClassId> {
         heap_object(&self.heap.heap, id).map(|object| object.class)

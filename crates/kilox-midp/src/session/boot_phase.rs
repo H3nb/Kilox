@@ -27,10 +27,10 @@ impl BootPhase {
     }
 }
 
-use super::{midlet::Lifecycle, MidletOperation, MidletRuntime, MidletState};
+use super::{midlet::Lifecycle, MidletFault, MidletOperation, MidletRuntime, MidletState};
 
 impl BootPhase {
-    pub(super) fn accepts(self, life: Lifecycle) -> bool {
+    pub(super) fn accepts(self, life: Lifecycle, fault: Option<MidletFault>) -> bool {
         use MidletOperation::{Construct, Destroy, Pause, Start};
         use MidletState::{Active, Destroyed};
         let destroyed = life.state == Some(Destroyed);
@@ -48,14 +48,14 @@ impl BootPhase {
                 == Some(Destroy {
                     unconditional: true,
                 });
+        // Failure to activate cleanup leaves the original operation pending.
+        let invoking = life.state == Some(Active)
+            || notified.is_some()
+            || (destroyed && matches!(fault, Some(MidletFault::Activation(_))));
         match life.pending {
             Some(Construct) => self == Self::Construct && (life.state.is_none() || ended),
-            Some(Start) => {
-                self != Self::Construct && (life.state == Some(Active) || notified.is_some())
-            }
-            Some(Pause) => {
-                self == Self::Ready && (life.state == Some(Active) || notified.is_some())
-            }
+            Some(Start) => self != Self::Construct && invoking,
+            Some(Pause) => self == Self::Ready && invoking,
             Some(Destroy { .. }) if cleanup => self != Self::Construct,
             Some(Destroy { .. }) => {
                 self == Self::Ready && life.state.is_some() && (!destroyed || ended)
@@ -69,7 +69,7 @@ impl MidletRuntime {
     /// A host without a startup tag cannot distinguish initial start from restart.
     pub fn completed_boot_phase(&self) -> Result<BootPhase, kilox_vm::snapshot::SnapshotError> {
         if self.lifecycle.pending.is_some()
-            || !BootPhase::Ready.accepts(self.lifecycle)
+            || !BootPhase::Ready.accepts(self.lifecycle, self.fault)
             || self
                 .session
                 .scheduler()
@@ -87,60 +87,130 @@ use kilox_vm::execution::vm::ClassId;
 use kilox_vm::execution::{SchedulerMachine, SchedulerTerminalOutcome, StagedSchedulerSnapshot};
 
 impl Lifecycle {
-    pub(super) fn matches_callback(
+    pub(super) fn matches_staged(
         self,
         scheduler: &SchedulerMachine,
         staged: &StagedSchedulerSnapshot,
-        name: &[u8],
-        descriptor: &[u8],
-        outcome: Option<SchedulerTerminalOutcome>,
+        fault: Option<MidletFault>,
+        untagged: bool,
     ) -> bool {
-        use crate::execution::SchedulerTerminalOutcome::{ReturnedVoid, Uncaught};
+        let execution = match fault {
+            Some(MidletFault::Execution(failure)) => Some(failure),
+            _ => None,
+        };
+        if staged.failure() != execution {
+            return false;
+        }
+        scheduler.staged_launch_matches(staged, |name, descriptor, outcome| {
+            let callback = match (name, descriptor) {
+                (b"<init>", b"()V") => MidletOperation::Construct,
+                (b"startApp", b"()V") => MidletOperation::Start,
+                (b"pauseApp", b"()V") => MidletOperation::Pause,
+                (b"destroyApp", b"(Z)V") => match self.pending {
+                    Some(op @ MidletOperation::Destroy { .. }) => op,
+                    _ => MidletOperation::Destroy {
+                        unconditional: true,
+                    },
+                },
+                _ => return false,
+            };
+            if self.pending.is_some_and(|op| op != callback) {
+                return false;
+            }
+            let exception = match outcome {
+                Some(SchedulerTerminalOutcome::Uncaught(id)) => {
+                    let Some(class) = staged.object_class(id) else {
+                        return false;
+                    };
+                    let env = &scheduler.engine.program.class_environment;
+                    if !env.is_throwable(class) {
+                        return false;
+                    }
+                    if env.is_class_assignable(class, ClassId::RuntimeException) {
+                        Exception::Runtime
+                    } else if env.is_class_assignable(
+                        class,
+                        scheduler
+                            .engine
+                            .midp_id(MidpClass::MidletStateChangeException),
+                    ) {
+                        Exception::Refusal
+                    } else {
+                        Exception::Other
+                    }
+                }
+                _ => Exception::None,
+            };
+            self.matches_callback(callback, outcome, exception, fault, untagged)
+        })
+    }
+
+    fn matches_callback(
+        self,
+        callback: MidletOperation,
+        outcome: Option<SchedulerTerminalOutcome>,
+        exception: Exception,
+        fault: Option<MidletFault>,
+        untagged: bool,
+    ) -> bool {
         use MidletOperation::{Construct, Destroy, Pause, Start};
         use MidletState::{Active, Destroyed, Paused};
+        use SchedulerTerminalOutcome::{HostTerminated, Returned, ReturnedVoid, Uncaught};
         let ended = self.notified_state == Some(Destroyed);
-        let (runtime, refusal) = if let Some(Uncaught(id)) = outcome {
-            let Some(class) = staged.object_class(id) else {
-                return false;
+        let runtime = exception == Exception::Runtime;
+        let refusal = exception == Exception::Refusal;
+        if self.pending.is_some() {
+            // Execution failures stop the scheduler before reconcile(), including
+            // a worker failing after the launch callback returned in this budget.
+            return match fault {
+                Some(MidletFault::Execution(_)) => true,
+                None => outcome.is_none(),
+                Some(MidletFault::UnsupportedException(id)) => {
+                    outcome == Some(Uncaught(id))
+                        && callback != Construct
+                        && !runtime
+                        && (!refusal || callback == Pause)
+                }
+                Some(MidletFault::Activation(_)) => {
+                    matches!(callback, Start | Pause)
+                        && runtime
+                        && !ended
+                        && self.state == Some(Destroyed)
+                }
+                Some(MidletFault::InvalidCompletion) => {
+                    matches!(outcome, Some(Returned(_) | HostTerminated(_)))
+                }
             };
-            let env = &scheduler.engine.program.class_environment;
-            if !env.is_throwable(class) {
-                return false;
-            }
-            (
-                env.is_class_assignable(class, ClassId::RuntimeException),
-                env.is_class_assignable(
-                    class,
-                    scheduler
-                        .engine
-                        .midp_id(MidpClass::MidletStateChangeException),
-                ),
-            )
-        } else {
-            (false, false)
-        };
-        match (name, descriptor, self.pending, outcome) {
-            (b"<init>", b"()V", Some(Construct), None)
-            | (b"startApp", b"()V", Some(Start), None)
-            | (b"pauseApp", b"()V", Some(Pause), None)
-            | (b"destroyApp", b"(Z)V", Some(Destroy { .. }), None) => true,
-            (b"<init>", b"()V", None, Some(ReturnedVoid)) => ended,
-            (b"<init>", b"()V", None, Some(Uncaught(_))) => self.state == Some(Destroyed),
-            (b"startApp", b"()V", None, Some(ReturnedVoid)) => {
+        }
+        if !matches!(fault, None | Some(MidletFault::Execution(_))) {
+            return false;
+        }
+        match (callback, outcome) {
+            (Construct, Some(ReturnedVoid)) => ended || (untagged && self.state == Some(Paused)),
+            (Construct, Some(Uncaught(_))) => self.state == Some(Destroyed),
+            (Start, Some(ReturnedVoid)) => {
                 self.state == Some(Active) || self.notified_state.is_some()
             }
-            (b"startApp", b"()V", None, Some(Uncaught(_))) => {
+            (Start, Some(Uncaught(_))) => {
                 refusal && (self.state == Some(Paused) || ended) || runtime && ended
             }
-            (b"pauseApp", b"()V", None, Some(Uncaught(_))) => runtime && ended,
-            (b"pauseApp", b"()V", None, Some(ReturnedVoid)) => self.state == Some(Paused) || ended,
-            (b"destroyApp", b"(Z)V", None, Some(ReturnedVoid)) => self.state == Some(Destroyed),
+            (Pause, Some(Uncaught(_))) => runtime && ended,
+            (Pause, Some(ReturnedVoid)) => self.state == Some(Paused) || ended,
+            (Destroy { .. }, Some(ReturnedVoid)) => self.state == Some(Destroyed),
             // v4 drops the unconditional flag on completion. Only a refusal
             // can preserve the prior state, never a RuntimeException.
-            (b"destroyApp", b"(Z)V", None, Some(Uncaught(_))) => {
+            (Destroy { .. }, Some(Uncaught(_))) => {
                 refusal || runtime && self.state == Some(Destroyed)
             }
             _ => false,
         }
     }
+}
+
+#[derive(PartialEq)]
+enum Exception {
+    None,
+    Runtime,
+    Refusal,
+    Other,
 }

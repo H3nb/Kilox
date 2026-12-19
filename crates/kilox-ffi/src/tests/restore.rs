@@ -66,7 +66,22 @@ fn impossible_lifecycle_preserves_live_engine_and_durable_records() {
     let pixels = engine.framebuffer_argb().to_vec();
     let clock = engine.runtime.session().timeline().now_nanos();
     let before = resets.load(Ordering::Relaxed);
+    let mut candidates = Vec::new();
+    for fault in [
+        vec![2, 1],
+        vec![3, 6],
+        vec![1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    ] {
+        for source in [&fresh, &live] {
+            let mut bad = source.clone();
+            let pos = bad.len() - 6;
+            bad.splice(pos..pos + 1, fault.iter().copied());
+            candidates.push(bad);
+        }
+    }
     for (source, tail) in [
+        (&fresh, [0, 1, 0, 0, 4, 0]),
+        (&live, [2, 0, 0, 0, 4, 2]),
         (&fresh, [2, 1, 0, 0, 0, 0]),
         (&fresh, [2, 2, 0, 0, 0, 1]),
         (&fresh, [2, 0, 0, 0, 0, 2]),
@@ -81,10 +96,14 @@ fn impossible_lifecycle_preserves_live_engine_and_durable_records() {
         let mut bad = source.clone();
         let n = bad.len() - 4;
         bad[n - 6..n].copy_from_slice(&tail);
+        candidates.push(bad);
+    }
+    for mut bad in candidates {
+        let n = bad.len() - 4;
         let crc = kilox::snapshot::crc32_ieee(&bad[..n]);
         bad[n..].copy_from_slice(&crc.to_le_bytes());
         assert!(engine
-            .restore_with_audio(&bad, |_| panic!("audio reset for {tail:?}"))
+            .restore_with_audio(&bad, |_| panic!("audio reset for rejected lifecycle"))
             .is_err());
         assert_eq!(engine.save_state().unwrap(), live);
         assert_eq!(engine.runtime.session().timeline().now_nanos(), clock);
@@ -132,4 +151,58 @@ fn destroy_runtime_exception_cannot_restore_as_a_refusal() {
     target.load_state(&saved).unwrap();
     assert_eq!(target.step_frame(0).unwrap().state, EngineState::Destroyed);
     assert!(target.request_midlet_pause().is_err());
+}
+
+#[test]
+fn execution_fault_must_match_the_staged_scheduler_exactly() {
+    let prepare = || {
+        KiloxEngine::prepare_runtime(
+            include_bytes!("../../../../tests/fixtures/embedding-budget-48_0.jar"),
+            None,
+            2,
+            16,
+            24,
+            EngineConfig::default(),
+        )
+        .unwrap()
+    };
+    let mut source = prepare();
+    let Err(FfiError::Midlet(MidletError::Fault(MidletFault::Execution(failure)))) = source.boot(0)
+    else {
+        panic!("expected guest failure")
+    };
+    assert_eq!(failure.reason, ExecutionError::CallDepthExceeded);
+    let bytes = source.save_state().unwrap();
+    let mut wire = vec![1];
+    kilox::execution::write_scheduler_failure(
+        &mut kilox::snapshot::Encoder::new(&mut wire),
+        failure,
+    )
+    .unwrap();
+    let end = bytes.len() - 5;
+    let start = end - wire.len();
+    assert_eq!(&bytes[start..end], wire);
+    let mut target = prepare();
+    let before = target.save_state().unwrap();
+    let mut wrong_thread = wire.clone();
+    wrong_thread[1] ^= 1;
+    let mut wrong_reason = wire;
+    *wrong_reason.last_mut().unwrap() = 1;
+    for fault in [vec![0], vec![4], wrong_thread, wrong_reason] {
+        let mut bad = bytes.clone();
+        bad.splice(start..end, fault);
+        let n = bad.len() - 4;
+        let crc = kilox::snapshot::crc32_ieee(&bad[..n]);
+        bad[n..].copy_from_slice(&crc.to_le_bytes());
+        assert!(target.load_state(&bad).is_err());
+        assert_eq!(target.save_state().unwrap(), before);
+    }
+    target.load_state(&bytes).unwrap();
+    assert_eq!(
+        target.runtime.fault(),
+        Some(MidletFault::Execution(failure))
+    );
+    assert!(
+        matches!(target.boot(0), Err(FfiError::Midlet(MidletError::Fault(MidletFault::Execution(actual)))) if actual == failure)
+    );
 }

@@ -282,6 +282,28 @@ fn unsupported_checked_throw_after_self_destruction_remains_an_explicit_fault() 
     assert_eq!(vm.state(), Some(MidletState::Destroyed));
     assert_eq!(field(&vm, b"destroyCalls"), 0);
     assert!(vm.fault().is_some());
+    let mut bytes = Vec::new();
+    vm.save_frontend_snapshot_into(kilox::session::BootPhase::Start, &mut bytes)
+        .unwrap();
+    let mut restored = MidletRuntime::new(
+        &jar,
+        b"MidletNotifyFailureProof",
+        Surface::new(1, 1, 0).unwrap(),
+    )
+    .unwrap();
+    let mut bad = bytes.clone();
+    let end = bad.len() - 4;
+    assert_eq!(bad[end - 3], 2);
+    bad[end - 2] = 1; // launch receiver, not the uncaught exception
+    let crc = kilox::snapshot::crc32_ieee(&bad[..end]);
+    bad[end..].copy_from_slice(&crc.to_le_bytes());
+    assert!(restored.restore_frontend_snapshot(&bad, |_| true).is_err());
+    assert_eq!(restored.fault(), None);
+    restored
+        .restore_frontend_snapshot(&bytes, |_| true)
+        .unwrap();
+    assert_eq!(restored.fault(), vm.fault());
+    assert_eq!(restored.run(300), vm.run(300));
 }
 
 #[test]

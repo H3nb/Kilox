@@ -319,18 +319,7 @@ impl MidletRuntime {
 
     /// Restores a MIDlet runtime snapshot atomically.
     pub fn restore_snapshot(&mut self, bytes: &[u8]) -> Result<(), SnapshotError> {
-        let mut dec = Decoder::new_checked_crc32(bytes)?;
-        self.session
-            .read_envelope_header(&mut dec, &[KIND_MIDLET])?;
-        let staged = self.session.stage_session_payload(&mut dec)?;
-        let (lifecycle, fault) = read_midlet_tail(&mut dec)?;
-        dec.expect_eof()?;
-        self.session.commit_staged_session(staged)?;
-        self.fresh = false;
-        self.lifecycle = lifecycle;
-        self.lifecycle_exception = None;
-        self.fault = fault;
-        Ok(())
+        self.restore_tagged(bytes, &[KIND_MIDLET], |_, _, _| Ok(()))
     }
 
     /// Captures a snapshot carrying one host-defined engine state byte (used by `kilox-ffi`).
@@ -357,7 +346,7 @@ impl MidletRuntime {
         bytes: &[u8],
         validate_tag: impl FnOnce(u8) -> bool,
     ) -> Result<u8, SnapshotError> {
-        self.restore_tagged(bytes, &[KIND_ENGINE], |tag, _| {
+        self.restore_tagged(bytes, &[KIND_ENGINE], |tag, _, _| {
             tag.filter(|&value| validate_tag(value))
                 .ok_or(SnapshotError::CorruptData)
         })
@@ -369,7 +358,7 @@ impl MidletRuntime {
         phase: BootPhase,
         out: &mut Vec<u8>,
     ) -> Result<(), SnapshotError> {
-        if !phase.accepts(self.lifecycle) {
+        if !phase.accepts(self.lifecycle, self.fault) {
             return Err(SnapshotError::IncompatibleBootPhase);
         }
         self.save_engine_snapshot_into(phase.to_byte(), out)
@@ -382,28 +371,32 @@ impl MidletRuntime {
         bytes: &[u8],
         accept: impl FnOnce(BootPhase) -> bool,
     ) -> Result<BootPhase, SnapshotError> {
-        self.restore_tagged(bytes, &[KIND_ENGINE, KIND_MIDLET], |tag, lifecycle| {
-            let phase = match tag {
-                Some(value) => BootPhase::from_byte(value).ok_or(SnapshotError::CorruptData)?,
-                None if lifecycle.state == Some(MidletState::Active)
-                    && lifecycle.pending.is_none() =>
-                {
-                    BootPhase::Ready
+        self.restore_tagged(
+            bytes,
+            &[KIND_ENGINE, KIND_MIDLET],
+            |tag, lifecycle, fault| {
+                let phase = match tag {
+                    Some(value) => BootPhase::from_byte(value).ok_or(SnapshotError::CorruptData)?,
+                    None if lifecycle.state == Some(MidletState::Active)
+                        && lifecycle.pending.is_none() =>
+                    {
+                        BootPhase::Ready
+                    }
+                    None => return Err(SnapshotError::IncompatibleBootPhase),
+                };
+                if !phase.accepts(lifecycle, fault) || !accept(phase) {
+                    return Err(SnapshotError::IncompatibleBootPhase);
                 }
-                None => return Err(SnapshotError::IncompatibleBootPhase),
-            };
-            if !phase.accepts(lifecycle) || !accept(phase) {
-                return Err(SnapshotError::IncompatibleBootPhase);
-            }
-            Ok(phase)
-        })
+                Ok(phase)
+            },
+        )
     }
 
     fn restore_tagged<T>(
         &mut self,
         bytes: &[u8],
         kinds: &[u8],
-        decode: impl FnOnce(Option<u8>, Lifecycle) -> Result<T, SnapshotError>,
+        decode: impl FnOnce(Option<u8>, Lifecycle, Option<MidletFault>) -> Result<T, SnapshotError>,
     ) -> Result<T, SnapshotError> {
         let mut dec = Decoder::new_checked_crc32(bytes)?;
         let kind = self.session.read_envelope_header(&mut dec, kinds)?;
@@ -414,20 +407,18 @@ impl MidletRuntime {
         } else {
             None
         };
-        let engine_tag = decode(tag, lifecycle)?;
-        let valid_root = self.session.scheduler().staged_launch_matches(
-            &staged.scheduler,
-            |name, descriptor, outcome| {
-                lifecycle.matches_callback(
-                    self.session.scheduler(),
-                    &staged.scheduler,
-                    name,
-                    descriptor,
-                    outcome,
-                )
-            },
-        );
-        if !valid_root {
+        let engine_tag = decode(tag, lifecycle, fault)?;
+        // Untagged snapshots and custom engine tags still require a coherent
+        // lifecycle, even when the caller does not use BootPhase.
+        if !(BootPhase::Construct.accepts(lifecycle, fault)
+            || BootPhase::Ready.accepts(lifecycle, fault))
+            || !lifecycle.matches_staged(
+                self.session.scheduler(),
+                &staged.scheduler,
+                fault,
+                tag.is_none(),
+            )
+        {
             return Err(SnapshotError::IncompatibleBootPhase);
         }
 
