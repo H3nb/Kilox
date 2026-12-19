@@ -8,6 +8,8 @@ mod headless_controls;
 mod inspect;
 mod locale;
 mod midlet;
+mod suite;
+pub use suite::{MidletEntry, SuiteInfo};
 mod midlet_controls;
 mod midlet_types;
 mod pacing;

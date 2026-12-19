@@ -154,6 +154,8 @@ pub enum FfiError {
     Timeline(TimelineError),
     /// The requested host locale cannot be represented as an ASCII MIDP locale.
     InvalidLocale,
+    /// Icon retrieval was given a different JAR.
+    PackageMismatch,
     /// Durable RMS storage attachment error.
     Storage(RecordSlotError),
     /// SoundFont or software audio mixer error.
@@ -178,6 +180,7 @@ impl fmt::Display for FfiError {
             Self::Surface(err) => write!(f, "surface error: {err}"),
             Self::Midlet(err) => write!(f, "MIDlet runtime error: {err:?}"),
             Self::Timeline(err) => write!(f, "timeline/input error: {err:?}"),
+            Self::PackageMismatch => f.write_str("JAR differs from inspected package"),
             Self::InvalidLocale => f.write_str("invalid MIDP locale"),
             Self::Storage(err) => write!(f, "record storage error: {err:?}"),
             Self::Audio(err) => write!(f, "audio error: {err}"),

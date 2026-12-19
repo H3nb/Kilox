@@ -2,9 +2,6 @@
 //! Single-MIDlet lifecycle control for the local bootstrap subset.
 
 use super::{CallbackArgument, HeadlessSession, MidletHeapProfile};
-use crate::descriptor::{
-    open_standalone_suite_archive_with_limits, ApplicationDescriptor, SUITE_IDENTITY,
-};
 use crate::execution::{
     ObjectId, SchedulerActivationError, SchedulerMachine, SchedulerRunStop, SchedulerStep,
     SchedulerTerminalOutcome,
@@ -13,8 +10,8 @@ use crate::execution::{
 use crate::profile::extensions::*;
 use crate::surface::Surface;
 
+use super::midlet_types::parse_entry;
 pub(super) use super::midlet_types::Lifecycle;
-use super::midlet_types::{package_midlet_class, trim_attribute};
 pub use super::midlet_types::{
     MidletError, MidletFault, MidletLimits, MidletOperation, MidletPackageError, MidletState,
 };
@@ -114,94 +111,21 @@ impl MidletRuntime {
     ) -> Result<Self, MidletError> {
         use MidletPackageError as PackageError;
 
-        let descriptor = jad
-            .map(ApplicationDescriptor::parse)
-            .transpose()
-            .map_err(|error| MidletError::Package(PackageError::Descriptor(error)))?;
-        let (archive, manifest) = match &descriptor {
-            Some(descriptor) => descriptor.open_matching_suite_with_limits(jar, limits.archive),
-            None => open_standalone_suite_archive_with_limits(jar, limits.archive),
-        }
-        .map_err(|error| MidletError::Package(PackageError::Match(error)))?;
-        if descriptor.is_some() {
-            for name in SUITE_IDENTITY {
-                if manifest
-                    .get(name)
-                    .map(trim_attribute)
-                    .is_none_or(str::is_empty)
-                {
-                    return Err(MidletError::Package(PackageError::MissingAttribute(name)));
-                }
-            }
-        }
-
-        let attribute = |name: &str| {
-            descriptor
-                .as_ref()
-                .and_then(|descriptor| descriptor.get(name))
-                .or_else(|| manifest.get(name))
-                .map(trim_attribute)
-        };
-        let config = attribute("MicroEdition-Configuration").filter(|value| !value.is_empty());
-        let profile = attribute("MicroEdition-Profile").filter(|value| !value.is_empty());
-        // Some standalone suites omit both prefixes. Match only observed pairs
-        // here so getAppProperty still sees the original manifest values.
-        let numeric_pair =
-            descriptor.is_none() && config == Some("1.0") && matches!(profile, Some("1.0" | "2.0"));
-        match config {
-            _ if numeric_pair => {}
-            None if descriptor.is_none() => {}
-            None => {
-                return Err(MidletError::Package(PackageError::MissingAttribute(
-                    "MicroEdition-Configuration",
-                )));
-            }
-            Some(v)
-                if ["CLDC-1.0", "CLDC-1.1", "CLDC-1.1.1", "CLDC 1.0", "CLDC 1.1"]
-                    .iter()
-                    .any(|c| v.eq_ignore_ascii_case(c)) => {}
-            Some(_) => return Err(MidletError::Package(PackageError::UnsupportedConfiguration)),
-        }
-        match profile.map(|v| {
-            if v.contains(':') && v.is_char_boundary(8) {
-                &v[..8]
-            } else {
-                v
-            }
-        }) {
-            _ if numeric_pair => {}
-            None if descriptor.is_none() => {}
-            None => {
-                return Err(MidletError::Package(PackageError::MissingAttribute(
-                    "MicroEdition-Profile",
-                )));
-            }
-            Some(v)
-                if ["MIDP-1.0", "MIDP-2.0", "MIDP 1.0", "MIDP 2.0"]
-                    .iter()
-                    .any(|p| v.eq_ignore_ascii_case(p)) => {}
-            Some(v) if v.eq_ignore_ascii_case("MIDP-2.1") || v.eq_ignore_ascii_case("MIDP 2.1") => {
-                if attribute("Runtime-Execution-Environment").unwrap_or("MIDP.CLDC") != "MIDP.CLDC"
-                {
-                    return Err(MidletError::Package(
-                        PackageError::UnsupportedRuntimeEnvironment,
-                    ));
-                }
-            }
-            Some(_) => return Err(MidletError::Package(PackageError::UnsupportedProfile)),
-        }
+        let (archive, suite) = super::suite::open(jar, jad, limits.archive)?;
         if number == 0 {
             return Err(MidletError::Package(PackageError::InvalidEntryNumber));
         }
         for ordinal in 1..number {
-            if attribute(&format!("MIDlet-{ordinal}")).is_none() {
+            if suite.attribute(&format!("MIDlet-{ordinal}")).is_none() {
                 return Err(MidletError::Package(PackageError::MissingEntry(ordinal)));
             }
         }
-        let entry = attribute(&format!("MIDlet-{number}"))
+        let entry = suite
+            .attribute(&format!("MIDlet-{number}"))
             .ok_or(MidletError::Package(PackageError::MissingEntry(number)))?;
-        let class = package_midlet_class(entry)
+        let class = parse_entry(entry)
             .ok_or(MidletError::Package(PackageError::InvalidEntry(number)))?
+            .2
             .replace('.', "/");
         let session = HeadlessSession::from_midlet_archive(
             archive,
@@ -209,8 +133,8 @@ impl MidletRuntime {
             surface,
             limits.heap,
             limits.records,
-            &manifest,
-            descriptor.as_ref(),
+            &suite.manifest,
+            suite.descriptor.as_ref(),
         )
         .map_err(MidletError::Session)?;
         Ok(Self::from_session(session))

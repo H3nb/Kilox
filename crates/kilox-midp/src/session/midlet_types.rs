@@ -125,10 +125,10 @@ pub(super) fn trim_attribute(value: &str) -> &str {
     value.trim_matches([' ', '\t'])
 }
 
-pub(super) fn package_midlet_class(entry: &str) -> Option<&str> {
+pub(super) fn parse_entry(entry: &str) -> Option<(&str, &str, &str)> {
     let mut fields = entry.split(',').map(trim_attribute);
     let name = fields.next()?;
-    let _icon = fields.next()?;
+    let icon = fields.next()?;
     let class = fields.next()?;
     if name.is_empty() || fields.next().is_some() {
         return None;
@@ -141,5 +141,5 @@ pub(super) fn package_midlet_class(entry: &str) -> Option<&str> {
             bytes.next().is_some_and(identifier_start)
                 && bytes.all(|byte| identifier_start(byte) || byte.is_ascii_digit())
         })
-        .then_some(class)
+        .then_some((name, icon, class))
 }

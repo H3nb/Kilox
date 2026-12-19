@@ -262,3 +262,19 @@ fn string_png_canvas_and_scaled_input_compose() {
         finish(&mut vm);
     }
 }
+
+#[test]
+fn standalone_suite_metadata_can_omit_identity_without_loading_classes() {
+    let mut jar = rawzip::ZipArchiveWriter::new(Vec::new());
+    let (entry, config) = jar.new_file("META-INF/MANIFEST.MF").start().unwrap();
+    let mut content = config.wrap(entry);
+    content
+        .write_all(b"Manifest-Version: 1.0\nMIDlet-1: Declared,,MissingClass\n\n")
+        .unwrap();
+    let (entry, descriptor) = content.finish().unwrap();
+    entry.finish(descriptor).unwrap();
+    let bytes = jar.finish().unwrap();
+    let info = kilox::session::SuiteInfo::inspect(&bytes, None, Default::default()).unwrap();
+    assert_eq!((info.name, info.vendor, info.version), (None, None, None));
+    assert_eq!(info.entries[0].class_name, "MissingClass");
+}

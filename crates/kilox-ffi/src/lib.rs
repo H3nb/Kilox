@@ -35,7 +35,9 @@
 )]
 
 mod engine;
+mod package;
 mod types;
+pub use package::KiloxPackage;
 
 pub use engine::KiloxEngine;
 pub use kilox::archive::{ArchiveError, ArchiveLimits, ManifestError};
@@ -45,9 +47,9 @@ pub use kilox::execution::{
     SchedulerHostPrecondition,
 };
 pub use kilox::session::{
-    DeviceProfile, MidletError, MidletFault, MidletHeapLimits, MidletHeapProfile, MidletLimits,
-    MidletPackageError, MidletState, RecordError, RecordLimits, RecordSlotError, SessionError,
-    TimelineError,
+    DeviceProfile, MidletEntry, MidletError, MidletFault, MidletHeapLimits, MidletHeapProfile,
+    MidletLimits, MidletPackageError, MidletState, RecordError, RecordLimits, RecordSlotError,
+    SessionError, TimelineError,
 };
 pub use kilox::snapshot::{SnapshotError, SNAPSHOT_SCHEMA_VERSION};
 pub use kilox_audio::{AudioError, SoundBank};
