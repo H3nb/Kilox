@@ -46,7 +46,7 @@ mod package;
 mod types;
 pub use package::KiloxPackage;
 
-pub use engine::KiloxEngine;
+pub use engine::{AudioPuller, KiloxEngine};
 pub use kilox::archive::{ArchiveError, ArchiveLimits, ManifestError};
 pub use kilox::descriptor::{DescriptorError, PackageMatchError};
 pub use kilox::execution::{
@@ -59,7 +59,7 @@ pub use kilox::session::{
     RecordSlotError, SessionError, TimelineError,
 };
 pub use kilox::snapshot::{SnapshotError, SNAPSHOT_SCHEMA_VERSION};
-pub use kilox_audio::{AudioError, SoundBank};
+pub use kilox_audio::{AudioError, MidiSynthConfig, SoundBank};
 pub use kilox_host::{
     draw2d, net, render3d, vfs, DeviceFeedback, HostClipboard, HttpTransport, MemoryVfs,
     MultiPointerInput, PlatformRequest, PlatformRequestDisposition, PlatformRequestError,

@@ -6,7 +6,45 @@ use kilox_audio::{MidiVoiceInput, PcmVoiceInput, PlaybackFailure, SoundBank};
 use super::KiloxEngine;
 use crate::types::FfiError;
 
+/// Exclusive device consumer. Move to one callback thread and drop on device
+/// shutdown. After engine destruction it produces silence until dropped.
+pub struct AudioPuller {
+    renderer: kilox_audio::AudioRenderer,
+    _lease: std::sync::Arc<()>,
+}
+impl AudioPuller {
+    /// Nonblocking stereo i16 pull. A busy mixer produces silence. The return
+    /// value counts complete frames. Any odd trailing sample is zeroed.
+    pub fn pull_pcm(&mut self, out: &mut [i16]) -> usize {
+        self.renderer.render_interleaved_i16(out, 2);
+        out.len() / 2
+    }
+}
+
+impl Drop for KiloxEngine {
+    fn drop(&mut self) {
+        // Synchronizes with any in-flight pull before returning to the host.
+        if self.consumer.strong_count() != 0 {
+            self.mixer.reset_voices();
+        }
+    }
+}
+
 impl KiloxEngine {
+    /// Transfers device consumption until the handle is dropped. A second
+    /// request returns None. Drop the old handle before reopening a device.
+    pub fn take_audio_puller(&mut self) -> Option<AudioPuller> {
+        if self.consumer.strong_count() != 0 {
+            return None;
+        }
+        let lease = std::sync::Arc::new(());
+        self.consumer = std::sync::Arc::downgrade(&lease);
+        Some(AudioPuller {
+            renderer: self.renderer.clone(),
+            _lease: lease,
+        })
+    }
+
     /// Loads an in-memory SoundFont SF2 bank for MIDI synthesis.
     pub fn set_sound_bank_bytes(&mut self, sf2_bytes: &[u8]) -> Result<(), FfiError> {
         let bank = SoundBank::from_bytes(sf2_bytes).map_err(FfiError::Audio)?;
@@ -22,8 +60,13 @@ impl KiloxEngine {
 
     /// Renders interleaved stereo `i16` PCM audio into `out_interleaved_stereo`.
     ///
-    /// Returns the number of stereo frames written (`out_interleaved_stereo.len() / 2`).
+    /// While a device handle exists, writes silence and returns zero. Otherwise
+    /// returns the number of stereo frames written (`out_interleaved_stereo.len() / 2`).
     pub fn pull_audio_pcm(&mut self, out_interleaved_stereo: &mut [i16]) -> usize {
+        if self.consumer.strong_count() != 0 {
+            out_interleaved_stereo.fill(0);
+            return 0;
+        }
         self.renderer
             .render_interleaved_i16(out_interleaved_stereo, 2);
         out_interleaved_stereo.len() / 2

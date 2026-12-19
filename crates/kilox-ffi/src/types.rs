@@ -33,6 +33,8 @@ pub struct EngineConfig {
     pub locale: Option<String>,
     /// Requested output rate in Hz, clamped to 8,000..=192,000 (default 44,100).
     pub audio_sample_rate_hz: u32,
+    /// Synthesizer polyphony and effects, including the low-spec preset.
+    pub midi_config: crate::MidiSynthConfig,
     /// Optional durable storage to load before startup.
     pub record_storage: Option<Box<dyn RecordStorage>>,
     /// SoundFont selected by the host for MIDI synthesis. The default is
@@ -62,6 +64,7 @@ impl Default for EngineConfig {
             initial_wall_clock_millis: None,
             locale: None,
             audio_sample_rate_hz: DEFAULT_AUDIO_SAMPLE_RATE_HZ,
+            midi_config: Default::default(),
             record_storage: None,
             sound_bank: None,
             renderer_3d: None,

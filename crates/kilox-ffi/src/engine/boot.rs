@@ -144,12 +144,17 @@ impl KiloxEngine {
             runtime.set_socket_transport_box(socket_transport);
         }
         let sample_rate_hz = config.audio_sample_rate_hz.clamp(8_000, 192_000);
-        let mixer = AudioMixer::new_buffered(sample_rate_hz, config.sound_bank);
+        let mixer = AudioMixer::new_buffered_with_midi_config(
+            sample_rate_hz,
+            config.sound_bank,
+            config.midi_config,
+        );
         let renderer = mixer.renderer();
         Ok(Self {
             runtime,
             mixer,
             renderer,
+            consumer: Default::default(),
             boot_budget: DEFAULT_BOOT_BUDGET,
             frame_budget: DEFAULT_FRAME_BUDGET,
             sample_rate_hz,

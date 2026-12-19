@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 mod audio;
+pub use audio::AudioPuller;
 mod boot;
 
 use kilox::execution::midp::*;
@@ -21,6 +22,7 @@ pub struct KiloxEngine {
     pub(super) runtime: MidletRuntime,
     pub(super) mixer: AudioMixer,
     renderer: AudioRenderer,
+    consumer: std::sync::Weak<()>,
     boot_budget: usize,
     frame_budget: usize,
     sample_rate_hz: u32,
