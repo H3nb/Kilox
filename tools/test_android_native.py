@@ -8,6 +8,9 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+import time
+import re
+import struct
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "examples/android-native"
@@ -65,14 +68,81 @@ def build(folder, sdk, ndk):
     return signed
 
 
+def exercise(sdk, serial, apk):
+    adb = [sdk / "platform-tools/adb", "-s", serial]
+
+    def shell(*args):
+        return run(*adb, "shell", *args, capture=True).strip()
+
+    def wait_for(marker, pid):
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            lines = shell("logcat", "--pid=" + pid, "-d", "-v", "raw", "KiloxProbe:I", "*:S")
+            if "FAIL" in lines:
+                raise RuntimeError(lines)
+            if marker in lines:
+                return lines
+            time.sleep(0.4)
+        raise RuntimeError(f"Missing {marker} for PID {pid}: {lines}")
+
+    def focused():
+        for _ in range(12):
+            focus = next((s for s in shell("dumpsys", "window").splitlines()
+                          if "mCurrentFocus=" in s), "")
+            if PACKAGE in focus:
+                return
+            time.sleep(0.25)
+        raise RuntimeError("Probe does not own input focus: " + focus)
+
+    def launch():
+        print(shell("am", "start", "-W", "-n", PACKAGE + "/android.app.NativeActivity"))
+        pid = shell("pidof", PACKAGE)
+        if not pid.isdigit():
+            raise RuntimeError("Probe did not start")
+        focused()
+        return pid
+
+    if shell("pm", "list", "packages", PACKAGE):
+        raise RuntimeError("Existing probe installation, refusing to overwrite")
+    print(serial, shell("getprop", "ro.build.version.sdk"), shell("getprop", "ro.product.cpu.abilist"),
+          shell("getprop", "ro.dalvik.vm.native.bridge"))
+    run(*adb, "install", "--abi", "arm64-v8a", apk)
+    try:
+        pid = launch()
+        print(wait_for("audio peak=", pid))
+        focused()
+        shell("input", "keyevent", "KEYCODE_5")
+        wait_for("key=ffeabe33", pid)
+        size = re.findall(r"(\d+)x(\d+)", shell("wm", "size"))[-1]
+        w, h = map(int, size)
+        focused()
+        shell("input", "tap", str(w//2), str(h//2))
+        print(wait_for("touch=ff43c780", pid))
+        shell("input", "keyevent", "KEYCODE_HOME")
+        wait_for("surface lost", pid)
+        if launch() != pid:
+            raise RuntimeError("Process changed during resume")
+        print(wait_for("resume=ffc760cb", pid))
+        shell("input", "keyevent", "KEYCODE_BACK")
+        print(wait_for("destroyed", pid))
+        shell("am", "force-stop", PACKAGE)
+        second = launch()
+        print(wait_for("launch=2", second))
+    finally:
+        run(*adb, "uninstall", PACKAGE)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ndk", type=Path)
+    parser.add_argument("--serial", help="install and exercise on the selected test emulator")
     args = parser.parse_args()
     sdk = Path(os.environ.get("ANDROID_HOME") or os.environ["ANDROID_SDK_ROOT"])
     ndk = args.ndk or sdk / "ndk/30.0.16248370"
     with tempfile.TemporaryDirectory(prefix="kilox-arm64-") as directory:
-        build(Path(directory), sdk, ndk)
+        apk = build(Path(directory), sdk, ndk)
+        if args.serial:
+            exercise(sdk, args.serial, apk)
 
 
 if __name__ == "__main__":
