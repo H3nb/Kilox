@@ -15,7 +15,7 @@ fn renderer() -> Option<WgpuRenderer3d> {
     renderer_at_scale(1)
 }
 
-pub(super) fn renderer_at_scale(scale: u32) -> Option<WgpuRenderer3d> {
+pub(crate) fn renderer_at_scale(scale: u32) -> Option<WgpuRenderer3d> {
     let (device, queue) = test_device()?;
     Some(WgpuRenderer3d::with_screen_scale(device, queue, scale).expect("initialize GPU 3D"))
 }

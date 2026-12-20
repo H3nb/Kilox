@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 
 #[cfg(feature = "wgpu")]
 use kilox::session::KeyInput;
-use kilox::session::{MidletRuntime, MidletState};
+#[cfg(feature = "wgpu")]
+use kilox::session::MidletRuntime;
+use kilox::session::MidletState;
 
 use crate::config::{Renderer, RunConfig};
 #[cfg(feature = "wgpu")]
@@ -99,7 +101,11 @@ fn run_session(config: &RunConfig, log: &mut RuntimeLog) -> Result<(), String> {
     }
 
     let echo_console = config.console || !config.trace_mask.is_empty();
-    let mut session = DesktopSession::from_runtime(runtime, echo_console);
+    let mut session = DesktopSession::from_runtime_with_renderer(
+        runtime,
+        echo_console,
+        config.renderer_3d == Renderer::Gpu && !shared_gpu,
+    );
     if !shared_gpu {
         boot_with_log(&mut session, config, log, clock_ms)?;
         session.poll_diagnostics();

@@ -43,4 +43,4 @@ mod hd_tests;
 #[cfg(test)]
 mod mixed_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

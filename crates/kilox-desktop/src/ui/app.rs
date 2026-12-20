@@ -249,7 +249,11 @@ impl KiloxGuiApp {
         let recorder = matches!(mode, InputMode::Record)
             .then(|| InputRecorder::new(InputRecording::start(&run_cfg, &runtime, initial)));
 
-        let mut session = DesktopSession::from_runtime(runtime, false);
+        let mut session = DesktopSession::from_runtime_with_renderer(
+            runtime,
+            false,
+            run_cfg.renderer_3d == Renderer::Gpu,
+        );
         session.diagnostics_mut().push(
             0,
             ConsoleChannel::Host,

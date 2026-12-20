@@ -59,10 +59,18 @@ pub struct DesktopSession {
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
 impl DesktopSession {
     pub fn from_runtime(runtime: MidletRuntime, echo_console: bool) -> Self {
+        Self::from_runtime_with_renderer(runtime, echo_console, false)
+    }
+
+    pub fn from_runtime_with_renderer(
+        runtime: MidletRuntime,
+        echo_console: bool,
+        custom_renderer: bool,
+    ) -> Self {
         let mut diagnostics = DiagnosticsHub::default();
         diagnostics.set_echo_to_terminal(echo_console);
         Self {
-            engine: KiloxEngine::from_workbench_runtime(runtime, false),
+            engine: KiloxEngine::from_workbench_runtime(runtime, custom_renderer),
             diagnostics,
             speed_multiplier: 1.0,
             #[cfg(feature = "gui")]

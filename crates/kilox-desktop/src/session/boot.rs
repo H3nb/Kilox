@@ -10,8 +10,10 @@ use std::{
 
 use kilox::archive::{ArchiveLimits, PackageArchive};
 use kilox::execution::midp::*;
-use kilox::execution::{SchedulerRunStop, MAX_RUN_STEPS};
-use kilox::session::{MidletRuntime, MidletState};
+use kilox::execution::SchedulerRunStop;
+use kilox::session::MidletRuntime;
+#[cfg(any(feature = "wgpu", test))]
+use kilox::{execution::MAX_RUN_STEPS, session::MidletState};
 use kilox_ffi::{FfiError, KiloxEngine, RunStatus};
 use serde::{Deserialize, Serialize};
 

@@ -13,6 +13,8 @@ mod sweep_view;
 mod theme;
 mod watch_panel;
 mod watch_panel_heap;
+#[cfg(test)]
+mod workbench_tests;
 
 use std::path::PathBuf;
 
