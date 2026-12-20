@@ -1250,6 +1250,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "kilox-cabi"
+version = "0.1.0"
+dependencies = [
+ "kilox-ffi",
+]
+
+[[package]]
 name = "kilox-classfile"
 version = "0.1.0"
 dependencies = [

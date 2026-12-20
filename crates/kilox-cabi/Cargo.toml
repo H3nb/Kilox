@@ -1,0 +1,18 @@
+[package]
+name = "kilox-cabi"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["staticlib", "cdylib"]
+
+[features]
+default = ["aac", "default-soundfont"]
+aac = ["kilox-ffi/aac"]
+default-soundfont = ["kilox-ffi/default-soundfont"]
+
+[dependencies]
+kilox-ffi = { path = "../kilox-ffi", default-features = false }
