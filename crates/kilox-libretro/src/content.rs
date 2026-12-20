@@ -191,7 +191,8 @@ impl Game {
                         -7 => 1,
                         _ => return self.engine.send_key(code, true),
                     };
-                    if self.engine.activate_visible_command(slot)? {
+                    let screen = self.engine.ui_snapshot();
+                    if self.engine.activate_command(&screen.revision, slot)? {
                         self.command_keys[slot] = true;
                         return Ok(());
                     }

@@ -4,8 +4,12 @@
 
 use kilox::archive::{ArchiveLimits, PackageArchive};
 use kilox::descriptor::PackageMatchError;
-use kilox::session::{DeviceProfile, MidletError, MidletLimits, MidletPackageError, MidletRuntime};
+#[cfg(test)]
+use kilox::session::MidletRuntime;
+use kilox::session::{DeviceProfile, MidletError, MidletLimits, MidletPackageError};
+#[cfg(test)]
 use kilox::surface::Surface;
+use kilox_ffi::{EngineConfig, FfiError, KiloxEngine};
 
 /// Structured load/preparation error pairing a concise grouping signature with
 /// the full human-readable diagnostic message.
@@ -32,9 +36,28 @@ pub struct OpenRuntimeParams<'a> {
 /// Opens and configures a `MidletRuntime` without booting guest bytecode yet.
 #[cfg(test)]
 pub fn open_runtime(params: &OpenRuntimeParams<'_>) -> Result<MidletRuntime, String> {
-    open_runtime_detailed(params)
-        .map(|(rt, _)| rt)
-        .map_err(|detail| detail.message)
+    // Legacy snapshot and VM instrumentation fixtures need a bare runtime.
+    let surface =
+        Surface::new(params.width, params.height, 0xff00_0000).map_err(|e| e.to_string())?;
+    let mut rt = match params.main_class {
+        Some(name) => MidletRuntime::new_with_limits(
+            params.jar_bytes,
+            name.as_bytes(),
+            surface,
+            params.limits,
+        ),
+        None => MidletRuntime::new_from_package_with_limits(
+            params.jar_bytes,
+            params.jad_bytes,
+            params.midlet_number,
+            surface,
+            params.limits,
+        ),
+    }
+    .map_err(|e| format!("{e:?}"))?;
+    rt.set_device_profile(params.device_profile);
+    rt.set_aac_playback_supported(true);
+    Ok(rt)
 }
 
 /// Returns true when a paired sibling `.jad` failed descriptor parsing or
@@ -55,53 +78,59 @@ fn should_retry_without_jad(err: &MidletError) -> bool {
     )
 }
 
-/// Opens and configures a `MidletRuntime`, returning both a granular failure
+/// Prepares an engine, returning both a granular failure
 /// signature (for sweep bucketing & AI triage) and the full error message.
 pub fn open_runtime_detailed(
     params: &OpenRuntimeParams<'_>,
-) -> Result<(MidletRuntime, Option<String>), LoadErrorDetail> {
+) -> Result<(KiloxEngine, Option<String>), LoadErrorDetail> {
     let mut effective_jad = params.jad_bytes.filter(|_| params.main_class.is_none());
-    let make_surface = || {
-        Surface::new(params.width, params.height, 0xff00_0000).map_err(|err| LoadErrorDetail {
-            jad_digest: None,
-            signature: "InvalidDimensions".to_owned(),
-            message: format!("invalid logical screen dimensions: {err}"),
-        })
+    let prepare = |jad| {
+        let mut config = EngineConfig::default();
+        config.limits = params.limits;
+        config.device_profile = params.device_profile;
+        match params.main_class {
+            Some(name) => KiloxEngine::prepare_runtime_for_class(
+                params.jar_bytes,
+                name.as_bytes(),
+                params.width,
+                params.height,
+                config,
+            ),
+            None => KiloxEngine::prepare_runtime(
+                params.jar_bytes,
+                jad,
+                params.midlet_number,
+                params.width,
+                params.height,
+                config,
+            ),
+        }
     };
-    let logical_surface = make_surface()?;
-
-    let mut result = match params.main_class {
-        Some(class_name) => MidletRuntime::new_with_limits(
-            params.jar_bytes,
-            class_name.as_bytes(),
-            logical_surface,
-            params.limits,
-        ),
-        None => MidletRuntime::new_from_package_with_limits(
-            params.jar_bytes,
-            params.jad_bytes,
-            params.midlet_number,
-            logical_surface,
-            params.limits,
-        ),
-    };
-
-    if params.main_class.is_none()
-        && params.jad_bytes.is_some()
-        && result.as_ref().is_err_and(should_retry_without_jad)
+    let mut result = prepare(effective_jad);
+    if effective_jad.is_some()
+        && matches!(&result,Err(FfiError::Midlet(e)) if should_retry_without_jad(e))
     {
         effective_jad = None;
-        let fallback_surface = make_surface()?;
-        result = MidletRuntime::new_from_package_with_limits(
-            params.jar_bytes,
-            None,
-            params.midlet_number,
-            fallback_surface,
-            params.limits,
-        );
+        result = prepare(None);
     }
-
-    let mut runtime = result.map_err(|err| {
+    let engine = result.map_err(|failure| {
+        let err = match failure {
+            FfiError::Midlet(err) => err,
+            FfiError::Surface(err) => {
+                return LoadErrorDetail {
+                    signature: "InvalidDimensions".into(),
+                    jad_digest: None,
+                    message: format!("invalid logical screen dimensions: {err}"),
+                }
+            }
+            other => {
+                return LoadErrorDetail {
+                    signature: format!("{:?}", other.kind()),
+                    jad_digest: None,
+                    message: other.to_string(),
+                }
+            }
+        };
         let prepare_detail = matches!(
             err,
             MidletError::Session(
@@ -126,9 +155,7 @@ pub fn open_runtime_detailed(
             jad_digest: effective_jad.map(crate::save::content_digest),
         }
     })?;
-    runtime.set_device_profile(params.device_profile);
-    runtime.set_aac_playback_supported(true);
-    Ok((runtime, effective_jad.map(crate::save::content_digest)))
+    Ok((engine, effective_jad.map(crate::save::content_digest)))
 }
 
 /// Classifies a package/preparation `MidletError` into a compact, actionable

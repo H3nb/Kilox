@@ -49,6 +49,10 @@ impl KiloxPackage {
     pub fn version(&self) -> Option<&str> {
         self.info.version.as_deref()
     }
+    /// Suite-level icon path before any entry-specific override.
+    pub fn suite_icon(&self) -> Option<&str> {
+        self.info.suite_icon.as_deref()
+    }
     pub fn entries(&self) -> &[MidletEntry] {
         &self.info.entries
     }

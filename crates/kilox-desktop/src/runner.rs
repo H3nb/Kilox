@@ -84,7 +84,7 @@ fn run_session(config: &RunConfig, log: &mut RuntimeLog) -> Result<(), String> {
     initial.gpu_scale = (config.renderer_3d == Renderer::Gpu).then(|| config.scale_3d.unwrap_or(1));
     if let Some(rec) = &replay {
         rec.validate(
-            &runtime,
+            runtime.inspection(),
             &initial,
             (config.width, config.height),
             config.fps,
@@ -95,17 +95,13 @@ fn run_session(config: &RunConfig, log: &mut RuntimeLog) -> Result<(), String> {
     let recorder = config
         .record_path
         .as_ref()
-        .map(|_| InputRecorder::new(InputRecording::start(config, &runtime, initial)));
+        .map(|_| InputRecorder::new(InputRecording::start(config, runtime.inspection(), initial)));
     if !config.trace_mask.is_empty() {
         runtime.set_trace_mask(config.trace_mask, kilox::execution::DEFAULT_TRACE_CAPACITY);
     }
 
     let echo_console = config.console || !config.trace_mask.is_empty();
-    let mut session = DesktopSession::from_runtime_with_renderer(
-        runtime,
-        echo_console,
-        config.renderer_3d == Renderer::Gpu && !shared_gpu,
-    );
+    let mut session = DesktopSession::from_engine(runtime, echo_console);
     if !shared_gpu {
         boot_with_log(&mut session, config, log, clock_ms)?;
         session.poll_diagnostics();

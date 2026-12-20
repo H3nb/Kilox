@@ -201,15 +201,18 @@ impl KiloxGuiApp {
                         return;
                     }
                 }
-                runtime.set_renderer_3d(Box::new(renderer));
+                if let Err(err) = runtime.install_startup_renderer(Box::new(renderer)) {
+                    self.launch_error = Some(err.to_string());
+                    return;
+                }
                 if scale < requested_scale {
                     format!(
-                        "GPU ({} · {}) {}x (clamped from {}x)",
+                        "GPU ({} Â· {}) {}x (clamped from {}x)",
                         gpu.adapter_backend, gpu.adapter_name, scale, requested_scale
                     )
                 } else {
                     format!(
-                        "GPU ({} · {}) {}x",
+                        "GPU ({} Â· {}) {}x",
                         gpu.adapter_backend, gpu.adapter_name, scale
                     )
                 }
@@ -238,7 +241,7 @@ impl KiloxGuiApp {
         initial.gpu_scale = gpu_scale;
         if let Some(rec) = replay {
             let _ = rec.validate(
-                &runtime,
+                runtime.inspection(),
                 &initial,
                 (run_cfg.width, run_cfg.height),
                 run_cfg.fps,
@@ -246,14 +249,15 @@ impl KiloxGuiApp {
                 false,
             );
         }
-        let recorder = matches!(mode, InputMode::Record)
-            .then(|| InputRecorder::new(InputRecording::start(&run_cfg, &runtime, initial)));
+        let recorder = matches!(mode, InputMode::Record).then(|| {
+            InputRecorder::new(InputRecording::start(
+                &run_cfg,
+                runtime.inspection(),
+                initial,
+            ))
+        });
 
-        let mut session = DesktopSession::from_runtime_with_renderer(
-            runtime,
-            false,
-            run_cfg.renderer_3d == Renderer::Gpu,
-        );
+        let mut session = DesktopSession::from_engine(runtime, false);
         session.diagnostics_mut().push(
             0,
             ConsoleChannel::Host,

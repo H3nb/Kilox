@@ -430,11 +430,11 @@ fn run_guest(
     config: &SweepConfig,
     started: Instant,
     meta: crate::session::SuiteMetadata,
-    runtime: kilox::session::MidletRuntime,
+    runtime: kilox_ffi::KiloxEngine,
 ) -> SweepEntry {
     let total_pixels = (config.width as usize) * (config.height as usize);
     let timeout = Duration::from_millis(config.timeout_ms);
-    let mut session = DesktopSession::from_runtime(runtime, false);
+    let mut session = DesktopSession::from_engine(runtime, false);
     let mut fault = session
         .boot_detailed(config.step_budget, config.clock_ms)
         .err()

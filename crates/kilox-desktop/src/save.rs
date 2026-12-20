@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::PathBuf;
 
-use kilox::session::{HeadlessSession, MidletRuntime, RecordSlot, SessionRecords};
+use kilox::session::{HeadlessSession, RecordSlot, SessionRecords};
 
 use crate::config::RunConfig;
 
@@ -54,7 +54,7 @@ pub enum InitialRms {
     Unknown,
 }
 
-pub fn attach_record_slot(runtime: &mut MidletRuntime, config: &RunConfig) -> InitialRms {
+pub fn attach_record_slot(runtime: &mut kilox_ffi::KiloxEngine, config: &RunConfig) -> InitialRms {
     if config.no_save {
         return InitialRms::Disabled;
     }
@@ -80,7 +80,7 @@ pub fn attach_record_slot(runtime: &mut MidletRuntime, config: &RunConfig) -> In
         return InitialRms::Unknown;
     }
 
-    let record_limits = runtime.session().records().limits();
+    let record_limits = runtime.inspection().session().records().limits();
     let slot = match RecordSlot::open_with_limits(&dir, record_limits) {
         Ok(slot) => slot,
         Err(err) => {
@@ -92,7 +92,7 @@ pub fn attach_record_slot(runtime: &mut MidletRuntime, config: &RunConfig) -> In
         }
     };
 
-    match runtime.attach_record_slot(slot) {
+    match runtime.set_record_storage(Box::new(slot)) {
         Ok(loaded_existing) => {
             if config.smoke_ticks.is_none() {
                 let status = if loaded_existing {
@@ -102,7 +102,7 @@ pub fn attach_record_slot(runtime: &mut MidletRuntime, config: &RunConfig) -> In
                 };
                 eprintln!("Save slot: {} ({status})", dir.display());
             }
-            let records = runtime.session().records();
+            let records = runtime.inspection().session().records();
             if records == &SessionRecords::new_with_limits(records.limits()) {
                 return InitialRms::Empty;
             }
@@ -169,17 +169,15 @@ mod tests {
         .expect("config should parse")
         .expect("config should be present");
 
-        let mut fresh = MidletRuntime::new_from_package_with_limits(
-            &jar_bytes,
-            None,
-            1,
-            Surface::new(32, 32, 0).expect("surface"),
-            limits,
-        )
+        let mut fresh = kilox_ffi::KiloxEngine::prepare_runtime(&jar_bytes, None, 1, 32, 32, {
+            let mut cfg = kilox_ffi::EngineConfig::default();
+            cfg.limits = limits;
+            cfg
+        })
         .expect("runtime should open");
         assert_eq!(attach_record_slot(&mut fresh, &config), InitialRms::Empty);
         assert_eq!(
-            fresh.session().records().size_available(),
+            fresh.inspection().session().records().size_available(),
             RecordLimits::large().max_payload_bytes
         );
         drop(fresh);
@@ -210,20 +208,18 @@ mod tests {
             .expect("save large RMS slot");
         drop(slot);
 
-        let mut reopened = MidletRuntime::new_from_package_with_limits(
-            &jar_bytes,
-            None,
-            1,
-            Surface::new(32, 32, 0).expect("surface"),
-            limits,
-        )
+        let mut reopened = kilox_ffi::KiloxEngine::prepare_runtime(&jar_bytes, None, 1, 32, 32, {
+            let mut cfg = kilox_ffi::EngineConfig::default();
+            cfg.limits = limits;
+            cfg
+        })
         .expect("reopened runtime should open");
         assert!(matches!(
             attach_record_slot(&mut reopened, &config),
             InitialRms::Digest(_)
         ));
         assert_eq!(
-            reopened.session().records().get("opera", 1),
+            reopened.inspection().session().records().get("opera", 1),
             Some(payload.as_slice())
         );
 

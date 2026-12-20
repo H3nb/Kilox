@@ -154,7 +154,7 @@ fn sweep_keeps_lifecycle_outcomes_and_boot_frame_on_timeout() {
                 .unwrap();
         config.timeout_ms = timeout;
         let bytes = fs::read(&jar_path).unwrap();
-        let rt = crate::session::open_runtime(&OpenRuntimeParams {
+        let (rt, _) = crate::session::open_runtime_detailed(&OpenRuntimeParams {
             jar_bytes: &bytes,
             jad_bytes: None,
             jar_display_name: jar,

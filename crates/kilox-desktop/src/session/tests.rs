@@ -246,7 +246,7 @@ fn open_runtime_error_reports_failing_class_filename_and_avoids_stale_detail() {
     bad_class[6..8].copy_from_slice(&8237u16.to_be_bytes());
     let jar_bytes = stored_zip(&[("broken/Bad.class", &bad_class)]);
 
-    let err = match open_runtime(&OpenRuntimeParams {
+    let err = match open_runtime_detailed(&OpenRuntimeParams {
         jar_bytes: &jar_bytes,
         jad_bytes: None,
         jar_display_name: "broken.jar",
@@ -258,7 +258,7 @@ fn open_runtime_error_reports_failing_class_filename_and_avoids_stale_detail() {
         device_profile: kilox::session::DeviceProfile::Generic,
     }) {
         Ok(_) => panic!("corrupt class file must fail to load"),
-        Err(err) => err,
+        Err(err) => err.message,
     };
     assert!(
         err.contains("broken/Bad.class"),
@@ -270,7 +270,7 @@ fn open_runtime_error_reports_failing_class_filename_and_avoids_stale_detail() {
     );
 
     // A subsequent non-prepare load error on the same thread must not reuse stale detail.
-    let invalid_zip_err = match open_runtime(&OpenRuntimeParams {
+    let invalid_zip_err = match open_runtime_detailed(&OpenRuntimeParams {
         jar_bytes: b"not-a-zip",
         jad_bytes: None,
         jar_display_name: "invalid.jar",
@@ -282,7 +282,7 @@ fn open_runtime_error_reports_failing_class_filename_and_avoids_stale_detail() {
         device_profile: kilox::session::DeviceProfile::Generic,
     }) {
         Ok(_) => panic!("invalid zip must fail to load"),
-        Err(err) => err,
+        Err(err) => err.message,
     };
     assert!(
         !invalid_zip_err.contains("broken/Bad.class"),

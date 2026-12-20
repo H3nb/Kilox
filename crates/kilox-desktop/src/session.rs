@@ -58,19 +58,29 @@ pub struct DesktopSession {
 
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
 impl DesktopSession {
+    #[cfg(test)]
     pub fn from_runtime(runtime: MidletRuntime, echo_console: bool) -> Self {
         Self::from_runtime_with_renderer(runtime, echo_console, false)
     }
 
+    #[cfg(test)]
     pub fn from_runtime_with_renderer(
         runtime: MidletRuntime,
         echo_console: bool,
         custom_renderer: bool,
     ) -> Self {
+        Self::from_engine(
+            KiloxEngine::from_workbench_runtime(runtime, custom_renderer),
+            echo_console,
+        )
+    }
+
+    pub fn from_engine(mut engine: KiloxEngine, echo_console: bool) -> Self {
+        engine.set_device_audio_only(true);
         let mut diagnostics = DiagnosticsHub::default();
         diagnostics.set_echo_to_terminal(echo_console);
         Self {
-            engine: KiloxEngine::from_workbench_runtime(runtime, custom_renderer),
+            engine,
             diagnostics,
             speed_multiplier: 1.0,
             #[cfg(feature = "gui")]
@@ -303,7 +313,10 @@ impl DesktopSession {
     }
 
     pub fn activate_softkey(&mut self, slot: usize) -> bool {
-        self.engine.activate_visible_command(slot).unwrap_or(false)
+        let screen = self.engine.ui_snapshot();
+        self.engine
+            .activate_command(&screen.revision, slot)
+            .unwrap_or(false)
     }
 
     /// Captures structured VM, thread, UI, and RMS telemetry.

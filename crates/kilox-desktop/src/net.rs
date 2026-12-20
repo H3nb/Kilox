@@ -9,13 +9,13 @@ mod socket;
 #[cfg(test)]
 mod tests;
 
-use kilox::session::MidletRuntime;
+use kilox_ffi::KiloxEngine;
 
 pub use http::DesktopHttpTransport;
 pub use socket::DesktopSocketTransport;
 
 /// Attaches the desktop HTTP and socket transports to `runtime` when opted in.
-pub fn attach_if_allowed(runtime: &mut MidletRuntime, allow_network: bool) {
+pub fn attach_if_allowed(runtime: &mut KiloxEngine, allow_network: bool) {
     if allow_network {
         runtime.set_http_transport(DesktopHttpTransport::new());
         runtime.set_socket_transport(DesktopSocketTransport::new());

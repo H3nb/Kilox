@@ -109,7 +109,7 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
         let initial =
             crate::replay::InitialState::new(&params, jad_digest, clock_ms, config.step_budget);
         rec.validate(
-            &runtime,
+            runtime.inspection(),
             &initial,
             (config.width, config.height),
             config.fps,
@@ -121,7 +121,7 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
     if !config.trace_mask.is_empty() {
         runtime.set_trace_mask(config.trace_mask, DIAGNOSE_TRACE_CAPACITY);
     }
-    let mut session = DesktopSession::from_runtime(runtime, false);
+    let mut session = DesktopSession::from_engine(runtime, false);
     session.set_trace_console_mirror(false);
     let mut collected_trace: Vec<TraceEvent> = Vec::new();
     let boot_started = Instant::now();

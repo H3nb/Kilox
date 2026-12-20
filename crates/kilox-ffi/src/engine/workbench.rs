@@ -56,6 +56,11 @@ impl KiloxEngine {
         engine
     }
 
+    /// Skip device synchronization in headless workbench runs without a puller.
+    pub fn set_device_audio_only(&mut self, enabled: bool) {
+        self.device_only = enabled;
+    }
+
     /// Supply Desktop's recorded clock before constructor execution.
     pub fn seed_workbench_clock(&mut self, millis: i64) {
         if self.runtime.session().scheduler().executed_steps() == 0 {

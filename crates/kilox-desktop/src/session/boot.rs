@@ -57,6 +57,20 @@ pub fn read_jar_bounded(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
 /// Extracts `MIDlet-Name`, `MIDlet-Vendor`, `MIDlet-Version`, and `MIDlet-Icon`
 /// from a JAR archive using Kilox's lenient suite manifest parser.
 pub fn extract_suite_metadata(jar_bytes: &[u8], limits: ArchiveLimits) -> SuiteMetadata {
+    if let Ok(pkg) = kilox_ffi::KiloxPackage::inspect_with_limits(jar_bytes, None, limits) {
+        let suite = pkg.suite_icon();
+        let first = pkg.entries().first().and_then(|e| e.icon.as_deref());
+        return SuiteMetadata {
+            name: pkg.name().map(str::to_owned),
+            vendor: pkg.vendor().map(str::to_owned),
+            version: pkg.version().map(str::to_owned),
+            icon_path: suite.or(first).map(str::to_owned),
+            fallback_icon_path: first
+                .filter(|path| suite.is_some_and(|s| s != *path))
+                .map(str::to_owned),
+        };
+    }
+    // Keep partial metadata for malformed packages in sweep reports.
     let Ok(archive) = PackageArchive::open_with_limits(jar_bytes, limits) else {
         return SuiteMetadata::default();
     };
