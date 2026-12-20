@@ -8,6 +8,7 @@
 mod audio;
 mod boundary;
 mod status;
+mod storage;
 mod tick;
 use boundary::*;
 use kilox_ffi::{EngineConfig, KiloxEngine};

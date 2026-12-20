@@ -15,7 +15,7 @@ pub struct Error {
 }
 
 pub struct Handle<T> {
-    value: T,
+    pub(super) value: T,
     poisoned: bool,
 }
 

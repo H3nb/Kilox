@@ -214,3 +214,68 @@ fn device_lease_bounds_and_shutdown() {
         assert_eq!(kilox_audio_destroy(&mut other), OK);
     }
 }
+
+use crate::storage::*;
+#[test]
+#[allow(unsafe_code)]
+fn portable_images_outlive_engine_and_exchange_with_safe_rust() {
+    let mut p = prepared();
+    let (mut rms, mut saved) = (ptr::null_mut(), ptr::null_mut());
+    let mut s = step();
+    let null = ptr::null_mut();
+    let mut data = ptr::null();
+    let mut len = 0;
+    let mut warnings = 9;
+    // SAFETY: both immutable blobs remain live for all borrowed input reads.
+    unsafe {
+        for dt in [0, 10_000_000, 0] {
+            assert_eq!(kilox_engine_advance(p, dt, &mut s, null), OK)
+        }
+        assert_eq!(kilox_engine_save_state(p, &mut saved, null), OK);
+        assert_eq!(kilox_engine_export_rms(p, &mut rms, null), OK);
+        assert_eq!(kilox_engine_destroy(&mut p), OK);
+        assert_eq!(kilox_blob_view(rms, &mut data, &mut len), OK);
+        let image = std::slice::from_raw_parts(data, len);
+        let mut rust =
+            KiloxEngine::prepare_runtime(JAR, None, 1, 16, 24, EngineConfig::default()).unwrap();
+        rust.import_rms_bytes(image).unwrap();
+        assert_eq!(rust.export_rms_bytes().unwrap(), image);
+        let wrong = include_bytes!("../../../tests/fixtures/live-midi-burst-48_0.jar");
+        let mut other =
+            KiloxEngine::prepare_runtime(wrong, None, 1, 16, 24, EngineConfig::default()).unwrap();
+        assert!(other.import_rms_bytes(image).is_err());
+        assert_eq!(kilox_blob_view(saved, &mut data, &mut len), OK);
+        let state = std::slice::from_raw_parts(data, len);
+        assert!(other.load_state(state).is_err());
+        rust.load_state(state).unwrap();
+        assert_eq!(rust.cpu_frame().unwrap()[0], 0xff112233);
+        rust.send_key(49, true).unwrap();
+        rust.advance(16_666_667).unwrap();
+        let updated = rust.save_state().unwrap();
+        p = prepared();
+        let records = rust.export_rms_bytes().unwrap();
+        assert_eq!(
+            kilox_engine_import_rms(p, records.as_ptr(), records.len(), null),
+            OK
+        );
+        assert_eq!(
+            kilox_engine_load_state(p, updated.as_ptr(), updated.len(), &mut warnings, null),
+            OK
+        );
+        assert_eq!(warnings, 0);
+        assert_eq!(
+            kilox_engine_load_state(p, data, len - 1, &mut warnings, null),
+            SNAPSHOT
+        );
+        assert_ne!(
+            kilox_engine_import_rms(p, records.as_ptr(), records.len(), null),
+            OK
+        );
+        let mut f = frame();
+        assert_eq!(kilox_engine_frame(p, &mut f), OK);
+        assert_eq!(*f.pixels, 0xff445566);
+        assert_eq!(kilox_blob_destroy(&mut saved), OK);
+        assert_eq!(kilox_blob_destroy(&mut rms), OK);
+        assert_eq!(kilox_engine_destroy(&mut p), OK);
+    }
+}

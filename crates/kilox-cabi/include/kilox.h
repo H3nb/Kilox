@@ -140,6 +140,17 @@ KILOX_API KiloxStatus KILOX_CALL kilox_engine_frame(KiloxEngine *, KiloxFrame *)
 KILOX_API KiloxStatus KILOX_CALL kilox_engine_take_audio(KiloxEngine *, KiloxAudioPuller **out_audio);
 KILOX_API KiloxStatus KILOX_CALL kilox_audio_pull(KiloxAudioPuller *, int16_t *pcm, size_t capacity_frames);
 KILOX_API KiloxStatus KILOX_CALL kilox_audio_destroy(KiloxAudioPuller **);
+/* Blob views survive engine teardown until blob_destroy. Single owner, no
+ * concurrent destruction. Persist bytes only. Load warnings accompany success
+ * after commit. Flush device queues and reacquire pixels after restore. */
+KILOX_API KiloxStatus KILOX_CALL kilox_engine_save_state(KiloxEngine *, KiloxBlob **, KiloxError *);
+KILOX_API KiloxStatus KILOX_CALL kilox_engine_export_rms(KiloxEngine *, KiloxBlob **, KiloxError *);
+KILOX_API KiloxStatus KILOX_CALL kilox_blob_view(const KiloxBlob *, const uint8_t **data, size_t *len);
+KILOX_API KiloxStatus KILOX_CALL kilox_blob_destroy(KiloxBlob **);
+KILOX_API KiloxStatus KILOX_CALL kilox_engine_load_state(KiloxEngine *, const uint8_t *, size_t len,
+    uint32_t *out_warnings, KiloxError *);
+KILOX_API KiloxStatus KILOX_CALL kilox_engine_import_rms(KiloxEngine *, const uint8_t *, size_t len,
+    KiloxError *);
 KILOX_API KiloxStatus KILOX_CALL kilox_engine_destroy(KiloxEngine **);
 #ifdef __cplusplus
 }
