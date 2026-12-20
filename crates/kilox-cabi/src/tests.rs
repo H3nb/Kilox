@@ -44,6 +44,22 @@ fn creation_contract() {
                 ABI_MISMATCH
             );
         }
+        let mut missing = config();
+        missing.midlet_number = 99;
+        assert_eq!(
+            kilox_engine_create(
+                VERSION,
+                &missing,
+                JAR.as_ptr(),
+                JAR.len(),
+                ptr::null(),
+                0,
+                &mut slot,
+                &mut e
+            ),
+            INVALID_INPUT
+        );
+        assert_eq!(&e.message[..e.len as usize], b"Requested MIDlet is missing");
         e.message[0] = 77;
         assert_eq!(
             kilox_engine_create(

@@ -28,29 +28,39 @@ impl TextInput {
 
 impl MidletRuntime {
     pub fn text_input(&self, slot: usize) -> Option<TextInput> {
-        if self.state() != Some(MidletState::Active) {
-            return None;
-        }
+        self.text_inputs().nth(slot)
+    }
+
+    /// Enumerate visible fields in one pass even on long Forms.
+    pub fn text_inputs(&self) -> impl Iterator<Item = TextInput> + '_ {
         let s = self.session().scheduler();
-        let (boxed, field) = match s.visible_text_box() {
-            Some(field) if slot == 0 => (true, field),
-            Some(_) => return None,
-            None => (false, s.visible_text_fields().nth(slot)?),
-        };
-        let mut input = TextInput {
-            handle: field.handle,
-            epoch: s.display_summary().0,
-            boxed,
-            slot,
-            label: field.label.map(String::from_utf16_lossy),
-            initial_text: None,
-            constraints: field.constraints,
-            max_size: field.max_size,
-        };
-        if !input.sensitive() {
-            input.initial_text = field.text.map(String::from_utf16_lossy);
-        }
-        Some(input)
+        let active = self.state() == Some(MidletState::Active);
+        let text_box = active.then(|| s.visible_text_box()).flatten();
+        let boxed = text_box.is_some();
+        let epoch = s.display_summary().0;
+        let fields = s
+            .visible_text_fields()
+            .take(if active && !boxed { usize::MAX } else { 0 });
+        text_box
+            .into_iter()
+            .chain(fields)
+            .enumerate()
+            .map(move |(slot, field)| {
+                let mut input = TextInput {
+                    handle: field.handle,
+                    epoch,
+                    boxed,
+                    slot,
+                    label: field.label.map(String::from_utf16_lossy),
+                    initial_text: None,
+                    constraints: field.constraints,
+                    max_size: field.max_size,
+                };
+                if !input.sensitive() {
+                    input.initial_text = field.text.map(String::from_utf16_lossy);
+                }
+                input
+            })
     }
 
     /// Commit synchronously at the current virtual tick. Refuse to overtake

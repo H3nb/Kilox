@@ -55,7 +55,7 @@ pub(super) unsafe extern "C" fn kilox_engine_ui(
             let slot = empty(out)?;
             prefix(screen)?;
             let ui = e.ui_snapshot();
-            let fields: Vec<_> = (0..).map_while(|n| e.text_input(n)).collect();
+            let fields: Vec<_> = e.text_inputs().collect();
             let s = &mut *screen;
             s.commands = ui.commands.len();
             s.fields = fields.len();

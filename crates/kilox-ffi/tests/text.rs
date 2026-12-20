@@ -57,6 +57,14 @@ fn numeric_form_field_rejects_invalid_input() {
         155,
     )
     .unwrap();
+    let fields: Vec<_> = e.text_inputs().collect();
+    assert!(!fields.is_empty());
+    for (slot, item) in fields.iter().enumerate() {
+        assert_eq!(item.slot, slot);
+        assert!(e.text_input(slot).as_ref() == Some(item));
+        assert!(!item.sensitive() || item.initial_text.is_none());
+    }
+    assert!(e.text_input(fields.len()).is_none());
     let field = (0..8)
         .filter_map(|slot| e.text_input(slot))
         .find(|t| t.label.as_deref() == Some("Digits"))

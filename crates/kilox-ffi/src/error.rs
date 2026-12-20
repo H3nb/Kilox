@@ -41,8 +41,28 @@ impl FfiError {
             Self::Surface(SurfaceError::AllocationFailed) => "Framebuffer allocation failed",
             Self::Surface(_) => "Invalid framebuffer dimensions",
             Self::Midlet(MidletError::Fault(_)) => "Guest execution faulted",
-            Self::Midlet(MidletError::Package(_)) => {
-                "Invalid MIDlet descriptor or package metadata"
+            Self::Midlet(MidletError::Package(cause)) => match cause {
+                MidletPackageError::Descriptor(_) => "Invalid JAD descriptor",
+                MidletPackageError::Match(PackageMatchError::Archive(
+                    ArchiveError::LimitExceeded,
+                )) => "Package resource exceeds size limit",
+                MidletPackageError::Match(PackageMatchError::Archive(_)) => {
+                    "Cannot read package archive"
+                }
+                MidletPackageError::Match(_) => "JAD and JAR metadata do not match",
+                MidletPackageError::MissingEntry(_) => "Requested MIDlet is missing",
+                MidletPackageError::InvalidEntryNumber | MidletPackageError::InvalidEntry(_) => {
+                    "Invalid MIDlet entry"
+                }
+                MidletPackageError::UnsupportedConfiguration => "Unsupported Java ME configuration",
+                MidletPackageError::UnsupportedProfile => "Unsupported Java ME profile",
+                _ => "Invalid MIDlet package metadata",
+            },
+            Self::Midlet(MidletError::Activation(SchedulerActivationError::InvalidArgument)) => {
+                "Invalid command or text input"
+            }
+            Self::Midlet(MidletError::TransitionPending) => {
+                "Wait for pending input or lifecycle transition"
             }
             Self::Midlet(MidletError::Session(SessionError::Archive(_))) => {
                 "Cannot read JAR archive"

@@ -171,6 +171,11 @@ impl Events {
 }
 
 impl KiloxEngine {
+    /// Iterate foreground fields once. Private values are never prefilled.
+    pub fn text_inputs(&self) -> impl Iterator<Item = crate::TextInput> + '_ {
+        self.runtime.text_inputs()
+    }
+
     /// Inspect one TextBox or Form field by slot. Stop enumeration at None.
     pub fn text_input(&self, slot: usize) -> Option<crate::TextInput> {
         self.runtime.text_input(slot)
