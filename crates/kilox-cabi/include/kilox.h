@@ -123,7 +123,8 @@ KILOX_API KiloxStatus KILOX_CALL kilox_engine_create(uint32_t required_abi, cons
 KILOX_API KiloxStatus KILOX_CALL kilox_engine_info(KiloxEngine *, uint32_t *out_rate_hz,
     uint32_t *out_features, uint8_t *digest, size_t digest_capacity);
 /* Advance once per host tick. Check STEP_BOOTING and STEP_FINISHED separately.
- * CONTROL_PAUSE changes execution, not MIDlet state. Do not retry a failed tick blindly. Input uses logical coordinates and MIDP
+ * CONTROL_PAUSE freezes execution independently of MIDlet state.
+ * Do not retry failed ticks blindly. Input uses logical coordinates and MIDP
  * key codes. Only pointer id 0 is supported. Frame pixels are read-only packed
  * 0xAARRGGBB words borrowed until the next engine call. Compare generation
  * for inequality, never cache the pointer. Copy before asynchronous use. */

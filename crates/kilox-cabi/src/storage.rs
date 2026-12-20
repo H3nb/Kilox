@@ -122,5 +122,10 @@ pub(super) unsafe extern "C" fn kilox_engine_import_rms(
 
 #[test]
 fn committed_warning_is_a_bit() {
-    assert_eq!(restore_warnings(Some(kilox_ffi::FfiError::NotBooted)), 1);
+    assert_eq!(
+        restore_warnings(Some(kilox_ffi::FfiError::PlaybackReport(
+            kilox_ffi::ExecutionError::CallDepthExceeded
+        ))),
+        1
+    );
 }

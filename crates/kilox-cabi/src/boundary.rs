@@ -55,8 +55,11 @@ pub unsafe fn bytes<'a>(p: *const u8, n: usize) -> Result<&'a [u8]> {
 
 pub fn guard<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
     catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|payload| {
-        // Dropping a foreign panic payload can itself panic across the ABI.
-        std::mem::forget(payload);
+        // Only abandon a secondary panic payload if the first destructor
+        // unwinds. Recursively dropping hostile payloads could never terminate.
+        if let Err(secondary) = catch_unwind(AssertUnwindSafe(|| drop(payload))) {
+            std::mem::forget(secondary);
+        }
         Err(INTERNAL)
     })
 }

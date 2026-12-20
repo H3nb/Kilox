@@ -287,15 +287,22 @@ fn native_package_oracle() {
     use std::mem::{align_of, offset_of};
     let mut layout = String::new();
     macro_rules! check {
- ($ty:ty,$name:literal,$($field:ident => $c:ident),+) => {{
- writeln!(layout,"CHECK_LAYOUT(Kilox{}, {}, {});",$name,size_of::<$ty>(),align_of::<$ty>()).unwrap();
- $(writeln!(layout,"CHECK_OFFSET(Kilox{}, {}, {});",$name,stringify!($c),offset_of!($ty,$field)).unwrap();)+
- }}
- }
-    check!(Config,"Config",size=>struct_size,width=>width,height=>height,midlet_number=>midlet_number,audio_rate_hz=>audio_rate_hz,flags=>flags,initial_epoch_ms=>initial_epoch_ms,locale=>locale,locale_len=>locale_len);
-    check!(Error,"Error",size=>struct_size,code=>code,len=>message_len,message=>message);
-    check!(Step,"Step",size=>struct_size,state=>state,execution=>execution,flags=>flags,width=>width,height=>height,generation=>generation);
-    check!(Frame,"Frame",size=>struct_size,width=>width,height=>height,stride=>stride_pixels,generation=>generation,pixels=>pixels,count=>pixel_count);
+        ($ty:ty, $name:literal, $($field:ident => $c:ident),+) => {{
+            writeln!(layout, "CHECK_LAYOUT(Kilox{}, {}, {});",
+                $name, size_of::<$ty>(), align_of::<$ty>()).unwrap();
+            $(writeln!(layout, "CHECK_OFFSET(Kilox{}, {}, {});",
+                $name, stringify!($c), offset_of!($ty, $field)).unwrap();)+
+        }}
+    }
+    check!(Config, "Config", size => struct_size, width => width, height => height,
+        midlet_number => midlet_number, audio_rate_hz => audio_rate_hz, flags => flags,
+        initial_epoch_ms => initial_epoch_ms, locale => locale, locale_len => locale_len);
+    check!(Error, "Error", size => struct_size, code => code, len => message_len,
+        message => message);
+    check!(Step, "Step", size => struct_size, state => state, execution => execution,
+        flags => flags, width => width, height => height, generation => generation);
+    check!(Frame, "Frame", size => struct_size, width => width, height => height,
+        stride => stride_pixels, generation => generation, pixels => pixels, count => pixel_count);
     let mut e =
         KiloxEngine::prepare_runtime(JAR, None, 1, 16, 24, EngineConfig::default()).unwrap();
     for dt in [0, 10_000_000, 0] {
@@ -332,4 +339,26 @@ fn native_package_oracle() {
         std::fs::write(path.join("exchange.state"), e.save_state().unwrap()).unwrap();
         std::fs::write(path.join("exchange.rms"), e.export_rms_bytes().unwrap()).unwrap();
     }
+}
+
+#[test]
+fn boundary_releases_caught_payload_and_contains_destructor_panics() {
+    use std::sync::Arc;
+    let owned = Arc::new(());
+    let payload = owned.clone();
+    assert_eq!(
+        guard::<()>(|| std::panic::panic_any(payload)),
+        Err(INTERNAL)
+    );
+    assert_eq!(Arc::strong_count(&owned), 1);
+    struct ThrowsOnDrop;
+    impl Drop for ThrowsOnDrop {
+        fn drop(&mut self) {
+            panic!("injected payload destructor")
+        }
+    }
+    assert_eq!(
+        guard::<()>(|| std::panic::panic_any(ThrowsOnDrop)),
+        Err(INTERNAL)
+    );
 }
