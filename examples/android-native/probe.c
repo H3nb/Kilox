@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: MIT
+// Test-only frontend for the fixed clean-room AndroidEmbeddingMidlet fixture.
+#include "kilox.h"
+#include <android_native_app_glue.h>
+#include <android/asset_manager.h>
+#include <android/log.h>
+#include <android/native_window.h>
+#include <aaudio/AAudio.h>
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#define LOG(...) __android_log_print(ANDROID_LOG_INFO, "KiloxProbe", __VA_ARGS__)
+#define REQUIRE(expr) do { if (!(expr)) { LOG("FAIL line=%d %s", __LINE__, #expr); abort(); } } while (0)
+#define OK(expr) REQUIRE((expr)==KILOX_OK)
+enum { WIDTH=240, HEIGHT=320, RATE=48000 };
+
+typedef struct {
+    KiloxEngine *engine;
+    KiloxAudioPuller *audio;
+    AAudioStream *stream;
+    int resumed, paused, dirty, presented;
+    uint64_t generation;
+    char path[1024];
+} Probe;
+
+static KiloxStep advance(Probe *p, uint64_t dt) {
+    KiloxStep step={.struct_size=sizeof step};
+    OK(kilox_engine_advance(p->engine,dt,&step,NULL));
+    return step;
+}
+
+static void persist(Probe *p) {
+    KiloxBlob *blob=NULL;
+    OK(kilox_engine_export_rms(p->engine,&blob,NULL));
+    const uint8_t *data=NULL;
+    size_t size=0;
+    OK(kilox_blob_view(blob,&data,&size));
+    char temp[sizeof p->path + 5];
+    snprintf(temp,sizeof temp,"%s.tmp",p->path);
+    FILE *file=fopen(temp,"wb");
+    REQUIRE(file && size && fwrite(data,1,size,file)==size);
+    REQUIRE(fflush(file)==0 && fsync(fileno(file))==0 && fclose(file)==0);
+    REQUIRE(rename(temp,p->path)==0);
+    OK(kilox_blob_destroy(&blob));
+    LOG("saved bytes=%zu",size);
+}
+
+static void prepare(Probe *p, ANativeActivity *activity) {
+    REQUIRE(kilox_abi_version()==KILOX_ABI_VERSION);
+    AAsset *jar=AAssetManager_open(activity->assetManager,"fixture.jar",AASSET_MODE_BUFFER);
+    REQUIRE(jar);
+    KiloxConfig config={.struct_size=sizeof config,.width=WIDTH,.height=HEIGHT,
+        .midlet_number=1,.audio_rate_hz=RATE};
+    KiloxError error={.struct_size=sizeof error};
+    KiloxStatus result=kilox_engine_create(KILOX_ABI_VERSION,&config,AAsset_getBuffer(jar),
+        AAsset_getLength(jar),NULL,0,&p->engine,&error);
+    AAsset_close(jar);
+    if (result) LOG("create error=%s",error.message);
+    OK(result);
+    uint8_t digest[32];
+    uint32_t rate,features;
+    OK(kilox_engine_info(p->engine,&rate,&features,digest,sizeof digest));
+    REQUIRE(rate==RATE && features==(KILOX_FEATURE_AAC|KILOX_FEATURE_BUNDLED_BANK));
+    char hex[65];
+    for (int i=0;i<32;i++) snprintf(hex+i*2,3,"%02x",digest[i]);
+    REQUIRE(activity->internalDataPath);
+    int n=snprintf(p->path,sizeof p->path,"%s/%s.rms",activity->internalDataPath,hex);
+    REQUIRE(n>0 && n<(int)sizeof p->path);
+    FILE *file=fopen(p->path,"rb");
+    if (file) {
+        REQUIRE(fseek(file,0,SEEK_END)==0);
+        long size=ftell(file);
+        REQUIRE(size>0 && size<=8388608);
+        rewind(file);
+        uint8_t *data=malloc(size);
+        REQUIRE(data && fread(data,1,size,file)==(size_t)size && fclose(file)==0);
+        OK(kilox_engine_import_rms(p->engine,data,size,NULL));
+        free(data);
+        LOG("imported bytes=%ld",size);
+    } else REQUIRE(errno==ENOENT);
+    KiloxStep step=advance(p,0);
+    REQUIRE(!(step.flags & KILOX_STEP_BOOTING) && step.state==KILOX_STATE_ACTIVE);
+    LOG("boot abi=%u rate=%u features=%u",kilox_abi_version(),rate,features);
+}
+
+static void present(Probe *p, ANativeWindow *window) {
+    KiloxFrame f={.struct_size=sizeof f};
+    OK(kilox_engine_frame(p->engine,&f));
+    REQUIRE(f.width==WIDTH && f.height==HEIGHT && f.pixel_count==WIDTH*HEIGHT);
+    if (p->presented && f.generation==p->generation && !p->dirty) return;
+    ANativeWindow_Buffer buffer;
+    REQUIRE(ANativeWindow_lock(window,&buffer,NULL)==0);
+    REQUIRE(buffer.format==WINDOW_FORMAT_RGBA_8888 && buffer.width==WIDTH &&
+            buffer.height==HEIGHT && buffer.stride>=WIDTH);
+    for (int y=0;y<HEIGHT;y++) {
+        uint32_t *dst=(uint32_t *)buffer.bits+y*buffer.stride;
+        for (int x=0;x<WIDTH;x++) {
+            uint32_t argb=f.pixels[y*f.stride_pixels+x];
+            dst[x]=(argb&0xff00ff00u)|((argb&255u)<<16)|((argb>>16)&255u);
+        }
+    }
+    REQUIRE(ANativeWindow_unlockAndPost(window)==0);
+    p->generation=f.generation;
+    p->presented=1;
+    p->dirty=0;
+    LOG("frame launch=%u key=%08x touch=%08x resume=%08x",f.pixels[20*WIDTH+130]&255u,
+        f.pixels[100*WIDTH+20],f.pixels[100*WIDTH+130],f.pixels[180*WIDTH+20]);
+}
+
+static void command(struct android_app *app,int32_t cmd) {
+    Probe *p=app->userData;
+    switch(cmd) {
+    case APP_CMD_INIT_WINDOW:
+        REQUIRE(ANativeWindow_setBuffersGeometry(app->window,WIDTH,HEIGHT,WINDOW_FORMAT_RGBA_8888)==0);
+        OK(kilox_engine_control(p->engine,KILOX_CONTROL_INVALIDATE,NULL));
+        p->dirty=1;
+        LOG("surface ready");
+        break;
+    case APP_CMD_WINDOW_REDRAW_NEEDED: p->dirty=1; break;
+    case APP_CMD_TERM_WINDOW: p->presented=0; LOG("surface lost"); break;
+    case APP_CMD_RESUME: p->resumed=1; break;
+    case APP_CMD_PAUSE: p->resumed=0; persist(p); break;
+    }
+}
+
+void android_main(struct android_app *app) {
+    Probe p={0};
+    app->userData=&p;
+    app->onAppCmd=command;
+    prepare(&p,app->activity);
+    while (!app->destroyRequested) {
+        struct android_poll_source *source=NULL;
+        int active=p.resumed && app->window;
+        int result=ALooper_pollOnce(active?16:-1,NULL,NULL,(void **)&source);
+        REQUIRE(result!=ALOOPER_POLL_ERROR);
+        if (result>=0 && source) source->process(app,source);
+        if (!app->destroyRequested && p.resumed && app->window) {
+            advance(&p,16666667);
+            present(&p,app->window);
+        }
+    }
+    OK(kilox_engine_destroy(&p.engine));
+    LOG("destroyed");
+}
