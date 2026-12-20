@@ -203,3 +203,60 @@ fn deferred_ticket_requires_exit_and_survives_separate_drains() {
         assert_eq!(kilox_engine_destroy(&mut p), OK);
     }
 }
+
+#[test]
+#[allow(unsafe_code)]
+fn restored_ui_is_stale_and_password_never_crosses_the_abi() {
+    let mut p = start(
+        include_bytes!("../../../tests/fixtures/lcdui-widgets-48_0.jar"),
+        0,
+    );
+    let mut ui = null_mut();
+    let mut screen = Screen {
+        size: size_of::<Screen>() as u32,
+        ..Default::default()
+    };
+    let mut field = Field {
+        size: size_of::<Field>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: the live owner retains each distinct handle until all views expire.
+    unsafe {
+        assert_eq!(kilox_engine_ui(p, &mut ui, &mut screen), OK);
+        let slot = (*p)
+            .value
+            .ui_snapshot()
+            .commands
+            .iter()
+            .find(|c| c.label == "Mask")
+            .unwrap()
+            .slot;
+        let bytes = (*p).value.save_state().unwrap();
+        let mut warnings = 0;
+        assert_eq!(
+            storage::kilox_engine_load_state(
+                p,
+                bytes.as_ptr(),
+                bytes.len(),
+                &mut warnings,
+                null_mut()
+            ),
+            OK
+        );
+        assert_eq!(
+            kilox_engine_activate(p, ui, slot, null_mut()),
+            INVALID_STATE
+        );
+        assert_eq!(kilox_ui_destroy(&mut ui), OK);
+        assert_eq!(kilox_engine_ui(p, &mut ui, &mut screen), OK);
+        assert_eq!(kilox_engine_activate(p, ui, slot, null_mut()), OK);
+        (*p).value.advance(16_000_000).unwrap();
+        assert_eq!(kilox_ui_destroy(&mut ui), OK);
+        assert_eq!(kilox_engine_ui(p, &mut ui, &mut screen), OK);
+        assert_eq!(kilox_ui_field(ui, 0, &mut field), OK);
+        assert_ne!(field.constraints & 0x50000, 0);
+        assert!(field.initial.is_null() && field.initial_len == 0);
+        assert_eq!(kilox_ui_destroy(&mut ui), OK);
+        assert_eq!(kilox_engine_destroy(&mut p), OK);
+    }
+}

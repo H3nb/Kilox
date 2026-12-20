@@ -195,3 +195,39 @@ pub(super) unsafe extern "C" fn kilox_events_destroy(slot: *mut *mut Events) -> 
     // SAFETY: exclusive slot transferred by owner.
     unsafe { Events::destroy(slot) }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn feedback_and_overflow_replace_private_views() {
+        let mut out = Event {
+            size: 256,
+            ..Default::default()
+        };
+        let text = HostEvent::CopyToClipboard("é".into());
+        out.read(&text).unwrap();
+        assert!(!out.clipboard.is_null());
+        assert_eq!(out.clipboard_len, 2);
+        out.read(&HostEvent::SetLights {
+            light: 2,
+            level: 81,
+        })
+        .unwrap();
+        assert_eq!((out.kind, out.light, out.level), (3, 2, 81));
+        assert!(out.clipboard.is_null() && out.clipboard_len == 0);
+        out.read(&HostEvent::FlashLights { duration_ms: 18 })
+            .unwrap();
+        assert_eq!((out.kind, out.duration_ms), (4, 18));
+        out.read(&HostEvent::Vibrate {
+            frequency: 34,
+            duration_ms: 100,
+        })
+        .unwrap();
+        assert_eq!((out.kind, out.frequency, out.duration_ms), (5, 34, 100));
+        out.read(&HostEvent::StopVibration).unwrap();
+        assert_eq!((out.kind, out.frequency, out.duration_ms), (6, 0, 0));
+        out.read(&HostEvent::Overflow { dropped: 7 }).unwrap();
+        assert_eq!((out.size, out.kind, out.dropped), (256, 12, 7));
+    }
+}

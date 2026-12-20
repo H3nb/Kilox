@@ -55,12 +55,20 @@ static void persist(Probe *p) {
 }
 
 static void prepare(Probe *p, ANativeActivity *activity) {
-    REQUIRE(kilox_abi_version()==KILOX_ABI_VERSION);
+    REQUIRE((kilox_abi_version()>>16)==(KILOX_ABI_VERSION>>16) && kilox_abi_version()>=KILOX_ABI_VERSION);
     AAsset *jar=AAssetManager_open(activity->assetManager,"fixture.jar",AASSET_MODE_BUFFER);
     REQUIRE(jar);
     KiloxConfig config={.struct_size=sizeof config,.width=WIDTH,.height=HEIGHT,
         .midlet_number=1,.audio_rate_hz=RATE};
     KiloxError error={.struct_size=sizeof error};
+    KiloxEngine *legacy=NULL;
+    OK(kilox_engine_create(KILOX_ABI_V1_0,&config,AAsset_getBuffer(jar),
+        AAsset_getLength(jar),NULL,0,&legacy,&error));
+    OK(kilox_engine_destroy(&legacy));
+    KiloxPackage *pkg=NULL;
+    KiloxPackageInfo info={.struct_size=sizeof info};
+    OK(kilox_package_inspect(AAsset_getBuffer(jar),AAsset_getLength(jar),NULL,0,&pkg,&info,&error));
+    REQUIRE(info.count && info.digest);
     KiloxStatus result=kilox_engine_create(KILOX_ABI_VERSION,&config,AAsset_getBuffer(jar),
         AAsset_getLength(jar),NULL,0,&p->engine,&error);
     AAsset_close(jar);
@@ -70,6 +78,8 @@ static void prepare(Probe *p, ANativeActivity *activity) {
     uint32_t rate,features;
     OK(kilox_engine_info(p->engine,&rate,&features,digest,sizeof digest));
     REQUIRE(rate==RATE && features==EXPECTED_FEATURES);
+    REQUIRE(!memcmp(info.digest,digest,sizeof digest));
+    OK(kilox_package_destroy(&pkg));
     char hex[65];
     for (int i=0;i<32;i++) snprintf(hex+i*2,3,"%02x",digest[i]);
     REQUIRE(activity->internalDataPath);
@@ -90,6 +100,11 @@ static void prepare(Probe *p, ANativeActivity *activity) {
     } else REQUIRE(errno==ENOENT);
     KiloxStep step=advance(p,0);
     REQUIRE(!(step.flags & KILOX_STEP_BOOTING) && step.state==KILOX_STATE_ACTIVE);
+    KiloxUi *view=NULL;
+    KiloxScreen screen={.struct_size=sizeof screen};
+    OK(kilox_engine_ui(p->engine,&view,&screen));
+    REQUIRE(screen.kind==KILOX_UI_CANVAS);
+    OK(kilox_ui_destroy(&view));
     LOG("boot abi=%u rate=%u features=%u",kilox_abi_version(),rate,features);
 }
 
