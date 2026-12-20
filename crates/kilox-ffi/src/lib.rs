@@ -58,7 +58,7 @@ pub use kilox::execution::{
 pub use kilox::session::{
     DeviceProfile, DisplayableKind, HostServices, MidletEntry, MidletError, MidletFault,
     MidletHeapLimits, MidletHeapProfile, MidletLimits, MidletPackageError, MidletState,
-    RecordError, RecordLimits, RecordSlotError, SessionError, TimelineError,
+    RecordError, RecordLimits, RecordSlotError, SessionError, TextInput, TimelineError,
 };
 pub use kilox::snapshot::{SnapshotError, SNAPSHOT_SCHEMA_VERSION};
 pub use kilox_audio::{AudioError, MidiSynthConfig, SoundBank};

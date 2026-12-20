@@ -12,6 +12,8 @@ mod midlet;
 mod suite;
 pub use suite::{MidletEntry, SuiteInfo};
 mod midlet_controls;
+mod text_input;
+pub use text_input::TextInput;
 mod midlet_types;
 mod pacing;
 mod record_slot;

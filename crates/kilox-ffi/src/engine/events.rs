@@ -20,6 +20,13 @@ pub struct PlatformTicket {
 #[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum HostEvent {
+    TextInputOpened {
+        request_id: u64,
+        input: crate::TextInput,
+    },
+    TextInputClosed {
+        request_id: u64,
+    },
     SetLights {
         light: u8,
         level: u8,
@@ -142,11 +149,18 @@ impl<F: Fn(&[u16]) -> Option<PlatformRequestDisposition> + Send> PlatformRequest
 }
 #[derive(Default)]
 pub(super) struct Events {
+    editor: Option<(u64, crate::TextInput)>,
+    next_id: u64,
+    opened: bool,
+    closed: Option<u64>,
     sink: Sink,
     pub(super) queued_platform: bool,
 }
 impl Events {
-    pub(super) fn restored(&self) {
+    pub(super) fn restored(&mut self) {
+        self.editor = None;
+        self.closed = None;
+        self.opened = false;
         let mut q = self.sink.lock();
         *q = Queue {
             epoch: q.epoch.wrapping_add(1),
@@ -157,6 +171,67 @@ impl Events {
 }
 
 impl KiloxEngine {
+    /// Inspect one TextBox or Form field by slot. Stop enumeration at None.
+    pub fn text_input(&self, slot: usize) -> Option<crate::TextInput> {
+        self.runtime.text_input(slot)
+    }
+
+    /// One outstanding request per engine. Drain the previous close before reopening.
+    pub fn open_text_input(&mut self, input: &crate::TextInput) -> Option<u64> {
+        if self.runtime.session().is_paused()
+            || !input.editable()
+            || self.text_input(input.slot).as_ref() != Some(input)
+            || self.events.editor.is_some()
+            || self.events.closed.is_some()
+        {
+            return None;
+        }
+        let e = &mut self.events;
+        e.next_id = e.next_id.checked_add(1)?;
+        e.editor = Some((e.next_id, input.clone()));
+        e.opened = true;
+        Some(e.next_id)
+    }
+
+    fn close_editor(&mut self) {
+        self.events.closed = self.events.editor.take().map(|(id, _)| id);
+        self.events.opened = false;
+    }
+
+    pub(super) fn expire_editor(&mut self) {
+        if self
+            .events
+            .editor
+            .as_ref()
+            .is_some_and(|(_, target)| self.text_input(target.slot).as_ref() != Some(target))
+        {
+            self.close_editor();
+        }
+    }
+
+    /// None cancels. False means stale. Invalid text and pause errors keep
+    /// the prompt open so the host may retry without losing the request.
+    pub fn submit_text_input(
+        &mut self,
+        request_id: u64,
+        text: Option<&str>,
+    ) -> Result<bool, crate::FfiError> {
+        self.expire_editor();
+        let Some((id, target)) = &self.events.editor else {
+            return Ok(false);
+        };
+        if *id != request_id {
+            return Ok(false);
+        }
+        if let Some(value) = text {
+            self.runtime
+                .submit_text(target, value)
+                .map_err(crate::FfiError::Midlet)?;
+        }
+        self.close_editor();
+        Ok(true)
+    }
+
     /// Replaces the feedback callback. Opt in only if the device supports
     /// feedback. A full queue refuses vibration synchronously.
     pub fn queue_device_feedback(&mut self) {
@@ -202,6 +277,17 @@ impl KiloxEngine {
             out.push(HostEvent::CancelPlatformRequests);
         }
         out.append(&mut q.items);
+        if let Some(request_id) = self.events.closed.take() {
+            out.push(HostEvent::TextInputClosed { request_id });
+        }
+        if std::mem::take(&mut self.events.opened) {
+            if let Some((request_id, input)) = &self.events.editor {
+                out.push(HostEvent::TextInputOpened {
+                    request_id: *request_id,
+                    input: input.clone(),
+                });
+            }
+        }
         if std::mem::take(&mut q.stop) {
             out.push(HostEvent::StopVibration);
         }

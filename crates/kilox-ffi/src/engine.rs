@@ -187,6 +187,7 @@ impl KiloxEngine {
     }
 
     fn finish_tick(&mut self, execution: crate::RunStatus) -> Result<FrameStep, FfiError> {
+        self.expire_editor();
         let has_active_audio = self.sync_audio()?;
         let (width, height) = self.logical_size();
         Ok(FrameStep {
