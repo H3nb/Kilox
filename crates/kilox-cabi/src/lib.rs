@@ -7,6 +7,7 @@
 )]
 mod audio;
 mod boundary;
+mod events;
 mod package;
 mod status;
 mod storage;
@@ -79,7 +80,8 @@ unsafe extern "C" fn kilox_engine_create(
             let c = &*config;
             if c.width == 0
                 || c.height == 0
-                || c.flags & !(if abi == VERSION { 0x703 } else { 3 }) != 0
+                || c.flags & !(if abi == VERSION { 0x73f } else { 3 }) != 0
+                || c.flags & 48 == 48
                 || c.midlet_number == 0
             {
                 return Err(BAD_ARGUMENT.into());
@@ -123,8 +125,9 @@ unsafe extern "C" fn kilox_engine_create(
                 #[cfg(not(feature = "default-soundfont"))]
                 return Err(UNSUPPORTED.into());
             }
-            let engine = KiloxEngine::prepare_runtime(jar, jad, number, c.width, c.height, cfg)
+            let mut engine = KiloxEngine::prepare_runtime(jar, jad, number, c.width, c.height, cfg)
                 .map_err(classify)?;
+            events::configure(&mut engine, c.flags);
             Engine::publish(
                 slot,
                 Session {

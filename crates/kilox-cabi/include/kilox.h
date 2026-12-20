@@ -193,6 +193,40 @@ KILOX_API KiloxStatus KILOX_CALL kilox_engine_open_text(KiloxEngine *, KiloxUi *
  * values. No prefill for PASSWORD or SENSITIVE. Drain close before reopening. */
 KILOX_API KiloxStatus KILOX_CALL kilox_engine_submit_text(KiloxEngine *, uint64_t request_id,
     const uint8_t *utf8, size_t len, KiloxError *);
+/* 1.1 optional services in KiloxConfig.flags. Only enable supported sinks.
+ * Choose at most one HTTPS disposition. These are requests for host permission,
+ * never permission to launch a URL. Validate UTF-16, destination and consent.
+ * Pass a NULL slot on first drain. Reuse the resulting batch. All views expire
+ * on next drain or batch destroy. Keep a deferred ticket's batch until response
+ * (use a second slot for later drains). Respond only to AFTER_EXIT events. */
+#define KILOX_CONFIG_FEEDBACK 4u
+#define KILOX_CONFIG_CLIPBOARD 8u
+#define KILOX_CONFIG_HTTPS_CONCURRENT 16u
+#define KILOX_CONFIG_HTTPS_AFTER_EXIT 32u
+#define KILOX_EVENT_TEXT_OPEN 1u
+#define KILOX_EVENT_TEXT_CLOSE 2u
+#define KILOX_EVENT_LIGHTS 3u
+#define KILOX_EVENT_FLASH 4u
+#define KILOX_EVENT_VIBRATE 5u
+#define KILOX_EVENT_STOP 6u
+#define KILOX_EVENT_CLIPBOARD 7u
+#define KILOX_EVENT_CONCURRENT 8u
+#define KILOX_EVENT_AFTER_EXIT 9u
+#define KILOX_EVENT_CANCEL_REQUESTS 10u
+#define KILOX_EVENT_RESTORED 11u
+#define KILOX_EVENT_OVERFLOW 12u
+typedef struct KiloxEvents KiloxEvents;
+typedef struct {
+    uint32_t struct_size, kind, light, level, frequency;
+    uint64_t duration_ms, request_id;
+    size_t field_slot, dropped;
+    const uint8_t *clipboard; size_t clipboard_len;
+    const uint16_t *url; size_t url_units;
+} KiloxEvent;
+KILOX_API KiloxStatus KILOX_CALL kilox_engine_drain_events(KiloxEngine *, KiloxEvents **, size_t *count);
+KILOX_API KiloxStatus KILOX_CALL kilox_events_get(KiloxEvents *, size_t index, KiloxEvent *);
+KILOX_API KiloxStatus KILOX_CALL kilox_engine_respond(KiloxEngine *, KiloxEvents *, size_t index, uint32_t accepted);
+KILOX_API KiloxStatus KILOX_CALL kilox_events_destroy(KiloxEvents **);
 /* Provide 32 writable digest bytes. Rate is the actual stereo sample rate in Hz. */
 KILOX_API KiloxStatus KILOX_CALL kilox_engine_info(KiloxEngine *, uint32_t *out_rate_hz,
     uint32_t *out_features, uint8_t *digest, size_t digest_capacity);
