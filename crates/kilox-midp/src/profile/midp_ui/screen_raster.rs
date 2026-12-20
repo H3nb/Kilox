@@ -29,6 +29,7 @@ pub(crate) struct ScreenRaster {
     pending_publish: bool,
     // Presentation metadata stays outside the deterministic snapshot codec.
     pub(crate) generation: u64,
+    pub(crate) selection: u64,
     pub(crate) pending_cpu: bool,
 
     pub(crate) published_gpu: bool,

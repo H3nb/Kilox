@@ -49,3 +49,16 @@ pub use resource_streams::ResourceStreamError;
 pub use timeline::{
     KeyInput, MultiPointerInput, PointerInput, SessionTimeline, TimedInput, TimelineError,
 };
+
+/// Kind of foreground LCDUI displayable observed at a host boundary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DisplayableKind {
+    None,
+    Canvas,
+    Form,
+    List,
+    Alert,
+    TextBox,
+    Other,
+}

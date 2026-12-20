@@ -242,6 +242,8 @@ impl VisibleDisplayExt for SchedulerMachine {
 }
 
 pub trait DisplayInspectionExt {
+    /// Selection epoch, foreground kind and borrowed title.
+    fn display_summary(&self) -> (u64, crate::session::DisplayableKind, Option<&[u16]>);
     fn visible_list(&self) -> Option<DisplayList<'_>>;
     fn select_list_element(
         &mut self,
@@ -276,6 +278,34 @@ pub trait DisplayInspectionExt {
 }
 
 impl DisplayInspectionExt for SchedulerMachine {
+    fn display_summary(&self) -> (u64, crate::session::DisplayableKind, Option<&[u16]>) {
+        use crate::session::DisplayableKind as Kind;
+        let epoch = self.engine.profile.ui().map_or(0, |ui| ui.raster.selection);
+        let Some(id) = self.visible_displayable_for_input() else {
+            return (epoch, Kind::None, None);
+        };
+        let objects = &self.engine.objects;
+        let program = &self.engine.program;
+        let arena = self.engine.profile.arena();
+        let kind = if self.current_canvas().is_some() {
+            Kind::Canvas
+        } else if form::get(objects, arena, id).is_some() {
+            Kind::Form
+        } else if alert::is_alert(&program.class_environment, objects, id) {
+            Kind::Alert
+        } else if let Some(list) = self.visible_list() {
+            return (epoch, Kind::List, list.title);
+        } else if let Some(field) = self.visible_text_box() {
+            return (epoch, Kind::TextBox, field.label);
+        } else {
+            Kind::Other
+        };
+        (
+            epoch,
+            kind,
+            form::string(objects, displayable::get_title(program, objects, arena, id)),
+        )
+    }
     fn visible_list(&self) -> Option<DisplayList<'_>> {
         let id = self.visible_displayable_for_input()?;
         let objects = &self.engine.objects;

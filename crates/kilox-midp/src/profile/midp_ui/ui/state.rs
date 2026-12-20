@@ -207,6 +207,7 @@ impl UiState {
         if let Some(next) = self.pending.take() {
             let return_to = self.pending_alert_return.take();
             if let Some(id) = next {
+                self.raster.selection = self.raster.selection.wrapping_add(1);
                 self.current = Some(id);
                 self.alert =
                     alert::is_alert(environment, objects, id).then_some(AlertPresentation {

@@ -139,6 +139,9 @@ fn with_queued_list_selection() -> MidletRuntime {
     assert_eq!(field(&vm, b"initialChecks"), 3);
     let menu = list(&vm);
     assert_eq!(menu.kind, DisplayListKind::Implicit);
+    let (_, kind, title) = vm.session().scheduler().display_summary();
+    assert_eq!(kind, kilox::session::DisplayableKind::List);
+    assert_eq!(title, menu.title);
     assert_eq!(String::from_utf16_lossy(menu.title.unwrap()), "Main menu");
     assert_eq!(menu.focus, Some(0));
     let icon = menu.elements().nth(1).unwrap().image.unwrap();

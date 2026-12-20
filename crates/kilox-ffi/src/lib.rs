@@ -46,7 +46,7 @@ mod package;
 mod types;
 pub use package::KiloxPackage;
 
-pub use engine::{AudioPuller, KiloxEngine};
+pub use engine::{AudioPuller, CommandInfo, KiloxEngine, ScreenRevision, UiSnapshot};
 pub use kilox::archive::{ArchiveError, ArchiveLimits, ManifestError};
 pub use kilox::descriptor::{DescriptorError, PackageMatchError};
 pub use kilox::execution::{
@@ -54,9 +54,9 @@ pub use kilox::execution::{
     ReferenceProgramError, SchedulerActivationError, SchedulerFailure, SchedulerHostPrecondition,
 };
 pub use kilox::session::{
-    DeviceProfile, HostServices, MidletEntry, MidletError, MidletFault, MidletHeapLimits,
-    MidletHeapProfile, MidletLimits, MidletPackageError, MidletState, RecordError, RecordLimits,
-    RecordSlotError, SessionError, TimelineError,
+    DeviceProfile, DisplayableKind, HostServices, MidletEntry, MidletError, MidletFault,
+    MidletHeapLimits, MidletHeapProfile, MidletLimits, MidletPackageError, MidletState,
+    RecordError, RecordLimits, RecordSlotError, SessionError, TimelineError,
 };
 pub use kilox::snapshot::{SnapshotError, SNAPSHOT_SCHEMA_VERSION};
 pub use kilox_audio::{AudioError, MidiSynthConfig, SoundBank};

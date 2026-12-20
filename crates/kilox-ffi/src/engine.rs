@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 
 mod audio;
+mod ui;
 mod video;
 pub use audio::AudioPuller;
+pub use ui::{CommandInfo, ScreenRevision, UiSnapshot};
 mod boot;
 
 use kilox::execution::midp::*;
