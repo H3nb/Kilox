@@ -108,13 +108,13 @@ def notices(folder, flags):
 def source(folder, revision, minimal):
     paths = ["Cargo.toml", "Cargo.lock", "src", "classlib", "crates", "assets/fonts",
              "tools", "LICENSE", "LICENSES", "examples", "docs/licensing.md",
-             "docs/KILOX_CABI_RFC.md", "tests/fixtures/android-embedding.jar",
+             "docs/native-sdk.md", "docs/KILOX_CABI_RFC.md", "tests/fixtures/android-embedding.jar",
              "tests/fixtures/java/AndroidEmbeddingMidlet.java"]
     if not minimal:
         paths.append("assets/soundfonts")
     output = folder / "sources/kilox.zip"
     output.parent.mkdir(exist_ok=True)
-    subprocess.run(["git", "archive", "--format=zip", "-o", output, revision, "--", *paths],
+    subprocess.run(["git", "-c", "core.autocrlf=false", "archive", "--format=zip", "-o", output, revision, "--", *paths],
                    cwd=ROOT, check=True)
 
 

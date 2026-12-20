@@ -4,7 +4,6 @@ import argparse
 import json
 import zipfile
 
-from sdk_contents import copy_file, inspect_assets, notices, sha, source
 import os
 from pathlib import Path
 import re
@@ -12,6 +11,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+
+from sdk_contents import inspect_assets, notices, sha, source
 
 ROOT = Path(__file__).resolve().parents[1]
 ANDROID = "aarch64-linux-android"
@@ -67,12 +68,16 @@ def assemble(folder, target, variant, revision):
                   "tools/test_android_native.py"]
     else:
         files += ["examples/native-sdk/main.c", "examples/native-sdk/windows.py"]
-    for name in files:
-        copy_file(ROOT / name, folder / name)
-    copy_file(ROOT / "crates/kilox-cabi/include/kilox.h", folder / "include/kilox.h")
-    copy_file(ROOT / "docs/native-sdk.md", folder / "README.md")
     inventory = notices(folder, flags)
     source(folder, revision, minimal)
+    with zipfile.ZipFile(folder / "sources/kilox.zip") as snapshot:
+        entries = {name: name for name in files}
+        entries["include/kilox.h"] = "crates/kilox-cabi/include/kilox.h"
+        entries["README.md"] = "docs/native-sdk.md"
+        for dest, original in entries.items():
+            path = folder / dest
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(snapshot.read(original))
     binary = "libkilox_cabi.so" if target == ANDROID else "kilox_cabi.dll"
     archive = "libkilox_cabi.a" if target == ANDROID else "kilox_cabi.lib"
     assets = inspect_assets(folder / "lib" / binary, minimal)
