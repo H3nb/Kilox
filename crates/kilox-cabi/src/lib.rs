@@ -7,6 +7,7 @@
 )]
 mod boundary;
 mod status;
+mod tick;
 use boundary::*;
 use kilox_ffi::{EngineConfig, KiloxEngine};
 use status::*;

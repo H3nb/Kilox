@@ -96,3 +96,78 @@ fn creation_contract() {
         }
     }
 }
+
+use crate::tick::*;
+#[allow(unsafe_code)]
+fn prepared() -> *mut Engine {
+    let mut p = ptr::null_mut();
+    // SAFETY: initialized local configuration, live package and exclusive output.
+    assert_eq!(
+        unsafe {
+            kilox_engine_create(
+                VERSION,
+                &config(),
+                JAR.as_ptr(),
+                JAR.len(),
+                ptr::null(),
+                0,
+                &mut p,
+                ptr::null_mut(),
+            )
+        },
+        OK
+    );
+    p
+}
+fn step() -> Step {
+    Step {
+        size: size_of::<Step>() as u32,
+        ..Step::default()
+    }
+}
+fn frame() -> Frame {
+    Frame {
+        size: size_of::<Frame>() as u32,
+        ..Frame::default()
+    }
+}
+
+#[test]
+#[allow(unsafe_code)]
+fn budgeted_boot_pixels_input_and_invalidation() {
+    let mut p = prepared();
+    let mut s = Step::default();
+    let mut f = frame();
+    let null = ptr::null_mut();
+    // SAFETY: all outputs live on this stack, read pixels only before next call.
+    unsafe {
+        assert_eq!(kilox_engine_advance(p, 0, &mut s, null), STRUCT_TOO_SMALL);
+        s = step();
+        assert_eq!(kilox_engine_advance(p, 0, &mut s, null), OK);
+        assert_eq!((s.flags & 1, s.execution), (1, 2));
+        assert_eq!(kilox_engine_advance(p, 10_000_000, &mut s, null), OK);
+        assert_eq!((s.flags & 1, s.state), (0, 2));
+        assert_eq!(kilox_engine_advance(p, 0, &mut s, null), OK);
+        assert_eq!(kilox_engine_frame(p, &mut f), OK);
+        assert_eq!((f.count, f.stride, f.height), (384, 16, 24));
+        assert_eq!(
+            std::slice::from_raw_parts(f.pixels, f.count),
+            &[0xff112233; 384]
+        );
+        assert_eq!(kilox_engine_control(p, 7, null), OK);
+        assert_eq!(kilox_engine_frame(p, &mut f), OK);
+        assert_ne!(f.generation, s.generation);
+        assert_eq!(kilox_engine_key(p, 49, 1), OK);
+        assert_eq!(kilox_engine_advance(p, 16_666_667, &mut s, null), OK);
+        assert_eq!(kilox_engine_frame(p, &mut f), OK);
+        assert_eq!(*f.pixels, 0xff445566);
+        assert_eq!(kilox_engine_pointer(p, 1, 2, 3, 1), UNSUPPORTED);
+        assert_eq!(kilox_engine_pointer(p, 0, 2, 3, 0), BAD_ARGUMENT);
+        assert_eq!(kilox_engine_control(p, 1, null), OK);
+        assert_eq!(kilox_engine_advance(p, 0, &mut s, null), OK);
+        // Emulation pause freezes execution while the MIDlet remains active.
+        assert_eq!((s.state, s.execution), (2, 4));
+        assert_eq!(kilox_engine_control(p, 2, null), OK);
+        assert_eq!(kilox_engine_destroy(&mut p), OK);
+    }
+}

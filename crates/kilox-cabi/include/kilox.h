@@ -122,6 +122,17 @@ KILOX_API KiloxStatus KILOX_CALL kilox_engine_create(uint32_t required_abi, cons
 /* Provide 32 writable digest bytes. Rate is the actual stereo sample rate in Hz. */
 KILOX_API KiloxStatus KILOX_CALL kilox_engine_info(KiloxEngine *, uint32_t *out_rate_hz,
     uint32_t *out_features, uint8_t *digest, size_t digest_capacity);
+/* Advance once per host tick. Check STEP_BOOTING and STEP_FINISHED separately.
+ * CONTROL_PAUSE changes execution, not MIDlet state. Do not retry a failed tick blindly. Input uses logical coordinates and MIDP
+ * key codes. Only pointer id 0 is supported. Frame pixels are read-only packed
+ * 0xAARRGGBB words borrowed until the next engine call. Compare generation
+ * for inequality, never cache the pointer. Copy before asynchronous use. */
+KILOX_API KiloxStatus KILOX_CALL kilox_engine_advance(KiloxEngine *, uint64_t dt_ns, KiloxStep *, KiloxError *);
+KILOX_API KiloxStatus KILOX_CALL kilox_engine_control(KiloxEngine *, uint32_t action, KiloxError *);
+KILOX_API KiloxStatus KILOX_CALL kilox_engine_key(KiloxEngine *, int32_t code, uint32_t action);
+KILOX_API KiloxStatus KILOX_CALL kilox_engine_pointer(KiloxEngine *, int32_t id, int32_t x, int32_t y,
+    uint32_t action);
+KILOX_API KiloxStatus KILOX_CALL kilox_engine_frame(KiloxEngine *, KiloxFrame *);
 KILOX_API KiloxStatus KILOX_CALL kilox_engine_destroy(KiloxEngine **);
 #ifdef __cplusplus
 }

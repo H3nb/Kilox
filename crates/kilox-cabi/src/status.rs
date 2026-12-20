@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 use kilox_ffi::{ErrorKind, FfiError};
 pub const BUFFER_TOO_SMALL: u32 = 4;
+pub const NO_FRAME: u32 = 6;
 pub const OK: u32 = 0;
 pub const BAD_ARGUMENT: u32 = 1;
 pub const ABI_MISMATCH: u32 = 2;
@@ -51,6 +52,7 @@ pub fn message(code: u32) -> &'static str {
         POISONED => "POISONED",
         INTERNAL => "INTERNAL",
         BUFFER_TOO_SMALL => "BUFFER_TOO_SMALL",
+        NO_FRAME => "NO_FRAME",
         OK => "",
         _ => "ERROR",
     }
