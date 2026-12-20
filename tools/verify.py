@@ -58,6 +58,7 @@ ACTIVE_MARKDOWN_DOCS: tuple[str, ...] = (
     "README.md",
     "CONTRIBUTING.md",
     "crates/kilox-libretro/README.md",
+    "crates/kilox-cabi/README.md",
 )
 
 

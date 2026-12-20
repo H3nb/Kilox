@@ -119,6 +119,39 @@ static void finish(KiloxEngine **e) {
     persist("exchange.rms",&rms);
 }
 
+/* Each binary must load the record updated by the previous process. */
+static void counter_reload(void) {
+    KiloxConfig c;
+    INIT(c);
+    c.width=240; c.height=320; c.midlet_number=1;
+    KiloxEngine *e=NULL;
+    size_t n;
+    uint8_t *jar=read_bytes("records.jar",&n);
+    OK(kilox_engine_create(KILOX_ABI_VERSION,&c,jar,n,NULL,0,&e,NULL));
+    free(jar);
+    uint8_t *records=read_bytes("counter.rms",&n);
+    OK(kilox_engine_import_rms(e,records,n,NULL));
+    CHECK(kilox_engine_import_rms(e,records,n-1,NULL)!=KILOX_OK);
+    KiloxStep s;
+    INIT(s);
+    OK(kilox_engine_advance(e,0,&s,NULL));
+    CHECK(kilox_engine_import_rms(e,records,n,NULL)!=KILOX_OK);
+    free(records);
+    KiloxFrame f;
+    INIT(f);
+    OK(kilox_engine_frame(e,&f));
+    CHECK(f.pixel_count==240*320 && f.pixels[20*240+130]==(0xff902000u|EXPECTED_LAUNCHES));
+    OK(kilox_engine_pointer(e,0,100,120,KILOX_POINTER_PRESS));
+    OK(kilox_engine_pointer(e,0,100,120,KILOX_POINTER_RELEASE));
+    OK(kilox_engine_advance(e,16666667,&s,NULL));
+    OK(kilox_engine_frame(e,&f));
+    CHECK(f.pixels[100*240+130]==0xff43c780u);
+    KiloxBlob *image=NULL;
+    OK(kilox_engine_export_rms(e,&image,NULL));
+    OK(kilox_engine_destroy(&e));
+    persist("counter.rms",&image);
+}
+
 static KiloxEngine *prepare(void) {
     CHECK(kilox_abi_version()==KILOX_ABI_VERSION);
     size_t n;
@@ -139,6 +172,17 @@ static KiloxEngine *prepare(void) {
     c.struct_size--;
     CHECK(kilox_engine_create(KILOX_ABI_VERSION,&c,jar,n,NULL,0,&e,err)==KILOX_STRUCT_TOO_SMALL);
     c.struct_size++;
+    CHECK(kilox_engine_create(KILOX_ABI_VERSION,&c,NULL,n,NULL,0,&e,err)==KILOX_BAD_ARGUMENT);
+    CHECK(kilox_engine_create(KILOX_ABI_VERSION,&c,jar,n,NULL,1,&e,err)==KILOX_BAD_ARGUMENT);
+    CHECK(kilox_engine_create(KILOX_ABI_VERSION,&c,jar,n,NULL,0,NULL,err)==KILOX_BAD_ARGUMENT);
+    c.flags=0x80000000u;
+    CHECK(kilox_engine_create(KILOX_ABI_VERSION,&c,jar,n,NULL,0,&e,err)==KILOX_BAD_ARGUMENT);
+    c.flags=0;
+    const uint8_t malformed[]={0xff};
+    c.locale=malformed; c.locale_len=1;
+    CHECK(kilox_engine_create(KILOX_ABI_VERSION,&c,jar,n,NULL,0,&e,err)==KILOX_INVALID_INPUT);
+    CHECK(!e);
+    c.locale=NULL; c.locale_len=0;
     c.flags=KILOX_CONFIG_BUILTIN_BANK;
     KiloxStatus bank=kilox_engine_create(KILOX_ABI_VERSION,&c,jar,n,NULL,0,&e,err);
 #if EXPECTED_FEATURES & KILOX_FEATURE_BUNDLED_BANK

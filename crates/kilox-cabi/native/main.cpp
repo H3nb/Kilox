@@ -45,4 +45,5 @@ int main() {
     exercise(session.get());
     auto *e=session.release();
     finish(&e);
+    counter_reload();
 }

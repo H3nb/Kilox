@@ -4,5 +4,6 @@ int main(void) {
     KiloxEngine *e=prepare();
     exercise(e);
     finish(&e);
+    counter_reload();
     return 0;
 }

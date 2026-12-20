@@ -71,6 +71,7 @@ def consume(folder, env, minimal, static, cpp, library, libs):
     name = ("static" if static else "dynamic") + "-" + suffix
     print("minimal" if minimal else "default", name, flush=True)
     defines = ["EXPECTED_FEATURES=" + ("0" if minimal else "3")]
+    defines.append("EXPECTED_LAUNCHES=" + str(2 + int(cpp) + 2 * int(not static)))
     if static:
         defines.append("KILOX_STATIC")
     source = "main." + suffix
@@ -112,6 +113,7 @@ def verify(folder, env, minimal):
     for source in (CRATE / "native").iterdir():
         shutil.copyfile(source, folder / source.name)
     shutil.copyfile(ROOT / "tests/fixtures/embedding-budget-48_0.jar", folder / "fixture.jar")
+    shutil.copyfile(ROOT / "tests/fixtures/android-embedding.jar", folder / "records.jar")
     local = dict(env, LD_LIBRARY_PATH=str(folder), DYLD_LIBRARY_PATH=str(folder))
     symbols(folder, shared, local)
     oracle(folder, flags)

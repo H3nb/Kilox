@@ -305,7 +305,16 @@ fn native_package_oracle() {
         return;
     };
     let path = std::path::PathBuf::from(directory);
+    let jar = include_bytes!("../../../tests/fixtures/android-embedding.jar");
+    let mut counter =
+        KiloxEngine::prepare_runtime(jar, None, 1, 240, 320, EngineConfig::default()).unwrap();
+    let records = path.join("counter.rms");
     if std::env::var_os("KILOX_NATIVE_READ").is_some() {
+        counter
+            .import_rms_bytes(&std::fs::read(records).unwrap())
+            .unwrap();
+        counter.advance(0).unwrap();
+        assert_eq!(counter.cpu_frame().unwrap()[20 * 240 + 130], 0xff902006);
         let mut fresh =
             KiloxEngine::prepare_runtime(JAR, None, 1, 16, 24, EngineConfig::default()).unwrap();
         let rms = std::fs::read(path.join("exchange.rms")).unwrap();
@@ -316,6 +325,9 @@ fn native_package_oracle() {
             .unwrap();
         assert_eq!(fresh.cpu_frame().unwrap(), &[0xff112233; 384]);
     } else {
+        counter.advance(0).unwrap();
+        assert_eq!(counter.cpu_frame().unwrap()[20 * 240 + 130], 0xff902001);
+        std::fs::write(records, counter.export_rms_bytes().unwrap()).unwrap();
         std::fs::write(path.join("layout.h"), layout).unwrap();
         std::fs::write(path.join("exchange.state"), e.save_state().unwrap()).unwrap();
         std::fs::write(path.join("exchange.rms"), e.export_rms_bytes().unwrap()).unwrap();
