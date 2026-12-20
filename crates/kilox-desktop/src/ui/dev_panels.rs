@@ -35,6 +35,7 @@ pub(super) struct DevPanelsState {
     show_audio: bool,
     show_rms: bool,
     show_host: bool,
+    watch_epoch: u64,
     cached_telemetry: Option<(Instant, TelemetrySnapshot)>,
     watch_and_heap: WatchAndHeapPanelState,
 }
@@ -53,6 +54,7 @@ impl Default for DevPanelsState {
             show_audio: true,
             show_rms: true,
             show_host: true,
+            watch_epoch: 0,
             cached_telemetry: None,
             watch_and_heap: WatchAndHeapPanelState::default(),
         }
@@ -70,6 +72,10 @@ impl DevPanelsState {
         player: &mut super::player_view::ActivePlayer,
         host_fps: f32,
     ) {
+        if self.watch_epoch != player.session.engine.watch_epoch() {
+            self.reset_for_new_session();
+            self.watch_epoch = player.session.engine.watch_epoch();
+        }
         let compact = ui.available_width() < 900.;
         if compact && self.show_inspector_panel {
             self.show_console_panel = false;
@@ -297,7 +303,7 @@ impl DevPanelsState {
                 InspectorTab::Watch => {
                     if let Some(oid) = self.watch_and_heap.show_watch_tab(
                         ui,
-                        session.runtime_mut(),
+                        &mut session.engine,
                         watches,
                         digest_hex,
                     ) {

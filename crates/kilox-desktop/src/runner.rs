@@ -8,7 +8,7 @@ use std::fs;
 use std::time::{Duration, Instant};
 
 #[cfg(feature = "wgpu")]
-use kilox::session::{KeyInput, TimedInput};
+use kilox::session::KeyInput;
 use kilox::session::{MidletRuntime, MidletState};
 
 use crate::config::{Renderer, RunConfig};
@@ -20,12 +20,11 @@ use crate::replay::{InitialState, InputRecorder};
 use crate::replay::{InputRecording, InputReplayer};
 use crate::runtime_log::RuntimeLog;
 use crate::save;
-#[cfg(feature = "wgpu")]
-use crate::session::try_activate_softkey_command;
+
 use crate::session::{
-    boot_midlet_detailed, count_non_black_pixels, lifecycle_fault, open_runtime_detailed,
-    read_jar_bounded, surface_frame_hash, visible_command_labels, write_png, write_ppm,
-    DesktopSession, OpenRuntimeParams,
+    count_non_black_pixels, lifecycle_fault, open_runtime_detailed, read_jar_bounded,
+    surface_frame_hash, visible_command_labels, write_png, write_ppm, DesktopSession,
+    OpenRuntimeParams,
 };
 
 pub fn run(config: &RunConfig) -> Result<(), String> {
@@ -102,7 +101,7 @@ fn run_session(config: &RunConfig, log: &mut RuntimeLog) -> Result<(), String> {
     let echo_console = config.console || !config.trace_mask.is_empty();
     let mut session = DesktopSession::from_runtime(runtime, echo_console);
     if !shared_gpu {
-        boot_with_log(session.runtime_mut(), config, log, clock_ms)?;
+        boot_with_log(&mut session, config, log, clock_ms)?;
         session.poll_diagnostics();
     }
 
@@ -117,15 +116,14 @@ fn run_session(config: &RunConfig, log: &mut RuntimeLog) -> Result<(), String> {
         )
     } else {
         #[cfg(feature = "wgpu")]
-        let window_result =
-            crate::gpu_window::run(session.runtime_mut(), config, log, clock_ms, recorder)
-                .map_err(|err| err.to_string());
+        let window_result = crate::gpu_window::run(&mut session, config, log, clock_ms, recorder)
+            .map_err(|err| err.to_string());
         #[cfg(not(feature = "wgpu"))]
         let window_result: Result<(), String> = Err(
             "interactive windows require a build with --features wgpu (or pass --smoke-ticks for headless execution)"
                 .to_owned(),
         );
-        window_result.and_then(|()| dump_window_frame(session.runtime_mut(), config))
+        window_result.and_then(|()| dump_window_frame(&mut session.engine, config))
     };
 
     session.flush_diagnostics();
@@ -137,13 +135,15 @@ fn run_session(config: &RunConfig, log: &mut RuntimeLog) -> Result<(), String> {
 }
 
 pub(crate) fn boot_with_log(
-    runtime: &mut MidletRuntime,
+    session: &mut DesktopSession,
     config: &RunConfig,
     log: &mut RuntimeLog,
     clock_ms: i64,
 ) -> Result<(), String> {
-    let boot = boot_midlet_detailed(runtime, config.step_budget, clock_ms).map_err(|f| f.message);
-    log.snapshot(runtime, "startup");
+    let boot = session
+        .boot_detailed(config.step_budget, clock_ms)
+        .map_err(|f| f.message);
+    log.snapshot(session.runtime(), "startup");
     boot
 }
 
@@ -179,7 +179,7 @@ fn run_smoke(
         }
     }
 
-    let Some(surface) = session.runtime().session().presented_surface() else {
+    let Some(surface) = session.engine.framebuffer_surface() else {
         return Err("session has no display surface".to_owned());
     };
     let (w, h) = surface.dimensions();
@@ -231,14 +231,14 @@ fn run_smoke(
 }
 
 pub(crate) fn dump_window_frame(
-    runtime: &mut MidletRuntime,
+    engine: &mut kilox_ffi::KiloxEngine,
     config: &RunConfig,
 ) -> Result<(), String> {
     if config.dump_ppm.is_none() && config.dump_png.is_none() {
         return Ok(());
     }
-    let Some(surface) = runtime
-        .read_presented_surface()
+    let Some(surface) = engine
+        .read_cpu_surface()
         .map_err(|error| format!("could not read the completed frame: {error:?}"))?
     else {
         return Ok(());
@@ -268,50 +268,46 @@ pub(crate) fn print_guest_stderr(runtime: &MidletRuntime) {
 
 #[cfg(feature = "wgpu")]
 pub(crate) fn drive_window_frame(
-    runtime: &mut MidletRuntime,
+    session: &mut DesktopSession,
     step_budget: usize,
     last_tick: &mut Instant,
     work_budget: Duration,
-) -> Result<(), kilox::session::MidletError> {
-    crate::session::drive_runtime_frame_budgeted(runtime, step_budget, last_tick, work_budget, 1.0)
+) -> Result<(), kilox_ffi::FfiError> {
+    session
+        .drive_frame_budgeted(step_budget, last_tick, work_budget)
+        .map(|_| ())
 }
 
 #[cfg(feature = "wgpu")]
 pub(crate) fn dispatch_key_repeat(
-    runtime: &mut MidletRuntime,
+    session: &mut DesktopSession,
     key: DesktopKey,
     command_keys: &BTreeSet<i32>,
     recorder: Option<&mut InputRecorder>,
 ) {
     if let Some(code) = map_key(key).filter(|code| !command_keys.contains(code)) {
         if let Some(rec) = recorder {
-            rec.record_host_key(runtime, KeyInput::Repeated(code));
+            rec.record_host_key(session.runtime(), KeyInput::Repeated(code));
         }
-        let at_nanos = runtime.session().timeline().now_nanos();
-        let _ = runtime.enqueue_input(TimedInput {
-            at_nanos,
-            key: KeyInput::Repeated(code),
-        });
+        session.enqueue_key(KeyInput::Repeated(code));
     }
 }
 
 #[cfg(feature = "wgpu")]
 pub(crate) fn dispatch_keyboard(
-    runtime: &mut MidletRuntime,
+    session: &mut DesktopSession,
     edges: impl IntoIterator<Item = (DesktopKey, bool)>,
     held_keys: &mut BTreeSet<DesktopKey>,
     command_keys: &mut BTreeSet<i32>,
     mut recorder: Option<&mut InputRecorder>,
 ) {
-    let now = runtime.session().timeline().now_nanos();
     for (key, pressed) in edges {
         let Some(event) = key_transition(held_keys, key, pressed) else {
             continue;
         };
         match event {
             KeyInput::Pressed(code)
-                if softkey_slot(code)
-                    .is_some_and(|slot| try_activate_softkey_command(runtime, slot)) =>
+                if softkey_slot(code).is_some_and(|slot| session.activate_softkey(slot)) =>
             {
                 if let Some(slot) = softkey_slot(code) {
                     if let Some(rec) = recorder.as_deref_mut() {
@@ -327,18 +323,15 @@ pub(crate) fn dispatch_keyboard(
             _ => {}
         }
         if let Some(rec) = recorder.as_deref_mut() {
-            rec.record_host_key(runtime, event);
+            rec.record_host_key(session.runtime(), event);
         }
-        let profile = runtime.device_profile();
+        let profile = session.runtime().device_profile();
         let mapped_event = match event {
             KeyInput::Pressed(code) => KeyInput::Pressed(profile.map_canonical_key(code)),
             KeyInput::Released(code) => KeyInput::Released(profile.map_canonical_key(code)),
             KeyInput::Repeated(code) => KeyInput::Repeated(profile.map_canonical_key(code)),
             other => other,
         };
-        let _ = runtime.enqueue_input(TimedInput {
-            at_nanos: now,
-            key: mapped_event,
-        });
+        session.enqueue_key(mapped_event);
     }
 }

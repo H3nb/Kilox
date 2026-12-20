@@ -180,22 +180,23 @@ impl DiagnosticsHub {
     }
 
     /// Drains opt-in VM diagnostic trace events (if enabled) into the console ring buffer.
-    pub fn poll_trace_events(&mut self, runtime: &mut MidletRuntime) {
+    pub fn poll_trace_events(&mut self, engine: &mut kilox_ffi::KiloxEngine) {
+        let runtime = engine.inspection();
         if runtime.trace_mask().is_empty() {
             return;
         }
         let now_ms = runtime.session().timeline().now_nanos() / 1_000_000;
-        let events = runtime.drain_trace_events();
+        let events = engine.drain_trace_events();
         for event in events {
             self.push_trace_event(now_ms, &event);
         }
     }
 
     /// Polls both guest stdout/stderr streams and opt-in VM diagnostic trace events.
-    pub fn poll_runtime(&mut self, runtime: &mut MidletRuntime, mirror_trace: bool) {
-        self.poll_guest_streams(runtime);
+    pub fn poll_runtime(&mut self, engine: &mut kilox_ffi::KiloxEngine, mirror_trace: bool) {
+        self.poll_guest_streams(engine.inspection());
         if mirror_trace {
-            self.poll_trace_events(runtime);
+            self.poll_trace_events(engine);
         }
     }
 

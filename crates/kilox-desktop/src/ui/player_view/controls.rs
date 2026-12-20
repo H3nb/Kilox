@@ -312,10 +312,10 @@ impl ActivePlayer {
         }
         let was_paused = self.paused;
         if was_paused {
-            self.session.runtime_mut().resume();
+            self.session.engine.resume();
         }
         self.watch_manager
-            .apply_frozen_values(self.session.runtime_mut());
+            .apply_frozen_values(&mut self.session.engine);
         let start = std::time::Instant::now();
         let result = if self.replayer.is_some() || self.recorder.is_some() {
             self.step_replay_frame()
@@ -347,7 +347,7 @@ impl ActivePlayer {
             }
         }
         if was_paused {
-            self.session.runtime_mut().pause();
+            self.session.engine.pause();
         }
     }
 
@@ -360,7 +360,7 @@ impl ActivePlayer {
         else {
             return;
         };
-        let surface = match self.session.runtime_mut().read_presented_surface() {
+        let surface = match self.session.engine.read_cpu_surface() {
             Ok(Some(surface)) => surface,
             Ok(None) => {
                 self.status_toast = Some("No screen frame available".to_owned());
@@ -385,8 +385,8 @@ impl ActivePlayer {
         };
         let hash = self
             .session
-            .runtime_mut()
-            .read_presented_surface()
+            .engine
+            .read_cpu_surface()
             .ok()
             .flatten()
             .map(surface_frame_hash);

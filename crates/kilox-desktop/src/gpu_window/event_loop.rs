@@ -6,10 +6,7 @@ use std::{
 };
 
 use kilox::execution::midp::*;
-use kilox::{
-    session::{MidletRuntime, MidletState},
-    surface::Point,
-};
+use kilox::{session::MidletState, surface::Point};
 use kilox_wgpu::{Effect, Sampling};
 use winit::{
     application::ApplicationHandler,
@@ -30,7 +27,7 @@ use crate::{
         print_guest_stderr,
     },
     runtime_log::RuntimeLog,
-    session::{enqueue_pointer, format_runtime_error},
+    session::format_runtime_error,
 };
 
 use super::{
@@ -41,10 +38,10 @@ use super::{
 use super::WindowError;
 
 pub(super) struct App<'a> {
-    pub(super) runtime: &'a mut MidletRuntime,
+    pub(super) runtime: &'a mut crate::session::DesktopSession,
     pub(super) config: &'a RunConfig,
     pub(super) log: &'a mut RuntimeLog,
-    pub(super) audio: Option<DesktopAudio>,
+    pub(super) _audio: Option<DesktopAudio>,
     pub(super) window: Option<(Arc<Window>, WindowSurface)>,
     pub(super) error: Option<WindowError>,
     pub(super) title: String,
@@ -98,7 +95,10 @@ impl App<'_> {
                 (config.renderer_3d == Renderer::Gpu).then(|| config.scale_3d.unwrap_or(1)),
             )?;
             if let Some(renderer) = renderer {
-                self.runtime.set_renderer_3d(Box::new(renderer));
+                self.runtime
+                    .engine
+                    .install_startup_renderer(Box::new(renderer))
+                    .map_err(|e| WindowError::Guest(e.to_string()))?;
                 boot_with_log(self.runtime, config, self.log, self.clock_ms)
                     .map_err(WindowError::Guest)?;
             }
@@ -119,55 +119,45 @@ impl App<'_> {
     fn draw(&mut self, event_loop: &ActiveEventLoop) -> Result<(), WindowError> {
         self.next_frame = Instant::now() + self.frame_interval;
         if !self.paused {
-            if let Some(audio) = &self.audio {
-                audio
-                    .poll_delivery(self.runtime)
-                    .map_err(WindowError::Audio)?;
-            }
             if self.recorder.is_some() {
                 self.runtime
-                    .drive(
+                    .drive_scaled(
                         1_000_000_000 / u64::from(self.config.fps),
                         self.config.step_budget,
                     )
                     .map(|_| ())
             } else {
-                self.runtime.set_stop_on_clock_spin(true);
+                self.runtime.engine.set_stop_on_clock_spin(true);
                 let result = drive_window_frame(
                     self.runtime,
                     self.config.step_budget,
                     &mut self.last_tick,
                     self.frame_interval * 5 / 6,
                 );
-                self.runtime.set_stop_on_clock_spin(false);
+                self.runtime.engine.set_stop_on_clock_spin(false);
                 result
             }
             .map_err(|err| {
                 WindowError::Guest(format_runtime_error(
                     "MIDlet stopped with fault",
                     &err,
-                    self.runtime,
+                    self.runtime.runtime(),
                 ))
             })?;
             if let Some(rec) = &mut self.recorder {
                 rec.advance_tick();
             }
-            self.log.sample(self.runtime);
-            if self.runtime.state() == Some(MidletState::Destroyed) {
+            self.log.sample(self.runtime.runtime());
+            if self.runtime.runtime().state() == Some(MidletState::Destroyed) {
                 eprintln!("MIDlet notified exit (Destroyed).");
-                print_guest_stderr(self.runtime);
+                print_guest_stderr(self.runtime.runtime());
                 event_loop.exit();
                 return Ok(());
-            }
-            if let Some(audio) = &mut self.audio {
-                audio
-                    .sync(self.runtime, false)
-                    .map_err(WindowError::Audio)?;
             }
         }
         self.update_title();
         if let Some((window, surface)) = &mut self.window {
-            surface.draw(window, self.runtime.session().presented_surface())?;
+            surface.draw(window, self.runtime.engine.framebuffer_surface())?;
         }
         Ok(())
     }
@@ -176,7 +166,7 @@ impl App<'_> {
         let Some((window, _)) = &self.window else {
             return;
         };
-        let scheduler = self.runtime.session().scheduler();
+        let scheduler = self.runtime.runtime().session().scheduler();
         let labels = || {
             scheduler
                 .visible_commands()
@@ -212,7 +202,7 @@ impl App<'_> {
         if pressed && !event.repeat {
             match code {
                 KeyCode::Escape => event_loop.exit(),
-                KeyCode::F12 => self.log.snapshot(self.runtime, "manual snapshot"),
+                KeyCode::F12 => self.log.snapshot(self.runtime.runtime(), "manual snapshot"),
                 KeyCode::KeyP => self.toggle_pause()?,
                 _ => {}
             }
@@ -247,14 +237,11 @@ impl App<'_> {
         self.paused = !self.paused;
         if self.paused {
             if let Some(event) = self.pointer.cancel() {
-                enqueue_pointer(self.runtime, event);
+                self.runtime.enqueue_pointer(event);
             }
-            self.runtime.pause();
-            if let Some(audio) = &mut self.audio {
-                audio.sync(self.runtime, true).map_err(WindowError::Audio)?;
-            }
+            self.runtime.engine.pause();
         } else {
-            self.runtime.resume();
+            self.runtime.engine.resume();
             self.last_tick = Instant::now();
             let edges: Vec<_> = self
                 .physical_keys
@@ -281,7 +268,7 @@ impl App<'_> {
         self.mouse = None;
         self.physical_keys.clear();
         if let Some(event) = self.pointer.cancel() {
-            enqueue_pointer(self.runtime, event);
+            self.runtime.enqueue_pointer(event);
         }
         if !self.paused {
             let releases = self.held_keys.clone().into_iter().map(|key| (key, false));
@@ -323,7 +310,7 @@ impl App<'_> {
             if let Some(rec) = &mut self.recorder {
                 rec.record_pointer(event);
             }
-            enqueue_pointer(self.runtime, event);
+            self.runtime.enqueue_pointer(event);
         }
     }
 

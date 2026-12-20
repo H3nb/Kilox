@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::package_open::truncate_chars;
-use kilox::session::{MidletError, MidletOperation, MidletRuntime};
+use kilox::session::{MidletOperation, MidletRuntime};
 use serde::{Deserialize, Serialize};
 
 /// Structured summary of an uncaught guest fault or VM execution error.
@@ -65,7 +65,7 @@ pub(crate) fn lifecycle_fault(runtime: &MidletRuntime) -> Option<FaultSummary> {
 /// trace) alongside the formatted error string for automated failure grouping.
 pub fn extract_fault_summary(
     phase: &str,
-    err: &MidletError,
+    err: &impl std::fmt::Debug,
     runtime: &MidletRuntime,
 ) -> FaultSummary {
     if let Some(fault) = lifecycle_fault(runtime) {
@@ -140,7 +140,11 @@ pub fn extract_fault_summary(
     }
 }
 
-pub fn format_runtime_error(phase: &str, err: &MidletError, runtime: &MidletRuntime) -> String {
+pub fn format_runtime_error(
+    phase: &str,
+    err: &impl std::fmt::Debug,
+    runtime: &MidletRuntime,
+) -> String {
     if let Some(fault) = lifecycle_fault(runtime) {
         return fault.message;
     }

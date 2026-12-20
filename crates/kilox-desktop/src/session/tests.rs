@@ -17,38 +17,49 @@ fn fixture_path(name: &str) -> PathBuf {
 fn speed_scaling_and_quick_checkpoint_rewind_virtual_time() {
     let jar_path = fixture_path("android-embedding.jar");
     let jar_bytes = fs::read(&jar_path).expect("fixture jar should exist");
-    let runtime = open_runtime(&OpenRuntimeParams {
-        jar_bytes: &jar_bytes,
-        jad_bytes: None,
-        jar_display_name: "android-embedding.jar",
-        midlet_number: 1,
-        main_class: None,
-        width: 240,
-        height: 320,
-        limits: kilox::session::MidletLimits::frontend_defaults(),
-        device_profile: kilox::session::DeviceProfile::SonyEricssonK800i,
-    })
-    .expect("fixture runtime should open");
+    let open = || {
+        open_runtime(&OpenRuntimeParams {
+            jar_bytes: &jar_bytes,
+            jad_bytes: None,
+            jar_display_name: "android-embedding.jar",
+            midlet_number: 1,
+            main_class: None,
+            width: 240,
+            height: 320,
+            limits: kilox::session::MidletLimits::frontend_defaults(),
+            device_profile: kilox::session::DeviceProfile::SonyEricssonK800i,
+        })
+        .expect("fixture runtime should open")
+    };
 
+    let mut runtime = open();
+    let partial = runtime.save_snapshot().unwrap();
+    runtime.run(50_000).unwrap();
     let mut session = DesktopSession::from_runtime(runtime, false);
-    let partial = session.runtime_mut().save_snapshot().unwrap();
-    session.runtime_mut().run(50_000).unwrap();
     assert!(session.save_snapshot_bytes().is_err());
-    session.runtime_mut().request_start().unwrap();
+    session.engine.request_midlet_start().unwrap();
     assert!(session.runtime().state().is_some());
     assert!(session.save_snapshot_bytes().is_err());
-    session.runtime_mut().restore_snapshot(&partial).unwrap();
-    session.boot(50_000).expect("fixture should boot");
-    let legacy = session.runtime_mut().save_snapshot().unwrap();
+    let mut legacy_runtime = open();
+    legacy_runtime.restore_snapshot(&partial).unwrap();
+    legacy_runtime.set_wall_clock_millis(1234);
+    legacy_runtime.run(50_000).unwrap();
+    legacy_runtime.request_start().unwrap();
+    legacy_runtime.run(50_000).unwrap();
+    let legacy = legacy_runtime.save_snapshot().unwrap();
+    let mut session = DesktopSession::from_runtime(open(), false);
+    session
+        .boot_detailed(50_000, 1234)
+        .expect("fixture should boot");
     let ready = session.save_snapshot_bytes().unwrap();
     assert_ne!(ready, legacy);
     assert!(session
-        .restore_snapshot_bytes(&partial, None)
+        .restore_snapshot_bytes(&partial)
         .unwrap_err()
         .contains("IncompatibleBootPhase"));
     assert_eq!(session.save_snapshot_bytes().unwrap(), ready);
     session.drive_scaled(1_000_000, 50_000).unwrap();
-    session.restore_snapshot_bytes(&legacy, None).unwrap();
+    session.restore_snapshot_bytes(&legacy).unwrap();
     assert_eq!(session.save_snapshot_bytes().unwrap(), ready);
 
     let t0 = session.runtime().session().timeline().now_nanos();
@@ -70,7 +81,7 @@ fn speed_scaling_and_quick_checkpoint_rewind_virtual_time() {
     assert!(session.runtime().session().timeline().now_nanos() > t1);
 
     let restored = session
-        .restore_quick_checkpoint(None)
+        .restore_quick_checkpoint()
         .expect("checkpoint restore should succeed");
     assert!(restored);
     assert_eq!(session.runtime().session().timeline().now_nanos(), t1);
@@ -86,13 +97,15 @@ fn constructor_clock_advances_while_polling_and_wakes_a_worker() {
     use kilox::execution::Value;
 
     let jar = fs::read(fixture_path("constructor-clock-48_0.jar")).unwrap();
-    let mut runtime = MidletRuntime::new(
+    let runtime = MidletRuntime::new(
         &jar,
         b"ConstructorClockMidlet",
         Surface::new(1, 1, 0).unwrap(),
     )
     .unwrap();
-    boot_midlet_detailed(&mut runtime, 500, 123_456).unwrap();
+    let mut engine = kilox_ffi::KiloxEngine::from_workbench_runtime(runtime, false);
+    boot_midlet_detailed(&mut engine, 500, 123_456).unwrap();
+    let runtime = engine.inspection();
     let session = runtime.session();
     assert_eq!(runtime.state(), Some(kilox::session::MidletState::Active));
     assert_eq!(
@@ -111,20 +124,24 @@ fn constructor_clock_advances_while_polling_and_wakes_a_worker() {
 #[test]
 fn constructor_clock_preserves_initial_time_and_instruction_limit() {
     let jar = fs::read(fixture_path("wall-clock-midlet.jar")).unwrap();
-    let mut fast =
+    let fast =
         MidletRuntime::new(&jar, b"WallClockMidlet", Surface::new(32, 32, 0).unwrap()).unwrap();
-    boot_midlet_detailed(&mut fast, 50_000, 123_456).unwrap();
+    let mut engine = kilox_ffi::KiloxEngine::from_workbench_runtime(fast, false);
+    boot_midlet_detailed(&mut engine, 50_000, 123_456).unwrap();
+    let fast = engine.inspection();
     assert_eq!(fast.session().timeline().now_nanos(), 0);
     assert_eq!(fast.session().wall_clock_millis(), Some(123_456));
 
     let jar = fs::read(fixture_path("embedding-budget-48_0.jar")).unwrap();
-    let mut busy = MidletRuntime::new(
+    let busy = MidletRuntime::new(
         &jar,
         b"EmbeddingBudgetMidlet",
         Surface::new(1, 1, 0).unwrap(),
     )
     .unwrap();
-    let fault = boot_midlet_detailed(&mut busy, 1, 123_456).unwrap_err();
+    let mut engine = kilox_ffi::KiloxEngine::from_workbench_runtime(busy, false);
+    let fault = boot_midlet_detailed(&mut engine, 1, 123_456).unwrap_err();
+    let busy = engine.inspection();
     assert_eq!(
         fault.exception_class.as_deref(),
         Some("ConstructorBudgetExceeded")
@@ -522,14 +539,16 @@ fn lifecycle_exception_and_fault_summary_include_linkage_detail_message() {
         ("LinkageFaultMidlet.class", &midlet_bytes),
         ("Code.class", &dropped_bytes),
     ]);
-    let mut runtime = MidletRuntime::new(
+    let runtime = MidletRuntime::new(
         &jar,
         b"LinkageFaultMidlet",
         Surface::new(32, 32, 0).unwrap(),
     )
     .expect("midlet opens");
 
-    let fault = boot_midlet_detailed(&mut runtime, 50_000, 0).unwrap_err();
+    let mut engine = kilox_ffi::KiloxEngine::from_workbench_runtime(runtime, false);
+    let fault = boot_midlet_detailed(&mut engine, 50_000, 0).unwrap_err();
+    let runtime = engine.inspection();
     let expected_detail = "Code (missing interface com/vendor/MissingListener)";
     let expected_msg =
         format!("MIDlet startApp() failed: java/lang/NoClassDefFoundError: {expected_detail}");
@@ -548,9 +567,9 @@ fn lifecycle_exception_and_fault_summary_include_linkage_detail_message() {
     assert_eq!(fault.exception_message.as_deref(), Some(expected_detail));
     assert_eq!(fault.message, expected_msg);
 
-    let err = runtime.run(1).unwrap_err();
+    let err = engine.advance(0).unwrap_err();
     assert_eq!(
-        format_runtime_error("MIDlet stopped with fault", &err, &runtime),
+        format_runtime_error("MIDlet stopped with fault", &err, engine.inspection()),
         expected_msg
     );
 }
@@ -571,17 +590,13 @@ fn desktop_snapshot_exchange() {
         device_profile: kilox::session::DeviceProfile::SonyEricssonK800i,
     })
     .unwrap();
-    let mut session = DesktopSession::from_runtime(runtime, false);
-    let slot = kilox::session::RecordSlot::open_with_limits(
-        &dir,
-        session.runtime().session().records().limits(),
-    )
-    .unwrap();
+    let mut runtime = runtime;
+    let slot =
+        kilox::session::RecordSlot::open_with_limits(&dir, runtime.session().records().limits())
+            .unwrap();
     let returning = dir.join("retro").exists();
-    assert_eq!(
-        session.runtime_mut().attach_record_slot(slot).unwrap(),
-        returning
-    );
+    assert_eq!(runtime.attach_record_slot(slot).unwrap(), returning);
+    let mut session = DesktopSession::from_runtime(runtime, false);
     if returning {
         assert_eq!(
             session.runtime().session().records().get("launches", 1),
@@ -592,7 +607,7 @@ fn desktop_snapshot_exchange() {
     if dir.join("retro").exists() {
         for name in ["retro", "ffi"] {
             let payload = fs::read(dir.join(name)).unwrap();
-            session.restore_snapshot_bytes(&payload, None).unwrap();
+            session.restore_snapshot_bytes(&payload).unwrap();
             assert_eq!(session.save_snapshot_bytes().unwrap(), payload);
             session.drive_scaled(16_666_667, 500_000).unwrap();
             assert_eq!(

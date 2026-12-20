@@ -75,9 +75,10 @@ pub(super) struct ActivePlayer {
 
 impl ActivePlayer {
     /// Both continuous play and a paused single step advance the same timeline.
-    pub(super) fn step_replay_frame(&mut self) -> Result<u64, kilox::session::MidletError> {
+    pub(super) fn step_replay_frame(&mut self) -> Result<u64, kilox_ffi::FfiError> {
         if let Some(rep) = &mut self.replayer {
-            rep.apply_next_tick(&mut self.session)?;
+            rep.apply_next_tick(&mut self.session)
+                .map_err(kilox_ffi::FfiError::Midlet)?;
         }
         let steps = self.session.step_replay_frame(self.fps, self.step_budget)?;
         if let Some(rec) = &mut self.recorder {
@@ -88,8 +89,8 @@ impl ActivePlayer {
                 let expected = rep.recording().expected_final_frame_hash;
                 let actual = self
                     .session
-                    .runtime_mut()
-                    .read_presented_surface()
+                    .engine
+                    .read_cpu_surface()
                     .ok()
                     .flatten()
                     .map(crate::session::surface_frame_hash);
@@ -126,6 +127,7 @@ impl ActivePlayer {
         let fps = config.fps.max(1);
         let step_budget = config.step_budget;
         let mut watch_manager = WatchManager {
+            epoch: session.engine.watch_epoch(),
             entries: Vec::new(),
             hud_enabled: true,
         };
@@ -199,12 +201,9 @@ impl ActivePlayer {
     pub(super) fn toggle_pause(&mut self) {
         self.paused = !self.paused;
         if self.paused {
-            self.session.runtime_mut().pause();
-            if let Some(audio) = &mut self.audio {
-                let _ = audio.sync(self.session.runtime_mut(), true);
-            }
+            self.session.engine.pause();
         } else {
-            self.session.runtime_mut().resume();
+            self.session.engine.resume();
         }
     }
 
@@ -222,7 +221,7 @@ impl ActivePlayer {
                     self.status_toast = Some(format!("Slot {slot} write error: {err}"));
                     return;
                 }
-                if let Ok(Some(surface)) = self.session.runtime_mut().read_presented_surface() {
+                if let Ok(Some(surface)) = self.session.engine.read_cpu_surface() {
                     let _ = write_png(&thumb_path, surface);
                 }
                 self.status_toast = Some(format!(
@@ -232,6 +231,12 @@ impl ActivePlayer {
             }
             Err(err) => self.status_toast = Some(err),
         }
+    }
+
+    pub(super) fn after_restore(&mut self) {
+        self.watch_manager.after_restore(&self.session.engine);
+        self.editor = None;
+        self.paused = self.session.runtime().session().is_paused();
     }
 
     pub(super) fn load_slot(&mut self, slot: u8) {
@@ -246,13 +251,11 @@ impl ActivePlayer {
                 return;
             }
         };
-        match self
-            .session
-            .restore_snapshot_bytes(&bytes, self.audio.as_mut())
-        {
+        match self.session.restore_snapshot_bytes(&bytes) {
             Ok(()) => {
                 self.fault_banner = None;
                 self.screen_dirty = true;
+                self.after_restore();
                 self.status_toast = Some(format!("Loaded Slot {slot}"));
             }
             Err(err) => self.status_toast = Some(err),

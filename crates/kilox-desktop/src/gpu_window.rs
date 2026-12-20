@@ -12,8 +12,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::session::DesktopSession;
 use event_loop::App;
-use kilox::session::MidletRuntime;
 use winit::event_loop::EventLoop;
 
 use crate::{
@@ -49,7 +49,7 @@ impl From<SurfaceError> for WindowError {
 }
 
 pub(super) fn run(
-    runtime: &mut MidletRuntime,
+    runtime: &mut DesktopSession,
     config: &RunConfig,
     log: &mut RuntimeLog,
     clock_ms: i64,
@@ -63,10 +63,10 @@ pub(super) fn run(
         .unwrap_or("MIDlet");
     let now = Instant::now();
     let mut app = App {
-        runtime,
         config,
         log,
-        audio: DesktopAudio::start(config).map_err(WindowError::Audio)?,
+        _audio: DesktopAudio::start(config, &mut runtime.engine).map_err(WindowError::Audio)?,
+        runtime,
         window: None,
         error: None,
         title: format!("Kilox - {title_base}"),
@@ -91,7 +91,8 @@ pub(super) fn run(
     if let (Some(path), Some(rec)) = (&config.record_path, app.recorder) {
         let hash = app
             .runtime
-            .read_presented_surface()
+            .engine
+            .read_cpu_surface()
             .map_err(|e| WindowError::Guest(format!("frame readback failed: {e:?}")))?
             .map(surface_frame_hash);
         let recording = rec.finish(hash);

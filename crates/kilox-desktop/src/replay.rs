@@ -56,7 +56,7 @@ pub fn commit_editor(
     target: &kilox::session::TextInput,
     value: &str,
 ) -> Result<(), kilox::session::MidletError> {
-    session.runtime_mut().submit_text(target, value)?;
+    session.engine.commit_text(target, value)?;
     if let Some(rec) = recorder {
         rec.record(if target.sensitive() {
             RecordedEventKind::SensitiveTextOmitted
@@ -295,7 +295,7 @@ fn dispatch_event(
                 .text_input(slot)
                 .filter(|t| !t.sensitive())
                 .ok_or(MidletError::InvalidState)?;
-            session.runtime_mut().submit_text(&target, &text.0)?;
+            session.engine.commit_text(&target, &text.0)?;
         }
         RecordedEventKind::KeyPress { code } => {
             session.enqueue_key(KeyInput::Pressed(code));

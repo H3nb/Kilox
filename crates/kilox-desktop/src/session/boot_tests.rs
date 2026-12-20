@@ -350,8 +350,9 @@ fn drive_runtime_frame_budgeted_sleeps_on_clock_spin_without_burning_steps() {
     let steps_before = runtime.session().scheduler().executed_steps();
     let mut last_tick = Instant::now();
     let started = Instant::now();
+    let mut engine = kilox_ffi::KiloxEngine::from_workbench_runtime(runtime, false);
     drive_runtime_frame_budgeted(
-        &mut runtime,
+        &mut engine,
         50_000,
         &mut last_tick,
         Duration::from_millis(12),
@@ -359,6 +360,7 @@ fn drive_runtime_frame_budgeted_sleeps_on_clock_spin_without_burning_steps() {
     )
     .expect("budgeted frame drive should succeed");
     let elapsed = started.elapsed();
+    let runtime = engine.inspection();
     let steps_ran = runtime.session().scheduler().executed_steps() - steps_before;
 
     assert!(runtime.last_run_spin_yielded());
@@ -408,8 +410,9 @@ fn drive_runtime_frame_budgeted_paint_grace_is_time_bounded() {
 
     let mut last_tick = Instant::now();
     let started = Instant::now();
+    let mut engine = kilox_ffi::KiloxEngine::from_workbench_runtime(inf_rt, false);
     drive_runtime_frame_budgeted(
-        &mut inf_rt,
+        &mut engine,
         2_000,
         &mut last_tick,
         Duration::from_millis(6),
@@ -417,7 +420,7 @@ fn drive_runtime_frame_budgeted_paint_grace_is_time_bounded() {
     )
     .expect("infinite paint must remain bounded");
     let elapsed = started.elapsed();
-    assert!(inf_rt.is_painting());
+    assert!(engine.inspection().is_painting());
     assert!(
         elapsed < Duration::from_millis(250),
         "paint grace must be time-bounded, took {elapsed:?}"
@@ -444,14 +447,16 @@ fn drive_runtime_frame_budgeted_paint_grace_is_time_bounded() {
     assert!(fin_rt.is_painting(), "expected mid-paint state");
 
     let mut last_tick = Instant::now();
+    let mut engine = kilox_ffi::KiloxEngine::from_workbench_runtime(fin_rt, false);
     drive_runtime_frame_budgeted(
-        &mut fin_rt,
+        &mut engine,
         500,
         &mut last_tick,
         Duration::from_millis(12),
         1.0,
     )
     .expect("finite paint should finish cleanly");
+    let fin_rt = engine.inspection();
     assert!(!fin_rt.is_painting());
     assert_eq!(
         fin_rt

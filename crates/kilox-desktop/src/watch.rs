@@ -267,6 +267,7 @@ struct PersistedStaticWatch {
 /// and per-game static-watch persistence.
 #[derive(Debug, Default)]
 pub struct WatchManager {
+    pub epoch: u64,
     pub entries: Vec<WatchEntry>,
     pub hud_enabled: bool,
 }
@@ -303,11 +304,25 @@ impl WatchManager {
     }
 
     /// Re-applies every frozen primitive value before advancing a VM frame.
-    pub fn apply_frozen_values(&self, runtime: &mut MidletRuntime) {
+    pub fn after_restore(&mut self, engine: &kilox_ffi::KiloxEngine) {
+        self.epoch = engine.watch_epoch();
+        self.entries.retain(|entry| {
+            matches!(entry.address, WatchAddress::StaticField { .. })
+                && matches!(
+                    engine.inspection().read_watch_value(entry.address),
+                    Ok(InspectedValue::Primitive(_))
+                )
+        });
+    }
+
+    pub fn apply_frozen_values(&mut self, engine: &mut kilox_ffi::KiloxEngine) {
+        if self.epoch != engine.watch_epoch() {
+            self.after_restore(engine);
+        }
         for entry in &self.entries {
             if entry.frozen {
                 if let Some(val) = entry.frozen_value {
-                    let _ = runtime.write_primitive(entry.address, val);
+                    let _ = engine.edit_watch(self.epoch, entry.address, val);
                 }
             }
         }
@@ -541,7 +556,7 @@ fn compare_values(a: PrimitiveValue, b: PrimitiveValue) -> Option<std::cmp::Orde
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::{boot_midlet, open_runtime, OpenRuntimeParams};
+    use crate::session::{open_runtime, OpenRuntimeParams};
     use kilox::session::{DeviceProfile, MidletLimits};
 
     #[test]
@@ -574,7 +589,7 @@ mod tests {
             .join("fixtures")
             .join("android-embedding.jar");
         let jar_bytes = fs::read(&jar_path).expect("fixture jar should exist");
-        let mut runtime = open_runtime(&OpenRuntimeParams {
+        let runtime = open_runtime(&OpenRuntimeParams {
             jar_bytes: &jar_bytes,
             jad_bytes: None,
             jar_display_name: "android-embedding.jar",
@@ -586,7 +601,9 @@ mod tests {
             device_profile: DeviceProfile::SonyEricssonK800i,
         })
         .expect("runtime should open");
-        boot_midlet(&mut runtime, 50_000).expect("fixture should boot");
+        let mut engine = kilox_ffi::KiloxEngine::from_workbench_runtime(runtime, false);
+        engine.advance(0).expect("fixture should boot");
+        let runtime = engine.inspection();
 
         let mut scanner = ValueScanner::default();
         let query = PrimitiveScanQuery {
@@ -595,7 +612,7 @@ mod tests {
         };
         let initial_count = scanner
             .first_scan(
-                &runtime,
+                runtime,
                 query,
                 ScanTypeFilter::Int32,
                 ScanCondition::UnknownInitial,
@@ -606,18 +623,23 @@ mod tests {
 
         let target = scanner.candidates[0].address;
         let before = scanner.candidates[0].current.as_i64().unwrap() as i32;
-        runtime
-            .write_primitive(target, PrimitiveValue::Int(before.wrapping_add(77)))
+        engine
+            .edit_watch(
+                engine.watch_epoch(),
+                target,
+                PrimitiveValue::Int(before.wrapping_add(77)),
+            )
             .expect("edit target int");
 
         let narrowed = scanner
-            .next_scan(&runtime, ScanCondition::Increased, "")
+            .next_scan(engine.inspection(), ScanCondition::Increased, "")
             .expect("next scan should succeed");
         assert!(narrowed >= 1);
         assert!(scanner.candidates.iter().any(|c| c.address == target));
 
         // Verify WatchManager freeze reapplies the locked value.
         let mut watches = WatchManager {
+            epoch: engine.watch_epoch(),
             entries: Vec::new(),
             hud_enabled: true,
         };
@@ -630,12 +652,13 @@ mod tests {
         watches.entries[0].frozen = true;
         watches.entries[0].frozen_value = Some(PrimitiveValue::Int(999));
 
-        watches.apply_frozen_values(&mut runtime);
+        watches.apply_frozen_values(&mut engine);
+        let runtime = engine.inspection();
         assert_eq!(
             runtime.read_watch_value(target),
             Ok(InspectedValue::Primitive(PrimitiveValue::Int(999)))
         );
-        let hud = watches.hud_lines(&runtime);
+        let hud = watches.hud_lines(runtime);
         assert_eq!(hud, vec!["HP: 999 [F]".to_owned()]);
     }
 }

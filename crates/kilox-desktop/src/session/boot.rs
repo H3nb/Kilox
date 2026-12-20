@@ -11,7 +11,8 @@ use std::{
 use kilox::archive::{ArchiveLimits, PackageArchive};
 use kilox::execution::midp::*;
 use kilox::execution::{SchedulerRunStop, MAX_RUN_STEPS};
-use kilox::session::{MidletError, MidletRuntime, MidletState, PointerInput, TimelineError};
+use kilox::session::{MidletRuntime, MidletState};
+use kilox_ffi::{FfiError, KiloxEngine, RunStatus};
 use serde::{Deserialize, Serialize};
 
 use super::faults::{extract_fault_summary, lifecycle_fault, FaultSummary};
@@ -98,113 +99,59 @@ pub(crate) fn metadata_from_archive(archive: &PackageArchive<'_>) -> SuiteMetada
     }
 }
 
-/// Runs up to `budget` guest instructions across deterministic `MAX_RUN_STEPS` slices,
-/// advancing the virtual clock once on the first slice.
-pub(crate) fn drive_budget_slices(
-    runtime: &mut MidletRuntime,
-    elapsed_nanos: u64,
-    budget: usize,
-) -> Result<SchedulerRunStop, MidletError> {
-    let mut remaining = budget;
-    let first = remaining.min(MAX_RUN_STEPS);
-    let mut stop = runtime.drive(elapsed_nanos, first)?;
-    remaining -= first;
-    while stop == SchedulerRunStop::BudgetExhausted && remaining > 0 {
-        let slice = remaining.min(MAX_RUN_STEPS);
-        stop = runtime.run(slice)?;
-        remaining -= slice;
-    }
-    Ok(stop)
-}
-
-/// Runs up to `budget` guest instructions across deterministic `MAX_RUN_STEPS` slices
-/// without advancing virtual time.
-pub(crate) fn run_budget_slices(
-    runtime: &mut MidletRuntime,
-    budget: usize,
-) -> Result<SchedulerRunStop, MidletError> {
-    let mut remaining = budget;
-    let first = remaining.min(MAX_RUN_STEPS);
-    let mut stop = runtime.run(first)?;
-    remaining -= first;
-    while stop == SchedulerRunStop::BudgetExhausted && remaining > 0 {
-        let slice = remaining.min(MAX_RUN_STEPS);
-        stop = runtime.run(slice)?;
-        remaining -= slice;
-    }
-    Ok(stop)
-}
-
-/// Seeds the guest wall clock and executes the MIDlet
-/// constructor plus initial `startApp()` slice, returning a structured fault
-/// summary on failure.
+/// Desktop owns the startup deadline. SDK boot owns constructor and AMS
+/// transitions. Keep the first slice at the recorded virtual epoch.
 pub fn boot_midlet_detailed(
-    runtime: &mut MidletRuntime,
+    engine: &mut KiloxEngine,
     budget: usize,
     clock_ms: i64,
 ) -> Result<(), FaultSummary> {
-    runtime.set_wall_clock_millis(clock_ms);
-
-    // Keep the first slice at the replay epoch. A runnable constructor
-    // can poll the clock or wait on a sleeping worker without ever becoming
-    // quiescent, so advance one virtual frame between bounded slices.
+    engine.seed_workbench_clock(clock_ms);
+    engine.set_boot_budget(budget);
     for tick in 0..STARTUP_TICKS_LIMIT {
-        if runtime.state().is_some() {
-            break;
-        }
-        let elapsed = if tick == 0 { 0 } else { 16_666_667 };
-        let stop = drive_budget_slices(runtime, elapsed, budget)
-            .map_err(|err| extract_fault_summary("MIDlet constructor failed", &err, runtime))?;
-        if !matches!(
-            stop,
-            SchedulerRunStop::BudgetExhausted | SchedulerRunStop::Quiescent
-        ) {
-            break;
-        }
-    }
-
-    match runtime.state() {
-        Some(MidletState::Paused) => {
-            runtime.request_start().map_err(|err| FaultSummary {
-                message: format!("failed to request startApp(): {err:?}"),
-                exception_class: Some(format!("RequestStart({err:?})")),
-                exception_message: None,
-                top_frame: None,
-                stack_trace: Vec::new(),
+        engine
+            .boot(if tick == 0 { 0 } else { 16_666_667 })
+            .map_err(|err| {
+                let runtime = engine.inspection();
+                let phase = if runtime.state().is_none() {
+                    "MIDlet constructor failed"
+                } else {
+                    "MIDlet startApp() failed"
+                };
+                extract_fault_summary(phase, &err, runtime)
             })?;
-        }
-        Some(MidletState::Active) => {}
-        Some(MidletState::Destroyed) => {
+        let runtime = engine.inspection();
+        if runtime.state().is_some() {
             return lifecycle_fault(runtime).map_or(Ok(()), Err);
         }
-        Some(_) => {}
-        None => {
-            return Err(FaultSummary {
-                message: "MIDlet constructor did not finish within startup budget (try increasing --budget)".to_owned(),
-                exception_class: Some("ConstructorBudgetExceeded".to_owned()),
-                exception_message: None,
-                top_frame: None,
-                stack_trace: Vec::new(),
-            });
-        }
     }
-
-    // 2. Drive one initial tick so startApp() can paint its first frame.
-    if let Err(err) = run_budget_slices(runtime, budget) {
-        return Err(extract_fault_summary(
-            "MIDlet startApp() failed",
-            &err,
-            runtime,
-        ));
-    }
-    Ok(())
+    Err(FaultSummary {
+        message:
+            "MIDlet constructor did not finish within startup budget (try increasing --budget)"
+                .to_owned(),
+        exception_class: Some("ConstructorBudgetExceeded".to_owned()),
+        exception_message: None,
+        top_frame: None,
+        stack_trace: Vec::new(),
+    })
 }
 
-/// Seeds the guest wall clock and executes the MIDlet
-/// constructor plus initial `startApp()` slice.
-#[cfg(all(feature = "gui", test))]
-pub fn boot_midlet(runtime: &mut MidletRuntime, budget: usize) -> Result<(), String> {
-    boot_midlet_detailed(runtime, budget, host_clock_ms()).map_err(|fault| fault.message)
+pub(super) fn advance(
+    engine: &mut KiloxEngine,
+    elapsed: u64,
+    budget: usize,
+) -> Result<SchedulerRunStop, FfiError> {
+    engine.set_frame_budget(budget);
+    if engine.is_booting() {
+        engine.set_boot_budget(budget);
+    }
+    Ok(match engine.advance(elapsed)?.execution {
+        RunStatus::Complete => SchedulerRunStop::Complete,
+        RunStatus::BudgetExhausted => SchedulerRunStop::BudgetExhausted,
+        RunStatus::Quiescent => SchedulerRunStop::Quiescent,
+        RunStatus::Paused => SchedulerRunStop::Paused,
+        _ => return Err(FfiError::Midlet(kilox::session::MidletError::InvalidState)),
+    })
 }
 
 pub fn scale_nanos(elapsed_nanos: u64, speed_multiplier: f32) -> u64 {
@@ -240,12 +187,12 @@ fn next_timer_host_delay(runtime: &MidletRuntime, speed_multiplier: f32) -> Opti
 /// MIDlets get full CPU budget per frame without starving timers or wall clocks.
 #[cfg(any(feature = "wgpu", test))]
 pub fn drive_runtime_frame_budgeted(
-    runtime: &mut MidletRuntime,
+    engine: &mut KiloxEngine,
     step_budget: usize,
     last_tick: &mut Instant,
     work_budget: Duration,
     speed_multiplier: f32,
-) -> Result<(), MidletError> {
+) -> Result<(), FfiError> {
     let slice_budget = step_budget.min(MAX_RUN_STEPS);
     let mut now = Instant::now();
     let mut work_until = now + work_budget;
@@ -258,11 +205,8 @@ pub fn drive_runtime_frame_budgeted(
         *last_tick = now;
         let raw_nanos = u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX);
         let scaled = scale_nanos(raw_nanos, speed_multiplier);
-        let stop = if scaled > 0 {
-            runtime.drive(scaled, slice_budget)?
-        } else {
-            runtime.run(slice_budget)?
-        };
+        let stop = advance(engine, scaled, slice_budget)?;
+        let runtime = engine.inspection();
         now = Instant::now();
         if runtime.state() == Some(MidletState::Destroyed) {
             return Ok(());
@@ -320,29 +264,6 @@ pub fn drive_runtime_frame_budgeted(
             }
             _ => return Ok(()),
         }
-    }
-}
-
-pub fn try_activate_softkey_command(runtime: &mut MidletRuntime, slot: usize) -> bool {
-    let target = {
-        let scheduler = runtime.session().scheduler();
-        let Some(displayable) = scheduler.current_displayable() else {
-            return false;
-        };
-        let command = scheduler.visible_commands().nth(slot).map(|cmd| cmd.handle);
-        command.map(|handle| (displayable, handle))
-    };
-    let Some((displayable, command)) = target else {
-        return false;
-    };
-    runtime.activate_command(displayable, command).is_ok()
-}
-
-pub fn enqueue_pointer(runtime: &mut MidletRuntime, event: PointerInput) {
-    let now = runtime.session().timeline().now_nanos();
-    match runtime.enqueue_pointer(now, event) {
-        Ok(()) | Err(TimelineError::PointerUnavailable | TimelineError::QueueFull) => {}
-        Err(err) => eprintln!("pointer event skipped: {err:?}"),
     }
 }
 

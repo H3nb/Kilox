@@ -14,17 +14,14 @@ use kilox::execution::SchedulerRunStop;
 use kilox::execution::TraceMask;
 #[cfg(feature = "gui")]
 use kilox::session::MidletState;
-use kilox::session::{KeyInput, MidletError, MidletRuntime, PointerInput, TimedInput};
+use kilox::session::{KeyInput, MidletRuntime, PointerInput, TimelineError};
 use kilox::surface::Surface;
+use kilox_ffi::{FfiError, KiloxEngine, PointerAction};
 
-#[cfg(feature = "gui")]
-use crate::audio::DesktopAudio;
 use crate::diagnostics::{capture_telemetry, ConsoleChannel, DiagnosticsHub, TelemetrySnapshot};
 mod boot;
 mod faults;
 
-#[cfg(all(feature = "gui", test))]
-pub use boot::boot_midlet;
 #[cfg(any(feature = "wgpu", test))]
 pub use boot::drive_runtime_frame_budgeted;
 #[cfg(feature = "gui")]
@@ -33,9 +30,8 @@ pub(crate) use boot::metadata_from_archive;
 pub use boot::open_runtime;
 #[allow(unused_imports)]
 pub use boot::{
-    boot_midlet_detailed, enqueue_pointer, extract_suite_metadata, host_clock_ms,
-    open_runtime_detailed, read_jar_bounded, scale_nanos, try_activate_softkey_command,
-    visible_command_labels, OpenRuntimeParams, SuiteMetadata,
+    boot_midlet_detailed, extract_suite_metadata, host_clock_ms, open_runtime_detailed,
+    read_jar_bounded, scale_nanos, visible_command_labels, OpenRuntimeParams, SuiteMetadata,
 };
 #[cfg(any(feature = "wgpu", test))]
 pub use faults::format_runtime_error;
@@ -48,10 +44,10 @@ pub const MIN_SPEED_MULTIPLIER: f32 = 0.25;
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub const MAX_SPEED_MULTIPLIER: f32 = 8.0;
 
-/// High-level desktop session owning a live `MidletRuntime`, `DiagnosticsHub`,
+/// High-level desktop session owning a live `KiloxEngine`, `DiagnosticsHub`,
 /// virtual-clock speed control, and atomic snapshot/checkpoint management.
 pub struct DesktopSession {
-    runtime: MidletRuntime,
+    pub(crate) engine: KiloxEngine,
     diagnostics: DiagnosticsHub,
     speed_multiplier: f32,
     #[cfg(feature = "gui")]
@@ -65,7 +61,7 @@ impl DesktopSession {
         let mut diagnostics = DiagnosticsHub::default();
         diagnostics.set_echo_to_terminal(echo_console);
         Self {
-            runtime,
+            engine: KiloxEngine::from_workbench_runtime(runtime, false),
             diagnostics,
             speed_multiplier: 1.0,
             #[cfg(feature = "gui")]
@@ -75,11 +71,7 @@ impl DesktopSession {
     }
 
     pub fn runtime(&self) -> &MidletRuntime {
-        &self.runtime
-    }
-
-    pub fn runtime_mut(&mut self) -> &mut MidletRuntime {
-        &mut self.runtime
+        self.engine.inspection()
     }
 
     pub fn diagnostics(&self) -> &DiagnosticsHub {
@@ -96,23 +88,23 @@ impl DesktopSession {
 
     #[cfg(feature = "gui")]
     pub fn set_trace_mask(&mut self, mask: TraceMask, capacity: usize) {
-        self.runtime.set_trace_mask(mask, capacity);
+        self.engine.set_trace_mask(mask, capacity);
     }
 
     #[cfg(feature = "gui")]
     pub fn trace_mask(&self) -> TraceMask {
-        self.runtime.trace_mask()
+        self.runtime().trace_mask()
     }
 
     pub fn poll_diagnostics(&mut self) {
         self.diagnostics
-            .poll_runtime(&mut self.runtime, self.mirror_trace_to_console);
+            .poll_runtime(&mut self.engine, self.mirror_trace_to_console);
     }
 
     pub fn flush_diagnostics(&mut self) {
         self.diagnostics
-            .poll_runtime(&mut self.runtime, self.mirror_trace_to_console);
-        let now_ms = self.runtime.session().timeline().now_nanos() / 1_000_000;
+            .poll_runtime(&mut self.engine, self.mirror_trace_to_console);
+        let now_ms = self.engine.inspection().session().timeline().now_nanos() / 1_000_000;
         self.diagnostics.flush_partial_lines(now_ms);
     }
 
@@ -135,11 +127,11 @@ impl DesktopSession {
 
     /// Boots the underlying runtime, returning a structured fault summary on failure.
     pub fn boot_detailed(&mut self, step_budget: usize, clock_ms: i64) -> Result<(), FaultSummary> {
-        let result = boot_midlet_detailed(&mut self.runtime, step_budget, clock_ms);
+        let result = boot_midlet_detailed(&mut self.engine, step_budget, clock_ms);
         self.diagnostics
-            .poll_runtime(&mut self.runtime, self.mirror_trace_to_console);
+            .poll_runtime(&mut self.engine, self.mirror_trace_to_console);
         if let Err(fault) = &result {
-            let now_ms = self.runtime.session().timeline().now_nanos() / 1_000_000;
+            let now_ms = self.engine.inspection().session().timeline().now_nanos() / 1_000_000;
             self.diagnostics
                 .push(now_ms, ConsoleChannel::Vm, fault.message.clone());
         }
@@ -151,11 +143,11 @@ impl DesktopSession {
         &mut self,
         elapsed_nanos: u64,
         step_budget: usize,
-    ) -> Result<SchedulerRunStop, MidletError> {
+    ) -> Result<SchedulerRunStop, FfiError> {
         let scaled = scale_nanos(elapsed_nanos, self.speed_multiplier);
-        let res = boot::drive_budget_slices(&mut self.runtime, scaled, step_budget);
+        let res = boot::advance(&mut self.engine, scaled, step_budget);
         self.diagnostics
-            .poll_runtime(&mut self.runtime, self.mirror_trace_to_console);
+            .poll_runtime(&mut self.engine, self.mirror_trace_to_console);
         res
     }
 
@@ -170,24 +162,29 @@ impl DesktopSession {
             faults::extract_fault_summary(
                 &format!("runtime fault at tick {tick}"),
                 &err,
-                &self.runtime,
+                self.engine.inspection(),
             )
         })?;
-        faults::lifecycle_fault(&self.runtime).map_or(Ok(stop), Err)
+        faults::lifecycle_fault(self.runtime()).map_or(Ok(stop), Err)
     }
 
     /// Recording and playback share the smoke runner's single fixed slice.
     #[cfg(feature = "gui")]
-    pub fn step_replay_frame(&mut self, fps: u32, budget: usize) -> Result<u64, MidletError> {
-        let before = self.runtime.session().scheduler().executed_steps();
-        boot::drive_budget_slices(
-            &mut self.runtime,
+    pub fn step_replay_frame(&mut self, fps: u32, budget: usize) -> Result<u64, FfiError> {
+        let before = self
+            .engine
+            .inspection()
+            .session()
+            .scheduler()
+            .executed_steps();
+        boot::advance(
+            &mut self.engine,
             1_000_000_000 / u64::from(fps.max(1)),
             budget,
         )?;
         self.poll_diagnostics();
         Ok(self
-            .runtime
+            .runtime()
             .session()
             .scheduler()
             .executed_steps()
@@ -205,20 +202,30 @@ impl DesktopSession {
         step_budget: usize,
         last_tick: &mut Instant,
         work_budget: Duration,
-    ) -> Result<u64, MidletError> {
-        let steps_before = self.runtime.session().scheduler().executed_steps();
+    ) -> Result<u64, FfiError> {
+        let steps_before = self
+            .engine
+            .inspection()
+            .session()
+            .scheduler()
+            .executed_steps();
         let speed = self.speed_multiplier;
         let result = drive_runtime_frame_budgeted(
-            &mut self.runtime,
+            &mut self.engine,
             step_budget,
             last_tick,
             work_budget,
             speed,
         );
         self.diagnostics
-            .poll_runtime(&mut self.runtime, self.mirror_trace_to_console);
+            .poll_runtime(&mut self.engine, self.mirror_trace_to_console);
         result?;
-        let steps_after = self.runtime.session().scheduler().executed_steps();
+        let steps_after = self
+            .engine
+            .inspection()
+            .session()
+            .scheduler()
+            .executed_steps();
         Ok(steps_after.saturating_sub(steps_before))
     }
 
@@ -231,35 +238,45 @@ impl DesktopSession {
         fps: u32,
         step_budget: usize,
         work_budget: Duration,
-    ) -> Result<u64, MidletError> {
-        let steps_before = self.runtime.session().scheduler().executed_steps();
+    ) -> Result<u64, FfiError> {
+        let steps_before = self
+            .engine
+            .inspection()
+            .session()
+            .scheduler()
+            .executed_steps();
         let frame_nanos = 1_000_000_000u64 / u64::from(fps.max(1));
         let scaled = scale_nanos(frame_nanos, self.speed_multiplier);
         let work_until = Instant::now() + work_budget;
 
-        let mut stop = self.runtime.drive(scaled, step_budget)?;
+        let mut stop = boot::advance(&mut self.engine, scaled, step_budget)?;
         while stop == SchedulerRunStop::BudgetExhausted
             && Instant::now() < work_until
-            && self.runtime.state() != Some(MidletState::Destroyed)
+            && self.engine.inspection().state() != Some(MidletState::Destroyed)
         {
-            stop = self.runtime.run(step_budget)?;
+            stop = boot::advance(&mut self.engine, 0, step_budget)?;
         }
         self.diagnostics
-            .poll_runtime(&mut self.runtime, self.mirror_trace_to_console);
-        let steps_after = self.runtime.session().scheduler().executed_steps();
+            .poll_runtime(&mut self.engine, self.mirror_trace_to_console);
+        let steps_after = self
+            .engine
+            .inspection()
+            .session()
+            .scheduler()
+            .executed_steps();
         Ok(steps_after.saturating_sub(steps_before))
     }
 
     /// Captures an atomic binary snapshot of the entire runtime.
     pub fn save_snapshot_bytes(&mut self) -> Result<Vec<u8>, String> {
-        let phase = self.runtime.completed_boot_phase().map_err(|err| {
+        self.runtime().completed_boot_phase().map_err(|err| {
             format!("cannot save during startup or lifecycle transition: {err:?}")
         })?;
-        let mut bytes = Vec::new();
-        self.runtime
-            .save_frontend_snapshot_into(phase, &mut bytes)
+        let bytes = self
+            .engine
+            .save_state()
             .map_err(|err| format!("failed to save state snapshot: {err:?}"))?;
-        let now_ms = self.runtime.session().timeline().now_nanos() / 1_000_000;
+        let now_ms = self.engine.inspection().session().timeline().now_nanos() / 1_000_000;
         self.diagnostics.push(
             now_ms,
             ConsoleChannel::Host,
@@ -270,19 +287,18 @@ impl DesktopSession {
 
     /// Restores an atomic binary snapshot, resetting host audio voices and stream cursors.
     #[cfg(feature = "gui")]
-    pub fn restore_snapshot_bytes(
-        &mut self,
-        bytes: &[u8],
-        audio: Option<&mut DesktopAudio>,
-    ) -> Result<(), String> {
-        self.runtime
-            .restore_frontend_snapshot(bytes, |phase| phase == kilox::session::BootPhase::Ready)
+    pub fn restore_snapshot_bytes(&mut self, bytes: &[u8]) -> Result<(), String> {
+        self.engine
+            .load_ready_state(bytes)
             .map_err(|err| format!("failed to restore state snapshot: {err:?}"))?;
-        if let Some(sink) = audio {
-            sink.reset_voices();
+        self.diagnostics
+            .reset_stream_cursors(self.engine.inspection());
+        if let Some(warning) = self.engine.take_restore_audio_warning() {
+            let now_ms = self.runtime().session().timeline().now_nanos() / 1_000_000;
+            self.diagnostics
+                .push(now_ms, ConsoleChannel::Audio, warning.to_string());
         }
-        self.diagnostics.reset_stream_cursors(&self.runtime);
-        let now_ms = self.runtime.session().timeline().now_nanos() / 1_000_000;
+        let now_ms = self.engine.inspection().session().timeline().now_nanos() / 1_000_000;
         self.diagnostics.push(
             now_ms,
             ConsoleChannel::Host,
@@ -302,38 +318,49 @@ impl DesktopSession {
 
     /// Rewinds to the last in-memory quick checkpoint if one exists.
     #[cfg(feature = "gui")]
-    pub fn restore_quick_checkpoint(
-        &mut self,
-        audio: Option<&mut DesktopAudio>,
-    ) -> Result<bool, String> {
-        let Some(bytes) = self.quick_checkpoint.clone() else {
+    pub fn restore_quick_checkpoint(&mut self) -> Result<bool, String> {
+        let Some(bytes) = self.quick_checkpoint.take() else {
             return Ok(false);
         };
-        self.restore_snapshot_bytes(&bytes, audio)?;
+        let result = self.restore_snapshot_bytes(&bytes);
+        self.quick_checkpoint = Some(bytes);
+        result?;
         Ok(true)
     }
 
     /// Enqueues a single key press/release/repeat at current virtual time.
     pub fn enqueue_key(&mut self, key: KeyInput) {
-        let now = self.runtime.session().timeline().now_nanos();
-        let _ = self
-            .runtime
-            .enqueue_input(TimedInput { at_nanos: now, key });
+        let _ = match key {
+            KeyInput::Pressed(code) => self.engine.send_key(code, true),
+            KeyInput::Released(code) => self.engine.send_key(code, false),
+            KeyInput::Repeated(code) => self.engine.send_key_repeat(code),
+            _ => return,
+        };
     }
 
-    /// Enqueues a pointer event at current virtual time.
     pub fn enqueue_pointer(&mut self, event: PointerInput) {
-        enqueue_pointer(&mut self.runtime, event);
+        let (p, action) = match event {
+            PointerInput::Pressed(p) => (p, PointerAction::Pressed),
+            PointerInput::Released(p) => (p, PointerAction::Released),
+            PointerInput::Dragged(p) => (p, PointerAction::Dragged),
+            _ => return,
+        };
+        match self.engine.send_pointer(p.x, p.y, action) {
+            Ok(())
+            | Err(FfiError::Timeline(
+                TimelineError::PointerUnavailable | TimelineError::QueueFull,
+            )) => {}
+            Err(e) => eprintln!("pointer event skipped: {e:?}"),
+        }
     }
 
-    /// Activates the N-th visible MIDP command (0 = left softkey, 1 = right softkey).
     pub fn activate_softkey(&mut self, slot: usize) -> bool {
-        try_activate_softkey_command(&mut self.runtime, slot)
+        self.engine.activate_visible_command(slot).unwrap_or(false)
     }
 
     /// Captures structured VM, thread, UI, and RMS telemetry.
     pub fn telemetry(&self) -> TelemetrySnapshot {
-        capture_telemetry(&self.runtime)
+        capture_telemetry(self.runtime())
     }
 }
 

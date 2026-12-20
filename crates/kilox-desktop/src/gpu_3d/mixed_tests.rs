@@ -242,7 +242,8 @@ fn resident_guest_presents_ordered_hd_frames_and_reads_only_at_observation() {
         ])
         .unwrap()
         .unwrap();
-        crate::runner::dump_window_frame(&mut runtime, &config).unwrap();
+        let mut engine = kilox_ffi::KiloxEngine::from_workbench_runtime(runtime, true);
+        crate::runner::dump_window_frame(&mut engine, &config).unwrap();
         let ppm = std::fs::read(&path).unwrap();
         std::fs::remove_file(&path).unwrap();
         let header = b"P6\n240 320\n255\n";

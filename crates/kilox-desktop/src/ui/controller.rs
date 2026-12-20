@@ -114,33 +114,23 @@ impl GuiController for KiloxGuiApp {
         // the host smoothly hits 60 Hz while giving busy games ~12.5 ms of VM work/frame.
         let work_budget = frame_interval * 3 / 4;
 
-        if let Some(audio) = &player.audio {
-            if let Err(err) = audio.poll_delivery(player.session.runtime_mut()) {
-                let now_ms = player.session.runtime().session().timeline().now_nanos() / 1_000_000;
-                player
-                    .session
-                    .diagnostics_mut()
-                    .push(now_ms, ConsoleChannel::Audio, err);
-            }
-        }
-
         // Re-apply frozen RAM Watch values right before stepping the VM frame.
         player
             .watch_manager
-            .apply_frozen_values(player.session.runtime_mut());
+            .apply_frozen_values(&mut player.session.engine);
 
         let vm_start = Instant::now();
         let step_result = if player.replayer.is_some() || player.recorder.is_some() {
             self.last_vm_tick = now;
             player.step_replay_frame()
         } else {
-            player.session.runtime_mut().set_stop_on_clock_spin(true);
+            player.session.engine.set_stop_on_clock_spin(true);
             let result = player.session.drive_frame_budgeted(
                 player.step_budget,
                 &mut self.last_vm_tick,
                 work_budget,
             );
-            player.session.runtime_mut().set_stop_on_clock_spin(false);
+            player.session.engine.set_stop_on_clock_spin(false);
             result
         };
         match step_result {
@@ -175,16 +165,6 @@ impl GuiController for KiloxGuiApp {
                 "MIDlet exited cleanly (Destroyed)",
             );
             player.status_toast = Some("MIDlet exited cleanly".to_owned());
-        }
-
-        if let Some(audio) = &mut player.audio {
-            if let Err(err) = audio.sync(player.session.runtime_mut(), false) {
-                let now_ms = player.session.runtime().session().timeline().now_nanos() / 1_000_000;
-                player
-                    .session
-                    .diagnostics_mut()
-                    .push(now_ms, ConsoleChannel::Audio, err);
-            }
         }
     }
 
@@ -325,11 +305,9 @@ impl GuiController for KiloxGuiApp {
                     return;
                 }
                 KeyCode::F8 => {
-                    match player
-                        .session
-                        .restore_quick_checkpoint(player.audio.as_mut())
-                    {
+                    match player.session.restore_quick_checkpoint() {
                         Ok(true) => {
+                            player.after_restore();
                             player.fault_banner = None;
                             player.mark_screen_dirty();
                             let now = Instant::now();

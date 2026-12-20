@@ -7,7 +7,7 @@ use std::time::Instant;
 use kilox::execution::{
     HeapObjectKind, HeapObjectSummary, InspectedValue, PrimitiveScanQuery, StaticFieldEntry,
 };
-use kilox::session::MidletRuntime;
+use kilox_ffi::KiloxEngine;
 
 use crate::watch::{
     format_address, parse_primitive_like, ScanCondition, ScanTypeFilter, ValueScanner, WatchManager,
@@ -123,7 +123,7 @@ impl WatchAndHeapPanelState {
     pub(super) fn show_watch_tab(
         &mut self,
         ui: &mut egui::Ui,
-        runtime: &mut MidletRuntime,
+        engine: &mut KiloxEngine,
         watches: &mut WatchManager,
         digest_hex: &str,
     ) -> Option<u64> {
@@ -158,7 +158,7 @@ impl WatchAndHeapPanelState {
         } else {
             let mut remove_idx: Option<usize> = None;
             for (idx, entry) in watches.entries.iter_mut().enumerate() {
-                let live = runtime.read_watch_value(entry.address);
+                let live = engine.inspection().read_watch_value(entry.address);
                 egui::Frame::group(ui.style())
                     .fill(egui::Color32::from_rgb(24, 27, 34))
                     .inner_margin(egui::Margin::symmetric(6, 4))
@@ -198,9 +198,11 @@ impl WatchAndHeapPanelState {
                                 if ui.small_button("Set").clicked() {
                                     match parse_primitive_like(*prim, &entry.edit_buffer) {
                                         Ok(parsed) => {
-                                            if let Err(err) =
-                                                runtime.write_primitive(entry.address, parsed)
-                                            {
+                                            if let Err(err) = engine.edit_watch(
+                                                watches.epoch,
+                                                entry.address,
+                                                parsed,
+                                            ) {
                                                 self.watch_status = Some(err.to_string());
                                             } else {
                                                 entry.frozen_value = Some(parsed);
@@ -306,7 +308,7 @@ impl WatchAndHeapPanelState {
                     ScanCondition::Exact
                 };
                 match self.scanner.first_scan(
-                    runtime,
+                    engine.inspection(),
                     query,
                     self.scan_type,
                     cond,
@@ -323,10 +325,11 @@ impl WatchAndHeapPanelState {
                 )
                 .clicked()
             {
-                match self
-                    .scanner
-                    .next_scan(runtime, self.scan_condition, &self.scan_value_text)
-                {
+                match self.scanner.next_scan(
+                    engine.inspection(),
+                    self.scan_condition,
+                    &self.scan_value_text,
+                ) {
                     Ok(n) => self.scan_status = Some(format!("Narrowed to {n} matches")),
                     Err(err) => self.scan_status = Some(err),
                 }
@@ -350,7 +353,7 @@ impl WatchAndHeapPanelState {
 
         if !self.scanner.candidates.is_empty() {
             self.scanner
-                .refresh_visible(runtime, MAX_DISPLAYED_SCAN_HITS);
+                .refresh_visible(engine.inspection(), MAX_DISPLAYED_SCAN_HITS);
             ui.add_space(4.0);
             for cand in self.scanner.candidates.iter().take(MAX_DISPLAYED_SCAN_HITS) {
                 ui.horizontal(|ui| {

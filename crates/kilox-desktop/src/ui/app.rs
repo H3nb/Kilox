@@ -263,7 +263,7 @@ impl KiloxGuiApp {
             .boot_detailed(run_cfg.step_budget, clock_ms)
             .err()
             .map(|fault| fault.message);
-        let audio = match DesktopAudio::start(&run_cfg) {
+        let audio = match DesktopAudio::start(&run_cfg, &mut session.engine) {
             Ok(sink) => sink,
             Err(err) => {
                 session.diagnostics_mut().push(
@@ -342,7 +342,7 @@ impl KiloxGuiApp {
                 self.prefs.soundfont_path.clone(),
                 false,
             );
-            match DesktopAudio::start(&run_cfg) {
+            match DesktopAudio::start(&run_cfg, &mut player.session.engine) {
                 Ok(sink) => player.audio = sink,
                 Err(err) => {
                     let now_ms =

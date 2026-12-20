@@ -132,7 +132,7 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
     }
     if let Err(fault) = boot {
         session.flush_diagnostics();
-        collected_trace.extend(session.runtime_mut().drain_trace_events());
+        collected_trace.extend(session.engine.drain_trace_events());
         let trace_dropped = session.runtime().trace_dropped_count();
         let telemetry = capture_telemetry(session.runtime());
         let sig = fault_signature(&fault);
@@ -172,7 +172,7 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
         write_artifacts_if_requested(config, &mut report, &[])?;
         return Ok(report);
     }
-    collected_trace.extend(session.runtime_mut().drain_trace_events());
+    collected_trace.extend(session.engine.drain_trace_events());
     let boot_elapsed_ms = elapsed_ms(boot_started);
 
     let frame_nanos = 1_000_000_000u64 / u64::from(config.fps.max(1));
@@ -258,7 +258,7 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
         runtime_fault.is_none() && session.runtime().state() == Some(MidletState::Destroyed);
 
     session.flush_diagnostics();
-    collected_trace.extend(session.runtime_mut().drain_trace_events());
+    collected_trace.extend(session.engine.drain_trace_events());
     let trace_dropped = session.runtime().trace_dropped_count();
     let final_telemetry = capture_telemetry(session.runtime());
     let FrameHistory {
