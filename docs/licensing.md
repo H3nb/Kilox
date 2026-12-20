@@ -59,6 +59,8 @@ Fira Sans and Fira Mono 4.202 and their derived 4-bit anti-aliased bitmap strike
 
 ### Bundled default SoundFont
 
+The local SDK package includes the [RustySynth and MeltySynth license](../LICENSES/RustySynth-1.3.8.txt) from [the pinned RustySynth revision](https://github.com/sinshu/rustysynth/blob/8aa60afb3c14be0fd53d3ef40ef44a7ff8b72a45/LICENSE.txt).
+
 The `kilox-cabi` native adapter, manual header and native conformance consumers use MPL-2.0. The adapter forwards the SDK codec and bank features without adding external dependencies.
 
 The optional built-in General MIDI SoundBank (`default-soundfont` feature in `kilox-audio`, enabled by default in `kilox-ffi`, `kilox-desktop`, `kilox-libretro`) derives its compact lossless `bank.bin` from the pinned AOSP `platform/external/sonivox` (`arm-wt-22k/lib_src/wt_22khz.c`, commit `be2ad9d2cd96566ce22bfcd405fe21055b2f083d`) under the Apache License, Version 2.0. Preserve the upstream `LICENSE` and `NOTICE` (`Copyright (c) 2004-2009 Sonic Network Inc.`) under Apache-2.0 §4, and retain `wt_22khz.c.gz` and `tools/build_soundfont.py` as the offline Corresponding Source and regeneration path. [Pinned SoundFont source and notices](../assets/soundfonts/aosp-sonivox-eas-22k/README.md).

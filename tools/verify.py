@@ -197,7 +197,7 @@ def project_license_errors(meta: dict) -> list[str]:
     mpl, gpl = "MPL-2.0", "GPL-3.0-only"
     sources = {
         "src/**/*.rs": mpl, "classlib/**/*.java": mpl,
-        "examples/**/*.rs": "MIT", "examples/android-native/*.c": "MIT",
+        "examples/**/*.rs": "MIT", "examples/**/*.c": "MIT", "examples/**/*.py": "MIT",
         "tools/**/*.py": gpl,
         "tests/**/*.py": gpl, "tests/**/*.rs": gpl,
         "crates/kilox-cabi/include/*.h": mpl,
