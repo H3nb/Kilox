@@ -27,7 +27,7 @@ typedef struct {
     int resumed, paused, dirty, presented;
     uint64_t generation, last_tick;
     atomic_int peak, failed;
-    int audio_reported;
+    int audio_reported, stream_reported;
     int screen_width, screen_height;
     char path[1024];
 } Probe;
@@ -141,6 +141,8 @@ static aaudio_data_callback_result_t render(AAudioStream *stream, void *user,
 
 static void start_audio(Probe *p) {
     AAudioStreamBuilder *b=NULL;
+    p->stream_reported=0;
+    atomic_store(&p->peak,0);
     OK(kilox_engine_take_audio(p->engine,&p->audio));
     REQUIRE(AAudio_createStreamBuilder(&b)==AAUDIO_OK);
     AAudioStreamBuilder_setFormat(b,AAUDIO_FORMAT_PCM_I16);
@@ -235,10 +237,11 @@ void android_main(struct android_app *app) {
     app->onInputEvent=input;
     prepare(&p,app->activity);
     while (!app->destroyRequested) {
-        struct android_poll_source *source=NULL;
+        void *data=NULL;
         int active=p.resumed && app->window;
-        int result=ALooper_pollOnce(active?16:-1,NULL,NULL,(void **)&source);
+        int result=ALooper_pollOnce(active?16:-1,NULL,NULL,&data);
         REQUIRE(result!=ALOOPER_POLL_ERROR);
+        struct android_poll_source *source=data;
         if (result>=0 && source) source->process(app,source);
         if (!app->destroyRequested && p.resumed && app->window) {
             struct timespec t;
@@ -248,6 +251,10 @@ void android_main(struct android_app *app) {
             p.last_tick=now;
             REQUIRE(!atomic_load(&p.failed));
             int64_t read=AAudioStream_getFramesRead(p.stream);
+            if (!p.stream_reported && read>=2048) {
+                LOG("stream consuming");
+                p.stream_reported=1;
+            }
             if (!p.audio_reported && atomic_load(&p.peak)>0 && read>=2048) {
                 LOG("audio peak=%d consumed=%lld",atomic_load(&p.peak),(long long)read);
                 p.audio_reported=1;
