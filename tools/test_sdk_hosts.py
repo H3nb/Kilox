@@ -8,6 +8,8 @@ import subprocess
 import tempfile
 import zipfile
 
+from test_native_sdk import compiler_env
+
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "examples/native-sdk"
 WINDOWS = "x86_64-pc-windows-msvc"
@@ -45,17 +47,37 @@ def csharp(folder):
     return folder / "KiloxHost.exe"
 
 
+def swift_sources(folder):
+    for name in ["module.modulemap", "main.swift"]:
+        shutil.copyfile(EXAMPLE / name, folder / name)
+
+
+def swift_windows(folder, env):
+    swift_sources(folder)
+    exe = folder / "SwiftHost.exe"
+    subprocess.run(["swiftc", "-I", ".", "main.swift", "kilox_cabi.dll.lib", "-o", exe],
+                   env=env, cwd=folder, check=True, timeout=180)
+    return exe
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--packages", type=Path, help="directory of trusted local SDK5A ZIPs")
+    parser.add_argument("--host", choices=["csharp", "swift", "both"], default="both")
     args = parser.parse_args()
+    env = compiler_env() if args.host != "csharp" else os.environ
     for variant, features in [("default", 3), ("minimal", 0)]:
         with tempfile.TemporaryDirectory(prefix="kilox host ") as tmp:
             folder = Path(tmp)
             stage(folder, variant, args.packages)
-            exe = csharp(folder)
-            for launch in (1, 2):
-                subprocess.run([exe, str(features), str(launch)], cwd=folder, check=True, timeout=30)
+            hosts = []
+            if args.host != "swift":
+                hosts.append([csharp(folder)])
+            if args.host != "csharp":
+                hosts.append([swift_windows(folder, env), folder])
+            for launch, host in enumerate(hosts * 2, start=1):
+                subprocess.run([*host, str(features), str(launch)], cwd=folder, env=env,
+                               check=True, timeout=30)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: MIT
+module CKilox {
+    header "kilox.h"
+    export *
+}
