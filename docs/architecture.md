@@ -1,16 +1,16 @@
 # Kilox Architecture
 
-This document is the single source of truth for **Kilox's 12-crate workspace architecture**, host boundary contracts, and remaining technical debt.
+This document is the single source of truth for **Kilox's 13-crate workspace architecture**, host boundary contracts, and remaining technical debt.
 
 ## Design Principles
 
 1. **Host-neutral, logical-resolution core:** The VM and MIDP runtime operate strictly in logical display coordinates (e.g., 240×320) and never own OS windows, GPU contexts, audio devices, or OS file handles. Hosts plug in via `kilox-host` traits and handle upscaling, HD 2D/3D rasterization, audio output, and storage.
 2. **Modular scaling via `classlib/` + `NativeRegistry`:** Standard Java ME, JSR, and vendor classes live as clean-room Java in `classlib/src/` and call Rust only through `Op::NativeCall(NativeId)`—never by adding hardcoded `ClassId`/`Op` variants to the VM core.
-3. **Memory safety & hostile-input discipline:** Workspace crates enforce `#![forbid(unsafe_code)]` outside the Libretro C ABI host. That crate uses `#![deny(unsafe_code)]` with documented per-item opt-ins for its foreign boundary. Core code validates untrusted JARs, bytecode, descriptors, bounds, and arithmetic explicitly.
+3. **Memory safety & hostile-input discipline:** Workspace crates enforce `#![forbid(unsafe_code)]` outside the Libretro host and the [native SDK adapter](../crates/kilox-cabi/README.md). Each uses `#![deny(unsafe_code)]` with documented per-item opt-ins for its foreign boundary. Core code validates untrusted JARs, bytecode, descriptors, bounds, and arithmetic explicitly.
 4. **Embeddable across platforms:** `HeadlessSession`, `MidletRuntime`, and `KiloxEngine` are `'static + Send` (owned `Arc<[u8]>`, `Send` host traits, `#[non_exhaustive]` public enums, zero `std::fs` without `fs`/`std-fs` features). Kotlin/Android, Swift/iOS, C, and WebAssembly can supply their own bindings to the Rust facade.
 5. **Determinism & virtual time by design:** All observable guest state lives inside VM structs, derived render caches are rebuildable from heap state, and all guest clocks flow from a single host-driven virtual timeline—keeping future save/load state, rewind, speedhack, and memory inspection straightforward without speculative scaffolding today.
 
-## Current Workspace Layout (12 Crates)
+## Current Workspace Layout (13 Crates)
 
 ```text
 kilox/
@@ -27,6 +27,7 @@ kilox/
 │   │                      # timeline, resource streams, in-memory RMS, and optional `fs` RecordSlot
 │   ├── kilox-ffi/         # Thin, zero-`std::fs`, `'static + Send` KiloxEngine facade (UniFFI/WASM/C ready)
 │   ├── kilox-wgpu/        # WGSL presentation and native scalable Renderer3d
+│   ├── kilox-cabi/        # Host-owned handles, C ABI over kilox-ffi
 │   ├── kilox-libretro/    # Libretro C ABI over KiloxEngine with video, audio and input callbacks
 │   └── kilox-desktop/     # Default egui + winit/wgpu desktop GUI & CLI, cpal audio, disk RMS saves, headless `--no-default-features` runner
 ├── src/lib.rs             # Thin root `kilox` facade re-exporting workspace crates

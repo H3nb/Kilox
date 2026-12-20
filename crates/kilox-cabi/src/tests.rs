@@ -279,3 +279,45 @@ fn portable_images_outlive_engine_and_exchange_with_safe_rust() {
         assert_eq!(kilox_engine_destroy(&mut p), OK);
     }
 }
+
+// The package verifier runs this test in producer and consumer processes.
+#[test]
+fn native_package_oracle() {
+    use std::fmt::Write;
+    use std::mem::{align_of, offset_of};
+    let mut layout = String::new();
+    macro_rules! check {
+ ($ty:ty,$name:literal,$($field:ident => $c:ident),+) => {{
+ writeln!(layout,"CHECK_LAYOUT(Kilox{}, {}, {});",$name,size_of::<$ty>(),align_of::<$ty>()).unwrap();
+ $(writeln!(layout,"CHECK_OFFSET(Kilox{}, {}, {});",$name,stringify!($c),offset_of!($ty,$field)).unwrap();)+
+ }}
+ }
+    check!(Config,"Config",size=>struct_size,width=>width,height=>height,midlet_number=>midlet_number,audio_rate_hz=>audio_rate_hz,flags=>flags,initial_epoch_ms=>initial_epoch_ms,locale=>locale,locale_len=>locale_len);
+    check!(Error,"Error",size=>struct_size,code=>code,len=>message_len,message=>message);
+    check!(Step,"Step",size=>struct_size,state=>state,execution=>execution,flags=>flags,width=>width,height=>height,generation=>generation);
+    check!(Frame,"Frame",size=>struct_size,width=>width,height=>height,stride=>stride_pixels,generation=>generation,pixels=>pixels,count=>pixel_count);
+    let mut e =
+        KiloxEngine::prepare_runtime(JAR, None, 1, 16, 24, EngineConfig::default()).unwrap();
+    for dt in [0, 10_000_000, 0] {
+        e.advance(dt).unwrap();
+    }
+    let Some(directory) = std::env::var_os("KILOX_NATIVE_TEST_DIR") else {
+        return;
+    };
+    let path = std::path::PathBuf::from(directory);
+    if std::env::var_os("KILOX_NATIVE_READ").is_some() {
+        let mut fresh =
+            KiloxEngine::prepare_runtime(JAR, None, 1, 16, 24, EngineConfig::default()).unwrap();
+        let rms = std::fs::read(path.join("exchange.rms")).unwrap();
+        fresh.import_rms_bytes(&rms).unwrap();
+        assert_eq!(fresh.export_rms_bytes().unwrap(), rms);
+        fresh
+            .load_state(&std::fs::read(path.join("exchange.state")).unwrap())
+            .unwrap();
+        assert_eq!(fresh.cpu_frame().unwrap(), &[0xff112233; 384]);
+    } else {
+        std::fs::write(path.join("layout.h"), layout).unwrap();
+        std::fs::write(path.join("exchange.state"), e.save_state().unwrap()).unwrap();
+        std::fs::write(path.join("exchange.rms"), e.export_rms_bytes().unwrap()).unwrap();
+    }
+}

@@ -8,7 +8,7 @@ Usage:
     python tools/verify.py --only a,b,c    # Run specific checks by name
 
 Available checks:
-    classlib, file-sizes, licenses, links, fmt, clippy, isolated, cross, doc, tests, sdk1, sdk2
+    classlib, file-sizes, licenses, links, fmt, clippy, isolated, cross, doc, tests, sdk1, sdk2, native
 """
 
 from __future__ import annotations
@@ -198,6 +198,8 @@ def project_license_errors(meta: dict) -> list[str]:
         "src/**/*.rs": mpl, "classlib/**/*.java": mpl, "examples/**/*.rs": "MIT",
         "tools/**/*.py": gpl,
         "tests/**/*.py": gpl, "tests/**/*.rs": gpl,
+        "crates/kilox-cabi/include/*.h": mpl,
+        "crates/kilox-cabi/native/*": mpl,
         "crates/kilox-libretro/overlays/**/*.cfg": mpl,
         "crates/kilox-libretro/kilox_libretro.info": mpl,
     }
@@ -471,6 +473,10 @@ def check_sdk2() -> None:
         run_cmd(["cargo", "test", "--locked", *manifest, *features, "--test", "embedding"])
 
 
+def check_native() -> None:
+    run_cmd([sys.executable, str(ROOT / "tools" / "test_native_sdk.py")])
+
+
 def check_fast_tests() -> None:
     run_cmd(
         [
@@ -494,6 +500,8 @@ def check_fast_tests() -> None:
             "-p",
             "kilox-ffi",
             "-p",
+            "kilox-cabi",
+            "-p",
             "kilox-libretro",
             "-p",
             "kilox-desktop",
@@ -515,6 +523,7 @@ CHECKS = {
     "tests": check_tests,
     "sdk1": check_sdk1,
     "sdk2": check_sdk2,
+    "native": check_native,
     "fast-tests": check_fast_tests,
 }
 
@@ -532,6 +541,7 @@ FULL_SEQUENCE = (
     "tests",
     "sdk1",
     "sdk2",
+    "native",
 )
 
 
