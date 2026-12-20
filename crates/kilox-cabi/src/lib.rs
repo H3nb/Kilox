@@ -60,7 +60,7 @@ unsafe extern "C" fn kilox_engine_create(
             prefix(config)?;
             let c = &*config;
             if c.width == 0 || c.height == 0 || c.flags & !3 != 0 || c.midlet_number == 0 {
-                return Err(BAD_ARGUMENT);
+                return Err(BAD_ARGUMENT.into());
             }
             let number = u16::try_from(c.midlet_number).map_err(|_| BAD_ARGUMENT)?;
             let jar = bytes(jar, len)?;
@@ -80,7 +80,7 @@ unsafe extern "C" fn kilox_engine_create(
                 let locale = std::str::from_utf8(bytes(c.locale, c.locale_len)?)
                     .map_err(|_| INVALID_INPUT)?;
                 if locale.contains('\0') {
-                    return Err(INVALID_INPUT);
+                    return Err(INVALID_INPUT.into());
                 }
                 cfg.locale = Some(locale.to_owned());
             }
@@ -90,7 +90,7 @@ unsafe extern "C" fn kilox_engine_create(
                     cfg.sound_bank = Some(kilox_ffi::SoundBank::builtin().map_err(|_| AUDIO)?)
                 }
                 #[cfg(not(feature = "default-soundfont"))]
-                return Err(UNSUPPORTED);
+                return Err(UNSUPPORTED.into());
             }
             let engine = KiloxEngine::prepare_runtime(jar, jad, number, c.width, c.height, cfg)
                 .map_err(classify)?;
@@ -125,7 +125,7 @@ unsafe extern "C" fn kilox_engine_info(
             range(features, 1)?;
             range(digest, capacity)?;
             if capacity < 32 {
-                return Err(BUFFER_TOO_SMALL);
+                return Err(BUFFER_TOO_SMALL.into());
             }
             let c = e.capabilities();
             rate.write(e.audio_sample_rate());
@@ -138,8 +138,7 @@ unsafe extern "C" fn kilox_engine_info(
             Ok(())
         })
     }
-    .err()
-    .unwrap_or(OK)
+    .map_or_else(|failure| failure.code, |_| OK)
 }
 
 #[cfg(test)]

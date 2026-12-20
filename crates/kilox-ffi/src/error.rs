@@ -33,6 +33,57 @@ pub enum ErrorKind {
 }
 
 impl FfiError {
+    /// Short diagnostic safe to pass to foreign callers. Never format guest data.
+    pub fn diagnostic(&self) -> &'static str {
+        match self {
+            Self::InvalidLocale => "Invalid ASCII MIDP locale",
+            Self::PackageMismatch => "JAR differs from inspected package",
+            Self::Surface(SurfaceError::AllocationFailed) => "Framebuffer allocation failed",
+            Self::Surface(_) => "Invalid framebuffer dimensions",
+            Self::Midlet(MidletError::Fault(_)) => "Guest execution faulted",
+            Self::Midlet(MidletError::Package(_)) => {
+                "Invalid MIDlet descriptor or package metadata"
+            }
+            Self::Midlet(MidletError::Session(SessionError::Archive(_))) => {
+                "Cannot read JAR archive"
+            }
+            Self::Midlet(MidletError::Session(SessionError::Manifest(_))) => {
+                "Cannot read JAR manifest"
+            }
+            Self::Midlet(MidletError::Session(SessionError::Program(_))) => {
+                "Cannot prepare guest classes"
+            }
+            Self::Midlet(MidletError::Session(_)) => "Cannot prepare MIDlet session",
+            Self::Timeline(e) | Self::Midlet(MidletError::Timeline(e)) => match e {
+                TimelineError::QueueFull => "Input queue full",
+                TimelineError::Paused => "Timeline paused",
+                TimelineError::PointerUnavailable => "Pointer unavailable for device profile",
+                TimelineError::TimeLimit => "Virtual clock limit reached",
+                _ => "Timeline rejected input",
+            },
+            Self::Midlet(_) => "MIDlet lifecycle request failed",
+            Self::Storage(RecordSlotError::Records(_)) => "Invalid RMS records",
+            Self::Storage(_) => "RMS storage operation failed",
+            Self::Audio(_) => "Sound bank or mixer rejected audio configuration",
+            Self::PlaybackReport(_) => "Cannot deliver playback failure to guest",
+            Self::Readback(_) => "Frame readback failed",
+            Self::BootIncomplete => "MIDlet startup budget exhausted",
+            Self::BootWaiting => "MIDlet startup waiting for guest progress",
+            Self::HostPrecondition(_) => "VM requires host intervention",
+            Self::NotBooted => "MIDlet has not completed startup",
+            Self::Snapshot(e) => match e {
+                SnapshotError::PackageMismatch => "Snapshot belongs to another JAR",
+                SnapshotError::ProgramMismatch => "Snapshot layout or geometry mismatch",
+                SnapshotError::ChecksumMismatch => "Snapshot checksum mismatch",
+                SnapshotError::UnsupportedVersion { .. } => "Unsupported snapshot version",
+                SnapshotError::RecordStorageCommit => "Cannot commit restored RMS records",
+                SnapshotError::LimitExceeded => "Snapshot resource limit exceeded",
+                SnapshotError::CorruptData | SnapshotError::InvalidMagic => "Invalid snapshot data",
+                _ => "Snapshot operation failed",
+            },
+        }
+    }
+
     /// Classifies without discarding the typed cause. A terminal guest fault takes
     /// priority over its underlying cause, including exhausted guest resources.
     pub fn kind(&self) -> ErrorKind {

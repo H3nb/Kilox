@@ -44,6 +44,36 @@ fn creation_contract() {
                 ABI_MISMATCH
             );
         }
+        e.message[0] = 77;
+        assert_eq!(
+            kilox_engine_create(
+                VERSION + 1,
+                &c,
+                JAR.as_ptr(),
+                3,
+                ptr::null(),
+                0,
+                &mut slot,
+                &mut e
+            ),
+            ABI_MISMATCH
+        );
+        assert_eq!(e.message[0], 77);
+        assert_eq!(
+            report(&mut e, || Err(classify(kilox_ffi::FfiError::InvalidLocale))),
+            INVALID_INPUT
+        );
+        assert_eq!(&e.message[..e.len as usize], b"Invalid ASCII MIDP locale");
+        assert_eq!(
+            report(&mut e, || Err(classify(
+                kilox_ffi::FfiError::PackageMismatch
+            ))),
+            INVALID_INPUT
+        );
+        assert_eq!(
+            &e.message[..e.len as usize],
+            b"JAR differs from inspected package"
+        );
         c.size -= 1;
         assert_eq!(
             kilox_engine_create(
@@ -88,8 +118,11 @@ fn creation_contract() {
                 OK
             );
             assert_eq!(e.len, 0);
-            assert_eq!(Engine::run(slot, |_| panic!("injected")), Err(INTERNAL));
-            assert_eq!(Engine::run(slot, |_| Ok(())), Err(POISONED));
+            assert_eq!(
+                Engine::run(slot, |_| panic!("injected")),
+                Err(INTERNAL.into())
+            );
+            assert_eq!(Engine::run(slot, |_| Ok(())), Err(POISONED.into()));
             assert_eq!(kilox_engine_destroy(&mut slot), OK);
             assert!(slot.is_null());
             assert_eq!(kilox_engine_destroy(&mut slot), OK);
@@ -348,7 +381,7 @@ fn boundary_releases_caught_payload_and_contains_destructor_panics() {
     let payload = owned.clone();
     assert_eq!(
         guard::<()>(|| std::panic::panic_any(payload)),
-        Err(INTERNAL)
+        Err(INTERNAL.into())
     );
     assert_eq!(Arc::strong_count(&owned), 1);
     struct ThrowsOnDrop;
@@ -359,6 +392,6 @@ fn boundary_releases_caught_payload_and_contains_destructor_panics() {
     }
     assert_eq!(
         guard::<()>(|| std::panic::panic_any(ThrowsOnDrop)),
-        Err(INTERNAL)
+        Err(INTERNAL.into())
     );
 }

@@ -18,8 +18,7 @@ pub(super) unsafe extern "C" fn kilox_engine_take_audio(
             Ok(())
         })
     }
-    .err()
-    .unwrap_or(OK)
+    .map_or_else(|failure| failure.code, |_| OK)
 }
 
 // SAFETY: one device consumer, initialized PCM storage disjoint from the handle.
@@ -37,7 +36,7 @@ pub(super) unsafe extern "C" fn kilox_audio_pull(
         &mut [][..]
     } else {
         if let Err(code) = range(pcm, samples) {
-            return code;
+            return code.code;
         }
         // SAFETY: caller lends exactly this many writable initialized samples.
         unsafe { std::slice::from_raw_parts_mut(pcm, samples) }
@@ -48,14 +47,14 @@ pub(super) unsafe extern "C" fn kilox_audio_pull(
             if a.pull_pcm(buffer) == frames {
                 Ok(())
             } else {
-                Err(INTERNAL)
+                Err(INTERNAL.into())
             }
         })
     };
     if result.is_err() {
         buffer.fill(0)
     }
-    result.err().unwrap_or(OK)
+    result.map_or_else(|failure| failure.code, |_| OK)
 }
 
 // SAFETY: device callbacks stopped, exclusive ownership returned to host.

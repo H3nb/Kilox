@@ -20,9 +20,22 @@ pub const AUDIO: u32 = 24;
 pub const POISONED: u32 = 254;
 pub const INTERNAL: u32 = 255;
 
-pub type Result<T = ()> = std::result::Result<T, u32>;
-pub fn classify(e: FfiError) -> u32 {
-    match e.kind() {
+#[derive(Debug, PartialEq, Eq)]
+pub struct Failure {
+    pub code: u32,
+    pub detail: &'static str,
+}
+impl From<u32> for Failure {
+    fn from(code: u32) -> Self {
+        Self {
+            code,
+            detail: message(code),
+        }
+    }
+}
+pub type Result<T = ()> = std::result::Result<T, Failure>;
+pub fn classify(e: FfiError) -> Failure {
+    let code = match e.kind() {
         ErrorKind::InvalidInput => INVALID_INPUT,
         ErrorKind::InvalidState => INVALID_STATE,
         ErrorKind::StartupPending => STARTUP_PENDING,
@@ -33,15 +46,19 @@ pub fn classify(e: FfiError) -> u32 {
         ErrorKind::Snapshot => SNAPSHOT,
         ErrorKind::Audio => AUDIO,
         _ => INTERNAL,
+    };
+    Failure {
+        code,
+        detail: e.diagnostic(),
     }
 }
 pub fn message(code: u32) -> &'static str {
     match code {
-        BAD_ARGUMENT => "BAD_ARGUMENT",
+        BAD_ARGUMENT => "Invalid argument, range or handle slot",
         ABI_MISMATCH => "ABI_MISMATCH",
         STRUCT_TOO_SMALL => "STRUCT_TOO_SMALL",
-        UNSUPPORTED => "UNSUPPORTED",
-        INVALID_INPUT => "INVALID_INPUT",
+        UNSUPPORTED => "Requested feature unavailable",
+        INVALID_INPUT => "Invalid UTF-8 or embedded NUL",
         INVALID_STATE => "INVALID_STATE",
         STARTUP_PENDING => "STARTUP_PENDING",
         GUEST_FAULT => "GUEST_FAULT",
@@ -50,8 +67,8 @@ pub fn message(code: u32) -> &'static str {
         STORAGE => "STORAGE",
         SNAPSHOT => "SNAPSHOT",
         AUDIO => "AUDIO",
-        POISONED => "POISONED",
-        INTERNAL => "INTERNAL",
+        POISONED => "Handle poisoned, destroy it",
+        INTERNAL => "Internal engine failure",
         BUFFER_TOO_SMALL => "BUFFER_TOO_SMALL",
         NO_FRAME => "NO_FRAME",
         AUDIO_IN_USE => "AUDIO_IN_USE",

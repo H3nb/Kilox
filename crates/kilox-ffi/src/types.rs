@@ -199,24 +199,7 @@ pub enum FfiError {
 
 impl fmt::Display for FfiError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Surface(err) => write!(f, "surface error: {err}"),
-            Self::Midlet(err) => write!(f, "MIDlet runtime error: {err:?}"),
-            Self::Timeline(err) => write!(f, "timeline/input error: {err:?}"),
-            Self::PackageMismatch => f.write_str("JAR differs from inspected package"),
-            Self::InvalidLocale => f.write_str("invalid MIDP locale"),
-            Self::Storage(err) => write!(f, "record storage error: {err:?}"),
-            Self::Audio(err) => write!(f, "audio error: {err}"),
-            Self::Readback(err) => write!(f, "frame readback failed: {err:?}"),
-            Self::PlaybackReport(err) => {
-                write!(f, "could not deliver audio playback failure: {err:?}")
-            }
-            Self::BootIncomplete => f.write_str("MIDlet did not finish startup within budget"),
-            Self::BootWaiting => f.write_str("MIDlet startup is waiting for guest progress"),
-            Self::HostPrecondition(err) => write!(f, "VM host precondition failed: {err:?}"),
-            Self::NotBooted => f.write_str("MIDlet has not completed startup"),
-            Self::Snapshot(err) => write!(f, "snapshot error: {err}"),
-        }
+        f.write_str(self.diagnostic())
     }
 }
 

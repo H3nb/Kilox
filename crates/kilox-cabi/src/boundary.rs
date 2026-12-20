@@ -26,7 +26,7 @@ pub fn range<T>(p: *const T, n: usize) -> Result {
         || bytes > isize::MAX as usize
         || p.addr().checked_add(bytes).is_none()
     {
-        return Err(BAD_ARGUMENT);
+        return Err(BAD_ARGUMENT.into());
     }
     Ok(())
 }
@@ -37,7 +37,7 @@ pub unsafe fn prefix<T>(p: *const T) -> Result {
     range(p, 1)?;
     // SAFETY: every ABI struct begins with an initialized u32.
     if unsafe { p.cast::<u32>().read() } < size_of::<T>() as u32 {
-        return Err(STRUCT_TOO_SMALL);
+        return Err(STRUCT_TOO_SMALL.into());
     }
     Ok(())
 }
@@ -47,7 +47,7 @@ pub unsafe fn prefix<T>(p: *const T) -> Result {
 pub unsafe fn bytes<'a>(p: *const u8, n: usize) -> Result<&'a [u8]> {
     range(p, n)?;
     if n == 0 {
-        return Err(BAD_ARGUMENT);
+        return Err(BAD_ARGUMENT.into());
     }
     // SAFETY: range checked above, lifetime bounded by the caller.
     Ok(unsafe { std::slice::from_raw_parts(p, n) })
@@ -60,7 +60,7 @@ pub fn guard<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
         if let Err(secondary) = catch_unwind(AssertUnwindSafe(|| drop(payload))) {
             std::mem::forget(secondary);
         }
-        Err(INTERNAL)
+        Err(INTERNAL.into())
     })
 }
 
@@ -70,14 +70,14 @@ pub unsafe fn report(error: *mut Error, f: impl FnOnce() -> Result) -> u32 {
     if !error.is_null() {
         // SAFETY: caller provides a sized error prefix.
         if let Err(code) = unsafe { prefix(error) } {
-            return code;
+            return code.code;
         }
     }
-    let code = guard(f).err().unwrap_or(OK);
+    let Failure { code, detail } = guard(f).err().unwrap_or_else(|| OK.into());
     if !error.is_null() {
         // SAFETY: validated v1 storage, caller owns any trailing extension.
         let out = unsafe { &mut *error };
-        let text = message(code).as_bytes();
+        let text = detail[..detail.floor_char_boundary(255)].as_bytes();
         out.code = code;
         out.len = text.len() as u32;
         out.message.fill(0);
@@ -100,10 +100,10 @@ impl<T> Handle<T> {
         // SAFETY: owner serializes calls and keeps p live.
         let handle = unsafe { &mut *p };
         if handle.poisoned {
-            return Err(POISONED);
+            return Err(POISONED.into());
         }
         let result = guard(|| f(&mut handle.value));
-        if result == Err(INTERNAL) {
+        if matches!(&result, Err(failure) if failure.code == INTERNAL) {
             handle.poisoned = true
         }
         result
@@ -122,8 +122,7 @@ impl<T> Handle<T> {
             }
             Ok(())
         })
-        .err()
-        .unwrap_or(OK)
+        .map_or_else(|failure| failure.code, |_| OK)
     }
 }
 
@@ -134,7 +133,7 @@ pub unsafe fn empty<'a, T>(p: *mut *mut T) -> Result<&'a mut *mut T> {
     // SAFETY: range checked, caller guarantees exclusivity.
     let slot = unsafe { &mut *p };
     if !slot.is_null() {
-        return Err(BAD_ARGUMENT);
+        return Err(BAD_ARGUMENT.into());
     }
     Ok(slot)
 }

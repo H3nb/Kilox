@@ -45,14 +45,14 @@ pub(super) unsafe extern "C" fn kilox_engine_advance(
                     EngineState::Active => 2,
                     EngineState::Paused => 3,
                     EngineState::Destroyed => 4,
-                    _ => return Err(INTERNAL),
+                    _ => return Err(INTERNAL.into()),
                 };
                 let execution = match step.execution {
                     RunStatus::Complete => 1,
                     RunStatus::Quiescent => 2,
                     RunStatus::BudgetExhausted => 3,
                     RunStatus::Paused => 4,
-                    _ => return Err(INTERNAL),
+                    _ => return Err(INTERNAL.into()),
                 };
                 let flags = e.is_booting() as u32
                     | ((e.is_finished() as u32) << 1)
@@ -91,7 +91,7 @@ pub(super) unsafe extern "C" fn kilox_engine_control(
                     4 => e.request_midlet_start().map_err(classify)?,
                     5 | 6 => e.request_midlet_destroy(action == 6).map_err(classify)?,
                     7 => e.invalidate_presentation(),
-                    _ => return Err(BAD_ARGUMENT),
+                    _ => return Err(BAD_ARGUMENT.into()),
                 }
                 Ok(())
             })
@@ -108,11 +108,10 @@ pub(super) unsafe extern "C" fn kilox_engine_key(p: *mut Engine, code: i32, acti
         Engine::run(p, |e| match action {
             1 | 2 => e.send_key(code, action == 1).map_err(classify),
             3 => e.send_key_repeat(code).map_err(classify),
-            _ => Err(BAD_ARGUMENT),
+            _ => Err(BAD_ARGUMENT.into()),
         })
     }
-    .err()
-    .unwrap_or(OK)
+    .map_or_else(|failure| failure.code, |_| OK)
 }
 
 // SAFETY: exclusive engine access until return.
@@ -129,19 +128,18 @@ pub(super) unsafe extern "C" fn kilox_engine_pointer(
     unsafe {
         Engine::run(p, |e| {
             if id != 0 {
-                return Err(UNSUPPORTED);
+                return Err(UNSUPPORTED.into());
             }
             let a = match action {
                 1 => PointerAction::Pressed,
                 2 => PointerAction::Dragged,
                 3 => PointerAction::Released,
-                _ => return Err(BAD_ARGUMENT),
+                _ => return Err(BAD_ARGUMENT.into()),
             };
             e.send_pointer(x, y, a).map_err(classify)
         })
     }
-    .err()
-    .unwrap_or(OK)
+    .map_or_else(|failure| failure.code, |_| OK)
 }
 
 // SAFETY: owner stops using all pixels before the next engine call.
@@ -164,10 +162,10 @@ pub(super) unsafe extern "C" fn kilox_engine_frame(p: *mut Engine, out: *mut Fra
             };
             let Some(pixels) = e.cpu_frame() else {
                 out.write(frame);
-                return Err(NO_FRAME);
+                return Err(NO_FRAME.into());
             };
             if u64::from(width) * u64::from(height) != pixels.len() as u64 {
-                return Err(INTERNAL);
+                return Err(INTERNAL.into());
             }
             frame.pixels = pixels.as_ptr();
             frame.count = pixels.len();
@@ -175,6 +173,5 @@ pub(super) unsafe extern "C" fn kilox_engine_frame(p: *mut Engine, out: *mut Fra
             Ok(())
         })
     }
-    .err()
-    .unwrap_or(OK)
+    .map_or_else(|failure| failure.code, |_| OK)
 }

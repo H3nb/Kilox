@@ -62,8 +62,7 @@ pub(super) unsafe extern "C" fn kilox_blob_view(
         }
         Ok(())
     })
-    .err()
-    .unwrap_or(OK)
+    .map_or_else(|failure| failure.code, |_| OK)
 }
 
 // SAFETY: all views have expired, caller surrenders its only owning slot.
