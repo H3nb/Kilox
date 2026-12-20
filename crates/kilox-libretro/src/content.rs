@@ -6,7 +6,7 @@ use std::fs::File;
 use std::io::Read;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use kilox_ffi::{EngineConfig, FfiError, KiloxEngine, RunStatus};
+use kilox_ffi::{EngineConfig, FfiError, KiloxEngine};
 use kilox_host::RecordStorageError;
 
 use crate::{
@@ -105,7 +105,6 @@ pub(crate) struct Game {
     pub(crate) audio: [i16; AUDIO_FRAMES * 2],
     black_frame: Vec<u32>,
     command_keys: [bool; 2],
-    booting: bool,
     failed: bool,
     serialize_cache: Option<Vec<u8>>,
 }
@@ -116,7 +115,7 @@ impl Game {
         options: Options,
         callbacks: Callbacks,
     ) -> Result<Self, LoadError> {
-        let (engine, rumble, booting) = boot(&jar, options, callbacks)?;
+        let (engine, rumble) = boot(&jar, options, callbacks)?;
         if let Some(environment) = callbacks.environment {
             rotation::apply(environment, options.rotation);
         }
@@ -136,7 +135,6 @@ impl Game {
             audio: [0; AUDIO_FRAMES * 2],
             black_frame,
             command_keys: [false; 2],
-            booting,
             failed: false,
             serialize_cache: None,
         })
@@ -230,13 +228,7 @@ impl Game {
             return Ok(());
         }
         self.invalidate_serialize_cache();
-        let result = if self.booting {
-            self.engine.boot(FRAME_NANOS).map(|status| {
-                self.booting = status != RunStatus::Complete;
-            })
-        } else {
-            self.engine.step_frame(FRAME_NANOS).map(|_| ())
-        };
+        let result = self.engine.advance(FRAME_NANOS).map(|_| ());
         self.failed = result.is_err();
         result
     }
@@ -248,12 +240,12 @@ impl Game {
     pub(crate) fn video(&self) -> &[u32] {
         let (width, height) = self.options.dimensions;
         let pixels_len = width as usize * height as usize;
-        let pixels = self.engine.framebuffer_argb();
-        if pixels.len() == pixels_len {
-            pixels
-        } else {
-            &self.black_frame
-        }
+        self.engine
+            .cpu_frame()
+            .filter(|pixels| {
+                pixels.len() == pixels_len && self.engine.logical_size() == self.options.dimensions
+            })
+            .unwrap_or(&self.black_frame)
     }
 
     pub(crate) fn pull_audio(&mut self) -> usize {
@@ -307,7 +299,6 @@ impl Game {
         };
         self.engine.load_state(payload)?;
         self.serialize_cache = None;
-        self.booting = self.engine.is_booting();
         self.failed = false;
         self.input = InputState::default();
         self.command_keys = [false; 2];
@@ -330,7 +321,7 @@ fn boot(
     jar: &[u8],
     options: Options,
     callbacks: Callbacks,
-) -> Result<(KiloxEngine, RumbleController, bool), LoadError> {
+) -> Result<(KiloxEngine, RumbleController), LoadError> {
     let (rumble, feedback) = RumbleController::new();
     let mut config = EngineConfig::default();
     config.device_profile = options.device_profile;
@@ -348,8 +339,8 @@ fn boot(
         engine.set_record_storage(Box::new(slot))?;
     }
     engine.set_frame_budget(options.frame_budget);
-    let booting = engine.boot(0)? != RunStatus::Complete;
-    Ok((engine, rumble, booting))
+    engine.advance(0)?;
+    Ok((engine, rumble))
 }
 
 fn host_epoch_millis() -> Option<i64> {
