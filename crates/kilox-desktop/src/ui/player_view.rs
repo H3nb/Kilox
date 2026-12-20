@@ -69,7 +69,7 @@ pub(super) struct ActivePlayer {
     notice: Option<(String, std::time::Instant)>,
     floating_pad: bool,
     pub watch_manager: WatchManager,
-    editor: Option<(kilox::session::TextInput, String)>,
+    editor: Option<(u64, kilox_ffi::TextInput, String)>,
     pub recorder: Option<InputRecorder>,
     pub replayer: Option<InputReplayer>,
     pub(super) editing_config: Option<GameProfileConfig>,

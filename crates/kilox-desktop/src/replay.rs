@@ -49,14 +49,19 @@ impl std::fmt::Debug for RecordedText {
     }
 }
 
-#[cfg(any(feature = "gui", test))]
 pub fn commit_editor(
     session: &mut DesktopSession,
     recorder: Option<&mut InputRecorder>,
+    id: u64,
     target: &kilox::session::TextInput,
     value: &str,
 ) -> Result<(), kilox::session::MidletError> {
-    session.engine.commit_text(target, value)?;
+    use kilox::session::MidletError;
+    match session.engine.submit_text_input(id, Some(value)) {
+        Ok(true) => {}
+        Err(kilox_ffi::FfiError::Midlet(err)) => return Err(err),
+        _ => return Err(MidletError::InvalidState),
+    }
     if let Some(rec) = recorder {
         rec.record(if target.sensitive() {
             RecordedEventKind::SensitiveTextOmitted
@@ -291,11 +296,20 @@ fn dispatch_event(
         RecordedEventKind::SensitiveTextOmitted => return Err(MidletError::InvalidState),
         RecordedEventKind::TextInput { slot, ref text } => {
             let target = session
-                .runtime()
+                .engine
                 .text_input(slot)
                 .filter(|t| !t.sensitive())
                 .ok_or(MidletError::InvalidState)?;
-            session.engine.commit_text(&target, &text.0)?;
+            let id = session
+                .engine
+                .open_text_input(&target)
+                .ok_or(MidletError::InvalidState)?;
+            let result = commit_editor(session, None, id, &target, &text.0);
+            if result.is_err() {
+                let _ = session.engine.submit_text_input(id, None);
+            }
+            session.engine.drain_events(&mut Vec::new());
+            result?;
         }
         RecordedEventKind::KeyPress { code } => {
             session.enqueue_key(KeyInput::Pressed(code));

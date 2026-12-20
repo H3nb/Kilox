@@ -317,7 +317,13 @@ fn native_text_replays_in_fresh_process() {
     let mut rec = InputRecorder::new(example());
     for value in ["one", "日🚀"] {
         let target = session.runtime().text_input(0).unwrap();
-        commit_editor(&mut session, Some(&mut rec), &target, value).unwrap();
+        let id = session.engine.open_text_input(&target).unwrap();
+        commit_editor(&mut session, Some(&mut rec), id, &target, value).unwrap();
+        let mut events = Vec::new();
+        session.engine.drain_events(&mut events);
+        assert!(
+            matches!(events.last(),Some(kilox_ffi::HostEvent::TextInputClosed{request_id}) if *request_id==id)
+        );
     }
     let key = KeyInput::Pressed(66);
     session.enqueue_key(key);
@@ -366,7 +372,8 @@ fn password_edit_marks_recording_unplayable_without_value() {
         rec.0.events[0].kind,
         RecordedEventKind::SensitiveTextOmitted
     ));
-    commit_editor(&mut session, Some(&mut rec), &t, "s3cret").unwrap();
+    let id = session.engine.open_text_input(&t).unwrap();
+    commit_editor(&mut session, Some(&mut rec), id, &t, "s3cret").unwrap();
     rec.advance_tick();
     let rec = rec.finish(None);
     assert!(!format!("{rec:?}").contains("s3cret"));
