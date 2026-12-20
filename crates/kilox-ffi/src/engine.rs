@@ -8,6 +8,7 @@ mod workbench;
 pub use events::{HostEvent, PlatformTicket};
 mod ui;
 mod video;
+mod voices;
 pub use audio::AudioPuller;
 pub use ui::{CommandInfo, ScreenRevision, UiSnapshot};
 mod boot;

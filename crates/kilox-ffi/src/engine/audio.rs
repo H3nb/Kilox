@@ -3,7 +3,7 @@
 use kilox::execution::HostObjectHandle;
 use kilox_audio::{MidiVoiceInput, PcmVoiceInput, PlaybackFailure, SoundBank};
 
-use super::KiloxEngine;
+use super::{voices::VoiceBatch, KiloxEngine};
 use crate::types::FfiError;
 
 /// Exclusive device consumer. Move to one callback thread and drop on device
@@ -123,8 +123,8 @@ impl KiloxEngine {
             self.audio_players.clear();
             return Ok(false);
         }
-        let mut players = Vec::new();
-        let pcm: Vec<PcmVoiceInput<'_>> = self
+        let mut players = VoiceBatch::Empty;
+        let pcm: VoiceBatch<PcmVoiceInput<'_>> = self
             .runtime
             .session()
             .playing_audio()
@@ -140,7 +140,7 @@ impl KiloxEngine {
                 pitch_milli: voice.pitch_milli,
             })
             .collect();
-        let midi: Vec<MidiVoiceInput<'_>> = self
+        let midi: VoiceBatch<MidiVoiceInput<'_>> = self
             .runtime
             .session()
             .playing_midi()
@@ -157,7 +157,7 @@ impl KiloxEngine {
                 live_events: voice.live_events,
             })
             .collect();
-        let mp3: Vec<kilox_audio::Mp3VoiceInput<'_>> = self
+        let mp3: VoiceBatch<kilox_audio::Mp3VoiceInput<'_>> = self
             .runtime
             .session()
             .playing_mp3()
@@ -178,7 +178,7 @@ impl KiloxEngine {
                 }
             })
             .collect();
-        let aac: Vec<kilox_audio::AacVoiceInput<'_>> = self
+        let aac: VoiceBatch<kilox_audio::AacVoiceInput<'_>> = self
             .runtime
             .session()
             .playing_aac()
@@ -200,7 +200,7 @@ impl KiloxEngine {
                 }
             })
             .collect();
-        let live_midi: Vec<kilox_audio::LiveMidiVoiceInput<'_>> = self
+        let live_midi: VoiceBatch<kilox_audio::LiveMidiVoiceInput<'_>> = self
             .runtime
             .session()
             .playing_live_midi()
@@ -222,7 +222,8 @@ impl KiloxEngine {
             self.runtime.session().playing_mp3().next().is_some()
                 || self.runtime.session().playing_aac().next().is_some()
         };
-        self.audio_players = players;
+        self.audio_players.clear();
+        self.audio_players.extend_from_slice(&players);
         Ok(uncompressed_active || compressed_active)
     }
 }
