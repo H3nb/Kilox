@@ -57,7 +57,8 @@ def swift_sources(folder):
 def swift_windows(folder, env):
     swift_sources(folder)
     exe = folder / "SwiftHost.exe"
-    subprocess.run(["swiftc", "-I", ".", "main.swift", "kilox_cabi.dll.lib", "-o", exe],
+    flags = ["-D", "KILOX_V11"] if "kilox_engine_ui(" in (folder / "kilox.h").read_text() else []
+    subprocess.run(["swiftc", *flags, "-I", ".", "main.swift", "kilox_cabi.dll.lib", "-o", exe],
                    env=env, cwd=folder, check=True, timeout=180)
     return exe
 
@@ -108,10 +109,10 @@ def ios(folder, variant, features, llvm, udid):
         swift_target = "arm64-apple-ios16.0" + ("-simulator" if simulator else "")
         sdk_path = subprocess.check_output(["xcrun", "--sdk", sdk, "--show-sdk-path"], text=True).strip()
         subprocess.run(["xcrun", "--sdk", sdk, "swiftc", "-sdk", sdk_path, "-target", swift_target,
-                        "-I", ".", "main.swift", archive, "-o", dest], cwd=folder, check=True)
+                        "-D", "KILOX_V11", "-I", ".", "main.swift", archive, "-o", dest], cwd=folder, check=True)
         print("Linked", sdk, variant)
         if simulator and udid:
-            for launch in (1, 2):
+            for launch in (1, 2, 3):
                 result = subprocess.check_output(["xcrun", "simctl", "spawn", udid, dest, folder,
                                                   str(features), str(launch)], text=True, timeout=60)
                 if f"PASS Swift features={features} launch={launch}" not in result:
@@ -149,7 +150,7 @@ def main():
                 hosts.append([csharp(folder)])
             if args.host != "csharp":
                 hosts.append([swift_windows(folder, env), folder])
-            for launch, host in enumerate(hosts * 2, start=1):
+            for launch, host in enumerate(hosts * (2 if len(hosts) == 2 else 3), start=1):
                 result = subprocess.check_output([*host, str(features), str(launch)], cwd=folder,
                                                  env=env, text=True, timeout=30)
                 language = "Swift" if host[0].stem == "SwiftHost" else "C#"

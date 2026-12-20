@@ -15,28 +15,28 @@ pub(super) struct Screen {
     pub kind: u32,
     pub commands: usize,
     pub fields: usize,
-    title: *const u8,
-    title_len: usize,
+    pub title: *const u8,
+    pub title_len: usize,
 }
 #[repr(C)]
 #[derive(Default)]
 pub(super) struct Command {
     pub size: u32,
-    kind: i32,
-    priority: i32,
+    pub kind: i32,
+    pub priority: i32,
     pub label: *const u8,
     pub label_len: usize,
-    long_label: *const u8,
-    long_len: usize,
+    pub long_label: *const u8,
+    pub long_len: usize,
 }
 #[repr(C)]
 #[derive(Default)]
 pub(super) struct Field {
     pub size: u32,
-    constraints: i32,
-    max_size: usize,
-    label: *const u8,
-    label_len: usize,
+    pub constraints: i32,
+    pub max_size: usize,
+    pub label: *const u8,
+    pub label_len: usize,
     pub initial: *const u8,
     pub initial_len: usize,
 }

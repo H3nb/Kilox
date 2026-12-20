@@ -33,6 +33,16 @@ static class KiloxHost
         public UIntPtr count;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct Screen {
+        public uint size, kind;
+        public UIntPtr commands, fields;
+        public IntPtr title;
+        public UIntPtr titleLength;
+    }
+    [DllImport(Lib, CallingConvention=C)] static extern uint kilox_engine_ui(
+        IntPtr e, ref IntPtr view, ref Screen screen);
+    [DllImport(Lib, CallingConvention=C)] static extern uint kilox_ui_destroy(ref IntPtr view);
     [DllImport(Lib, CallingConvention=C)] static extern uint kilox_abi_version();
     [DllImport(Lib, CallingConvention=C)] static extern uint kilox_engine_create(
         uint abi, ref Config config, byte[] jar, UIntPtr length, IntPtr jad, UIntPtr jadLength,
@@ -122,7 +132,8 @@ static class KiloxHost
         var jar = File.ReadAllBytes("fixture.jar");
         var cfg = new Config { size = (uint)Marshal.SizeOf(typeof(Config)), width = 240, height = 320, number = 1 };
         IntPtr e = IntPtr.Zero;
-        Ok(kilox_engine_create(Abi, ref cfg, jar, (UIntPtr)jar.Length, IntPtr.Zero, UIntPtr.Zero, ref e, IntPtr.Zero));
+        uint required = launch > 1 && kilox_abi_version() >= Abi + 1 ? Abi + 1 : Abi;
+        Ok(kilox_engine_create(required, ref cfg, jar, (UIntPtr)jar.Length, IntPtr.Zero, UIntPtr.Zero, ref e, IntPtr.Zero));
         try {
             uint rate, actual;
             Ok(kilox_engine_info(e, out rate, out actual, new byte[32], (UIntPtr)32));
@@ -135,6 +146,13 @@ static class KiloxHost
             }
             var first = Tick(e);
             Check(first.state == 2 && (first.flags & 1) == 0, "Fixture startup");
+            if (required > Abi) {
+                var screen = new Screen { size = (uint)Marshal.SizeOf(typeof(Screen)) };
+                IntPtr view = IntPtr.Zero;
+                Ok(kilox_engine_ui(e, ref view, ref screen));
+                try { Check(screen.kind == 1, "Expected Canvas"); }
+                finally { Ok(kilox_ui_destroy(ref view)); }
+            }
             Pixel(e, 130, 20, 0xff902000 | launch);
             Pixel(e, 20, 100, 0xff193049);
             Audio(e);

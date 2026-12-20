@@ -27,7 +27,7 @@ Development is organized around concrete, observable milestones. Use the [AI exe
   - [Swift and C# consumers](../examples/native-sdk/README.md) verified on Windows x64 with shared RMS. iOS ARM64 device and simulator archives inspected, execution unverified.
   - [Local native SDK ZIPs](native-sdk.md) for Windows x64 MSVC and Android ARM64 with default and minimal feature variants.
   - [Android native SDK probe](../examples/android-native/README.md) verified ARM64 via translation on API 36 with input, composited pixels, AAudio, lifecycle and RMS reload.
-  - [Native ABI preview](../crates/kilox-cabi/README.md) with C and C++ static and dynamic consumers on Windows x86-64.
+  - [Native ABI 1.1 preview](../crates/kilox-cabi/README.md) with C and C++ static and dynamic consumers on Windows x86-64.
   - Desktop and Libretro share the Rust SDK with package inspection, budgeted stepping, typed errors, device audio, explicit GPU readback, LCDUI and bounded events and a [standalone consumer](../examples/rust-sdk/README.md) (`wasm32`-clean), ARM64 Android cross-checks for FFI and Libretro, Libretro C ABI core (Core Options v2, touch overlays, rumble, rotation), and atomic binary save/load state (`kilox-vm/src/snapshot.rs` + `retro_serialize`).
   - SOTA Performance & Maintainability Track (`S1`–`S6e`): ThinLTO release/dist profiles, 3-state `SurfaceAlpha` + SWAR 2D, modular tile/fixed-point `kilox-3d`, batched/zero-copy `kilox-wgpu` 2D/3D, wait-free SPSC `ReadyPcm` + `MidiSynthConfig`, and `RegOp` register-tier VM ([docs/benchmarks.md](benchmarks.md)).
 - **Next:** On-demand catalog/frontend APIs (`P4.1`, `P4.2b`, `P4.5b`) as needed, and new CLDC profiles (`P5.4` DoJa/WIPI-Java) once MIDP matures.

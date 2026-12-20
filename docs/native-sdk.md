@@ -54,6 +54,34 @@ Default enables AAC and bundles a SoundFont. Select the bank explicitly for
 MIDI synthesis. Minimal omits both. Both include AMR-NB. Consult sdk.json
 for the exact graph, feature bits, embedded asset hashes and source revision.
 
+## Preview 1.1
+
+The 1.0 create call and layouts remain valid. New calls require 1.1 symbols.
+Check availability before using an optional binding. Static imports of new
+symbols require the matching library at link or load time. Match numeric
+statuses, never diagnostic text. ABI mismatch leaves every output untouched.
+
+1. Call `kilox_package_inspect` for metadata and a 32-byte digest. Enumerate
+   `kilox_package_entry` from 1 through count. Pass a byte budget and the
+   original JAR to `kilox_package_icon`. Destroy any returned blob independently.
+2. Combine one profile constant with the desired config flags. Generic is zero.
+   Nokia Touch accepts multiple IDs including primary ID zero. Before startup
+   or during play call `kilox_engine_set_sound_bank` on the owner thread.
+   Custom SF2 requires unwinding support. NULL with zero removes the bank.
+3. Request `kilox_engine_ui` on demand. Enumerate commands and fields from
+   zero. Keep the snapshot for `kilox_engine_activate` or `kilox_engine_open_text`.
+   Refresh on stale selection. Drop views before destroying the snapshot.
+4. Drain events after every advance including startup. Reuse a batch slot.
+   Use the request ID to submit or cancel. Invalid edits may be retried.
+   Field limits count UTF-16 units. Never persist private inputs or clipboard data.
+5. Enable feedback and clipboard only when supported. HTTPS flags recognize
+   the lowercase https scheme with two slashes and a nonempty suffix. Validate
+   the complete URL before host authorization. Concurrent requests need no SDK
+   response. Keep the original batch and index to answer a deferred request
+   with `kilox_engine_respond` after exit. Drain later events into a different
+   slot. Cancel pending prompts on cancellation and discard old actions on
+   restore. Overflow reports dropped events. Release every batch at shutdown.
+
 ## Sources, notices and release checks
 
 SHA256SUMS lists package files except itself. It detects damage but provides

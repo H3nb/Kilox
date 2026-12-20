@@ -19,7 +19,7 @@ Replace REVISION with the directory containing the trusted default and minimal
 SDK5A ZIPs. Omit the package option to build fresh Windows DLLs with Cargo.
 Use `--host csharp` or `--host swift` for one language. The default runs
 [C#](KiloxHost.cs) and [Swift](main.swift) alternately in four processes per
-variant. All calls stay on the owner thread. Swift imports the staged header
+variant. The first pair requests ABI 1.0. With the 1.1 SDK the second pair also checks the Canvas view. All calls stay on the owner thread. Swift imports the staged header
 through a [Clang module map](module.modulemap). C# uses sequential structs,
 pointer-sized lengths and explicit C calling conventions. Both copy RMS bytes
 before releasing blobs and finish reading each frame before the next engine call.

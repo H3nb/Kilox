@@ -38,7 +38,7 @@ Try the [standalone Rust host](examples/rust-sdk/README.md) with `cargo run --lo
 | `kilox-audio` | Host-neutral media decoders, buffered PCM resampler/mixer, SF2 MIDI synthesizer |
 | `kilox-vm` | Core VM engine: verifier, classloader, heap/GC, dual-path interpreter, scheduler, `NativeRegistry`, snapshot codec |
 | `kilox-midp` | MIDP session layer: `HeadlessSession`, `MidletRuntime`, `DeviceProfile`, virtual timeline, pacing, opt-in `fs` RMS |
-| [kilox-cabi](crates/kilox-cabi/README.md) | Native C ABI preview for C11 and C++17, static and dynamic linkage |
+| [kilox-cabi](crates/kilox-cabi/README.md) | Native ABI 1.1 preview with package inspection, profiles, text, commands and host events |
 | `kilox-ffi` | Thin, zero-`std::fs`, `'static + Send` `KiloxEngine` embedding facade (`wasm32`-clean) |
 | `kilox-wgpu` | Optional WGSL presentation and scalable HD 2D/3D GPU backend |
 | `kilox-desktop` | Interactive `egui` + `wgpu` desktop GUI, CLI runner, `diagnose`, `audit`, and parallel `sweep` |

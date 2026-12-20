@@ -27,6 +27,18 @@ This [independent Cargo project](Cargo.toml) uses a single local path dependency
 - Install `queue_device_feedback()`, `queue_clipboard()` and `queue_platform_requests(classifier)` only for supported services before boot. Keep classification synchronous and avoid reentry. Call `drain_events` after each advance including boot. It appends to a reusable vector. Handle overflow, clear the vector after processing and discard prior prompts on restore. The queue holds 64 ordinary events with separate control notices. Oversized clipboard copies above 8192 UTF-8 bytes report overflow. Concurrent requests are already submitted. Authorize external actions in the host. For a deferred request retain the latest ticket until cancellation or replacement and call `respond_platform_request` after exit.
 - Fetch `ui_snapshot()` on demand and pass its revision to `activate_command`. Enumerate `text_input(slot)` from zero until None. Pass the selected target to `open_text_input`, then respond to `TextInputOpened` with `submit_text_input(request_id, Some(value))` or None to cancel. IDs and tickets belong to one engine. Drain close before reopening. Respect UTF-16 unit limits and never log private values. Invalid edits leave the prompt open. Retry after resume or earlier queued input has run if the same target is still active. Stale responses return false. Accepted edits take effect at the current virtual tick before later keys.
 
+## Portable audio and diagnostics
+
+Drop the previous device puller before `open_audio_device(rate, bank)`.
+The new puller handles interleaved i16, u16 and f32 device buffers, including
+mono output. A device change rebuilds audio at the guest position and retains
+the configured MIDI synthesis settings. Use `set_sound_bank_bytes` for a bank
+change alone. Neither operation requires Workbench.
+
+Use `ErrorKind` for control flow and `FfiError::diagnostic` for sanitized user
+messages. Low-level typed causes live under `kilox_ffi::diagnostics`. Previous
+root imports and immediate-boot helpers remain available during the preview.
+
 ## Persistence and failures
 
 Attach a `RecordStorage` before startup or import a package-bound RMS image into a fresh unattached engine. Export committed data using `export_rms_bytes()`. Use `package_digest()` as the JAR identity. Checkpoints from `save_state()` include guest execution and require compatible program layout and geometry. A rejected `load_state()` leaves the session and durable RMS unchanged. Successful restore replaces RMS too. Inspect `take_restore_audio_warning()` after success and discard any pre-restore PCM queued by the host.

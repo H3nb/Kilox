@@ -48,5 +48,5 @@ Caller memory must be valid, aligned, exclusive for writes and non-overlapping.
 No callbacks or reentry. Invalid or stale native addresses cannot be made safe
 by status checks. Treat INTERNAL or POISONED as terminal and release resources.
 Abort builds cannot recover from panics. This preview has no direct GPU, OS
-storage callbacks, native text editor or networking bridge. The [Android probe](../../examples/android-native/README.md)
+storage callbacks or networking bridge. See the [1.1 integration guide](../../docs/native-sdk.md#preview-11). The [Android probe](../../examples/android-native/README.md)
 exercises ARM64 static linkage on a translating emulator.

@@ -48,11 +48,15 @@ fn screen_owner_revision_and_touch() {
     let jar = include_bytes!("../../../tests/fixtures/lcdui-form-command-48_0.jar");
     let mut a = start(jar, 0x300);
     let mut b = start(jar, 0x300);
-    let mut screen = Screen::default();
-    screen.size = size_of::<Screen>() as u32;
+    let mut screen = Screen {
+        size: size_of::<Screen>() as u32,
+        ..Default::default()
+    };
     let mut view = null_mut();
-    let mut cmd = Command::default();
-    cmd.size = size_of::<Command>() as u32;
+    let mut cmd = Command {
+        size: size_of::<Command>() as u32,
+        ..Default::default()
+    };
     // SAFETY: unique handle slots and disjoint outputs. Borrow only while view lives.
     unsafe {
         assert_eq!(kilox_engine_ui(a, &mut view, &mut screen), OK);
@@ -82,10 +86,14 @@ fn text_request_validates_utf8_length_and_identity() {
         0,
     );
     let mut view = null_mut();
-    let mut screen = Screen::default();
-    screen.size = size_of::<Screen>() as u32;
-    let mut field = Field::default();
-    field.size = size_of::<Field>() as u32;
+    let mut screen = Screen {
+        size: size_of::<Screen>() as u32,
+        ..Default::default()
+    };
+    let mut field = Field {
+        size: size_of::<Field>() as u32,
+        ..Default::default()
+    };
     let mut id = 0;
     // SAFETY: exclusive owner, separate initialized outputs. All buffers live for calls.
     unsafe {
@@ -100,8 +108,10 @@ fn text_request_validates_utf8_length_and_identity() {
         assert_eq!(kilox_ui_destroy(&mut view), OK);
         let mut batch = null_mut();
         let mut count = 0;
-        let mut event = Event::default();
-        event.size = size_of::<Event>() as u32;
+        let mut event = Event {
+            size: size_of::<Event>() as u32,
+            ..Default::default()
+        };
         assert_eq!(kilox_engine_drain_events(p, &mut batch, &mut count), OK);
         assert_eq!(count, 1);
         assert_eq!(kilox_events_get(batch, 0, &mut event), OK);
@@ -163,8 +173,10 @@ fn deferred_ticket_requires_exit_and_survives_separate_drains() {
     );
     let mut batch = null_mut();
     let mut count = 0;
-    let mut event = Event::default();
-    event.size = size_of::<Event>() as u32;
+    let mut event = Event {
+        size: size_of::<Event>() as u32,
+        ..Default::default()
+    };
     // SAFETY: separate live outputs and handles. Retain batch until final response.
     unsafe {
         (*p).value.advance(0).unwrap();

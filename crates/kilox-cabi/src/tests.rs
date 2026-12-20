@@ -327,6 +327,12 @@ fn native_package_oracle() {
                 $name, stringify!($c), offset_of!($ty, $field)).unwrap();)+
         }}
     }
+    check!(package::PackageInfo, "PackageInfo", size => struct_size, count => count, name => name, name_len => name_len, vendor => vendor, vendor_len => vendor_len, version => version, version_len => version_len, digest => digest);
+    check!(package::Entry, "Entry", size => struct_size, number => number, name => name, name_len => name_len, class_name => class_name, class_name_len => class_name_len, icon => icon, icon_len => icon_len);
+    check!(ui::Screen, "Screen", size => struct_size, kind => kind, commands => commands, fields => fields, title => title, title_len => title_len);
+    check!(ui::Command, "Command", size => struct_size, kind => command_type, priority => priority, label => label, label_len => label_len, long_label => long_label, long_len => long_label_len);
+    check!(ui::Field, "Field", size => struct_size, constraints => constraints, max_size => max_utf16_units, label => label, label_len => label_len, initial => initial, initial_len => initial_len);
+    check!(events::Event, "Event", size => struct_size, kind => kind, light => light, level => level, frequency => frequency, duration_ms => duration_ms, request_id => request_id, field_slot => field_slot, dropped => dropped, clipboard => clipboard, clipboard_len => clipboard_len, url => url, url_units => url_units);
     check!(Config, "Config", size => struct_size, width => width, height => height,
         midlet_number => midlet_number, audio_rate_hz => audio_rate_hz, flags => flags,
         initial_epoch_ms => initial_epoch_ms, locale => locale, locale_len => locale_len);
@@ -401,10 +407,14 @@ fn boundary_releases_caught_payload_and_contains_destructor_panics() {
 fn native_package_profiles_and_bank() {
     use crate::package::*;
     let mut pkg = ptr::null_mut();
-    let mut info = PackageInfo::default();
-    info.size = size_of::<PackageInfo>() as u32;
-    let mut entry = Entry::default();
-    entry.size = size_of::<Entry>() as u32;
+    let mut info = PackageInfo {
+        size: size_of::<PackageInfo>() as u32,
+        ..Default::default()
+    };
+    let mut entry = Entry {
+        size: size_of::<Entry>() as u32,
+        ..Default::default()
+    };
     let mut icon = ptr::null_mut();
     let jad=format!("MIDlet-Name: Embedding Tests\nMIDlet-Vendor: Kilox Tests\nMIDlet-Version: 1.0\nMIDlet-Jar-URL: test.jar\nMIDlet-Jar-Size: {}\nMIDlet-Icon: /META-INF/MANIFEST.MF\n",JAR.len());
     let err = ptr::null_mut();

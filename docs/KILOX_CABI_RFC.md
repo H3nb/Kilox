@@ -2,6 +2,13 @@
 
 **Disetujui untuk SDK4B2**, termasuk pengecualian unsafe per item pada adapter. Acuan desain `11ee6688`.
 
+## Adendum SDK5B-Fix
+
+Tabel awal di bawah mendeskripsikan ABI 1.0. Untuk minor 1.1 gunakan
+[header](../crates/kilox-cabi/include/kilox.h) dan [panduan](native-sdk.md#preview-11).
+Semua layout lama dipertahankan. Kode status menentukan alur aplikasi.
+Pesan diagnostik tersanitasi dapat berubah. Mismatch ABI tetap tidak menyentuh output.
+
 ## Keputusan yang diminta
 
 | Pilihan yang diusulkan | Alasan | Biaya atau batas |

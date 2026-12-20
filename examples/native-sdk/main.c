@@ -9,7 +9,7 @@
 #define INIT(x) do { memset(&(x), 0, sizeof(x)); (x).struct_size = sizeof(x); } while (0)
 
 int main(void) {
-    CHECK(kilox_abi_version() == KILOX_ABI_VERSION);
+    CHECK((kilox_abi_version() >> 16) == (KILOX_ABI_VERSION >> 16) && kilox_abi_version() >= KILOX_ABI_VERSION);
     FILE *file = fopen("tests/fixtures/android-embedding.jar", "rb");
     CHECK(file && fseek(file, 0, SEEK_END) == 0);
     long size = ftell(file);

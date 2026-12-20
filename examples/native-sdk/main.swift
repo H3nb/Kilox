@@ -56,9 +56,10 @@ func exercise(directory: URL, features: UInt32, launch: UInt32) throws {
     cfg.width = 240
     cfg.height = 320
     cfg.midlet_number = 1
+    let required: UInt32 = launch <= 2 ? 0x00010000 : KILOX_ABI_VERSION
     var owner: OpaquePointer?
     jar.withUnsafeBytes { raw in
-        ok(kilox_engine_create(KILOX_ABI_VERSION, &cfg, raw.bindMemory(to: UInt8.self).baseAddress,
+        ok(kilox_engine_create(required, &cfg, raw.bindMemory(to: UInt8.self).baseAddress,
                                raw.count, nil, 0, &owner, nil))
     }
     guard let engine = owner else { fatalError("Missing handle") }
@@ -83,6 +84,21 @@ func exercise(directory: URL, features: UInt32, launch: UInt32) throws {
         }
     }
     let first = tick(engine)
+    #if KILOX_V11
+    if required >= 0x00010001 {
+        var screen = KiloxScreen()
+        screen.struct_size = UInt32(MemoryLayout<KiloxScreen>.stride)
+        var view: OpaquePointer?
+        ok(kilox_engine_ui(engine, &view, &screen))
+        precondition(screen.kind == KILOX_UI_CANVAS)
+        ok(kilox_ui_destroy(&view))
+        var batch: OpaquePointer?
+        var count = 0
+        ok(kilox_engine_drain_events(engine, &batch, &count))
+        precondition(count == 0)
+        ok(kilox_events_destroy(&batch))
+    }
+    #endif
     precondition(first.state == KILOX_STATE_ACTIVE && first.flags & KILOX_STEP_BOOTING == 0)
     pixel(engine, 130, 20, 0xff902000 | launch)
     pixel(engine, 20, 100, 0xff193049)

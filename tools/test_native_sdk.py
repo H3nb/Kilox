@@ -117,6 +117,8 @@ def verify(folder, env, minimal, release):
         shutil.copyfile(source, folder / source.name)
     shutil.copyfile(ROOT / "tests/fixtures/embedding-budget-48_0.jar", folder / "fixture.jar")
     shutil.copyfile(ROOT / "tests/fixtures/android-embedding.jar", folder / "records.jar")
+    for fixture in ("lcdui-form-command-48_0.jar", "lcdui-widgets-48_0.jar", "embedding-sine.sf2"):
+        shutil.copyfile(ROOT / "tests/fixtures" / fixture, folder / fixture)
     local = dict(env, LD_LIBRARY_PATH=str(folder), DYLD_LIBRARY_PATH=str(folder))
     symbols(folder, shared, local)
     oracle(folder, flags)

@@ -152,7 +152,69 @@ static void counter_reload(void) {
     persist("counter.rms",&image);
 }
 
+static void preview_ui(int editor) {
+    size_t n;
+    uint8_t *jar=read_bytes(editor?"lcdui-widgets-48_0.jar":"lcdui-form-command-48_0.jar",&n);
+    KiloxConfig c;
+    INIT(c);
+    c.width=120; c.height=120; c.midlet_number=1; c.flags=KILOX_PROFILE_NOKIA_TOUCH;
+    KiloxEngine *e=NULL;
+    CHECK(kilox_engine_create(KILOX_ABI_V1_0,&c,jar,n,NULL,0,&e,NULL)==KILOX_BAD_ARGUMENT);
+    OK(kilox_engine_create(KILOX_ABI_VERSION,&c,jar,n,NULL,0,&e,NULL));
+    free(jar);
+    KiloxStep s;
+    INIT(s);
+    OK(kilox_engine_advance(e,0,&s,NULL));
+    KiloxUi *ui=NULL;
+    KiloxScreen screen;
+    INIT(screen);
+    screen.struct_size--;
+    CHECK(kilox_engine_ui(e,&ui,&screen)==KILOX_STRUCT_TOO_SMALL && !ui);
+    screen.struct_size++;
+    OK(kilox_engine_ui(e,&ui,&screen));
+    if (editor) {
+        KiloxField field;
+        INIT(field);
+        OK(kilox_ui_field(ui,0,&field));
+        CHECK(screen.fields && field.initial_len==1 && field.initial[0]=='A');
+        uint64_t id;
+        OK(kilox_engine_open_text(e,ui,0,&id));
+        KiloxEvents *batch=NULL;
+        size_t count;
+        OK(kilox_engine_drain_events(e,&batch,&count));
+        KiloxEvent item;
+        INIT(item);
+        OK(kilox_events_get(batch,0,&item));
+        CHECK(count==1 && item.kind==KILOX_EVENT_TEXT_OPEN && item.request_id==id);
+        CHECK(kilox_engine_respond(e,batch,0,1)==KILOX_BAD_ARGUMENT);
+        CHECK(kilox_engine_submit_text(e,id+1,NULL,0,NULL)==KILOX_INVALID_STATE);
+        OK(kilox_engine_submit_text(e,id,(const uint8_t *)"New",3,NULL));
+        OK(kilox_engine_drain_events(e,&batch,&count));
+        OK(kilox_events_get(batch,0,&item));
+        CHECK(count==1 && item.kind==KILOX_EVENT_TEXT_CLOSE && item.request_id==id);
+        OK(kilox_events_destroy(&batch));
+        OK(kilox_ui_destroy(&ui));
+        OK(kilox_engine_ui(e,&ui,&screen));
+        OK(kilox_ui_field(ui,0,&field));
+        CHECK(field.initial_len==3 && !memcmp(field.initial,"New",3));
+    } else {
+        KiloxCommand cmd;
+        INIT(cmd);
+        OK(kilox_ui_command(ui,0,&cmd));
+        CHECK(screen.kind==KILOX_UI_FORM && cmd.label_len==5 && !memcmp(cmd.label,"Apply",5));
+        OK(kilox_engine_activate(e,ui,0,NULL));
+        OK(kilox_engine_advance(e,0,&s,NULL));
+        CHECK(kilox_engine_activate(e,ui,0,NULL)==KILOX_INVALID_STATE);
+    }
+    OK(kilox_engine_pointer(e,1,3,4,KILOX_POINTER_PRESS));
+    OK(kilox_engine_pointer(e,1,3,4,KILOX_POINTER_RELEASE));
+    OK(kilox_ui_destroy(&ui));
+    OK(kilox_engine_destroy(&e));
+}
+
 static KiloxEngine *prepare(void) {
+    preview_ui(0);
+    preview_ui(1);
     CHECK(kilox_abi_version()==KILOX_ABI_VERSION);
     size_t n;
     uint8_t *jar=read_bytes("fixture.jar",&n);
@@ -175,6 +237,32 @@ static KiloxEngine *prepare(void) {
     CHECK(kilox_engine_create(KILOX_ABI_VERSION,&c,NULL,n,NULL,0,&e,err)==KILOX_BAD_ARGUMENT);
     CHECK(kilox_engine_create(KILOX_ABI_VERSION,&c,jar,n,NULL,1,&e,err)==KILOX_BAD_ARGUMENT);
     CHECK(kilox_engine_create(KILOX_ABI_VERSION,&c,jar,n,NULL,0,NULL,err)==KILOX_BAD_ARGUMENT);
+    KiloxPackage *pkg=NULL;
+    KiloxPackageInfo info;
+    INIT(info);
+    OK(kilox_package_inspect(jar,n,NULL,0,&pkg,&info,err));
+    CHECK(info.count==2 && info.name_len==15 && !memcmp(info.name,"Embedding Tests",15));
+    KiloxEntry entry;
+    INIT(entry);
+    OK(kilox_package_entry(pkg,2,&entry));
+    CHECK(entry.number==2 && entry.class_name_len==strlen("EmbeddingBudgetFaultMidlet"));
+    KiloxBlob *icon=NULL;
+    OK(kilox_package_icon(pkg,jar,n,1,16,&icon,err));
+    CHECK(!icon);
+    OK(kilox_package_destroy(&pkg));
+    OK(kilox_engine_create(KILOX_ABI_V1_0,&c,jar,n,NULL,0,&e,err));
+    CHECK(kilox_engine_pointer(e,1,3,4,KILOX_POINTER_PRESS)==KILOX_UNSUPPORTED);
+    CHECK(kilox_engine_pointer(e,-1,3,4,KILOX_POINTER_PRESS)==KILOX_UNSUPPORTED);
+    OK(kilox_engine_destroy(&e));
+    OK(kilox_engine_create(KILOX_ABI_VERSION,&c,jar,n,NULL,0,&e,err));
+    size_t bank_size;
+    uint8_t *sf2=read_bytes("embedding-sine.sf2",&bank_size);
+    OK(kilox_engine_set_sound_bank(e,sf2,bank_size,err));
+    CHECK(kilox_engine_set_sound_bank(e,sf2,2,err)==KILOX_AUDIO);
+    CHECK(err->message_len>5 && !err->message[err->message_len]);
+    OK(kilox_engine_set_sound_bank(e,NULL,0,err));
+    free(sf2);
+    OK(kilox_engine_destroy(&e));
     c.flags=0x80000000u;
     CHECK(kilox_engine_create(KILOX_ABI_VERSION,&c,jar,n,NULL,0,&e,err)==KILOX_BAD_ARGUMENT);
     c.flags=0;

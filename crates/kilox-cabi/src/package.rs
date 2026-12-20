@@ -8,25 +8,25 @@ type Package = Handle<kilox_ffi::KiloxPackage>;
 pub(super) struct PackageInfo {
     pub size: u32,
     pub count: u32,
-    name: *const u8,
-    name_len: usize,
-    vendor: *const u8,
-    vendor_len: usize,
-    version: *const u8,
-    version_len: usize,
-    digest: *const u8,
+    pub name: *const u8,
+    pub name_len: usize,
+    pub vendor: *const u8,
+    pub vendor_len: usize,
+    pub version: *const u8,
+    pub version_len: usize,
+    pub digest: *const u8,
 }
 #[repr(C)]
 #[derive(Default)]
 pub(super) struct Entry {
     pub size: u32,
     pub number: u32,
-    name: *const u8,
-    name_len: usize,
+    pub name: *const u8,
+    pub name_len: usize,
     pub class_name: *const u8,
     pub class_name_len: usize,
-    icon: *const u8,
-    icon_len: usize,
+    pub icon: *const u8,
+    pub icon_len: usize,
 }
 
 // SAFETY: immutable input slices and separate initialized writable outputs.

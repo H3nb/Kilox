@@ -128,11 +128,11 @@ pub(super) unsafe extern "C" fn kilox_engine_pointer(
     unsafe {
         Engine::run(p, |e| {
             let touch = e.capabilities().device_profile == kilox_ffi::DeviceProfile::NokiaTouch;
-            if id < 0 {
-                return Err(BAD_ARGUMENT.into());
-            }
             if id != 0 && !touch {
                 return Err(UNSUPPORTED.into());
+            }
+            if id < 0 {
+                return Err(BAD_ARGUMENT.into());
             }
             let a = match action {
                 1 => PointerAction::Pressed,
