@@ -9,6 +9,7 @@ for status values, units and safety obligations.
 ```sh
 cargo rustc --locked -p kilox-cabi --release -- --print native-static-libs
 python tools/verify.py --only native
+python tools/test_native_sdk.py --release
 ```
 
 The build emits both library kinds under the Cargo release directory. For

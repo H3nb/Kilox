@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Build native artifacts in isolation and consume copies outside the workspace."""
+import argparse
 import os
 from pathlib import Path
 import re
@@ -92,18 +93,20 @@ def consume(folder, env, minimal, static, cpp, library, libs):
     run([folder / name], folder, env)
 
 
-def verify(folder, env, minimal):
+def verify(folder, env, minimal, release):
     flags = ["--locked", "-p", "kilox-cabi"]
     if minimal:
         flags.append("--no-default-features")
     tree = run(["cargo", "tree", *flags, "-e", "features"], capture=True)
     if 'feature "workbench"' in tree:
         raise RuntimeError("Workbench leaked into adapter")
+    if release:
+        flags.append("--release")
     log = run(["cargo", "rustc", *flags, "--", "--print", "native-static-libs"], capture=True)
     libs = re.search(r"native-static-libs: (.*)", log)
     if not libs:
         raise RuntimeError(log)
-    artifacts = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / "debug"
+    artifacts = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / ("release" if release else "debug")
     shared = "kilox_cabi.dll" if WIN else "libkilox_cabi." + ("dylib" if MAC else "so")
     archive = "kilox_cabi.lib" if WIN else "libkilox_cabi.a"
     dynamic = "kilox_cabi.dll.lib" if WIN else shared
@@ -125,7 +128,10 @@ def verify(folder, env, minimal):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--release", action="store_true", help="exercise optimized artifacts")
+    options = parser.parse_args()
     environment = compiler_env()
     for lean in (False, True):
         with tempfile.TemporaryDirectory(prefix="kilox-native-") as directory:
-            verify(Path(directory), environment, lean)
+            verify(Path(directory), environment, lean, options.release)
