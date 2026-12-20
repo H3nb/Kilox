@@ -49,7 +49,7 @@ impl From<SurfaceError> for WindowError {
 }
 
 pub(super) fn run(
-    runtime: &mut DesktopSession,
+    session: &mut DesktopSession,
     config: &RunConfig,
     log: &mut RuntimeLog,
     clock_ms: i64,
@@ -65,8 +65,8 @@ pub(super) fn run(
     let mut app = App {
         config,
         log,
-        _audio: DesktopAudio::start(config, &mut runtime.engine).map_err(WindowError::Audio)?,
-        runtime,
+        _audio: DesktopAudio::start(config, &mut session.engine).map_err(WindowError::Audio)?,
+        session,
         window: None,
         error: None,
         title: format!("Kilox - {title_base}"),
@@ -90,7 +90,7 @@ pub(super) fn run(
         .map_err(WindowError::EventLoop)?;
     if let (Some(path), Some(rec)) = (&config.record_path, app.recorder) {
         let hash = app
-            .runtime
+            .session
             .engine
             .read_cpu_surface()
             .map_err(|e| WindowError::Guest(format!("frame readback failed: {e:?}")))?

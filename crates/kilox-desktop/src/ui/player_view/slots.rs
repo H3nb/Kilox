@@ -50,7 +50,6 @@ impl ActivePlayer {
         match self.session.restore_snapshot_bytes(&bytes) {
             Ok(()) => {
                 self.fault_banner = None;
-                self.screen_dirty = true;
                 self.after_restore();
                 self.status_toast = Some(format!("Loaded Slot {slot}"));
             }

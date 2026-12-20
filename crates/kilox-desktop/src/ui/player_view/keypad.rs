@@ -181,13 +181,14 @@ impl ActivePlayer {
     }
 
     pub(super) fn sync_screen_texture(&mut self, ctx: &egui::Context, nearest: bool) {
-        if !self.screen_dirty
+        let generation = self.session.engine.frame_generation();
+        if self.uploaded_generation == Some(generation)
             && self.screen_texture.is_some()
             && self.last_texture_filter == nearest
         {
             return;
         }
-        let Some(surface) = self.session.runtime().session().presented_surface() else {
+        let Some(surface) = self.session.engine.framebuffer_surface() else {
             return;
         };
         let (w, h) = surface.dimensions();
@@ -214,7 +215,7 @@ impl ActivePlayer {
                 self.screen_texture = Some(ctx.load_texture("midlet_screen", image, opts));
             }
         }
-        self.screen_dirty = false;
+        self.uploaded_generation = Some(generation);
         self.last_texture_filter = nearest;
     }
 }

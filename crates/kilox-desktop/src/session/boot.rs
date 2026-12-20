@@ -9,8 +9,9 @@ use std::{
 };
 
 use kilox::archive::{ArchiveLimits, PackageArchive};
-use kilox::execution::midp::*;
+
 use kilox::execution::SchedulerRunStop;
+#[cfg(any(feature = "wgpu", test))]
 use kilox::session::MidletRuntime;
 #[cfg(any(feature = "wgpu", test))]
 use kilox::{execution::MAX_RUN_STEPS, session::MidletState};
@@ -269,12 +270,10 @@ pub fn drive_runtime_frame_budgeted(
     }
 }
 
-pub fn visible_command_labels(runtime: &MidletRuntime) -> Vec<String> {
-    runtime
-        .session()
-        .scheduler()
-        .visible_commands()
-        .map(|cmd| String::from_utf16_lossy(cmd.short_label))
+pub fn visible_command_labels(engine: &KiloxEngine) -> Vec<String> {
+    engine
+        .visible_command_labels()
+        .map(String::from_utf16_lossy)
         .collect()
 }
 

@@ -152,3 +152,27 @@ fn toolbar_exposes_actions_at_normal_and_narrow_widths() {
         }
     }
 }
+
+#[test]
+fn texture_upload_tracks_publication_and_filter_changes() {
+    let (mut player, _) = test_player();
+    let ctx = egui::Context::default();
+    let upload = |player: &mut ActivePlayer, nearest| {
+        let output = ctx.run_ui(Default::default(), |ui| {
+            player.sync_screen_texture(ui.ctx(), nearest)
+        });
+        let texture = player.screen_texture.as_ref().unwrap().id();
+        output
+            .textures_delta
+            .set
+            .iter()
+            .any(|(id, _)| *id == texture)
+    };
+    assert!(upload(&mut player, true));
+    assert!(!upload(&mut player, true));
+    assert!(upload(&mut player, false));
+    player.session.save_quick_checkpoint().unwrap();
+    player.session.restore_quick_checkpoint().unwrap();
+    assert!(upload(&mut player, false));
+    assert!(!upload(&mut player, false));
+}

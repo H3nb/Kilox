@@ -57,7 +57,7 @@ pub(super) struct ActivePlayer {
     pub resident_texture: Option<(egui::TextureId, (u32, u32))>,
     pub last_viewport_height_px: u32,
     pub(super) screen_texture: Option<egui::TextureHandle>,
-    pub(super) screen_dirty: bool,
+    pub(super) uploaded_generation: Option<u64>,
     pub(super) last_texture_filter: bool,
     pub last_frame_steps: u64,
     pub last_frame_vm_ms: f32,
@@ -153,7 +153,7 @@ impl ActivePlayer {
             resident_texture: None,
             last_viewport_height_px: 0,
             screen_texture: None,
-            screen_dirty: true,
+            uploaded_generation: None,
             last_texture_filter: true,
             last_frame_steps: 0,
             last_frame_vm_ms: 0.0,
@@ -196,10 +196,6 @@ impl ActivePlayer {
         self.session.enqueue_pointer(event);
     }
 
-    pub(super) fn mark_screen_dirty(&mut self) {
-        self.screen_dirty = true;
-    }
-
     pub(super) fn toggle_pause(&mut self) {
         self.paused = !self.paused;
         if self.paused {
@@ -229,14 +225,8 @@ impl ActivePlayer {
         if self.resident_texture.is_none() {
             self.sync_screen_texture(ui.ctx(), prefs.nearest_filter);
         }
-        let logical_dims = self
-            .session
-            .runtime()
-            .session()
-            .presented_surface()
-            .map(|s| s.dimensions())
-            .unwrap_or((self.config.width, self.config.height));
-        let commands = visible_command_labels(self.session.runtime());
+        let logical_dims = self.session.engine.logical_size();
+        let commands = visible_command_labels(&self.session.engine);
 
         let inline = prefs.show_keypad && !compact;
         ui.horizontal_top(|ui| {

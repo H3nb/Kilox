@@ -244,7 +244,7 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
                     non_black_pixels: non_black,
                     frame_hash: hash,
                     display_class,
-                    visible_commands: visible_command_labels(session.runtime()),
+                    visible_commands: visible_command_labels(&session.engine),
                     executed_steps: scheduler.executed_steps(),
                     object_count: scheduler.object_count(),
                 });

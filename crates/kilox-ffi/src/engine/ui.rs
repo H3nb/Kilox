@@ -36,6 +36,16 @@ pub struct UiSnapshot {
 }
 
 impl KiloxEngine {
+    /// Borrow short UTF-16 labels in activation order without constructing
+    /// a full snapshot when polling a host window title or softkey bar.
+    pub fn visible_command_labels(&self) -> impl Iterator<Item = &[u16]> {
+        self.runtime
+            .session()
+            .scheduler()
+            .visible_commands()
+            .map(|cmd| cmd.short_label)
+    }
+
     /// Copies foreground metadata on demand in the runtime's command order.
     pub fn ui_snapshot(&self) -> UiSnapshot {
         let s = self.runtime.session().scheduler();

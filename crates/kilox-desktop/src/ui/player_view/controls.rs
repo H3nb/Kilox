@@ -330,7 +330,6 @@ impl ActivePlayer {
             Ok(steps) => {
                 self.last_frame_steps = steps;
                 self.last_frame_vm_ms = start.elapsed().as_secs_f32() * 1000.0;
-                self.screen_dirty = true;
             }
             Err(err) => {
                 let msg = crate::session::format_runtime_error(

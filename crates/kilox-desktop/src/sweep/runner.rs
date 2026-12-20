@@ -506,7 +506,7 @@ fn run_guest(
         first_non_black_tick: frames.first_non_black_tick,
         frame_changes: frames.changes,
         frame_hash: frames.hash,
-        visible_commands: visible_command_labels(session.runtime()),
+        visible_commands: visible_command_labels(&session.engine),
         error_summary,
         exception_class,
         top_frame,

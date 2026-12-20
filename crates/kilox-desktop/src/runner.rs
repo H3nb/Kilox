@@ -191,7 +191,7 @@ fn run_smoke(
     let (w, h) = surface.dimensions();
     let non_black = count_non_black_pixels(surface);
     let frame_hash = surface_frame_hash(surface);
-    let commands = visible_command_labels(session.runtime());
+    let commands = visible_command_labels(&session.engine);
     println!(
         "Smoke run complete: ticks={completed}, state={:?}, screen={w}x{h}, non_black_pixels={non_black}/{}, hash=0x{frame_hash:016x}, commands={commands:?}",
         session.runtime().state(),

@@ -137,7 +137,6 @@ impl GuiController for KiloxGuiApp {
             Ok(steps) => {
                 player.last_frame_steps = steps;
                 player.last_frame_vm_ms = vm_start.elapsed().as_secs_f32() * 1000.0;
-                player.mark_screen_dirty();
             }
             Err(err) => {
                 let msg = format_runtime_error(
@@ -309,7 +308,6 @@ impl GuiController for KiloxGuiApp {
                         Ok(true) => {
                             player.after_restore();
                             player.fault_banner = None;
-                            player.mark_screen_dirty();
                             let now = Instant::now();
                             self.last_vm_tick = now;
                             self.next_vm_frame = now;
