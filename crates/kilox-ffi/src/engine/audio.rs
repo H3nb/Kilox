@@ -55,7 +55,17 @@ impl KiloxEngine {
     /// Existing MIDI keys retrigger. With no bank, MIDI resumes on a later sync.
     pub fn set_sound_bank(&mut self, bank: Option<SoundBank>) -> Result<(), FfiError> {
         self.flush_audio_failures()?;
-        self.mixer.set_sound_bank(bank).map_err(FfiError::Audio)
+        if bank.is_some() {
+            return self.mixer.set_sound_bank(bank).map_err(FfiError::Audio);
+        }
+        let delivered = self.mixer.remove_sound_bank();
+        self.runtime.acknowledge_midi_delivery(|player| {
+            delivered
+                .iter()
+                .find(|(id, _)| *id == player.logical_id())
+                .map_or(0, |(_, seq)| *seq)
+        });
+        Ok(())
     }
 
     /// Renders interleaved stereo `i16` PCM audio into `out_interleaved_stereo`.

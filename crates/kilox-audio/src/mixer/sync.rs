@@ -49,23 +49,27 @@ pub(crate) fn set_midi_config(state: &Mutex<MixerState>, config: MidiSynthConfig
     lock_unpoisoned(state).midi_config = config;
 }
 
+// Detach and capture final delivery at the same mixer boundary. A device
+// pull between the previous host sync and removal may have consumed messages.
+pub(crate) fn remove_bank(state: &Mutex<MixerState>) -> Vec<(u64, u64)> {
+    let mut g = lock_unpoisoned(state);
+    let midi = std::mem::take(&mut g.midi);
+    let paused = std::mem::take(&mut g.paused_midi);
+    let live = std::mem::take(&mut g.live_midi);
+    drop(g);
+    midi.iter()
+        .chain(&paused)
+        .map(|v| (v.handle, v.sequencer.live_messages.delivered_seq))
+        .chain(live.iter().map(|v| (v.handle, v.messages.delivered_seq)))
+        .collect()
+}
+
 // The caller owns &mut AudioMixer. Renderers may move playback forward
 // during preparation, but cannot change the number of staged instruments.
 pub(crate) fn replace_bank(
     state: &Mutex<MixerState>,
-    bank: Option<&SoundBank>,
+    bank: &SoundBank,
 ) -> Result<(), crate::AudioError> {
-    let Some(bank) = bank else {
-        let mut guard = lock_unpoisoned(state);
-        let removed = (
-            std::mem::take(&mut guard.midi),
-            std::mem::take(&mut guard.paused_midi),
-            std::mem::take(&mut guard.live_midi),
-        );
-        drop(guard);
-        drop(removed);
-        return Ok(());
-    };
     let (count, settings) = {
         let g = lock_unpoisoned(state);
         (

@@ -75,8 +75,20 @@ impl AudioMixer {
     /// current sequence position. Release tails and effects are discarded.
     /// Removal drops MIDI voices. Reselecting a bank starts at the next sync.
     pub fn set_sound_bank(&mut self, bank: Option<SoundBank>) -> Result<(), AudioError> {
-        mixer::replace_bank(&self.state, bank.as_ref())?;
-        self.sound_bank = bank;
+        if let Some(bank) = bank {
+            mixer::replace_bank(&self.state, &bank)?;
+            self.sound_bank = Some(bank);
+        } else {
+            self.remove_sound_bank();
+        }
         Ok(())
+    }
+
+    /// Remove MIDI voices and return each player's final delivered sequence.
+    /// Use this when the host keeps a queue of unacknowledged live messages.
+    pub fn remove_sound_bank(&mut self) -> Vec<(u64, u64)> {
+        let delivered = mixer::remove_bank(&self.state);
+        self.sound_bank = None;
+        delivered
     }
 }

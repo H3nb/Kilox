@@ -72,7 +72,7 @@ fn bank_swap_revoices_held_live_keys_preserving_queue_and_controllers() {
     mixer.set_sound_bank(Some(bank(false))).unwrap();
     assert!(!audible());
     assert_eq!(mixer.delivered_midi_sequence(7), 261);
-    mixer.set_sound_bank(None).unwrap();
+    assert_eq!(mixer.remove_sound_bank(), [(7, 261)]);
     assert!(!audible());
 }
 
