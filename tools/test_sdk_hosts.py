@@ -72,11 +72,16 @@ def check_archive(archive, header, simulator, llvm):
     if not expected or sorted(actual) != sorted(expected):
         raise RuntimeError(f"Wrong or duplicate SDK exports in {archive}")
     objects = subprocess.check_output([objdump, "--macho", "--private-headers", archive], text=True)
+    validate_platform(objects, simulator)
+    print("ARM64 archive verified", archive, len(actual), "exports", flush=True)
+
+
+def validate_platform(objects, simulator):
+    cpus = set(re.findall(r"^MH_MAGIC(?:_64)?\s+(\S+)", objects, re.M))
     is_sim = bool(re.search(r"platform\s+iossimulator\b", objects, re.I))
     is_device = "LC_VERSION_MIN_IPHONEOS" in objects or bool(re.search(r"platform\s+ios\b", objects, re.I))
-    if "ARM64" not in objects or is_sim != simulator or is_device == simulator:
-        raise RuntimeError(f"Unexpected Mach-O platform in {archive}")
-    print("ARM64 archive verified", archive, len(actual), "exports", flush=True)
+    if cpus != {"ARM64"} or is_sim != simulator or is_device == simulator:
+        raise RuntimeError("Unexpected Mach-O CPU or device/simulator platform")
 
 
 def ios(folder, variant, features, llvm, udid):
@@ -127,6 +132,8 @@ def main():
         parser.error("--simulator requires --host ios on macOS")
     if args.host == "ios" and args.packages:
         parser.error("SDK5A archives do not include Apple libraries")
+    if args.llvm_bin and args.host != "ios":
+        parser.error("--llvm-bin checks Apple archives only")
     if args.host != "ios" and os.name != "nt":
         parser.error("Windows DLL probes require Windows")
     env = compiler_env() if args.host in ("swift", "both") else os.environ
@@ -143,8 +150,12 @@ def main():
             if args.host != "csharp":
                 hosts.append([swift_windows(folder, env), folder])
             for launch, host in enumerate(hosts * 2, start=1):
-                subprocess.run([*host, str(features), str(launch)], cwd=folder, env=env,
-                               check=True, timeout=30)
+                result = subprocess.check_output([*host, str(features), str(launch)], cwd=folder,
+                                                 env=env, text=True, timeout=30)
+                language = "Swift" if host[0].stem == "SwiftHost" else "C#"
+                if result.strip() != f"PASS {language} features={features} launch={launch}":
+                    raise RuntimeError(f"Missing host completion evidence: {result}")
+                print(result.strip())
 
 
 if __name__ == "__main__":

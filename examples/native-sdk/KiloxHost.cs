@@ -130,6 +130,8 @@ static class KiloxHost
             if (launch > 1) {
                 var bytes = File.ReadAllBytes("records.rms");
                 Ok(kilox_engine_import_rms(e, bytes, (UIntPtr)bytes.Length, IntPtr.Zero));
+                Check(kilox_engine_import_rms(e, bytes, (UIntPtr)(bytes.Length - 1), IntPtr.Zero) != 0,
+                      "Truncated RMS accepted");
             }
             var first = Tick(e);
             Check(first.state == 2 && (first.flags & 1) == 0, "Fixture startup");

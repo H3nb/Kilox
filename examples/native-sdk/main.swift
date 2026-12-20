@@ -76,7 +76,10 @@ func exercise(directory: URL, features: UInt32, launch: UInt32) throws {
     if launch > 1 {
         let rms = try Data(contentsOf: records)
         rms.withUnsafeBytes { raw in
-            ok(kilox_engine_import_rms(engine, raw.bindMemory(to: UInt8.self).baseAddress, raw.count, nil))
+            let bytes = raw.bindMemory(to: UInt8.self)
+            ok(kilox_engine_import_rms(engine, bytes.baseAddress, bytes.count, nil))
+            let truncated = kilox_engine_import_rms(engine, bytes.baseAddress, bytes.count - 1, nil)
+            precondition(truncated != KILOX_OK, "Truncated RMS accepted")
         }
     }
     let first = tick(engine)
