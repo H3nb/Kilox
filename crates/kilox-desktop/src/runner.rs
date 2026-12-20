@@ -162,7 +162,8 @@ fn run_smoke(
     let frame_nanos = 1_000_000_000u64 / u64::from(config.fps);
     for tick in 0..ticks {
         if let Some(rep) = &mut replayer {
-            rep.apply_tick(tick, session);
+            rep.apply_tick(tick, session)
+                .map_err(|err| format!("replay input rejected at tick {tick} ({err:?})"))?;
         }
         session
             .drive_detailed(frame_nanos, config.step_budget, tick)

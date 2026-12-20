@@ -3,6 +3,7 @@
 //! labels, save-state slots, speed control, frame-stepping, and screenshot export.
 
 mod controls;
+mod editor;
 mod keypad;
 
 use std::collections::BTreeMap;
@@ -66,6 +67,7 @@ pub(super) struct ActivePlayer {
     notice: Option<(String, std::time::Instant)>,
     floating_pad: bool,
     pub watch_manager: WatchManager,
+    editor: Option<(kilox::session::TextInput, String)>,
     pub recorder: Option<InputRecorder>,
     pub replayer: Option<InputReplayer>,
     pub(super) editing_config: Option<GameProfileConfig>,
@@ -75,7 +77,7 @@ impl ActivePlayer {
     /// Both continuous play and a paused single step advance the same timeline.
     pub(super) fn step_replay_frame(&mut self) -> Result<u64, kilox::session::MidletError> {
         if let Some(rep) = &mut self.replayer {
-            rep.apply_next_tick(&mut self.session);
+            rep.apply_next_tick(&mut self.session)?;
         }
         let steps = self.session.step_replay_frame(self.fps, self.step_budget)?;
         if let Some(rec) = &mut self.recorder {
@@ -161,6 +163,7 @@ impl ActivePlayer {
             recorder: None,
             replayer: None,
             editing_config: None,
+            editor: None,
         }
     }
 
@@ -268,6 +271,7 @@ impl ActivePlayer {
         let mut action = self.show_toolbar(ui, prefs, compact);
         self.show_save_slots(ui.ctx());
         self.show_status_banner(ui);
+        self.text_editor(ui);
 
         ui.separator();
 

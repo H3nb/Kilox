@@ -201,7 +201,8 @@ pub fn run_diagnose(config: &DiagnoseConfig) -> Result<DiagnosisReport, String> 
         }
         config.input_macro.apply_tick(tick, &mut session);
         if let Some(rep) = &mut replayer {
-            rep.apply_tick(tick, &mut session);
+            rep.apply_tick(tick, &mut session)
+                .map_err(|err| format!("replay input rejected at tick {tick} ({err:?})"))?;
         }
         match session.drive_detailed(frame_nanos, config.step_budget, tick) {
             Ok(stop) => {

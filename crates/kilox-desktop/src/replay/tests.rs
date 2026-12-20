@@ -210,8 +210,8 @@ fn replay_dispatches_input_only_when_due_in_stable_order() {
     input.save(&path).unwrap();
     let mut player = InputReplayer::new(InputRecording::load(&path).unwrap());
     fs::remove_file(path).unwrap();
-    assert_eq!(player.apply_tick(0, &mut session), 0);
-    assert_eq!(player.apply_tick(1, &mut session), 2);
+    assert_eq!(player.apply_tick(0, &mut session).unwrap(), 0);
+    assert_eq!(player.apply_tick(1, &mut session).unwrap(), 2);
     assert_eq!(
         session
             .runtime()
@@ -222,8 +222,8 @@ fn replay_dispatches_input_only_when_due_in_stable_order() {
             .key,
         KeyInput::Pressed(-5)
     );
-    assert_eq!(player.apply_tick(1, &mut session), 0);
-    assert_eq!(player.apply_tick(2, &mut session), 1);
+    assert_eq!(player.apply_tick(1, &mut session).unwrap(), 0);
+    assert_eq!(player.apply_tick(2, &mut session).unwrap(), 1);
 }
 
 #[test]
@@ -275,4 +275,101 @@ fn replay_requires_the_same_initial_save_and_rejects_an_unavailable_slot() {
 fn replay_smoke_reports_failed_start_instead_of_clean_exit() {
     let cfg = config("midlet-faults.jar", &["--class", "MidletStartFaultProof"]);
     assert!(runner::run(&cfg).unwrap_err().contains("startApp"));
+}
+
+fn widget_session() -> DesktopSession {
+    let rt = kilox::session::MidletRuntime::new_from_package_with_heap_profile(
+        include_bytes!("../../../../tests/fixtures/lcdui-widgets-48_0.jar"),
+        None,
+        1,
+        kilox::surface::Surface::new(120, 120, 0xffffffff).unwrap(),
+        kilox::session::MidletHeapProfile::Large,
+    )
+    .unwrap();
+    let mut session = DesktopSession::from_runtime(rt, false);
+    session.boot_detailed(100_000, 12345).unwrap();
+    session
+}
+
+#[test]
+fn native_text_replays_in_fresh_process() {
+    const CHILD: &str = "KILOX_TEST_TEXT_REPLAY";
+    let mut session = widget_session();
+    if let Some(path) = std::env::var_os(CHILD) {
+        let rec = InputRecording::load(Path::new(&path)).unwrap();
+        let mut rep = InputReplayer::new(rec);
+        assert_eq!(rep.apply_tick(0, &mut session).unwrap(), 3);
+        session.drive_detailed(16_000_000, 100_000, 0).unwrap();
+        assert_eq!(
+            session
+                .runtime()
+                .text_input(0)
+                .unwrap()
+                .initial_text
+                .as_deref(),
+            Some("日🚀B")
+        );
+        let snap = session.save_snapshot_bytes().unwrap();
+        assert!(snap == fs::read(Path::new(&path).with_extension("state")).unwrap());
+        println!("text replay matched");
+        return;
+    }
+    let mut rec = InputRecorder::new(example());
+    for value in ["one", "日🚀"] {
+        let target = session.runtime().text_input(0).unwrap();
+        commit_editor(&mut session, Some(&mut rec), &target, value).unwrap();
+    }
+    let key = KeyInput::Pressed(66);
+    session.enqueue_key(key);
+    rec.record_key(key);
+    session.drive_detailed(16_000_000, 100_000, 0).unwrap();
+    rec.advance_tick();
+    let path = std::env::temp_dir().join(format!("kilox-text-{}.json", std::process::id()));
+    rec.finish(None).save(&path).unwrap();
+    fs::write(
+        path.with_extension("state"),
+        session.save_snapshot_bytes().unwrap(),
+    )
+    .unwrap();
+    let result = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["native_text_replays_in_fresh_process", "--nocapture"])
+        .env(CHILD, &path)
+        .output()
+        .unwrap();
+    fs::remove_file(path.with_extension("state")).unwrap();
+    fs::remove_file(path).unwrap();
+    assert!(
+        result.status.success()
+            && String::from_utf8_lossy(&result.stdout).contains("text replay matched"),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn password_edit_marks_recording_unplayable_without_value() {
+    use kilox::execution::midp::*;
+    let mut session = widget_session();
+    let slot = session
+        .runtime()
+        .session()
+        .scheduler()
+        .visible_commands()
+        .position(|c| String::from_utf16_lossy(c.short_label) == "Mask")
+        .unwrap();
+    assert!(session.activate_softkey(slot));
+    session.drive_detailed(16_000_000, 100_000, 0).unwrap();
+    let t = session.runtime().text_input(0).unwrap();
+    assert!(t.sensitive() && t.initial_text.is_none());
+    let mut rec = InputRecorder::new(example());
+    commit_editor(&mut session, Some(&mut rec), &t, "s3cret").unwrap();
+    rec.advance_tick();
+    let rec = rec.finish(None);
+    assert!(!format!("{rec:?}").contains("s3cret"));
+    let path = std::env::temp_dir().join(format!("kilox-mask-{}.json", std::process::id()));
+    rec.save(&path).unwrap();
+    assert!(!fs::read_to_string(&path).unwrap().contains("s3cret"));
+    assert!(InputRecording::load(&path)
+        .unwrap_err()
+        .contains("sensitive text"));
+    fs::remove_file(path).unwrap();
 }

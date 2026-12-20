@@ -41,10 +41,41 @@ pub struct RecordedInputEvent {
     pub kind: RecordedEventKind,
 }
 
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecordedText(String);
+impl std::fmt::Debug for RecordedText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<text>")
+    }
+}
+
+#[cfg(any(feature = "gui", test))]
+pub fn commit_editor(
+    session: &mut DesktopSession,
+    recorder: Option<&mut InputRecorder>,
+    target: &kilox::session::TextInput,
+    value: &str,
+) -> Result<(), kilox::session::MidletError> {
+    session.runtime_mut().submit_text(target, value)?;
+    if let Some(rec) = recorder {
+        rec.record(if target.sensitive() {
+            RecordedEventKind::SensitiveTextOmitted
+        } else {
+            RecordedEventKind::TextInput {
+                slot: target.slot,
+                text: RecordedText(value.to_owned()),
+            }
+        });
+    }
+    Ok(())
+}
+
 /// Concrete MIDP input action recorded on a tick.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum RecordedEventKind {
+    TextInput { slot: usize, text: RecordedText },
+    SensitiveTextOmitted,
     KeyPress { code: i32 },
     KeyRelease { code: i32 },
     KeyRepeat { code: i32 },
@@ -74,6 +105,15 @@ impl InputRecording {
         }
         if recording.width == 0 || recording.height == 0 || recording.fps == 0 {
             return Err("invalid replay dimensions or FPS".to_owned());
+        }
+        if recording
+            .events
+            .iter()
+            .any(|e| matches!(e.kind, RecordedEventKind::SensitiveTextOmitted))
+        {
+            return Err(
+                "cannot replay this recording because sensitive text was omitted".to_owned(),
+            );
         }
         // Preserve author event order within each tick while ensuring monotonic tick ordering.
         recording.events.sort_by_key(|event| event.tick);
@@ -182,7 +222,11 @@ impl InputReplayer {
     }
 
     /// Dispatches all recorded events scheduled for `tick` in original order.
-    pub fn apply_tick(&mut self, tick: u32, session: &mut DesktopSession) -> usize {
+    pub fn apply_tick(
+        &mut self,
+        tick: u32,
+        session: &mut DesktopSession,
+    ) -> Result<usize, kilox::session::MidletError> {
         while self.cursor < self.recording.events.len()
             && self.recording.events[self.cursor].tick < tick
         {
@@ -192,17 +236,20 @@ impl InputReplayer {
         while self.cursor < self.recording.events.len()
             && self.recording.events[self.cursor].tick == tick
         {
-            dispatch_event(&self.recording.events[self.cursor].kind, session);
+            dispatch_event(&self.recording.events[self.cursor].kind, session)?;
             self.cursor += 1;
             dispatched += 1;
         }
         self.current_tick = tick.saturating_add(1);
-        dispatched
+        Ok(dispatched)
     }
 
     /// Applies events for the internal `current_tick` and advances by 1 tick.
     #[cfg(feature = "gui")]
-    pub fn apply_next_tick(&mut self, session: &mut DesktopSession) -> usize {
+    pub fn apply_next_tick(
+        &mut self,
+        session: &mut DesktopSession,
+    ) -> Result<usize, kilox::session::MidletError> {
         let tick = self.current_tick;
         self.apply_tick(tick, session)
     }
@@ -219,8 +266,21 @@ impl InputReplayer {
     }
 }
 
-fn dispatch_event(kind: &RecordedEventKind, session: &mut DesktopSession) {
+fn dispatch_event(
+    kind: &RecordedEventKind,
+    session: &mut DesktopSession,
+) -> Result<(), kilox::session::MidletError> {
+    use kilox::session::MidletError;
     match *kind {
+        RecordedEventKind::SensitiveTextOmitted => return Err(MidletError::InvalidState),
+        RecordedEventKind::TextInput { slot, ref text } => {
+            let target = session
+                .runtime()
+                .text_input(slot)
+                .filter(|t| !t.sensitive())
+                .ok_or(MidletError::InvalidState)?;
+            session.runtime_mut().submit_text(&target, &text.0)?;
+        }
         RecordedEventKind::KeyPress { code } => {
             session.enqueue_key(KeyInput::Pressed(code));
         }
@@ -248,6 +308,7 @@ fn dispatch_event(kind: &RecordedEventKind, session: &mut DesktopSession) {
             session.enqueue_pointer(PointerInput::Released(Point { x, y }));
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]
