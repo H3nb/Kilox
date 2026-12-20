@@ -68,3 +68,15 @@ impl Channels {
         }
     }
 }
+
+use crate::{mixer, AudioError, AudioMixer, SoundBank};
+impl AudioMixer {
+    /// Revoices active and parked MIDI in place. Held keys attack again at the
+    /// current sequence position. Release tails and effects are discarded.
+    /// Removal drops MIDI voices. Reselecting a bank starts at the next sync.
+    pub fn set_sound_bank(&mut self, bank: Option<SoundBank>) -> Result<(), AudioError> {
+        mixer::replace_bank(&self.state, bank.as_ref())?;
+        self.sound_bank = bank;
+        Ok(())
+    }
+}

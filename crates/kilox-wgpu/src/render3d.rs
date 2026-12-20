@@ -28,6 +28,8 @@ mod resident_sprite_tests;
 #[cfg(test)]
 mod resident_tests;
 #[cfg(test)]
+mod sdk_tests;
+#[cfg(test)]
 mod tests;
 
 use crate::checked;
