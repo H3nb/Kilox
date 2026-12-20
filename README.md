@@ -21,7 +21,7 @@ It is architected as a deterministic, memory-safe VM core (`#![forbid(unsafe_cod
 
 ---
 
-Try the [standalone Rust host](examples/rust-sdk/README.md) with `cargo run --locked --manifest-path examples/rust-sdk/Cargo.toml`. The Android Player will be developed separately. This workspace provides no Kotlin binding or APK build.
+Try the [standalone Rust host](examples/rust-sdk/README.md) with `cargo run --locked --manifest-path examples/rust-sdk/Cargo.toml`. The Android Player will be developed separately. The [ARM64 NativeActivity probe](examples/android-native/README.md) builds a temporary test APK without a Kotlin binding.
 
 ## Workspace Architecture (13 Crates)
 
