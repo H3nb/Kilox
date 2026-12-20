@@ -2,6 +2,7 @@
 """Build the isolated ARM64 NativeActivity probe with local Android tools."""
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -24,30 +25,43 @@ def run(*args, env=None, capture=False):
                           stdout=subprocess.PIPE if capture else None, timeout=600).stdout
 
 
-def build(folder, sdk, ndk):
+def build(folder, sdk, ndk, packaged=None):
     host = "windows" if WIN else "darwin" if sys.platform == "darwin" else "linux"
     tools = ndk / "toolchains/llvm/prebuilt" / (host + "-x86_64") / "bin"
     cc = tools / (TARGET + "26-clang" + (".cmd" if WIN else ""))
     glue = ndk / "sources/android/native_app_glue"
-    env = dict(os.environ, CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=str(cc))
-    print((ndk / "source.properties").read_text().strip(), run("rustc", "-V", capture=True))
-    run("cargo", "build", "--locked", "--release", "-p", "kilox-cabi", "--target", TARGET, env=env)
-    target = Path(env.get("CARGO_TARGET_DIR", ROOT / "target"))
-    archive = target / TARGET / "release/libkilox_cabi.a"
-    shutil.copyfile(ROOT / "crates/kilox-cabi/include/kilox.h", folder / "kilox.h")
+    dynamic = packaged == "dynamic"
+    if packaged:
+        info = json.loads((ROOT / "sdk.json").read_text())
+        if info["target"] != TARGET:
+            raise RuntimeError("Expected Android ARM64 SDK")
+        features = info["feature_bits"]
+        lib = ROOT / "lib"
+        header = ROOT / "include/kilox.h"
+        print("Using extracted SDK", info["revision"], packaged)
+    else:
+        env = dict(os.environ, CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=str(cc))
+        run("cargo", "build", "--locked", "--release", "-p", "kilox-cabi", "--target", TARGET, env=env)
+        lib = Path(env.get("CARGO_TARGET_DIR", ROOT / "target")) / TARGET / "release"
+        header = ROOT / "crates/kilox-cabi/include/kilox.h"
+        features = 3
+    print((ndk / "source.properties").read_text().strip())
+    shutil.copyfile(header, folder / "kilox.h")
+    linkage = ["-L", lib, "-lkilox_cabi"] if dynamic else [lib / "libkilox_cabi.a"]
     shared = folder / "libprobe.so"
     common = [cc, "-std=c11", "-O2", "-fPIC", "-I", glue, "-c"]
     run(*common, glue / "android_native_app_glue.c", "-o", folder / "glue.o")
-    run(*common, "-DKILOX_STATIC", "-Wall", "-Wextra", "-Werror", "-I", folder,
+    run(*common, f"-DEXPECTED_FEATURES={features}", "-Wall", "-Wextra", "-Werror", "-I", folder,
         EXAMPLE / "probe.c", "-o", folder / "probe.o")
     print("Compiled ARM64 consumer")
-    run(cc, "-shared", folder / "probe.o", folder / "glue.o", archive, "-Wl,--exclude-libs,ALL",
+    run(cc, "-shared", folder / "probe.o", folder / "glue.o", *linkage, "-Wl,--exclude-libs,ALL",
         "-Wl,-z,defs,-z,max-page-size=16384", "-landroid", "-llog", "-laaudio", "-ldl",
         "-lm", "-o", shared)
-    elf = run(tools / "llvm-readelf", "-h", "--dyn-syms", "--wide", shared, capture=True)
-    if "AArch64" not in elf or "ANativeActivity_onCreate" not in elf or " kilox_" in elf:
+    elf = run(tools / "llvm-readelf", "-h", "-d", "--dyn-syms", "--wide", shared, capture=True)
+    if ("AArch64" not in elf or "ANativeActivity_onCreate" not in elf
+            or ("[libkilox_cabi.so]" in elf) != dynamic or (" kilox_" in elf) != dynamic):
         raise RuntimeError("Unexpected ELF architecture, entry point or SDK symbol visibility")
-    print("Linked AArch64 NativeActivity with static kilox-cabi")
+    print("Linked AArch64 NativeActivity", packaged or "static")
     bt = sdk / "build-tools/36.0.0"
     fixture = (ROOT / "tests/fixtures/android-embedding.jar").read_bytes()
     digest = "25b8160c3bc67487e5fd7333196bcbb347895acb2da3b2ad3db68382e26b6586"
@@ -56,8 +70,12 @@ def build(folder, sdk, ndk):
     raw = folder / "raw.apk"
     run(bt / "aapt2", "link", "-I", sdk / "platforms/android-36/android.jar",
         "--manifest", EXAMPLE / "AndroidManifest.xml", "-o", raw)
+    binaries = {"lib/arm64-v8a/libprobe.so": shared}
+    if dynamic:
+        binaries["lib/arm64-v8a/libkilox_cabi.so"] = lib / "libkilox_cabi.so"
     with zipfile.ZipFile(raw, "a", compression=zipfile.ZIP_DEFLATED) as apk:
-        apk.write(shared, "lib/arm64-v8a/libprobe.so")
+        for entry, binary in binaries.items():
+            apk.write(binary, entry)
         apk.writestr("assets/fixture.jar", fixture)
     aligned = folder / "aligned.apk"
     run(bt / "zipalign", "4", raw, aligned)
@@ -70,8 +88,9 @@ def build(folder, sdk, ndk):
     run(signer, "verify", signed)
     with zipfile.ZipFile(signed) as apk:
         libs = [entry for entry in apk.namelist() if entry.endswith(".so")]
-        if libs != ["lib/arm64-v8a/libprobe.so"] or apk.read(libs[0]) != shared.read_bytes():
-            raise RuntimeError("APK must embed only the checked ARM64 binary")
+        if sorted(libs) != sorted(binaries) or any(
+                apk.read(name) != path.read_bytes() for name, path in binaries.items()):
+            raise RuntimeError("APK must embed only the checked ARM64 binaries")
     print("Verified temporary ARM64-only test APK")
     return signed
 
@@ -182,13 +201,14 @@ def exercise(sdk, serial, apk):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--packaged", choices=("static", "dynamic"), help="use extracted SDK only")
     parser.add_argument("--ndk", type=Path)
     parser.add_argument("--serial", help="install and exercise on the selected test emulator")
     args = parser.parse_args()
     sdk = Path(os.environ.get("ANDROID_HOME") or os.environ["ANDROID_SDK_ROOT"])
     ndk = args.ndk or sdk / "ndk/30.0.16248370"
     with tempfile.TemporaryDirectory(prefix="kilox-arm64-") as directory:
-        apk = build(Path(directory), sdk, ndk)
+        apk = build(Path(directory), sdk, ndk, args.packaged)
         if args.serial:
             exercise(sdk, args.serial, apk)
 

@@ -69,7 +69,7 @@ static void prepare(Probe *p, ANativeActivity *activity) {
     uint8_t digest[32];
     uint32_t rate,features;
     OK(kilox_engine_info(p->engine,&rate,&features,digest,sizeof digest));
-    REQUIRE(rate==RATE && features==(KILOX_FEATURE_AAC|KILOX_FEATURE_BUNDLED_BANK));
+    REQUIRE(rate==RATE && features==EXPECTED_FEATURES);
     char hex[65];
     for (int i=0;i<32;i++) snprintf(hex+i*2,3,"%02x",digest[i]);
     REQUIRE(activity->internalDataPath);
