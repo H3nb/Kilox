@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Opt-in command sinks for single-owner hosts. No engine references cross callbacks.
+use crate::{
+    DeviceFeedback, HostClipboard, KiloxEngine, PlatformRequest, PlatformRequestDisposition,
+    PlatformRequestError, PlatformRequestPolicy,
+};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+const CAPACITY: usize = 64;
+const MAX_CLIPBOARD_BYTES: usize = 8192;
+
+/// Host-side identity including the restore epoch. Only deferred requests need a response.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlatformTicket {
+    epoch: u64,
+    sequence: u64,
+}
+
+/// Drain after each advance, including startup. Payloads may contain private data.
+#[derive(Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum HostEvent {
+    SetLights {
+        light: u8,
+        level: u8,
+    },
+    FlashLights {
+        duration_ms: u64,
+    },
+    Vibrate {
+        frequency: u8,
+        duration_ms: u64,
+    },
+    StopVibration,
+    CopyToClipboard(String),
+    PlatformRequest {
+        ticket: PlatformTicket,
+        request: PlatformRequest,
+    },
+    CancelPlatformRequests,
+    /// Discard outstanding host prompts and side effects from the previous session.
+    Restored,
+    Overflow {
+        dropped: usize,
+    },
+}
+
+#[derive(Default)]
+struct Queue {
+    items: Vec<HostEvent>,
+    dropped: usize,
+    cancel: bool,
+    stop: bool,
+    restored: bool,
+    epoch: u64,
+    announced: Option<u64>,
+}
+impl Queue {
+    fn reject(&mut self) -> bool {
+        self.dropped = self.dropped.saturating_add(1);
+        false
+    }
+    fn push(&mut self, event: HostEvent) -> bool {
+        if self.items.len() >= CAPACITY {
+            return self.reject();
+        }
+        self.items.push(event);
+        true
+    }
+}
+
+#[derive(Clone, Default)]
+struct Sink(Arc<Mutex<Queue>>);
+impl Sink {
+    fn lock(&self) -> MutexGuard<'_, Queue> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+impl DeviceFeedback for Sink {
+    fn set_lights(&self, light: u8, level: u8) {
+        self.lock().push(HostEvent::SetLights { light, level });
+    }
+    fn flash_lights(&self, duration_ms: u64) {
+        self.lock().push(HostEvent::FlashLights { duration_ms });
+    }
+    fn start_vibra(&self, frequency: u8, duration_ms: u64) -> bool {
+        self.lock().push(HostEvent::Vibrate {
+            frequency,
+            duration_ms,
+        })
+    }
+    fn stop_vibra(&self) {
+        let mut q = self.lock();
+        if !q.push(HostEvent::StopVibration) {
+            q.stop = true;
+        }
+    }
+}
+impl HostClipboard for Sink {
+    fn copy_text(&self, text: &str) {
+        let mut q = self.lock();
+        if text.len() > MAX_CLIPBOARD_BYTES || q.items.len() == CAPACITY {
+            q.reject();
+            return;
+        }
+        q.push(HostEvent::CopyToClipboard(text.to_owned()));
+    }
+}
+struct Policy<F> {
+    sink: Sink,
+    classify: F,
+}
+impl<F: Fn(&[u16]) -> Option<PlatformRequestDisposition> + Send> PlatformRequestPolicy
+    for Policy<F>
+{
+    fn classify(&self, url: &[u16]) -> Option<PlatformRequestDisposition> {
+        (self.classify)(url)
+    }
+    fn submit_concurrent_request(&self, request: &PlatformRequest) -> bool {
+        let mut q = self.sink.lock();
+        let ticket = PlatformTicket {
+            epoch: q.epoch,
+            sequence: request.sequence,
+        };
+        q.push(HostEvent::PlatformRequest {
+            ticket,
+            request: request.clone(),
+        })
+    }
+    fn cancel_pending_requests(&self) {
+        let mut q = self.sink.lock();
+        q.items
+            .retain(|e| !matches!(e, HostEvent::PlatformRequest { .. }));
+        if q.stop && q.items.len() < CAPACITY {
+            q.items.push(HostEvent::StopVibration);
+            q.stop = false;
+        }
+        q.cancel = true;
+        q.announced = None;
+        q.epoch = q.epoch.wrapping_add(1);
+    }
+}
+#[derive(Default)]
+pub(super) struct Events {
+    sink: Sink,
+    pub(super) queued_platform: bool,
+}
+impl Events {
+    pub(super) fn restored(&self) {
+        let mut q = self.sink.lock();
+        *q = Queue {
+            epoch: q.epoch.wrapping_add(1),
+            restored: true,
+            ..Default::default()
+        };
+    }
+}
+
+impl KiloxEngine {
+    /// Replaces the feedback callback. Opt in only if the device supports
+    /// feedback. A full queue refuses vibration synchronously.
+    pub fn queue_device_feedback(&mut self) {
+        self.runtime.set_device_feedback(self.events.sink.clone());
+    }
+    /// Replaces the clipboard callback. Copies above 8192 UTF-8 bytes report overflow.
+    pub fn queue_clipboard(&mut self) {
+        self.runtime.set_clipboard(self.events.sink.clone());
+    }
+    /// Installs a synchronous classifier. Return None for unsupported URLs.
+    /// Concurrent submissions can be refused on overflow. Deferred requests
+    /// stay in the runtime until acknowledged, superseded or cancelled.
+    pub fn queue_platform_requests(
+        &mut self,
+        classify: impl Fn(&[u16]) -> Option<PlatformRequestDisposition> + Send + 'static,
+    ) {
+        self.runtime.set_platform_request_policy(Policy {
+            sink: self.events.sink.clone(),
+            classify,
+        });
+        self.events.queued_platform = true;
+    }
+    /// Respond to the latest AfterMidletExit ticket. Concurrent events are
+    /// already submitted and require host authorization before external action.
+    pub fn respond_platform_request(
+        &mut self,
+        ticket: PlatformTicket,
+        accepted: bool,
+    ) -> Result<Option<PlatformRequest>, PlatformRequestError> {
+        if self.events.sink.lock().epoch != ticket.epoch {
+            return Err(PlatformRequestError::StaleRequest);
+        }
+        self.acknowledge_platform_request(ticket.sequence, accepted)
+    }
+    /// Appends up to 64 ordinary events plus bounded control notifications.
+    /// Cancellation, restore and the latest deferred request bypass saturation.
+    pub fn drain_events(&mut self, out: &mut Vec<HostEvent>) {
+        let mut q = self.events.sink.lock();
+        if std::mem::take(&mut q.restored) {
+            out.push(HostEvent::Restored);
+        }
+        if std::mem::take(&mut q.cancel) {
+            out.push(HostEvent::CancelPlatformRequests);
+        }
+        out.append(&mut q.items);
+        if std::mem::take(&mut q.stop) {
+            out.push(HostEvent::StopVibration);
+        }
+        if q.dropped != 0 {
+            out.push(HostEvent::Overflow {
+                dropped: std::mem::take(&mut q.dropped),
+            });
+        }
+        if self.events.queued_platform {
+            if let Some(request) = self.pending_platform_request() {
+                if q.announced != Some(request.sequence) {
+                    q.announced = Some(request.sequence);
+                    let ticket = PlatformTicket {
+                        epoch: q.epoch,
+                        sequence: request.sequence,
+                    };
+                    out.push(HostEvent::PlatformRequest {
+                        ticket,
+                        request: request.clone(),
+                    });
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn bounded_feedback_and_clipboard_keep_stop_and_report_refusal() {
+        let sink = Sink::default();
+        sink.set_lights(1, 65);
+        sink.flash_lights(22);
+        assert!(sink.start_vibra(72, 400));
+        sink.copy_text("OK");
+        let q = sink.lock();
+        assert!(
+            matches!(&q.items[..],[HostEvent::SetLights{light:1,level:65},HostEvent::FlashLights{duration_ms:22},HostEvent::Vibrate{frequency:72,duration_ms:400},HostEvent::CopyToClipboard(t)] if t=="OK")
+        );
+        drop(q);
+        sink.copy_text(&"a".repeat(MAX_CLIPBOARD_BYTES + 1));
+        for _ in 4..CAPACITY {
+            sink.flash_lights(1);
+        }
+        assert!(!sink.start_vibra(1, 2));
+        sink.stop_vibra();
+        let policy = Policy {
+            sink: sink.clone(),
+            classify: |_: &[u16]| None,
+        };
+        assert!(!policy.submit_concurrent_request(&PlatformRequest {
+            sequence: 1,
+            url: Box::new([65]),
+            disposition: PlatformRequestDisposition::Concurrent
+        }));
+        let q = sink.lock();
+        assert_eq!(q.items.len(), CAPACITY);
+        assert_eq!(q.dropped, 4);
+        assert!(q.stop);
+    }
+}

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 mod audio;
+mod events;
+pub use events::{HostEvent, PlatformTicket};
 mod ui;
 mod video;
 pub use audio::AudioPuller;
@@ -26,6 +28,7 @@ pub struct KiloxEngine {
     pub(super) mixer: AudioMixer,
     renderer: AudioRenderer,
     consumer: std::sync::Weak<()>,
+    events: events::Events,
     boot_budget: usize,
     frame_budget: usize,
     sample_rate_hz: u32,
@@ -40,6 +43,7 @@ pub struct KiloxEngine {
 impl KiloxEngine {
     /// Installs the policy for guest `platformRequest` calls, including during startup.
     pub fn set_platform_request_policy(&mut self, policy: impl PlatformRequestPolicy + 'static) {
+        self.events.queued_platform = false;
         self.runtime.set_platform_request_policy(policy);
     }
 
@@ -375,6 +379,7 @@ impl KiloxEngine {
             .restore_frontend_snapshot(bytes, |_| true)
             .map_err(FfiError::Snapshot)?;
         self.generation_base = next_generation;
+        self.events.restored();
         self.mixer.reset_voices();
         self.audio_players.clear();
         self.paused_audio_failures.clear();

@@ -46,7 +46,9 @@ mod package;
 mod types;
 pub use package::KiloxPackage;
 
-pub use engine::{AudioPuller, CommandInfo, KiloxEngine, ScreenRevision, UiSnapshot};
+pub use engine::{
+    AudioPuller, CommandInfo, HostEvent, KiloxEngine, PlatformTicket, ScreenRevision, UiSnapshot,
+};
 pub use kilox::archive::{ArchiveError, ArchiveLimits, ManifestError};
 pub use kilox::descriptor::{DescriptorError, PackageMatchError};
 pub use kilox::execution::{

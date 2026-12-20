@@ -155,6 +155,7 @@ impl KiloxEngine {
             mixer,
             renderer,
             consumer: Default::default(),
+            events: Default::default(),
             boot_budget: DEFAULT_BOOT_BUDGET,
             frame_budget: DEFAULT_FRAME_BUDGET,
             sample_rate_hz,
