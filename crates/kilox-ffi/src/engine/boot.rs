@@ -13,6 +13,7 @@ const DEFAULT_FRAME_BUDGET: usize = 250_000;
 
 impl KiloxEngine {
     /// Creates and boots the first MIDlet (`MIDlet-1`) from a JAR and optional JAD.
+    #[doc(hidden)]
     pub fn create_runtime(
         jar_bytes: &[u8],
         jad_bytes: Option<&[u8]>,
@@ -31,6 +32,7 @@ impl KiloxEngine {
     }
 
     /// Creates and boots a numbered MIDlet with explicit audio sample rate and device profile.
+    #[doc(hidden)]
     pub fn create_runtime_with_options(
         jar_bytes: &[u8],
         jad_bytes: Option<&[u8]>,
@@ -57,6 +59,7 @@ impl KiloxEngine {
     }
 
     /// Creates and boots a MIDlet directly by internal class name (e.g. `b"MyMidlet"`).
+    #[doc(hidden)]
     pub fn create_runtime_for_class(
         jar_bytes: &[u8],
         class_name: &[u8],
@@ -164,9 +167,8 @@ impl KiloxEngine {
         let renderer = mixer.renderer();
         Self {
             #[cfg(feature = "workbench")]
-            watch_epoch: 0,
-            #[cfg(feature = "workbench")]
-            device_only: false,
+            workbench: Default::default(),
+            midi_config,
             runtime,
             mixer,
             renderer,

@@ -37,6 +37,7 @@ impl KiloxEngine {
     }
 
     /// Returns the current logical framebuffer pixels in row-major `0xAARRGGBB` format.
+    #[doc(hidden)]
     pub fn framebuffer_argb(&self) -> &[u32] {
         self.cpu_frame().unwrap_or(&[])
     }

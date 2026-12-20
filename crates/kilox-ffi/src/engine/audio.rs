@@ -115,7 +115,7 @@ impl KiloxEngine {
 
     pub(super) fn sync_audio(&mut self) -> Result<bool, FfiError> {
         #[cfg(feature = "workbench")]
-        if self.device_only && self.consumer.strong_count() == 0 {
+        if self.workbench.device_only && self.consumer.strong_count() == 0 {
             return Ok(false);
         }
         if self.runtime.session().is_paused() {
@@ -225,5 +225,41 @@ impl KiloxEngine {
         self.audio_players.clear();
         self.audio_players.extend_from_slice(&players);
         Ok(uncompressed_active || compressed_active)
+    }
+}
+
+impl KiloxEngine {
+    /// Bind a fresh host device after stopping and dropping the previous
+    /// callback. Rebuild derived audio at the current guest position.
+    pub fn open_audio_device(
+        &mut self,
+        rate: u32,
+        bank: Option<crate::SoundBank>,
+    ) -> Result<super::AudioPuller, crate::FfiError> {
+        if self.consumer.strong_count() != 0 || !(8000..=192000).contains(&rate) {
+            return Err(crate::FfiError::Midlet(crate::MidletError::InvalidState));
+        }
+        self.flush_audio_failures()?;
+        self.sample_rate_hz = rate;
+        self.mixer =
+            kilox_audio::AudioMixer::new_buffered_with_midi_config(rate, bank, self.midi_config);
+        self.renderer = self.mixer.renderer();
+        let puller = self
+            .take_audio_puller()
+            .ok_or(crate::FfiError::Midlet(crate::MidletError::InvalidState))?;
+        self.sync_audio()?;
+        Ok(puller)
+    }
+}
+impl AudioPuller {
+    /// Native device layouts preserve the original mixer conversion.
+    pub fn render_interleaved_i16(&mut self, out: &mut [i16], channels: usize) {
+        self.renderer.render_interleaved_i16(out, channels)
+    }
+    pub fn render_interleaved_u16(&mut self, out: &mut [u16], channels: usize) {
+        self.renderer.render_interleaved_u16(out, channels)
+    }
+    pub fn render_interleaved_f32(&mut self, out: &mut [f32], channels: usize) {
+        self.renderer.render_interleaved_f32(out, channels)
     }
 }

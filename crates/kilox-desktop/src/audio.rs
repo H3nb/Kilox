@@ -43,7 +43,7 @@ impl DesktopAudio {
         let stream_config: StreamConfig = supported.into();
 
         let renderer = engine
-            .open_workbench_device(sample_rate, bank)
+            .open_audio_device(sample_rate, bank)
             .map_err(|e| e.to_string())?;
         let Some(stream) = build_stream(&device, stream_config, format, renderer, channels) else {
             return Ok(None);
@@ -210,7 +210,7 @@ mod tests {
         let mut engine = KiloxEngine::from_workbench_runtime(runtime, false);
         engine.advance(0).unwrap();
         let mut renderer = engine
-            .open_workbench_device(44000, Some(SoundBank::from_bytes(bank).unwrap()))
+            .open_audio_device(44000, Some(SoundBank::from_bytes(bank).unwrap()))
             .unwrap();
         let handle = engine
             .inspection()

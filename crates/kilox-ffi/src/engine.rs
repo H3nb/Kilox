@@ -37,9 +37,8 @@ pub struct KiloxEngine {
     custom_renderer_3d: bool,
     generation_base: u64,
     #[cfg(feature = "workbench")]
-    watch_epoch: u64,
-    #[cfg(feature = "workbench")]
-    device_only: bool,
+    workbench: workbench::State,
+    midi_config: crate::MidiSynthConfig,
     audio_players: Vec<HostObjectHandle>,
     paused_audio_failures: Vec<PlaybackFailure>,
     boot_phase: BootPhase,
@@ -237,6 +236,7 @@ impl KiloxEngine {
 
     /// CPU frame dimensions, or (0, 0) when unavailable. Use [Self::logical_size]
     /// for layout and input mapping.
+    #[doc(hidden)]
     pub fn framebuffer_dimensions(&self) -> (u32, u32) {
         self.runtime
             .session()
@@ -309,7 +309,7 @@ impl KiloxEngine {
         self.events.restored();
         #[cfg(feature = "workbench")]
         {
-            self.watch_epoch = self.watch_epoch.wrapping_add(1);
+            self.workbench.watch_epoch = self.workbench.watch_epoch.wrapping_add(1);
         }
         self.mixer.reset_voices();
         self.audio_players.clear();

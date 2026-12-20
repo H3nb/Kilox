@@ -77,7 +77,7 @@ pub unsafe fn report(error: *mut Error, f: impl FnOnce() -> Result) -> u32 {
     if !error.is_null() {
         // SAFETY: validated v1 storage, caller owns any trailing extension.
         let out = unsafe { &mut *error };
-        let text = detail[..detail.floor_char_boundary(255)].as_bytes();
+        let text = &detail.as_bytes()[..detail.floor_char_boundary(255)];
         out.code = code;
         out.len = text.len() as u32;
         out.message.fill(0);

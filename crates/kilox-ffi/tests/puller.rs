@@ -83,3 +83,33 @@ fn device_can_run_during_ticks_and_return_ownership() {
     assert_eq!(e.pull_audio_pcm(&mut [0; 64]), 32);
     assert!(e.take_audio_puller().is_some());
 }
+
+#[test]
+fn portable_reopen_preserves_exclusivity_pause_and_native_formats() {
+    let mut e = open();
+    let old = e.take_audio_puller().unwrap();
+    assert!(e.open_audio_device(48000, None).is_err());
+    assert_eq!(e.audio_sample_rate(), 44100);
+    assert!(e.capabilities().sound_bank_selected);
+    drop(old);
+    assert!(e.open_audio_device(7999, None).is_err());
+    e.pause();
+    let mut r = e
+        .open_audio_device(48000, Some(SoundBank::from_bytes(BANK).unwrap()))
+        .unwrap();
+    assert_eq!(e.audio_sample_rate(), 48000);
+    let mut u = [0; 65];
+    r.render_interleaved_u16(&mut u, 2);
+    assert_eq!(u, [32768; 65]);
+    e.resume();
+    e.advance(0).unwrap();
+    let mut floats = [0.0; 4097];
+    r.render_interleaved_f32(&mut floats, 2);
+    assert!(floats.iter().any(|v| v.abs() > 0.001));
+    assert_eq!(floats[4096], 0.0);
+    drop(r);
+    let mut r = e.open_audio_device(44100, None).unwrap();
+    let mut pcm = [1; 1024];
+    r.render_interleaved_i16(&mut pcm, 1);
+    assert_eq!(pcm, [0; 1024]);
+}
