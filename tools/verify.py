@@ -54,11 +54,9 @@ APPROVED_MPL2_CRATES: set[str] = {
 }
 
 ACTIVE_MARKDOWN_DOCS: tuple[str, ...] = (
-    "AGENTS.md",
-    "README.md",
-    "CONTRIBUTING.md",
-    "crates/kilox-libretro/README.md",
-    "crates/kilox-cabi/README.md", "examples/android-native/README.md",
+    "AGENTS.md", "README.md", "CONTRIBUTING.md",
+    "crates/kilox-libretro/README.md", "crates/kilox-cabi/README.md",
+    "examples/android-native/README.md", "examples/native-sdk/README.md",
 )
 
 
@@ -197,7 +195,7 @@ def project_license_errors(meta: dict) -> list[str]:
     mpl, gpl = "MPL-2.0", "GPL-3.0-only"
     sources = {
         "src/**/*.rs": mpl, "classlib/**/*.java": mpl,
-        "examples/**/*.rs": "MIT", "examples/**/*.c": "MIT", "examples/**/*.py": "MIT",
+        **{f"examples/**/*.{ext}": "MIT" for ext in ("rs", "c", "py", "cs", "swift", "modulemap")},
         "tools/**/*.py": gpl,
         "tests/**/*.py": gpl, "tests/**/*.rs": gpl,
         "crates/kilox-cabi/include/*.h": mpl,
@@ -476,6 +474,7 @@ def check_sdk2() -> None:
 
 
 def check_native() -> None:
+    run_cmd([sys.executable, str(ROOT / "tools" / "test_apple_archive.py")])
     run_cmd([sys.executable, str(ROOT / "tools" / "test_native_sdk.py")])
 
 

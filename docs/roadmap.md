@@ -24,6 +24,7 @@ Development is organized around concrete, observable milestones. Use the [AI exe
   - Durable RMS saves (`RecordStorage` / `RecordSlot`) and host-neutral audio (`kilox-audio`: built-in AOSP SONiVOX GM SoundBank + SF2 MIDI, WAV, MP3, AMR-NB, optional AAC, iMelody, SMAF, JSR-135 `MetaDataControl` & `StopTimeControl`).
   - Shared `kilox-3d` software rasterizer powering JSR-184 M3G 1.1, JSR-239 OpenGL ES 1.1/EGL, and Mascot Capsule Micro3D V3 (full packed MBAC v5 + MTRA v4/v5).
   - Clean-room `classlib/src/` migration for `StringBuffer`, `java.io` streams, `Timer`, `RecordEnumeration`, all high-level LCDUI widgets, Nokia UI 1.0–2.0 (non-OS, `DirectGraphics`, `DeviceFeedback`, `HostClipboard`, multi-touch, and gestures), Vodafone v10 Sound (`com.vodafone.v10.sound.*`), Siemens Audio/Feedback (`MelodyComposer`/`Melody`/`Light`/`Vibrator`), and sandboxed JSR-75 `FileConnection` (`VirtualFileSystem: Send` + deterministic `MemoryVfs`).
+  - [Swift and C# consumers](../examples/native-sdk/README.md) verified on Windows x64 with shared RMS. iOS ARM64 device and simulator archives inspected, execution unverified.
   - [Local native SDK ZIPs](native-sdk.md) for Windows x64 MSVC and Android ARM64 with default and minimal feature variants.
   - [Android native SDK probe](../examples/android-native/README.md) verified ARM64 via translation on API 36 with input, composited pixels, AAudio, lifecycle and RMS reload.
   - [Native ABI preview](../crates/kilox-cabi/README.md) with C and C++ static and dynamic consumers on Windows x86-64.
