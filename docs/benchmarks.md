@@ -232,3 +232,15 @@ Windows x86-64 MSVC, Rust 1.99.1, 48 kHz, stereo i16, 256 frames, 16 held live n
 The release `buffered_seek_replaces` test drains 2,646 buffered frames at 44.1 kHz and observes 1,450 silent frames in a 4,096-frame pull without refill. This measures forced starvation. Real device scheduling remains host dependent.
 
 A separate local wasm32-unknown-unknown release probe in Node 24.14 used the built-in bank, the same live notes and buffered sine MP3. Instrumented function entries for Rust allocation, zeroed allocation, reallocation and dlmalloc malloc recorded zero hits inside two batches of 2,000 pulls including first use. The whole-program control counted 11,679 entries including nested calls. This one-off check covers those paths and target only. Native timing above excludes instrumentation.
+
+## SDK4A Desktop release comparison
+
+Windows x86-64 MSVC, `cargo build --release --locked -p kilox-desktop`, baseline `02218a36` and migrated `c4ead6e3`. Measure elapsed milliseconds from process launch to exit, including startup and replay validation. Use the same directory, alternate order and discard one warmup pair. Record with the baseline and run both binaries with `--no-save --smoke-ticks N --replay run.krec.json --replay-strict`. All rows matched the baseline tick count and final pixel hash.
+
+| Fixture | Ticks | Input | Pairs | Baseline median ms | SDK4A median ms |
+| --- | ---: | --- | ---: | ---: | ---: |
+| embedding-budget-48_0.jar | 120 | key 49 | 9 | 108.60 | 108.86 |
+| classlib-game-48_0.jar | 100000 | idle | 15 | 125.06 | 125.55 |
+| android-embedding.jar | 100000 | idle | 15 | 125.54 | 138.52 |
+
+For the active replay use key presses at ticks 4, 8, ... 116 and releases two ticks later. Obtain the expected hash from the baseline after adding input (`0xb3b56d5d2a5bd325`). The idle Android fixture took about 13 ms longer over 100,000 ticks in this run. These short process timings include host scheduling variation and do not measure device FPS. Separately, 3 consecutive 4,096-frame stereo i16 pulls at 44,000 Hz from live-midi-burst-48_0.jar with embedding-sine.sf2 matched byte for byte in the old Desktop mixer and the new device path.
