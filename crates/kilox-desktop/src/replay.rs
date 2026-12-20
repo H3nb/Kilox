@@ -147,7 +147,6 @@ impl InputRecorder {
     pub fn new(recording: InputRecording) -> Self {
         Self(recording)
     }
-    #[cfg(any(feature = "wgpu", test))]
     pub fn record(&mut self, kind: RecordedEventKind) {
         self.0.events.push(RecordedInputEvent {
             tick: self.0.total_ticks,
