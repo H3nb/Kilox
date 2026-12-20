@@ -33,20 +33,16 @@ impl ActivePlayer {
             return;
         }
         let Some((id, target, draft)) = &mut self.editor else {
-            if !self.paused && engine.text_input(0).is_some() {
+            if !self.paused && engine.has_text_input() {
                 ui.menu_button("Edit text", |ui| {
-                    for slot in 0.. {
-                        let Some(t) = engine.text_input(slot) else {
-                            break;
-                        };
-                        if t.editable() && ui.button(t.label.as_deref().unwrap_or("Text")).clicked()
-                        {
-                            if engine.open_text_input(&t).is_some() {
-                                ui.ctx().request_repaint();
-                            }
-                            ui.close();
-                            break;
+                    let chosen = engine.text_inputs().find(|t| {
+                        t.editable() && ui.button(t.label.as_deref().unwrap_or("Text")).clicked()
+                    });
+                    if let Some(t) = chosen {
+                        if engine.open_text_input(&t).is_some() {
+                            ui.ctx().request_repaint();
                         }
+                        ui.close();
                     }
                 });
             }

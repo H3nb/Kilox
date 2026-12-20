@@ -13,6 +13,7 @@ fn metadata_and_scoped_command_activation() {
     )
     .unwrap();
     assert_eq!(engine.ui_snapshot().kind, Kind::None);
+    assert!(!engine.has_text_input());
     engine.advance(0).unwrap();
     let ui = engine.ui_snapshot();
     assert_eq!(ui.kind, Kind::Form);

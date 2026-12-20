@@ -57,6 +57,7 @@ fn numeric_form_field_rejects_invalid_input() {
         155,
     )
     .unwrap();
+    assert!(e.has_text_input());
     let fields: Vec<_> = e.text_inputs().collect();
     assert!(!fields.is_empty());
     for (slot, item) in fields.iter().enumerate() {

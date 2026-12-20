@@ -171,6 +171,15 @@ impl Events {
 }
 
 impl KiloxEngine {
+    /// Poll editor availability without allocating labels or copying text.
+    pub fn has_text_input(&self) -> bool {
+        use kilox::execution::midp::DisplayInspectionExt;
+        let screen = self.runtime.session().scheduler();
+        self.runtime.state() == Some(crate::MidletState::Active)
+            && (screen.visible_text_box().is_some()
+                || screen.visible_text_fields().next().is_some())
+    }
+
     /// Iterate foreground fields once. Private values are never prefilled.
     pub fn text_inputs(&self) -> impl Iterator<Item = crate::TextInput> + '_ {
         self.runtime.text_inputs()
