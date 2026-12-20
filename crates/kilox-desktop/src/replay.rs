@@ -151,7 +151,23 @@ impl InputRecorder {
     }
 
     #[cfg(any(feature = "wgpu", test))]
-    pub fn record_key(&mut self, input: KeyInput) {
+    pub fn record_host_key(&mut self, runtime: &kilox::session::MidletRuntime, input: KeyInput) {
+        use kilox::execution::midp::*;
+        let scheduler = runtime.session().scheduler();
+        if scheduler
+            .visible_text_box()
+            .into_iter()
+            .chain(scheduler.visible_text_fields())
+            .any(|field| field.constraints & 0x50000 != 0 && field.constraints & 0x20000 == 0)
+        {
+            self.record(RecordedEventKind::SensitiveTextOmitted);
+            return;
+        }
+        self.record_key(input);
+    }
+
+    #[cfg(any(feature = "wgpu", test))]
+    fn record_key(&mut self, input: KeyInput) {
         let kind = match input {
             KeyInput::Pressed(code) => RecordedEventKind::KeyPress { code },
             KeyInput::Repeated(code) => RecordedEventKind::KeyRepeat { code },

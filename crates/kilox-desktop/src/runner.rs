@@ -285,7 +285,7 @@ pub(crate) fn dispatch_key_repeat(
 ) {
     if let Some(code) = map_key(key).filter(|code| !command_keys.contains(code)) {
         if let Some(rec) = recorder {
-            rec.record_key(KeyInput::Repeated(code));
+            rec.record_host_key(runtime, KeyInput::Repeated(code));
         }
         let at_nanos = runtime.session().timeline().now_nanos();
         let _ = runtime.enqueue_input(TimedInput {
@@ -327,7 +327,7 @@ pub(crate) fn dispatch_keyboard(
             _ => {}
         }
         if let Some(rec) = recorder.as_deref_mut() {
-            rec.record_key(event);
+            rec.record_host_key(runtime, event);
         }
         let profile = runtime.device_profile();
         let mapped_event = match event {

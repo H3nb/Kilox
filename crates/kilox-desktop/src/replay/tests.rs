@@ -361,6 +361,11 @@ fn password_edit_marks_recording_unplayable_without_value() {
     let t = session.runtime().text_input(0).unwrap();
     assert!(t.sensitive() && t.initial_text.is_none());
     let mut rec = InputRecorder::new(example());
+    rec.record_host_key(session.runtime(), KeyInput::Pressed(49));
+    assert!(matches!(
+        rec.0.events[0].kind,
+        RecordedEventKind::SensitiveTextOmitted
+    ));
     commit_editor(&mut session, Some(&mut rec), &t, "s3cret").unwrap();
     rec.advance_tick();
     let rec = rec.finish(None);

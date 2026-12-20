@@ -169,7 +169,7 @@ impl ActivePlayer {
 
     pub(super) fn send_key(&mut self, event: KeyInput) {
         if let Some(rec) = &mut self.recorder {
-            rec.record_key(event);
+            rec.record_host_key(self.session.runtime(), event);
         }
         self.session.enqueue_key(event);
     }
