@@ -11,6 +11,7 @@ categories = ["emulators", "api-bindings"]
 publish = false
 
 [features]
+workbench = []
 default = ["aac", "default-soundfont"]
 aac = ["kilox-audio/aac"]
 default-soundfont = ["kilox-audio/default-soundfont"]

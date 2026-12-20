@@ -144,13 +144,27 @@ impl KiloxEngine {
             runtime.set_socket_transport_box(socket_transport);
         }
         let sample_rate_hz = config.audio_sample_rate_hz.clamp(8_000, 192_000);
-        let mixer = AudioMixer::new_buffered_with_midi_config(
+        Ok(Self::assemble(
+            runtime,
             sample_rate_hz,
             config.sound_bank,
             config.midi_config,
-        );
+            custom_renderer_3d,
+        ))
+    }
+
+    pub(super) fn assemble(
+        runtime: MidletRuntime,
+        sample_rate_hz: u32,
+        bank: Option<crate::SoundBank>,
+        midi_config: crate::MidiSynthConfig,
+        custom_renderer_3d: bool,
+    ) -> Self {
+        let mixer = AudioMixer::new_buffered_with_midi_config(sample_rate_hz, bank, midi_config);
         let renderer = mixer.renderer();
-        Ok(Self {
+        Self {
+            #[cfg(feature = "workbench")]
+            watch_epoch: 0,
             runtime,
             mixer,
             renderer,
@@ -165,7 +179,7 @@ impl KiloxEngine {
             paused_audio_failures: Vec::new(),
             boot_phase: BootPhase::Construct,
             restore_audio_warning: None,
-        })
+        }
     }
 
     fn boot_immediately(&mut self) -> Result<(), FfiError> {

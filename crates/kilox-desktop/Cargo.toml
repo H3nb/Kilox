@@ -17,6 +17,7 @@ wgpu = ["dep:kilox-wgpu", "dep:winit", "dep:pollster", "dep:cpal"]
 gui = ["wgpu", "dep:egui", "dep:egui-wgpu", "dep:egui-winit", "dep:rfd"]
 
 [dependencies]
+kilox-ffi = { path = "../kilox-ffi", features = ["workbench"] }
 kilox = { path = "../..", default-features = false, features = ["fs"] }
 kilox-audio = { path = "../kilox-audio" }
 cpal = { version = "0.18.2", optional = true }

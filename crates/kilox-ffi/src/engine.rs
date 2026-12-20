@@ -2,6 +2,8 @@
 
 mod audio;
 mod events;
+#[cfg(feature = "workbench")]
+mod workbench;
 pub use events::{HostEvent, PlatformTicket};
 mod ui;
 mod video;
@@ -34,6 +36,8 @@ pub struct KiloxEngine {
     sample_rate_hz: u32,
     custom_renderer_3d: bool,
     generation_base: u64,
+    #[cfg(feature = "workbench")]
+    watch_epoch: u64,
     audio_players: Vec<HostObjectHandle>,
     paused_audio_failures: Vec<PlaybackFailure>,
     boot_phase: BootPhase,
@@ -381,6 +385,10 @@ impl KiloxEngine {
             .map_err(FfiError::Snapshot)?;
         self.generation_base = next_generation;
         self.events.restored();
+        #[cfg(feature = "workbench")]
+        {
+            self.watch_epoch = self.watch_epoch.wrapping_add(1);
+        }
         self.mixer.reset_voices();
         self.audio_players.clear();
         self.paused_audio_failures.clear();
