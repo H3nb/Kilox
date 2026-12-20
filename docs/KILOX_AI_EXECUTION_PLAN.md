@@ -74,7 +74,7 @@ SOTA Performance & Maintainability Track (sequential in single workspace):
 
 ## Public API stabilization for kilox-ffi
 
-**Status** — SDK1 through SDK4A verified on Windows x86-64, including same-host cross-process v4 exchange and the [standalone Rust consumer](../examples/rust-sdk/README.md) with default and minimal features. Cross-architecture exchange and RetroArch-managed files remain unverified. SDK4B1 approved including the narrow unsafe exception. SDK4B2 verified on Windows x86-64. SDK4B3 verified on an Android API 36 emulator with ARM64 translation. Next assignment is SDK5A. Treat proposed names and examples as design targets until verified in the public API. Recheck HEAD, local changes and relevant contracts before editing. Preserve unrelated work, especially changes to Libretro and WGPU. Split large rows into independently tested increments under the same ID.
+**Status** — SDK1 through SDK4A verified on Windows x86-64, including same-host cross-process v4 exchange and the [standalone Rust consumer](../examples/rust-sdk/README.md) with default and minimal features. Cross-architecture exchange and RetroArch-managed files remain unverified. SDK4B1 approved including the narrow unsafe exception. SDK4B2 verified on Windows x86-64. SDK4B3 verified on an Android API 36 emulator with ARM64 translation. SDK5A local archives verified on Windows and the Android emulator. SDK5B is on demand. Treat proposed names and examples as design targets until verified in the public API. Recheck HEAD, local changes and relevant contracts before editing. Preserve unrelated work, especially changes to Libretro and WGPU. Split large rows into independently tested increments under the same ID.
 
 **Goal** — A frontend can inspect a package, run a MIDlet, present video, play audio, handle input and exchange saves through the safe Rust facade. Native and browser adapters translate that contract. Keep one engine per running game, including the Desktop F11 workbench.
 
@@ -159,10 +159,20 @@ Audio, video and LCDUI can progress independently after SDK2. Preserve the singl
 
 | ID | Work and dependencies | Acceptance evidence |
 |---|---|---|
-| SDK5A | After SDK4B, assemble local Android ARM64 and desktop native SDK packages per supported target. Include headers, libraries, minimal consumers, API and ABI documentation, source access and the [release licensing checklist](licensing.md#public-release-checklist). | Build a fresh consumer from the package without workspace paths. Inspect shipped binaries, assets, notices and enabled codecs. Record OS, architecture, compiler, linkage and features for each passing combination. |
+| SDK5A (Done) | After SDK4B, assemble local Android ARM64 and desktop native SDK packages per supported target. Include headers, libraries, minimal consumers, API and ABI documentation, source access and the [release licensing checklist](licensing.md#public-release-checklist). | Build a fresh consumer from the package without workspace paths. Inspect shipped binaries, assets, notices and enabled codecs. Record OS, architecture, compiler, linkage and features for each passing combination. |
 | SDK5B | Validate Swift/iOS and additional native consumers on demand after the corresponding C ABI is exercised. Treat consoles as individually qualified targets. | Exercise creation, input, frame and audio delivery, suspend/resume, storage and teardown on each claimed platform. Report unavailable toolchains or devices as unverified. |
 | SDK5C | After the relevant SDK3 contracts and native ABI experience, obtain approval for `kilox-wasm` and any new dependencies. Use reusable RGBA conversion or shader swizzle for little-endian ARGB bytes. Refresh typed views after memory growth or frame invalidation. Design buffered AudioWorklet delivery and browser persistence. | Test red/blue channel correctness, memory growth, worker communication, audio underruns, storage reload and unsupported capabilities in a browser. A wasm32 compile check alone cannot qualify the Web SDK. |
 | SDK5D | Run the same clean-room conformance cases through Rust, native and browser adapters for their advertised capabilities. Document supported versions, deprecations and migration rules. | Compare observable behavior for valid and invalid packages, budgeted startup, ordered input, frame output, audio, resource limits, restore and repeated shutdown. Record actual platform coverage and outstanding limitations. |
+
+**SDK5A local qualification.** Run [package_sdk.py](../tools/package_sdk.py) on a clean committed Windows x64 checkout with the SDK4B toolchains and Python 3.11+. The [consumer guide](native-sdk.md) ships in each ZIP under `target/sdk5a/<short-revision>/`. Run `python tools/test_sdk_integrity.py` and `python tools/test_sdk_package.py --serial SERIAL` on the same revision. Use a dedicated unlocked Android test emulator. Omitting the serial tests Android compilation and linkage only. These tests run separately from the full workspace gate.
+
+| Target | Qualified host and compiler | Linkage exercised from extracted default and minimal ZIPs |
+| --- | --- | --- |
+| x86_64-pc-windows-msvc | Windows 10.0.26300 x64, MSVC 19.44.35230, /MD | C11 and C++17, static and DLL via import library, execution with pixels and PCM |
+| aarch64-linux-android | Windows x64 build, NDK r30 Clang 21.0.0 API 26, C11, target SDK 36 | Static and shared, NativeActivity execution on [Android 16 x86-64 with ARM64 translation](../examples/android-native/README.md), composited pixels, controls, AAudio, lifecycle and RMS reload |
+
+Both use Rust 1.99.1, dist profile and ABI preview 1.0. Default enables AAC and bundled SoundFont. Minimal omits both. Both retain AMR-NB and MPEG audio. Hardware, other targets, registry publication and public distribution clearance remain outside this qualification.
+
 
 **SDK Stable candidate** — Require tested consumers, documented compatibility commitments, reproducible package checks and explicit release approval. Keep unsupported targets out of the support matrix. Follow [AGENTS.md](../AGENTS.md) for dependency, licensing, branch and publication decisions.
 
