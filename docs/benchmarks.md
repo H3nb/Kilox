@@ -218,3 +218,17 @@ Measured on Windows 11 x64, Ryzen 7 7445HS, Python 3.14.4 and zlib 1.3.1.zlib-ng
 - **Software vs GPU 1x in `hd_screen_frame_cost`:** After `S3a`–`S3c`, software 1x (`0.791 ms`) is slightly faster than GPU 1x (`0.845 ms`) on this 8-draw logical workload because `hd_screen_frame_cost` resolves the GPU framebuffer back to CPU memory each frame; on the direct GPU presentation path (0 readbacks), GPU 1x drops to `0.305 ms` and GPU 4x (`960x1280`) runs at `0.658 ms`.
 - **Individual GC pause measurement:** Per-collection safepoint pauses are timed across single-step `SchedulerStep::GarbageCollected` returns (adding ~15 ns of host dispatch overhead, negligible vs 26–116 us sweep duration).
 - **Platform scope:** Numbers above reflect Windows x86_64 + RTX 4050 Vulkan.
+
+## SDK3 buffered audio
+
+Run `cargo test --release --locked -p kilox-audio --lib callback_cost -- --ignored --nocapture`.
+Windows x86-64 MSVC, Rust 1.99.1, 48 kHz, stereo i16, 256 frames, 16 held live notes with the fixture sine bank. Each cell is mean elapsed time over 2,000 iterations following warmup. The busy case deliberately holds the mixer lock for every pull.
+
+| MIDI preset | Pull (ns) | Voice sync (ns) | Busy pull (ns) |
+| --- | ---: | ---: | ---: |
+| Default | 61134 | 217 | 27 |
+| Low spec | 38770 | 218 | 27 |
+
+The release `buffered_seek_replaces` test drains 2,646 buffered frames at 44.1 kHz and observes 1,450 silent frames in a 4,096-frame pull without refill. This measures forced starvation. Real device scheduling remains host dependent.
+
+A separate local wasm32-unknown-unknown release probe in Node 24.14 used the built-in bank, the same live notes and buffered sine MP3. Instrumented function entries for Rust allocation, zeroed allocation, reallocation and dlmalloc malloc recorded zero hits inside two batches of 2,000 pulls including first use. The whole-program control counted 11,679 entries including nested calls. This one-off check covers those paths and target only. Native timing above excludes instrumentation.

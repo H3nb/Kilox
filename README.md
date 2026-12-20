@@ -85,7 +85,7 @@ For sweep comparisons, repeat the same --clock-ms and run options with --diff sw
 
 Frontend authors can use the [kilox-ffi MIDI example](crates/kilox-ffi/src/lib.rs) to select a SoundFont before boot. A default engine leaves MIDI synthesis disabled until the host supplies a bank.
 
-Replay v2 seeds the guest clock before construction. Use the same JAR, effective JAD, entry point, device, dimensions, FPS, budget, heap limits, renderer and initial RMS. The recording stores fingerprints only. Use the recorded tick count if the MIDlet exited early. Ordinary playback warns on mismatches and accepts v1 with incomplete initial conditions. Strict playback requires headless mode and a v2 reference hash. The diagnose command accepts --replay and defaults to the recorded ticks, dimensions, FPS and budget.
+Replay v2 seeds the guest clock before construction. Use the same JAR, effective JAD, entry point, device, dimensions, FPS, budget, heap limits, renderer and initial RMS. Initial files are identified by fingerprints. Edit text in the Player replaces the selected LCDUI value. Ordinary text is stored in replay JSON in clear text. Private edits and keypad input with an editable PASSWORD or SENSITIVE field produce an omission marker that makes the recording unplayable. Use the recorded tick count if the MIDlet exited early. Ordinary playback warns on mismatches and accepts v1 with incomplete initial conditions. Strict playback requires headless mode and a v2 reference hash. The diagnose command accepts --replay and defaults to the recorded ticks, dimensions, FPS and budget.
 
 ### Runtime Options
 
