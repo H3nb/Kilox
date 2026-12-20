@@ -9,6 +9,7 @@ Keep documentation lean, LF-terminated, and up to date.
 | [roadmap.md](roadmap.md) | Concise phased milestones from desktop vertical slice to cross-platform hosts |
 | [licensing.md](licensing.md) | Per-component license terms, clean-room provenance, and crate admission rules |
 | [KILOX_AI_EXECUTION_PLAN.md](KILOX_AI_EXECUTION_PLAN.md) | Active task sequence, dependencies, and implementation handoffs |
+| [KILOX_CABI_RFC.md](KILOX_CABI_RFC.md) | SDK4B1 native ABI design and approved safety boundary |
 | [benchmarks.md](benchmarks.md) | Reproducible release-mode CPU, GC, 2D/3D, and audio performance baseline |
 
 ## Historical Archive
