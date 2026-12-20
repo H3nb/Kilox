@@ -45,6 +45,10 @@ def audit(package, target, variant, revision):
                  "notices/assets/fonts/fira-4.202/LICENSE", "notices/rust/COPYRIGHT-library.html"]:
         require(package.read(path).strip(), "Empty " + path)
     require(b"Public Release Checklist" in package.read("docs/licensing.md"), "Checklist absent")
+    crates = {p["name"] for p in info["dependencies"]}
+    require({"amr-nb", "nanomp3", "rustysynth"} <= crates and
+            ("symphonia-codec-aac" in crates) != minimal, "Codec inventory mismatch")
+    require(len(info["embedded"]) == (5 if minimal else 6), "Incomplete asset inventory")
     for dep in info["dependencies"]:
         if "sha256" not in dep:
             require(dep["license"] == "MPL-2.0", "Unexpected local dependency")
@@ -53,7 +57,8 @@ def audit(package, target, variant, revision):
         require(digest(package.read("sources/registry/" + key + ".crate")) == dep["sha256"], key)
         require(any(n.lower().startswith("notices/" + key.lower() + "/license") for n in names), key)
         if dep["name"] == "amr-nb":
-            require(b"PacketVideo" in package.read("notices/" + key + "/NOTICE"), "Missing AMR notice")
+            notice = "notices/" + key + "/NOTICE"
+            require(notice in names and b"PacketVideo" in package.read(notice), "Missing AMR notice")
     for path in ["NOTICE", "LICENSE"]:
         require(("notices/assets/soundfonts/aosp-sonivox-eas-22k/" + path in names) != minimal,
                 "SoundFont notice mismatch")
@@ -74,7 +79,6 @@ def audit(package, target, variant, revision):
             for path, expected in info["embedded"].items():
                 payload = source.read(path)
                 require(digest(payload) == expected and payload in binary, "Embedded " + path)
-    return info
 
 
 def exercise(folder, target, env, serial):

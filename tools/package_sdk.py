@@ -2,8 +2,6 @@
 """Assemble local native SDK archives. Never publish or sign a release."""
 import argparse
 import json
-import zipfile
-
 import os
 from pathlib import Path
 import re
@@ -11,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 from sdk_contents import inspect_assets, notices, sha, source
 
