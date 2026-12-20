@@ -395,3 +395,92 @@ fn boundary_releases_caught_payload_and_contains_destructor_panics() {
         Err(INTERNAL.into())
     );
 }
+
+#[test]
+#[allow(unsafe_code)]
+fn native_package_profiles_and_bank() {
+    use crate::package::*;
+    let mut pkg = ptr::null_mut();
+    let mut info = PackageInfo::default();
+    info.size = size_of::<PackageInfo>() as u32;
+    let mut entry = Entry::default();
+    entry.size = size_of::<Entry>() as u32;
+    let mut icon = ptr::null_mut();
+    let jad=format!("MIDlet-Name: Embedding Tests\nMIDlet-Vendor: Kilox Tests\nMIDlet-Version: 1.0\nMIDlet-Jar-URL: test.jar\nMIDlet-Jar-Size: {}\nMIDlet-Icon: /META-INF/MANIFEST.MF\n",JAR.len());
+    let err = ptr::null_mut();
+    // SAFETY: initialized separate slots, views read before releasing their owner.
+    unsafe {
+        assert_eq!(
+            kilox_package_inspect(
+                JAR.as_ptr(),
+                JAR.len(),
+                jad.as_ptr(),
+                jad.len(),
+                &mut pkg,
+                &mut info,
+                err
+            ),
+            OK
+        );
+        assert_eq!(info.count, 2);
+        assert_eq!(kilox_package_entry(pkg, 0, &mut entry), BAD_ARGUMENT);
+        assert_eq!(kilox_package_entry(pkg, 2, &mut entry), OK);
+        assert_eq!(
+            std::slice::from_raw_parts(entry.class_name, entry.class_name_len),
+            b"EmbeddingBudgetFaultMidlet"
+        );
+        assert_eq!(
+            kilox_package_icon(pkg, JAR.as_ptr(), JAR.len(), 1, 1, &mut icon, err),
+            LIMIT
+        );
+        assert!(icon.is_null());
+        assert_eq!(
+            kilox_package_icon(pkg, JAR.as_ptr(), JAR.len(), 1, 1024, &mut icon, err),
+            OK
+        );
+        assert_eq!(kilox_package_destroy(&mut pkg), OK);
+        assert!((*icon).value.starts_with(b"Manifest-Version:"));
+        assert_eq!(storage::kilox_blob_destroy(&mut icon), OK);
+        let mut e = ptr::null_mut();
+        for (version, flags, status) in [
+            (65536, 0, OK),
+            (65536, 256, BAD_ARGUMENT),
+            (VERSION, 1280, BAD_ARGUMENT),
+            (VERSION, 256, OK),
+            (VERSION, 512, OK),
+            (VERSION, 768, OK),
+            (VERSION, 1024, OK),
+        ] {
+            let mut c = config();
+            c.flags = flags;
+            assert_eq!(
+                kilox_engine_create(
+                    version,
+                    &c,
+                    JAR.as_ptr(),
+                    JAR.len(),
+                    ptr::null(),
+                    0,
+                    &mut e,
+                    err
+                ),
+                status
+            );
+            if status == OK {
+                assert_eq!((*e).value.capabilities().device_profile as u32, flags >> 8);
+                let bank = include_bytes!("../../../tests/fixtures/embedding-sine.sf2");
+                assert_eq!(
+                    kilox_engine_set_sound_bank(e, bank.as_ptr(), bank.len(), err),
+                    OK
+                );
+                assert_eq!(kilox_engine_set_sound_bank(e, bank.as_ptr(), 2, err), AUDIO);
+                assert!((*e).value.capabilities().sound_bank_selected);
+                assert_eq!(kilox_engine_set_sound_bank(e, ptr::null(), 0, err), OK);
+                assert!(!(*e).value.capabilities().sound_bank_selected);
+                assert_eq!(kilox_engine_destroy(&mut e), OK);
+            } else {
+                assert!(e.is_null())
+            }
+        }
+    }
+}

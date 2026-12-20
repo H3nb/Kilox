@@ -87,6 +87,17 @@ pub unsafe fn report(error: *mut Error, f: impl FnOnce() -> Result) -> u32 {
 }
 
 impl<T> Handle<T> {
+    // SAFETY: caller keeps the immutable owner alive for the entire borrow.
+    #[allow(unsafe_code)]
+    pub unsafe fn view<'a>(p: *const Self) -> Result<&'a T> {
+        range(p, 1)?;
+        // SAFETY: live handle checked above. No mutable borrow of published data.
+        let handle = unsafe { &*p };
+        if handle.poisoned {
+            return Err(POISONED.into());
+        }
+        Ok(&handle.value)
+    }
     pub fn publish(slot: &mut *mut Self, value: T) {
         *slot = Box::into_raw(Box::new(Self {
             value,
@@ -136,4 +147,8 @@ pub unsafe fn empty<'a, T>(p: *mut *mut T) -> Result<&'a mut *mut T> {
         return Err(BAD_ARGUMENT.into());
     }
     Ok(slot)
+}
+
+pub fn span(s: Option<&str>) -> (*const u8, usize) {
+    s.map_or((ptr::null(), 0), |s| (s.as_ptr(), s.len()))
 }

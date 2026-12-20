@@ -82,7 +82,7 @@ def assemble(folder, target, variant, revision):
     assets = inspect_assets(folder / "lib" / binary, minimal)
     if inspect_assets(folder / "lib" / archive, minimal) != assets:
         raise RuntimeError("Static and shared assets differ")
-    info = dict(revision=revision, target=target, variant=variant, abi=65536, profile="dist",
+    info = dict(revision=revision, target=target, variant=variant, abi=65537, profile="dist",
                 rustc=run("rustc", "-V"), feature_bits=0 if minimal else 3, static_link=libs,
                 codecs=["AMR-NB", "MPEG audio I/II/III", "WAV", "MIDI"] +
                        ([] if minimal else ["AAC"]), builtin_soundfont=not minimal,

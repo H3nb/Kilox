@@ -7,6 +7,7 @@
 )]
 mod audio;
 mod boundary;
+mod package;
 mod status;
 mod storage;
 mod tick;
@@ -14,7 +15,7 @@ use boundary::*;
 use kilox_ffi::{EngineConfig, KiloxEngine};
 use status::*;
 type Engine = Handle<KiloxEngine>;
-const VERSION: u32 = 1 << 16;
+const VERSION: u32 = (1 << 16) | 1;
 
 #[repr(C)]
 struct Config {
@@ -59,7 +60,11 @@ unsafe extern "C" fn kilox_engine_create(
             let slot = empty(out)?;
             prefix(config)?;
             let c = &*config;
-            if c.width == 0 || c.height == 0 || c.flags & !3 != 0 || c.midlet_number == 0 {
+            if c.width == 0
+                || c.height == 0
+                || c.flags & !(if abi == VERSION { 0x703 } else { 3 }) != 0
+                || c.midlet_number == 0
+            {
                 return Err(BAD_ARGUMENT.into());
             }
             let number = u16::try_from(c.midlet_number).map_err(|_| BAD_ARGUMENT)?;
@@ -70,6 +75,15 @@ unsafe extern "C" fn kilox_engine_create(
                 Some(bytes(jad, jad_len)?)
             };
             let mut cfg = EngineConfig::default();
+            use kilox_ffi::DeviceProfile::*;
+            cfg.device_profile = match (c.flags >> 8) & 7 {
+                0 => Generic,
+                1 => SonyEricssonK800i,
+                2 => NokiaS40,
+                3 => NokiaTouch,
+                4 => Siemens,
+                _ => return Err(BAD_ARGUMENT.into()),
+            };
             if c.audio_rate_hz != 0 {
                 cfg.audio_sample_rate_hz = c.audio_rate_hz
             }

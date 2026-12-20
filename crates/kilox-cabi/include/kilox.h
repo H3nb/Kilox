@@ -18,7 +18,14 @@
 extern "C" {
 #endif
 
-#define KILOX_ABI_VERSION 0x00010000u
+#define KILOX_ABI_VERSION 0x00010001u
+#define KILOX_ABI_V1_0 0x00010000u
+/* Select exactly one profile in flags bits 8..10 with ABI >= 1.1. */
+#define KILOX_PROFILE_GENERIC 0u
+#define KILOX_PROFILE_K800I 0x100u
+#define KILOX_PROFILE_NOKIA_S40 0x200u
+#define KILOX_PROFILE_NOKIA_TOUCH 0x300u
+#define KILOX_PROFILE_SIEMENS 0x400u
 #define KILOX_OK 0u
 #define KILOX_BAD_ARGUMENT 1u
 #define KILOX_ABI_MISMATCH 2u
@@ -119,6 +126,34 @@ KILOX_API uint32_t KILOX_CALL kilox_abi_version(void);
 KILOX_API KiloxStatus KILOX_CALL kilox_engine_create(uint32_t required_abi, const KiloxConfig *config,
     const uint8_t *jar, size_t jar_len, const uint8_t *jad, size_t jad_len,
     KiloxEngine **out_engine, KiloxError *out_error);
+/* Since 1.1. Inspect without boot. Views borrow the package until destroy.
+ * Strings are UTF-8 byte spans, not terminated. NULL denotes an absent field.
+ * Entries are 1-based. icon returns OK and a NULL slot when absent. Limit the
+ * encoded bytes and separately bound decoded dimensions. Use the original JAR. */
+typedef struct KiloxPackage KiloxPackage;
+typedef struct {
+    uint32_t struct_size, count;
+    const uint8_t *name; size_t name_len;
+    const uint8_t *vendor; size_t vendor_len;
+    const uint8_t *version; size_t version_len;
+    const uint8_t *digest; /* 32 bytes */
+} KiloxPackageInfo;
+typedef struct {
+    uint32_t struct_size, number;
+    const uint8_t *name; size_t name_len;
+    const uint8_t *class_name; size_t class_name_len;
+    const uint8_t *icon; size_t icon_len;
+} KiloxEntry;
+KILOX_API KiloxStatus KILOX_CALL kilox_package_inspect(const uint8_t *jar, size_t jar_len,
+    const uint8_t *jad, size_t jad_len, KiloxPackage **, KiloxPackageInfo *, KiloxError *);
+KILOX_API KiloxStatus KILOX_CALL kilox_package_entry(KiloxPackage *, uint32_t number, KiloxEntry *);
+KILOX_API KiloxStatus KILOX_CALL kilox_package_icon(KiloxPackage *, const uint8_t *jar, size_t jar_len,
+    uint32_t number, size_t max_bytes, KiloxBlob **, KiloxError *);
+KILOX_API KiloxStatus KILOX_CALL kilox_package_destroy(KiloxPackage **);
+/* On owner thread before boot or during play. NULL with zero removes the bank.
+ * Parsing failure preserves the current bank and the device lease. */
+KILOX_API KiloxStatus KILOX_CALL kilox_engine_set_sound_bank(KiloxEngine *, const uint8_t *sf2,
+    size_t len, KiloxError *);
 /* Provide 32 writable digest bytes. Rate is the actual stereo sample rate in Hz. */
 KILOX_API KiloxStatus KILOX_CALL kilox_engine_info(KiloxEngine *, uint32_t *out_rate_hz,
     uint32_t *out_features, uint8_t *digest, size_t digest_capacity);

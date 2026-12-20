@@ -1,4 +1,4 @@
-# Kilox native SDK preview 1.0
+# Kilox native SDK preview 1.1
 
 Local test package. Select one target, feature set and linkage per application.
 Extract the ZIP fully. Run the commands below at its root with Python 3.11+

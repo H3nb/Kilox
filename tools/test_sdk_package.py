@@ -35,7 +35,7 @@ def audit(package, target, variant, revision):
         require(digest(package.read(name)) == expected, f"Checksum mismatch: {name}")
     info = json.loads(package.read("sdk.json"))
     require((info["target"], info["variant"], info["revision"], info["abi"], info["feature_bits"])
-            == (target, variant, revision, 65536, 0 if minimal else 3), "Wrong package identity")
+            == (target, variant, revision, 65537, 0 if minimal else 3), "Wrong package identity")
     require(("AAC" in info["codecs"]) != minimal and info["builtin_soundfont"] != minimal,
             "Feature manifest mismatch")
     for path in ["README.md", "docs/licensing.md", "docs/KILOX_CABI_RFC.md", "include/kilox.h",
