@@ -2,6 +2,8 @@
 """Run SDK5B consumers in isolated directories with real SDK binaries."""
 import argparse
 import os
+import re
+import sys
 from pathlib import Path
 import shutil
 import subprocess
@@ -29,7 +31,7 @@ def stage(folder, variant, packages):
     if variant == "minimal":
         args.append("--no-default-features")
     subprocess.run(args, cwd=ROOT, check=True)
-    target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
+    target = ROOT / os.environ.get("CARGO_TARGET_DIR", "target")
     for source, dest in files.items():
         if source.startswith("lib/"):
             path = target / WINDOWS / "release" / dest
@@ -60,15 +62,80 @@ def swift_windows(folder, env):
     return exe
 
 
+def check_archive(archive, header, simulator, llvm):
+    suffix = ".exe" if os.name == "nt" else ""
+    nm = llvm / ("llvm-nm" + suffix)
+    objdump = llvm / ("llvm-objdump" + suffix)
+    listing = subprocess.check_output([nm, "-g", "--defined-only", archive], text=True)
+    expected = set(re.findall(r"KILOX_CALL (kilox_\w+)\(", header.read_text()))
+    actual = re.findall(r" T _(kilox_\w+)$", listing, re.M)
+    if not expected or sorted(actual) != sorted(expected):
+        raise RuntimeError(f"Wrong or duplicate SDK exports in {archive}")
+    objects = subprocess.check_output([objdump, "--macho", "--private-headers", archive], text=True)
+    is_sim = bool(re.search(r"platform\s+iossimulator\b", objects, re.I))
+    is_device = "LC_VERSION_MIN_IPHONEOS" in objects or bool(re.search(r"platform\s+ios\b", objects, re.I))
+    if "ARM64" not in objects or is_sim != simulator or is_device == simulator:
+        raise RuntimeError(f"Unexpected Mach-O platform in {archive}")
+    print("ARM64 archive verified", archive, len(actual), "exports", flush=True)
+
+
+def ios(folder, variant, features, llvm, udid):
+    swift_sources(folder)
+    header = folder / "kilox.h"
+    shutil.copyfile(ROOT / "crates/kilox-cabi/include/kilox.h", header)
+    shutil.copyfile(ROOT / "tests/fixtures/android-embedding.jar", folder / "fixture.jar")
+    for simulator in (False, True):
+        triple = "aarch64-apple-ios-sim" if simulator else "aarch64-apple-ios"
+        sdk = "iphonesimulator" if simulator else "iphoneos"
+        args = ["cargo", "rustc", "--locked", "--release", "-p", "kilox-cabi",
+                "--lib", "--crate-type", "staticlib", "--target", triple]
+        if variant == "minimal":
+            args.append("--no-default-features")
+        subprocess.run(args, cwd=ROOT, check=True)
+        target = ROOT / os.environ.get("CARGO_TARGET_DIR", "target")
+        archive = target / triple / "release/libkilox_cabi.a"
+        if llvm:
+            check_archive(archive, header, simulator, llvm)
+        if sys.platform != "darwin":
+            print(triple, variant, "archive only, Swift/iOS link and runtime unverified")
+            continue
+        dest = folder / sdk
+        swift_target = "arm64-apple-ios16.0" + ("-simulator" if simulator else "")
+        sdk_path = subprocess.check_output(["xcrun", "--sdk", sdk, "--show-sdk-path"], text=True).strip()
+        subprocess.run(["xcrun", "--sdk", sdk, "swiftc", "-sdk", sdk_path, "-target", swift_target,
+                        "-I", ".", "main.swift", archive, "-o", dest], cwd=folder, check=True)
+        print("Linked", sdk, variant)
+        if simulator and udid:
+            for launch in (1, 2):
+                result = subprocess.check_output(["xcrun", "simctl", "spawn", udid, dest, folder,
+                                                  str(features), str(launch)], text=True, timeout=60)
+                if f"PASS Swift features={features} launch={launch}" not in result:
+                    raise RuntimeError(result)
+                print(result.strip())
+        else:
+            print(sdk, "runtime unverified")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--packages", type=Path, help="directory of trusted local SDK5A ZIPs")
-    parser.add_argument("--host", choices=["csharp", "swift", "both"], default="both")
+    parser.add_argument("--host", choices=["csharp", "swift", "both", "ios"], default="both")
+    parser.add_argument("--llvm-bin", type=Path, help="check Apple archive exports and Mach-O platform")
+    parser.add_argument("--simulator", help="UDID of a booted ARM64 iOS Simulator on macOS")
     args = parser.parse_args()
-    env = compiler_env() if args.host != "csharp" else os.environ
+    if args.simulator and (args.host != "ios" or sys.platform != "darwin"):
+        parser.error("--simulator requires --host ios on macOS")
+    if args.host == "ios" and args.packages:
+        parser.error("SDK5A archives do not include Apple libraries")
+    if args.host != "ios" and os.name != "nt":
+        parser.error("Windows DLL probes require Windows")
+    env = compiler_env() if args.host in ("swift", "both") else os.environ
     for variant, features in [("default", 3), ("minimal", 0)]:
         with tempfile.TemporaryDirectory(prefix="kilox host ") as tmp:
             folder = Path(tmp)
+            if args.host == "ios":
+                ios(folder, variant, features, args.llvm_bin, args.simulator)
+                continue
             stage(folder, variant, args.packages)
             hosts = []
             if args.host != "swift":
