@@ -127,7 +127,11 @@ pub(super) unsafe extern "C" fn kilox_engine_pointer(
     // SAFETY: run checks the owner's live handle.
     unsafe {
         Engine::run(p, |e| {
-            if id != 0 {
+            let touch = e.capabilities().device_profile == kilox_ffi::DeviceProfile::NokiaTouch;
+            if id < 0 {
+                return Err(BAD_ARGUMENT.into());
+            }
+            if id != 0 && !touch {
                 return Err(UNSUPPORTED.into());
             }
             let a = match action {
@@ -136,7 +140,12 @@ pub(super) unsafe extern "C" fn kilox_engine_pointer(
                 3 => PointerAction::Released,
                 _ => return Err(BAD_ARGUMENT.into()),
             };
-            e.send_pointer(x, y, a).map_err(classify)
+            if touch {
+                e.send_multi_pointer(id, x, y, a)
+            } else {
+                e.send_pointer(x, y, a)
+            }
+            .map_err(classify)
         })
     }
     .map_or_else(|failure| failure.code, |_| OK)

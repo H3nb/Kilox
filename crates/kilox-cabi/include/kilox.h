@@ -154,13 +154,52 @@ KILOX_API KiloxStatus KILOX_CALL kilox_package_destroy(KiloxPackage **);
  * Parsing failure preserves the current bank and the device lease. */
 KILOX_API KiloxStatus KILOX_CALL kilox_engine_set_sound_bank(KiloxEngine *, const uint8_t *sf2,
     size_t len, KiloxError *);
+/* 1.1 UI. Views borrow the snapshot until destroy. Slots start at zero.
+ * Retain the snapshot for activation or opening an editor. INVALID_STATE on stale
+ * screen, engine or field. Drop all outstanding prompts and views on restore. */
+typedef struct KiloxUi KiloxUi;
+#define KILOX_UI_NONE 0u
+#define KILOX_UI_CANVAS 1u
+#define KILOX_UI_FORM 2u
+#define KILOX_UI_LIST 3u
+#define KILOX_UI_ALERT 4u
+#define KILOX_UI_TEXT_BOX 5u
+#define KILOX_UI_OTHER 6u
+typedef struct {
+    uint32_t struct_size, kind;
+    size_t commands, fields;
+    const uint8_t *title; size_t title_len;
+} KiloxScreen;
+typedef struct {
+    uint32_t struct_size;
+    int32_t command_type, priority;
+    const uint8_t *label; size_t label_len;
+    const uint8_t *long_label; size_t long_label_len;
+} KiloxCommand;
+typedef struct {
+    uint32_t struct_size;
+    int32_t constraints;
+    size_t max_utf16_units;
+    const uint8_t *label; size_t label_len;
+    const uint8_t *initial; size_t initial_len;
+} KiloxField;
+KILOX_API KiloxStatus KILOX_CALL kilox_engine_ui(KiloxEngine *, KiloxUi **, KiloxScreen *);
+KILOX_API KiloxStatus KILOX_CALL kilox_ui_command(KiloxUi *, size_t slot, KiloxCommand *);
+KILOX_API KiloxStatus KILOX_CALL kilox_ui_field(KiloxUi *, size_t slot, KiloxField *);
+KILOX_API KiloxStatus KILOX_CALL kilox_ui_destroy(KiloxUi **);
+KILOX_API KiloxStatus KILOX_CALL kilox_engine_activate(KiloxEngine *, KiloxUi *, size_t slot, KiloxError *);
+KILOX_API KiloxStatus KILOX_CALL kilox_engine_open_text(KiloxEngine *, KiloxUi *, size_t slot, uint64_t *request_id);
+/* NULL + 0 cancels, non-NULL + 0 submits an empty string. Never log private
+ * values. No prefill for PASSWORD or SENSITIVE. Drain close before reopening. */
+KILOX_API KiloxStatus KILOX_CALL kilox_engine_submit_text(KiloxEngine *, uint64_t request_id,
+    const uint8_t *utf8, size_t len, KiloxError *);
 /* Provide 32 writable digest bytes. Rate is the actual stereo sample rate in Hz. */
 KILOX_API KiloxStatus KILOX_CALL kilox_engine_info(KiloxEngine *, uint32_t *out_rate_hz,
     uint32_t *out_features, uint8_t *digest, size_t digest_capacity);
 /* Advance once per host tick. Check STEP_BOOTING and STEP_FINISHED separately.
  * CONTROL_PAUSE freezes execution independently of MIDlet state.
  * Do not retry failed ticks blindly. Input uses logical coordinates and MIDP
- * key codes. Only pointer id 0 is supported. Frame pixels are read-only packed
+ * key codes. Nokia Touch accepts nonnegative IDs, other profiles require 0. Frame pixels are read-only packed
  * 0xAARRGGBB words borrowed until the next engine call. Compare generation
  * for inequality, never cache the pointer. Copy before asynchronous use. */
 KILOX_API KiloxStatus KILOX_CALL kilox_engine_advance(KiloxEngine *, uint64_t dt_ns, KiloxStep *, KiloxError *);

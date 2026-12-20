@@ -14,7 +14,24 @@ mod tick;
 use boundary::*;
 use kilox_ffi::{EngineConfig, KiloxEngine};
 use status::*;
-type Engine = Handle<KiloxEngine>;
+mod ui;
+use std::sync::Arc;
+type Engine = Handle<Session>;
+struct Session {
+    engine: KiloxEngine,
+    identity: Arc<()>,
+}
+impl std::ops::Deref for Session {
+    type Target = KiloxEngine;
+    fn deref(&self) -> &KiloxEngine {
+        &self.engine
+    }
+}
+impl std::ops::DerefMut for Session {
+    fn deref_mut(&mut self) -> &mut KiloxEngine {
+        &mut self.engine
+    }
+}
 const VERSION: u32 = (1 << 16) | 1;
 
 #[repr(C)]
@@ -108,7 +125,13 @@ unsafe extern "C" fn kilox_engine_create(
             }
             let engine = KiloxEngine::prepare_runtime(jar, jad, number, c.width, c.height, cfg)
                 .map_err(classify)?;
-            Engine::publish(slot, engine);
+            Engine::publish(
+                slot,
+                Session {
+                    engine,
+                    identity: Arc::new(()),
+                },
+            );
             Ok(())
         })
     }
@@ -157,3 +180,5 @@ unsafe extern "C" fn kilox_engine_info(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod ui_tests;

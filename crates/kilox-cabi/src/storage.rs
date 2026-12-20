@@ -93,6 +93,7 @@ pub(super) unsafe extern "C" fn kilox_engine_load_state(
             Engine::run(p, |e| {
                 range(warnings, 1)?;
                 e.load_state(bytes(data, len)?).map_err(classify)?;
+                e.identity = Arc::new(());
                 warnings.write(restore_warnings(e.take_restore_audio_warning()));
                 Ok(())
             })
