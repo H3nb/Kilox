@@ -133,6 +133,13 @@ KILOX_API KiloxStatus KILOX_CALL kilox_engine_key(KiloxEngine *, int32_t code, u
 KILOX_API KiloxStatus KILOX_CALL kilox_engine_pointer(KiloxEngine *, int32_t id, int32_t x, int32_t y,
     uint32_t action);
 KILOX_API KiloxStatus KILOX_CALL kilox_engine_frame(KiloxEngine *, KiloxFrame *);
+/* One exclusive consumer. Supply initialized writable interleaved stereo i16,
+ * two samples per frame. OK fills every frame, including silence on contention.
+ * NULL with zero frames is valid. On failure silence the device. Stop and join
+ * callbacks before destroying the puller, then destroy the engine. */
+KILOX_API KiloxStatus KILOX_CALL kilox_engine_take_audio(KiloxEngine *, KiloxAudioPuller **out_audio);
+KILOX_API KiloxStatus KILOX_CALL kilox_audio_pull(KiloxAudioPuller *, int16_t *pcm, size_t capacity_frames);
+KILOX_API KiloxStatus KILOX_CALL kilox_audio_destroy(KiloxAudioPuller **);
 KILOX_API KiloxStatus KILOX_CALL kilox_engine_destroy(KiloxEngine **);
 #ifdef __cplusplus
 }

@@ -171,3 +171,46 @@ fn budgeted_boot_pixels_input_and_invalidation() {
         assert_eq!(kilox_engine_destroy(&mut p), OK);
     }
 }
+
+use crate::audio::*;
+#[test]
+#[allow(unsafe_code)]
+fn device_lease_bounds_and_shutdown() {
+    let mut p = prepared();
+    let mut a = ptr::null_mut();
+    let mut other = ptr::null_mut();
+    let mut pcm = [123i16; 2050];
+    let mut s = step();
+    // SAFETY: initialized samples with two guards, leases never shared.
+    unsafe {
+        for dt in [0, 10_000_000, 0] {
+            assert_eq!(kilox_engine_advance(p, dt, &mut s, ptr::null_mut()), OK)
+        }
+        assert_eq!(kilox_engine_take_audio(p, &mut a), OK);
+        assert_eq!(kilox_engine_take_audio(p, &mut other), AUDIO_IN_USE);
+        assert!(other.is_null());
+        assert_eq!(kilox_audio_pull(a, ptr::null_mut(), 0), OK);
+        assert_eq!(kilox_audio_pull(a, ptr::null_mut(), 1), BAD_ARGUMENT);
+        assert_eq!(
+            kilox_audio_pull(a, pcm.as_mut_ptr(), usize::MAX),
+            BAD_ARGUMENT
+        );
+        assert_eq!(kilox_audio_pull(a, pcm[1..].as_mut_ptr(), 1024), OK);
+        assert_eq!((pcm[0], pcm[2049]), (123, 123));
+        assert!(pcm[1..2049]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .any(|v| v[0] != 0 && v[1] != 0));
+        assert_eq!(kilox_engine_control(p, 1, ptr::null_mut()), OK);
+        assert_eq!(kilox_audio_pull(a, pcm.as_mut_ptr(), 1025), OK);
+        assert_eq!(pcm, [0; 2050]);
+        assert_eq!(kilox_audio_destroy(&mut a), OK);
+        assert_eq!(kilox_engine_take_audio(p, &mut other), OK);
+        assert_eq!(kilox_engine_destroy(&mut p), OK);
+        pcm.fill(123);
+        assert_eq!(kilox_audio_pull(other, pcm.as_mut_ptr(), 1025), OK);
+        assert_eq!(pcm, [0; 2050]);
+        assert_eq!(kilox_audio_destroy(&mut other), OK);
+    }
+}
