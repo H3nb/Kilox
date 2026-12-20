@@ -151,7 +151,6 @@ def exercise(sdk, serial, apk):
         wait_for("touch=ff43c780", pid)
         pixels(1, key=True, touch=True)
         focused()
-        focused()
         shell("input", "keyevent", "KEYCODE_HOME")
         wait_for("surface lost", pid)
         if launch() != pid:
@@ -171,8 +170,7 @@ def exercise(sdk, serial, apk):
         reload_log = wait_for("launch=2", second)
         if pid == second or "imported bytes=" not in reload_log:
             raise RuntimeError("Expected cold restart with imported records")
-        wait_for("audio peak=", second)
-        print(reload_log)
+        print(wait_for("audio peak=", second))
         pixels(2)
         focused()
         shell("input", "keyevent", "KEYCODE_BACK")
