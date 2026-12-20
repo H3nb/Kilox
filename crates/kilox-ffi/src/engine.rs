@@ -38,6 +38,8 @@ pub struct KiloxEngine {
     generation_base: u64,
     #[cfg(feature = "workbench")]
     watch_epoch: u64,
+    #[cfg(feature = "workbench")]
+    device_only: bool,
     audio_players: Vec<HostObjectHandle>,
     paused_audio_failures: Vec<PlaybackFailure>,
     boot_phase: BootPhase,
@@ -378,10 +380,19 @@ impl KiloxEngine {
         bytes: &[u8],
         sync: impl FnOnce(&mut Self) -> Result<bool, FfiError>,
     ) -> Result<(), FfiError> {
+        self.restore_filtered(bytes, |_| true, sync)
+    }
+
+    fn restore_filtered(
+        &mut self,
+        bytes: &[u8],
+        accept: impl FnOnce(BootPhase) -> bool,
+        sync: impl FnOnce(&mut Self) -> Result<bool, FfiError>,
+    ) -> Result<(), FfiError> {
         let next_generation = self.frame_generation().wrapping_add(1);
         self.boot_phase = self
             .runtime
-            .restore_frontend_snapshot(bytes, |_| true)
+            .restore_frontend_snapshot(bytes, accept)
             .map_err(FfiError::Snapshot)?;
         self.generation_base = next_generation;
         self.events.restored();

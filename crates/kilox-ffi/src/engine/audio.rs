@@ -9,7 +9,7 @@ use crate::types::FfiError;
 /// Exclusive device consumer. Move to one callback thread and drop on device
 /// shutdown. After engine destruction it produces silence until dropped.
 pub struct AudioPuller {
-    renderer: kilox_audio::AudioRenderer,
+    pub(super) renderer: kilox_audio::AudioRenderer,
     _lease: std::sync::Arc<()>,
 }
 impl AudioPuller {
@@ -114,6 +114,10 @@ impl KiloxEngine {
     }
 
     pub(super) fn sync_audio(&mut self) -> Result<bool, FfiError> {
+        #[cfg(feature = "workbench")]
+        if self.device_only && self.consumer.strong_count() == 0 {
+            return Ok(false);
+        }
         if self.runtime.session().is_paused() {
             self.report_audio_failures(&[], self.mixer.suspend_voices())?;
             self.audio_players.clear();

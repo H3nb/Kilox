@@ -165,6 +165,8 @@ impl KiloxEngine {
         Self {
             #[cfg(feature = "workbench")]
             watch_epoch: 0,
+            #[cfg(feature = "workbench")]
+            device_only: false,
             runtime,
             mixer,
             renderer,

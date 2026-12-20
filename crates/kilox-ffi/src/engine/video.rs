@@ -26,9 +26,13 @@ impl KiloxEngine {
     /// Same layout and lifetime as [Self::cpu_frame]. May synchronize the GPU
     /// and block. A read does not transfer ownership away from the host renderer.
     pub fn read_cpu_frame(&mut self) -> Result<Option<&[u32]>, FfiError> {
+        self.read_cpu_surface().map(|s| s.map(Surface::pixels))
+    }
+
+    /// Same explicit readback as [Self::read_cpu_frame], retaining geometry.
+    pub fn read_cpu_surface(&mut self) -> Result<Option<&Surface>, FfiError> {
         self.runtime
             .read_presented_surface()
-            .map(|s| s.map(Surface::pixels))
             .map_err(FfiError::Readback)
     }
 
