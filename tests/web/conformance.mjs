@@ -67,9 +67,16 @@ try {
         trace.push('pcm')
         const state = await p.saveState()
         async function input(send) {
-          const before = p.metrics.frames
+          const {frames,ticks} = p.metrics
+          // Force an older presentation into flight, as can happen after loadState.
+          // A frame count alone cannot establish that the input reached the VM.
+          const stale = p.refresh()
           send()
-          await wait(()=>p.metrics.frames>before,'input repaint')
+          await stale
+          const baseline = p.metrics.frames
+          check(baseline>frames,'refresh missing')
+          // At most one tick was already running. The next one flushes the batch.
+          await wait(()=>p.metrics.ticks>=ticks+2 && p.metrics.frames>baseline,'input repaint')
           frame()
         }
         const keys = codes=>input(()=>{
