@@ -7,5 +7,6 @@ public abstract class Canvas extends Displayable {
     public boolean hasRepeatEvents() { return false; }
     public boolean hasPointerEvents() { return false; }
     public String getKeyName(int keyCode) { return ""; }
+    public final native void repaint();
     protected abstract void paint(Graphics g);
 }
