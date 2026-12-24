@@ -1,0 +1,322 @@
+feature aac = ['kilox-audio/aac']
+feature default = ['aac', 'default-soundfont']
+feature default-soundfont = ['kilox-audio/default-soundfont']
+feature workbench = []
+host pub trait AudioDecoder: Send
+host pub trait AudioDecoder: Send fn decode( &self, bytes: &[u8], hint: Option<AudioFormat>) -> Result<DecodedAudio, AudioDecodeError> required
+host pub trait AudioDecoder: Send fn extract_metadata(&self, _bytes: &[u8], _hint: Option<AudioFormat>) -> Vec<(String, String)>
+host pub trait DeviceFeedback: Send
+host pub trait DeviceFeedback: Send fn flash_lights(&self, _duration_ms: u64)
+host pub trait DeviceFeedback: Send fn set_lights(&self, _light: u8, _level: u8)
+host pub trait DeviceFeedback: Send fn start_vibra(&self, _frequency: u8, _duration_ms: u64) -> bool
+host pub trait DeviceFeedback: Send fn stop_vibra(&self)
+host pub trait HostClipboard: Send
+host pub trait HostClipboard: Send fn copy_text(&self, text: &str) required
+host pub trait HttpTransport: Send
+host pub trait HttpTransport: Send fn cancel(&mut self, _handle: HttpRequestHandle)
+host pub trait HttpTransport: Send fn perform(&mut self, request: &HttpRequest) -> Result<HttpResponse, HttpTransportError> required
+host pub trait HttpTransport: Send fn permission(&self) -> HttpPermission
+host pub trait HttpTransport: Send fn poll(&mut self, _handle: HttpRequestHandle) -> HttpPollResult
+host pub trait HttpTransport: Send fn start(&mut self, _request: &HttpRequest) -> Result<HttpRequestHandle, HttpTransportError>
+host pub trait HttpTransport: Send fn supports_async(&self) -> bool
+host pub trait HttpTransport: Send fn supports_https(&self) -> bool
+host pub trait PlatformRequestPolicy: Send
+host pub trait PlatformRequestPolicy: Send fn cancel_pending_requests(&self) required
+host pub trait PlatformRequestPolicy: Send fn classify(&self, url: &[u16]) -> Option<PlatformRequestDisposition> required
+host pub trait PlatformRequestPolicy: Send fn submit_concurrent_request(&self, request: &PlatformRequest) -> bool required
+host pub trait RecordStorage: Send
+host pub trait RecordStorage: Send fn load(&self) -> Result<Option<Vec<u8>>, RecordStorageError> required
+host pub trait RecordStorage: Send fn save(&mut self, data: &[u8]) -> Result<(), RecordStorageError> required
+host pub trait Renderer3d: Send
+host pub trait Renderer3d: Send fn begin_target( &mut self, target: RenderTarget3d, clip: Rect, depth_enabled: bool, initial_color: Option<&Surface>) -> Result<(), RenderError3d> required
+host pub trait Renderer3d: Send fn clear( &mut self, clear: Clear3d<'_>, viewport: Viewport3d, scissor: Option<Rect>) -> Result<(), RenderError3d> required
+host pub trait Renderer3d: Send fn draw( &mut self, state: &PipelineState3d, batch: &DrawBatch3d<'_>) -> Result<(), RenderError3d> required
+host pub trait Renderer3d: Send fn draw_into( &mut self, target: RenderTarget3d, surface: &mut Surface, depth: Option<&mut [u32]>, clip: Rect, state: &PipelineState3d, batch: &DrawBatch3d<'_>) -> Result<(), RenderError3d> required
+host pub trait Renderer3d: Send fn end_target( &mut self, target: RenderTarget3d, dst_logical: Option<&mut Surface>) -> Result<(), RenderError3d> required
+host pub trait Renderer3d: Send fn has_texture(&self, _key: TextureKey) -> bool
+host pub trait Renderer3d: Send fn invalidate_caches(&mut self) required
+host pub trait Renderer3d: Send fn prefers_cpu_immediate_images(&self) -> bool
+host pub trait Renderer3d: Send fn resident_screen(&mut self) -> Option<&mut dyn ResidentScreen>
+host pub trait Renderer3d: Send fn retain_textures(&mut self, live: &mut dyn FnMut(u64) -> bool) required
+host pub trait Renderer3d: Send fn sync_texture(&mut self, upload: TextureUpload<'_>) -> Result<(), RenderError3d> required
+host pub trait Renderer3d: Send fn sync_texture_levels( &mut self, key: TextureKey, dimensions: (u32, u32), format: TextureFormat3d, mips: &[&[i8]]) -> Result<(), RenderError3d> required
+host pub trait ResidentScreen: Send
+host pub trait ResidentScreen: Send #[allow(clippy::too_many_arguments)] fn blit_offscreen_to_offscreen( &mut self, _dst_owner: u64, _dst_cpu: &Surface, _src_owner: u64, _source: Rect, _transform: crate::ImageTransform2d, _top_left: crate::Point, _clip: Rect) -> Result<bool, RenderError3d>
+host pub trait ResidentScreen: Send fn begin_3d(&mut self, cpu: &Surface, clip: Rect, depth: bool) -> Result<(), RenderError3d> required
+host pub trait ResidentScreen: Send fn blit_offscreen_to_screen( &mut self, _cpu: &Surface, _source_owner: u64, _source: Rect, _transform: crate::ImageTransform2d, _top_left: crate::Point, _clip: Rect) -> Result<bool, RenderError3d>
+host pub trait ResidentScreen: Send fn clear_color( &mut self, cpu: &Surface, area: Rect, color: u32, mask: u32) -> Result<(), RenderError3d> required
+host pub trait ResidentScreen: Send fn clear_depth(&mut self, owner: u64, area: Rect, value: f32) -> Result<(), RenderError3d> required
+host pub trait ResidentScreen: Send fn compose(&mut self, cpu: &Surface, layer: &Surface, area: Rect) -> Result<(), RenderError3d> required
+host pub trait ResidentScreen: Send fn compose_offscreen( &mut self, _owner: u64, _cpu: &Surface, _layer: &Surface, _area: Rect) -> Result<(), RenderError3d>
+host pub trait ResidentScreen: Send fn copy_offscreen_area( &mut self, _owner: u64, _source: Rect, _dest_origin: crate::Point) -> Result<bool, RenderError3d>
+host pub trait ResidentScreen: Send fn draw_3d( &mut self, cpu: &Surface, depth: (u64, &[u32]), clip: Rect, state: &PipelineState3d, batch: &DrawBatch3d<'_>) -> Result<bool, RenderError3d> required
+host pub trait ResidentScreen: Send fn end_3d(&mut self, screen: RenderTarget3d) -> Result<(), RenderError3d> required
+host pub trait ResidentScreen: Send fn flush_game_buffer( &mut self, cpu: &Surface, buffer: &Surface, area: Rect, during_paint: bool) -> Result<(), RenderError3d> required
+host pub trait ResidentScreen: Send fn flush_hd_game_buffer( &mut self, _cpu: &Surface, _owner: u64, _area: Rect, _during_paint: bool) -> Result<bool, RenderError3d>
+host pub trait ResidentScreen: Send fn invalidate_color(&mut self) required
+host pub trait ResidentScreen: Send fn invalidate_offscreen(&mut self, _owner: u64)
+host pub trait ResidentScreen: Send fn publish(&mut self, cpu: &Surface) -> Result<(), RenderError3d> required
+host pub trait ResidentScreen: Send fn read(&mut self, output: &mut Surface, published: bool) -> Result<bool, RenderError3d> required
+host pub trait ResidentScreen: Send fn read_depth(&mut self, owner: u64, output: &mut [u32]) -> Result<(), RenderError3d> required
+host pub trait ResidentScreen: Send fn read_offscreen( &mut self, _owner: u64, _output: &mut Surface) -> Result<bool, RenderError3d>
+host pub trait ResidentScreen: Send fn retain_offscreen(&mut self, _live: &mut dyn FnMut(u64) -> bool)
+host pub trait ResidentScreen: Send fn submit_2d( &mut self, _cpu: &Surface, _command: &crate::DrawCommand2d<'_>) -> Result<bool, RenderError3d>
+host pub trait ResidentScreen: Send fn submit_offscreen_2d( &mut self, _owner: u64, _cpu: &Surface, _command: &crate::DrawCommand2d<'_>) -> Result<bool, RenderError3d>
+host pub trait ResidentScreen: Send fn supports_2d_commands(&self) -> bool
+host pub trait SocketTransport: Send
+host pub trait SocketTransport: Send fn available(&mut self, _handle: SocketHandle) -> Result<usize, SocketTransportError>
+host pub trait SocketTransport: Send fn close(&mut self, handle: SocketHandle) -> Result<(), SocketTransportError> required
+host pub trait SocketTransport: Send fn flush(&mut self, _handle: SocketHandle) -> Result<(), SocketTransportError>
+host pub trait SocketTransport: Send fn get_option( &mut self, _handle: SocketHandle, _option: SocketOption) -> Result<Option<i32>, SocketTransportError>
+host pub trait SocketTransport: Send fn local_address(&self, handle: SocketHandle) -> Result<String, SocketTransportError> required
+host pub trait SocketTransport: Send fn local_port(&self, handle: SocketHandle) -> Result<u16, SocketTransportError> required
+host pub trait SocketTransport: Send fn open(&mut self, request: &SocketOpenRequest) -> Result<SocketHandle, SocketTransportError> required
+host pub trait SocketTransport: Send fn permission(&self) -> SocketPermission
+host pub trait SocketTransport: Send fn poll_open(&mut self, _handle: SocketHandle) -> Result<(), SocketTransportError>
+host pub trait SocketTransport: Send fn read(&mut self, handle: SocketHandle, buf: &mut [u8]) -> Result<usize, SocketTransportError> required
+host pub trait SocketTransport: Send fn remote_address(&self, handle: SocketHandle) -> Result<String, SocketTransportError> required
+host pub trait SocketTransport: Send fn remote_port(&self, handle: SocketHandle) -> Result<u16, SocketTransportError> required
+host pub trait SocketTransport: Send fn security_info( &self, _handle: SocketHandle) -> Result<Option<TlsSecurityInfo>, SocketTransportError>
+host pub trait SocketTransport: Send fn set_option( &mut self, _handle: SocketHandle, _option: SocketOption, _value: i32) -> Result<(), SocketTransportError>
+host pub trait SocketTransport: Send fn shutdown_input(&mut self, _handle: SocketHandle) -> Result<(), SocketTransportError>
+host pub trait SocketTransport: Send fn shutdown_output(&mut self, _handle: SocketHandle) -> Result<(), SocketTransportError>
+host pub trait SocketTransport: Send fn supports_tls(&self) -> bool
+host pub trait SocketTransport: Send fn write(&mut self, handle: SocketHandle, data: &[u8]) -> Result<usize, SocketTransportError> required
+host pub trait VirtualFileSystem: Send
+host pub trait VirtualFileSystem: Send fn create_file(&mut self, path: &VfsPath, now_millis: i64) -> Result<(), VfsError> required
+host pub trait VirtualFileSystem: Send fn delete(&mut self, path: &VfsPath) -> Result<(), VfsError> required
+host pub trait VirtualFileSystem: Send fn directory_properties(&self) -> Vec<(String, String)>
+host pub trait VirtualFileSystem: Send fn list(&self, dir: &VfsPath) -> Result<Vec<VfsDirEntry>, VfsError> required
+host pub trait VirtualFileSystem: Send fn mkdir(&mut self, path: &VfsPath, now_millis: i64) -> Result<(), VfsError> required
+host pub trait VirtualFileSystem: Send fn permission(&self, root: &str) -> VfsAccess required
+host pub trait VirtualFileSystem: Send fn read_at(&self, path: &VfsPath, offset: u64, dst: &mut [u8]) -> Result<usize, VfsError> required
+host pub trait VirtualFileSystem: Send fn rename(&mut self, from: &VfsPath, to: &VfsPath) -> Result<(), VfsError> required
+host pub trait VirtualFileSystem: Send fn roots(&self) -> Vec<VfsRoot> required
+host pub trait VirtualFileSystem: Send fn set_attributes(&mut self, path: &VfsPath, attrs: VfsAttributePatch) -> Result<(), VfsError> required
+host pub trait VirtualFileSystem: Send fn stat(&self, path: &VfsPath) -> Result<Option<VfsMetadata>, VfsError> required
+host pub trait VirtualFileSystem: Send fn sync(&mut self, _path: &VfsPath) -> Result<(), VfsError>
+host pub trait VirtualFileSystem: Send fn truncate(&mut self, path: &VfsPath, new_len: u64, now_millis: i64) -> Result<(), VfsError> required
+host pub trait VirtualFileSystem: Send fn volume_stats(&self, root: &str) -> Result<VfsVolumeStats, VfsError> required
+host pub trait VirtualFileSystem: Send fn write_at( &mut self, path: &VfsPath, offset: u64, src: &[u8], now_millis: i64) -> Result<usize, VfsError> required
+minimal+default #[derive(Clone, PartialEq, Eq)] #[non_exhaustive] pub enum HostEvent
+minimal+default #[derive(Clone, PartialEq, Eq)] pub struct ScreenRevision
+minimal+default #[derive(Debug)] #[non_exhaustive] pub enum FfiError
+minimal+default #[derive(Debug)] pub struct KiloxPackage
+minimal+default #[derive(Debug, Clone, Copy, PartialEq, Eq)] #[non_exhaustive] pub enum EngineState
+minimal+default #[derive(Debug, Clone, Copy, PartialEq, Eq)] #[non_exhaustive] pub enum ErrorKind
+minimal+default #[derive(Debug, Clone, Copy, PartialEq, Eq)] #[non_exhaustive] pub enum PointerAction
+minimal+default #[derive(Debug, Clone, Copy, PartialEq, Eq)] #[non_exhaustive] pub enum RunStatus
+minimal+default #[derive(Debug, Clone, Copy, PartialEq, Eq)] #[non_exhaustive] pub struct Capabilities
+minimal+default #[derive(Debug, Clone, Copy, PartialEq, Eq)] #[non_exhaustive] pub struct FrameStep
+minimal+default #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub struct PlatformTicket
+minimal+default #[derive(Debug, Clone, PartialEq, Eq)] #[non_exhaustive] pub struct CommandInfo
+minimal+default #[derive(Debug, Clone, PartialEq, Eq)] #[non_exhaustive] pub struct UiSnapshot
+minimal+default #[non_exhaustive] pub struct EngineConfig
+minimal+default impl AudioPuller pub fn pull_pcm(&mut self, out: &mut [i16]) -> usize
+minimal+default impl AudioPuller pub fn render_interleaved_f32(&mut self, out: &mut [f32], channels: usize)
+minimal+default impl AudioPuller pub fn render_interleaved_i16(&mut self, out: &mut [i16], channels: usize)
+minimal+default impl AudioPuller pub fn render_interleaved_u16(&mut self, out: &mut [u16], channels: usize)
+minimal+default impl Default for EngineConfig
+minimal+default impl FfiError pub fn diagnostic(&self) -> &'static str
+minimal+default impl FfiError pub fn kind(&self) -> ErrorKind
+minimal+default impl From<Option<MidletState>> for EngineState
+minimal+default impl KiloxEngine #[doc(hidden)] pub fn create_runtime( jar_bytes: &[u8], jad_bytes: Option<&[u8]>, width: u32, height: u32) -> Result<Self, FfiError>
+minimal+default impl KiloxEngine #[doc(hidden)] pub fn create_runtime_for_class( jar_bytes: &[u8], class_name: &[u8], width: u32, height: u32) -> Result<Self, FfiError>
+minimal+default impl KiloxEngine #[doc(hidden)] pub fn create_runtime_with_options( jar_bytes: &[u8], jad_bytes: Option<&[u8]>, midlet_number: u16, width: u32, height: u32, audio_sample_rate_hz: u32, device_profile: DeviceProfile) -> Result<Self, FfiError>
+minimal+default impl KiloxEngine #[doc(hidden)] pub fn framebuffer_argb(&self) -> &[u32]
+minimal+default impl KiloxEngine #[doc(hidden)] pub fn framebuffer_dimensions(&self) -> (u32, u32)
+minimal+default impl KiloxEngine pub fn acknowledge_platform_request( &mut self, sequence: u64, accepted: bool) -> Result<Option<PlatformRequest>, PlatformRequestError>
+minimal+default impl KiloxEngine pub fn activate_command( &mut self, revision: &ScreenRevision, slot: usize) -> Result<bool, FfiError>
+minimal+default impl KiloxEngine pub fn activate_visible_command(&mut self, slot: usize) -> Result<bool, FfiError>
+minimal+default impl KiloxEngine pub fn advance(&mut self, dt_nanos: u64) -> Result<FrameStep, FfiError>
+minimal+default impl KiloxEngine pub fn audio_sample_rate(&self) -> u32
+minimal+default impl KiloxEngine pub fn boot(&mut self, dt_nanos: u64) -> Result<RunStatus, FfiError>
+minimal+default impl KiloxEngine pub fn capabilities(&self) -> crate::Capabilities
+minimal+default impl KiloxEngine pub fn clear_clipboard(&mut self)
+minimal+default impl KiloxEngine pub fn clear_device_feedback(&mut self)
+minimal+default impl KiloxEngine pub fn clear_http_transport(&mut self)
+minimal+default impl KiloxEngine pub fn clear_socket_transport(&mut self)
+minimal+default impl KiloxEngine pub fn cpu_frame(&self) -> Option<&[u32]>
+minimal+default impl KiloxEngine pub fn drain_events(&mut self, out: &mut Vec<HostEvent>)
+minimal+default impl KiloxEngine pub fn export_rms_bytes(&self) -> Result<Vec<u8>, FfiError>
+minimal+default impl KiloxEngine pub fn frame_generation(&self) -> u64
+minimal+default impl KiloxEngine pub fn framebuffer_surface(&self) -> Option<&Surface>
+minimal+default impl KiloxEngine pub fn has_text_input(&self) -> bool
+minimal+default impl KiloxEngine pub fn import_rms_bytes(&mut self, bytes: &[u8]) -> Result<(), FfiError>
+minimal+default impl KiloxEngine pub fn invalidate_presentation(&mut self)
+minimal+default impl KiloxEngine pub fn is_booting(&self) -> bool
+minimal+default impl KiloxEngine pub fn is_finished(&self) -> bool
+minimal+default impl KiloxEngine pub fn load_state(&mut self, bytes: &[u8]) -> Result<(), FfiError>
+minimal+default impl KiloxEngine pub fn logical_size(&self) -> (u32, u32)
+minimal+default impl KiloxEngine pub fn open_audio_device( &mut self, rate: u32, bank: Option<crate::SoundBank>) -> Result<super::AudioPuller, crate::FfiError>
+minimal+default impl KiloxEngine pub fn open_text_input(&mut self, input: &crate::TextInput) -> Option<u64>
+minimal+default impl KiloxEngine pub fn package_digest(&self) -> &[u8 required
+minimal+default impl KiloxEngine pub fn pause(&mut self)
+minimal+default impl KiloxEngine pub fn pending_platform_request(&self) -> Option<&PlatformRequest>
+minimal+default impl KiloxEngine pub fn pending_platform_ticket(&self) -> Option<PlatformTicket>
+minimal+default impl KiloxEngine pub fn prepare_runtime( jar_bytes: &[u8], jad_bytes: Option<&[u8]>, midlet_number: u16, width: u32, height: u32, config: EngineConfig) -> Result<Self, FfiError>
+minimal+default impl KiloxEngine pub fn prepare_runtime_for_class( jar_bytes: &[u8], class_name: &[u8], width: u32, height: u32, config: EngineConfig) -> Result<Self, FfiError>
+minimal+default impl KiloxEngine pub fn pull_audio_pcm(&mut self, out_interleaved_stereo: &mut [i16]) -> usize
+minimal+default impl KiloxEngine pub fn queue_clipboard(&mut self)
+minimal+default impl KiloxEngine pub fn queue_device_feedback(&mut self)
+minimal+default impl KiloxEngine pub fn queue_platform_requests( &mut self, classify: impl Fn(&[u16]) -> Option<PlatformRequestDisposition> + Send + 'static)
+minimal+default impl KiloxEngine pub fn read_cpu_frame(&mut self) -> Result<Option<&[u32]>, FfiError>
+minimal+default impl KiloxEngine pub fn read_cpu_surface(&mut self) -> Result<Option<&Surface>, FfiError>
+minimal+default impl KiloxEngine pub fn request_midlet_destroy(&mut self, unconditional: bool) -> Result<(), FfiError>
+minimal+default impl KiloxEngine pub fn request_midlet_pause(&mut self) -> Result<(), FfiError>
+minimal+default impl KiloxEngine pub fn request_midlet_start(&mut self) -> Result<(), FfiError>
+minimal+default impl KiloxEngine pub fn respond_platform_request( &mut self, ticket: PlatformTicket, accepted: bool) -> Result<Option<PlatformRequest>, PlatformRequestError>
+minimal+default impl KiloxEngine pub fn resume(&mut self)
+minimal+default impl KiloxEngine pub fn save_state(&mut self) -> Result<Vec<u8>, FfiError>
+minimal+default impl KiloxEngine pub fn save_state_into(&mut self, out: &mut Vec<u8>) -> Result<(), FfiError>
+minimal+default impl KiloxEngine pub fn send_key(&mut self, key_code: i32, pressed: bool) -> Result<(), FfiError>
+minimal+default impl KiloxEngine pub fn send_key_repeat(&mut self, key_code: i32) -> Result<(), FfiError>
+minimal+default impl KiloxEngine pub fn send_multi_pointer( &mut self, pointer_id: i32, x: i32, y: i32, action: PointerAction) -> Result<(), FfiError>
+minimal+default impl KiloxEngine pub fn send_pointer(&mut self, x: i32, y: i32, action: PointerAction) -> Result<(), FfiError>
+minimal+default impl KiloxEngine pub fn set_boot_budget(&mut self, budget: usize)
+minimal+default impl KiloxEngine pub fn set_clipboard(&mut self, clipboard: impl HostClipboard + 'static)
+minimal+default impl KiloxEngine pub fn set_device_feedback(&mut self, feedback: impl DeviceFeedback + 'static)
+minimal+default impl KiloxEngine pub fn set_frame_budget(&mut self, budget: usize)
+minimal+default impl KiloxEngine pub fn set_http_transport(&mut self, transport: impl HttpTransport + 'static)
+minimal+default impl KiloxEngine pub fn set_platform_request_policy(&mut self, policy: impl PlatformRequestPolicy + 'static)
+minimal+default impl KiloxEngine pub fn set_record_storage( &mut self, storage: Box<dyn RecordStorage>) -> Result<bool, FfiError>
+minimal+default impl KiloxEngine pub fn set_socket_transport(&mut self, transport: impl SocketTransport + 'static)
+minimal+default impl KiloxEngine pub fn set_sound_bank(&mut self, bank: Option<SoundBank>) -> Result<(), FfiError>
+minimal+default impl KiloxEngine pub fn set_sound_bank_bytes(&mut self, sf2_bytes: &[u8]) -> Result<(), FfiError>
+minimal+default impl KiloxEngine pub fn step_frame(&mut self, dt_nanos: u64) -> Result<FrameStep, FfiError>
+minimal+default impl KiloxEngine pub fn submit_text_input( &mut self, request_id: u64, text: Option<&str>) -> Result<bool, crate::FfiError>
+minimal+default impl KiloxEngine pub fn take_audio_puller(&mut self) -> Option<AudioPuller>
+minimal+default impl KiloxEngine pub fn take_restore_audio_warning(&mut self) -> Option<FfiError>
+minimal+default impl KiloxEngine pub fn text_input(&self, slot: usize) -> Option<crate::TextInput>
+minimal+default impl KiloxEngine pub fn text_inputs(&self) -> impl Iterator<Item = crate::TextInput> + '_
+minimal+default impl KiloxEngine pub fn ui_snapshot(&self) -> UiSnapshot
+minimal+default impl KiloxEngine pub fn visible_command_labels(&self) -> impl Iterator<Item = &[u16]>
+minimal+default impl KiloxPackage pub fn entries(&self) -> &[MidletEntry]
+minimal+default impl KiloxPackage pub fn inspect(jar: &[u8], jad: Option<&[u8]>) -> Result<Self, FfiError>
+minimal+default impl KiloxPackage pub fn inspect_with_limits( jar: &[u8], jad: Option<&[u8]>, limits: ArchiveLimits) -> Result<Self, FfiError>
+minimal+default impl KiloxPackage pub fn name(&self) -> Option<&str>
+minimal+default impl KiloxPackage pub fn package_digest(&self) -> &[u8 required
+minimal+default impl KiloxPackage pub fn read_icon( &self, jar: &[u8], number: u16, max_bytes: usize) -> Result<Option<Vec<u8>>, FfiError>
+minimal+default impl KiloxPackage pub fn suite_icon(&self) -> Option<&str>
+minimal+default impl KiloxPackage pub fn vendor(&self) -> Option<&str>
+minimal+default impl KiloxPackage pub fn version(&self) -> Option<&str>
+minimal+default impl fmt::Display for FfiError
+minimal+default impl std::error::Error for FfiError
+minimal+default impl std::fmt::Debug for ScreenRevision
+minimal+default pub enum EngineState Active,
+minimal+default pub enum EngineState Booting,
+minimal+default pub enum EngineState Destroyed,
+minimal+default pub enum EngineState Paused,
+minimal+default pub enum ErrorKind Audio,
+minimal+default pub enum ErrorKind GuestFault,
+minimal+default pub enum ErrorKind Host,
+minimal+default pub enum ErrorKind InvalidInput,
+minimal+default pub enum ErrorKind InvalidState,
+minimal+default pub enum ErrorKind Limit,
+minimal+default pub enum ErrorKind Snapshot,
+minimal+default pub enum ErrorKind StartupPending,
+minimal+default pub enum ErrorKind Storage,
+minimal+default pub enum FfiError Audio(AudioError),
+minimal+default pub enum FfiError BootIncomplete,
+minimal+default pub enum FfiError BootWaiting,
+minimal+default pub enum FfiError HostPrecondition(SchedulerHostPrecondition),
+minimal+default pub enum FfiError InvalidLocale,
+minimal+default pub enum FfiError Midlet(MidletError),
+minimal+default pub enum FfiError NotBooted,
+minimal+default pub enum FfiError PackageMismatch,
+minimal+default pub enum FfiError PlaybackReport(ExecutionError),
+minimal+default pub enum FfiError Readback(ExecutionError),
+minimal+default pub enum FfiError Snapshot(SnapshotError),
+minimal+default pub enum FfiError Storage(RecordSlotError),
+minimal+default pub enum FfiError Surface(SurfaceError),
+minimal+default pub enum FfiError Timeline(TimelineError),
+minimal+default pub enum HostEvent CancelPlatformRequests,
+minimal+default pub enum HostEvent CopyToClipboard(String),
+minimal+default pub enum HostEvent FlashLights { duration_ms: u64, },
+minimal+default pub enum HostEvent Overflow { dropped: usize, },
+minimal+default pub enum HostEvent PlatformRequest { ticket: PlatformTicket, request: PlatformRequest, },
+minimal+default pub enum HostEvent Restored,
+minimal+default pub enum HostEvent SetLights { light: u8, level: u8, },
+minimal+default pub enum HostEvent StopVibration,
+minimal+default pub enum HostEvent TextInputClosed { request_id: u64, },
+minimal+default pub enum HostEvent TextInputOpened { request_id: u64, input: crate::TextInput, },
+minimal+default pub enum HostEvent Vibrate { frequency: u8, duration_ms: u64, },
+minimal+default pub enum PointerAction Dragged,
+minimal+default pub enum PointerAction Pressed,
+minimal+default pub enum PointerAction Released,
+minimal+default pub enum RunStatus BudgetExhausted,
+minimal+default pub enum RunStatus Complete,
+minimal+default pub enum RunStatus Paused,
+minimal+default pub enum RunStatus Quiescent,
+minimal+default pub struct AudioPuller
+minimal+default pub struct Capabilities pub aac: bool,
+minimal+default pub struct Capabilities pub bundled_soundfont: bool,
+minimal+default pub struct Capabilities pub cpu_frame_available: bool,
+minimal+default pub struct Capabilities pub custom_renderer_3d: bool,
+minimal+default pub struct Capabilities pub device_profile: DeviceProfile,
+minimal+default pub struct Capabilities pub services: crate::HostServices,
+minimal+default pub struct Capabilities pub sound_bank_selected: bool,
+minimal+default pub struct CommandInfo pub command_type: i32,
+minimal+default pub struct CommandInfo pub label: String,
+minimal+default pub struct CommandInfo pub long_label: Option<String>,
+minimal+default pub struct CommandInfo pub priority: i32,
+minimal+default pub struct CommandInfo pub slot: usize,
+minimal+default pub struct EngineConfig pub audio_sample_rate_hz: u32,
+minimal+default pub struct EngineConfig pub clipboard: Option<Box<dyn HostClipboard>>,
+minimal+default pub struct EngineConfig pub device_feedback: Option<Box<dyn DeviceFeedback>>,
+minimal+default pub struct EngineConfig pub device_profile: DeviceProfile,
+minimal+default pub struct EngineConfig pub http_transport: Option<Box<dyn HttpTransport>>,
+minimal+default pub struct EngineConfig pub initial_wall_clock_millis: Option<i64>,
+minimal+default pub struct EngineConfig pub key_repeat_supported: bool,
+minimal+default pub struct EngineConfig pub limits: MidletLimits,
+minimal+default pub struct EngineConfig pub locale: Option<String>,
+minimal+default pub struct EngineConfig pub midi_config: crate::MidiSynthConfig,
+minimal+default pub struct EngineConfig pub record_storage: Option<Box<dyn RecordStorage>>,
+minimal+default pub struct EngineConfig pub renderer_3d: Option<Box<dyn Renderer3d>>,
+minimal+default pub struct EngineConfig pub socket_transport: Option<Box<dyn SocketTransport>>,
+minimal+default pub struct EngineConfig pub sound_bank: Option<SoundBank>,
+minimal+default pub struct EngineConfig pub vfs: Option<Box<dyn VirtualFileSystem>>,
+minimal+default pub struct FrameStep pub execution: RunStatus,
+minimal+default pub struct FrameStep pub has_active_audio: bool,
+minimal+default pub struct FrameStep pub height: u32,
+minimal+default pub struct FrameStep pub state: EngineState,
+minimal+default pub struct FrameStep pub width: u32,
+minimal+default pub struct KiloxEngine
+minimal+default pub struct UiSnapshot pub commands: Vec<CommandInfo>,
+minimal+default pub struct UiSnapshot pub kind: DisplayableKind,
+minimal+default pub struct UiSnapshot pub revision: ScreenRevision,
+minimal+default pub struct UiSnapshot pub title: Option<String>,
+minimal+default pub use audio::AudioPuller;
+minimal+default pub use diagnostics::*;
+minimal+default pub use engine::{ AudioPuller, CommandInfo, HostEvent, KiloxEngine, PlatformTicket, ScreenRevision, UiSnapshot, };
+minimal+default pub use error::ErrorKind;
+minimal+default pub use events::{HostEvent, PlatformTicket};
+minimal+default pub use kilox::archive::ArchiveLimits;
+minimal+default pub use kilox::archive::{ArchiveError, ManifestError};
+minimal+default pub use kilox::descriptor::{DescriptorError, PackageMatchError};
+minimal+default pub use kilox::execution::{ ExecutionError, HostPreconditionFailure, PackageProgramError, PrepareError, PrepareErrorKind, ReferenceProgramError, SchedulerActivationError, SchedulerFailure, SchedulerHostPrecondition, };
+minimal+default pub use kilox::session::{ DeviceProfile, DisplayableKind, HostServices, MidletEntry, MidletHeapLimits, MidletHeapProfile, MidletLimits, MidletState, RecordLimits, TextInput, };
+minimal+default pub use kilox::session::{ MidletError, MidletFault, MidletPackageError, RecordError, RecordSlotError, SessionError, TimelineError, };
+minimal+default pub use kilox::snapshot::SNAPSHOT_SCHEMA_VERSION;
+minimal+default pub use kilox::snapshot::SnapshotError;
+minimal+default pub use kilox_audio::AudioError;
+minimal+default pub use kilox_audio::{MidiSynthConfig, SoundBank};
+minimal+default pub use kilox_host::{ draw2d, net, render3d, vfs, DeviceFeedback, HostClipboard, HttpTransport, MemoryVfs, MultiPointerInput, PlatformRequest, PlatformRequestDisposition, PlatformRequestPolicy, Point, RecordStorage, Rect, Renderer3d, SocketTransport, Surface, VfsAccess, VfsLimits, VfsRoot, VirtualFileSystem, DEFAULT_ROOT_QUOTA_BYTES, };
+minimal+default pub use kilox_host::{PlatformRequestError, RecordStorageError, SurfaceError};
+minimal+default pub use package::KiloxPackage;
+minimal+default pub use types::{ Capabilities, EngineConfig, EngineState, FfiError, FrameStep, PointerAction, RunStatus, };
+minimal+default pub use ui::{CommandInfo, ScreenRevision, UiSnapshot};
+workbench impl KiloxEngine #[doc(hidden)] pub fn commit_text( &mut self, input: &crate::TextInput, text: &str) -> Result<bool, crate::MidletError>
+workbench impl KiloxEngine #[doc(hidden)] pub fn from_workbench_runtime(runtime: MidletRuntime, custom_renderer: bool) -> Self
+workbench impl KiloxEngine #[doc(hidden)] pub fn open_workbench_device( &mut self, rate: u32, bank: Option<crate::SoundBank>) -> Result<super::AudioPuller, crate::FfiError>
+workbench impl KiloxEngine pub fn delivered_midi_sequence(&self, handle: u64) -> u64
+workbench impl KiloxEngine pub fn drain_trace_events(&mut self) -> Vec<TraceEvent>
+workbench impl KiloxEngine pub fn edit_watch( &mut self, epoch: u64, address: WatchAddress, value: PrimitiveValue) -> Result<bool, InspectError>
+workbench impl KiloxEngine pub fn inspection(&self) -> &MidletRuntime
+workbench impl KiloxEngine pub fn install_startup_renderer( &mut self, renderer: Box<dyn crate::Renderer3d + Send>) -> Result<(), crate::FfiError>
+workbench impl KiloxEngine pub fn load_ready_state(&mut self, bytes: &[u8]) -> Result<(), crate::FfiError>
+workbench impl KiloxEngine pub fn seed_workbench_clock(&mut self, millis: i64)
+workbench impl KiloxEngine pub fn set_device_audio_only(&mut self, enabled: bool)
+workbench impl KiloxEngine pub fn set_stop_on_clock_spin(&mut self, enabled: bool)
+workbench impl KiloxEngine pub fn set_trace_mask(&mut self, mask: TraceMask, capacity: usize)
+workbench impl KiloxEngine pub fn watch_epoch(&self) -> u64

@@ -448,6 +448,7 @@ def check_sdk1() -> None:
 
 
 def check_sdk2() -> None:
+    run_cmd([sys.executable, str(ROOT / "tools/check_sdk_api.py")])
     manifest = ["--manifest-path", "examples/rust-sdk/Cargo.toml"]
     run_cmd(["cargo", "fmt", *manifest, "--", "--check"])
     for features in ([], ["--no-default-features"]):

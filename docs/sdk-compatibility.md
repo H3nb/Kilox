@@ -5,6 +5,36 @@ Use a single source revision for the [Rust facade](../examples/rust-sdk/README.m
 Local qualification covers the public consumers below. Stable release and
 publication require a separate decision.
 
+## Rust contract under review for 1.x
+
+- **Embedding** covers the documented facade types, configuration, metadata,
+  lifecycle, frame and audio access, input, events, saves and error categories.
+  Start with the [standalone consumer](../examples/rust-sdk/README.md).
+  Use `FrameStep { state, .. }` or field access. The preview now reserves
+  future fields, so downstream literals and exhaustive patterns need migration.
+- **Advanced integration** includes host traits and their signature types,
+  low-level graphics, VFS and network exports, explicit boot/step and class
+  selection. Keep borrowed views within the documented lifetime. Treat
+  diagnostics, hidden aliases and error payloads as compatibility obligations
+  while exposed. Match `FfiError::kind()` with a fallback for application logic.
+- **Internal tooling** comprises all workbench-only methods. Build Desktop
+  against the same revision. Feature unification may expose these methods to
+  other crates. They offer no portable VM layout contract. Keep one owner and
+  never cache inspector addresses beyond their engine and watch epoch.
+- Capture `pending_platform_ticket()` when presenting a polled request, or use
+  the drained ticket. Return that exact ticket to `respond_platform_request`.
+  Legacy sequence acknowledgement is restricted to synchronous policy use
+  before the first successful restore. Treat editor IDs as opaque handles
+  local to the loaded SDK instance. Never derive one from a previous value.
+  Discard all handles on replacement or committed restore.
+
+Review [declarations](../crates/kilox-ffi/public-api.txt) with
+`python tools/check_sdk_api.py` and the compiled consumers. The source check
+covers formatted facade declarations including hidden methods, feature wiring
+and host trait signatures. Review transitive type changes, lifetimes and
+behavior separately. Run with `--write` only after reviewing compatibility
+and migration impact. Inspect the resulting diff before committing.
+
 ## Version and upgrade rules
 
 | Surface | Current contract | Upgrade action |
