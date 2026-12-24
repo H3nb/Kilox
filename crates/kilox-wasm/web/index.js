@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import {Link,check,integer,profiles,bytes,build,variant,version,KiloxWebError} from './protocol.js'
+import {Device} from './audio.js'
 export {KiloxWebError}
 
 export async function createKilox(options = {}) {
@@ -52,10 +53,12 @@ class Player {
       ctx.putImageData(new ImageData(new Uint8ClampedArray(buffer),width,height),0,0)
       this.metrics.frames = (this.metrics.frames || 0)+1
     }
+    this.device = new Device(link,e=>this.emit(e))
     link.event = e => this.emit(e)
     window.addEventListener('blur',this.release)
     document.addEventListener('visibilitychange',this.visibility)
     link.onstop = code => {
+      this.device.disable().catch(()=>{})
       this.state = code === 'closed'?'closed':'failed'
       cancelAnimationFrame(this.raf)
       window.removeEventListener('blur',this.release)
@@ -64,6 +67,8 @@ class Player {
       this.listeners.clear()
     }
   }
+  enableAudio() { return this.device.enable() }
+  disableAudio() { return this.device.disable() }
   async refresh() { return this.link.send('refresh') }
   async ui() { return this.link.send('ui') }
   async activate(revision,slot) { return this.select('activate',revision,slot) }
@@ -115,6 +120,7 @@ class Player {
     try {
       const info = await this.link.send('tick',Math.floor(ns))
       this.metrics.ticks++
+      Object.assign(this.metrics,info.audio)
       this.metrics.tickMs = info.ms
       this.metrics.peakMemory = Math.max(this.metrics.peakMemory,info.memory)
       if (!info.booting && !info.finished && !this.ready) {
@@ -137,7 +143,7 @@ class Player {
     cancelAnimationFrame(this.raf)
     this.release()
     this.state = 'paused'
-    await this.link.send('pause')
+    if (await this.link.send('pause')===false) await this.disableAudio()
   }
   async resume() {
     check(this.state === 'paused','resume','invalidState')
@@ -196,7 +202,7 @@ class Player {
     this.state = 'closing'
     cancelAnimationFrame(this.raf)
     this.release()
-    try { await this.link.send('close') }
+    try { await this.disableAudio(); await this.link.send('close') }
     finally { this.terminate() }
   }
   terminate() { this.link.stop() }

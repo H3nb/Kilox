@@ -3,6 +3,9 @@ import init, {build_id, features, Package, Session, Failure} from './private/kil
 import {build,variant,version,check,KiloxWebError} from './protocol.js'
 
 import {Frames,snapshot,events} from './present.js'
+import {Producer} from './audio.js'
+const audio = new Producer()
+audio.reset()
 let frames,revision,editor
 const prefix = () => sessionId+'/'+epoch+'/'
 let sessionId, last = 0, epoch = 0, engine, wasm, chain = Promise.resolve()
@@ -64,12 +67,20 @@ async function execute({op,payload:p,sessionId:id}) {
     case 'submitText':
       check(editor!==undefined && p.id===prefix()+editor,op,'invalidState')
       return engine.submit(editor,p.value)
+    case 'audio':
+      audio.disconnect()
+      engine.device(p.rate)
+      audio.port = p.port
+      check(await audio.reset(),op,'timeout')
+      return
+    case 'mute': return audio.disconnect()
     case 'tick': {
       const start = performance.now()
       engine.tick(BigInt(p))
-      return {booting:engine.booting(),finished:engine.finished(),ms:performance.now()-start,memory:wasm.memory.buffer.byteLength}
+      if (!engine.finished()) audio.tick(engine,wasm.memory,p)
+      return {audio:{peak:audio.peak,underrunFrames:audio.missing,queued:audio.sent},booting:engine.booting(),finished:engine.finished(),ms:performance.now()-start,memory:wasm.memory.buffer.byteLength}
     }
-    case 'pause': return engine.pause()
+    case 'pause': engine.pause(); return audio.reset()
     case 'resume': return engine.resume()
     case 'requestMidlet': return engine.request(p)
     case 'input': {

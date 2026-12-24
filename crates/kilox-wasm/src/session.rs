@@ -68,6 +68,9 @@ impl Package {
 pub struct Session {
     pub(crate) ui: crate::ui::Ui,
     pub(crate) scratch: Vec<u8>,
+    bank: Option<kilox_ffi::SoundBank>,
+    audio: Option<kilox_ffi::AudioPuller>,
+    pcm: [f32; 1024],
     pub(crate) engine: KiloxEngine,
 }
 
@@ -96,6 +99,12 @@ impl Session {
         };
         config.initial_wall_clock_millis = Some(epoch);
         config.locale = locale;
+        #[cfg(feature = "default-soundfont")]
+        {
+            config.sound_bank =
+                Some(kilox_ffi::SoundBank::builtin().map_err(|e| Failure(FfiError::Audio(e)))?);
+        }
+        let bank = config.sound_bank.clone();
         config.key_repeat_supported = true;
         let mut engine =
             KiloxEngine::prepare_runtime(jar, jad.as_deref(), midlet, width, height, config)
@@ -105,6 +114,9 @@ impl Session {
             engine.set_frame_budget(budget);
         }
         Ok(Self {
+            bank,
+            audio: None,
+            pcm: [0.; 1024],
             engine,
             ui: Default::default(),
             scratch: Vec::new(),
@@ -112,6 +124,31 @@ impl Session {
     }
     pub fn digest(&self) -> Vec<u8> {
         self.engine.package_digest().to_vec()
+    }
+    pub fn audio_rate(&self) -> u32 {
+        self.engine.audio_sample_rate()
+    }
+    pub fn device(&mut self, rate: u32) -> Result<(), Failure> {
+        self.audio = None;
+        self.audio = if rate == self.audio_rate() {
+            self.engine.take_audio_puller()
+        } else {
+            Some(
+                self.engine
+                    .open_audio_device(rate, self.bank.clone())
+                    .map_err(Failure)?,
+            )
+        };
+        Ok(())
+    }
+    pub fn pcm(&mut self) -> Option<usize> {
+        if self.audio.is_none() {
+            self.audio = self.engine.take_audio_puller();
+        }
+        self.audio
+            .as_mut()?
+            .render_interleaved_f32(&mut self.pcm, 2);
+        Some(self.pcm.as_ptr() as usize)
     }
     pub fn tick(&mut self, dt: u64) -> Result<(), Failure> {
         self.engine.advance(dt).map(|_| ()).map_err(Failure)
