@@ -33,7 +33,11 @@ class Output extends AudioWorkletProcessor {
     if (!left) return true
     left.fill(0)
     if (right) right.fill(0)
-    if (!this.ready) return true
+    if (!this.ready) {
+      // Count all silent quanta during recovery, excluding initial prefill.
+      if (this.missing>0) this.missing += left.length
+      return true
+    }
     for (let i=0;i<left.length;i++) {
       if (!this.count) {
         this.missing += left.length-i
