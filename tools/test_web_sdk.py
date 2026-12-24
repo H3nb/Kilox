@@ -17,6 +17,18 @@ def run(*args):
     subprocess.run(args, check=True, timeout=360)
 
 
+def extract(archive, variant, base):
+    with zipfile.ZipFile(archive) as z:
+        info = json.loads(z.read("manifest.json"))
+        hashes = info["sha256"]
+        if info["variant"] != variant or sorted(z.namelist()) != sorted([*hashes, "manifest.json"]):
+            raise ValueError("Wrong SDK contents")
+        for path, expected in hashes.items():
+            if sha(z.read(path)) != expected:
+                raise ValueError(f"Invalid checksum for {path}")
+        z.extractall(base)
+
+
 def test(variant):
     flags = [] if variant == "minimal" else ["--features", "aac,default-soundfont"]
     run("cargo", "clippy", "--locked", "-p", "kilox-wasm", "--target", TARGET, *flags, "--", "-Dwarnings")
@@ -24,15 +36,7 @@ def test(variant):
     run("node", "tests/web/binding.mjs", variant)
     with tempfile.TemporaryDirectory(dir="target/web") as tmp:
         base = Path(tmp)
-        with zipfile.ZipFile(archive) as z:
-            info = json.loads(z.read("manifest.json"))
-            hashes = info["sha256"]
-            if info["variant"] != variant or sorted(z.namelist()) != sorted([*hashes, "manifest.json"]):
-                raise ValueError("Wrong SDK contents")
-            for path, expected in hashes.items():
-                if sha(z.read(path)) != expected:
-                    raise ValueError(f"Invalid checksum for {path}")
-            z.extractall(base)
+        extract(archive, variant, base)
         shutil.copyfile("tests/web/consumer.ts", base / "consumer.ts")
         run("node", "tests/web/node_modules/typescript/bin/tsc", "--noEmit", "--strict",
             "--target", "es2022", "--module", "esnext", "--moduleResolution", "bundler", base / "consumer.ts")

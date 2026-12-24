@@ -2,11 +2,13 @@
 """SDK5D. One guest, one independent expected trace, public SDKs only."""
 import argparse
 from hashlib import sha256
+import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import test_native_sdk
+import test_web_sdk
 import tempfile
 from zipfile import ZipFile, ZipInfo
 
@@ -80,9 +82,20 @@ def native(folder, minimal, reference):
             compare(label, trace.read_text(encoding="ascii").splitlines(), reference)
 
 
+def web(folder, minimal, reference):
+    variant = "minimal" if minimal else "standard"
+    archive = test_web_sdk.build(variant)
+    base = folder / variant
+    test_web_sdk.extract(archive, variant, base)
+    for browser in ("chromium", "firefox"):
+        cmd = ["node", "tests/web/conformance.mjs", variant, browser, base / "sdk", folder]
+        observed = subprocess.check_output(cmd, cwd=ROOT, text=True, timeout=120)
+        compare(browser, json.loads(observed), reference)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--only", choices=["rust", "native"])
+    parser.add_argument("--only", choices=["rust", "native", "web"])
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="kilox-sdk5d-") as temp:
         folder = Path(temp)
@@ -93,6 +106,8 @@ def main():
                 compare("Rust", rust(folder, minimal), reference)
             if args.only in (None, "native"):
                 native(folder, minimal, reference)
+            if args.only in (None, "web"):
+                web(folder, minimal, reference)
 
 
 if __name__ == "__main__":
