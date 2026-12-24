@@ -80,6 +80,7 @@ Local development and GitHub Actions CI share [tools/verify.py](tools/verify.py)
 - **Stage close** — Review the combined diff, perform scoped cleanup, run both gates below and independently audit the final result against the acceptance criteria. Fix findings and rerun affected tests and the full gate after changes. Report any unverified requirements. The same closing gate applies to a standalone assignment.
 
 ```sh
+# SDK5D uses JDK 17 and the native and Web tools. Run python tools/verify.py --only sdk5d
 # Web tools for --full and --only web (see crates/kilox-wasm/README.md)
 # Node 24, locked tests/web dev dependencies, Chromium, Firefox and wasm-bindgen-cli 0.2.130
 # Fast iteration loop (guardrails, fmt, clippy, crate unit tests):
@@ -88,7 +89,7 @@ python tools/verify.py --fast
 # Mandatory full CI-equivalent gate before closing the stage or standalone assignment:
 # (classlib reproducibility, file-sizes, SPDX licenses, doc links, fmt, clippy,
 #  isolated feature builds, wasm32 + aarch64-linux-android checks, cargo doc, workspace tests,
-#  SDK1 exchange/SF2 probes and the standalone SDK2 and native C11/C++17 consumers in both feature modes, plus both Web SDK ZIPs in Chromium and Firefox)
+#  SDK1 exchange/SF2 probes and the standalone SDK2 and native C11/C++17 consumers in both feature modes, plus both Web SDK ZIPs in Chromium and Firefox and shared SDK5D conformance)
 python tools/verify.py --full
 ```
 

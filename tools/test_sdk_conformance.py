@@ -7,12 +7,13 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import test_native_sdk
-import test_web_sdk
 import tempfile
 from zipfile import ZipFile, ZipInfo
 
 from build_classlib import BUNDLES, ROOT, STUBS_DIR, normalize_classfile
+from build_web_sdk import build
+import test_native_sdk
+from test_web_sdk import extract
 
 MANIFEST = b"""Manifest-Version: 1.0
 MIDlet-Name: Order
@@ -57,7 +58,7 @@ def expected(digest, minimal):
 def compare(label, actual, reference):
     if actual != reference:
         raise ValueError(f"{label} trace mismatch\nexpected {reference}\nobserved {actual}")
-    print(f"PASS {label}: {' / '.join(actual)}", flush=True)
+    print(f"PASS {label} ({actual[4]})", flush=True)
 
 
 def rust(folder, minimal):
@@ -84,9 +85,9 @@ def native(folder, minimal, reference):
 
 def web(folder, minimal, reference):
     variant = "minimal" if minimal else "standard"
-    archive = test_web_sdk.build(variant)
+    archive = build(variant)
     base = folder / variant
-    test_web_sdk.extract(archive, variant, base)
+    extract(archive, variant, base)
     for browser in ("chromium", "firefox"):
         cmd = ["node", "tests/web/conformance.mjs", variant, browser, base / "sdk", folder]
         observed = subprocess.check_output(cmd, cwd=ROOT, text=True, timeout=120)
@@ -102,6 +103,7 @@ def main():
         digest = fixtures(folder)
         for minimal in (True, False):
             reference = expected(digest, minimal)
+            print('Reference:', ' / '.join(reference), flush=True)
             if args.only in (None, "rust"):
                 compare("Rust", rust(folder, minimal), reference)
             if args.only in (None, "native"):

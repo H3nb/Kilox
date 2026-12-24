@@ -25,6 +25,7 @@ Development is organized around concrete, observable milestones. Use the [AI exe
   - Shared `kilox-3d` software rasterizer powering JSR-184 M3G 1.1, JSR-239 OpenGL ES 1.1/EGL, and Mascot Capsule Micro3D V3 (full packed MBAC v5 + MTRA v4/v5).
   - Clean-room `classlib/src/` migration for `StringBuffer`, `java.io` streams, `Timer`, `RecordEnumeration`, all high-level LCDUI widgets, Nokia UI 1.0–2.0 (non-OS, `DirectGraphics`, `DeviceFeedback`, `HostClipboard`, multi-touch, and gestures), Vodafone v10 Sound (`com.vodafone.v10.sound.*`), Siemens Audio/Feedback (`MelodyComposer`/`Melody`/`Light`/`Vibrator`), and sandboxed JSR-75 `FileConnection` (`VirtualFileSystem: Send` + deterministic `MemoryVfs`).
   - [Swift and C# consumers](../examples/native-sdk/README.md) verified on Windows x64 with shared RMS. iOS ARM64 device and simulator archives inspected, execution unverified.
+  - [SDK conformance](sdk-compatibility.md) for Rust, C11, C++17 and browser consumers in both feature modes.
   - [Web SDK preview](../crates/kilox-wasm/README.md) for Chromium and Firefox with local minimal and standard ZIPs.
   - [Local native SDK ZIPs](native-sdk.md) for Windows x64 MSVC and Android ARM64 with default and minimal feature variants.
   - [Android native SDK probe](../examples/android-native/README.md) verified ARM64 via translation on API 36 with input, composited pixels, AAudio, lifecycle and RMS reload.

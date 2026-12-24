@@ -11,6 +11,7 @@ Keep documentation lean, LF-terminated, and up to date.
 | [KILOX_AI_EXECUTION_PLAN.md](KILOX_AI_EXECUTION_PLAN.md) | Active task sequence, dependencies, and implementation handoffs |
 | [KILOX_CABI_RFC.md](KILOX_CABI_RFC.md) | SDK4B1 native ABI design and approved safety boundary |
 | [KILOX_WASM_RFC.md](KILOX_WASM_RFC.md) | Approved SDK5C browser architecture and qualification criteria |
+| [sdk-compatibility.md](sdk-compatibility.md) | SDK versions, migration, conformance and tested platforms |
 | [native-sdk.md](native-sdk.md) | Extracted SDK consumer guide and source access |
 | [benchmarks.md](benchmarks.md) | Reproducible release-mode CPU, GC, 2D/3D, and audio performance baseline |
 

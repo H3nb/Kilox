@@ -21,6 +21,8 @@ It is architected as a deterministic, memory-safe VM core (`#![forbid(unsafe_cod
 
 ---
 
+See [SDK compatibility](docs/sdk-compatibility.md) for supported versions, migration and the cross-adapter conformance gate.
+
 See the [Swift and C# probes](examples/native-sdk/README.md) for native DLL integration and the iOS verification boundary.
 
 For local Windows x64 and Android ARM64 SDK ZIPs, run `python tools/package_sdk.py` on a clean Windows checkout with [the native toolchains](docs/native-sdk.md). Packages are written under `target/sdk5a/`.

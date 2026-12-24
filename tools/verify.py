@@ -8,7 +8,7 @@ Usage:
     python tools/verify.py --only a,b,c    # Run specific checks by name
 
 Available checks:
-    classlib, file-sizes, licenses, links, fmt, clippy, isolated, cross, doc, tests, sdk1, sdk2, native, web
+    classlib, file-sizes, licenses, links, fmt, clippy, isolated, cross, doc, tests, sdk1, sdk2, native, web, sdk5d
 """
 
 from __future__ import annotations
@@ -454,6 +454,10 @@ def check_sdk2() -> None:
         run_cmd(["cargo", "test", "--locked", *manifest, *features, "--test", "embedding"])
 
 
+def check_sdk5d() -> None:
+    run_cmd([sys.executable, str(ROOT / "tools/test_sdk_conformance.py")])
+
+
 def check_web() -> None:
     run_cmd([sys.executable, str(ROOT / "tools" / "test_web_sdk.py")])
 
@@ -511,6 +515,7 @@ CHECKS = {
     "sdk2": check_sdk2,
     "native": check_native,
     "web": check_web,
+    "sdk5d": check_sdk5d,
     "fast-tests": check_fast_tests,
 }
 
@@ -530,6 +535,7 @@ FULL_SEQUENCE = (
     "sdk2",
     "native",
     "web",
+    "sdk5d",
 )
 
 
