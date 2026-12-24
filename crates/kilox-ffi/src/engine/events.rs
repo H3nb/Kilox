@@ -9,6 +9,16 @@ use std::sync::{Arc, Mutex, MutexGuard};
 const CAPACITY: usize = 64;
 const MAX_CLIPBOARD_BYTES: usize = 8192;
 
+// Host-only nonce shared by engine epochs and editor handles. Never enters
+// the guest timeline or snapshot. Mutex also works on targets without atomic64.
+// Only issued on the control path, never by the audio callback.
+fn host_nonce() -> Option<u64> {
+    static LAST: Mutex<u64> = Mutex::new(0);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    *last = last.checked_add(1)?;
+    Some(*last)
+}
+
 /// Host-side identity including the restore epoch. Only deferred requests need a response.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlatformTicket {
@@ -76,8 +86,16 @@ impl Queue {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct Sink(Arc<Mutex<Queue>>);
+impl Default for Sink {
+    fn default() -> Self {
+        Self(Arc::new(Mutex::new(Queue {
+            epoch: host_nonce().unwrap_or_default(),
+            ..Default::default()
+        })))
+    }
+}
 impl Sink {
     fn lock(&self) -> MutexGuard<'_, Queue> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
@@ -144,13 +162,13 @@ impl<F: Fn(&[u16]) -> Option<PlatformRequestDisposition> + Send> PlatformRequest
         }
         q.cancel = true;
         q.announced = None;
-        q.epoch = q.epoch.wrapping_add(1);
+        q.epoch = host_nonce().unwrap_or_default();
     }
 }
 #[derive(Default)]
 pub(super) struct Events {
     editor: Option<(u64, crate::TextInput)>,
-    next_id: u64,
+    pub(super) restored_once: bool,
     opened: bool,
     closed: Option<u64>,
     sink: Sink,
@@ -158,12 +176,13 @@ pub(super) struct Events {
 }
 impl Events {
     pub(super) fn restored(&mut self) {
+        self.restored_once = true;
         self.editor = None;
         self.closed = None;
         self.opened = false;
         let mut q = self.sink.lock();
         *q = Queue {
-            epoch: q.epoch.wrapping_add(1),
+            epoch: host_nonce().unwrap_or_default(),
             restored: true,
             ..Default::default()
         };
@@ -201,10 +220,10 @@ impl KiloxEngine {
             return None;
         }
         let e = &mut self.events;
-        e.next_id = e.next_id.checked_add(1)?;
-        e.editor = Some((e.next_id, input.clone()));
+        let id = host_nonce()?;
+        e.editor = Some((id, input.clone()));
         e.opened = true;
-        Some(e.next_id)
+        Some(id)
     }
 
     fn close_editor(&mut self) {
@@ -268,6 +287,15 @@ impl KiloxEngine {
         });
         self.events.queued_platform = true;
     }
+    /// Capture a deferred request identity when polling instead of draining events.
+    pub fn pending_platform_ticket(&self) -> Option<PlatformTicket> {
+        let request = self.pending_platform_request()?;
+        Some(PlatformTicket {
+            epoch: self.events.sink.lock().epoch,
+            sequence: request.sequence,
+        })
+    }
+
     /// Respond to the latest AfterMidletExit ticket. Concurrent events are
     /// already submitted and require host authorization before external action.
     pub fn respond_platform_request(
@@ -275,10 +303,11 @@ impl KiloxEngine {
         ticket: PlatformTicket,
         accepted: bool,
     ) -> Result<Option<PlatformRequest>, PlatformRequestError> {
-        if self.events.sink.lock().epoch != ticket.epoch {
+        if ticket.epoch == 0 || self.events.sink.lock().epoch != ticket.epoch {
             return Err(PlatformRequestError::StaleRequest);
         }
-        self.acknowledge_platform_request(ticket.sequence, accepted)
+        self.runtime
+            .acknowledge_platform_request(ticket.sequence, accepted)
     }
     /// Appends up to 64 ordinary events plus bounded control notifications.
     /// Cancellation, restore and the latest deferred request bypass saturation.

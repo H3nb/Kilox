@@ -106,6 +106,19 @@ fn text_request_validates_utf8_length_and_identity() {
         );
         assert_eq!(kilox_engine_open_text(p, view, 0, &mut id), OK);
         assert_eq!(kilox_ui_destroy(&mut view), OK);
+        let mut other = start(
+            include_bytes!("../../../tests/fixtures/lcdui-widgets-48_0.jar"),
+            0,
+        );
+        let mut foreign = 0;
+        assert_eq!(kilox_engine_ui(other, &mut view, &mut screen), OK);
+        assert_eq!(kilox_engine_open_text(other, view, 0, &mut foreign), OK);
+        assert_eq!(kilox_ui_destroy(&mut view), OK);
+        assert_eq!(kilox_engine_destroy(&mut other), OK);
+        assert_eq!(
+            kilox_engine_submit_text(p, foreign, null(), 0, null_mut()),
+            INVALID_STATE
+        );
         let mut batch = null_mut();
         let mut count = 0;
         let mut event = Event {

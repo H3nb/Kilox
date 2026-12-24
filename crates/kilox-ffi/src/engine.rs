@@ -97,12 +97,17 @@ impl KiloxEngine {
         self.runtime.pending_platform_request()
     }
 
-    /// Records the host decision on a request returned by [`Self::pending_platform_request`].
+    /// Legacy synchronous polling only. Raw guest sequences cannot identify a
+    /// session across restores. Use [Self::pending_platform_ticket] and
+    /// [Self::respond_platform_request] for deferred responses.
     pub fn acknowledge_platform_request(
         &mut self,
         sequence: u64,
         accepted: bool,
     ) -> Result<Option<PlatformRequest>, PlatformRequestError> {
+        if self.events.restored_once || self.events.queued_platform {
+            return Err(PlatformRequestError::StaleRequest);
+        }
         self.runtime
             .acknowledge_platform_request(sequence, accepted)
     }
