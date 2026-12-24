@@ -1,0 +1,22 @@
+[package]
+name = "kilox-wasm"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+aac = ["kilox-ffi/aac"]
+default-soundfont = ["kilox-ffi/default-soundfont"]
+
+[dependencies]
+kilox-ffi = { path = "../kilox-ffi", default-features = false }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.130"

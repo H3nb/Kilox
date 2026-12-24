@@ -11,6 +11,7 @@ members = [
     "crates/kilox-desktop",
     "crates/kilox-ffi",
     "crates/kilox-cabi",
+    "crates/kilox-wasm",
     "crates/kilox-wgpu",
     "crates/kilox-libretro",
 ]

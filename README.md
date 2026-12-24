@@ -27,7 +27,7 @@ For local Windows x64 and Android ARM64 SDK ZIPs, run `python tools/package_sdk.
 
 Try the [standalone Rust host](examples/rust-sdk/README.md) with `cargo run --locked --manifest-path examples/rust-sdk/Cargo.toml`. The Android Player will be developed separately. The [ARM64 NativeActivity probe](examples/android-native/README.md) builds a temporary test APK without a Kotlin binding.
 
-## Workspace Architecture (13 Crates)
+## Workspace Architecture (14 Crates)
 
 | Crate / Directory | Role |
 | --- | --- |
@@ -38,6 +38,7 @@ Try the [standalone Rust host](examples/rust-sdk/README.md) with `cargo run --lo
 | `kilox-audio` | Host-neutral media decoders, buffered PCM resampler/mixer, SF2 MIDI synthesizer |
 | `kilox-vm` | Core VM engine: verifier, classloader, heap/GC, dual-path interpreter, scheduler, `NativeRegistry`, snapshot codec |
 | `kilox-midp` | MIDP session layer: `HeadlessSession`, `MidletRuntime`, `DeviceProfile`, virtual timeline, pacing, opt-in `fs` RMS |
+| kilox-wasm | Browser SDK adapter over kilox-ffi |
 | [kilox-cabi](crates/kilox-cabi/README.md) | Native ABI 1.1 preview with package inspection, profiles, text, commands and host events |
 | `kilox-ffi` | Thin, zero-`std::fs`, `'static + Send` `KiloxEngine` embedding facade (`wasm32`-clean) |
 | `kilox-wgpu` | Optional WGSL presentation and scalable HD 2D/3D GPU backend |

@@ -27,6 +27,7 @@ kilox/
 │   │                      # timeline, resource streams, in-memory RMS, and optional `fs` RecordSlot
 │   ├── kilox-ffi/         # Thin, zero-`std::fs`, `'static + Send` KiloxEngine facade (UniFFI/WASM/C ready)
 │   ├── kilox-wgpu/        # WGSL presentation and native scalable Renderer3d
+│   ├── kilox-wasm/        # Private wasm-bindgen module and browser SDK over kilox-ffi
 │   ├── kilox-cabi/        # Host-owned handles, C ABI over kilox-ffi
 │   ├── kilox-libretro/    # Libretro C ABI over KiloxEngine with video, audio and input callbacks
 │   └── kilox-desktop/     # Default egui + winit/wgpu desktop GUI & CLI, cpal audio, disk RMS saves, headless `--no-default-features` runner
