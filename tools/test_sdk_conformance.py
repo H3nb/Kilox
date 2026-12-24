@@ -4,7 +4,9 @@ import argparse
 from hashlib import sha256
 import os
 from pathlib import Path
+import shutil
 import subprocess
+import test_native_sdk
 import tempfile
 from zipfile import ZipFile, ZipInfo
 
@@ -63,16 +65,34 @@ def rust(folder, minimal):
     return subprocess.check_output(cmd, cwd=ROOT, text=True, timeout=300).splitlines()
 
 
+def native(folder, minimal, reference):
+    env = test_native_sdk.compiler_env()
+    _, local, archive, dynamic, libs = test_native_sdk.build_libraries(folder, env, minimal, False)
+    source = ROOT / "examples/native-sdk/conformance.c"
+    trace = folder / "trace.txt"
+    for cpp in (False, True):
+        shutil.copyfile(source, folder / ("main.cpp" if cpp else "main.c"))
+        for static in (False, True):
+            trace.unlink(missing_ok=True)
+            test_native_sdk.consume(folder, local, minimal, static, cpp, archive if static else dynamic,
+                                    libs if static else [])
+            label = ("C++17" if cpp else "C11") + (" static" if static else " shared")
+            compare(label, trace.read_text(encoding="ascii").splitlines(), reference)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--only", choices=["rust"])
-    parser.parse_args()
+    parser.add_argument("--only", choices=["rust", "native"])
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="kilox-sdk5d-") as temp:
         folder = Path(temp)
         digest = fixtures(folder)
         for minimal in (True, False):
             reference = expected(digest, minimal)
-            compare("Rust", rust(folder, minimal), reference)
+            if args.only in (None, "rust"):
+                compare("Rust", rust(folder, minimal), reference)
+            if args.only in (None, "native"):
+                native(folder, minimal, reference)
 
 
 if __name__ == "__main__":

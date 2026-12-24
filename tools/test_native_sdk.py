@@ -93,7 +93,7 @@ def consume(folder, env, minimal, static, cpp, library, libs):
     run([folder / name], folder, env)
 
 
-def verify(folder, env, minimal, release):
+def build_libraries(folder, env, minimal, release):
     flags = ["--locked", "-p", "kilox-cabi"]
     if minimal:
         flags.append("--no-default-features")
@@ -113,19 +113,24 @@ def verify(folder, env, minimal, release):
     for name in {archive, shared, dynamic}:
         shutil.copyfile(artifacts / name, folder / name)
     shutil.copyfile(CRATE / "include/kilox.h", folder / "kilox.h")
+    local = dict(env, LD_LIBRARY_PATH=str(folder), DYLD_LIBRARY_PATH=str(folder))
+    symbols(folder, shared, local)
+    return flags, local, archive, dynamic, libs.group(1).split()
+
+
+def verify(folder, env, minimal, release):
+    flags, local, archive, dynamic, libs = build_libraries(folder, env, minimal, release)
     for source in (CRATE / "native").iterdir():
         shutil.copyfile(source, folder / source.name)
     shutil.copyfile(ROOT / "tests/fixtures/embedding-budget-48_0.jar", folder / "fixture.jar")
     shutil.copyfile(ROOT / "tests/fixtures/android-embedding.jar", folder / "records.jar")
     for fixture in ("lcdui-form-command-48_0.jar", "lcdui-widgets-48_0.jar", "embedding-sine.sf2"):
         shutil.copyfile(ROOT / "tests/fixtures" / fixture, folder / fixture)
-    local = dict(env, LD_LIBRARY_PATH=str(folder), DYLD_LIBRARY_PATH=str(folder))
-    symbols(folder, shared, local)
     oracle(folder, flags)
     for static in (True, False):
         for cpp in (False, True):
             consume(folder, local, minimal, static, cpp, archive if static else dynamic,
-                    libs.group(1).split() if static else [])
+                    libs if static else [])
     oracle(folder, flags, read=True)
 
 
