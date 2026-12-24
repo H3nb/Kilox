@@ -26,7 +26,7 @@ async function open(op,params = {}) {
     const value = await link.send(op,{jar,jad,midlet,profile:profiles.indexOf(profile),width,height,locale,clock,budget,maxBytes},
       [jar,jad].filter(x => x instanceof Uint8Array).map(x => x.buffer))
     if (op !== 'prepare') return value
-    const player = new Player(link,value,profile,width,height)
+    const player = new Player(link,value,profile,width,height,params.canvas)
     link.detach()
     retained = true
     return player
@@ -40,10 +40,19 @@ class Player {
   queue = []
   serial = 0
   metrics = {ticks:0, discardedMs:0, peakMemory:0}
-  constructor(link,digest,profile,width,height) {
+  constructor(link,digest,profile,width,height,canvas) {
     Object.assign(this,{link,digest,width,height})
     this.capabilities = Object.freeze({profile,pointer:profile !== 'nokia-s40',multiTouch:profile === 'nokia-touch',
       aac:variant==='standard',builtinBank:variant==='standard',customBank:false,network:false,clipboard:false,haptics:false})
+    const ctx = canvas?.getContext('2d')
+    check(!canvas || ctx,'prepare','unsupported')
+    if (ctx) { canvas.width = width; canvas.height = height }
+    link.draw = buffer => {
+      if (!ctx || buffer.byteLength!==width*height*4) return
+      ctx.putImageData(new ImageData(new Uint8ClampedArray(buffer),width,height),0,0)
+      this.metrics.frames = (this.metrics.frames || 0)+1
+    }
+    link.event = e => this.emit(e)
     window.addEventListener('blur',this.release)
     document.addEventListener('visibilitychange',this.visibility)
     link.onstop = code => {
@@ -54,6 +63,19 @@ class Player {
       if (code !== 'closed') this.report(new KiloxWebError(code,'worker'))
       this.listeners.clear()
     }
+  }
+  async refresh() { return this.link.send('refresh') }
+  async ui() { return this.link.send('ui') }
+  async activate(revision,slot) { return this.select('activate',revision,slot) }
+  async openText(revision,slot) { return this.select('openText',revision,slot) }
+  async select(op,revision,slot) {
+    check(typeof revision==='string' && revision.length<=128 && integer(slot),op)
+    this.flushInput()
+    return this.link.send(op,{revision,slot})
+  }
+  async submitText(id,value) {
+    check(typeof id==='string' && id.length<=128 && (value===null || typeof value==='string' && value.length<=65536),'submitText')
+    return this.link.send('submitText',{id,value})
   }
   onEvent(fn) {
     this.listeners.add(fn)
@@ -121,6 +143,7 @@ class Player {
     check(this.state === 'paused','resume','invalidState')
     this.auto = false
     await this.link.send('resume')
+    await this.refresh()
     if (this.state === 'paused') this.run()
   }
   async requestMidlet(action) {

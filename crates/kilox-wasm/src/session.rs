@@ -5,7 +5,7 @@ use kilox_ffi::{
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
-pub struct Failure(FfiError);
+pub struct Failure(pub(crate) FfiError);
 
 #[wasm_bindgen]
 impl Failure {
@@ -66,6 +66,8 @@ impl Package {
 
 #[wasm_bindgen]
 pub struct Session {
+    pub(crate) ui: crate::ui::Ui,
+    pub(crate) scratch: Vec<u8>,
     pub(crate) engine: KiloxEngine,
 }
 
@@ -102,7 +104,11 @@ impl Session {
             engine.set_boot_budget(budget);
             engine.set_frame_budget(budget);
         }
-        Ok(Self { engine })
+        Ok(Self {
+            engine,
+            ui: Default::default(),
+            scratch: Vec::new(),
+        })
     }
     pub fn digest(&self) -> Vec<u8> {
         self.engine.package_digest().to_vec()

@@ -37,6 +37,12 @@ export class Link {
     catch { throw new KiloxWebError('unsupported','create') }
     this.worker.onerror = this.worker.onmessageerror = () => this.stop('workerLost')
     this.worker.onmessage = ({data:m}) => {
+      if (this.dead) return
+      if (m.frame && m.sessionId === this.sessionId) {
+        try { if (m.epoch === this.epoch) this.draw(m.frame) }
+        finally { this.send('recycle',m.frame,[m.frame]).catch(()=>{}) }
+        return
+      }
       const item = this.pending.get(m.seq)
       if (!item || m.sessionId !== this.sessionId || m.epoch !== this.epoch || m.op !== item.op) return
       clearTimeout(item.timer)
@@ -46,6 +52,7 @@ export class Link {
         if (m.error.code === 'workerLost') this.stop('workerLost')
       } else {
         if (m.op === 'loadState') this.epoch++
+        for (const event of m.events ?? []) this.event(event)
         item.resolve(m.value)
       }
     }

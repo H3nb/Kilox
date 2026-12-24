@@ -2,6 +2,9 @@
 import init, {build_id, features, Package, Session, Failure} from './private/kilox_wasm.js'
 import {build,variant,version,check,KiloxWebError} from './protocol.js'
 
+import {Frames,snapshot,events} from './present.js'
+let frames,revision,editor
+const prefix = () => sessionId+'/'+epoch+'/'
 let sessionId, last = 0, epoch = 0, engine, wasm, chain = Promise.resolve()
 const hex = bytes => Array.from(bytes, n => n.toString(16).padStart(2,'0')).join('')
 async function read(file,limit) {
@@ -30,6 +33,7 @@ async function execute({op,payload:p,sessionId:id}) {
   if (['prepare','inspect','readIcon'].includes(op)) {
     const jar = await read(p.jar,16777216), jad = await read(p.jad,65536)
     if (op === 'prepare') {
+      frames = new Frames(p.width,p.height)
       engine = Session.prepare(jar,jad,p.midlet,p.width,p.height,p.profile,p.locale,BigInt(p.clock),p.budget)
       return hex(engine.digest())
     }
@@ -43,6 +47,23 @@ async function execute({op,payload:p,sessionId:id}) {
     } finally { pkg.free() }
   }
   switch (op) {
+    case 'recycle': return frames.recycle(p)
+    case 'refresh': frames.sent = undefined; return
+    case 'ui':
+      revision = prefix()+crypto.randomUUID()
+      return snapshot(engine,revision)
+    case 'activate':
+    case 'openText': {
+      check(revision && p.revision===revision,op,'invalidState')
+      if (op==='activate') return engine.activate(p.slot)
+      const id = engine.open_text(p.slot)
+      check(id!==undefined,op,'invalidState')
+      editor = id
+      return prefix()+id
+    }
+    case 'submitText':
+      check(editor!==undefined && p.id===prefix()+editor,op,'invalidState')
+      return engine.submit(editor,p.value)
     case 'tick': {
       const start = performance.now()
       engine.tick(BigInt(p))
@@ -81,6 +102,10 @@ async function dispatch(m) {
     check(previous === epoch && seq > last,op,'invalidState')
     last = seq
     reply.value = await execute(m)
+    if (engine && op!=='recycle') {
+      reply.events = events(engine,prefix())
+      if (op==='tick' || op==='refresh') frames.publish(engine,wasm.memory,sessionId,epoch)
+    }
   } catch (e) { reply.error = failure(e) }
   postMessage(reply,reply.value instanceof Uint8Array ? [reply.value.buffer] : [])
   if (reply.error?.code === 'workerLost') self.close()

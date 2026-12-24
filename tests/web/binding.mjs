@@ -17,5 +17,16 @@ if (isMainThread) {
   const wasm = await glue.default({module_or_path: module})
   assert.match(glue.build_id(), /^[a-f0-9]{24}$/)
   assert.throws(() => wasm.memory.grow(8192), RangeError)
+  const jar = await readFile('tests/fixtures/android-embedding.jar')
+  const e = glue.Session.prepare(jar,undefined,1,240,320,0,undefined,0n,0)
+  for (let i=0;i<20;i++) e.tick(16666667n)
+  for (const pages of [0,1]) {
+    const old = new Uint8Array(wasm.memory.buffer)
+    wasm.memory.grow(pages)
+    assert.equal(old.byteLength,0)
+    const offset = e.rgba(240*320*4)
+    assert.deepEqual([...new Uint8Array(wasm.memory.buffer,offset+(20*240+130)*4,4)],[144,32,1,255])
+  }
+  e.free()
   parentPort.postMessage(glue.features())
 }
