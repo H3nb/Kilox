@@ -1,17 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-only
+import {resilience} from './resilience.mjs'
 import {chromium, firefox} from 'playwright'
 import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {join,extname} from 'node:path'
 import {once} from 'node:events'
 const [, , variant='minimal', browser='chrome', root='target/web/'+variant] = process.argv
+let fault
 const server = createServer(async ({url},res) => {
+  res.setHeader('Cache-Control','no-store')
   res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'")
-  if (url === '/') return res.writeHead(200,{'Content-Type':'text/html'}).end('<canvas></canvas>')
+  if (url === '/') return res.writeHead(200,{'Content-Type':'text/html'}).end('<!doctype html><canvas></canvas>')
   if (!/^\/(sdk|fixture)\/[\w./-]+$/.test(url) || url.includes('..')) return res.writeHead(404).end()
   try {
     const file = join(url.startsWith('/sdk/')?root:'tests/fixtures',url.split('/').slice(2).join('/'))
-    res.setHeader('Content-Type',({'.js':'text/javascript','.wasm':'application/wasm','.html':'text/html'})[extname(url)] || 'application/octet-stream')
+    res.setHeader('Content-Type',({'.js':'text/javascript','.wasm':'application/wasm','.html':'text/html','.css':'text/css'})[extname(url)] || 'application/octet-stream')
+    if (fault==='mime' && url.endsWith('.wasm')) res.setHeader('Content-Type','application/octet-stream')
+    if (fault==='missing' && url.endsWith('worker.js')) return res.writeHead(404).end()
+    if (fault==='cache' && url.endsWith('worker.js'))
+      return res.end((await readFile(file,'utf8')).replace('p.build === build','false'))
+    if (fault==='trap' && url.endsWith('worker.js'))
+      return res.end((await readFile(file,'utf8')).replace('engine.tick(BigInt(p))',
+        'new WebAssembly.Instance(new WebAssembly.Module(new Uint8Array([0,97,115,109,1,0,0,0,1,4,1,96,0,0,3,2,1,0,7,5,1,1,102,0,0,10,5,1,3,0,0,11]))).exports.f()'))
     res.end(await readFile(file))
   } catch { res.writeHead(404).end() }
 }).listen(0,'127.0.0.1')
@@ -19,12 +29,55 @@ await once(server,'listening')
 const url = 'http://127.0.0.1:'+server.address().port
 let app
 try {
-  app = await (browser==='firefox'?firefox:chromium).launch(browser==='chrome'?{channel:'chrome'}:{})
-  console.log(variant,browser,app.version())
-  const page = await app.newPage()
+  const launch = () => (browser==='firefox'?firefox:chromium).launchPersistentContext(process.argv[5] || '',browser==='chrome'?{channel:'chrome'}:{})
+  app = await launch()
+  console.log(variant,browser,app.browser().version())
+  let page = app.pages()[0] ?? await app.newPage()
   page.on('pageerror',console.error)
   page.on('console',msg=>console.log(msg.text()))
   await page.goto(url)
+  if (process.env.KILOX_WEB_BENCH) {
+    await page.evaluate(async variant=>{
+      const sdk = await (await import('/sdk/index.js')).createKilox({variant})
+      const jar = await (await fetch('/fixture/embedding-budget-48_0.jar')).blob()
+      const canvas = document.querySelector('canvas')
+      const raf = () => new Promise(requestAnimationFrame)
+      const percentiles = values => {
+        values.sort((a,b)=>a-b)
+        return [0.5,0.95,0.99].map(q=>values[Math.floor(q*values.length)])
+      }
+      for (const width of [240,480]) for (const animate of [false,true]) {
+        const begin = performance.now()
+        const p = await sdk.prepare({jar,canvas,width,height:width*4/3})
+        const prepare = performance.now()-begin
+        await p.start()
+        while (!p.metrics.frames && performance.now()-begin<10000) await raf()
+        const first = performance.now()-begin
+        await new Promise(r=>setTimeout(r,1500))
+        const start = performance.now(), ticks = [], latency = []
+        let last = p.metrics.ticks, frames = p.metrics.frames, at = 0, code = 49
+        while (performance.now()-start<60000) {
+          await raf()
+          if (last!==p.metrics.ticks) ticks.push(p.metrics.tickMs)
+          last = p.metrics.ticks
+          if (frames!==p.metrics.frames) {
+            frames = p.metrics.frames
+            if (at) latency.push(performance.now()-at)
+            at = 0
+          }
+          if (animate && !at) {
+            at = performance.now()
+            p.key(code,'press')
+            p.key(code,'release')
+            code = 99-code
+          }
+        }
+        console.log(JSON.stringify({width,animate,first,prepare,ticks:ticks.length,tick:percentiles(ticks),
+          inputToPresentation:percentiles(latency),metrics:p.metrics}))
+        await p.close()
+      }
+    },variant)
+  }
   await page.evaluate(async variant => {
     window.assert = (ok,label) => {if (!ok) throw Error(label)}
     window.rejects = async (job,code) => {
@@ -92,6 +145,12 @@ try {
     const next = await widgets.ui()
     assert(next.fields[0].initialText==='1234\uD83D\uDE80','utf16')
     assert(await widgets.submitText(await widgets.openText(next.revision,0),null),'cancel')
+    const mask = next.commands.find(c=>c.label==='Mask')
+    const before = widgets.metrics.ticks
+    assert(await widgets.activate(next.revision,mask.slot),'mask')
+    await wait(()=>widgets.metrics.ticks>before+1)
+    const masked = await widgets.ui()
+    assert(masked.fields[0].sensitive && masked.fields[0].initialText===undefined,'password')
     await widgets.close()
     const audio = await sdk.prepare({jar})
     const rate = await audio.enableAudio()
@@ -132,7 +191,13 @@ try {
     await r.close()
     await rejects(sdk.prepare({jar,rms:new Uint8Array(10)}),'core')
   })
-  await page.reload()
+  await page.evaluate(resilience)
+  if (process.argv[5]) {
+    await app.close()
+    app = await launch()
+    page = app.pages()[0] ?? await app.newPage()
+    await page.goto(url)
+  } else await page.reload()
   await page.evaluate(async variant=>{
     const api = await (await import('/sdk/index.js')).createKilox({variant})
     const canvas = document.querySelector('canvas')
@@ -145,6 +210,32 @@ try {
     }
     throw Error('RMS reload')
   },variant)
+  await page.goto(url+'/sdk/example/index.html')
+  await page.setInputFiles('#jar','tests/fixtures/android-embedding.jar')
+  await page.waitForFunction(()=>document.querySelector('#entry').value==='1')
+  await page.click('#start')
+  await page.waitForFunction(()=>document.querySelector('p').textContent==='readyToPlay')
+  await page.click('#stop')
+  await page.waitForFunction(()=>document.querySelector('p').textContent==='Stopped')
+  await page.goto(url)
+  for (fault of ['mime','cache','missing','trap']) {
+    await page.evaluate(async ([variant,fault])=>{
+      const api = await (await import('/sdk/index.js')).createKilox({variant})
+      const jar = await (await fetch('/fixture/android-embedding.jar')).blob()
+      if (fault==='trap') {
+        const p = await api.prepare({jar})
+        await p.start()
+        for (let i=0;i<100 && p.state!=='failed';i++) await new Promise(r=>setTimeout(r,30))
+        if (p.state!=='failed') throw Error('trap not contained')
+      } else {
+        try {await api.inspect({jar})} catch(e) {
+          if (e.code===(fault==='missing'?'workerLost':'assetMismatch')) return
+          throw e
+        }
+        throw Error('accepted '+fault)
+      }
+    },[variant,fault])
+  }
   console.log('PASS')
 } finally {
   await app?.close()

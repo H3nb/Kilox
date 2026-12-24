@@ -2,6 +2,11 @@
 """Build a local, version-matched ES module. Run from workspace root."""
 import argparse
 import hashlib
+import gzip
+import json
+import tempfile
+import zipfile
+from sdk_contents import inspect_assets, notices, source, sha
 import os
 from pathlib import Path
 import subprocess
@@ -28,14 +33,54 @@ def build(variant):
         digest.update(path.read_bytes())
     digest.update(subprocess.check_output(["git", "rev-parse", "HEAD"]))
     identity = digest.hexdigest()[:24]
-    env = dict(os.environ, KILOX_WEB_ID=identity,
-               CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="-C link-arg=--max-memory=536870912")
+    flags = ["-Clink-arg=--max-memory=536870912", f"--remap-path-prefix={Path.home()}=home",
+             f"--remap-path-prefix={Path.cwd()}=kilox"]
+    if "CARGO_HOME" in os.environ:
+        flags.append(f"--remap-path-prefix={os.environ['CARGO_HOME']}=cargo")
+    env = dict(os.environ, KILOX_WEB_ID=identity, CARGO_PROFILE_DIST_STRIP="none",
+               CARGO_ENCODED_RUSTFLAGS="\x1f".join(flags))
     subprocess.run(["cargo", "build", "--profile", "dist", *args], env=env, check=True)
     subprocess.run(["wasm-bindgen", "--target", "web", "--typescript", "--out-dir", out / "private",
                     Path("target") / TARGET / "dist/kilox_wasm.wasm"], check=True)
-    for path in (ROOT / "web").glob("*.*"):
+    (out / "example").mkdir(exist_ok=True)
+    paths = [*(ROOT / "web").glob("*.*"), *Path("examples/web-sdk").glob("*.*"), ROOT / "README.md"]
+    for path in paths:
         source = path.read_text(encoding="utf8").replace("@BUILD@", identity).replace("@VARIANT@", variant)
-        (out / path.name).write_text(source, encoding="utf8", newline="\n")
+        dest = out / "example" if path.parent.name == "web-sdk" else out
+        (dest / path.name).write_text(source, encoding="utf8", newline="\n")
+
+
+    return package(out, variant, identity, args)
+
+
+def package(out, variant, identity, args):
+    binary = out / "private/kilox_wasm_bg.wasm"
+    minimal = variant == "minimal"
+    assets = inspect_assets(binary, minimal)
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    archive = out.parent / f"kilox-web-{variant}.zip"
+    with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
+        root = Path(tmp)
+        # sdk_contents distinguishes the minimal graph by --no-default-features.
+        # The adapter itself has empty defaults.
+        inventory = notices(root, args if minimal else [x for x in args if x != "--no-default-features"])
+        source(root, revision, minimal)
+        info = dict(build=identity, revision=revision, variant=variant, assets=assets,
+                    rustc=subprocess.check_output(["rustc", "-V"], text=True).strip(),
+                    bindgen=VERSION, dependencies=inventory, raw=binary.stat().st_size,
+                    gzip=len(gzip.compress(binary.read_bytes(), mtime=0)))
+        paths = {p.relative_to(root).as_posix(): p for p in root.rglob("*") if p.is_file()}
+        for path in [*out.glob("*.js"), out / "index.d.ts", out / "README.md",
+                     *(out / "example").glob("*.*"), *binary.parent.glob("kilox_wasm*")]:
+            paths["sdk/" + path.relative_to(out).as_posix()] = path
+        info["sha256"] = {k: sha(v.read_bytes()) for k, v in paths.items()}
+        with zipfile.ZipFile(root / archive.name, "w", zipfile.ZIP_DEFLATED) as z:
+            for name, path in sorted(paths.items()):
+                z.writestr(zipfile.ZipInfo(name), path.read_bytes(), zipfile.ZIP_DEFLATED)
+            z.writestr(zipfile.ZipInfo("manifest.json"), json.dumps(info, sort_keys=True, indent=2))
+        (root / archive.name).replace(archive)
+    print(archive, info["raw"], info["gzip"])
+    return archive
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@ Usage:
     python tools/verify.py --only a,b,c    # Run specific checks by name
 
 Available checks:
-    classlib, file-sizes, licenses, links, fmt, clippy, isolated, cross, doc, tests, sdk1, sdk2, native
+    classlib, file-sizes, licenses, links, fmt, clippy, isolated, cross, doc, tests, sdk1, sdk2, native, web
 """
 
 from __future__ import annotations
@@ -56,6 +56,7 @@ APPROVED_MPL2_CRATES: set[str] = {
 ACTIVE_MARKDOWN_DOCS: tuple[str, ...] = (
     "AGENTS.md", "README.md", "CONTRIBUTING.md",
     "crates/kilox-libretro/README.md", "crates/kilox-cabi/README.md",
+    "crates/kilox-wasm/README.md",
     "examples/android-native/README.md", "examples/native-sdk/README.md",
 )
 
@@ -198,6 +199,8 @@ def project_license_errors(meta: dict) -> list[str]:
         **{f"examples/**/*.{ext}": "MIT" for ext in ("rs", "c", "py", "cs", "swift", "modulemap")},
         "tools/**/*.py": gpl,
         "tests/**/*.py": gpl, "tests/**/*.rs": gpl,
+        "crates/kilox-wasm/web/*.js": mpl, "crates/kilox-wasm/web/*.d.ts": mpl,
+        "tests/web/*.mjs": gpl, "tests/web/*.ts": gpl, "examples/web-sdk/*.js": "MIT",
         "crates/kilox-cabi/include/*.h": mpl,
         "crates/kilox-cabi/native/*": mpl,
         "crates/kilox-libretro/overlays/**/*.cfg": mpl,
@@ -410,31 +413,9 @@ def check_isolated() -> None:
 
 
 def check_cross() -> None:
-    run_cmd(
-        [
-            "cargo",
-            "check",
-            "--locked",
-            "--target",
-            "wasm32-unknown-unknown",
-            "-p",
-            "kilox-ffi",
-            "--no-default-features",
-        ]
-    )
-    run_cmd(
-        [
-            "cargo",
-            "check",
-            "--locked",
-            "--target",
-            "aarch64-linux-android",
-            "-p",
-            "kilox-ffi",
-            "-p",
-            "kilox-libretro",
-        ]
-    )
+    check = ["cargo", "check", "--locked", "--target"]
+    run_cmd([*check, "wasm32-unknown-unknown", "-p", "kilox-ffi", "--no-default-features"])
+    run_cmd([*check, "aarch64-linux-android", "-p", "kilox-ffi", "-p", "kilox-libretro"])
 
 
 def check_doc() -> None:
@@ -471,6 +452,10 @@ def check_sdk2() -> None:
     run_cmd(["cargo", "fmt", *manifest, "--", "--check"])
     for features in ([], ["--no-default-features"]):
         run_cmd(["cargo", "test", "--locked", *manifest, *features, "--test", "embedding"])
+
+
+def check_web() -> None:
+    run_cmd([sys.executable, str(ROOT / "tools" / "test_web_sdk.py")])
 
 
 def check_native() -> None:
@@ -525,6 +510,7 @@ CHECKS = {
     "sdk1": check_sdk1,
     "sdk2": check_sdk2,
     "native": check_native,
+    "web": check_web,
     "fast-tests": check_fast_tests,
 }
 
@@ -543,6 +529,7 @@ FULL_SEQUENCE = (
     "sdk1",
     "sdk2",
     "native",
+    "web",
 )
 
 
