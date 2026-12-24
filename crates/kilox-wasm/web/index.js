@@ -103,19 +103,22 @@ class Player {
     this.state = 'restoring'
     this.restoring = true
     cancelAnimationFrame(this.raf)
-    this.release()
+    // Keep unflushed input and held controls intact until the Worker commits.
     let result
     try {
       await this.storage.pending
-      this.link.restore = this.link.send('loadState',{bytes:data,paused:prior==='paused'})
+      this.link.restore = this.link.send('loadState',{bytes:data,paused:prior==='paused' || prior==='finished'})
       result = await this.link.restore
+      this.queue.length = 0
       this.active.clear()
+      if (result.booting) this.ready = false
       if (this.storage.key) {
         this.storage.protected = true
         this.emit({type:'rewindProtected'})
       }
       if (result.muted) this.disableAudio().catch(this.report)
-      this.refresh().catch(this.report)
+      this.link.restore = null
+      await this.refresh().catch(this.report)
       return result
     } finally {
       this.link.restore = null

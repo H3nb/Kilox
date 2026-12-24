@@ -51,7 +51,7 @@ export interface Player {
   enableAudio():Promise<number>
   disableAudio():Promise<void>
   saveState():Promise<Uint8Array>
-  loadState(input:Bytes):Promise<{stateCommitted:true;warning?:string;muted:boolean;finished:boolean}>
+  loadState(input:Bytes):Promise<{stateCommitted:true;booting:boolean;warning?:string;muted:boolean;finished:boolean}>
   exportRms():Promise<Uint8Array>
   flushStorage(options?:{overwrite?:boolean}):Promise<void>
   close():Promise<void>

@@ -59,13 +59,17 @@ async function execute({op,payload:p,sessionId:id}) {
     case 'importRms': return engine.import_rms(await read(p,8388608))
     case 'loadState': {
       const data = await read(p.bytes,67108864)
-      const connected = await audio.reset()
       const warning = engine.restore(data)
+      // Reset only committed audio. A disconnected device must not turn a
+      // committed rewind into a rejected operation.
+      let connected
+      try { connected = await audio.reset() }
+      catch { audio.disconnect(); connected = false }
       epoch++
       editor = revision = frames.sent = undefined
       if (p.paused) engine.pause()
       else engine.resume()
-      return {stateCommitted:true,warning,muted:connected===false,finished:engine.finished()}
+      return {stateCommitted:true,booting:engine.booting(),warning,muted:connected===false,finished:engine.finished()}
     }
     case 'recycle': return frames.recycle(p)
     case 'refresh': frames.sent = undefined; return
