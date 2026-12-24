@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import {Link,check,integer,profiles,bytes,build,variant,version,KiloxWebError} from './protocol.js'
+import {Storage} from './storage.js'
 import {Device} from './audio.js'
 export {KiloxWebError}
 
@@ -27,7 +28,10 @@ async function open(op,params = {}) {
     const value = await link.send(op,{jar,jad,midlet,profile:profiles.indexOf(profile),width,height,locale,clock,budget,maxBytes},
       [jar,jad].filter(x => x instanceof Uint8Array).map(x => x.buffer))
     if (op !== 'prepare') return value
+    const storage = new Storage(link,value,params.storage)
+    await storage.init(params.rms)
     const player = new Player(link,value,profile,width,height,params.canvas)
+    player.storage = storage
     link.detach()
     retained = true
     return player
@@ -58,6 +62,7 @@ class Player {
     window.addEventListener('blur',this.release)
     document.addEventListener('visibilitychange',this.visibility)
     link.onstop = code => {
+      this.storage.abort()
       this.device.disable().catch(()=>{})
       this.state = code === 'closed'?'closed':'failed'
       cancelAnimationFrame(this.raf)
@@ -65,6 +70,50 @@ class Player {
       document.removeEventListener('visibilitychange',this.visibility)
       if (code !== 'closed') this.report(new KiloxWebError(code,'worker'))
       this.listeners.clear()
+    }
+  }
+  exportRms() { return this.link.send('exportRms') }
+  async flushStorage({overwrite=false}={}) {
+    check(!this.restoring,'flushStorage','invalidState')
+    return this.storage.flush(overwrite===true)
+  }
+  autoSave() {
+    if (!this.storage.protected && !this.storage.unsaved && !this.restoring)
+      this.storage.flush().catch(this.report)
+  }
+  saveState() {
+    this.flushInput()
+    return this.link.send('saveState')
+  }
+  async loadState(input) {
+    check(['ready','running','paused','finished'].includes(this.state) && !this.restoring,'loadState','invalidState')
+    const data = bytes(input,67108864,'loadState')
+    const prior = this.state
+    this.state = 'restoring'
+    this.restoring = true
+    cancelAnimationFrame(this.raf)
+    this.release()
+    let result
+    try {
+      await this.storage.pending
+      this.link.restore = this.link.send('loadState',{bytes:data,paused:prior==='paused'})
+      result = await this.link.restore
+      this.active.clear()
+      if (this.storage.key) {
+        this.storage.protected = true
+        this.emit({type:'rewindProtected'})
+      }
+      if (result.muted) this.disableAudio().catch(this.report)
+      this.refresh().catch(this.report)
+      return result
+    } finally {
+      this.link.restore = null
+      this.restoring = false
+      if (!this.link.dead) {
+        this.state = result?.finished?'finished':prior==='finished' && result?'paused':prior
+        if (this.state==='running') this.run()
+        this.visibility()
+      }
     }
   }
   enableAudio() { return this.device.enable() }
@@ -127,8 +176,10 @@ class Player {
         this.ready = true
         this.emit({type:'readyToPlay'})
       }
-      if (info.finished && !this.closing) {
+      if (time-(this.savedAt ??= time)>=5000) { this.savedAt = time; this.autoSave() }
+      if (info.finished && !this.closing && !this.restoring) {
         this.state = 'finished'
+        this.autoSave()
         this.emit({type:'finished'})
       }
       if (this.state === 'running') this.raf = requestAnimationFrame(this.tick)
@@ -144,6 +195,7 @@ class Player {
     this.release()
     this.state = 'paused'
     if (await this.link.send('pause')===false) await this.disableAudio()
+    this.autoSave()
   }
   async resume() {
     check(this.state === 'paused','resume','invalidState')
@@ -196,14 +248,18 @@ class Player {
   }
   close() {
     if (this.link.dead) return Promise.resolve()
-    return this.closing ??= this.shutdown()
+    if (this.restoring) return Promise.reject(new KiloxWebError('busy','close'))
+    return this.closing ??= this.shutdown().catch(e=>{this.closing=null; throw e})
   }
   async shutdown() {
     this.state = 'closing'
     cancelAnimationFrame(this.raf)
     this.release()
-    try { await this.disableAudio(); await this.link.send('close') }
-    finally { this.terminate() }
+    await this.disableAudio()
+    await this.link.send('close')
+    if (this.storage.protected) this.emit({type:'rewindProtected'})
+    else await this.storage.flush()
+    this.terminate()
   }
   terminate() { this.link.stop() }
 }

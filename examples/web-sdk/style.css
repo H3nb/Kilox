@@ -1,0 +1,7 @@
+/* SPDX-License-Identifier: MIT */
+body { font: 16px system-ui; background:#121926; color:#f1f6ff; text-align:center }
+main { margin:auto; max-width:34rem }
+button,select,input { padding:.55rem; margin:.2rem }
+canvas { display:block; margin:1rem auto; image-rendering:pixelated; touch-action:none }
+#keys { display:grid; grid-template-columns:repeat(3,1fr); max-width:16rem; margin:auto }
+p { overflow-wrap:anywhere }

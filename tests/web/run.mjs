@@ -112,6 +112,39 @@ try {
       await midi.close()
     }
   },variant)
+  await page.evaluate(async ()=>{
+    const storage = {mode:'indexeddb',namespace:'test',slot:'one'}
+    const p = await play({storage})
+    const q = await play({storage,canvas:undefined})
+    await p.flushStorage()
+    await rejects(q.flushStorage(),'storageConflict')
+    assert((await q.exportRms()).length>0,'conflict recovery')
+    q.terminate()
+    const state = await p.saveState()
+    await rejects(p.loadState(state.slice(1)),'core')
+    const ticks = p.metrics.ticks
+    await wait(()=>p.metrics.ticks>ticks)
+    await p.loadState(state)
+    await rejects(p.flushStorage(),'rewindProtected')
+    await p.close()
+    const r = await play({storage})
+    await wait(()=>pixel(130,20)==='144,32,2,255')
+    await r.close()
+    await rejects(sdk.prepare({jar,rms:new Uint8Array(10)}),'core')
+  })
+  await page.reload()
+  await page.evaluate(async variant=>{
+    const api = await (await import('/sdk/index.js')).createKilox({variant})
+    const canvas = document.querySelector('canvas')
+    const jar = await (await fetch('/fixture/android-embedding.jar')).blob()
+    const p = await api.prepare({jar,canvas,storage:{mode:'indexeddb',namespace:'test',slot:'one'}})
+    await p.start()
+    for(let i=0;i<150;i++) {
+      if (canvas.getContext('2d').getImageData(130,20,1,1).data[2]===3) return p.close()
+      await new Promise(r=>setTimeout(r,20))
+    }
+    throw Error('RMS reload')
+  },variant)
   console.log('PASS')
 } finally {
   await app?.close()

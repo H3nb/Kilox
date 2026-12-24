@@ -1,0 +1,24 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kilox Web SDK</title>
+<link rel="stylesheet" href="./style.css">
+<main>
+<h1>Kilox Web SDK</h1>
+<label>Local JAR <input type="file" accept=".jar" id="jar"></label>
+<select aria-label="MIDlet" id="entry"></select>
+<button id="start">Play</button> <button id="audio">Sound</button>
+<button id="pause">Pause / resume</button> <button id="stop">Stop</button>
+<p role="status"></p>
+<canvas width="240" height="320"></canvas>
+<section id="keys"></section>
+<button id="ui">Commands and fields</button>
+<section id="commands"></section>
+<form hidden><input aria-label="Field value"><button>Apply</button><button type="button" id="cancel">Cancel</button></form>
+<button id="export">Export RMS</button> <button id="save">Save snapshot</button>
+<label>Restore <input type="file" id="restore"></label>
+</main>
+<script type="module" src="./main.js"></script>
+</html>

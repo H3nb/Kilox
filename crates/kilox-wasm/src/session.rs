@@ -125,6 +125,23 @@ impl Session {
     pub fn digest(&self) -> Vec<u8> {
         self.engine.package_digest().to_vec()
     }
+    pub fn export_rms(&self) -> Result<Vec<u8>, Failure> {
+        self.engine.export_rms_bytes().map_err(Failure)
+    }
+    pub fn import_rms(&mut self, data: &[u8]) -> Result<(), Failure> {
+        self.engine.import_rms_bytes(data).map_err(Failure)
+    }
+    pub fn save(&mut self) -> Result<Vec<u8>, Failure> {
+        self.engine.save_state().map_err(Failure)
+    }
+    pub fn restore(&mut self, data: &[u8]) -> Result<Option<String>, Failure> {
+        self.engine.load_state(data).map_err(Failure)?;
+        self.ui = Default::default();
+        Ok(self
+            .engine
+            .take_restore_audio_warning()
+            .map(|w| w.diagnostic().into()))
+    }
     pub fn audio_rate(&self) -> u32 {
         self.engine.audio_sample_rate()
     }

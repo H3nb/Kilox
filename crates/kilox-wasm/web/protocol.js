@@ -62,6 +62,10 @@ export class Link {
   }
   async send(op, payload, transfer = []) {
     check(!this.dead,op,'closed')
+    if (this.restore && op!=='loadState') {
+      await this.restore.catch(()=>{})
+      check(!this.dead,op,'closed')
+    }
     check(this.pending.size < 64,op,'busy')
     const seq = ++this.seq
     return new Promise((resolve,reject) => {
