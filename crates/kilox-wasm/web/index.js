@@ -5,7 +5,7 @@ import {Device} from './audio.js'
 export {KiloxWebError}
 
 export async function createKilox(options = {}) {
-  check(options.variant === variant,'create','assetMismatch')
+  check(build==='@BUILD@' && options?.variant === variant,'create','assetMismatch')
   return Object.freeze({
     inspect: p => open('inspect',p),
     readIcon: p => open('readIcon',p),
@@ -14,6 +14,7 @@ export async function createKilox(options = {}) {
 }
 
 async function open(op,params = {}) {
+  check(params && typeof params==='object' && (!params.signal || params.signal instanceof AbortSignal),op)
   const {midlet=1,profile='generic',width=240,height=320,locale,clock=Date.now(),budget=0,maxBytes=524288,signal} = params
   check(integer(midlet,1,65535) && profiles.includes(profile) && integer(width,1) && integer(height,1)
     && width*height <= 1048576 && integer(maxBytes,1,524288) && Number.isSafeInteger(clock)
@@ -34,7 +35,7 @@ async function open(op,params = {}) {
     player.storage = storage
     link.detach()
     retained = true
-    return player
+    return player.publicApi()
   } finally { if (!retained) link.stop() }
 }
 
@@ -71,6 +72,16 @@ class Player {
       if (code !== 'closed') this.report(new KiloxWebError(code,'worker'))
       this.listeners.clear()
     }
+  }
+  publicApi() {
+    // Expose only the stable surface, never the Worker, request queue or audio ports.
+    const api = {}
+    for (const name of ['state','width','height','digest','capabilities','metrics'])
+      Object.defineProperty(api,name,{enumerable:true,get:()=>this[name]})
+    for (const method of ['start','pause','resume','requestMidlet','key','pointer','ui','activate',
+      'openText','submitText','enableAudio','disableAudio','refresh','saveState','loadState',
+      'exportRms','flushStorage','onEvent','close','terminate']) api[method] = this[method].bind(this)
+    return Object.freeze(api)
   }
   exportRms() { return this.link.send('exportRms') }
   async flushStorage({overwrite=false}={}) {
@@ -116,7 +127,10 @@ class Player {
       }
     }
   }
-  enableAudio() { return this.device.enable() }
+  async enableAudio() {
+    check(['ready','running','paused'].includes(this.state),'audio','invalidState')
+    return this.device.enable()
+  }
   disableAudio() { return this.device.disable() }
   async refresh() { return this.link.send('refresh') }
   async ui() { return this.link.send('ui') }
@@ -184,7 +198,11 @@ class Player {
       }
       if (this.state === 'running') this.raf = requestAnimationFrame(this.tick)
     } catch (e) {
-      if (!this.link.dead) { this.state = 'failed'; this.report(e) }
+      if (!this.link.dead) {
+        this.state = 'failed'
+        this.disableAudio().catch(this.report)
+        this.report(e)
+      }
     }
   }
   async pause() {
@@ -202,7 +220,10 @@ class Player {
     this.auto = false
     await this.link.send('resume')
     await this.refresh()
-    if (this.state === 'paused') this.run()
+    if (this.state === 'paused') {
+      this.run()
+      this.visibility()
+    }
   }
   async requestMidlet(action) {
     const id = ['pause','start','destroy'].indexOf(action)
@@ -224,7 +245,7 @@ class Player {
     const key = type+id
     const tail = this.queue.at(-1)
     if (type==='pointer' && action===2 && tail?.key===key && tail.args.at(-1)===2) this.queue.pop()
-    if (this.queue.length >= 256 || this.active.size >= 256) {
+    if (this.queue.length >= 256 || (this.active.size >= 256 && !this.active.has(key))) {
       this.release()
       this.emit({type:'inputOverflow'})
       return false

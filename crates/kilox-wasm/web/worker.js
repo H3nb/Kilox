@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-import init, {build_id, features, Package, Session, Failure} from './private/kilox_wasm.js'
+import init, {glueBuild, build_id, features, Package, Session, Failure} from './private/kilox_wasm.js'
 import {build,variant,version,check,KiloxWebError} from './protocol.js'
 
 import {Frames,snapshot,events} from './present.js'
@@ -24,7 +24,7 @@ function failure(e) {
 }
 async function execute({op,payload:p,sessionId:id}) {
   if (op === 'hello') {
-    check(!sessionId && p.version === version && p.build === build && p.variant === variant,op,'assetMismatch')
+    check(glueBuild===build && build==='@BUILD@' && !sessionId && p.version === version && p.build === build && p.variant === variant,op,'assetMismatch')
     const response = await fetch(new URL('./private/kilox_wasm_bg.wasm',import.meta.url))
     check(response.ok && response.headers.get('content-type')?.split(';')[0] === 'application/wasm',op,'assetMismatch')
     wasm = await init({module_or_path:response})

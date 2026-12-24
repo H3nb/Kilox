@@ -49,5 +49,6 @@ if __name__ == "__main__":
                  "lcdui-widgets-48_0", "live-midi-burst-48_0"):
         print(name, sha(Path(f"tests/fixtures/{name}.jar").read_bytes()))
     run("node", "tests/web/audio.mjs")
+    run("node", "tests/web/protocol.mjs")
     for selected in ([args.variant] if args.variant else ["minimal", "standard"]):
         test(selected)

@@ -98,11 +98,23 @@ try {
     window.play = async (options={}) => {
       const p = await sdk.prepare({jar,canvas,...options})
       p.onEvent(e=>{if(e.type==='error') console.error(e.error.message)})
+      let started = false
+      p.onEvent(e=>{ if(e.type==='readyToPlay') started = true })
       await p.start()
-      await wait(()=>p.ready)
+      await wait(()=>started)
       return p
     }
     const pkg = await sdk.inspect({jar})
+    const raw = new Uint8Array(await jar.arrayBuffer())
+    const container = new Uint8Array(raw.length+8)
+    container.set(raw,4)
+    assert((await sdk.inspect({jar:container.subarray(4,-4)})).digest===pkg.digest && container.byteLength>0,'slice')
+    await rejects(sdk.readIcon({jar,maxBytes:524289}),'invalidInput')
+    const icon = await sdk.readIcon({jar})
+    assert(icon===undefined || icon instanceof Uint8Array,'icon')
+    const invalid = new Uint8Array(1)
+    structuredClone(invalid,{transfer:[invalid.buffer]})
+    await rejects(sdk.inspect({jar:invalid}),'invalidInput')
     assert(pkg.entries[0].number===1 && pkg.digest.length===64,'metadata')
     await rejects(sdk.inspect({jar:new Uint8Array(5)}),'core')
     await rejects(sdk.prepare({jar,width:9999999}),'invalidInput')

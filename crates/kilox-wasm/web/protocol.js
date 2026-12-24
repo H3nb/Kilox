@@ -66,7 +66,8 @@ export class Link {
       await this.restore.catch(()=>{})
       check(!this.dead,op,'closed')
     }
-    check(this.pending.size < 64,op,'busy')
+    // Frame credit must be returned even if all control slots are occupied.
+    check(op==='recycle' || this.pending.size < 64,op,'busy')
     const seq = ++this.seq
     return new Promise((resolve,reject) => {
       const watch = () => {

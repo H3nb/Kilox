@@ -42,18 +42,22 @@ def build(variant):
     subprocess.run(["cargo", "build", "--profile", "dist", *args], env=env, check=True)
     subprocess.run(["wasm-bindgen", "--target", "web", "--typescript", "--out-dir", out / "private",
                     Path("target") / TARGET / "dist/kilox_wasm.wasm"], check=True)
+    with (out / "private/kilox_wasm.js").open("a", encoding="utf8", newline="\n") as glue:
+        glue.write(f"\nexport const glueBuild = '{identity}'\n")
     (out / "example").mkdir(exist_ok=True)
-    paths = [*(ROOT / "web").glob("*.*"), *Path("examples/web-sdk").glob("*.*"), ROOT / "README.md"]
+    paths = [*(ROOT / "web").glob("*.js"), ROOT / "web/index.d.ts", ROOT / "README.md",
+             *(Path("examples/web-sdk") / name for name in ("index.html", "style.css", "main.js"))]
+    runtime = []
     for path in paths:
         source = path.read_text(encoding="utf8").replace("@BUILD@", identity).replace("@VARIANT@", variant)
         dest = out / "example" if path.parent.name == "web-sdk" else out
+        runtime.append(dest / path.name)
         (dest / path.name).write_text(source, encoding="utf8", newline="\n")
 
+    return package(out, variant, identity, args, runtime)
 
-    return package(out, variant, identity, args)
 
-
-def package(out, variant, identity, args):
+def package(out, variant, identity, args, runtime):
     binary = out / "private/kilox_wasm_bg.wasm"
     minimal = variant == "minimal"
     assets = inspect_assets(binary, minimal)
@@ -70,8 +74,7 @@ def package(out, variant, identity, args):
                     bindgen=VERSION, dependencies=inventory, raw=binary.stat().st_size,
                     gzip=len(gzip.compress(binary.read_bytes(), mtime=0)))
         paths = {p.relative_to(root).as_posix(): p for p in root.rglob("*") if p.is_file()}
-        for path in [*out.glob("*.js"), out / "index.d.ts", out / "README.md",
-                     *(out / "example").glob("*.*"), *binary.parent.glob("kilox_wasm*")]:
+        for path in [*runtime, binary, binary.parent / "kilox_wasm.js"]:
             paths["sdk/" + path.relative_to(out).as_posix()] = path
         info["sha256"] = {k: sha(v.read_bytes()) for k, v in paths.items()}
         with zipfile.ZipFile(root / archive.name, "w", zipfile.ZIP_DEFLATED) as z:

@@ -10,7 +10,20 @@ pub struct Failure(pub(crate) FfiError);
 #[wasm_bindgen]
 impl Failure {
     pub fn kind(&self) -> String {
-        format!("{:?}", self.0.kind())
+        use kilox_ffi::ErrorKind;
+        match self.0.kind() {
+            ErrorKind::InvalidInput => "InvalidInput",
+            ErrorKind::InvalidState => "InvalidState",
+            ErrorKind::StartupPending => "StartupPending",
+            ErrorKind::GuestFault => "GuestFault",
+            ErrorKind::Host => "Host",
+            ErrorKind::Limit => "Limit",
+            ErrorKind::Storage => "Storage",
+            ErrorKind::Snapshot => "Snapshot",
+            ErrorKind::Audio => "Audio",
+            _ => "Unknown",
+        }
+        .into()
     }
     pub fn message(&self) -> String {
         self.0.diagnostic().into()

@@ -50,6 +50,9 @@ export async function resilience() {
   IDBObjectStore.prototype.put = function() { this.transaction.abort() }
   try { await rejects(db.flushStorage(),'storageAborted') }
   finally { IDBObjectStore.prototype.put = put }
+  IDBObjectStore.prototype.put = function() { throw new DOMException('full','QuotaExceededError') }
+  try { await rejects(db.flushStorage(),'quota') }
+  finally { IDBObjectStore.prototype.put = put }
   await db.flushStorage()
   await db.close()
 

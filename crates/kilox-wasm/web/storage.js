@@ -40,7 +40,11 @@ async function transaction(slot,data) {
         else if ((result?.revision ?? 0)!==slot.revision) failure = 'storageConflict'
         if (failure) { tx.abort(); return }
         result = {revision:slot.revision+1,bytes:data}
-        store.put(result,slot.key)
+        try { store.put(result,slot.key) }
+        catch (error) {
+          failure = error.name==='QuotaExceededError'?'quota':'storageAborted'
+          tx.abort()
+        }
       }
       tx.oncomplete = () => { clearTimeout(timer); resolve(result) }
       tx.onabort = () => {
