@@ -109,6 +109,20 @@ static void exercise(KiloxEngine *engine) {
     OK(kilox_blob_destroy(&state));
     frame(engine);
     keys(engine, 50, 49);
+    if (getenv("KILOX_EXCHANGE")) {
+        FILE *out = fopen("native.bin", "wb");
+        OK(kilox_engine_save_state(engine, &state, NULL));
+        OK(kilox_blob_view(state, &bytes, &length));
+        REQUIRE(out && fwrite(bytes, 1, length, out) == length && !fclose(out));
+        OK(kilox_blob_destroy(&state));
+        uint8_t *incoming = read_jar("rust.bin", &length);
+        OK(kilox_engine_load_state(engine, incoming, length, &warnings, NULL));
+        free(incoming);
+        KiloxFrame f;
+        INIT(f);
+        OK(kilox_engine_frame(engine, &f));
+        REQUIRE(!warnings && f.pixel_count == 384 && f.pixels[0] == 0xffa11234u);
+    }
 }
 
 int main(void) {

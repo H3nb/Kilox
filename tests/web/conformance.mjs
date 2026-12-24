@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import {chromium, firefox} from 'playwright'
+import {writeFile} from 'node:fs/promises'
+import {join} from 'node:path'
 import {serve} from './server.mjs'
 
 const [, ,variant, name, root, fixtures] = process.argv
@@ -10,7 +12,8 @@ try {
   console.error(name,browser.version(),variant)
   const page = await browser.newPage()
   await page.goto(url)
-  const trace = await page.evaluate(async variant=>{
+  const exchange = process.argv.includes('--exchange')
+  const trace = await page.evaluate(async ({variant,exchange})=>{
     const sdk = await (await import('/sdk/index.js')).createKilox({variant})
     const canvas = document.querySelector('canvas')
     const ctx = canvas.getContext('2d',{willReadFrequently:true})
@@ -83,6 +86,7 @@ try {
           for (const code of codes) check(p.key(code,'press') && p.key(code,'release'),'key')
         })
         await keys([49,50])
+        if (exchange) window.outbound = await p.saveState()
         await input(()=>check(p.pointer(0,3,5,'press') && p.pointer(0,9,7,'release'),'pointer'))
         try { await p.loadState(state.subarray(0,-1)); throw Error('accepted truncated state') }
         catch (e) { check(e.code==='core','restore status'); trace.push(e.kind) }
@@ -94,6 +98,28 @@ try {
         await p.refresh()
         frame()
         await keys([50,49])
+        // A rejected rewind must not synthesize a key release.
+        check(p.key(49,'press'),'held key')
+        await wait(()=>ctx.getImageData(0,0,1,1).data[2]===0x21,'key press')
+        await p.loadState(new Uint8Array(3)).then(()=>check(false,'bad snapshot'),
+          e=>check(e.kind==='Snapshot','rejection'))
+        const start = p.metrics.ticks
+        await wait(()=>p.metrics.ticks>=start+3,'held ticks')
+        await p.refresh()
+        check(ctx.getImageData(0,0,1,1).data[2]===0x21,'synthetic key release')
+        check(p.key(49,'release'),'real release')
+        await wait(()=>ctx.getImageData(0,0,1,1).data[2]===0x12,'key release')
+        if (exchange) {
+          for (const [producer,color] of [['native','ffa13412'],['rust','ffa11234']]) {
+            const response = await fetch('/fixture/'+producer+'.bin')
+            check(response.ok,producer)
+            const loaded = await p.loadState(await response.blob())
+            check(loaded.stateCommitted && !loaded.warning,producer+' restore')
+            await p.refresh()
+            frame()
+            check(trace.pop()===color,producer+' frame')
+          }
+        }
       }
       await p.requestMidlet('destroy')
       await wait(()=>p.state==='finished','destroy')
@@ -102,7 +128,9 @@ try {
       trace.push(p.state)
     }
     return trace
-  },variant)
+  },{variant,exchange})
+  if (exchange) await writeFile(join(fixtures,name+'.bin'),
+    Buffer.from(await page.evaluate(()=>Array.from(window.outbound))))
   console.log(JSON.stringify(trace))
 } finally {
   await browser?.close()

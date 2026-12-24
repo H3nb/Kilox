@@ -73,6 +73,7 @@ fn main() {
             println!("pcm");
             let saved = engine.save_state().unwrap();
             keys(&mut engine, [49, 50]);
+            fs::write(folder.join("rust.bin"), engine.save_state().unwrap()).unwrap();
             engine.send_pointer(3, 5, PointerAction::Pressed).unwrap();
             engine.send_pointer(9, 7, PointerAction::Released).unwrap();
             engine.advance(16_666_667).unwrap();
@@ -84,6 +85,14 @@ fn main() {
             assert!(engine.take_restore_audio_warning().is_none());
             frame(&engine);
             keys(&mut engine, [50, 49]);
+            for file in env::args().skip(2) {
+                engine.load_state(&read(&file)).unwrap();
+                assert!(engine.take_restore_audio_warning().is_none());
+                assert!(engine.cpu_frame().unwrap().iter().all(|&p| p == 0xffa11234));
+                engine.send_key(50, true).unwrap();
+                engine.advance(16_666_667).unwrap();
+                assert_eq!(engine.cpu_frame().unwrap()[0], 0xffa12343);
+            }
         }
         engine.request_midlet_destroy(true).unwrap();
         engine.advance(0).unwrap();

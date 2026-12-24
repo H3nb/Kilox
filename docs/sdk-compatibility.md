@@ -98,8 +98,24 @@ JAR digest in each feature mode. Missing, reordered or extra observations fail.
 
 The suite compares visible behavior, error categories and the presence of PCM.
 It does not require equal wall time, sample-by-sample browser output or identical
-snapshots across architectures. Each adapter restores its own bytes. The SDK1
-exchange tests cover their own consumers separately.
+snapshots across architectures. The combined run also exchanges actual engine
+payloads. The individual adapter filters exercise self-restore only.
+
+| Producer → reader | Evidence and limits |
+|---|---|
+| Rust → native C11/C++17 | Both Windows linkage modes load the ordered key frame. |
+| Rust and native → Web | Chromium and Firefox each read both producers and compare the complete canvas. |
+| Web → Rust | Both browser writers feed a native reader that checks the frame and next key. Firefox standard → Rust minimal and Chromium minimal → Rust standard cover this guest only. |
+| Desktop ↔ Rust ↔ Libretro | SDK1 separately exercises same-host exchange, including adapter framing. RetroArch-managed files and physical ARM64 exchange remain unqualified. |
+
+The [reader baseline](../crates/kilox-ffi/tests/golden/README.md) pins preview
+files for both feature modes. Keep valid package-bound RMS v1 readable throughout
+1.x within configured limits. Test migration on a copy, compare exported records
+and keep the original until the host has durably committed the replacement.
+A checkpoint needs compatible guest code, layout, profile and dimensions.
+Preserve the source build and original bytes for rollback. If a newer reader
+rejects a checkpoint, resume in its source build and transfer in-game RMS.
+Retest before promising a new version pair, feature combination or architecture.
 
 ## Tested scope
 

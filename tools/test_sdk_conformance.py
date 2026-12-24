@@ -61,16 +61,19 @@ def compare(label, actual, reference):
     print(f"PASS {label} ({actual[4]})", flush=True)
 
 
-def rust(folder, minimal):
+def rust(folder, minimal, *inputs):
     flags = ["--no-default-features"] if minimal else []
     cmd = ["cargo", "run", "--quiet", "--locked", "--manifest-path", "examples/rust-sdk/Cargo.toml",
-           *flags, "--example", "conformance", "--", folder]
+           *flags, "--example", "conformance", "--", folder, *inputs]
     return subprocess.check_output(cmd, cwd=ROOT, text=True, timeout=300).splitlines()
 
 
-def native(folder, minimal, reference):
+def native(folder, minimal, reference, exchange):
     env = test_native_sdk.compiler_env()
     _, local, archive, dynamic, libs = test_native_sdk.build_libraries(folder, env, minimal, False)
+    local.pop("KILOX_EXCHANGE", None)
+    if exchange:
+        local["KILOX_EXCHANGE"] = "1"
     source = ROOT / "examples/native-sdk/conformance.c"
     trace = folder / "trace.txt"
     for cpp in (False, True):
@@ -83,13 +86,15 @@ def native(folder, minimal, reference):
             compare(label, trace.read_text(encoding="ascii").splitlines(), reference)
 
 
-def web(folder, minimal, reference):
+def web(folder, minimal, reference, exchange):
     variant = "minimal" if minimal else "standard"
     archive = build(variant)
     base = folder / variant
     extract(archive, variant, base)
     for browser in ("chromium", "firefox"):
         cmd = ["node", "tests/web/conformance.mjs", variant, browser, base / "sdk", folder]
+        if exchange:
+            cmd.append("--exchange")
         observed = subprocess.check_output(cmd, cwd=ROOT, text=True, timeout=120)
         compare(browser, json.loads(observed), reference)
 
@@ -107,9 +112,16 @@ def main():
             if args.only in (None, "rust"):
                 compare("Rust", rust(folder, minimal), reference)
             if args.only in (None, "native"):
-                native(folder, minimal, reference)
+                native(folder, minimal, reference, args.only is None)
             if args.only in (None, "web"):
-                web(folder, minimal, reference)
+                web(folder, minimal, reference, args.only is None)
+            if args.only is None:
+                compare("Web -> Rust", rust(folder, minimal, "chromium.bin", "firefox.bin"), reference)
+                if minimal:
+                    shutil.copyfile(folder / "chromium.bin", folder / "lean.bin")
+                else:
+                    compare("minimal -> standard", rust(folder, False, "lean.bin"), reference)
+                    compare("standard -> minimal", rust(folder, True, "firefox.bin"), expected(digest, True))
 
 
 if __name__ == "__main__":

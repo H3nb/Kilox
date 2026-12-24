@@ -188,7 +188,7 @@ The original SDK5A runs used Rust 1.99.1, dist profile and ABI preview 1.0. See 
 
 ### SDK6 — Prepare kilox-ffi 1.0.0 for review
 
-**Status** — Planned. Start with **SDK6A1**. The SDK1–SDK5 audit at `433e7de8` is the reproduction baseline. Recheck the assigned revision before editing. SDK5D passed its shared cases on Windows x64. Its successful self-restores do not establish cross-version or cross-architecture exchange. Keep the SDK in preview until qualification and a separate release decision.
+**Status** — SDK6A implemented with opaque numeric editor handles and a reviewed declaration inventory. SDK6B adds reference readers, Web rejection tests and cross-adapter exchange. See the [compatibility matrix](sdk-compatibility.md) for the tested scope. Next is SDK6C1. The SDK1–SDK5 audit at `433e7de8` is the reproduction baseline. Recheck the assigned revision before editing. SDK5D passed its shared cases on Windows x64. Its successful self-restores do not establish cross-version or cross-architecture exchange. Keep the SDK in preview until qualification and a separate release decision.
 
 | Stage | Audit findings | Required output |
 |---|---|---|
