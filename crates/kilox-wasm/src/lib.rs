@@ -16,3 +16,6 @@ pub fn build_id() -> String {
 pub fn features() -> u8 {
     u8::from(cfg!(feature = "aac")) | (u8::from(cfg!(feature = "default-soundfont")) << 1)
 }
+
+#[cfg(target_arch = "wasm32")]
+mod session;
