@@ -23,14 +23,14 @@ def run(*args, env=None):
     return subprocess.check_output(args, cwd=ROOT, env=env, text=True).strip()
 
 
-def build(target, variant, folder):
+def build(target, variant, folder, root=ROOT, cache=OUT):
     host = run("rustc", "-vV").split("host: ")[1].splitlines()[0]
     if host != WINDOWS:
         raise RuntimeError("SDK5A packages require the qualified Windows x64 MSVC host")
     env = os.environ.copy()
-    build_root = OUT / "build" / variant
+    build_root = cache / "build" / variant
     env["CARGO_TARGET_DIR"] = str(build_root)
-    maps = [(ROOT, "kilox"), (Path.home(), "home")]
+    maps = [(root, "kilox"), (Path.home(), "home")]
     if "CARGO_HOME" in env:
         maps.insert(0, (Path(env["CARGO_HOME"]), "cargo"))
     rustflags = [f"--remap-path-prefix={path}={alias}" for path, alias in maps]
@@ -47,7 +47,7 @@ def build(target, variant, folder):
         flags.append("--no-default-features")
     print("Building", target, variant, flush=True)
     result = subprocess.run(["cargo", "rustc", *flags, "--profile", "dist", "--",
-                             "--print", "native-static-libs"], cwd=ROOT, env=env,
+                             "--print", "native-static-libs"], cwd=root, env=env,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     libs = re.search(r"native-static-libs: (.*)", result.stdout)
     if result.returncode or not libs:
