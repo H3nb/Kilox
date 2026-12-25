@@ -6,7 +6,7 @@ import gzip
 import json
 import tempfile
 import zipfile
-from sdk_contents import inspect_assets, notices, source, sha
+from sdk_contents import clean_revision, inspect_assets, notices, sdk_version, source, sha
 import os
 from pathlib import Path
 import subprocess
@@ -17,6 +17,9 @@ ROOT = Path("crates/kilox-wasm")
 
 
 def build(variant):
+    expected = os.environ.get("KILOX_RELEASE_REVISION")
+    revision = clean_revision(expected) if expected else subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], text=True).strip()
     if subprocess.check_output(["wasm-bindgen", "--version"], text=True).strip() != f"wasm-bindgen {VERSION}":
         raise SystemExit(f"Install wasm-bindgen-cli {VERSION} with --locked")
     out = Path("target/web") / variant
@@ -31,7 +34,11 @@ def build(variant):
     digest = hashlib.sha256(variant.encode())
     for path in sorted([*ROOT.rglob("*.*"), Path("Cargo.lock"), Path(__file__)]):
         digest.update(path.read_bytes())
-    digest.update(subprocess.check_output(["git", "rev-parse", "HEAD"]))
+    digest.update(revision.encode())
+    digest.update(subprocess.check_output(["rustc", "-vV"]))
+    digest.update(VERSION.encode())
+    for name in ("index.html", "style.css", "main.js"):
+        digest.update((Path("examples/web-sdk") / name).read_bytes())
     identity = digest.hexdigest()[:24]
     flags = ["-Clink-arg=--max-memory=536870912", f"--remap-path-prefix={Path.home()}=home",
              f"--remap-path-prefix={Path.cwd()}=kilox"]
@@ -54,14 +61,13 @@ def build(variant):
         runtime.append(dest / path.name)
         (dest / path.name).write_text(source, encoding="utf8", newline="\n")
 
-    return package(out, variant, identity, args, runtime)
+    return package(out, variant, identity, args, runtime, revision, expected)
 
 
-def package(out, variant, identity, args, runtime):
+def package(out, variant, identity, args, runtime, revision, expected):
     binary = out / "private/kilox_wasm_bg.wasm"
     minimal = variant == "minimal"
     assets = inspect_assets(binary, minimal)
-    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     archive = out.parent / f"kilox-web-{variant}.zip"
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         root = Path(tmp)
@@ -69,7 +75,7 @@ def package(out, variant, identity, args, runtime):
         # The adapter itself has empty defaults.
         inventory = notices(root, args if minimal else [x for x in args if x != "--no-default-features"])
         source(root, revision, minimal)
-        info = dict(build=identity, revision=revision, variant=variant, assets=assets,
+        info = dict(build=identity, sdk=sdk_version(), release=bool(expected), revision=revision, variant=variant, assets=assets,
                     rustc=subprocess.check_output(["rustc", "-V"], text=True).strip(),
                     bindgen=VERSION, dependencies=inventory, raw=binary.stat().st_size,
                     gzip=len(gzip.compress(binary.read_bytes(), mtime=0)))
@@ -81,6 +87,8 @@ def package(out, variant, identity, args, runtime):
             for name, path in sorted(paths.items()):
                 z.writestr(zipfile.ZipInfo(name), path.read_bytes(), zipfile.ZIP_DEFLATED)
             z.writestr(zipfile.ZipInfo("manifest.json"), json.dumps(info, sort_keys=True, indent=2))
+        if expected:
+            clean_revision(expected)
         (root / archive.name).replace(archive)
     print(archive, info["raw"], info["gzip"])
     return archive
@@ -89,4 +97,8 @@ def package(out, variant, identity, args, runtime):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("variant", choices=["minimal", "standard"])
-    build(parser.parse_args().variant)
+    parser.add_argument("--release", action="store_true")
+    args = parser.parse_args()
+    if args.release:
+        os.environ["KILOX_RELEASE_REVISION"] = clean_revision()
+    build(args.variant)

@@ -11,7 +11,7 @@ import sys
 import tempfile
 import zipfile
 
-from sdk_contents import inspect_assets, notices, sha, source
+from sdk_contents import abi_version, inspect_assets, notices, sdk_version, sha, source
 
 ROOT = Path(__file__).resolve().parents[1]
 ANDROID = "aarch64-linux-android"
@@ -82,7 +82,7 @@ def assemble(folder, target, variant, revision):
     assets = inspect_assets(folder / "lib" / binary, minimal)
     if inspect_assets(folder / "lib" / archive, minimal) != assets:
         raise RuntimeError("Static and shared assets differ")
-    info = dict(revision=revision, target=target, variant=variant, abi=65537, profile="dist",
+    info = dict(revision=revision, target=target, variant=variant, abi=abi_version(), sdk=sdk_version(), profile="dist",
                 rustc=run("rustc", "-V"), feature_bits=0 if minimal else 3, static_link=libs,
                 codecs=["AMR-NB", "MPEG audio I/II/III", "WAV", "MIDI"] +
                        ([] if minimal else ["AAC"]), builtin_soundfont=not minimal,
@@ -116,7 +116,8 @@ def main():
                 with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=5) as package:
                     for entry in sorted(folder.rglob("*")):
                         if entry.is_file():
-                            package.write(entry, entry.relative_to(folder))
+                            item = zipfile.ZipInfo(entry.relative_to(folder).as_posix())
+                            package.writestr(item, entry.read_bytes(), zipfile.ZIP_DEFLATED, compresslevel=5)
                 path.replace(output / name)
                 print(output / name)
 

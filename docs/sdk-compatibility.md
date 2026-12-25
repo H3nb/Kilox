@@ -35,6 +35,27 @@ and host trait signatures. Review transitive type changes, lifetimes and
 behavior separately. Run with `--write` only after reviewing compatibility
 and migration impact. Inspect the resulting diff before committing.
 
+## Local Rust and Windows x64 candidates
+
+Use a pinned workspace source ZIP or the matching Git revision with its lockfile.
+Cargo registry distribution is outside this candidate. Extract the source ZIP
+into a new directory and run
+`cargo test --locked --manifest-path examples/rust-sdk/Cargo.toml --test embedding`.
+Append `--no-default-features` for the minimal ZIP, which omits the bundled bank.
+Point application dependencies at the extracted `crates/kilox-ffi` path.
+Keep the workspace, classlib and assets together. Use the [native guide](native-sdk.md)
+for Windows binary consumers. Keep the previous complete package for rollback.
+
+Run `python tools/verify.py --release` from a clean committed Windows x64
+checkout with the full gate prerequisites, MSVC, Swift and C# available.
+The command runs the full gate once, builds both Windows packages, tests their
+integrity, runs extracted consumers including the frozen 1.0 header and rebuilds
+from extracted sources. Check `target/sdk5a/<short-revision>/qualification.json`
+against HEAD and the four final SHA-256 digests before use. A failed run grants
+no qualification. Binary identity is reported independently of behavioral tests.
+The release command creates local files only. Web and Android checks in the full
+gate are regression coverage. Neither platform is a candidate target.
+
 ## Version and upgrade rules
 
 | Surface | Current contract | Upgrade action |

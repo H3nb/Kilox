@@ -13,6 +13,7 @@ import tempfile
 import zipfile
 
 from package_sdk import ANDROID, WINDOWS, OUT, run
+from sdk_contents import abi_version, sdk_version
 from test_native_sdk import compiler_env, run as command
 
 
@@ -34,8 +35,9 @@ def audit(package, target, variant, revision):
     for name, expected in sums.items():
         require(digest(package.read(name)) == expected, f"Checksum mismatch: {name}")
     info = json.loads(package.read("sdk.json"))
+    require(info["sdk"] == sdk_version(), "Wrong SDK version")
     require((info["target"], info["variant"], info["revision"], info["abi"], info["feature_bits"])
-            == (target, variant, revision, 65537, 0 if minimal else 3), "Wrong package identity")
+            == (target, variant, revision, abi_version(), 0 if minimal else 3), "Wrong package identity")
     require(("AAC" in info["codecs"]) != minimal and info["builtin_soundfont"] != minimal,
             "Feature manifest mismatch")
     for path in ["README.md", "docs/licensing.md", "docs/KILOX_CABI_RFC.md", "include/kilox.h",
@@ -68,6 +70,7 @@ def audit(package, target, variant, revision):
             ["kilox_cabi.lib", "kilox_cabi.dll", "kilox_cabi.dll.lib"])
     require({n for n in names if n.startswith("lib/")} == {"lib/" + n for n in libs}, "Library set")
     with zipfile.ZipFile(io.BytesIO(package.read("sources/kilox.zip"))) as source:
+        require(source.comment.decode() == revision, "Source revision mismatch")
         require(source.testzip() is None, "Broken source archive")
         require(source.read("crates/kilox-cabi/include/kilox.h") == package.read("include/kilox.h"),
                 "Published header differs from source")
@@ -98,6 +101,11 @@ def exercise(folder, target, env, serial):
         for cpp in ([], ["--cpp"]):
             for linkage in ([], ["--static"]):
                 command([sys.executable, "examples/native-sdk/windows.py", *cpp, *linkage], folder, env)
+        # Recompile the same client against the original 1.0 declarations
+        # from 92d636f7, without exposing any 1.1 symbol to its compiler.
+        old_header = Path(__file__).resolve().parents[1] / "crates/kilox-cabi/native/abi_1_0.h"
+        (folder / "include/kilox.h").write_bytes(old_header.read_bytes())
+        command([sys.executable, "examples/native-sdk/windows.py"], folder, env)
     else:
         for link in ("static", "dynamic"):
             args = [sys.executable, "tools/test_android_native.py", "--packaged", link]

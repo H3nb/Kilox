@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Target-specific source, attribution and binary checks for the native SDK."""
 import hashlib
+import re
 import json
 from pathlib import Path
 import shutil
@@ -13,6 +14,28 @@ FONT = "assets/fonts/unifont-17.0.05"
 FIRA = "assets/fonts/fira-4.202"
 ASSETS = [FONT + "/bitmap.bin.zlib", FIRA + "/bitmap.bin.zlib",
           *sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "classlib").glob("kilox-classlib-*.jar"))]
+
+
+def sdk_version(name="kilox-ffi"):
+    manifest = ROOT / "crates" / name / "Cargo.toml"
+    return tomllib.loads(manifest.read_text(encoding="utf8"))["package"]["version"]
+
+
+def abi_version():
+    header = (ROOT / "crates/kilox-cabi/include/kilox.h").read_text(encoding="utf8")
+    match = re.search(r"^#define KILOX_ABI_VERSION (0x[0-9a-fA-F]+)u$", header, re.M)
+    if not match:
+        raise ValueError("Missing ABI version")
+    return int(match[1], 16)
+
+
+def clean_revision(expected=None):
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
+    revision = git("rev-parse", "HEAD")
+    if (expected and expected != revision) or git("status", "--porcelain"):
+        raise ValueError("Release packaging requires one unchanged, clean revision")
+    return revision
 
 
 def sha(data):
@@ -109,7 +132,11 @@ def source(folder, revision, minimal):
     paths = ["Cargo.toml", "Cargo.lock", "src", "classlib", "crates", "assets/fonts",
              "tools", "LICENSE", "LICENSES", "examples", "docs/licensing.md",
              "docs/native-sdk.md", "docs/KILOX_CABI_RFC.md", "tests/fixtures/android-embedding.jar",
-             "tests/fixtures/java/AndroidEmbeddingMidlet.java"]
+             "tests/fixtures/java/AndroidEmbeddingMidlet.java", "tests/web",
+             "tests/fixtures/embedding-budget-48_0.jar", "tests/fixtures/lcdui-widgets-48_0.jar",
+             "tests/fixtures/live-midi-burst-48_0.jar", "tests/fixtures/lcdui-form-command-48_0.jar",
+             "tests/fixtures/platform-request-48_0.jar", "tests/fixtures/java/SdkConformance.java",
+             "docs/sdk-compatibility.md"]
     if not minimal:
         paths.append("assets/soundfonts")
     output = folder / "sources/kilox.zip"

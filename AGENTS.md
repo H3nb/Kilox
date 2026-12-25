@@ -91,6 +91,10 @@ python tools/verify.py --fast
 #  isolated feature builds, wasm32 + aarch64-linux-android checks, cargo doc, workspace tests,
 #  SDK1 exchange/SF2 probes and the standalone SDK2 and native C11/C++17 consumers in both feature modes, plus both Web SDK ZIPs in Chromium and Firefox and shared SDK5D conformance)
 python tools/verify.py --full
+
+# Local candidate only, clean Windows x64 checkout with SDK5A toolchains.
+# Includes --full and extracted Rust and Windows x64 consumers with Swift and C#.
+python tools/verify.py --release
 ```
 
 For quick feedback before the gates, run the relevant root integration target. Check that the filter ran tests. The fast gate covers member crates and skips these root targets.

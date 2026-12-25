@@ -3,7 +3,8 @@
 """Single-door verification gate for Kilox (local development and GitHub Actions CI).
 
 Usage:
-    python tools/verify.py --fast          # Quick daily check (guardrails, fmt, clippy, core tests)
+    python tools/verify.py --fast          # Quick daily checks
+    python tools/verify.py --release       # Full gate plus local qualification on Windows x64
     python tools/verify.py --full          # Complete CI-equivalent gate (required before completion)
     python tools/verify.py --only a,b,c    # Run specific checks by name
 
@@ -449,6 +450,7 @@ def check_sdk1() -> None:
 
 def check_sdk2() -> None:
     run_cmd([sys.executable, str(ROOT / "tools/check_sdk_api.py")])
+    run_cmd([sys.executable, str(ROOT / "tools/test_release_contract.py")])
     manifest = ["--manifest-path", "examples/rust-sdk/Cargo.toml"]
     run_cmd(["cargo", "fmt", *manifest, "--", "--check"])
     for features in ([], ["--no-default-features"]):
@@ -522,21 +524,8 @@ CHECKS = {
 
 FAST_SEQUENCE = ("file-sizes", "licenses", "links", "fmt", "clippy", "fast-tests")
 FULL_SEQUENCE = (
-    "classlib",
-    "file-sizes",
-    "licenses",
-    "links",
-    "fmt",
-    "clippy",
-    "isolated",
-    "cross",
-    "doc",
-    "tests",
-    "sdk1",
-    "sdk2",
-    "native",
-    "web",
-    "sdk5d",
+    "classlib", "file-sizes", "licenses", "links", "fmt", "clippy", "isolated",
+    "cross", "doc", "tests", "sdk1", "sdk2", "native", "web", "sdk5d",
 )
 
 
@@ -558,7 +547,12 @@ def main() -> int:
         type=str,
         help="Comma-separated list of specific checks to run",
     )
+    mode.add_argument("--release", action="store_true", help="Qualify clean local release archives")
     args = parser.parse_args()
+    if args.release:
+        from sdk_contents import clean_revision
+        from qualify_sdk import qualify
+        revision = clean_revision()
 
     if args.only:
         selected = [item.strip() for item in args.only.split(",") if item.strip()]
@@ -585,6 +579,8 @@ def main() -> int:
             return 1
         print(f"<== [{name}] PASS ({time.monotonic() - t0:.2f}s)", flush=True)
 
+    if args.release:
+        qualify(revision)
     print(f"\nALL CHECKS PASSED ({len(selected)} checks in {time.monotonic() - t_total:.2f}s)")
     return 0
 

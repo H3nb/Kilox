@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Negative acceptance cases for a generated SDK5A archive, never execute modified code."""
 import io
+import json
 import unittest
 import zipfile
 
@@ -30,6 +31,11 @@ class PackageTests(unittest.TestCase):
                     archive.writestr(name, data)
         with zipfile.ZipFile(stream) as archive, self.assertRaisesRegex(ValueError, message):
             audit(archive, WINDOWS, "default", self.revision)
+
+    def test_version_drift_after_rehash(self):
+        info = json.loads(self.files["sdk.json"])
+        info["sdk"] = "0.0.0-stale"
+        self.reject({"sdk.json": json.dumps(info).encode()}, "Wrong SDK version")
 
     def test_corrupt_import_library(self):
         self.reject({"lib/kilox_cabi.dll.lib": b"broken"}, "Checksum mismatch", False)
