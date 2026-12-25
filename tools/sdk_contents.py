@@ -131,7 +131,7 @@ def notices(folder, flags):
 def source(folder, revision, minimal):
     paths = ["Cargo.toml", "Cargo.lock", "src", "classlib", "crates", "assets/fonts",
              "tools", "LICENSE", "LICENSES", "examples", "docs/licensing.md",
-             "docs/native-sdk.md", "docs/KILOX_CABI_RFC.md", "tests/fixtures/android-embedding.jar",
+             "docs/native-sdk.md", "tests/fixtures/android-embedding.jar",
              "tests/fixtures/java/AndroidEmbeddingMidlet.java", "tests/web",
              "tests/fixtures/embedding-budget-48_0.jar", "tests/fixtures/lcdui-widgets-48_0.jar",
              "tests/fixtures/live-midi-burst-48_0.jar", "tests/fixtures/lcdui-form-command-48_0.jar",

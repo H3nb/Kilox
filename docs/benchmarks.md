@@ -141,19 +141,19 @@ Guest `m3g-hd-screen.jar` (`240x320` logical, 8 M3G draws/frame, 20 warmup / 120
 
 ### HD offscreen pool memory (2026-12-18)
 
-Windows 11, RTX 4050 Laptop GPU, Vulkan, driver 617.42. Each fresh release process publishes a translucent 240×320 screen, then draws and blits one additional full-screen RGBA8 image per step until the renderer declines a mirror. The mixed run also retains a 3D color and depth target. The test releases one image, reuses its space and clears the pool.
+Windows 11, RTX 4050 Laptop GPU, Vulkan, driver 617.42. Each fresh release process publishes a translucent 240Ã—320 screen, then draws and blits one additional full-screen RGBA8 image per step until the renderer declines a mirror. The mixed run also retains a 3D color and depth target. The test releases one image, reuses its space and clears the pool.
 
 | Scale and workload | Pool cap (MiB) | Images accepted | Mirror texels (MiB) | Dedicated GPU memory (MiB) | Shared GPU memory (MiB) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 4× 2D | 256 / 300 | 16 | 75 | 202 | 19 |
-| 8× 2D | 256 | 13 | 243.75 | 458 | 19 |
-| 8× 2D | 300 | 16 | 300 | 458 | 19 |
-| 16× 2D | 256 | 3 | 225 | 714 | 17 |
-| 16× 2D | 300 | 4 | 300 | 714 | 17 |
-| 16× 2D, experimental | 375 | 5 | 375 | 970 | 19 |
-| 16× with 3D | 300 | 4 | 300 | 972 | 19 |
+| 4Ã— 2D | 256 / 300 | 16 | 75 | 202 | 19 |
+| 8Ã— 2D | 256 | 13 | 243.75 | 458 | 19 |
+| 8Ã— 2D | 300 | 16 | 300 | 458 | 19 |
+| 16Ã— 2D | 256 | 3 | 225 | 714 | 17 |
+| 16Ã— 2D | 300 | 4 | 300 | 714 | 17 |
+| 16Ã— 2D, experimental | 375 | 5 | 375 | 970 | 19 |
+| 16Ã— with 3D | 300 | 4 | 300 | 972 | 19 |
 
-At 16× the fourth image fit within the same measured dedicated memory as the third in both workloads. The fifth added 256 MiB in 2D. The discrete desktop cap therefore fits four images. After releasing all mirrors the 300 MiB run returned to about 458 MiB dedicated in 2D and 716 MiB with 3D. These process counters include driver allocations and other renderer resources. Allocation steps vary by adapter and workload.
+At 16Ã— the fourth image fit within the same measured dedicated memory as the third in both workloads. The fifth added 256 MiB in 2D. The discrete desktop cap therefore fits four images. After releasing all mirrors the 300 MiB run returned to about 458 MiB dedicated in 2D and 716 MiB with 3D. These process counters include driver allocations and other renderer resources. Allocation steps vary by adapter and workload.
 
 To reproduce, set `KILOX_REQUIRE_GPU_TESTS=1`, `KILOX_VRAM_SCALE` to 4, 8 or 16, and `KILOX_VRAM_MIB` to 256, 300 or 375 (test only). Set `KILOX_VRAM_3D=1` only for the mixed pass.
 
@@ -193,7 +193,7 @@ Active mix of 4 resampled PCM voices (8 kHz, 11.025 kHz pitch-shifted, 22.05 kHz
 
 ## 8. Lossless Fira Bitmap Compression
 
-Run `python tools/bench_fira_compression.py` from the repository root. The script checks the manifest digests and verifies that every encoding restores all 2,267,900 bytes of the original 4-bit bitmap file. Compact layouts store glyph metrics and pixels in separate streams, ordered by strike or code point.
+Historical offline comparison verifying every encoding restores all 2,267,900 bytes of the original 4-bit bitmap file. Compact layouts store glyph metrics and pixels in separate streams, ordered by strike or code point.
 
 Measured on Windows 11 x64, Ryzen 7 7445HS, Python 3.14.4 and zlib 1.3.1.zlib-ng. Decode time is the median of seven batches of three decodes and includes rebuilding the original file for compact layouts. Timings cover Python decoding and reconstruction of the bitmap only.
 

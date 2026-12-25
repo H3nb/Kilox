@@ -86,9 +86,11 @@ def native(folder, minimal, reference, exchange):
             compare(label, trace.read_text(encoding="ascii").splitlines(), reference)
 
 
-def web(folder, minimal, reference, exchange):
+def web(folder, minimal, reference, exchange, reuse_web=False):
     variant = "minimal" if minimal else "standard"
-    archive = build(variant)
+    archive = ROOT / "target/web" / f"kilox-web-{variant}.zip"
+    if not (reuse_web and archive.is_file()):
+        archive = build(variant)
     base = folder / variant
     extract(archive, variant, base)
     for browser in ("chromium", "firefox"):
@@ -102,7 +104,10 @@ def web(folder, minimal, reference, exchange):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--only", choices=["rust", "native", "web"])
+    parser.add_argument("--reuse-web", action="store_true",
+                        help="Reuse freshly built target/web ZIPs when present")
     args = parser.parse_args()
+    reuse_web = args.reuse_web or os.environ.get("KILOX_REUSE_WEB_SDK") == "1"
     with tempfile.TemporaryDirectory(prefix="kilox-sdk5d-") as temp:
         folder = Path(temp)
         digest = fixtures(folder)
@@ -114,7 +119,7 @@ def main():
             if args.only in (None, "native"):
                 native(folder, minimal, reference, args.only is None)
             if args.only in (None, "web"):
-                web(folder, minimal, reference, args.only is None)
+                web(folder, minimal, reference, args.only is None, reuse_web=reuse_web)
             if args.only is None:
                 compare("Web -> Rust", rust(folder, minimal, "chromium.bin", "firefox.bin"), reference)
                 if minimal:

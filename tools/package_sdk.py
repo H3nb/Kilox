@@ -61,7 +61,7 @@ def build(target, variant, folder, root=ROOT, cache=OUT):
 def assemble(folder, target, variant, revision):
     flags, libs = build(target, variant, folder / "lib")
     minimal = variant == "minimal"
-    files = ["docs/licensing.md", "docs/KILOX_CABI_RFC.md", "tests/fixtures/android-embedding.jar"]
+    files = ["docs/licensing.md", "tests/fixtures/android-embedding.jar"]
     if target == ANDROID:
         files += ["examples/android-native/AndroidManifest.xml", "examples/android-native/probe.c",
                   "tools/test_android_native.py"]

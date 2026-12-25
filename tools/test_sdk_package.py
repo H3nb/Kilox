@@ -40,7 +40,7 @@ def audit(package, target, variant, revision):
             == (target, variant, revision, abi_version(), 0 if minimal else 3), "Wrong package identity")
     require(("AAC" in info["codecs"]) != minimal and info["builtin_soundfont"] != minimal,
             "Feature manifest mismatch")
-    for path in ["README.md", "docs/licensing.md", "docs/KILOX_CABI_RFC.md", "include/kilox.h",
+    for path in ["README.md", "docs/licensing.md", "include/kilox.h",
                  "notices/LICENSE", "notices/LICENSES/MPL-2.0.txt", "notices/LICENSES/MIT.txt",
                  "notices/assets/fonts/unifont-17.0.05/COPYRIGHT.font",
                  "notices/assets/fonts/unifont-17.0.05/upstream/OFL-1.1.txt",

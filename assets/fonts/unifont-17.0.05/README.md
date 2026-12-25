@@ -16,8 +16,6 @@ copy. Preserve the upstream notices, including [COPYING](upstream/COPYING).
 ## Inputs and regeneration
 
 The pinned `unifont-17.0.05.bdf.gz` alone supplies the glyphs and metrics.
-The original HEX file is retained only for historical provenance under
-its upstream terms and is excluded from the conversion and runtime.
 
 Run from the repository root:
 
@@ -51,4 +49,4 @@ The host backend renders literal UTF-16 units with a fixed 16-pixel line and
 14-pixel baseline. It is not a guest Font implementation. Source glyph coverage
 does not establish shaping, bidi, combining-mark placement, language coverage
 or Java ME conformance. Those distinctions and the fallback/control policy are
-owned by [the graphics contract](../../../docs/graphics-lcdui-contract.md).
+owned by [the architecture contract](../../../docs/architecture.md).

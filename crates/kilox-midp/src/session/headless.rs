@@ -5,8 +5,6 @@ use crate::profile::extensions::*;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-use sha2::{Digest, Sha256};
-
 use crate::records::{RecordLimits, SessionRecords};
 use kilox_host::{
     HttpRequestHandle, HttpTransport, PlatformRequest, PlatformRequestPolicy, RecordStorage,
@@ -472,7 +470,7 @@ impl HeadlessSession {
 
     /// Fingerprints companion inputs such as JAD and initial RMS using the package hash algorithm.
     pub fn content_digest(bytes: &[u8]) -> [u8; 32] {
-        Sha256::digest(bytes).into()
+        kilox_vm::snapshot::sha256(bytes)
     }
 
     /// SHA-256 package digest used to bind durable host storage (`RecordSlot`).

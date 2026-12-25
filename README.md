@@ -12,7 +12,7 @@ It is architected as a deterministic, memory-safe VM core (`#![forbid(unsafe_cod
 
 ## Highlights
 
-- **Clean-room CLDC 1.1 & MIDP 2.0–2.1 Runtime:** Dual-tier bytecode engine (compact `HotOp` fast-path + canonical reference interpreter with bit-for-bit parity tests), deterministic mark-sweep GC, virtual clock, thread scheduler, durable RMS, and clean-room Java standard libraries across split `classlib/` profile bundles (`cldc`, `midp`, `shared-3d`).
+- **Clean-room CLDC 1.1 & MIDP 2.0–2.1 Runtime:** Dual-tier bytecode engine (lazy 8-byte `RegOp` register IR + canonical reference interpreter with bit-for-bit parity tests), deterministic mark-sweep GC, virtual clock, thread scheduler, durable RMS, and clean-room Java standard libraries across split `classlib/` profile bundles (`cldc`, `midp`, `shared-3d`).
 - **2D & Scalable 3D Graphics:** CPU software renderer by default plus `wgpu` GPU presentation (nearest/linear, CRT shader) and HD 2D/3D rasterization (`--3d-scale 2..16`) supporting **JSR-184 M3G 1.1**, **JSR-239 OpenGL ES 1.1 / EGL**, and **Mascot Capsule Micro3D V3** (full packed MBAC v5 + MTRA v4/v5).
 - **Audio & Media (`kilox-audio`):** Buffered mixer with nonblocking callback reads (try_lock) with built-in lossless AOSP SONiVOX GM SoundBank + custom SoundFont SF2 MIDI synthesis (`rustysynth`), real-time `MIDIControl`, WAV/PCM, AMR-NB, MP3, optional AAC, iMelody, SMAF, and JSR-135 tone sequences.
 - **Vendor Extensions & Device Profiles:** Configurable profiles (`k800i`, `generic`, `nokia-s40`, `nokia-touch`, `siemens`) including **Nokia UI 1.0–2.0 (non-OS)**, `DirectGraphics`, multi-touch, and gesture recognition.
@@ -21,13 +21,9 @@ It is architected as a deterministic, memory-safe VM core (`#![forbid(unsafe_cod
 
 ---
 
-See [SDK compatibility](docs/sdk-compatibility.md) for supported versions, migration and the cross-adapter conformance gate.
+### Embedding & SDK Previews
 
-See the [Swift and C# probes](examples/native-sdk/README.md) for native DLL integration and the iOS verification boundary.
-
-For local Windows x64 and Android ARM64 SDK ZIPs, run `python tools/package_sdk.py` on a clean Windows checkout with [the native toolchains](docs/native-sdk.md). Packages are written under `target/sdk5a/`.
-
-Try the [standalone Rust host](examples/rust-sdk/README.md) with `cargo run --locked --manifest-path examples/rust-sdk/Cargo.toml`. The Android Player will be developed separately. The [ARM64 NativeActivity probe](examples/android-native/README.md) builds a temporary test APK without a Kotlin binding.
+Try the [standalone Rust host](examples/rust-sdk/README.md) with `cargo run --locked --manifest-path examples/rust-sdk/Cargo.toml`. For cross-adapter compatibility rules, native C/C++/Swift/C# consumers, Android NativeActivity probes, or local Windows/Android/Web SDK archives, see [SDK compatibility](docs/sdk-compatibility.md), [native SDK guide](docs/native-sdk.md), [native examples](examples/native-sdk/README.md), and [Android probe](examples/android-native/README.md).
 
 ## Workspace Architecture (14 Crates)
 
@@ -99,7 +95,7 @@ Replay v2 seeds the guest clock before construction. Use the same JAR, effective
 
 - **Device Profiles:** `--device k800i|generic|nokia-s40|nokia-touch|siemens` (default: `k800i`).
 - **Renderers:** Defaults to `--renderer software --3d software`. Combining `--renderer gpu --3d gpu` presents the composited HD frame directly without per-frame readbacks; `--3d-scale N` above `1` also enables native HD 2D shapes and text on the resident screen.
-- **Embedding & RMS:** `kilox` and `kilox-midp` default to host-supplied `RecordStorage` with zero `std::fs`; enable feature `fs` for disk-backed `RecordSlot`.
+- **Embedding, TLS & RMS:** `kilox` and `kilox-midp` default to host-supplied `RecordStorage` with zero `std::fs`; enable feature `fs` for disk-backed `RecordSlot`. In `kilox-desktop`, OS-native TLS (`native-tls`) is opt-in via `--features tls`.
 - **Libretro guide:** See [crates/kilox-libretro/README.md](crates/kilox-libretro/README.md).
 
 ---
@@ -112,7 +108,10 @@ Local checks and GitHub Actions CI run the exact same single-door script:
 # Quick local iteration (guardrails, fmt, clippy, crate unit tests)
 python tools/verify.py --fast
 
-# Full CI-equivalent verification gate
+# Core Rust/VM/MIDP/Desktop/Libretro verification (no browser/Playwright required)
+python tools/verify.py --core
+
+# Full CI-equivalent verification gate (core + native/Web SDK conformance)
 python tools/verify.py --full
 ```
 

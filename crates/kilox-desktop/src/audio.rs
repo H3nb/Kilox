@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Desktop audio sink powered by `kilox-audio` (SF2 MIDI + WAV resampler) and `cpal`.
 
-use std::fs;
+use std::fs::{self, File};
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
 
 use crate::config::RunConfig;
 use crate::save::data_root_dir;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, Stream, StreamConfig};
-use kilox_audio::SoundBank;
-use kilox_ffi::{AudioPuller, KiloxEngine};
+use kilox_ffi::{AudioPuller, KiloxEngine, SoundBank};
+
+const MAX_SOUNDFONT_BYTES: u64 = 256 * 1024 * 1024;
 
 pub struct DesktopAudio {
     _stream: Stream,
@@ -126,16 +128,28 @@ impl ResolvedSoundFont {
     }
 }
 
+fn load_soundfont_file(path: &Path) -> Result<SoundBank, String> {
+    let file = File::open(path).map_err(|err| err.to_string())?;
+    let len = file.metadata().map_err(|err| err.to_string())?.len();
+    if len > MAX_SOUNDFONT_BYTES {
+        return Err(format!(
+            "SoundFont exceeds {} MiB limit",
+            MAX_SOUNDFONT_BYTES / (1024 * 1024)
+        ));
+    }
+    SoundBank::from_seekable_reader(&mut BufReader::new(file)).map_err(|err| err.to_string())
+}
+
 fn resolve_soundfont(config: &RunConfig) -> Result<Option<ResolvedSoundFont>, String> {
     if let Some(path) = &config.soundfont {
-        let bank = SoundBank::from_file(path)
+        let bank = load_soundfont_file(path)
             .map_err(|err| format!("failed to load SoundFont '{}': {err}", path.display()))?;
         return Ok(Some(ResolvedSoundFont::File(path.clone(), bank)));
     }
 
     if let Some(env_path) = std::env::var_os("KILOX_SOUNDFONT").filter(|v| !v.is_empty()) {
         let path = PathBuf::from(env_path);
-        match SoundBank::from_file(&path) {
+        match load_soundfont_file(&path) {
             Ok(bank) => return Ok(Some(ResolvedSoundFont::File(path, bank))),
             Err(err) => eprintln!(
                 "warning: failed to load KILOX_SOUNDFONT '{}': {err}",
@@ -161,7 +175,7 @@ fn resolve_soundfont(config: &RunConfig) -> Result<Option<ResolvedSoundFont>, St
 
     for dir in search_dirs {
         if let Some(path) = first_sf2_in(&dir) {
-            match SoundBank::from_file(&path) {
+            match load_soundfont_file(&path) {
                 Ok(bank) => return Ok(Some(ResolvedSoundFont::File(path, bank))),
                 Err(err) => eprintln!(
                     "warning: skipped unreadable SoundFont '{}': {err}",

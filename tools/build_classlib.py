@@ -23,7 +23,6 @@ from zipfile import ZIP_STORED, ZipFile, ZipInfo
 ROOT = Path(__file__).resolve().parent.parent
 STUBS_DIR = ROOT / "classlib" / "stubs"
 SRC_DIR = ROOT / "classlib" / "src"
-LEGACY_MONOLITH_JAR = ROOT / "classlib" / "kilox-classlib.jar"
 
 BUNDLES: tuple[tuple[str, Path], ...] = (
     ("cldc", ROOT / "classlib" / "kilox-classlib-cldc.jar"),
@@ -262,11 +261,6 @@ def main() -> int:
     built = build_bundle_jars()
 
     if check_only:
-        if LEGACY_MONOLITH_JAR.exists():
-            sys.stderr.write(
-                f"Legacy monolith {LEGACY_MONOLITH_JAR} should be removed; run python tools/build_classlib.py\n"
-            )
-            return 1
         for bundle_name, out_jar in BUNDLES:
             jar_bytes, count = built[bundle_name]
             if not out_jar.exists():
@@ -280,9 +274,6 @@ def main() -> int:
                 f"({count} classes, {len(jar_bytes)} bytes)"
             )
         return 0
-
-    if LEGACY_MONOLITH_JAR.exists():
-        LEGACY_MONOLITH_JAR.unlink()
 
     for bundle_name, out_jar in BUNDLES:
         jar_bytes, count = built[bundle_name]

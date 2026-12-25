@@ -4,5 +4,4 @@
 
 pub mod byte_array_output;
 pub mod integral;
-pub mod random;
 pub mod string;

@@ -61,9 +61,7 @@ LEGACY_JAVA_CEILINGS: dict[str, int] = {
 }
 
 # Frozen legacy ceilings for Python helper scripts in tools/ (> 600).
-LEGACY_TOOL_PY_CEILINGS: dict[str, int] = {
-    "tools/audit_midlet_audio.py": 1127,
-}
+LEGACY_TOOL_PY_CEILINGS: dict[str, int] = {}
 
 _SKIP_DIRS = {".git", "target", ".idea", "node_modules", "__pycache__", ".gradle", "build"}
 _CFG_TEST_RE = re.compile(r"^\s*#\[cfg\((?:test|all\([^)]*\btest\b[^)]*\))\)\]\s*$")

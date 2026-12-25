@@ -3,7 +3,7 @@
 Build the adapter in isolation from the workspace root. Ship [kilox.h](include/kilox.h)
 with the matching target library. Use the same major and at least the requested
 minor from `kilox_abi_version()`. The ABI version is independent of Cargo and
-the snapshot schema. See the [approved contract](../../docs/KILOX_CABI_RFC.md)
+the snapshot schema. See the [native SDK contract](../../docs/native-sdk.md#api-and-abi)
 for status values, units and safety obligations.
 
 ```sh

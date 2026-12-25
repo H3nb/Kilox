@@ -2,12 +2,12 @@
 
 Kilox is an independent, clean-room, host-neutral **Java ME (CLDC 1.1 / MIDP 2.0–2.1) virtual machine** in Rust, built so desktop, mobile (Android/iOS), and Web frontends—authored by maintainers or third-party developers—can embed the same high-performance core.
 
-Start with this file and only the specific document in [docs/README.md](docs/README.md) relevant to your task. **Do not read `docs/archive/` or `tests/fixtures/README.md`** unless explicitly investigating historical provenance.
+Start with this file and only the specific document in [docs/README.md](docs/README.md) relevant to your task. **Do not read `docs/archive/adr/`** unless explicitly investigating historical architectural decisions.
 
 ## 1. Mandatory Rules (Non-Negotiable)
 
 1. **Clean-room and component licenses:** Apply the component-specific SPDX identifiers in [docs/licensing.md](docs/licensing.md). All authored code is written independently from public JVM/CLDC/MIDP/JSR/vendor specifications and original reasoning. **Never** read, copy, translate, or adapt source code, decompilations, or internals from other VMs/emulators (including KEmulator, FreeJ2ME, MicroEmulator, or JL-Mod Plus). Never commit copyrighted games, proprietary JDK/SDK binaries, or TCK/RI assets.
-2. **Memory safety & panic-free library boundary:** Keep `#![forbid(unsafe_code)]` outside `kilox-libretro` and `kilox-cabi`. The latter denies unsafe code and unsafe operations in unsafe functions with per-item opt-ins only for reviewed ABI exports, raw memory access and ownership transfers under [SDK4B1](docs/KILOX_CABI_RFC.md). Libretro uses `#![deny(unsafe_code)]` with per-item opt-ins for Libretro C exports, frontend pointers, and callbacks. Each exception requires a `// SAFETY:` comment. Keep the VM single-owner and do not require `Sync`. Validate untrusted guest inputs (JARs, class files, descriptors, array bounds, division/NaN/projection guards) explicitly. Do not introduce new `.unwrap()`, `.expect()`, or `panic!()` in production paths (all 14 workspace library/host crates, including `kilox-vm`, deny `clippy::unwrap_used`, `clippy::expect_used`, and `clippy::panic`). Return typed errors (`Result` / `ExecutionError`).
+2. **Memory safety & panic-free library boundary:** Keep `#![forbid(unsafe_code)]` outside `kilox-libretro` and `kilox-cabi`. Both deny unsafe code and unsafe operations in unsafe functions with per-item opt-ins only for reviewed ABI exports, raw memory access, frontend pointers/callbacks, and ownership transfers (see [native SDK contract](docs/native-sdk.md#api-and-abi)). Each exception requires a `// SAFETY:` comment. Keep the VM single-owner and do not require `Sync`. Validate untrusted guest inputs (JARs, class files, descriptors, array bounds, division/NaN/projection guards) explicitly. Do not introduce new `.unwrap()`, `.expect()`, or `panic!()` in production paths (all 14 workspace library/host crates, including `kilox-vm`, deny `clippy::unwrap_used`, `clippy::expect_used`, and `clippy::panic`). Return typed errors (`Result` / `ExecutionError`).
 3. **Minimal, license-compatible dependencies (explicit approval required):** Prefer `std` and existing workspace crates. Never duplicate crate responsibilities (e.g., do not pull archive/ZIP crates into `kilox-graphics` or root `kilox` when `kilox-classfile` owns them). **Never add a new external crate to `Cargo.toml` without explicit user approval.** Every direct and transitive dependency must pass `python tools/verify.py --only licenses` (`GPL-3.0-only`-compatible; never `GPL-2.0-only`, `Ubuntu-font-1.0`, or unaudited `MPL-2.0`), preserve `Cargo.lock`, and update `docs/licensing.md` in the same commit.
 4. **Publication & branch boundary:** Work directly on `dev` in a single workspace (no extra Git worktrees unless explicitly requested). Do **not** merge into `main`, push to GitHub, or publish releases without explicit user approval.
 
@@ -86,10 +86,15 @@ Local development and GitHub Actions CI share [tools/verify.py](tools/verify.py)
 # Fast iteration loop (guardrails, fmt, clippy, crate unit tests):
 python tools/verify.py --fast
 
+# Complete core workspace gate (classlib, guardrails, fmt, clippy, isolated features,
+# cross-checks, cargo doc, and all workspace tests; no browser/SDK packager required):
+python tools/verify.py --core
+
+# SDK-only checks (sdk1, sdk2, native C11/C++17, Web Chromium/Firefox, sdk5d conformance):
+python tools/verify.py --sdk
+
 # Mandatory full CI-equivalent gate before closing the stage or standalone assignment:
-# (classlib reproducibility, file-sizes, SPDX licenses, doc links, fmt, clippy,
-#  isolated feature builds, wasm32 + aarch64-linux-android checks, cargo doc, workspace tests,
-#  SDK1 exchange/SF2 probes and the standalone SDK2 and native C11/C++17 consumers in both feature modes, plus both Web SDK ZIPs in Chromium and Firefox and shared SDK5D conformance)
+# (--core + --sdk)
 python tools/verify.py --full
 
 # Local candidate only, clean Windows x64 checkout with SDK5A toolchains.

@@ -34,24 +34,35 @@ not include that glue. The probe APK and signing key are temporary test items.
 
 ## API and ABI
 
-Use the manual kilox.h and the numeric and lifetime tables in
-`docs/KILOX_CABI_RFC.md`. The shipped header is authoritative. Check
-kilox_abi_version before creation. Require major 1 and at least your header's
-minor. Zero-initialize sized structs, set struct_size in bytes and initialize
-handle slots to NULL. Use one thread per engine, no reentry. Import RMS before
-the first advance. Supply elapsed nanoseconds once per tick and observe
-booting and finished flags. Check every status before reading outputs.
+The shipped `include/kilox.h` header is authoritative. Check
+`kilox_abi_version()` before creation; require major `1` and at least your header's
+minor (`0x00010001` for 1.1). Zero-initialize sized structs, set `struct_size` in bytes
+and initialize handle slots to `NULL`. Use one thread per engine, no reentry. Import RMS
+before the first advance. Supply elapsed nanoseconds once per tick and observe `booting`
+and `finished` flags. Check every status before reading outputs.
 
-Frame pointers expire at the next engine call. Copy packed 0xAARRGGBB pixels
-for asynchronous use. Give one audio puller to one consumer. Lengths for PCM
-are stereo frames, each containing two initialized writable i16 samples.
-Stop and join the callback before destroying its handle. Keep blobs alive
-while reading save data. Use only matching destroy functions from the same
-library. A native caller must guarantee valid non-overlapping allocations.
-After INTERNAL or POISONED release the affected objects.
+| Status (`uint32_t`) | Constants (`KILOX_*`) | Caller action |
+| --- | --- | --- |
+| `0` | `OK` | Outputs valid; inspect step flags or restore warnings. |
+| `1`, `2`, `3` | `BAD_ARGUMENT`, `ABI_MISMATCH`, `STRUCT_TOO_SMALL` | Fix call arguments or header/library pairing (`ABI_MISMATCH` leaves outputs untouched). |
+| `4`, `5`, `6`, `7` | `BUFFER_TOO_SMALL`, `UNSUPPORTED`, `NO_FRAME`, `AUDIO_IN_USE` | Grow buffer, disable feature, wait for next frame, or release existing puller. |
+| `16`–`24` | `INVALID_INPUT`, `INVALID_STATE`, `STARTUP_PENDING`, `GUEST_FAULT`, `HOST`, `LIMIT`, `STORAGE`, `SNAPSHOT`, `AUDIO` | Handle categorized facade error without parsing diagnostic text. |
+| `254`, `255` | `POISONED`, `INTERNAL` | Treat affected handle as terminal and destroy it. |
+
+| Resource | Thread & ownership | Lifetime |
+| --- | --- | --- |
+| Inputs (`Config`, JAR, JAD, locale, saves) | Host read-only during call | Free to reuse after function returns. |
+| `KiloxEngine` | Single owner thread (serialized) | Valid until `kilox_engine_destroy(&slot)`. |
+| `KiloxFrame` pixels (`0xAARRGGBB`) | Borrowed on engine thread | Expires at the next call on the same engine; copy for async use. |
+| `KiloxAudioPuller` | Exclusive single audio consumer | Stop and join device callback before `kilox_audio_destroy(&slot)`. |
+| `KiloxBlob`, `KiloxPackage`, `KiloxUi`, `KiloxEvents` | Single owner | Survive engine calls until matching `*_destroy(&slot)` from the same library; views expire on destroy or next drain. |
+
+Lengths for PCM are stereo frames, each containing two writable `i16` samples.
+A native caller must guarantee valid, aligned, non-overlapping allocations. Do not unload
+the library while any handle lives.
 
 Default enables AAC and bundles a SoundFont. Select the bank explicitly for
-MIDI synthesis. Minimal omits both. Both include AMR-NB. Consult sdk.json
+MIDI synthesis. Minimal omits both. Both include AMR-NB. Consult `sdk.json`
 for the exact graph, feature bits, embedded asset hashes and source revision.
 
 ## Preview 1.1

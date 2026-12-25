@@ -67,5 +67,4 @@ kilox-midp = { path = "crates/kilox-midp", default-features = false }
 [dev-dependencies]
 kilox-midp = { path = "crates/kilox-midp", features = ["fs"] }
 kilox-vm = { path = "crates/kilox-vm" }
-png = { version = "=0.18.1", default-features = false }
 rawzip = { version = "0.5.2", default-features = false, features = ["std"] }

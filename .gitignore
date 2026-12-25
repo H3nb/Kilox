@@ -1,7 +1,7 @@
 /target
 /examples/rust-sdk/target/
 __pycache__/
-*.pyc/
+*.pyc
 *.swp
 *.swo
 .DS_Store
@@ -13,11 +13,3 @@ __pycache__/
 /local-corpus/
 /tests/private/
 /tests/fixtures/private/
-
-# Android local SDK setup and build outputs.
-/android/.gradle/
-/android/.kotlin/
-/android/local.properties
-/android/**/build/
-*.apk
-**/jniLibs/**/*.so

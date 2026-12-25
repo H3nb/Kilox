@@ -18,7 +18,6 @@ mod midp_timer_tests;
 mod object_methods_guest;
 mod object_string_guest;
 mod print_stream_tests;
-mod random_backend_tests;
 mod random_guest_tests;
 mod reader_guest;
 mod resource_stream_tests;

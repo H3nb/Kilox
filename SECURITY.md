@@ -7,7 +7,7 @@ Kilox executes **untrusted guest inputs** (`.jar` archives, `.jad` descriptors, 
 - Panics, integer overflows, or out-of-bounds failures triggered by untrusted guest files or snapshots.
 - Resource-exhaustion / denial-of-service bypasses of configured archive, heap, surface, audio, or verifier limits.
 - Sandbox escapes across host boundaries (`RecordStorage`, `HttpTransport`, `PlatformRequestPolicy`, Libretro FFI boundaries).
-- Memory safety violations inside `unsafe` FFI blocks in `kilox-libretro`.
+- Memory safety violations inside `unsafe` FFI blocks in `kilox-libretro` and `kilox-cabi`.
 
 ## Supported Versions
 

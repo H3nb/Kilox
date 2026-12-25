@@ -1,6 +1,6 @@
 # Kilox Architecture
 
-This document is the single source of truth for **Kilox's 13-crate workspace architecture**, host boundary contracts, and remaining technical debt.
+This document is the single source of truth for **Kilox's 14-crate workspace architecture**, host boundary contracts, and remaining technical debt.
 
 ## Design Principles
 
@@ -8,9 +8,9 @@ This document is the single source of truth for **Kilox's 13-crate workspace arc
 2. **Modular scaling via `classlib/` + `NativeRegistry`:** Standard Java ME, JSR, and vendor classes live as clean-room Java in `classlib/src/` and call Rust only through `Op::NativeCall(NativeId)`—never by adding hardcoded `ClassId`/`Op` variants to the VM core.
 3. **Memory safety & hostile-input discipline:** Workspace crates enforce `#![forbid(unsafe_code)]` outside the Libretro host and the [native SDK adapter](../crates/kilox-cabi/README.md). Each uses `#![deny(unsafe_code)]` with documented per-item opt-ins for its foreign boundary. Core code validates untrusted JARs, bytecode, descriptors, bounds, and arithmetic explicitly.
 4. **Embeddable across platforms:** `HeadlessSession`, `MidletRuntime`, and `KiloxEngine` are `'static + Send` (owned `Arc<[u8]>`, `Send` host traits, `#[non_exhaustive]` public enums, zero `std::fs` without `fs`/`std-fs` features). Kotlin/Android, Swift/iOS, C, and WebAssembly can supply their own bindings to the Rust facade.
-5. **Determinism & virtual time by design:** All observable guest state lives inside VM structs, derived render caches are rebuildable from heap state, and all guest clocks flow from a single host-driven virtual timeline—keeping future save/load state, rewind, speedhack, and memory inspection straightforward without speculative scaffolding today.
+5. **Determinism & virtual time by design:** All observable guest state lives inside VM structs, derived render caches are rebuildable from heap state, and all guest clocks flow from a single host-driven virtual timeline—supporting deterministic save/load state, rewind, speedhack, and memory inspection without speculative scaffolding.
 
-## Current Workspace Layout (13 Crates)
+## Current Workspace Layout (14 Crates)
 
 ```text
 kilox/
@@ -36,7 +36,9 @@ kilox/
 │   ├── kilox-classlib-cldc.jar      # Reproducible 48.0 CLDC 1.1 bundle (embedded in kilox-vm)
 │   ├── kilox-classlib-midp.jar      # Reproducible 48.0 MIDP/JSR/vendor bundle (supplied by kilox-midp)
 │   └── kilox-classlib-shared-3d.jar # Reproducible 48.0 Mascot Capsule V3 bundle (shared across MIDP/DoJa)
-├── assets/fonts/          # Bundled Fira Sans/Mono and GNU Unifont inputs, bitmaps and upstream notices
+├── assets/
+│   ├── fonts/             # Bundled Fira Sans/Mono and GNU Unifont inputs, bitmaps and upstream notices
+│   └── soundfonts/        # Bundled lossless AOSP SONiVOX EAS GM SoundBank source, notices and bank.bin
 └── tests/                 # Integration tests & clean-room Java fixtures
 ```
 
@@ -76,7 +78,7 @@ The VM engine sources under `crates/kilox-vm/src/execution/vm/` are grouped by r
 ### Host I/O and Cargo Features
 
 - **HTTP:** The optional `HttpTransport` handles read-only HTTP GET when a guest operation needs the response. Its synchronous `perform` uses a host clock to enforce the request's 10-second timeout across connection and body retrieval. It caps the buffered body at 1 MiB and releases transport resources before returning. The VM checks the response size and maps timeout to guest `IOException` and policy denial to `SecurityException`. The VM drive call and other guest threads wait for the adapter to return. Cancellation and timeout enforcement depend on the adapter. The `Connector.open` timeout preference does not change the host policy. `MIDlet.checkPermission` reads the adapter's current status without making a request. Undefined permissions are denied. [MIDP 2.0 HttpConnection states](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/io/HttpConnection.html). [Connector.open](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/io/Connector.html#open(java.lang.String,%20int,%20boolean)). [MIDlet.checkPermission](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/midlet/MIDlet.html#checkPermission(java.lang.String)).
-- **Renderer features:** Software 3D ships with `kilox-midp` and the hosts that embed it. In `kilox-desktop`, `default = ["gui"]` enables `egui` + `winit`/`wgpu` (sharing embedded SIL OFL 1.1 Fira UI fonts from `kilox-wgpu`), while `--no-default-features` builds a lean headless CLI runner (`--smoke-ticks`, `sweep`, `diagnose`, `audit`).
+- **Renderer & network features:** Software 3D ships with `kilox-midp` and the hosts that embed it. In `kilox-desktop`, `default = ["gui"]` enables `egui` + `winit`/`wgpu` (sharing embedded SIL OFL 1.1 Fira UI fonts from `kilox-wgpu`), `--features tls` opts into OS-native TLS (`native-tls`) for HTTPS/SSL sockets, and `--no-default-features` builds a lean headless CLI runner (`--smoke-ticks`, `sweep`, `diagnose`, `audit`).
 - **Host wall clock.** Desktop and Libretro seed the session at startup. Embeddings can supply signed Unix epoch milliseconds through `EngineConfig.initial_wall_clock_millis`. Sessions with no seed start at epoch zero. Guest wall time advances by host-supplied elapsed nanoseconds, carries fractional milliseconds across calls, and runs independently of guest scheduler speed. [CLDC 1.1 System.currentTimeMillis](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/System.html#currentTimeMillis()).
 - **Host audio:** MIDP provides `kilox-audio`'s decoder through `SessionServiceHandler::audio_decoder`, using a dependency with default features disabled. The `kilox-host::audio::AudioDecoder` trait accepts bounded encoded bytes and an optional format hint. It returns PCM or a compressed playback payload. The VM owns `Player` state, stream delivery, guest error mapping, and the 16 MiB resident audio budget. Standalone VM embeddings supply the decoder through the same session service. Desktop enables AAC playback and filesystem SoundFont loading. FFI uses memory-backed SoundFonts and enables AAC playback through its default `aac` feature. The probe can route 3GPP `samr` to AMR-NB independently of AAC playback. [JSR-135 Manager.createPlayer](https://docs.oracle.com/javame/config/cldc/opt-pkgs/api/mm/jsr135/javax/microedition/media/Manager.html).
 - **RMS:** The facade and MIDP default to host-supplied `RecordStorage`. Their opt-in `fs` feature exposes the `RecordSlot` compatibility API over `kilox-host`'s `std-fs` adapter. Desktop opts into `fs`. The MIDP session owns format, suite identity and record validation across all backends. [MIDP 2.0 RecordStore persistence and suite scope](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/rms/RecordStore.html).

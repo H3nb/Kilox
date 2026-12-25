@@ -4,8 +4,10 @@
 
 Usage:
     python tools/verify.py --fast          # Quick daily checks
+    python tools/verify.py --core          # Complete core Rust/VM/MIDP/Desktop/Libretro gate
+    python tools/verify.py --sdk           # SDK & cross-adapter conformance checks
+    python tools/verify.py --full          # Complete CI-equivalent gate (default)
     python tools/verify.py --release       # Full gate plus local qualification on Windows x64
-    python tools/verify.py --full          # Complete CI-equivalent gate (required before completion)
     python tools/verify.py --only a,b,c    # Run specific checks by name
 
 Available checks:
@@ -55,10 +57,12 @@ APPROVED_MPL2_CRATES: set[str] = {
 }
 
 ACTIVE_MARKDOWN_DOCS: tuple[str, ...] = (
-    "AGENTS.md", "README.md", "CONTRIBUTING.md",
+    "AGENTS.md", "README.md", "CONTRIBUTING.md", "SECURITY.md",
     "crates/kilox-libretro/README.md", "crates/kilox-cabi/README.md",
-    "crates/kilox-wasm/README.md",
+    "crates/kilox-wasm/README.md", "examples/rust-sdk/README.md",
     "examples/android-native/README.md", "examples/native-sdk/README.md",
+    "assets/fonts/fira-4.202/README.md", "assets/fonts/unifont-17.0.05/README.md",
+    "assets/soundfonts/aosp-sonivox-eas-22k/README.md",
 )
 
 
@@ -237,6 +241,7 @@ def check_licenses() -> None:
     run_cmd([sys.executable, str(ROOT / "tools/test_licenses.py")])
     run_cmd([sys.executable, str(ROOT / "tools/test_unifont.py")])
     run_cmd([sys.executable, str(ROOT / "tools/convert_unifont.py"), "--check"])
+    run_cmd([sys.executable, str(ROOT / "tools/build_soundfont.py"), "--check"])
     raw = subprocess.check_output(
         ["cargo", "metadata", "--locked", "--all-features", "--format-version", "1"],
         cwd=ROOT,
@@ -306,7 +311,7 @@ def _collect_anchors(path: Path) -> set[str]:
     slugs: set[str] = set()
     counts: dict[str, int] = {}
     in_fence = False
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         if line.strip().startswith("```"):
             in_fence = not in_fence
             continue
@@ -333,7 +338,11 @@ def check_links() -> None:
     errors: list[str] = []
 
     for doc in docs:
-        text = doc.read_text(encoding="utf-8", errors="replace")
+        try:
+            text = doc.read_text(encoding="utf-8")
+        except UnicodeDecodeError as exc:
+            errors.append(f"{doc.relative_to(ROOT).as_posix()}: invalid UTF-8 ({exc})")
+            continue
         in_fence = False
         for lineno, line in enumerate(text.splitlines(), 1):
             if line.strip().startswith("```"):
@@ -385,29 +394,11 @@ def check_isolated() -> None:
         ["cargo", "test", "--locked", "-p", "kilox-ffi"],
         ["cargo", "test", "--locked", "-p", "kilox-ffi", "--no-default-features"],
         ["cargo", "test", "--locked", "-p", "kilox-audio", "--no-default-features"],
-        [
-            "cargo",
-            "test",
-            "--locked",
-            "-p",
-            "kilox-audio",
-            "--no-default-features",
-            "--features",
-            "aac",
-        ],
-        [
-            "cargo",
-            "clippy",
-            "--locked",
-            "-p",
-            "kilox-desktop",
-            "--no-default-features",
-            "--all-targets",
-            "--",
-            "-D",
-            "warnings",
-        ],
+        ["cargo", "test", "--locked", "-p", "kilox-audio", "--no-default-features", "--features", "aac"],
+        ["cargo", "clippy", "--locked", "-p", "kilox-desktop", "--no-default-features", "--all-targets", "--", "-D", "warnings"],
         ["cargo", "test", "--locked", "-p", "kilox-desktop", "--no-default-features"],
+        ["cargo", "clippy", "--locked", "-p", "kilox-desktop", "--features", "tls", "--all-targets", "--", "-D", "warnings"],
+        ["cargo", "test", "--locked", "-p", "kilox-desktop", "--features", "tls"],
     ]
     for cmd in commands:
         run_cmd(cmd)
@@ -471,36 +462,12 @@ def check_native() -> None:
 
 
 def check_fast_tests() -> None:
-    run_cmd(
-        [
-            "cargo",
-            "test",
-            "--locked",
-            "-p",
-            "kilox-classfile",
-            "-p",
-            "kilox-host",
-            "-p",
-            "kilox-graphics",
-            "-p",
-            "kilox-3d",
-            "-p",
-            "kilox-audio",
-            "-p",
-            "kilox-vm",
-            "-p",
-            "kilox-midp",
-            "-p",
-            "kilox-ffi",
-            "-p",
-            "kilox-cabi",
-            "-p",
-            "kilox-libretro",
-            "-p",
-            "kilox-desktop",
-            "--no-fail-fast",
-        ]
+    pkgs = (
+        "kilox-classfile", "kilox-host", "kilox-graphics", "kilox-3d",
+        "kilox-audio", "kilox-vm", "kilox-midp", "kilox-ffi",
+        "kilox-cabi", "kilox-libretro", "kilox-desktop",
     )
+    run_cmd(["cargo", "test", "--locked", *[a for p in pkgs for a in ("-p", p)], "--no-fail-fast"])
 
 
 CHECKS = {
@@ -523,30 +490,22 @@ CHECKS = {
 }
 
 FAST_SEQUENCE = ("file-sizes", "licenses", "links", "fmt", "clippy", "fast-tests")
-FULL_SEQUENCE = (
+CORE_SEQUENCE = (
     "classlib", "file-sizes", "licenses", "links", "fmt", "clippy", "isolated",
-    "cross", "doc", "tests", "sdk1", "sdk2", "native", "web", "sdk5d",
+    "cross", "doc", "tests",
 )
+SDK_SEQUENCE = ("sdk1", "sdk2", "native", "web", "sdk5d")
+FULL_SEQUENCE = (*CORE_SEQUENCE, *SDK_SEQUENCE)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Kilox single-door verification gate")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument(
-        "--fast",
-        action="store_true",
-        help="Run quick local gate (guardrails, fmt, clippy, crate unit tests)",
-    )
-    mode.add_argument(
-        "--full",
-        action="store_true",
-        help="Run full CI-equivalent verification gate (default)",
-    )
-    mode.add_argument(
-        "--only",
-        type=str,
-        help="Comma-separated list of specific checks to run",
-    )
+    mode.add_argument("--fast", action="store_true", help="Quick daily gate (guardrails, fmt, clippy, crate unit tests)")
+    mode.add_argument("--core", action="store_true", help="Complete core Rust/VM/MIDP/Desktop/Libretro gate")
+    mode.add_argument("--sdk", action="store_true", help="SDK & cross-adapter conformance checks")
+    mode.add_argument("--full", action="store_true", help="Complete CI-equivalent gate (default)")
+    mode.add_argument("--only", type=str, help="Comma-separated list of specific checks to run")
     mode.add_argument("--release", action="store_true", help="Qualify clean local release archives")
     args = parser.parse_args()
     if args.release:
@@ -558,25 +517,34 @@ def main() -> int:
         selected = [item.strip() for item in args.only.split(",") if item.strip()]
         unknown = [name for name in selected if name not in CHECKS]
         if unknown:
-            print(
-                f"Unknown check(s): {', '.join(unknown)}. Valid: {', '.join(CHECKS)}",
-                file=sys.stderr,
-            )
+            print(f"Unknown check(s): {', '.join(unknown)}. Valid: {', '.join(CHECKS)}", file=sys.stderr)
             return 2
     elif args.fast:
         selected = list(FAST_SEQUENCE)
+    elif args.core:
+        selected = list(CORE_SEQUENCE)
+    elif args.sdk:
+        selected = list(SDK_SEQUENCE)
     else:
         selected = list(FULL_SEQUENCE)
 
     t_total = time.monotonic()
+    ran_web = False
     for name in selected:
         print(f"\n==> [{name}]", flush=True)
         t0 = time.monotonic()
         try:
-            CHECKS[name]()
+            if name == "sdk5d" and ran_web:
+                run_cmd(
+                    [sys.executable, str(ROOT / "tools/test_sdk_conformance.py"), "--reuse-web"]
+                )
+            else:
+                CHECKS[name]()
         except Exception as exc:
             print(f"FAILED [{name}] ({time.monotonic() - t0:.2f}s): {exc}", file=sys.stderr)
             return 1
+        if name == "web":
+            ran_web = True
         print(f"<== [{name}] PASS ({time.monotonic() - t0:.2f}s)", flush=True)
 
     if args.release:

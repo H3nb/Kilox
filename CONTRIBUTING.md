@@ -13,7 +13,7 @@ Thank you for your interest in contributing to **Kilox**! Because Kilox is a cle
 
 Full architectural guardrails live in [AGENTS.md](AGENTS.md). In brief:
 
-- **Memory safety & panic discipline:** Keep `#![forbid(unsafe_code)]` across all core crates (`kilox-libretro` uses `#![deny(unsafe_code)]` with per-item `// SAFETY:` comments for FFI boundaries). Do not introduce `.unwrap()`, `.expect()`, or `panic!()` in production paths.
+- **Memory safety & panic discipline:** Keep `#![forbid(unsafe_code)]` across all core crates (`kilox-libretro` and `kilox-cabi` use `#![deny(unsafe_code)]` with per-item `// SAFETY:` comments for FFI boundaries). Do not introduce `.unwrap()`, `.expect()`, or `panic!()` in production paths.
 - **Host-neutral core:** Never introduce `std::fs`, `std::net`, `std::thread`, real wall-clock (`Instant::now` / `SystemTime::now`), or OS window/audio handles into `kilox-vm`, `kilox-midp`, or `kilox-ffi`. Route host capabilities through `Send` traits in `kilox-host`.
 - **Standard libraries in `classlib/src/`:** Add new Java ME / JSR / vendor classes as clean-room Java in `classlib/src/` compiled via `python tools/build_classlib.py`, wired to low-level VM hooks via `Op::NativeCall`.
 - **Minimal dependencies:** Prefer `std` and existing workspace crates. Any new dependency must be `GPL-3.0-only`-compatible (never `GPL-2.0-only`), justified, and recorded in `Cargo.lock`.
@@ -32,6 +32,9 @@ Run the unified verification script (identical to GitHub Actions CI) before open
 ```sh
 # Quick local iteration (guardrails, fmt, clippy, crate unit tests):
 python tools/verify.py --fast
+
+# Core workspace verification (all Rust/VM/MIDP/Desktop/Libretro tests & cross-checks):
+python tools/verify.py --core
 
 # Full CI-equivalent gate (required before PR):
 python tools/verify.py --full
