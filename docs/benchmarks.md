@@ -244,3 +244,22 @@ Windows x86-64 MSVC, `cargo build --release --locked -p kilox-desktop`, baseline
 | android-embedding.jar | 100000 | idle | 15 | 125.54 | 138.52 |
 
 For the active replay use key presses at ticks 4, 8, ... 116 and releases two ticks later. Obtain the expected hash from the baseline after adding input (`0xb3b56d5d2a5bd325`). The idle Android fixture took about 13 ms longer over 100,000 ticks in this run. These short process timings include host scheduling variation and do not measure device FPS. Separately, 3 consecutive 4,096-frame stereo i16 pulls at 44,000 Hz from live-midi-burst-48_0.jar with embedding-sine.sf2 matched byte for byte in the old Desktop mixer and the new device path.
+
+## SDK6D Rust session probe
+
+Windows x64 MSVC, Ryzen 7 7445HS, Rust 1.99.1, release mode. Run
+`cargo run --locked --release --manifest-path examples/rust-sdk/Cargo.toml --example session_probe`
+and repeat with `--no-default-features`. One process per mode. The original
+`android-embedding.jar` runs at 240 by 320, with two warmup sessions then 32
+measured sessions of 300 ticks. Each session imports the previous RMS, boots,
+restores at tick 150, checks input pixels and nonzero PCM before and after
+rewind, then destroys the engine. The timed tick includes 735 stereo frames
+at 44.1 kHz. Peak working set was sampled from the Windows process every 20 ms.
+
+| Mode | Boot with import p50 / p95 (ms) | Advance and pull p50 / p95 / p99 (us) | Peak working set (bytes) |
+|---|---:|---:|---:|
+| Default | 2.529 / 3.458 | 5.5 / 24.7 / 45.1 | 13926400 |
+| Minimal | 3.352 / 3.701 | 8.8 / 25.5 / 44.3 | 13365248 |
+
+These local observations include mostly idle Canvas ticks. They establish
+no speed ranking, hardware latency, sustained gameplay FPS or leak guarantee.

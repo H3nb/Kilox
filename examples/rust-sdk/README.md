@@ -1,6 +1,6 @@
 # Kilox Rust embedding example
 
-Run from the repository root with Rust 1.95 or newer.
+Run from the repository root or extracted source workspace with Rust 1.95 or newer. For the minimal archive select `--no-default-features`. The verification script requires the complete repository.
 
 ```sh
 cargo run --locked --manifest-path examples/rust-sdk/Cargo.toml

@@ -53,14 +53,14 @@ integrity, runs extracted consumers including the frozen 1.0 header and rebuilds
 from extracted sources. Check `target/sdk5a/<short-revision>/qualification.json`
 against HEAD and the four final SHA-256 digests before use. A failed run grants
 no qualification. Binary identity is reported independently of behavioral tests.
-The release command creates local files only. Web and Android checks in the full
+Each rebuild runs the Windows consumers again and records separate byte comparisons in the report. The release command creates local files only. Web and Android checks in the full
 gate are regression coverage. Neither platform is a candidate target.
 
 ## Version and upgrade rules
 
 | Surface | Current contract | Upgrade action |
 | --- | --- | --- |
-| Rust | `kilox-ffi` 0.1.0, Rust 2021, workspace minimum Rust 1.95 | Pin the source revision and lockfile. Recompile and run consumer tests on changes. Do not assume a stable Rust binary layout. Keep a wildcard arm for non-exhaustive values. |
+| Rust | `kilox-ffi` 1.0.0-rc.1, Rust 2021, workspace minimum Rust 1.95 | Pin the source revision and lockfile. Recompile and run consumer tests on changes. Do not assume a stable Rust binary layout. Keep a wildcard arm for non-exhaustive values. |
 | Native | `kilox-cabi` 0.1.0, C ABI 1.1 preview, `0x00010001` | Keep header and binary together. Require the same ABI major and at least the needed minor. A 1.0 client may retain its original layouts and request `KILOX_ABI_V1_0`. A client importing new 1.1 symbols needs a 1.1 library at load time. |
 | Browser | `kilox-wasm` 0.1.0, ES modules and TypeScript definitions | Deploy the whole variant in one immutable directory. Replace it atomically and recreate sessions on upgrade. Private protocol, glue and WASM exports have no independent public version. Reject mixed builds. |
 | Snapshot | `KLOXST` schema 4, engine payload (kind 3) | Keep the original JAR, matching runtime layout and profile. Check restore before discarding older data. Strip the Libretro wrapper before exchange. Legacy Desktop kind 2 is readable only for an active MIDlet with no pending operation. Re-save accepted legacy data as kind 3. |
@@ -141,8 +141,7 @@ Retest before promising a new version pair, feature combination or architecture.
 ## Tested scope
 
 The shared run used Windows 11 x64 build 26300, Rust 1.99.1, JDK 17.0.20
-and Node 24.14.0. The Rust minimum above is a manifest requirement. This
-run did not test the minimum compiler.
+and Node 24.14.0. The SDK6D standalone Rust consumer also passed on Rust 1.95.0 with both feature modes.
 
 | Consumer | Executed configurations |
 | --- | --- |

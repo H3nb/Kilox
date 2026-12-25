@@ -188,7 +188,7 @@ The original SDK5A runs used Rust 1.99.1, dist profile and ABI preview 1.0. See 
 
 ### SDK6 — Prepare kilox-ffi 1.0.0 for review
 
-**Status** — SDK6A implemented with opaque numeric editor handles and a reviewed declaration inventory. SDK6B adds reference readers, Web rejection tests and cross-adapter exchange. See the [compatibility matrix](sdk-compatibility.md) for the tested scope. Next is SDK6C1. The SDK1–SDK5 audit at `433e7de8` is the reproduction baseline. Recheck the assigned revision before editing. SDK5D passed its shared cases on Windows x64. Its successful self-restores do not establish cross-version or cross-architecture exchange. Keep the SDK in preview until qualification and a separate release decision.
+**Status** — SDK6A implemented with opaque numeric editor handles and a reviewed declaration inventory. SDK6B adds reference readers, Web rejection tests and cross-adapter exchange. See the [compatibility matrix](sdk-compatibility.md) for the tested scope. SDK6C qualifies local source and Windows x64 packages. SDK6D targets only Rust and Windows x64 for owner review. Android device testing (SDK6D2), other platforms and registry publication are outside the selected candidate. See the release report for each revision before recommending it. The SDK1–SDK5 audit at `433e7de8` is the reproduction baseline. Recheck the assigned revision before editing. SDK5D passed its shared cases on Windows x64. Its successful self-restores do not establish cross-version or cross-architecture exchange. Keep the SDK in preview until qualification and a separate release decision.
 
 | Stage | Audit findings | Required output |
 |---|---|---|
@@ -251,7 +251,7 @@ The original SDK5A runs used Rust 1.99.1, dist profile and ABI preview 1.0. See 
 
 ### SDK6D — Candidate qualification and release decision (F11)
 
-**Entry** — SDK6A–SDK6C evidence for the proposed channels. Agree on the support matrix and measurable performance budgets before qualification. Prioritize Android hardware for the mobile launch. A missing platform blocks its support claim. Keep other independently verified channels eligible for review.
+**Entry** — SDK6A–SDK6C evidence for the proposed channels. The owner limited this candidate to Rust and Windows x64. Apply platform-specific rows below only when their target enters scope. Agree on the support matrix and measurable performance budgets before qualification. Prioritize Android hardware for the mobile launch. A missing platform blocks its support claim. Keep other independently verified channels eligible for review.
 
 | ID | Work | Acceptance and regression evidence |
 |---|---|---|
