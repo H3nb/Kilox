@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Libretro host boundary for the single-owner Kilox embedding facade.
 
-#![deny(unsafe_code)]
+#![deny(unsafe_code, unsafe_op_in_unsafe_fn)]
 #![cfg_attr(
     not(test),
     deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
@@ -22,6 +22,7 @@ mod storage;
 mod core;
 
 use std::ffi::{c_char, c_uint, c_void};
+use std::mem::MaybeUninit;
 
 use abi::{
     AudioBatch, AudioSample, AvInfo, Environment, GameInfo, Geometry, InputPoll, InputState,
@@ -277,16 +278,20 @@ extern "C" fn retro_serialize_size() -> usize {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn retro_serialize(data: *mut c_void, size: usize) -> bool {
-    if data.is_null() || size == 0 || size > isize::MAX as usize {
+    if data.is_null()
+        || size == 0
+        || size > isize::MAX as usize
+        || data.addr().checked_add(size).is_none()
+    {
         return false;
     }
     with_core(false, |core| {
         let Some(game) = &mut core.game else {
             return false;
         };
-        // SAFETY: By Libretro ABI v1, `data` points to `size` writable bytes for this call,
-        // and `u8` has alignment 1.
-        let dst = unsafe { std::slice::from_raw_parts_mut(data.cast::<u8>(), size) };
+        // SAFETY: By Libretro ABI v1, `data` points to `size` writable (possibly
+        // uninitialized) bytes for this call, and `MaybeUninit<u8>` has alignment 1.
+        let dst = unsafe { std::slice::from_raw_parts_mut(data.cast::<MaybeUninit<u8>>(), size) };
         match game.serialize_into(dst) {
             Ok(ok) => ok,
             Err(error) => {
@@ -302,7 +307,11 @@ unsafe extern "C" fn retro_serialize(data: *mut c_void, size: usize) -> bool {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn retro_unserialize(data: *const c_void, size: usize) -> bool {
-    if data.is_null() || size == 0 || size > isize::MAX as usize {
+    if data.is_null()
+        || size == 0
+        || size > isize::MAX as usize
+        || data.addr().checked_add(size).is_none()
+    {
         return false;
     }
     with_core(false, |core| {

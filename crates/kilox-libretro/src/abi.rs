@@ -26,10 +26,10 @@ const MESSAGE_TYPE_NOTIFICATION: c_int = 0;
 
 pub(crate) type Environment = unsafe extern "C" fn(c_uint, *mut c_void) -> bool;
 pub(crate) type VideoRefresh = unsafe extern "C" fn(*const c_void, c_uint, c_uint, usize);
-pub(crate) type AudioSample = extern "C" fn(i16, i16);
+pub(crate) type AudioSample = unsafe extern "C" fn(i16, i16);
 pub(crate) type AudioBatch = unsafe extern "C" fn(*const i16, usize) -> usize;
-pub(crate) type InputPoll = extern "C" fn();
-pub(crate) type InputState = extern "C" fn(c_uint, c_uint, c_uint, c_uint) -> i16;
+pub(crate) type InputPoll = unsafe extern "C" fn();
+pub(crate) type InputState = unsafe extern "C" fn(c_uint, c_uint, c_uint, c_uint) -> i16;
 type Log = unsafe extern "C" fn(c_int, *const c_char, ...);
 
 #[repr(C)]
@@ -181,16 +181,17 @@ impl Callbacks {
     #[allow(unsafe_code)]
     pub(crate) fn video(self, pixels: &[u32], (width, height): (u32, u32)) {
         if let Some(callback) = self.video_refresh {
-            if pixels.len() == width as usize * height as usize {
+            let Some(expected) = (width as usize).checked_mul(height as usize) else {
+                return;
+            };
+            let Some(pitch) = (width as usize).checked_mul(size_of::<u32>()) else {
+                return;
+            };
+            if pixels.len() == expected {
                 // SAFETY: The slice has `height` complete rows of native-endian
                 // XRGB8888 words and remains live during the synchronous callback.
                 unsafe {
-                    callback(
-                        pixels.as_ptr().cast(),
-                        width,
-                        height,
-                        width as usize * size_of::<u32>(),
-                    );
+                    callback(pixels.as_ptr().cast(), width, height, pitch);
                 }
             }
         }

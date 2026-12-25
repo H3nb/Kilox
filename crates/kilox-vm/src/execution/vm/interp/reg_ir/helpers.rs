@@ -465,6 +465,9 @@ pub(in crate::execution::vm) fn exec_array_copy_inline(
     oc: &mut ObjIdxCache,
     vals: &[u64],
     tags: &[u8],
+    _local_end: usize,
+    check_incomplete: bool,
+    clean: &mut bool,
 ) -> bool {
     let b = base as usize;
     if tags[b] != TAG_OBJ
@@ -483,6 +486,8 @@ pub(in crate::execution::vm) fn exec_array_copy_inline(
         ObjectId(vals[b + 2]),
         decode_int_field(vals[b + 3]),
         decode_int_field(vals[b + 4]),
+        check_incomplete,
+        clean,
     )
 }
 

@@ -709,5 +709,25 @@ mod tests {
             MemoryVfs::import_bytes(&blob).unwrap_err(),
             VfsError::CorruptImage
         );
+
+        // Orphan child without parent directory must be rejected even with valid CRC.
+        let mut orphan = MemoryVfs::new(VfsLimits::default());
+        orphan.add_root("c", VfsAccess::ReadWrite, 1024).unwrap();
+        let root = orphan.roots.get_mut("c").unwrap();
+        root.nodes.insert(
+            vec!["MissingDir".to_owned(), "file.txt".to_owned()],
+            MemoryNode {
+                payload: NodePayload::File(b"hi".to_vec()),
+                readable: true,
+                writable: true,
+                hidden: false,
+                last_modified_millis: 0,
+            },
+        );
+        let orphan_blob = orphan.export_bytes().unwrap();
+        assert_eq!(
+            MemoryVfs::import_bytes(&orphan_blob).unwrap_err(),
+            VfsError::CorruptImage
+        );
     }
 }

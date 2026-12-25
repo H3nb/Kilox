@@ -617,3 +617,161 @@ fn f32_fast_path_load_bin_unary_lockstep_parity() {
         );
     }
 }
+
+#[test]
+fn interface_assignability_parity_on_return_putstatic_and_invokestatic() {
+    let (foo, iface) = (ClassId::User(0), ClassId::User(1));
+    let make_env = || {
+        let mut env = ClassEnvironment::test_environment();
+        env.users[0].methods = vec![];
+        env.users.push(ClassInfo {
+            id: iface,
+            name: b"TestIface".to_vec(),
+            access_flags: 0x0601,
+            superclass: Some(ClassId::Object),
+            interfaces: Vec::new(),
+            is_interface: true,
+            is_abstract: true,
+            profile_backed_fields: false,
+            instance_field_count: 0,
+            instance_layout: Vec::new(),
+            ref_slots: Box::default(),
+            declared_fields: Vec::new(),
+            methods: Vec::new(),
+        });
+        env.by_name.insert(b"TestIface".to_vec(), iface);
+        env
+    };
+    let m = |name, desc, params, ret, ops| {
+        synthetic_method(foo, name, desc, true, params, ret, 2, 1, ops, vec![])
+    };
+    let cases = vec![
+        (
+            vec![
+                m(
+                    b"callRet",
+                    b"()I",
+                    vec![],
+                    ReturnType::Int,
+                    vec![Op::Call(1), Op::Pop, Op::Push(1), Op::ReturnInt],
+                ),
+                m(
+                    b"retI",
+                    b"()LTestIface;",
+                    vec![],
+                    ReturnType::Reference(iface),
+                    vec![Op::LoadReference(0), Op::ReturnReference],
+                ),
+            ],
+            vec![],
+        ),
+        (
+            vec![m(
+                b"putI",
+                b"()I",
+                vec![],
+                ReturnType::Int,
+                vec![
+                    Op::LoadReference(0),
+                    Op::PutStatic(0),
+                    Op::Push(1),
+                    Op::ReturnInt,
+                ],
+            )],
+            vec![FieldProgram {
+                owner: foo,
+                name: b"s".to_vec(),
+                descriptor: b"LTestIface;".to_vec(),
+                value_type: ValueType::Reference(iface),
+                constant_value: None,
+                access_flags: 0x0009,
+                is_static: true,
+                slot: 0,
+            }],
+        ),
+        (
+            vec![
+                m(
+                    b"callTake",
+                    b"()I",
+                    vec![],
+                    ReturnType::Int,
+                    vec![Op::LoadReference(0), Op::Call(1), Op::ReturnInt],
+                ),
+                m(
+                    b"takeI",
+                    b"(LTestIface;)I",
+                    vec![ValueType::Reference(iface)],
+                    ReturnType::Int,
+                    vec![Op::Push(7), Op::ReturnInt],
+                ),
+            ],
+            vec![],
+        ),
+    ];
+
+    for (idx, (methods, fields)) in cases.into_iter().enumerate() {
+        let program = IntProgram {
+            methods,
+            entry: 0,
+            entries: vec![0],
+            fields,
+            call_sites: Vec::new(),
+            class_environment: make_env(),
+            string_literals: Vec::new(),
+        };
+        let (mut fast, mut slow) = (IntMachine::new(program.clone()), IntMachine::new(program));
+        for vm in [&mut fast, &mut slow] {
+            let obj = vm.allocate_object(foo).unwrap();
+            heap_object_mut(&mut vm.objects, obj)
+                .unwrap()
+                .construction_complete = true;
+            vm.incomplete_clean = true;
+            vm.incomplete_scan_from = vm.next_object_id;
+            vm.thread_stack
+                .store_local(&vm.frames[0], 0, Value::Object(obj))
+                .unwrap();
+            if idx == 0 {
+                let base = vm.frames[0].sp;
+                vm.frames.push(IntFrame {
+                    method: 1,
+                    position: 0,
+                    call_site_pc: Some(0),
+                    invocation_receiver: None,
+                    constructor_super_initialized: false,
+                    base_slot: base,
+                    stack_base: base + 1,
+                    sp: base + 1,
+                });
+                vm.thread_stack.ensure_len(base + 3).unwrap();
+                vm.thread_stack
+                    .write_slot(base, Value::Object(obj))
+                    .unwrap();
+            }
+        }
+        let run = |vm: &mut IntMachine, hot: bool| {
+            for _ in 0..16 {
+                let frame = vm.frames.last().unwrap();
+                if hot && vm.can_enter_hot_burst(frame) && vm.run_hot_burst(8, 0, None) > 0 {
+                    continue;
+                }
+                match vm.step() {
+                    Step::Failed(e) => return Some(e),
+                    _ if vm.outcome == MachineOutcome::Running => {}
+                    _ => return None,
+                }
+            }
+            None
+        };
+        assert_eq!(
+            run(&mut fast, true),
+            Some(ExecutionError::UnsupportedClassOperation),
+            "fast case {idx}"
+        );
+        assert_eq!(
+            run(&mut slow, false),
+            Some(ExecutionError::UnsupportedClassOperation),
+            "slow case {idx}"
+        );
+    }
+}

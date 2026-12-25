@@ -618,6 +618,21 @@ impl<'a> Lowerer<'a> {
                 1
             }
             Op::ReturnInt | Op::ReturnFloat | Op::ReturnReference => {
+                if op == Op::ReturnReference {
+                    let needs_interface_check = matches!(
+                        self.method.return_type,
+                        crate::execution::vm::ReturnType::Reference(expected)
+                            if self
+                                .program
+                                .class_environment
+                                .class(expected)
+                                .is_some_and(|c| c.is_interface)
+                    );
+                    if needs_interface_check {
+                        self.emit_fallback(pc);
+                        return 1;
+                    }
+                }
                 let kind = match op {
                     Op::ReturnInt => SlotKind::Int,
                     Op::ReturnFloat => SlotKind::Float,

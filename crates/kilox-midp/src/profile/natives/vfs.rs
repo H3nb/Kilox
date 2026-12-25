@@ -101,9 +101,11 @@ fn local_string(
     if val == Value::Null {
         return Err(NativeFault::Guest(ClassId::NullPointerException));
     }
-    Ok(String::from_utf16_lossy(native_api::string_units(
-        machine, val,
-    )?))
+    let units = native_api::string_units(machine, val)?;
+    if units.len() > MAX_VFS_URL_BYTES {
+        return Err(NativeFault::Guest(ClassId::IllegalArgumentException));
+    }
+    Ok(String::from_utf16_lossy(units))
 }
 
 fn local_int(machine: &IntMachine, frame_index: usize, slot: usize) -> Result<i32, NativeFault> {
@@ -154,7 +156,7 @@ fn connection_not_found(machine: &IntMachine) -> ClassId {
         machine,
         b"javax/microedition/io/ConnectionNotFoundException",
     )
-    .unwrap_or(ClassId::User(u16::MAX))
+    .unwrap_or(ClassId::IoException)
 }
 
 const FILE_CONN_CLASS: &[u8] = b"javax/microedition/io/file/KiloxFileConnection";

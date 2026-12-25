@@ -10,11 +10,47 @@ use super::vm_wire::{
 };
 use super::StagedSchedulerSnapshot;
 use crate::execution::vm::{
-    class_init, heap_object, next_host_object_scope, ClassId, ExecutionError, HostBindingState,
-    MonitorRecord, ObjectBody, ProfileSnapshotSection, SchedulerBlock, SchedulerContext,
-    SchedulerMachine, SnapshotStageContext, MAX_THREADS,
+    class_init, heap, heap_object, next_host_object_scope, ClassId, ExecutionError,
+    HostBindingState, IntFrame, MonitorRecord, ObjectBody, ObjectId, ProfileSnapshotSection,
+    SchedulerBlock, SchedulerContext, SchedulerMachine, SlotTag, SnapshotStageContext, ThreadStack,
+    Value, ValueType, MAX_THREADS,
 };
 use crate::snapshot::{Decoder, SnapshotError};
+
+fn validate_stack_object_refs(
+    frames: &[IntFrame],
+    stack: &ThreadStack,
+    objects: &heap::ObjectHeap,
+) -> Result<(), SnapshotError> {
+    for frame in frames {
+        if let Some(id) = frame.invocation_receiver {
+            if heap_object(objects, id).is_none() {
+                return Err(SnapshotError::InvalidState);
+            }
+        }
+        for abs in frame.base_slot..frame.sp {
+            let tag = stack.tags[abs];
+            if (tag == SlotTag::Object as u8 || tag == SlotTag::UninitializedObject as u8)
+                && heap_object(objects, ObjectId(stack.vals[abs])).is_none()
+            {
+                return Err(SnapshotError::InvalidState);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn value_matches_field_type(value: Value, expected: ValueType, objects: &heap::ObjectHeap) -> bool {
+    match (expected, value) {
+        (ValueType::Int, Value::Int(_))
+        | (ValueType::Long, Value::Long(_))
+        | (ValueType::Float, Value::Float(_))
+        | (ValueType::Double, Value::Double(_))
+        | (ValueType::Reference(_), Value::Null) => true,
+        (ValueType::Reference(_), Value::Object(id)) => heap_object(objects, id).is_some(),
+        _ => false,
+    }
+}
 
 impl SchedulerMachine {
     /// Decodes and validates the VM payload into a staging object without
@@ -44,6 +80,7 @@ impl SchedulerMachine {
         )?;
 
         let (frames, thread_stack) = read_frames(dec, program)?;
+        validate_stack_object_refs(&frames, &thread_stack, &heap.heap)?;
 
         let expected_literals = self.engine.literal_string_ids.len();
         let literal_count = dec.read_usize(expected_literals)?;
@@ -84,7 +121,25 @@ impl SchedulerMachine {
             .try_reserve_exact(static_count)
             .map_err(|_| SnapshotError::AllocationFailed)?;
         for _ in 0..static_count {
-            static_fields.push(read_value(dec)?);
+            let value = read_value(dec)?;
+            match value {
+                Value::UninitializedObject(_) => return Err(SnapshotError::InvalidState),
+                Value::Object(id) if heap_object(&heap.heap, id).is_none() => {
+                    return Err(SnapshotError::InvalidState);
+                }
+                _ => {}
+            }
+            static_fields.push(value);
+        }
+        for field in &program.fields {
+            if field.is_static {
+                let Some(&val) = static_fields.get(field.slot) else {
+                    return Err(SnapshotError::InvalidState);
+                };
+                if !value_matches_field_type(val, field.value_type, &heap.heap) {
+                    return Err(SnapshotError::InvalidState);
+                }
+            }
         }
 
         let init_count = dec.read_usize(program.class_environment.initializers.len())?;
@@ -173,8 +228,19 @@ impl SchedulerMachine {
                 return Err(SnapshotError::InvalidState);
             }
             let guest_thread = read_opt_object_id(dec)?;
+            if let Some(id) = guest_thread {
+                if heap_object(&heap.heap, id).is_none() {
+                    return Err(SnapshotError::InvalidState);
+                }
+            }
             let implicit_thread = read_opt_object_id(dec)?;
+            if let Some(id) = implicit_thread {
+                if heap_object(&heap.heap, id).is_none() {
+                    return Err(SnapshotError::InvalidState);
+                }
+            }
             let (ctx_frames, ctx_thread_stack) = read_frames(dec, program)?;
+            validate_stack_object_refs(&ctx_frames, &ctx_thread_stack, &heap.heap)?;
             let blocked = read_scheduler_block(dec)?;
             if matches!(blocked, Some(SchedulerBlock::ClassInitialization(_))) {
                 has_class_init_waiters = true;
@@ -206,7 +272,12 @@ impl SchedulerMachine {
             .map_err(|_| SnapshotError::AllocationFailed)?;
         for _ in 0..occupied_monitors {
             let slot_index = dec.read_usize(heap.heap.len())?;
-            if slot_index >= heap.heap.len() || monitors[slot_index].is_some() {
+            if slot_index >= heap.heap.len()
+                || monitors[slot_index].is_some()
+                || active_monitors
+                    .last()
+                    .is_some_and(|&prev| slot_index <= prev)
+            {
                 return Err(SnapshotError::InvalidState);
             }
             let owner_thread = if dec.read_bool()? {

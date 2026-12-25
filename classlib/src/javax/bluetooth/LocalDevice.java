@@ -15,7 +15,7 @@ public class LocalDevice {
     }
 
     public static LocalDevice getLocalDevice() throws BluetoothStateException {
-        return INSTANCE;
+        throw new BluetoothStateException("Bluetooth not supported");
     }
 
     public static boolean isPowerOn() {
@@ -44,9 +44,6 @@ public class LocalDevice {
     }
 
     public static String getProperty(String property) {
-        if ("bluetooth.api.version".equals(property)) {
-            return "1.1";
-        }
         return null;
     }
 

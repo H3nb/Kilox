@@ -325,20 +325,24 @@ unsafe extern "C" fn audio(data: *const i16, frames: usize) -> usize {
     frames
 }
 
-extern "C" fn audio_sample(_: i16, _: i16) {
+#[allow(unsafe_code)]
+unsafe extern "C" fn audio_sample(_: i16, _: i16) {
     FRONTEND.with_borrow_mut(|frontend| frontend.scalar_samples += 1);
 }
 
-extern "C" fn mock_rumble_state(_port: c_uint, effect: c_int, strength: u16) -> bool {
+#[allow(unsafe_code)]
+unsafe extern "C" fn mock_rumble_state(_port: c_uint, effect: c_int, strength: u16) -> bool {
     FRONTEND.with_borrow_mut(|frontend| frontend.rumble_events.push((effect, strength)));
     true
 }
 
-extern "C" fn input_poll() {
+#[allow(unsafe_code)]
+unsafe extern "C" fn input_poll() {
     FRONTEND.with_borrow_mut(|frontend| frontend.polls += 1);
 }
 
-extern "C" fn input_state(port: c_uint, device: c_uint, index: c_uint, id: c_uint) -> i16 {
+#[allow(unsafe_code)]
+unsafe extern "C" fn input_state(port: c_uint, device: c_uint, index: c_uint, id: c_uint) -> i16 {
     let (exercise_input, right_stick_r3_mode, toggle_r2_polls, multitouch_mode, polls) = FRONTEND
         .with_borrow(|frontend| {
             (

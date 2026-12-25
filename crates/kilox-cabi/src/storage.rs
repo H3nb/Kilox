@@ -51,12 +51,11 @@ pub(super) unsafe extern "C" fn kilox_blob_view(
     len: *mut usize,
 ) -> u32 {
     guard(|| {
-        range(blob, 1)?;
         range(data, 1)?;
         range(len, 1)?;
-        // SAFETY: host retains the blob throughout all reads of this allocation.
+        // SAFETY: host retains the live, unpoisoned blob throughout all reads of this allocation.
         unsafe {
-            let bytes = (*blob).value.as_slice();
+            let bytes = Blob::view(blob)?.as_slice();
             data.write(bytes.as_ptr());
             len.write(bytes.len());
         }

@@ -38,8 +38,12 @@ pub(super) unsafe extern "C" fn kilox_audio_pull(
         if let Err(code) = range(pcm, samples) {
             return code.code;
         }
-        // SAFETY: caller lends exactly this many writable initialized samples.
-        unsafe { std::slice::from_raw_parts_mut(pcm, samples) }
+        // SAFETY: caller lends `samples` writable (possibly uninitialized on native OS
+        // audio callbacks) i16 elements; zero-initializing first guarantees valid `&mut [i16]`.
+        unsafe {
+            std::ptr::write_bytes(pcm, 0, samples);
+            std::slice::from_raw_parts_mut(pcm, samples)
+        }
     };
     // SAFETY: the device owns this live handle for the duration of the callback.
     let result = unsafe {

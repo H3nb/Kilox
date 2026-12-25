@@ -101,6 +101,8 @@ const BINDINGS: &[(c_uint, i32)] = &[
     (RETROK_EQUALS, b'#' as i32),
 ];
 
+const _: () = assert!(BINDINGS.len() <= 64);
+
 // Lock-free bitmask of currently held `BINDINGS` indices. Using an atomic mask
 // guarantees the C keyboard callback can never deadlock with `CORE.try_lock()`
 // even if a frontend fires keyboard callbacks synchronously during input_poll().

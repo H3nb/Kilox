@@ -152,6 +152,19 @@ pub(in crate::profile::natives) fn schedule_gesture_timer(
     machine: &mut IntMachine,
     frame_index: usize,
 ) -> Result<Option<Value>, NativeFault> {
+    if let Some(caller_frame) = frame_index
+        .checked_sub(1)
+        .and_then(|idx| machine.frames.get(idx))
+    {
+        let caller_owner = machine.program.methods[caller_frame.method].owner;
+        if machine
+            .program
+            .class_environment
+            .is_guest_class(caller_owner)
+        {
+            return Err(NativeFault::Guest(ClassId::SecurityException));
+        }
+    }
     let deadline_ms = match machine.frame_local(frame_index, 0) {
         Some(Value::Long(ms)) => ms,
         _ => return Ok(None),

@@ -15,7 +15,7 @@ const RUMBLE_STRONG: c_int = 0;
 const RUMBLE_WEAK: c_int = 1;
 const MAX_VIBRA_FRAMES: u32 = FRAME_RATE * 10;
 
-pub(crate) type SetRumbleState = extern "C" fn(c_uint, c_int, u16) -> bool;
+pub(crate) type SetRumbleState = unsafe extern "C" fn(c_uint, c_int, u16) -> bool;
 
 #[repr(C)]
 pub(crate) struct RumbleInterface {
@@ -118,13 +118,17 @@ impl RumbleController {
         self.apply(set_rumble, 0);
     }
 
+    #[allow(unsafe_code)]
     fn apply(&mut self, set_rumble: Option<SetRumbleState>, strength: u16) {
         if strength == self.last_sent {
             return;
         }
         if let Some(callback) = set_rumble {
-            let _ = callback(0, RUMBLE_STRONG, strength);
-            let _ = callback(0, RUMBLE_WEAK, strength / 2);
+            // SAFETY: Frontend supplied a live rumble callback via GET_RUMBLE_INTERFACE.
+            unsafe {
+                let _ = callback(0, RUMBLE_STRONG, strength);
+                let _ = callback(0, RUMBLE_WEAK, strength / 2);
+            }
         }
         self.last_sent = strength;
     }
@@ -152,7 +156,8 @@ mod tests {
         static CALLS: RefCell<Vec<(c_int, u16)>> = const { RefCell::new(Vec::new()) };
     }
 
-    extern "C" fn mock_rumble(_port: c_uint, effect: c_int, strength: u16) -> bool {
+    #[allow(unsafe_code)]
+    unsafe extern "C" fn mock_rumble(_port: c_uint, effect: c_int, strength: u16) -> bool {
         CALLS.with_borrow_mut(|calls| calls.push((effect, strength)));
         true
     }

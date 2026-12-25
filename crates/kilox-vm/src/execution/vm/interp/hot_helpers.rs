@@ -423,6 +423,8 @@ pub(super) fn try_array_copy_fast(
     dst_id: ObjectId,
     destination_offset: i32,
     length: i32,
+    check_incomplete: bool,
+    clean: &mut bool,
 ) -> bool {
     if source_offset < 0 || destination_offset < 0 || length < 0 {
         return false;
@@ -436,6 +438,9 @@ pub(super) fn try_array_copy_fast(
     let src_class = objects[src_idx].class;
     if src_class != objects[dst_idx].class || !is_array_class(src_class) {
         return false;
+    }
+    if check_incomplete && matches!(objects[dst_idx].body, ObjectBody::ReferenceArray(_)) {
+        *clean = false;
     }
     let Some(src_len) = objects[src_idx].array_len() else {
         return false;

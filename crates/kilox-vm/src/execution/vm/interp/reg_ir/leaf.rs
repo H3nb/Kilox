@@ -93,6 +93,18 @@ fn detect_static_leaf_pattern(program: &IntProgram, method: &MethodProgram) -> L
             if !field.is_static || !ret_matches || program.profile_static_text(field).is_some() {
                 return LeafPattern::None;
             }
+            if let (ReturnType::Reference(expected), ValueType::Reference(actual)) =
+                (method.return_type, field.value_type)
+            {
+                if program
+                    .class_environment
+                    .class(expected)
+                    .is_some_and(|c| c.is_interface)
+                    && !program.class_environment.is_assignable(actual, expected)
+                {
+                    return LeafPattern::None;
+                }
+            }
             let Ok(slot) = u16::try_from(field.slot) else {
                 return LeafPattern::None;
             };
@@ -207,7 +219,20 @@ pub(super) fn detect_leaf_pattern(
             if let Some((slot, owner_class)) =
                 fast_user_field_slot(program, method.owner, fid, sym_owner, None)
             {
-                let kind = FieldStorageKind::from_value_type(program.fields[fid].value_type);
+                let field_type = program.fields[fid].value_type;
+                if let (ReturnType::Reference(expected), ValueType::Reference(actual)) =
+                    (method.return_type, field_type)
+                {
+                    if program
+                        .class_environment
+                        .class(expected)
+                        .is_some_and(|c| c.is_interface)
+                        && !program.class_environment.is_assignable(actual, expected)
+                    {
+                        return LeafPattern::None;
+                    }
+                }
+                let kind = FieldStorageKind::from_value_type(field_type);
                 return LeafPattern::GetField {
                     slot,
                     owner_class,

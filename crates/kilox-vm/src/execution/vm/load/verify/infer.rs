@@ -39,7 +39,21 @@ impl MethodProgram {
         let mut states = vec![None::<FrameShape>; instructions.len()];
         states[0] = Some(entry);
         let mut pending = VecDeque::from([0]);
+        let mut in_queue = vec![false; instructions.len()];
+        if !in_queue.is_empty() {
+            in_queue[0] = true;
+        }
+        let max_steps = instructions.len().saturating_mul(64).max(4_096);
+        let mut steps = 0usize;
         while let Some(index) = pending.pop_front() {
+            in_queue[index] = false;
+            steps += 1;
+            if steps > max_steps {
+                return Err(error(
+                    instructions[index].pc,
+                    PrepareErrorKind::UnsupportedMethod("verification worklist limit exceeded"),
+                ));
+            }
             let instruction = &instructions[index];
             let mut out = states[index]
                 .as_ref()
@@ -64,6 +78,7 @@ impl MethodProgram {
                 successors,
                 &mut states,
                 &mut pending,
+                &mut in_queue,
                 environment,
             )?;
         }
@@ -497,6 +512,7 @@ impl MethodProgram {
         successors: Vec<usize>,
         states: &mut [Option<FrameShape>],
         pending: &mut VecDeque<usize>,
+        in_queue: &mut [bool],
         environment: &ClassEnvironment,
     ) -> Result<(), PrepareError> {
         let instructions = &self.instructions;
@@ -542,7 +558,15 @@ impl MethodProgram {
             if successor >= instructions.len() {
                 return Err(error(instruction.pc, PrepareErrorKind::MissingReturn));
             }
-            merge_successor_state(instructions, states, pending, successor, out, environment)?;
+            merge_successor_state(
+                instructions,
+                states,
+                pending,
+                in_queue,
+                successor,
+                out,
+                environment,
+            )?;
         }
         for (successor, catch_class) in covered_handlers {
             let mut handler_state = exception_state
@@ -573,6 +597,7 @@ impl MethodProgram {
                 instructions,
                 states,
                 pending,
+                in_queue,
                 successor,
                 &handler_state,
                 environment,

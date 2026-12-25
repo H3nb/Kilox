@@ -313,7 +313,10 @@ impl IntMachine {
                     values.copy_within(source_offset..source_end, destination_offset)
                 }
                 ObjectBody::ReferenceArray(values) => {
-                    values.copy_within(source_offset..source_end, destination_offset)
+                    values.copy_within(source_offset..source_end, destination_offset);
+                    if self.incomplete_scan_from < self.next_object_id {
+                        self.incomplete_clean = false;
+                    }
                 }
                 _ => unreachable!("validated arraycopy kind"),
             }
@@ -341,6 +344,10 @@ impl IntMachine {
             };
             let (source, destination) =
                 distinct_objects_mut(&mut self.objects, source_index, destination_index);
+            let copied_refs = matches!(
+                (&source.body, &destination.body),
+                (ObjectBody::ReferenceArray(_), ObjectBody::ReferenceArray(_))
+            );
             match (&source.body, &mut destination.body) {
                 (ObjectBody::IntArray(from), ObjectBody::IntArray(to)) => to
                     [destination_offset..destination_end]
@@ -370,6 +377,9 @@ impl IntMachine {
                     [destination_offset..destination_offset + prefix]
                     .copy_from_slice(&from[source_offset..source_offset + prefix]),
                 _ => unreachable!("validated matching arraycopy kinds"),
+            }
+            if copied_refs && self.incomplete_scan_from < self.next_object_id {
+                self.incomplete_clean = false;
             }
             if prefix != length {
                 return Err(NativeFault::Guest(ClassId::ArrayStoreException));

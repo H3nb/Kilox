@@ -223,9 +223,9 @@ fn parse_id3v2(bytes: &[u8], map: &mut BTreeMap<String, String>) {
         let ext_size = if version == 4 {
             synchsafe_u32([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]).unwrap_or(0)
         } else {
-            u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]])
-                as usize
-                + 4
+            (u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]])
+                as usize)
+                .saturating_add(4)
         };
         pos = pos.saturating_add(ext_size).min(tag_end);
     }

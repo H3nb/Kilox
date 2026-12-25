@@ -87,7 +87,7 @@ fn build_https_request(
         return Err(NativeFault::Guest(ClassId::IllegalArgumentException));
     }
     let headers_raw = read_optional_guest_string(machine, frame_index, 2, MAX_REQ_HEADERS_BYTES)?;
-    let headers = parse_request_headers(&headers_raw);
+    let headers = parse_request_headers(&headers_raw)?;
     let body = read_request_body(machine, frame_index, 3, 4)?;
     Ok(HttpRequest {
         method,
@@ -193,52 +193,75 @@ fn cancel_async(
 }
 
 fn encode_response_envelope(response: &HttpResponse) -> Result<Vec<u8>, NativeFault> {
+    let max_total = MAX_RESPONSE_BYTES + MAX_ENVELOPE_OVERHEAD;
     let mut out = Vec::new();
     let status_code = response.status_code.map_or(-1i32, i32::from);
-    out.extend_from_slice(&status_code.to_be_bytes());
-    push_str(&mut out, response.status_message.as_deref().unwrap_or(""));
+    push_bytes(&mut out, &status_code.to_be_bytes(), max_total)?;
+    push_str(
+        &mut out,
+        response.status_message.as_deref().unwrap_or(""),
+        max_total,
+    )?;
 
     let header_count = response.headers.len().min(MAX_RESPONSE_HEADERS);
-    out.extend_from_slice(&(header_count as u32).to_be_bytes());
+    push_bytes(&mut out, &(header_count as u32).to_be_bytes(), max_total)?;
     for (name, value) in response.headers.iter().take(header_count) {
-        push_str(&mut out, name);
-        push_str(&mut out, value);
+        push_str(&mut out, name, max_total)?;
+        push_str(&mut out, value, max_total)?;
     }
 
     if let Some(sec) = &response.security {
-        out.push(1);
-        push_str(&mut out, &sec.protocol_name);
-        push_str(&mut out, &sec.protocol_version);
-        push_str(&mut out, &sec.cipher_suite);
+        push_bytes(&mut out, &[1], max_total)?;
+        push_str(&mut out, &sec.protocol_name, max_total)?;
+        push_str(&mut out, &sec.protocol_version, max_total)?;
+        push_str(&mut out, &sec.cipher_suite, max_total)?;
     } else {
-        out.push(0);
+        push_bytes(&mut out, &[0], max_total)?;
     }
 
-    out.extend_from_slice(&(response.body.len() as u32).to_be_bytes());
-    if out.len().saturating_add(response.body.len()) > MAX_RESPONSE_BYTES + MAX_ENVELOPE_OVERHEAD {
-        return Err(NativeFault::Guest(ClassId::IoException));
-    }
-    out.extend_from_slice(&response.body);
+    let body_len =
+        u32::try_from(response.body.len()).map_err(|_| NativeFault::Guest(ClassId::IoException))?;
+    push_bytes(&mut out, &body_len.to_be_bytes(), max_total)?;
+    push_bytes(&mut out, &response.body, max_total)?;
     Ok(out)
 }
 
-fn push_str(out: &mut Vec<u8>, s: &str) {
-    let bytes = s.as_bytes();
-    out.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+fn push_bytes(out: &mut Vec<u8>, bytes: &[u8], max_total: usize) -> Result<(), NativeFault> {
+    if out.len().saturating_add(bytes.len()) > max_total {
+        return Err(NativeFault::Guest(ClassId::IoException));
+    }
+    out.try_reserve(bytes.len())
+        .map_err(|_| ExecutionError::AllocationFailed)?;
     out.extend_from_slice(bytes);
+    Ok(())
 }
 
-fn parse_request_headers(raw: &str) -> Vec<(String, String)> {
+fn push_str(out: &mut Vec<u8>, s: &str, max_total: usize) -> Result<(), NativeFault> {
+    let bytes = s.as_bytes();
+    let len = u32::try_from(bytes.len()).map_err(|_| NativeFault::Guest(ClassId::IoException))?;
+    push_bytes(out, &len.to_be_bytes(), max_total)?;
+    push_bytes(out, bytes, max_total)
+}
+
+fn parse_request_headers(raw: &str) -> Result<Vec<(String, String)>, NativeFault> {
     let mut headers = Vec::new();
     for line in raw.split('\n') {
         if line.is_empty() {
             continue;
         }
         if let Some((name, value)) = line.split_once('\t') {
+            let bad_key = name.is_empty()
+                || name
+                    .bytes()
+                    .any(|b| b <= 0x20 || b == 0x7f || matches!(b, b'\r' | b'\n' | b'\0' | b':'));
+            let bad_val = value.bytes().any(|b| matches!(b, b'\r' | b'\n' | b'\0'));
+            if bad_key || bad_val {
+                return Err(NativeFault::Guest(ClassId::IllegalArgumentException));
+            }
             headers.push((name.to_owned(), value.to_owned()));
         }
     }
-    headers
+    Ok(headers)
 }
 
 fn read_guest_string(
@@ -309,8 +332,54 @@ fn read_request_body(
 }
 
 fn is_https_url(url: &str) -> bool {
-    url.get(..8)
-        .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
+    let Some(rest) = url
+        .get(..8)
+        .filter(|p| p.eq_ignore_ascii_case("https://"))
+        .map(|_| &url[8..])
+    else {
+        return false;
+    };
+    if url
+        .bytes()
+        .any(|b| b <= 0x20 || b == 0x7f || matches!(b, b'\r' | b'\n' | b'\0'))
+    {
+        return false;
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    let (host, port) = if let Some(after_open) = authority.strip_prefix('[') {
+        let Some((ipv6, tail)) = after_open.split_once(']') else {
+            return false;
+        };
+        let port = match tail {
+            "" => None,
+            t => {
+                let Some(p) = t.strip_prefix(':') else {
+                    return false;
+                };
+                Some(p)
+            }
+        };
+        (ipv6, port)
+    } else if let Some((h, p)) = authority.rsplit_once(':') {
+        (h, Some(p))
+    } else {
+        (authority, None)
+    };
+    if host.is_empty() {
+        return false;
+    }
+    if let Some(p) = port {
+        if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+        if p.parse::<u16>().is_err() {
+            return false;
+        }
+    }
+    true
 }
 
 fn map_http_error(err: HttpTransportError) -> NativeFault {
@@ -325,7 +394,7 @@ fn connection_not_found(machine: &IntMachine) -> ClassId {
         machine,
         b"javax/microedition/io/ConnectionNotFoundException",
     )
-    .unwrap_or(ClassId::User(u16::MAX))
+    .unwrap_or(ClassId::IoException)
 }
 
 #[cfg(test)]
@@ -340,7 +409,13 @@ mod tests {
         assert!(!is_https_url("http://example.test/"));
         assert!(!is_https_url("ssl://example.test:443"));
 
-        let parsed = parse_request_headers("Accept\ttext/html\nX-Test\t1\n");
+        assert!(!is_https_url("https://"));
+        assert!(!is_https_url("https://example.test/a\r\nX-Injected: 1"));
+        assert!(!is_https_url("https://example.test:99999/"));
+
+        let parsed = parse_request_headers("Accept\ttext/html\nX-Test\t1\n").unwrap();
+        assert!(parse_request_headers("X-Bad\tval\r\nInjected: 1\n").is_err());
+        assert!(parse_request_headers("Bad:Key\tval\n").is_err());
         assert_eq!(
             parsed,
             vec![

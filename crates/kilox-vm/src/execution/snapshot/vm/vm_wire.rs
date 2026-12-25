@@ -69,6 +69,9 @@ pub(super) fn read_frames(
             return Err(SnapshotError::InvalidState);
         };
         let position = dec.read_usize(method_program.instructions.len())?;
+        if position >= method_program.instructions.len() {
+            return Err(SnapshotError::InvalidState);
+        }
         let caller_code_limit = frames
             .last()
             .and_then(|caller: &IntFrame| program.methods.get(caller.method))
@@ -524,6 +527,9 @@ pub(crate) fn read_scheduler_failure(
 ) -> Result<SchedulerFailure, SnapshotError> {
     let thread_id = dec.read_u64()?;
     let method_id = dec.read_usize(program.methods.len())?;
+    if method_id >= program.methods.len() {
+        return Err(SnapshotError::InvalidState);
+    }
     let pc = dec.read_usize(usize::MAX)?;
     let reason = read_execution_error(dec)?;
     Ok(SchedulerFailure {

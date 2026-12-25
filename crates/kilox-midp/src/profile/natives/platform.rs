@@ -86,10 +86,17 @@ fn invoke_tone_set_sequence(
     let Some(Value::Object(seq_id)) = machine.frame_local(frame_index, 1) else {
         return Err(NativeFault::Guest(ClassId::IllegalArgumentException));
     };
-    let sequence = machine
+    let raw = machine
         .byte_array(seq_id)
-        .ok_or(ExecutionError::InvalidHeapState)?
-        .to_vec();
+        .ok_or(ExecutionError::InvalidHeapState)?;
+    if raw.len() > 64 * 1024 {
+        return Err(NativeFault::Guest(ClassId::IllegalArgumentException));
+    }
+    let mut sequence = Vec::new();
+    sequence
+        .try_reserve_exact(raw.len())
+        .map_err(|_| ExecutionError::AllocationFailed)?;
+    sequence.extend_from_slice(raw);
     machine
         .set_tone_sequence(player_id, &sequence)
         .map_err(map_media_fault)?;

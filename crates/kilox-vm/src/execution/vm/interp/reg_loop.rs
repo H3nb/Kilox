@@ -538,7 +538,7 @@ impl IntMachine {
                         );
                     }
                     RegOp::ArrayCopyFast { base: b } => {
-                        step_store!(weight, exec_array_copy_inline(b))
+                        step_obj!(weight, exec_array_copy_inline(b))
                     }
                     RegOp::GetField {
                         dst,
@@ -705,7 +705,8 @@ impl IntMachine {
                     }
                     RegOp::ReturnWord { src } => {
                         let (s, t) = (src as usize, tags[src as usize]);
-                        if current > 0 && matches!(t, 1 | 4 | 6 | 7 | 8) {
+                        // Never accept tag 8 (UninitializedObject) on the fast return path.
+                        if current > 0 && matches!(t, 1 | 4 | 6 | 7) {
                             let val = Some(HotReturnVal::word(vals[s], t));
                             if let Some(act) =
                                 return_action(return_kind, has_monitor_ctx, val, weight)

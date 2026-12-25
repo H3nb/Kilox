@@ -4,6 +4,7 @@ use std::ffi::CStr;
 use std::fmt;
 use std::fs::File;
 use std::io::Read;
+use std::mem::MaybeUninit;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use kilox_ffi::{EngineConfig, FfiError, KiloxEngine};
@@ -64,7 +65,9 @@ impl From<FfiError> for LoadError {
 pub(crate) unsafe fn read(info: &GameInfo) -> Result<Vec<u8>, LoadError> {
     let limit = EngineConfig::default().limits.archive.archive_bytes;
     if !info.data.is_null() && info.size != 0 {
-        if info.size > limit.min(isize::MAX as usize) {
+        if info.size > limit.min(isize::MAX as usize)
+            || info.data.addr().checked_add(info.size).is_none()
+        {
             return Err(LoadError::ContentTooLarge);
         }
         // SAFETY: Libretro supplies readable bytes during load. The size was
@@ -270,7 +273,7 @@ impl Game {
         Ok(payload.len().saturating_add(4))
     }
 
-    pub(crate) fn serialize_into(&mut self, dst: &mut [u8]) -> Result<bool, FfiError> {
+    pub(crate) fn serialize_into(&mut self, dst: &mut [MaybeUninit<u8>]) -> Result<bool, FfiError> {
         if self.failed {
             return Ok(false);
         }
@@ -284,9 +287,13 @@ impl Game {
         if dst.len() < total {
             return Ok(false);
         }
-        dst[..4].copy_from_slice(&payload_len.to_le_bytes());
-        dst[4..total].copy_from_slice(payload);
-        dst[total..].fill(0);
+        for (slot, byte) in dst[..4].iter_mut().zip(payload_len.to_le_bytes()) {
+            slot.write(byte);
+        }
+        for (slot, &byte) in dst[4..total].iter_mut().zip(payload) {
+            slot.write(byte);
+        }
+        dst[total..].fill(MaybeUninit::new(0));
         Ok(true)
     }
 

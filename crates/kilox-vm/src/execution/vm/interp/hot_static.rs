@@ -7,8 +7,8 @@ use std::sync::OnceLock;
 use super::hot_helpers::HotMonitorContext;
 use super::reg_ir::{self, CompiledMethod, FastReturnKind, LeafPattern, NO_INIT_CLASS};
 use super::{
-    encode_int_field, encode_long_field, encode_slot_value, ExecutionError, IntMachine, IntProgram,
-    ObjectId, SlotTag, Value,
+    encode_int_field, encode_long_field, encode_slot_value, runtime_value_assignable, ClassId,
+    ExecutionError, IntMachine, IntProgram, ObjectId, SlotTag, Value, ValueType,
 };
 
 /// Unboxed raw return payload carried across `FrameAction::Return*` so hot
@@ -174,6 +174,51 @@ impl IntMachine {
         target: usize,
         arg_slots: usize,
     ) -> bool {
+        let callee = &self.program.methods[target];
+        if callee
+            .parameters
+            .iter()
+            .any(|p| matches!(p, ValueType::Reference(_)))
+        {
+            let caller = self.frames[current];
+            let Some(mut cursor) = caller
+                .sp
+                .checked_sub(arg_slots)
+                .filter(|&s| s >= caller.stack_base)
+            else {
+                return false;
+            };
+            for &expected in &callee.parameters {
+                let width = expected.local_slots();
+                if let ValueType::Reference(expected_class) = expected {
+                    let tag = self.thread_stack.tags[cursor];
+                    if expected_class == ClassId::Object {
+                        if tag != SlotTag::Null as u8
+                            && (tag != SlotTag::Object as u8
+                                || self
+                                    .objects
+                                    .index_of(ObjectId(self.thread_stack.vals[cursor]))
+                                    .is_none())
+                        {
+                            return false;
+                        }
+                    } else {
+                        let Some(v) = self.thread_stack.read_slot(cursor) else {
+                            return false;
+                        };
+                        if !runtime_value_assignable(
+                            v,
+                            expected,
+                            &self.program.class_environment,
+                            &self.objects,
+                        ) {
+                            return false;
+                        }
+                    }
+                }
+                cursor += width;
+            }
+        }
         let call_pc = self.program.methods[method_id].instructions[pos].pc;
         self.push_zero_copy_frame(current, target, arg_slots, None, Some(call_pc))
             .is_ok()

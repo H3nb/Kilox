@@ -56,6 +56,7 @@ fn joining_distinct_wide_local_types_erases_both_slots() {
         constructor_super_initialized: true,
     };
     let mut pending = VecDeque::new();
+    let mut in_queue = [false; 1];
     merge_successor_state(
         &[Instruction {
             pc: 0,
@@ -63,6 +64,7 @@ fn joining_distinct_wide_local_types_erases_both_slots() {
         }],
         &mut states,
         &mut pending,
+        &mut in_queue,
         0,
         &incoming,
         &ClassEnvironment::bootstrap(),

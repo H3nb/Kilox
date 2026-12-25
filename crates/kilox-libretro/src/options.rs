@@ -448,7 +448,11 @@ fn def_v2(
     default_value: &'static CStr,
 ) -> CoreOptionV2Definition {
     let mut values = [CoreOptionValue::EMPTY; NUM_CORE_OPTION_VALUES_MAX];
-    for (slot, &(value, label)) in values.iter_mut().zip(choices.iter()) {
+    // Keep the final slot EMPTY as the required NULL sentinel.
+    for (slot, &(value, label)) in values[..NUM_CORE_OPTION_VALUES_MAX - 1]
+        .iter_mut()
+        .zip(choices.iter())
+    {
         *slot = CoreOptionValue::new(value, label);
     }
     CoreOptionV2Definition {
@@ -528,10 +532,11 @@ fn entry(key: &CStr, value: &CStr) -> Variable {
 #[allow(unsafe_code)]
 pub(crate) fn updated_live(callbacks: Callbacks) -> Option<LiveOptions> {
     let environment = callbacks.environment?;
-    let mut changed = false;
-    // SAFETY: GET_VARIABLE_UPDATE writes one C bool to this live out parameter.
+    let mut changed: u8 = 0;
+    // SAFETY: GET_VARIABLE_UPDATE writes one C bool (1 byte on supported targets)
+    // to this live out parameter. Reading as `u8` avoids UB on non-0/1 values.
     let available = unsafe { environment(GET_VARIABLE_UPDATE, (&raw mut changed).cast()) };
-    (available && changed).then(|| read_live(environment))
+    (available && changed != 0).then(|| read_live(environment))
 }
 
 fn read_live(environment: Environment) -> LiveOptions {

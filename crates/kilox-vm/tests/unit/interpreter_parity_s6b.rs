@@ -602,3 +602,87 @@ fn compact_instance_hot_and_slow_parity_across_all_field_types() {
     assert_eq!(fast.outcome, MachineOutcome::Returned(expected));
     assert_eq!(slow.outcome, MachineOutcome::Returned(expected));
 }
+
+#[test]
+fn snapshot_rejects_position_at_len_class_body_mismatch_and_dangling_refs() {
+    let env = ClassEnvironment::test_environment();
+    let program = IntProgram {
+        methods: vec![
+            synthetic_method(
+                ClassId::User(0),
+                b"entryA",
+                b"()I",
+                true,
+                false,
+                4,
+                2,
+                vec![Op::Push(0), Op::ReturnInt],
+            ),
+            synthetic_method(
+                ClassId::User(0),
+                b"entryB",
+                b"()I",
+                true,
+                false,
+                4,
+                2,
+                vec![Op::Push(0), Op::ReturnInt],
+            ),
+        ],
+        entry: 0,
+        entries: vec![0, 1],
+        fields: Vec::new(),
+        call_sites: Vec::new(),
+        class_environment: env,
+        string_literals: Vec::new(),
+    };
+    let mut machine = SchedulerMachine::new(program.clone()).unwrap();
+    let arr = machine.engine.allocate_array(ClassId::IntArray, 1).unwrap();
+    let ctx = &mut machine.contexts[0];
+    ctx.thread_stack
+        .push_value(&mut ctx.frames[0], Value::Object(arr))
+        .unwrap();
+
+    // 1) Frame position == instructions.len() must be rejected during restore.
+    let mut bad_pos = SchedulerMachine::new(program.clone()).unwrap();
+    bad_pos.contexts[0].frames[0].position = program.methods[0].instructions.len();
+    let wire_bad_pos = bad_pos.save_snapshot().unwrap();
+    let mut restored = SchedulerMachine::new(program.clone()).unwrap();
+    assert_eq!(
+        restored.restore_snapshot(&wire_bad_pos).err(),
+        Some(SnapshotError::InvalidState)
+    );
+
+    // 2) ClassId::IntArray carrying ObjectBody::ByteArray must be rejected.
+    let mut bad_body = SchedulerMachine::new(program.clone()).unwrap();
+    let mismatch = bad_body
+        .engine
+        .allocate_array(ClassId::IntArray, 1)
+        .unwrap();
+    heap_object_mut(&mut bad_body.engine.objects, mismatch)
+        .unwrap()
+        .body = ObjectBody::ByteArray(Box::from([7i8]));
+    let wire_bad_body = bad_body.save_snapshot().unwrap();
+    assert_eq!(
+        restored.restore_snapshot(&wire_bad_body).err(),
+        Some(SnapshotError::InvalidState)
+    );
+
+    // 3) Dangling ObjectId on a thread stack must be rejected.
+    let mut bad_ref = SchedulerMachine::new(program.clone()).unwrap();
+    let bad_ctx = &mut bad_ref.contexts[0];
+    bad_ctx
+        .thread_stack
+        .push_value(&mut bad_ctx.frames[0], Value::Object(ObjectId(999)))
+        .unwrap();
+    let wire_bad_ref = bad_ref.save_snapshot().unwrap();
+    assert_eq!(
+        restored.restore_snapshot(&wire_bad_ref).err(),
+        Some(SnapshotError::InvalidState)
+    );
+
+    // 4) Valid baseline snapshot still restores cleanly.
+    let valid_wire = machine.save_snapshot().unwrap();
+    restored.restore_snapshot(&valid_wire).unwrap();
+    assert_eq!(restored.engine, machine.engine);
+}

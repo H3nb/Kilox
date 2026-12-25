@@ -122,7 +122,11 @@ fn validate_byte_layout(
     let limit = mask_len.map_or(pixels_len, |m| pixels_len.min(m)) as i64;
     if format == BytePixelFormat::Gray1Vertical {
         let bands = (i64::from(height) + 7) >> 3;
-        for band in 0..bands {
+        if bands <= 0 {
+            return Ok(());
+        }
+        // `row_start(band)` is linear in `band`, so its extrema occur at the first and last bands.
+        for band in [0, bands - 1] {
             let row_start = i64::from(layout.offset)
                 .checked_add(
                     band.checked_mul(i64::from(layout.scanlength))
@@ -144,7 +148,13 @@ fn validate_byte_layout(
         BytePixelFormat::Gray4 => 1,
         BytePixelFormat::Gray8 | BytePixelFormat::Rgb332 | BytePixelFormat::Gray1Vertical => 0,
     };
-    for row in 0..i64::from(height) {
+    let rows = i64::from(height);
+    if rows <= 0 {
+        return Ok(());
+    }
+    // `first_pos(row)` is linear in `row`, so checking row 0 and row `height - 1`
+    // covers the exact minimum and maximum accessed byte indices in O(1).
+    for row in [0, rows - 1] {
         let first_pos = i64::from(layout.offset)
             .checked_add(
                 row.checked_mul(i64::from(layout.scanlength))
@@ -349,5 +359,26 @@ fn encode_byte_pixel(
                 ByteMaskDest::Aliased => write_masked(pixels, byte_idx, clear, a << shift),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_byte_layout_rejects_huge_height_in_constant_time() {
+        let layout = RgbLayout {
+            offset: 0,
+            scanlength: 1,
+        };
+        assert_eq!(
+            validate_byte_layout(1, None, layout, 1, i32::MAX, BytePixelFormat::Gray8),
+            Err(GraphicsError::ArrayBounds)
+        );
+        assert_eq!(
+            validate_byte_layout(1, None, layout, 1, i32::MAX, BytePixelFormat::Gray1Vertical),
+            Err(GraphicsError::ArrayBounds)
+        );
     }
 }

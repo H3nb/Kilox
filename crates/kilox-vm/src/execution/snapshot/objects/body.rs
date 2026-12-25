@@ -173,9 +173,27 @@ pub fn write_object_body(
     Ok(())
 }
 
+fn is_special_non_instance_class(class: ClassId) -> bool {
+    matches!(
+        class,
+        ClassId::IntArray
+            | ClassId::ByteArray
+            | ClassId::BooleanArray
+            | ClassId::CharArray
+            | ClassId::ShortArray
+            | ClassId::LongArray
+            | ClassId::FloatArray
+            | ClassId::DoubleArray
+            | ClassId::ObjectArray
+            | ClassId::TypedArray(_)
+            | ClassId::String
+            | ClassId::PackageInputStream
+    )
+}
+
 pub fn read_object_body<'a, F>(
     dec: &mut Decoder<'_>,
-    _class: ClassId,
+    class: ClassId,
     instance_layout: &[usize],
     program_fields: &[FieldProgram],
     limits: MidletHeapLimits,
@@ -185,7 +203,26 @@ pub fn read_object_body<'a, F>(
 where
     F: FnMut(&str, usize) -> Result<Option<Cow<'a, [u8]>>, ExecutionError>,
 {
-    match dec.read_u8()? {
+    let tag = dec.read_u8()?;
+    let class_matches = match tag {
+        0 | 19 => !is_special_non_instance_class(class),
+        1 => class == ClassId::PackageInputStream,
+        2 => class == ClassId::IntArray,
+        3 => class == ClassId::ByteArray,
+        4 => class == ClassId::BooleanArray,
+        5 => class == ClassId::CharArray,
+        6 => class == ClassId::ShortArray,
+        7 => class == ClassId::LongArray,
+        8 => class == ClassId::FloatArray,
+        9 => class == ClassId::DoubleArray,
+        10 => matches!(class, ClassId::ObjectArray | ClassId::TypedArray(_)),
+        11 => class == ClassId::String,
+        _ => return Err(SnapshotError::CorruptData),
+    };
+    if !class_matches {
+        return Err(SnapshotError::InvalidState);
+    }
+    match tag {
         0 => {
             let expected_fields = instance_layout.len();
             let len = dec.read_usize(expected_fields)?;

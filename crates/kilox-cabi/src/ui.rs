@@ -56,10 +56,7 @@ pub(super) unsafe extern "C" fn kilox_engine_ui(
             prefix(screen)?;
             let ui = e.ui_snapshot();
             let fields: Vec<_> = e.text_inputs().collect();
-            let s = &mut *screen;
-            s.commands = ui.commands.len();
-            s.fields = fields.len();
-            s.kind = match ui.kind {
+            let kind = match ui.kind {
                 DisplayableKind::None => 0,
                 DisplayableKind::Canvas => 1,
                 DisplayableKind::Form => 2,
@@ -68,7 +65,6 @@ pub(super) unsafe extern "C" fn kilox_engine_ui(
                 DisplayableKind::TextBox => 5,
                 _ => 6,
             };
-            (s.title, s.title_len) = span(ui.title.as_deref());
             Ui::publish(
                 slot,
                 Snapshot {
@@ -77,6 +73,13 @@ pub(super) unsafe extern "C" fn kilox_engine_ui(
                     fields,
                 },
             );
+            // Borrow string spans only after the snapshot is boxed on the heap.
+            let snap = &(**slot).value;
+            let s = &mut *screen;
+            s.commands = snap.ui.commands.len();
+            s.fields = snap.fields.len();
+            s.kind = kind;
+            (s.title, s.title_len) = span(snap.ui.title.as_deref());
             Ok(())
         })
     }

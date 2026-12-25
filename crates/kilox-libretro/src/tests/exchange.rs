@@ -45,8 +45,14 @@ fn snapshot_exchange() {
             |_, _, _, _| panic!("stale pointer"),
         )
         .unwrap();
-    let mut data = vec![0xaa; game.serialize_size().unwrap() + 32];
-    assert!(game.serialize_into(&mut data).unwrap());
+    let mut data_uninit = vec![MaybeUninit::new(0xaa); game.serialize_size().unwrap() + 32];
+    assert!(game.serialize_into(&mut data_uninit).unwrap());
+    // SAFETY: `serialize_into` returned `true`, which initializes every byte of `data_uninit`.
+    #[allow(unsafe_code)]
+    let data: Vec<u8> = data_uninit
+        .into_iter()
+        .map(|b| unsafe { b.assume_init() })
+        .collect();
     assert_eq!(data, padded);
     let retro = &data[4..4 + ffi.len()];
     engine.load_state(retro).unwrap();

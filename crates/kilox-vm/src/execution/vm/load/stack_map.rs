@@ -120,6 +120,7 @@ pub(super) fn check_verified_frames(
     if !allow_unreachable {
         require_all_reachable(method, states)?;
     }
+    let mut liveness: Option<Vec<[u64; 8]>> = None;
     for declared_frame in declared {
         let Some(inferred) = states.get(declared_frame.position).and_then(Option::as_ref) else {
             if allow_unreachable {
@@ -132,7 +133,7 @@ pub(super) fn check_verified_frames(
                 PrepareErrorKind::UnreachableInstruction,
             ));
         };
-        check_frame(method, declared_frame, inferred, environment)?;
+        check_frame(method, declared_frame, inferred, environment, &mut liveness)?;
     }
     Ok(())
 }
@@ -180,6 +181,7 @@ fn check_frame(
     declared: &Frame,
     inferred: &FrameShape,
     environment: &ClassEnvironment,
+    liveness: &mut Option<Vec<[u64; 8]>>,
 ) -> Result<(), PrepareError> {
     let locals_match = inferred
         .locals
@@ -188,7 +190,14 @@ fn check_frame(
         .enumerate()
         .all(|(slot, (&actual, &expected))| match (actual, expected) {
             (Some(actual), Some(expected)) => matches_type(actual, expected, environment),
-            (Some(_), None) => !is_local_live_from(method, declared.position, slot),
+            (Some(_), None) => {
+                if slot < 512 {
+                    let table = liveness.get_or_insert_with(|| compute_live_locals(method));
+                    !bit_is_set(&table[declared.position], slot)
+                } else {
+                    !is_local_live_from(method, declared.position, slot)
+                }
+            }
             (None, None) => true,
             (None, Some(_)) => false,
         });
@@ -205,6 +214,101 @@ fn check_frame(
         ));
     }
     Ok(())
+}
+
+#[inline]
+fn set_bit(bits: &mut [u64; 8], slot: usize) {
+    if slot < 512 {
+        bits[slot >> 6] |= 1u64 << (slot & 63);
+    }
+}
+
+#[inline]
+fn bit_is_set(bits: &[u64; 8], slot: usize) -> bool {
+    slot < 512 && (bits[slot >> 6] & (1u64 << (slot & 63))) != 0
+}
+
+/// Computes backward dataflow liveness for local slots `0..512` across every
+/// instruction in `method` once, replacing per-(frame, slot) CFG traversals.
+fn compute_live_locals(method: &MethodProgram) -> Vec<[u64; 8]> {
+    let len = method.instructions.len();
+    let mut live_in = vec![[0u64; 8]; len];
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for pos in (0..len).rev() {
+            let instruction = &method.instructions[pos];
+            let mut gen = [0u64; 8];
+            let mut kill = [0u64; 8];
+            match instruction.op {
+                Op::LoadInt(local)
+                | Op::LoadFloat(local)
+                | Op::LoadReference(local)
+                | Op::Increment(local, _) => set_bit(&mut gen, local),
+                Op::LoadLong(local) | Op::LoadDouble(local) => {
+                    set_bit(&mut gen, local);
+                    set_bit(&mut gen, local + 1);
+                }
+                Op::StoreInt(local) | Op::StoreFloat(local) | Op::StoreReference(local) => {
+                    set_bit(&mut kill, local);
+                }
+                Op::StoreLong(local) | Op::StoreDouble(local) => {
+                    set_bit(&mut kill, local);
+                    set_bit(&mut kill, local + 1);
+                }
+                _ => {}
+            }
+            let mut out = [0u64; 8];
+            let merge = |target: usize, dst: &mut [u64; 8]| {
+                if let Some(bits) = live_in.get(target) {
+                    for (d, &s) in dst.iter_mut().zip(bits.iter()) {
+                        *d |= s;
+                    }
+                }
+            };
+            match instruction.op {
+                Op::ReturnInt
+                | Op::ReturnLong
+                | Op::ReturnFloat
+                | Op::ReturnDouble
+                | Op::ReturnReference
+                | Op::ReturnVoid
+                | Op::Throw
+                | Op::LinkageError(_)
+                | Op::DeferredTrap(_) => {}
+                Op::Goto(target) => merge(target, &mut out),
+                Op::CompareBranch(_, target)
+                | Op::ZeroBranch(_, target)
+                | Op::ReferenceCompareBranch(_, target)
+                | Op::NullBranch(_, target) => {
+                    merge(target, &mut out);
+                    merge(pos + 1, &mut out);
+                }
+                Op::Switch(id) => {
+                    for target in method.switches[id].targets() {
+                        merge(target, &mut out);
+                    }
+                }
+                _ => merge(pos + 1, &mut out),
+            }
+            // Any exception transfers control before a local write at `pos` completes.
+            let mut exc = [0u64; 8];
+            for handler in &method.exception_handlers {
+                if instruction.pc >= handler.start_pc && instruction.pc < handler.end_pc {
+                    merge(handler.handler_index, &mut exc);
+                }
+            }
+            let mut next = [0u64; 8];
+            for w in 0..8 {
+                next[w] = gen[w] | exc[w] | (out[w] & !kill[w]);
+            }
+            if next != live_in[pos] {
+                live_in[pos] = next;
+                changed = true;
+            }
+        }
+    }
+    live_in
 }
 
 /// Returns whether `slot` may be read on any reachable path from `start`

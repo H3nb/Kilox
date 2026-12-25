@@ -56,7 +56,7 @@ pub(super) unsafe extern "C" fn kilox_package_inspect(
             Package::publish(slot, pkg);
             let pkg = &(**slot).value;
             let i = &mut *info;
-            i.count = pkg.entries().len() as u32;
+            i.count = u32::try_from(pkg.entries().len()).unwrap_or(u32::MAX);
             (i.name, i.name_len) = span(pkg.name());
             (i.vendor, i.vendor_len) = span(pkg.vendor());
             (i.version, i.version_len) = span(pkg.version());
@@ -109,18 +109,16 @@ pub(super) unsafe extern "C" fn kilox_package_icon(
     // SAFETY: validate slot and ranges before reading. Transfer only owned bytes.
     unsafe {
         report(error, || {
-            guard(|| {
-                let pkg = Package::view(p)?;
-                let slot = empty(out)?;
-                let number = u16::try_from(number).map_err(|_| BAD_ARGUMENT)?;
-                if let Some(icon) = pkg
-                    .read_icon(bytes(jar, len)?, number, max_bytes)
-                    .map_err(classify)?
-                {
-                    Blob::publish(slot, icon);
-                }
-                Ok(())
-            })
+            let pkg = Package::view(p)?;
+            let slot = empty(out)?;
+            let number = u16::try_from(number).map_err(|_| BAD_ARGUMENT)?;
+            if let Some(icon) = pkg
+                .read_icon(bytes(jar, len)?, number, max_bytes)
+                .map_err(classify)?
+            {
+                Blob::publish(slot, icon);
+            }
+            Ok(())
         })
     }
 }

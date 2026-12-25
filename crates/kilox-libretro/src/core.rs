@@ -32,10 +32,12 @@ impl Core {
         }
     }
 
+    #[allow(unsafe_code)]
     pub(super) fn frame(&mut self) {
         let callbacks = self.callbacks;
         if let Some(poll) = callbacks.input_poll {
-            poll();
+            // SAFETY: Frontend supplied a live input_poll callback via retro_set_input_poll.
+            unsafe { poll() };
         }
         let Some(game) = &mut self.game else {
             return;
@@ -48,41 +50,43 @@ impl Core {
             let mut analog = AnalogInput::default();
             let mut pointers = [None; MAX_TOUCH_POINTERS];
             if let Some(state) = callbacks.input_state {
+                // SAFETY: Frontend supplied a live input_state callback via retro_set_input_state.
+                let read = |port, device, index, id| unsafe { state(port, device, index, id) };
                 if matches!(self.device, DEVICE_JOYPAD | DEVICE_ANALOG) {
                     for id in 0..16 {
-                        if state(0, DEVICE_JOYPAD, 0, id) != 0 {
+                        if read(0, DEVICE_JOYPAD, 0, id) != 0 {
                             buttons |= 1 << id;
                         }
                     }
                     analog = AnalogInput {
                         left: StickSample {
-                            x: state(0, DEVICE_ANALOG, ANALOG_LEFT, ANALOG_X),
-                            y: state(0, DEVICE_ANALOG, ANALOG_LEFT, ANALOG_Y),
+                            x: read(0, DEVICE_ANALOG, ANALOG_LEFT, ANALOG_X),
+                            y: read(0, DEVICE_ANALOG, ANALOG_LEFT, ANALOG_Y),
                         },
                         right: StickSample {
-                            x: state(0, DEVICE_ANALOG, ANALOG_RIGHT, ANALOG_X),
-                            y: state(0, DEVICE_ANALOG, ANALOG_RIGHT, ANALOG_Y),
+                            x: read(0, DEVICE_ANALOG, ANALOG_RIGHT, ANALOG_X),
+                            y: read(0, DEVICE_ANALOG, ANALOG_RIGHT, ANALOG_Y),
                         },
                     };
                 }
                 if matches!(self.device, DEVICE_JOYPAD | DEVICE_ANALOG | DEVICE_POINTER) {
-                    let count = usize::try_from(state(0, DEVICE_POINTER, 0, POINTER_COUNT))
+                    let count = usize::try_from(read(0, DEVICE_POINTER, 0, POINTER_COUNT))
                         .unwrap_or(0)
                         .min(MAX_TOUCH_POINTERS);
                     if count > 0 {
                         for (index, slot) in pointers.iter_mut().enumerate().take(count) {
                             let idx = index as c_uint;
-                            if state(0, DEVICE_POINTER, idx, POINTER_PRESSED) != 0 {
+                            if read(0, DEVICE_POINTER, idx, POINTER_PRESSED) != 0 {
                                 *slot = Some((
-                                    state(0, DEVICE_POINTER, idx, POINTER_X),
-                                    state(0, DEVICE_POINTER, idx, POINTER_Y),
+                                    read(0, DEVICE_POINTER, idx, POINTER_X),
+                                    read(0, DEVICE_POINTER, idx, POINTER_Y),
                                 ));
                             }
                         }
-                    } else if state(0, DEVICE_POINTER, 0, POINTER_PRESSED) != 0 {
+                    } else if read(0, DEVICE_POINTER, 0, POINTER_PRESSED) != 0 {
                         pointers[0] = Some((
-                            state(0, DEVICE_POINTER, 0, POINTER_X),
-                            state(0, DEVICE_POINTER, 0, POINTER_Y),
+                            read(0, DEVICE_POINTER, 0, POINTER_X),
+                            read(0, DEVICE_POINTER, 0, POINTER_Y),
                         ));
                     }
                 }
@@ -133,7 +137,10 @@ pub(super) fn with_core<R>(fallback: R, action: impl FnOnce(&mut Core) -> R) -> 
     };
     match catch_unwind(AssertUnwindSafe(|| action(&mut core))) {
         Ok(value) => value,
-        Err(_) => {
+        Err(payload) => {
+            if let Err(secondary) = catch_unwind(AssertUnwindSafe(|| drop(payload))) {
+                std::mem::forget(secondary);
+            }
             // A guest/host panic can leave the engine mid-operation.
             let _ = catch_unwind(AssertUnwindSafe(|| {
                 core.game = None;

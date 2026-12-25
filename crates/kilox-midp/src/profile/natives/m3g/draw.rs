@@ -247,12 +247,17 @@ fn draw_batch_with_runtime(
     rt.positions.clear();
     let pos_scale = f(37);
     let pos_bias = [f(38), f(39), f(40)];
+    let Some(pos_elems) = vertex_count.checked_mul(3) else {
+        return Ok(None);
+    };
     if ints[11] == 1 {
         let src = byte_array_slice(machine, pos_b_val)?;
-        if src.len() < vertex_count * 3 {
+        if src.len() < pos_elems {
             return Ok(None);
         }
-        rt.positions.reserve(vertex_count);
+        rt.positions
+            .try_reserve(vertex_count)
+            .map_err(|_| ExecutionError::AllocationFailed)?;
         for v in 0..vertex_count {
             let o = v * 3;
             rt.positions.push([
@@ -263,10 +268,12 @@ fn draw_batch_with_runtime(
         }
     } else {
         let src = short_array_slice(machine, pos_s_val)?;
-        if src.len() < vertex_count * 3 {
+        if src.len() < pos_elems {
             return Ok(None);
         }
-        rt.positions.reserve(vertex_count);
+        rt.positions
+            .try_reserve(vertex_count)
+            .map_err(|_| ExecutionError::AllocationFailed)?;
         for v in 0..vertex_count {
             let o = v * 3;
             rt.positions.push([
@@ -281,8 +288,10 @@ fn draw_batch_with_runtime(
     rt.normals.clear();
     let has_normals = if ints[12] == 1 && norm_b_val != Value::Null {
         let src = byte_array_slice(machine, norm_b_val)?;
-        if src.len() >= vertex_count * 3 {
-            rt.normals.reserve(vertex_count);
+        if src.len() >= pos_elems {
+            rt.normals
+                .try_reserve(vertex_count)
+                .map_err(|_| ExecutionError::AllocationFailed)?;
             for v in 0..vertex_count {
                 let o = v * 3;
                 rt.normals.push([
@@ -297,8 +306,10 @@ fn draw_batch_with_runtime(
         }
     } else if ints[12] == 2 && norm_s_val != Value::Null {
         let src = short_array_slice(machine, norm_s_val)?;
-        if src.len() >= vertex_count * 3 {
-            rt.normals.reserve(vertex_count);
+        if src.len() >= pos_elems {
+            rt.normals
+                .try_reserve(vertex_count)
+                .map_err(|_| ExecutionError::AllocationFailed)?;
             for v in 0..vertex_count {
                 let o = v * 3;
                 rt.normals.push([
@@ -320,8 +331,13 @@ fn draw_batch_with_runtime(
     let has_colors = if (ints[13] == 3 || ints[13] == 4) && col_b_val != Value::Null {
         let comps = ints[13] as usize;
         let src = byte_array_slice(machine, col_b_val)?;
-        if src.len() >= vertex_count * comps {
-            rt.colors.reserve(vertex_count);
+        if vertex_count
+            .checked_mul(comps)
+            .is_some_and(|need| src.len() >= need)
+        {
+            rt.colors
+                .try_reserve(vertex_count)
+                .map_err(|_| ExecutionError::AllocationFailed)?;
             for v in 0..vertex_count {
                 let o = v * comps;
                 let a = if comps == 4 { src[o + 3] as u8 } else { 255 };
@@ -348,14 +364,19 @@ fn draw_batch_with_runtime(
         }
         let comp_size = ints[ib + 7];
         let comp_count = ints[ib + 8].max(2) as usize;
+        let Some(uv_elems) = vertex_count.checked_mul(comp_count) else {
+            continue;
+        };
         let scale = f(fb + 20);
         let bias_u = f(fb + 21);
         let bias_v = f(fb + 22);
         let bias_r = f(fb + 23);
         if comp_size == 1 && ub != Value::Null {
             let src = byte_array_slice(machine, ub)?;
-            if src.len() >= vertex_count * comp_count {
-                rt.uvs[u].reserve(vertex_count);
+            if src.len() >= uv_elems {
+                rt.uvs[u]
+                    .try_reserve(vertex_count)
+                    .map_err(|_| ExecutionError::AllocationFailed)?;
                 for v in 0..vertex_count {
                     let o = v * comp_count;
                     rt.uvs[u].push([
@@ -372,8 +393,10 @@ fn draw_batch_with_runtime(
             }
         } else if comp_size == 2 && us != Value::Null {
             let src = short_array_slice(machine, us)?;
-            if src.len() >= vertex_count * comp_count {
-                rt.uvs[u].reserve(vertex_count);
+            if src.len() >= uv_elems {
+                rt.uvs[u]
+                    .try_reserve(vertex_count)
+                    .map_err(|_| ExecutionError::AllocationFailed)?;
                 for v in 0..vertex_count {
                     let o = v * comp_count;
                     rt.uvs[u].push([
@@ -394,7 +417,9 @@ fn draw_batch_with_runtime(
     // Unpack triangle indices.
     rt.indices.clear();
     let idx_src = int_array_slice(machine, tri_idx_val)?;
-    rt.indices.reserve(idx_src.len());
+    rt.indices
+        .try_reserve(idx_src.len())
+        .map_err(|_| ExecutionError::AllocationFailed)?;
     for &idx in idx_src {
         if let Ok(v) = u16::try_from(idx) {
             rt.indices.push(v);

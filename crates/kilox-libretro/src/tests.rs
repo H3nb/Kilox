@@ -400,15 +400,20 @@ fn abi_serializes_and_unserializes_state_including_padded_buffers_and_rejects_co
     // with no aliasing for the duration of this synchronous call.
     assert!(!unsafe { retro_serialize(too_small.as_mut_ptr().cast(), too_small.len()) });
 
-    // Exact-size save and oversized (padded) save must both succeed.
-    let mut exact = vec![0xAAu8; size];
+    // Exact-size save into genuinely uninitialized memory (matching C malloc())
+    // and oversized (padded) save must both succeed.
+    let mut exact_uninit: Vec<MaybeUninit<u8>> = vec![MaybeUninit::uninit(); size];
     let mut padded = vec![0xBBu8; size + 128];
-    // SAFETY: `exact` and `padded` are exclusively owned, writable buffers passed sequentially
-    // with their exact byte lengths and no aliasing.
-    unsafe {
-        assert!(retro_serialize(exact.as_mut_ptr().cast(), exact.len()));
+    // SAFETY: `exact_uninit` and `padded` are exclusively owned, writable buffers passed
+    // sequentially with their exact byte lengths and no aliasing.
+    let exact: Vec<u8> = unsafe {
+        assert!(retro_serialize(
+            exact_uninit.as_mut_ptr().cast(),
+            exact_uninit.len()
+        ));
         assert!(retro_serialize(padded.as_mut_ptr().cast(), padded.len()));
-    }
+        exact_uninit.into_iter().map(|b| b.assume_init()).collect()
+    };
     assert!(padded[size..].iter().all(|&b| b == 0));
 
     // Advance past key + pointer input so visible screen changes.

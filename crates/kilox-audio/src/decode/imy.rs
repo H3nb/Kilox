@@ -6,6 +6,7 @@ use super::{AudioDecodeError, PcmClip, MAX_DECODED_AUDIO_BYTES, MAX_ENCODED_AUDI
 const IMY_SAMPLE_RATE: u32 = 16_000;
 const MAX_IMY_SAMPLES: usize = 16_000 * 60; // Cap rendered melody at 60 seconds.
 const MAX_REPEAT_COUNT: usize = 16;
+const MAX_IMY_STEPS: usize = 65_536; // Bound total parser steps even on zero-sample nested repeats.
 
 pub(super) fn is_imelody(bytes: &[u8]) -> bool {
     let trimmed = trim_leading_ascii_ws(bytes);
@@ -30,6 +31,7 @@ struct ImySynth {
     bpm: u16,
     style: u8,  // 0 = natural, 1 = continuous, 2 = staccato
     volume: u8, // 0..=15
+    steps: usize,
     samples: Vec<i16>,
 }
 
@@ -39,6 +41,7 @@ impl ImySynth {
             bpm: bpm.clamp(25, 900),
             style: style.min(2),
             volume: volume.min(15),
+            steps: 0,
             samples: Vec::new(),
         }
     }
@@ -125,7 +128,8 @@ impl ImySynth {
             return Ok(());
         }
         let mut i = 0usize;
-        while i < seq.len() && self.samples.len() < MAX_IMY_SAMPLES {
+        while i < seq.len() && self.samples.len() < MAX_IMY_SAMPLES && self.steps < MAX_IMY_STEPS {
+            self.steps += 1;
             let b = seq[i];
             if b.is_ascii_whitespace() {
                 i += 1;
@@ -151,7 +155,7 @@ impl ImySynth {
                 i = (end + 1).min(seq.len());
                 let (inner, repeat_count, vol_step) = parse_repeat_block(block);
                 for _ in 0..repeat_count {
-                    if self.samples.len() >= MAX_IMY_SAMPLES {
+                    if self.samples.len() >= MAX_IMY_SAMPLES || self.steps >= MAX_IMY_STEPS {
                         break;
                     }
                     self.render_sequence(inner, depth + 1)?;
@@ -398,6 +402,12 @@ mod tests {
         let silent =
             b"BEGIN:IMELODY \r\nVERSION:1.2 \r\nMelody:(backoffr0@100)\r\nEND:IMELODY \r\n";
         let sclip = decode(silent).expect("decode rest-only iMelody");
+        assert!(!sclip.samples.is_empty());
+
+        // Deeply nested zero-sample repeat blocks must terminate quickly via step cap.
+        let dos = b"BEGIN:IMELODY\r\nVERSION:1.2\r\nMELODY:(((((vibeon@16)@16)@16)@16)@16)\r\nEND:IMELODY";
+        let dclip = decode(dos).expect("bounded decode on zero-sample nested repeats");
+        assert!(!dclip.samples.is_empty());
         assert!(!sclip.samples.is_empty());
         assert_eq!(decode(b"NOT_IMELODY"), Err(AudioDecodeError::Invalid));
     }

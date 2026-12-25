@@ -251,6 +251,10 @@ fn device_lease_bounds_and_shutdown() {
             .0
             .iter()
             .any(|v| v[0] != 0 && v[1] != 0));
+        let mut uninit_pcm = [std::mem::MaybeUninit::<i16>::uninit(); 128];
+        assert_eq!(kilox_audio_pull(a, uninit_pcm.as_mut_ptr().cast(), 64), OK);
+        let init_pcm: [i16; 128] = uninit_pcm.map(|s| s.assume_init());
+        assert!(init_pcm.iter().any(|&v| v != 0));
         assert_eq!(kilox_engine_control(p, 1, ptr::null_mut()), OK);
         assert_eq!(kilox_audio_pull(a, pcm.as_mut_ptr(), 1025), OK);
         assert_eq!(pcm, [0; 2050]);
@@ -323,6 +327,11 @@ fn portable_images_outlive_engine_and_exchange_with_safe_rust() {
         let mut f = frame();
         assert_eq!(kilox_engine_frame(p, &mut f), OK);
         assert_eq!(*f.pixels, 0xff445566);
+        assert_eq!(
+            Blob::run(rms, |_| panic!("poison blob")),
+            Err(INTERNAL.into())
+        );
+        assert_eq!(kilox_blob_view(rms, &mut data, &mut len), POISONED);
         assert_eq!(kilox_blob_destroy(&mut saved), OK);
         assert_eq!(kilox_blob_destroy(&mut rms), OK);
         assert_eq!(kilox_engine_destroy(&mut p), OK);

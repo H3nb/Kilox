@@ -270,6 +270,9 @@ pub(in crate::execution::vm) fn exec_static_op_inline(
             }
             let s = src as usize;
             let t = tags[s];
+            if t == SlotTag::UninitializedObject as u8 {
+                return false;
+            }
             if SlotTag::is_wide_head(t) && tags.get(s + 1).copied() != Some(TAG_WIDE_TAIL) {
                 return false;
             }

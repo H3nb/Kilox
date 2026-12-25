@@ -203,7 +203,18 @@ impl<'a> Lowerer<'a> {
             }
             Op::PutStatic(field_id) => {
                 let field = &self.program.fields[field_id];
-                let Some((slot, owner_class)) = static_field_meta(self.program, field, false)
+                let needs_interface_check = matches!(
+                    field.value_type,
+                    ValueType::Reference(expected)
+                        if self
+                            .program
+                            .class_environment
+                            .class(expected)
+                            .is_some_and(|c| c.is_interface)
+                );
+                let Some((slot, owner_class)) = (!needs_interface_check)
+                    .then(|| static_field_meta(self.program, field, false))
+                    .flatten()
                 else {
                     self.emit_fallback(pc);
                     return 1;

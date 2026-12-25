@@ -6,15 +6,32 @@ pub fn merge_successor_state(
     instructions: &[Instruction],
     states: &mut [Option<FrameShape>],
     pending: &mut VecDeque<usize>,
+    in_queue: &mut [bool],
     successor: usize,
     incoming: &FrameShape,
     environment: &ClassEnvironment,
 ) -> Result<(), PrepareError> {
+    if merge_successor_state_inner(instructions, states, successor, incoming, environment)?
+        && !in_queue[successor]
+    {
+        in_queue[successor] = true;
+        pending.push_back(successor);
+    }
+    Ok(())
+}
+
+fn merge_successor_state_inner(
+    instructions: &[Instruction],
+    states: &mut [Option<FrameShape>],
+    successor: usize,
+    incoming: &FrameShape,
+    environment: &ClassEnvironment,
+) -> Result<bool, PrepareError> {
     let pc = instructions[successor].pc;
     match &mut states[successor] {
         None => {
             states[successor] = Some(incoming.clone());
-            pending.push_back(successor);
+            Ok(true)
         }
         Some(existing) => {
             if existing.stack.len() != incoming.stack.len() {
@@ -54,12 +71,9 @@ pub fn merge_successor_state(
                 existing.constructor_super_initialized = super_initialized;
                 changed = true;
             }
-            if changed {
-                pending.push_back(successor);
-            }
+            Ok(changed)
         }
     }
-    Ok(())
 }
 
 pub fn pop_type(

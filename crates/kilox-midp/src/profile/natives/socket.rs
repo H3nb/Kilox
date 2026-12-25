@@ -397,7 +397,7 @@ fn connection_not_found(machine: &IntMachine) -> ClassId {
         machine,
         b"javax/microedition/io/ConnectionNotFoundException",
     )
-    .unwrap_or(ClassId::User(u16::MAX))
+    .unwrap_or(ClassId::IoException)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -184,8 +184,31 @@ where
     {
         return Err(SnapshotError::LimitExceeded);
     }
+    let heap = heap::ObjectHeap::from_vec(records);
+    for record in heap.iter() {
+        match &record.body {
+            ObjectBody::Instance(fields) => {
+                if let Some(info) = program.class_environment.class(record.class) {
+                    for &slot in info.ref_slots.iter() {
+                        let raw = fields[usize::from(slot)];
+                        if raw != 0 && heap.index_of(ObjectId(raw)).is_none() {
+                            return Err(SnapshotError::InvalidState);
+                        }
+                    }
+                }
+            }
+            ObjectBody::ReferenceArray(values) => {
+                for &id in values.iter() {
+                    if id.0 != 0 && heap.index_of(id).is_none() {
+                        return Err(SnapshotError::InvalidState);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
     Ok(RestoredHeap {
-        heap: heap::ObjectHeap::from_vec(records),
+        heap,
         profile,
         string_bytes,
         image_bytes,
