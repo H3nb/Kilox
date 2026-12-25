@@ -234,11 +234,15 @@ impl SchedulerMachine {
             enc.write_bool(context.pending_sync_entry)?;
         }
 
-        // Sparse monitor table: only live occupied slots.
-        let occupied_monitors = self.monitors.iter().filter(|slot| slot.is_some()).count();
+        // Sparse monitor table: iterate tracked active_monitors instead of scanning 32K slots.
+        let occupied_monitors = self
+            .active_monitors
+            .iter()
+            .filter(|&&slot_index| self.monitors.get(slot_index).is_some_and(Option::is_some))
+            .count();
         enc.write_usize(occupied_monitors)?;
-        for (slot_index, slot) in self.monitors.iter().enumerate() {
-            if let Some(record) = slot {
+        for &slot_index in &self.active_monitors {
+            if let Some(Some(record)) = self.monitors.get(slot_index) {
                 enc.write_usize(slot_index)?;
                 enc.write_bool(record.owner_thread.is_some())?;
                 if let Some(owner) = record.owner_thread {

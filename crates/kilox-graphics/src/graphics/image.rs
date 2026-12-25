@@ -6,7 +6,7 @@ use super::{
     read_rgb, read_rgb_with, validate_region, Graphics, GraphicsError, GraphicsState,
     ImageTransform, Region, RgbLayout,
 };
-use crate::surface::{pixel_count, Surface, SurfaceError};
+use crate::surface::{pixel_count, Surface, SurfaceAlpha, SurfaceError};
 
 mod encoded_decode;
 mod png_decode;
@@ -80,13 +80,31 @@ impl RasterImage {
             return Err(SurfaceError::InvalidPixelCount);
         }
         let mut surface = Surface::new(width, height, 0)?;
-        for (pixel, source) in surface.pixels_mut().iter_mut().zip(&data[..count]) {
-            let source = decode(*source);
-            *pixel = if process_alpha {
-                source
+        if process_alpha {
+            let mut has_zero = false;
+            let mut has_partial = false;
+            for (pixel, source) in surface.pixels_mut().iter_mut().zip(&data[..count]) {
+                let value = decode(*source);
+                let a = value >> 24;
+                if a == 0 {
+                    has_zero = true;
+                } else if a < 255 {
+                    has_partial = true;
+                }
+                *pixel = value;
+            }
+            surface.set_alpha_class(if has_partial {
+                SurfaceAlpha::Translucent
+            } else if has_zero {
+                SurfaceAlpha::BinaryAlpha
             } else {
-                source | 0xff00_0000
-            };
+                SurfaceAlpha::Opaque
+            });
+        } else {
+            for (pixel, source) in surface.pixels_mut().iter_mut().zip(&data[..count]) {
+                *pixel = decode(*source) | 0xff00_0000;
+            }
+            surface.set_alpha_class(SurfaceAlpha::Opaque);
         }
         Ok(Self {
             surface,
@@ -156,8 +174,10 @@ impl RasterImage {
     /// change it. This does not preserve or clone a guest object identity.
     pub fn immutable_copy(&self) -> Result<Self, SurfaceError> {
         let (width, height) = self.surface.dimensions();
+        let alpha_class = self.surface.alpha_class();
         let mut surface = Surface::new(width, height, 0)?;
         surface.pixels_mut().copy_from_slice(self.surface.pixels());
+        surface.set_alpha_class(alpha_class);
         Ok(Self {
             surface,
             mutable: false,
@@ -190,6 +210,8 @@ impl RasterImage {
         let target_stride = width as usize;
         let source = self.surface.pixels();
         let target = surface.pixels_mut();
+        let mut has_zero = false;
+        let mut has_partial = false;
         for y in 0..height {
             for x in 0..width {
                 let (source_x, source_y) =
@@ -197,9 +219,23 @@ impl RasterImage {
                 let source_index = (region.y as usize + source_y as usize) * source_stride
                     + region.x as usize
                     + source_x as usize;
-                target[y as usize * target_stride + x as usize] = source[source_index];
+                let value = source[source_index];
+                let a = value >> 24;
+                if a == 0 {
+                    has_zero = true;
+                } else if a < 255 {
+                    has_partial = true;
+                }
+                target[y as usize * target_stride + x as usize] = value;
             }
         }
+        surface.set_alpha_class(if has_partial {
+            SurfaceAlpha::Translucent
+        } else if has_zero {
+            SurfaceAlpha::BinaryAlpha
+        } else {
+            SurfaceAlpha::Opaque
+        });
         Ok(Self {
             surface,
             mutable: false,

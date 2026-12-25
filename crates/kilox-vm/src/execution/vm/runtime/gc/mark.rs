@@ -338,25 +338,28 @@ impl IntMachine {
     ) {
         debug_assert_eq!(plan.object_count, self.objects.len());
         if !monitors.is_empty() {
-            let mut destination = 0;
-            for source in 0..plan.object_count {
-                if plan.scratch.is_marked(source) {
-                    if source != destination {
-                        monitors[destination] = monitors[source].take();
+            let skip_compaction = active_monitors.as_ref().is_some_and(|a| a.is_empty());
+            if !skip_compaction {
+                let mut destination = 0;
+                for source in 0..plan.object_count {
+                    if plan.scratch.is_marked(source) {
+                        if source != destination {
+                            monitors[destination] = monitors[source].take();
+                        }
+                        destination += 1;
+                    } else {
+                        monitors[source] = None;
                     }
-                    destination += 1;
-                } else {
-                    monitors[source] = None;
                 }
-            }
-            for monitor in &mut monitors[destination..] {
-                *monitor = None;
-            }
-            if let Some(active) = active_monitors {
-                active.clear();
-                for (i, slot) in monitors.iter().enumerate().take(destination) {
-                    if slot.is_some() {
-                        active.push(i);
+                debug_assert!(monitors[destination..plan.object_count]
+                    .iter()
+                    .all(Option::is_none));
+                if let Some(active) = active_monitors {
+                    active.clear();
+                    for (i, slot) in monitors.iter().enumerate().take(destination) {
+                        if slot.is_some() {
+                            active.push(i);
+                        }
                     }
                 }
             }
@@ -373,10 +376,25 @@ impl IntMachine {
         }
         let mut index = 0;
         let scratch = &plan.scratch;
+        let mut kept_user_slots = Some(0usize);
+        let env = &self.program.class_environment;
         self.objects.retain(|object| {
             let keep = scratch.is_marked(index);
             index += 1;
-            if !keep {
+            if keep {
+                if env.is_bundle_class(object.class) {
+                    kept_user_slots = kept_user_slots.and_then(|total| {
+                        let len = match &object.body {
+                            ObjectBody::Instance(fields) => fields.len(),
+                            ObjectBody::ProfileHandle { tag, slot } => {
+                                self.profile.handle_instance_fields(*tag, *slot)?.len()
+                            }
+                            _ => return None,
+                        };
+                        total.checked_add(len)
+                    });
+                }
+            } else {
                 self.string_bytes -= object.string_bytes();
                 self.fixed_array_bytes -= object.fixed_array_bytes();
                 if let Some((tag, slot)) = profile_handle(&object.body) {
@@ -391,7 +409,8 @@ impl IntMachine {
         self.gc_scratch = plan.scratch;
         self.profile
             .on_gc_complete(&mut |id| heap_object(&self.objects, id).is_some());
-        self.user_instance_field_slots_total = None;
+        self.user_instance_field_slots_total =
+            kept_user_slots.map(|total| (self.objects.len(), total));
         self.incomplete_clean = true;
         self.gc_collections = self.gc_collections.saturating_add(1);
         self.gc_reclaimed_objects = self

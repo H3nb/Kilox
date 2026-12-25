@@ -2,7 +2,7 @@
 //! Unified bounded decoding for PNG, JPEG, and GIF images into straight ARGB.
 
 use super::{PngDecodeError, RasterImage, MAX_ENCODED_PNG_BYTES};
-use crate::surface::{Surface, SurfaceError, MAX_PIXELS};
+use crate::surface::{Surface, SurfaceAlpha, SurfaceError, MAX_PIXELS};
 use std::io::{Cursor, Read};
 
 const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
@@ -123,6 +123,7 @@ fn decode_jpeg(reader: impl Read) -> Result<RasterImage, PngDecodeError> {
             }
         }
     }
+    surface.set_alpha_class(SurfaceAlpha::Opaque);
     Ok(RasterImage::from_surface(surface, false))
 }
 
@@ -165,6 +166,8 @@ fn from_gif(data: &[u8]) -> Result<RasterImage, PngDecodeError> {
         return Err(PngDecodeError::InvalidData);
     }
     let dst = surface.pixels_mut();
+    let mut has_zero = !(left == 0 && top == 0 && frame_w >= canvas_w && frame_h >= canvas_h);
+    let mut has_partial = false;
     for fy in 0..frame_h {
         let dy = top + fy;
         if dy >= canvas_h {
@@ -177,12 +180,24 @@ fn from_gif(data: &[u8]) -> Result<RasterImage, PngDecodeError> {
             if dx >= canvas_w {
                 break;
             }
+            if rgba[3] == 0 {
+                has_zero = true;
+            } else if rgba[3] < 255 {
+                has_partial = true;
+            }
             dst_row[dx] = (u32::from(rgba[3]) << 24)
                 | (u32::from(rgba[0]) << 16)
                 | (u32::from(rgba[1]) << 8)
                 | u32::from(rgba[2]);
         }
     }
+    surface.set_alpha_class(if has_partial {
+        SurfaceAlpha::Translucent
+    } else if has_zero {
+        SurfaceAlpha::BinaryAlpha
+    } else {
+        SurfaceAlpha::Opaque
+    });
     Ok(RasterImage::from_surface(surface, false))
 }
 
@@ -241,6 +256,7 @@ mod tests {
         let img = RasterImage::from_encoded(&gif_bytes).expect("decode GIF");
         assert!(!img.is_mutable());
         assert_eq!(img.surface().dimensions(), (2, 1));
+        assert_eq!(img.surface().alpha_class(), SurfaceAlpha::BinaryAlpha);
         assert_eq!(img.surface().pixels(), &[0xffff_0000, 0x0000_ff00]);
         assert_eq!(
             RasterImage::encoded_dimensions(b"not an image"),
@@ -271,6 +287,7 @@ mod tests {
         let img = RasterImage::from_encoded(jpeg_bytes).expect("decode JPEG");
         assert!(!img.is_mutable());
         assert_eq!(img.surface().dimensions(), (1, 1));
+        assert_eq!(img.surface().alpha_class(), SurfaceAlpha::Opaque);
         assert_eq!(img.surface().pixels(), &[0xff80_8080]);
     }
 }

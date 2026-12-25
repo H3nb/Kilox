@@ -161,18 +161,27 @@ pub(crate) fn sync_voices(
         && aac_inputs.is_empty()
         && live_midi_inputs.is_empty()
     {
-        let mut guard = lock_unpoisoned(state);
-        guard.pcm.clear();
-        buffered_failures.extend(guard.streams.clear());
-        guard.buffered_streams = buffered_pcm;
-        guard.live_midi_suspended = suspend_live_midi;
-        if !suspend_live_midi {
-            guard.live_midi.clear();
-        }
-        let active_midi = std::mem::take(&mut guard.midi);
-        for voice in active_midi {
-            guard.park_midi(voice);
-        }
+        let (old_pcm, old_live, old_buffered, evicted_midi) = {
+            let mut guard = lock_unpoisoned(state);
+            let old_pcm = std::mem::take(&mut guard.pcm);
+            buffered_failures.extend(guard.streams.clear());
+            let old_buffered = std::mem::replace(&mut guard.buffered_streams, buffered_pcm);
+            guard.live_midi_suspended = suspend_live_midi;
+            let old_live = if !suspend_live_midi {
+                std::mem::take(&mut guard.live_midi)
+            } else {
+                Vec::new()
+            };
+            let active_midi = std::mem::take(&mut guard.midi);
+            let mut evicted = Vec::new();
+            for voice in active_midi {
+                if let Some(old) = guard.park_midi(voice) {
+                    evicted.push(old);
+                }
+            }
+            (old_pcm, old_live, old_buffered, evicted)
+        };
+        drop((old_pcm, old_live, old_buffered, evicted_midi));
         return buffered_failures;
     }
 
@@ -181,10 +190,17 @@ pub(crate) fn sync_voices(
         midi_inputs.iter().map(MidiFingerprint::of).collect();
     let streams = StreamBatch::new(mp3_inputs, aac_inputs);
 
-    // Identify brand-new voices so parsing and synth construction run off-lock.
-    // Seeks on existing SMF voices now execute in-place in O(events) without rebuilding.
-    let (new_pcm_indices, new_midi_indices, new_streams, new_live_indices, midi_config) = {
-        let guard = lock_unpoisoned(state);
+    // Identify brand-new voices (and paused MIDI voices needing a seek) so parsing,
+    // synth construction, and O(events) seeking all run off-lock.
+    let (
+        new_pcm_indices,
+        new_midi_indices,
+        mut paused_to_seek,
+        new_streams,
+        new_live_indices,
+        midi_config,
+    ) = {
+        let mut guard = lock_unpoisoned(state);
         let new_pcm: Vec<usize> = pcm_inputs
             .iter()
             .zip(&pcm_fingerprints)
@@ -197,22 +213,29 @@ pub(crate) fn sync_voices(
                 .then_some(idx)
             })
             .collect();
-        let new_midi: Vec<usize> = midi_inputs
-            .iter()
-            .zip(&midi_fingerprints)
-            .enumerate()
-            .filter_map(|(idx, (v, &fp))| {
-                let in_active = guard
-                    .midi
-                    .iter()
-                    .any(|active| active.handle == v.handle && active.fingerprint == fp);
-                let in_paused = guard
-                    .paused_midi
-                    .iter()
-                    .any(|paused| paused.handle == v.handle && paused.fingerprint == fp);
-                (!in_active && !in_paused).then_some(idx)
-            })
-            .collect();
+        let mut new_midi = Vec::new();
+        let mut to_seek = Vec::new();
+        for (idx, (v, &fp)) in midi_inputs.iter().zip(&midi_fingerprints).enumerate() {
+            let in_active = guard
+                .midi
+                .iter()
+                .any(|active| active.handle == v.handle && active.fingerprint == fp);
+            if in_active {
+                continue;
+            }
+            if let Some(pos) = guard
+                .paused_midi
+                .iter()
+                .position(|paused| paused.handle == v.handle && paused.fingerprint == fp)
+            {
+                if !guard.paused_midi[pos].can_resume_from_pause(v) {
+                    let voice = guard.paused_midi.remove(pos);
+                    to_seek.push((voice, v.position_nanos));
+                }
+            } else {
+                new_midi.push(idx);
+            }
+        }
         let new_live: Vec<usize> = live_midi_inputs
             .iter()
             .enumerate()
@@ -227,6 +250,7 @@ pub(crate) fn sync_voices(
         (
             new_pcm,
             new_midi,
+            to_seek,
             guard.streams.missing(&streams),
             new_live,
             guard.midi_config,
@@ -256,7 +280,12 @@ pub(crate) fn sync_voices(
         });
     }
 
-    let mut prepared_midi = Vec::with_capacity(new_midi_indices.len());
+    let mut prepared_midi = Vec::with_capacity(new_midi_indices.len() + paused_to_seek.len());
+    for (mut resumed, pos_nanos) in paused_to_seek.drain(..) {
+        resumed.seek(pos_nanos);
+        resumed.finished = false;
+        prepared_midi.push(resumed);
+    }
     let mut prepared_live = Vec::with_capacity(new_live_indices.len());
     if let Some(bank) = bank {
         for idx in new_midi_indices {
@@ -281,87 +310,114 @@ pub(crate) fn sync_voices(
 
     let prepared_streams = new_streams.prepare();
 
-    let mut guard = lock_unpoisoned(state);
-    guard.pcm.retain(|active| {
-        pcm_inputs
-            .iter()
-            .zip(&pcm_fingerprints)
-            .any(|(v, &fp)| v.handle == active.handle && fp == active.fingerprint)
-    });
-    for active in &mut guard.pcm {
-        if let Some(v) = pcm_inputs.iter().find(|v| v.handle == active.handle) {
-            active.update_from(v);
-        }
-    }
-    for item in prepared_pcm {
-        if !guard.pcm.iter().any(|a| a.handle == item.handle) {
-            guard.pcm.push(item);
-        }
-    }
-
-    // Park removed MIDI voices instead of destroying them so pause/resume is instant.
-    let existing_midi = std::mem::take(&mut guard.midi);
-    for active in existing_midi {
-        let still_active = midi_inputs
-            .iter()
-            .zip(&midi_fingerprints)
-            .any(|(v, &fp)| v.handle == active.handle && fp == active.fingerprint);
-        if still_active {
-            guard.midi.push(active);
-        } else {
-            guard.park_midi(active);
-        }
-    }
-    // Restore any matching paused MIDI voices (instant resume or instant in-place seek).
-    for (v, &fp) in midi_inputs.iter().zip(&midi_fingerprints) {
-        if guard.midi.iter().any(|a| a.handle == v.handle) {
-            continue;
-        }
-        if let Some(pos) = guard
-            .paused_midi
-            .iter()
-            .position(|p| p.handle == v.handle && p.fingerprint == fp)
-        {
-            let mut resumed = guard.paused_midi.remove(pos);
-            if !resumed.can_resume_from_pause(v) {
-                resumed.seek(v.position_nanos);
-                resumed.finished = false;
+    let mut retired_pcm = Vec::new();
+    let mut retired_midi = Vec::new();
+    let mut retired_live = Vec::new();
+    let old_buffered;
+    {
+        let mut guard = lock_unpoisoned(state);
+        let prev_pcm = std::mem::take(&mut guard.pcm);
+        for active in prev_pcm {
+            if pcm_inputs
+                .iter()
+                .zip(&pcm_fingerprints)
+                .any(|(v, &fp)| v.handle == active.handle && fp == active.fingerprint)
+            {
+                guard.pcm.push(active);
+            } else {
+                retired_pcm.push(active);
             }
-            guard.midi.push(resumed);
         }
-    }
-    for item in prepared_midi {
-        guard
-            .paused_midi
-            .retain(|p| !(p.handle == item.handle && p.fingerprint == item.fingerprint));
-        if let Some(slot) = guard.midi.iter_mut().find(|a| a.handle == item.handle) {
-            *slot = item;
-        } else {
-            guard.midi.push(item);
+        for active in &mut guard.pcm {
+            if let Some(v) = pcm_inputs.iter().find(|v| v.handle == active.handle) {
+                active.update_from(v);
+            }
         }
-    }
-    for active in &mut guard.midi {
-        if let Some(v) = midi_inputs.iter().find(|v| v.handle == active.handle) {
-            active.update_metadata(v);
+        for item in prepared_pcm {
+            if !guard.pcm.iter().any(|a| a.handle == item.handle) {
+                guard.pcm.push(item);
+            } else {
+                retired_pcm.push(item);
+            }
         }
-    }
 
-    buffered_failures.extend(guard.streams.sync(&streams, prepared_streams));
-    guard.buffered_streams = buffered_pcm;
+        // Park removed MIDI voices instead of destroying them so pause/resume is instant.
+        let existing_midi = std::mem::take(&mut guard.midi);
+        for active in existing_midi {
+            let still_active = midi_inputs
+                .iter()
+                .zip(&midi_fingerprints)
+                .any(|(v, &fp)| v.handle == active.handle && fp == active.fingerprint);
+            if still_active {
+                guard.midi.push(active);
+            } else if let Some(evicted) = guard.park_midi(active) {
+                retired_midi.push(evicted);
+            }
+        }
+        // Restore any matching paused MIDI voices (instant resume; seeks already ran off-lock).
+        for (v, &fp) in midi_inputs.iter().zip(&midi_fingerprints) {
+            if guard.midi.iter().any(|a| a.handle == v.handle) {
+                continue;
+            }
+            if let Some(pos) = guard
+                .paused_midi
+                .iter()
+                .position(|p| p.handle == v.handle && p.fingerprint == fp)
+            {
+                let mut resumed = guard.paused_midi.remove(pos);
+                if !resumed.can_resume_from_pause(v) {
+                    resumed.seek(v.position_nanos);
+                    resumed.finished = false;
+                }
+                guard.midi.push(resumed);
+            }
+        }
+        for item in prepared_midi {
+            let prev_paused = std::mem::take(&mut guard.paused_midi);
+            for p in prev_paused {
+                if p.handle == item.handle && p.fingerprint == item.fingerprint {
+                    retired_midi.push(p);
+                } else {
+                    guard.paused_midi.push(p);
+                }
+            }
+            if let Some(slot) = guard.midi.iter_mut().find(|a| a.handle == item.handle) {
+                retired_midi.push(std::mem::replace(slot, item));
+            } else {
+                guard.midi.push(item);
+            }
+        }
+        for active in &mut guard.midi {
+            if let Some(v) = midi_inputs.iter().find(|v| v.handle == active.handle) {
+                active.update_metadata(v);
+            }
+        }
 
-    guard.live_midi_suspended = false;
-    guard
-        .live_midi
-        .retain(|active| live_midi_inputs.iter().any(|v| v.handle == active.handle));
-    for active in &mut guard.live_midi {
-        if let Some(v) = live_midi_inputs.iter().find(|v| v.handle == active.handle) {
-            active.update_from(v);
+        buffered_failures.extend(guard.streams.sync(&streams, prepared_streams));
+        old_buffered = std::mem::replace(&mut guard.buffered_streams, buffered_pcm);
+
+        guard.live_midi_suspended = false;
+        let prev_live = std::mem::take(&mut guard.live_midi);
+        for active in prev_live {
+            if live_midi_inputs.iter().any(|v| v.handle == active.handle) {
+                guard.live_midi.push(active);
+            } else {
+                retired_live.push(active);
+            }
+        }
+        for active in &mut guard.live_midi {
+            if let Some(v) = live_midi_inputs.iter().find(|v| v.handle == active.handle) {
+                active.update_from(v);
+            }
+        }
+        for item in prepared_live {
+            if !guard.live_midi.iter().any(|a| a.handle == item.handle) {
+                guard.live_midi.push(item);
+            } else {
+                retired_live.push(item);
+            }
         }
     }
-    for item in prepared_live {
-        if !guard.live_midi.iter().any(|a| a.handle == item.handle) {
-            guard.live_midi.push(item);
-        }
-    }
+    drop((retired_pcm, retired_midi, retired_live, old_buffered));
     buffered_failures
 }

@@ -37,24 +37,41 @@ impl<'a> Graphics<'a> {
         let stride = self.target.dimensions().0 as usize;
         let color = self.state.color;
         let stroke = self.state.stroke_style;
+        if first >= end {
+            return;
+        }
         let pixels = self.target.pixels_mut_preserving_opacity();
-        // Evaluate original-line samples directly, rather than restarting a
-        // rasterizer at clipped endpoints. Work is bounded by the clip extent.
+        // Step incrementally using exact Euclidean quotient/remainder so every sample
+        // matches `RasterLine::minor(major)` bit-for-bit without per-pixel u128 division.
+        let length = (line.to.0 - line.from.0) as u128;
+        let rise = line.to.1.abs_diff(line.from.1) as u128;
+        let sign = if line.to.1 < line.from.1 { -1i64 } else { 1i64 };
+        let (mut offset, mut rem) = if length == 0 {
+            (0i64, 0u128)
+        } else {
+            let init_num = rise * (first - line.from.0) as u128 + length / 2;
+            ((init_num / length) as i64, init_num % length)
+        };
         for major in first..end {
-            if !stroke.covers(major - line.from.0) {
-                continue;
+            if stroke.covers(major - line.from.0) {
+                let minor = line.from.1 + sign * offset;
+                if (minor_start..minor_end).contains(&minor) {
+                    let (x, y) = if line.steep {
+                        (minor, major)
+                    } else {
+                        (major, minor)
+                    };
+                    let index = y as usize * stride + x as usize;
+                    pixels[index] = source_over(color, pixels[index]);
+                }
             }
-            let minor = line.minor(major);
-            if !(minor_start..minor_end).contains(&minor) {
-                continue;
+            if length != 0 {
+                rem += rise;
+                if rem >= length {
+                    rem -= length;
+                    offset += 1;
+                }
             }
-            let (x, y) = if line.steep {
-                (minor, major)
-            } else {
-                (major, minor)
-            };
-            let index = y as usize * stride + x as usize;
-            pixels[index] = source_over(color, pixels[index]);
         }
     }
 

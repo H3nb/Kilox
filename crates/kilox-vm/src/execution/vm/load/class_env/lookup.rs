@@ -85,6 +85,48 @@ impl super::ClassEnvironment {
             }
             direct = info.superclass;
         }
+        // Stack-backed fast path avoids heap allocation for shallow J2ME interface hierarchies.
+        let mut stack_pending = [ClassId::Object; 32];
+        let mut stack_visited = [ClassId::Object; 32];
+        let mut sp = 1usize;
+        let mut vp = 0usize;
+        stack_pending[0] = actual;
+        let mut overflow = false;
+        while sp > 0 {
+            sp -= 1;
+            let class = stack_pending[sp];
+            if class == expected {
+                return true;
+            }
+            if stack_visited[..vp].contains(&class) {
+                continue;
+            }
+            if vp >= stack_visited.len() {
+                overflow = true;
+                break;
+            }
+            stack_visited[vp] = class;
+            vp += 1;
+            let Some(info) = self.class(class) else {
+                continue;
+            };
+            let need = info.interfaces.len() + usize::from(info.superclass.is_some());
+            if sp + need > stack_pending.len() {
+                overflow = true;
+                break;
+            }
+            for &iface in &info.interfaces {
+                stack_pending[sp] = iface;
+                sp += 1;
+            }
+            if let Some(superclass) = info.superclass {
+                stack_pending[sp] = superclass;
+                sp += 1;
+            }
+        }
+        if !overflow {
+            return false;
+        }
         let mut pending = vec![actual];
         let mut visited = Vec::new();
         while let Some(class) = pending.pop() {

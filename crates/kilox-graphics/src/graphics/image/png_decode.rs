@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::RasterImage;
-use crate::surface::{Surface, SurfaceError, MAX_PIXELS};
+use crate::surface::{Surface, SurfaceAlpha, SurfaceError, MAX_PIXELS};
 use png::{BitDepth, ColorType, DecodeOptions, Decoder, DecodingError, Limits, Transformations};
 use std::io::{Cursor, ErrorKind};
 
@@ -116,6 +116,8 @@ impl RasterImage {
             return Err(PngDecodeError::DecoderInvariant);
         }
         let mut surface = Surface::new(dimensions.0, dimensions.1, 0).map_err(surface_error)?;
+        let mut has_zero = false;
+        let mut has_partial = false;
         for (source, pixel) in raw.chunks_exact(stride).zip(surface.pixels_mut()) {
             let sample = |index| {
                 if sample_bytes == 1 {
@@ -165,8 +167,20 @@ impl RasterImage {
                 ),
                 ColorType::Indexed => return Err(PngDecodeError::DecoderInvariant),
             };
+            if opacity == 0 {
+                has_zero = true;
+            } else if opacity < 255 {
+                has_partial = true;
+            }
             *pixel = opacity << 24 | red << 16 | green << 8 | blue;
         }
+        surface.set_alpha_class(if has_partial {
+            SurfaceAlpha::Translucent
+        } else if has_zero {
+            SurfaceAlpha::BinaryAlpha
+        } else {
+            SurfaceAlpha::Opaque
+        });
         Ok(Self::from_surface(surface, false))
     }
 }

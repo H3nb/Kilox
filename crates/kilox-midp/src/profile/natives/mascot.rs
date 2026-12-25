@@ -322,11 +322,11 @@ fn prepare_single_texture_info(
     let ArrayView::Bytes(bytes) = native_api::array_view(machine, bitmap)? else {
         return Err(ExecutionError::InvalidHeapState);
     };
-    let parsed = Bitmap::parse(bytes).ok_or(ExecutionError::InvalidHeapState)?;
+    let dimensions = Bitmap::header_dimensions(bytes).ok_or(ExecutionError::InvalidHeapState)?;
     Ok(Some(TextureInfo {
         value: bitmap,
         object_id: object.logical_id(),
-        dimensions: parsed.dimensions(),
+        dimensions,
     }))
 }
 
@@ -388,19 +388,22 @@ fn upload(
     let ArrayView::Bytes(bytes) = native_api::array_view(machine, bitmap)? else {
         return Err(ExecutionError::InvalidHeapState);
     };
-    let bitmap = Bitmap::parse(bytes).ok_or(ExecutionError::InvalidHeapState)?;
-    let (width, height) = bitmap.dimensions();
     let key = texture_cache_key(object.logical_id(), keyed);
-    if !renderer.has_texture(key) {
+    let (width, height) = if renderer.has_texture(key) {
+        Bitmap::header_dimensions(bytes).ok_or(ExecutionError::InvalidHeapState)?
+    } else {
+        let parsed = Bitmap::parse(bytes).ok_or(ExecutionError::InvalidHeapState)?;
+        let (width, height) = parsed.dimensions();
         renderer.sync_texture(TextureUpload {
             key,
             width,
             height,
             format: TextureFormat3d::Rgba32,
-            pixels: &bitmap.rgba(keyed),
+            pixels: &parsed.rgba(keyed),
             generate_mipmaps: false,
         })?;
-    }
+        (width, height)
+    };
     let mut state = TextureUnitState::new(key);
     state.wrap_s = WrapMode::Clamp;
     state.wrap_t = WrapMode::Clamp;

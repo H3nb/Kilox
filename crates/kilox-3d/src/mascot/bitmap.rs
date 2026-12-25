@@ -74,6 +74,28 @@ impl<'a> Bitmap<'a> {
         })
     }
 
+    /// Fast O(1) header-only dimension reader for already-validated BMP textures.
+    pub fn header_dimensions(data: &'a [i8]) -> Option<(u32, u32)> {
+        if data.first_chunk::<2>()? != &[b'B' as i8, b'M' as i8]
+            || word::<2>(data, 26)? != [1, 0]
+            || word::<2>(data, 28)? != [8, 0]
+            || word::<4>(data, 30)? != [0; 4]
+        {
+            return None;
+        }
+        let header = u32::from_le_bytes(word(data, 14)?) as usize;
+        if header < 40 {
+            return None;
+        }
+        let width = usize::try_from(i32::from_le_bytes(word(data, 18)?)).ok()?;
+        let height = i32::from_le_bytes(word(data, 22)?).unsigned_abs() as usize;
+        let count = width.checked_mul(height)?;
+        if count == 0 || count > MAX_PIXELS {
+            return None;
+        }
+        Some((width as u32, height as u32))
+    }
+
     pub fn dimensions(&self) -> (u32, u32) {
         (self.width as u32, self.height as u32)
     }

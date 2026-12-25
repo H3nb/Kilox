@@ -59,22 +59,24 @@ impl MixerState {
         }
     }
 
-    fn park_midi(&mut self, voice: ActiveMidi) {
+    fn park_midi(&mut self, voice: ActiveMidi) -> Option<ActiveMidi> {
         if voice.finished {
-            return;
+            return Some(voice);
         }
         if let Some(slot) = self
             .paused_midi
             .iter_mut()
             .find(|p| p.handle == voice.handle && p.fingerprint == voice.fingerprint)
         {
-            *slot = voice;
-            return;
+            return Some(std::mem::replace(slot, voice));
         }
-        if self.paused_midi.len() >= MAX_PAUSED_MIDI {
-            self.paused_midi.remove(0);
-        }
+        let evicted = if self.paused_midi.len() >= MAX_PAUSED_MIDI {
+            Some(self.paused_midi.remove(0))
+        } else {
+            None
+        };
         self.paused_midi.push(voice);
+        evicted
     }
 
     fn begin_pull(&mut self) {
